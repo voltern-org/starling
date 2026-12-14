@@ -66,9 +66,15 @@ public abstract class IdbKey : IComparable<IdbKey>, IEquatable<IdbKey>
         public ReadOnlySpan<byte> Bytes => _bytes;
     }
 
-    public sealed class Array(IReadOnlyList<IdbKey> subkeys) : IdbKey
+    public sealed class Array : IdbKey
     {
-        public IReadOnlyList<IdbKey> Subkeys { get; } = subkeys.ToArray();
+        public Array(IReadOnlyList<IdbKey> subkeys) : this(subkeys.ToArray()) { }
+
+        private Array(IdbKey[] subkeys) => Subkeys = subkeys;
+
+        internal static Array FromOwned(IdbKey[] subkeys) => new(subkeys);
+
+        public IReadOnlyList<IdbKey> Subkeys { get; }
     }
 
     /// <summary>IndexedDB §2.4 "compare two keys".</summary>

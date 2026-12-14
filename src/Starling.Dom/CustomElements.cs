@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
+
 namespace Starling.Dom;
 
 /// <summary>DOM §4.9 custom element state of an element.</summary>
@@ -87,11 +89,11 @@ internal readonly struct CustomElementReactionScope : IDisposable
 
 public static class CustomElementNames
 {
-    private static readonly HashSet<string> Reserved = new(StringComparer.Ordinal)
-    {
+    private static readonly FrozenSet<string> Reserved = FrozenSet.ToFrozenSet(
+    [
         "annotation-xml", "color-profile", "font-face", "font-face-src",
         "font-face-uri", "font-face-format", "font-face-name", "missing-glyph",
-    };
+    ], StringComparer.Ordinal);
 
     /// <summary>HTML §4.13.3 valid custom element name.</summary>
     public static bool IsValid(string name)

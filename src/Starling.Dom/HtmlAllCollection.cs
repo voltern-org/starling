@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
+
 namespace Starling.Dom;
 
 /// <summary>
@@ -8,20 +10,22 @@ namespace Starling.Dom;
 public sealed class HtmlAllCollection(Document document)
 {
     // HTML §2.6.2.1: the elements that "all"-named lookups match by name.
-    private static readonly HashSet<string> NameableLocalNames = new(StringComparer.Ordinal)
-    {
+    private static readonly FrozenSet<string> NameableLocalNames = FrozenSet.ToFrozenSet(
+    [
         "a", "button", "embed", "form", "frame", "frameset", "iframe", "img",
         "input", "map", "meta", "object", "select", "textarea",
-    };
+    ], StringComparer.Ordinal);
 
-    public IReadOnlyList<Element> Items => [.. document.DescendantElements()];
+    private LiveElementCollection Elements => document.ElementsByTagName("*");
 
-    public int Length => Items.Count;
+    public IReadOnlyList<Element> Items => Elements.ReadOnlySnapshot();
+
+    public int Length => Elements.Count;
 
     /// <summary>The element at <paramref name="index"/>, or null when out of range.</summary>
     public Element? Item(int index)
     {
-        var items = Items;
+        var items = Elements;
         return (uint)index < (uint)items.Count ? items[index] : null;
     }
 
@@ -36,7 +40,16 @@ public sealed class HtmlAllCollection(Document document)
             return [];
         }
 
-        return [.. Items.Where(element => element.Id == name || (IsNameable(element) && element.GetAttribute("name") == name))];
+        List<Element>? matches = null;
+        foreach (var element in Elements)
+        {
+            if (element.Id == name || (IsNameable(element) && element.GetAttribute("name") == name))
+            {
+                (matches ??= []).Add(element);
+            }
+        }
+
+        return matches is null ? [] : matches.AsReadOnly();
     }
 
     /// <summary>The supported property names: each non-empty ID, and each
@@ -46,7 +59,7 @@ public sealed class HtmlAllCollection(Document document)
         get
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var element in Items)
+            foreach (var element in Elements)
             {
                 if (element.Id is { Length: > 0 } id && seen.Add(id))
                 {

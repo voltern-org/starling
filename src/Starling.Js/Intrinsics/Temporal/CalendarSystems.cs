@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
 using System.Globalization;
+using System.Text;
 
 namespace Starling.Js.Intrinsics.Temporal;
 
@@ -132,7 +134,7 @@ internal abstract partial class CalendarSystem
 
     // ---- Calendar registry -------------------------------------------------
 
-    private static readonly Dictionary<string, CalendarSystem> s_byId = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, CalendarSystem> s_byId = new Dictionary<string, CalendarSystem>(StringComparer.OrdinalIgnoreCase)
     {
         ["iso8601"] = IsoCalendar.Instance,
         ["gregory"] = new GregorianCalendar("gregory", 0, "ce", "bce", ["ad"], ["bc"]),
@@ -150,34 +152,28 @@ internal abstract partial class CalendarSystem
         ["islamic-umalqura"] = new UmmAlQuraCalendar(),
         ["chinese"] = ChineseCalendar.Chinese,
         ["dangi"] = ChineseCalendar.Dangi,
-    };
+    }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>CanonicalizeCalendar: ASCII-lowercase, map aliases, and check
     /// that the calendar is available. Returns null for an unknown id.</summary>
     public static string? Canonicalize(string id)
     {
-        var lower = id.ToLowerInvariant();
-        if (lower.Length != id.Length)
+        if (!Ascii.IsValid(id))
         {
             return null;
         }
 
-        for (var i = 0; i < lower.Length; i++)
+        if (id.Equals("islamicc", StringComparison.OrdinalIgnoreCase))
         {
-            // ToLowerInvariant maps non-ASCII letters too; the spec only lowercases ASCII.
-            if (lower[i] > 0x7F || (id[i] > 0x7F && id[i] != lower[i]))
-            {
-                return null;
-            }
+            return "islamic-civil";
         }
 
-        lower = lower switch
+        if (id.Equals("ethiopic-amete-alem", StringComparison.OrdinalIgnoreCase))
         {
-            "islamicc" => "islamic-civil",
-            "ethiopic-amete-alem" => "ethioaa",
-            _ => lower,
-        };
-        return s_byId.ContainsKey(lower) ? lower : null;
+            return "ethioaa";
+        }
+
+        return s_byId.TryGetValue(id, out var calendar) ? calendar.Id : null;
     }
 
     /// <summary>The implementation of a canonical id.</summary>

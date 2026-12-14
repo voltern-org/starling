@@ -2629,7 +2629,7 @@ public sealed partial class StarlingEngine
     private IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)> EnumerateAuthorSheets(
         Document doc, StylesheetFetcher stylesheets)
     {
-        foreach (var styleElement in doc.GetElementsByTagName("style"))
+        foreach (var styleElement in doc.ElementsByTagName("style"))
         {
             // HTML §4.12.2 — <noscript> content is inert when scripting is
             // enabled (always, in this engine); its fallback CSS must not
@@ -2668,7 +2668,7 @@ public sealed partial class StarlingEngine
 
     private static string? ExtractTitle(Document doc)
     {
-        foreach (var el in doc.GetElementsByTagName("title"))
+        foreach (var el in doc.ElementsByTagName("title"))
         {
             var text = el.TextContent.Trim();
             if (text.Length > 0)

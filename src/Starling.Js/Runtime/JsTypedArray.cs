@@ -380,12 +380,15 @@ public sealed class JsTypedArray : JsObject
     public JsValue GetElement(int index)
     {
         var offset = CheckedOffset(index);
-        var bytes = Buffer.GetSpan();
-        var span = bytes[offset..];
+        return ReadElement(Buffer.GetSpan(offset));
+    }
+
+    internal JsValue ReadElement(ReadOnlySpan<byte> span)
+    {
         return Kind switch
         {
-            JsTypedArrayKind.Int8 => JsValue.Number(unchecked((sbyte)bytes[offset])),
-            JsTypedArrayKind.Uint8 or JsTypedArrayKind.Uint8Clamped => JsValue.Number(bytes[offset]),
+            JsTypedArrayKind.Int8 => JsValue.Number(unchecked((sbyte)span[0])),
+            JsTypedArrayKind.Uint8 or JsTypedArrayKind.Uint8Clamped => JsValue.Number(span[0]),
             JsTypedArrayKind.Int16 => JsValue.Number(BinaryPrimitives.ReadInt16LittleEndian(span)),
             JsTypedArrayKind.Uint16 => JsValue.Number(BinaryPrimitives.ReadUInt16LittleEndian(span)),
             JsTypedArrayKind.Int32 => JsValue.Number(BinaryPrimitives.ReadInt32LittleEndian(span)),
@@ -440,19 +443,21 @@ public sealed class JsTypedArray : JsObject
 
     private void WriteNumber(int index, double n)
     {
-        var offset = CheckedOffset(index);
-        var bytes = Buffer.GetSpan();
-        var span = bytes[offset..];
+        WriteNumber(Buffer.GetSpan(CheckedOffset(index)), n);
+    }
+
+    internal void WriteNumber(Span<byte> span, double n)
+    {
         switch (Kind)
         {
             case JsTypedArrayKind.Int8:
-                bytes[offset] = unchecked((byte)(sbyte)ToInt32(n));
+                span[0] = unchecked((byte)(sbyte)ToInt32(n));
                 break;
             case JsTypedArrayKind.Uint8:
-                bytes[offset] = unchecked((byte)ToUint32(n));
+                span[0] = unchecked((byte)ToUint32(n));
                 break;
             case JsTypedArrayKind.Uint8Clamped:
-                bytes[offset] = ToUint8Clamp(n);
+                span[0] = ToUint8Clamp(n);
                 break;
             case JsTypedArrayKind.Int16:
                 BinaryPrimitives.WriteInt16LittleEndian(span, unchecked((short)ToInt32(n)));

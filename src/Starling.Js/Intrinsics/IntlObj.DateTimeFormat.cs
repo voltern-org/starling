@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using Starling.Js.Runtime;
 
@@ -133,12 +134,12 @@ public static partial class IntlObj
         ["short", "long", "shortOffset", "longOffset", "shortGeneric", "longGeneric"];
     private static readonly string[] DtfHourCycleValues = ["h11", "h12", "h23", "h24"];
 
-    private static readonly HashSet<string> SupportedCalendars = new(StringComparer.Ordinal)
-    {
+    private static readonly FrozenSet<string> SupportedCalendars = FrozenSet.ToFrozenSet(
+    [
         "buddhist", "chinese", "coptic", "dangi", "ethioaa", "ethiopic", "gregory", "hebrew",
         "indian", "islamic", "islamic-civil", "islamic-rgsa", "islamic-tbla", "islamic-umalqura",
         "iso8601", "japanese", "persian", "roc",
-    };
+    ], StringComparer.Ordinal);
 
     private static string CanonicalizeCalendarAlias(string value) => value switch
     {

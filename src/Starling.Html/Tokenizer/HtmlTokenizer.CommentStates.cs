@@ -84,12 +84,12 @@ public sealed partial class HtmlTokenizer
                 _errors.Report(HtmlParseError.EofInCdata, _line, _column);
                 if (_state == TokenizerState.CdataSectionBracket)
                 {
-                    _emitted.Enqueue(new CharacterToken(']'));
+                    EmitCharacter(']');
                 }
                 else if (_state == TokenizerState.CdataSectionEnd)
                 {
-                    _emitted.Enqueue(new CharacterToken(']'));
-                    _emitted.Enqueue(new CharacterToken(']'));
+                    EmitCharacter(']');
+                    EmitCharacter(']');
                 }
                 _emitted.Enqueue(EndOfFileToken.Instance);
                 return;
@@ -357,7 +357,7 @@ public sealed partial class HtmlTokenizer
             return;
         }
         // CDATA emits chars verbatim; NULL is not transformed.
-        _emitted.Enqueue(new CharacterToken(c));
+        EmitCharacter(c);
     }
 
     // 13.2.5.70 CDATA section bracket state
@@ -368,7 +368,7 @@ public sealed partial class HtmlTokenizer
             _state = TokenizerState.CdataSectionEnd;
             return;
         }
-        _emitted.Enqueue(new CharacterToken(']'));
+        EmitCharacter(']');
         Reconsume(c, TokenizerState.CdataSection);
     }
 
@@ -378,14 +378,14 @@ public sealed partial class HtmlTokenizer
         switch (c)
         {
             case ']':
-                _emitted.Enqueue(new CharacterToken(']'));
+                EmitCharacter(']');
                 return;
             case '>':
                 _state = TokenizerState.Data;
                 return;
         }
-        _emitted.Enqueue(new CharacterToken(']'));
-        _emitted.Enqueue(new CharacterToken(']'));
+        EmitCharacter(']');
+        EmitCharacter(']');
         Reconsume(c, TokenizerState.CdataSection);
     }
 }

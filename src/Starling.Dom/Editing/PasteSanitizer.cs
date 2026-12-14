@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
+
 namespace Starling.Dom.Editing;
 
 /// <summary>Reduces pasted markup to content that cannot run script or load active content: an allowlist of
@@ -7,28 +9,28 @@ namespace Starling.Dom.Editing;
 /// their children.</summary>
 public static class PasteSanitizer
 {
-    private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
-    {
+    private static readonly FrozenSet<string> Allowed = FrozenSet.ToFrozenSet(
+    [
         "a", "abbr", "address", "article", "aside", "b", "bdi", "bdo", "blockquote", "br", "caption", "cite",
         "code", "col", "colgroup", "dd", "del", "details", "dfn", "div", "dl", "dt", "em", "figcaption",
         "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "i", "img", "ins", "kbd", "li",
         "main", "mark", "nav", "ol", "p", "pre", "q", "rp", "rt", "ruby", "s", "samp", "section", "small", "span",
         "strong", "sub", "summary", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "time", "tr", "u", "ul",
         "var", "wbr",
-    };
+    ], StringComparer.Ordinal);
 
-    private static readonly HashSet<string> Dropped = new(StringComparer.Ordinal)
-    {
+    private static readonly FrozenSet<string> Dropped = FrozenSet.ToFrozenSet(
+    [
         "script", "style", "template", "iframe", "frame", "frameset", "object", "embed", "applet", "noscript",
         "noembed", "noframes", "title", "head", "meta", "link", "base", "xmp", "plaintext", "math", "svg",
         "audio", "video", "source", "track", "canvas", "portal", "fencedframe", "input", "textarea", "select",
         "button", "form", "dialog", "slot",
-    };
+    ], StringComparer.Ordinal);
 
-    private static readonly HashSet<string> GlobalAttributes = new(StringComparer.Ordinal)
-    {
+    private static readonly FrozenSet<string> GlobalAttributes = FrozenSet.ToFrozenSet(
+    [
         "dir", "lang", "title", "style",
-    };
+    ], StringComparer.Ordinal);
 
     /// <summary>Sanitizes <paramref name="fragment"/> in place.</summary>
     public static void Sanitize(DocumentFragment fragment)

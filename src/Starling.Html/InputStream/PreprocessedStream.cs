@@ -51,32 +51,22 @@ public sealed class PreprocessedStream
     /// </summary>
     public void Feed(ReadOnlySpan<char> chars)
     {
-        foreach (var ch in chars)
+        if (chars.IsEmpty)
         {
-            if (_pendingCr)
-            {
-                _pendingCr = false;
-                if (ch == '\n')
-                {
-                    // CRLF collapsed: emit only the '\n'.
-                    _buffer.Add('\n');
-                    continue;
-                }
-                // Standalone CR: emit '\n', fall through to process ch.
-                _buffer.Add('\n');
-            }
+            return;
+        }
 
-            switch (ch)
+        if (_pendingCr)
+        {
+            _buffer.InsertNormalized(_buffer.Count, "\n");
+            if (chars[0] == '\n')
             {
-                case '\r':
-                    _pendingCr = true;
-                    break;
-                default:
-                    // NULL is passed through; tokenizer states handle it.
-                    _buffer.Add(ch);
-                    break;
+                chars = chars[1..];
             }
         }
+
+        _pendingCr = !chars.IsEmpty && chars[^1] == '\r';
+        _buffer.InsertNormalized(_buffer.Count, _pendingCr ? chars[..^1] : chars);
     }
 
     /// <summary>
@@ -88,7 +78,7 @@ public sealed class PreprocessedStream
         if (_pendingCr)
         {
             _pendingCr = false;
-            _buffer.Add('\n');
+            _buffer.InsertNormalized(_buffer.Count, "\n");
         }
     }
 
@@ -196,33 +186,15 @@ public sealed class PreprocessedStream
             throw new InvalidOperationException("The insertion point is undefined.");
         }
 
-        var normalized = new List<int>(chars.Length);
-        for (var i = 0; i < chars.Length; i++)
-        {
-            var ch = chars[i];
-            if (ch == '\r')
-            {
-                normalized.Add('\n');
-                if (i + 1 < chars.Length && chars[i + 1] == '\n')
-                {
-                    i++;
-                }
-
-                continue;
-            }
-
-            normalized.Add(ch);
-        }
-
-        _buffer.Insert(at, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(normalized));
-        _insertionPoint = at + normalized.Count;
+        int inserted = _buffer.InsertNormalized(at, chars);
+        _insertionPoint = at + inserted;
         if (_savedInsertionPoints.Count > 0)
         {
             var saved = _savedInsertionPoints.ToArray();
             _savedInsertionPoints.Clear();
             for (var i = saved.Length - 1; i >= 0; i--)
             {
-                _savedInsertionPoints.Push(saved[i] is { } point && point >= at ? point + normalized.Count : saved[i]);
+                _savedInsertionPoints.Push(saved[i] is { } point && point >= at ? point + inserted : saved[i]);
             }
         }
     }
@@ -231,7 +203,7 @@ public sealed class PreprocessedStream
     // write costs its own length, not the length of the input after it.
     private sealed class GapBuffer
     {
-        private int[] _items = new int[256];
+        private char[] _items = new char[256];
         private int _gapStart;
         private int _gapEnd = 256;
 
@@ -239,27 +211,31 @@ public sealed class PreprocessedStream
 
         public int this[int index] => index < _gapStart ? _items[index] : _items[index + _gapEnd - _gapStart];
 
-        public void Add(int item)
-        {
-            MoveGapTo(Count);
-            if (_gapStart == _gapEnd)
-            {
-                Grow(1);
-            }
-
-            _items[_gapStart++] = item;
-        }
-
-        public void Insert(int index, ReadOnlySpan<int> items)
+        public int InsertNormalized(int index, ReadOnlySpan<char> chars)
         {
             MoveGapTo(index);
-            if (_gapEnd - _gapStart < items.Length)
+            if (_gapEnd - _gapStart < chars.Length)
             {
-                Grow(items.Length);
+                Grow(chars.Length);
             }
 
-            items.CopyTo(_items.AsSpan(_gapStart));
-            _gapStart += items.Length;
+            // The unmodified input bounds the space needed after CRLF collapse.
+            int cr;
+            while ((cr = chars.IndexOf('\r')) >= 0)
+            {
+                chars[..cr].CopyTo(_items.AsSpan(_gapStart));
+                _gapStart += cr;
+                _items[_gapStart++] = '\n';
+                chars = chars[(cr + 1)..];
+                if (!chars.IsEmpty && chars[0] == '\n')
+                {
+                    chars = chars[1..];
+                }
+            }
+
+            chars.CopyTo(_items.AsSpan(_gapStart));
+            _gapStart += chars.Length;
+            return _gapStart - index;
         }
 
         private void MoveGapTo(int index)
@@ -284,7 +260,7 @@ public sealed class PreprocessedStream
         {
             var count = Count;
             var capacity = Math.Max(_items.Length * 2, count + needed);
-            var items = new int[capacity];
+            var items = new char[capacity];
             var tail = _items.Length - _gapEnd;
             Array.Copy(_items, 0, items, 0, _gapStart);
             Array.Copy(_items, _gapEnd, items, capacity - tail, tail);

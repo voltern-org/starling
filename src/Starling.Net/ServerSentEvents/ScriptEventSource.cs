@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
 using Starling.Common;
 using Starling.Net.Csp;
 using Starling.Net.Fetch;
@@ -107,7 +108,6 @@ public sealed class ScriptEventSource
     {
         var parser = new EventStreamParser();
         var items = new List<EventStreamItem>();
-        var buffer = new byte[8192];
         try
         {
             while (!ct.IsCancellationRequested)
@@ -137,7 +137,7 @@ public sealed class ScriptEventSource
 
                 if (opened is not null)
                 {
-                    await ReadStreamAsync(opened, parser, items, buffer, host, dispatch, ct).ConfigureAwait(false);
+                    await ReadStreamAsync(opened, parser, items, host, dispatch, ct).ConfigureAwait(false);
                     parser.EndOfStream();
                     reestablished = PostReestablish(host, dispatch);
                 }
@@ -169,17 +169,19 @@ public sealed class ScriptEventSource
     }
 
     /// <summary>Reads one response to its end and posts each event.</summary>
-    private async Task ReadStreamAsync(Opened opened, EventStreamParser parser, List<EventStreamItem> items, byte[] buffer,
+    private async Task ReadStreamAsync(Opened opened, EventStreamParser parser, List<EventStreamItem> items,
         ScriptTaskHost host, Action<EventSourceEvent> dispatch, CancellationToken ct)
     {
         await using (opened.Response.ConfigureAwait(false))
         {
+            using var owner = MemoryPool<byte>.Shared.Rent(8192);
+            var buffer = owner.Memory[..8192];
             try
             {
                 int read;
                 while ((read = await opened.Body.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
                 {
-                    parser.Feed(buffer.AsSpan(0, read), items);
+                    parser.Feed(buffer.Span[..read], items);
                     foreach (var item in items)
                     {
                         if (item is EventStreamItem.Retry retry)

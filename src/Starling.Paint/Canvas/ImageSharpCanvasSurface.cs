@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
+using SixLabors.ImageSharp.PixelFormats;
 using Starling.Common.Canvas;
 using Starling.Common.Image;
 
@@ -34,7 +37,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
         _opaque = opaque;
         if (opaque)
         {
-            MakeOpaque(new Rectangle(0, 0, width, height));
+            FillOpaqueBlack();
         }
     }
 
@@ -81,7 +84,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
             }
         }
 
-        var coverage = CanvasCoverage.Fill(area, shape, rule);
+        var coverage = CanvasCoverage.Fill(area, shape, rule, retain: true);
         while (_maskBytes + bytes > budget || _masks.Count >= 32)
         {
             _maskBytes -= _masks.Dequeue().Bytes;
@@ -163,7 +166,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
             return;
         }
 
-        var coverage = CanvasCoverage.Fill(area, shape, IntersectionRule.NonZero);
+        using var coverage = CanvasCoverage.Fill(area, shape, IntersectionRule.NonZero);
         var clipCoverage = clip is null ? default : clip.Coverage.Span;
         BeginWrite();
         for (var y = area.Top; y < area.Bottom; y++)
@@ -204,37 +207,53 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
 
     public void ClearAll()
     {
-        if (_snapshot is null)
-        {
-            Array.Clear(_pixels);
-        }
-        else
+        if (_snapshot is not null)
         {
             _pixels = new byte[_pixels.Length];
             _snapshot = null;
+        }
+        else if (!_opaque)
+        {
+            _pixels.AsSpan().Clear();
         }
 
         _version = _version.Next();
         if (_opaque)
         {
-            MakeOpaque(Bounds);
+            FillOpaqueBlack();
         }
     }
 
+    private void FillOpaqueBlack()
+        => MemoryMarshal.Cast<byte, Rgba32>(_pixels).Fill(new Rgba32(0, 0, 0, 255));
+
     public CanvasClip IntersectClip(CanvasClip? current, CanvasPath path, CanvasFillRule rule)
     {
-        var mask = new byte[Width * Height];
+        byte[]? mask = null;
         if (CanvasGeometry.ToPath(path)?.AsClosedPath() is { } shape)
         {
             var area = CanvasCoverage.PixelArea(shape.Bounds, Bounds);
             if (!area.IsEmpty)
             {
-                var coverage = CanvasCoverage.Fill(area, shape, rule == CanvasFillRule.Evenodd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero);
-                for (var y = 0; y < area.Height; y++)
+                using var coverage = CanvasCoverage.Fill(area, shape, rule == CanvasFillRule.Evenodd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero, retain: area == Bounds);
+                if (area == Bounds)
                 {
-                    Array.Copy(coverage.Alpha, y * area.Width, mask, (area.Y + y) * Width + area.X, area.Width);
+                    mask = coverage.Alpha;
+                }
+                else
+                {
+                    mask = new byte[Width * Height];
+                    for (var y = 0; y < area.Height; y++)
+                    {
+                        coverage.Alpha.AsSpan(y * area.Width, area.Width).CopyTo(mask.AsSpan((area.Y + y) * Width + area.X));
+                    }
                 }
             }
+        }
+
+        if (mask is null)
+        {
+            return new CanvasClip(Width, Height, new byte[Width * Height]);
         }
 
         if (current is not null)
@@ -251,12 +270,21 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
 
     public void ReadPixels(int x, int y, int width, int height, Span<byte> destination)
     {
-        destination[..(width * height * 4)].Clear();
+        var output = destination[..(width * height * 4)];
         var area = Rectangle.Intersect(new Rectangle(x, y, width, height), Bounds);
+        if (area.Width != width || area.Height != height)
+        {
+            output.Clear();
+        }
+        else if (area.Width == Width)
+        {
+            _pixels.AsSpan(area.Top * Width * 4, output.Length).CopyTo(output);
+            return;
+        }
         for (var row = area.Top; row < area.Bottom; row++)
         {
             var target = ((row - y) * width + (area.Left - x)) * 4;
-            _pixels.AsSpan((row * Width + area.Left) * 4, area.Width * 4).CopyTo(destination[target..]);
+            _pixels.AsSpan((row * Width + area.Left) * 4, area.Width * 4).CopyTo(output[target..]);
         }
     }
 
@@ -267,10 +295,29 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
             throw new ArgumentOutOfRangeException(nameof(width), "The rectangle must lie inside the bitmap.");
         }
 
-        BeginWrite();
-        for (var row = 0; row < height; row++)
+        if (width == Width && sourceStride == width * 4)
         {
-            source.Slice(row * sourceStride, width * 4).CopyTo(_pixels.AsSpan(((y + row) * Width + x) * 4));
+            var rows = source[..(sourceStride * height)];
+            if (_snapshot is not null && height == Height)
+            {
+                // A complete replacement leaves the previous snapshot intact.
+                _pixels = rows.ToArray();
+                _snapshot = null;
+                _version = _version.Next();
+            }
+            else
+            {
+                BeginWrite();
+                rows.CopyTo(_pixels.AsSpan(y * sourceStride));
+            }
+        }
+        else
+        {
+            BeginWrite();
+            for (var row = 0; row < height; row++)
+            {
+                source.Slice(row * sourceStride, width * 4).CopyTo(_pixels.AsSpan(((y + row) * Width + x) * 4));
+            }
         }
 
         if (_opaque)
@@ -313,7 +360,6 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
         }
 
         var area = CanvasCoverage.PixelArea(deviceBounds, Bounds);
-        CoverageLayer? layer = null;
         if (ActiveShadow(state.Shadow) is { } shadow)
         {
             // The shadow lands on the bitmap only from shape pixels within its
@@ -334,13 +380,19 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
                 // Pixels of it outside the bitmap composite to nothing.
                 var union = Rectangle.Union(area, shadowArea);
                 var shared = !area.IsEmpty && (long)union.Width * union.Height <= (long)area.Width * area.Height + (long)shadowArea.Width * shadowArea.Height;
-                var source = new CoverageLayer(rasterize(shared ? union : shadowArea), sampler);
-                layer = shared ? source : null;
-                Composite(ShadowLayer(source, shadowArea, shadow.Color, dx, dy, sigma, extent), state);
+                using var coverage = rasterize(shared ? union : shadowArea);
+                var source = new CoverageLayer(coverage, sampler);
+                CompositeShadow(source, shadowArea, shadow.Color, dx, dy, sigma, extent, state);
+                if (shared)
+                {
+                    Composite(source, state);
+                    return;
+                }
             }
         }
 
-        Composite(layer ?? (area.IsEmpty ? CanvasLayer.Empty : new CoverageLayer(rasterize(area), sampler)), state);
+        using var shape = area.IsEmpty ? null : rasterize(area);
+        Composite(shape is null ? CanvasLayer.Empty : new CoverageLayer(shape, sampler), state);
     }
 
     private static CanvasShadow? ActiveShadow(CanvasShadow? shadow) =>
@@ -348,21 +400,28 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
 
     // HTML §4.12.5.1.19: the shadow is the source alpha, blurred, offset and
     // colored with the shadow color.
-    private static MaskLayer ShadowLayer(CoverageLayer source, Rectangle sourceArea, CanvasColor color, int dx, int dy, double sigma, int extent)
+    private void CompositeShadow(CoverageLayer source, Rectangle sourceArea, CanvasColor color, int dx, int dy, double sigma, int extent, CanvasDrawState state)
     {
         var area = Rectangle.Inflate(sourceArea, extent, extent);
-        var alpha = new byte[area.Width * area.Height];
-        for (var y = 0; y < sourceArea.Height; y++)
+        var length = checked(area.Width * area.Height);
+        // The padded shadow and the coverage mask are live together.
+        // Rent the exact shadow size to avoid two rounded-up frame buffers.
+        using var alpha = Configuration.Default.MemoryAllocator.Allocate<byte>(length);
+        var channel = alpha.Memory.Span;
+        if (extent != 0)
         {
-            for (var x = 0; x < sourceArea.Width; x++)
-            {
-                alpha[(y + extent) * area.Width + x + extent] = source.Alpha(sourceArea.X + x, sourceArea.Y + y);
-            }
+            channel.Clear();
         }
 
-        CanvasBlur.Blur(alpha, area.Width, area.Height, sigma);
+        for (var y = 0; y < sourceArea.Height; y++)
+        {
+            var row = channel.Slice((y + extent) * area.Width + extent, sourceArea.Width);
+            source.CopyAlpha(sourceArea.X, sourceArea.Y + y, row);
+        }
+
+        CanvasBlur.Blur(channel, area.Width, area.Height, sigma);
         area.Offset(dx, dy);
-        return new MaskLayer(area, alpha, color);
+        Composite(new MaskLayer(area, alpha.Memory, color), state);
     }
 
     private void Composite(CanvasLayer layer, CanvasDrawState state)
@@ -378,22 +437,81 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
     // An opaque bitmap shows every pixel over opaque black.
     private void MakeOpaque(Rectangle area)
     {
+        if (area.Width == Width)
+        {
+            MakeOpaque(_pixels.AsSpan(area.Top * Width * 4, area.Height * Width * 4));
+            return;
+        }
+
         for (var y = area.Top; y < area.Bottom; y++)
         {
-            for (var x = area.Left; x < area.Right; x++)
-            {
-                var o = (y * Width + x) * 4;
-                var alpha = _pixels[o + 3];
-                if (alpha == 255)
-                {
-                    continue;
-                }
+            MakeOpaque(_pixels.AsSpan((y * Width + area.Left) * 4, area.Width * 4));
+        }
+    }
 
-                _pixels[o] = (byte)((_pixels[o] * alpha + 127) / 255);
-                _pixels[o + 1] = (byte)((_pixels[o + 1] * alpha + 127) / 255);
-                _pixels[o + 2] = (byte)((_pixels[o + 2] * alpha + 127) / 255);
-                _pixels[o + 3] = 255;
+    private static void MakeOpaque(Span<byte> pixels)
+    {
+        if (Vector128.IsHardwareAccelerated)
+        {
+            if (pixels.Length >= Vector128<byte>.Count)
+            {
+                // Keep the original final pixels before overlapping stores.
+                var tail = pixels[^Vector128<byte>.Count..];
+                var last = Vector128.Create<byte>(tail);
+                while (pixels.Length >= Vector128<byte>.Count)
+                {
+                    OverBlack(Vector128.Create<byte>(pixels)).CopyTo(pixels);
+                    pixels = pixels[Vector128<byte>.Count..];
+                }
+                if (!pixels.IsEmpty)
+                {
+                    OverBlack(last).CopyTo(tail);
+                }
             }
+            else
+            {
+                OverBlackScalar(pixels);
+            }
+            return;
+        }
+
+        OverBlackScalar(pixels);
+    }
+
+    private static Vector128<byte> OverBlack(Vector128<byte> pixels)
+    {
+        var opaque = Vector128.Create((byte)0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255);
+        if ((pixels & opaque) == opaque)
+        {
+            return pixels;
+        }
+
+        var alpha = Vector128.Shuffle(pixels, Vector128.Create((byte)3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15));
+        var lower = Scale(Vector128.WidenLower(pixels), Vector128.WidenLower(alpha));
+        var upper = Scale(Vector128.WidenUpper(pixels), Vector128.WidenUpper(alpha));
+        return Vector128.Narrow(lower, upper) | opaque;
+
+        // Exact rounded division by 255 for products in [0, 255 * 255].
+        static Vector128<ushort> Scale(Vector128<ushort> color, Vector128<ushort> alpha)
+        {
+            var biased = color * alpha + Vector128.Create((ushort)128);
+            return (biased + (biased >> 8)) >> 8;
+        }
+    }
+
+    private static void OverBlackScalar(Span<byte> pixels)
+    {
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            var alpha = pixels[i + 3];
+            if (alpha == 255)
+            {
+                continue;
+            }
+            pixels[i] = (byte)((pixels[i] * alpha + 127) / 255);
+            pixels[i + 1] = (byte)((pixels[i + 1] * alpha + 127) / 255);
+            pixels[i + 2] = (byte)((pixels[i + 2] * alpha + 127) / 255);
+            pixels[i + 3] = 255;
         }
     }
 }

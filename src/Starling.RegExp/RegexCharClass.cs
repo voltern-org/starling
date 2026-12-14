@@ -17,10 +17,9 @@ public sealed class RegexCharClass
 
     public RegexCharClass(List<(int Lo, int Hi)> ranges, bool negated, bool caseInsensitive)
     {
-        _ranges = new List<(int, int)>(ranges); // copy so caller can pass cached/static lists
+        _ranges = CopyNormalizedRanges(ranges);
         Negated = negated;
         CaseInsensitive = caseInsensitive;
-        SortAndCoalesce();
         (_asciiLo, _asciiHi) = AsciiBitmap(unicode: false);
         (_asciiLoU, _asciiHiU) = caseInsensitive ? AsciiBitmap(unicode: true) : (_asciiLo, _asciiHi);
     }
@@ -125,28 +124,42 @@ public sealed class RegexCharClass
         }
     }
 
-    private void SortAndCoalesce()
+    internal static List<(int Lo, int Hi)> CopyNormalizedRanges(List<(int Lo, int Hi)> source)
     {
-        if (_ranges.Count == 0)
+        // Property tables are shared and already ordered. Keep one owned copy.
+        var ranges = new List<(int Lo, int Hi)>(source);
+        if (ranges.Count < 2)
         {
-            return;
+            return ranges;
         }
 
-        _ranges.Sort((a, b) => a.Lo.CompareTo(b.Lo));
-        var merged = new List<(int Lo, int Hi)>();
-        var cur = _ranges[0];
-        for (var i = 1; i < _ranges.Count; i++)
+        for (var i = 1; i < ranges.Count; i++)
         {
-            var r = _ranges[i];
-            if (r.Lo <= cur.Hi + 1)
+            if (ranges[i].Lo < ranges[i - 1].Lo)
             {
-                cur = (cur.Lo, System.Math.Max(cur.Hi, r.Hi));
+                ranges.Sort(static (a, b) => a.Lo.CompareTo(b.Lo));
+                break;
             }
-            else { merged.Add(cur); cur = r; }
         }
-        merged.Add(cur);
-        _ranges.Clear();
-        _ranges.AddRange(merged);
+
+        var written = 0;
+        var current = ranges[0];
+        for (var i = 1; i < ranges.Count; i++)
+        {
+            var next = ranges[i];
+            if (next.Lo <= current.Hi + 1)
+            {
+                current.Hi = Math.Max(current.Hi, next.Hi);
+            }
+            else
+            {
+                ranges[written++] = current;
+                current = next;
+            }
+        }
+        ranges[written++] = current;
+        ranges.RemoveRange(written, ranges.Count - written);
+        return ranges;
     }
 
     /// <summary><paramref name="unicode"/>: the pattern has the u or v flag,
@@ -313,31 +326,39 @@ public sealed class RegexCharClass
     /// ranges. Property names and values are case-sensitive. Returns false
     /// for names the tables do not know, which the parser reports as a
     /// SyntaxError.</summary>
-    public static bool TryGetPropertyRanges(string name, out System.Collections.Generic.List<(int, int)> ranges)
+    public static bool TryGetPropertyRanges(string name, out List<(int, int)> ranges)
     {
         lock (_propertyCache)
         {
-            if (_propertyCache.TryGetValue(name, out ranges!))
-            {
-                return true;
-            }
-
-            if (!UnicodePropertyData.TryGetRanges(name, out var pairs, out var start, out var count))
-            {
-                ranges = null!;
-                return false;
-            }
-
-            var list = new System.Collections.Generic.List<(int, int)>(count);
-            for (var i = 0; i < count; i++)
-            {
-                list.Add((pairs[(start + i) * 2], pairs[(start + i) * 2 + 1]));
-            }
-
-            _propertyCache[name] = list;
-            ranges = list;
-            return true;
+            return _propertyCache.TryGetValue(name, out ranges!) || LoadPropertyRanges(name, out ranges);
         }
+    }
+
+    internal static bool TryGetPropertyRanges(ReadOnlySpan<char> name, out List<(int, int)> ranges)
+    {
+        lock (_propertyCache)
+        {
+            var keys = _propertyCache.GetAlternateLookup<ReadOnlySpan<char>>();
+            return keys.TryGetValue(name, out ranges!) || LoadPropertyRanges(name.ToString(), out ranges);
+        }
+    }
+
+    private static bool LoadPropertyRanges(string name, out List<(int, int)> ranges)
+    {
+        if (!UnicodePropertyData.TryGetRanges(name, out var pairs, out var start, out var count))
+        {
+            ranges = null!;
+            return false;
+        }
+
+        ranges = new List<(int, int)>(count);
+        for (var i = 0; i < count; i++)
+        {
+            ranges.Add((pairs[(start + i) * 2], pairs[(start + i) * 2 + 1]));
+        }
+
+        _propertyCache[name] = ranges;
+        return true;
     }
 
     /// <summary>Range lookup for names known to exist (sequence-property

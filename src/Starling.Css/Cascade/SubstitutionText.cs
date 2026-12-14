@@ -23,17 +23,16 @@ internal static class SubstitutionText
     /// </summary>
     public static string? Substitute(string source, IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>?> values)
     {
-        var output = new StringBuilder(source.Length);
-        return TryAppend(source, values, output) ? output.ToString() : null;
+        var output = new Output(source.Length);
+        return TryAppend(source, values, ref output) ? output.Text.ToString() : null;
     }
 
     private static bool TryAppend(
         string source,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>?> values,
-        StringBuilder output)
+        ref Output output)
     {
         var tokens = CssTokenizer.TokenizeWithOffsets(source);
-        var text = tokens.Source;
         var copied = 0;
         for (var i = 0; i < tokens.Count && tokens[i].Type != CssTokenType.Eof; i++)
         {
@@ -48,17 +47,17 @@ internal static class SubstitutionText
             }
 
             var close = MatchingClose(tokens, i);
-            Append(output, text[copied..tokens.Start(i)]);
-            if (!TryAppendReference(tokens, i, close, values, output))
+            output.Append(tokens, copied, i);
+            if (!TryAppendReference(tokens, i, close, values, ref output))
             {
                 return false;
             }
 
-            copied = close < tokens.Count - 1 ? tokens.Start(close + 1) : text.Length;
+            copied = close + 1;
             i = close;
         }
 
-        Append(output, text[copied..]);
+        output.Append(tokens, copied, tokens.Count - 1);
         return true;
     }
 
@@ -67,7 +66,7 @@ internal static class SubstitutionText
         int function,
         int close,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>?> values,
-        StringBuilder output)
+        ref Output output)
     {
         var name = function + 1;
         while (name < close && tokens[name].Type == CssTokenType.Whitespace)
@@ -78,7 +77,7 @@ internal static class SubstitutionText
         if (name < close && tokens[name].Type == CssTokenType.Ident
             && values.TryGetValue(tokens[name].Value, out var value) && value is not null)
         {
-            Append(output, value is SourcedComponentValues sourced ? sourced.Text : ComputedStyle.SerializeCustomProperty(value).Trim());
+            output.Append(value is SourcedComponentValues sourced ? sourced.Text : ComputedStyle.SerializeCustomProperty(value).Trim());
             return true;
         }
 
@@ -95,14 +94,20 @@ internal static class SubstitutionText
             return false;
         }
 
-        var fallback = tokens.Source[tokens.Start(comma + 1)..tokens.Start(close)].Trim();
-        var substituted = new StringBuilder(fallback.Length);
-        if (!TryAppend(fallback, values, substituted))
+        var fallback = tokens.Source.AsSpan(tokens.Start(comma + 1)..tokens.Start(close)).Trim();
+        if (fallback.IsEmpty)
+        {
+            return true;
+        }
+
+        // A fallback is substituted independently before joining the surrounding tokens.
+        var substituted = new Output(fallback.Length);
+        if (!TryAppend(fallback.ToString(), values, ref substituted))
         {
             return false;
         }
 
-        Append(output, substituted.ToString());
+        output.Append(substituted.Text.ToString());
         return true;
     }
 
@@ -133,32 +138,103 @@ internal static class SubstitutionText
         return tokens.Count - 1;
     }
 
-    private static void Append(StringBuilder output, string piece)
+    // Keep the last token across joins, including intervening comment-only
+    // pieces. A whitespace token breaks adjacency on either side.
+    private struct Output(int capacity)
     {
-        if (piece.Length == 0)
+        public StringBuilder Text { get; } = new(capacity);
+        private CssToken? _last;
+        private int _unfinished = -1;
+        private bool _cachedUnclosed;
+        private string? _cached;
+        private CssToken _firstToken;
+        private CssToken _lastToken;
+
+        public void Append(CssTokenList tokens, int start, int end)
         {
-            return;
+            var offset = start == 0 ? 0 : tokens.Start(start);
+            var limit = end == tokens.Count - 1 ? tokens.Source.Length : tokens.Start(end);
+            if (limit <= offset)
+            {
+                return;
+            }
+
+            var piece = tokens.Source.AsSpan(offset, limit - offset);
+            var first = start < end ? tokens[start] : new CssToken(CssTokenType.Eof);
+            Join(piece, first, start < end ? tokens[end - 1] : first);
         }
 
-        if (output.Length > 0 && LastToken(output.ToString()) is { } last && FirstToken(piece) is { } first && NeedsComment(last, first))
+        public void Append(string piece)
         {
-            output.Append("/**/");
+            if (piece.Length == 0)
+            {
+                return;
+            }
+
+            if (!ReferenceEquals(_cached, piece))
+            {
+                var tokenizer = new CssTokenizer(piece);
+                _cached = piece;
+                _firstToken = _lastToken = tokenizer.NextToken();
+                while (tokenizer.NextToken() is { Type: not CssTokenType.Eof } token)
+                {
+                    _lastToken = token;
+                }
+                _cachedUnclosed = tokenizer.HasUnclosedToken;
+            }
+
+            Join(piece, _firstToken, _lastToken, _cachedUnclosed);
         }
 
-        output.Append(piece);
-    }
+        private void Join(ReadOnlySpan<char> piece, CssToken first, CssToken last, bool unclosed = false)
+        {
+            if (_last is { } previous && NeedsComment(previous, first))
+            {
+                Text.Append("/**/");
+            }
 
-    private static CssToken? FirstToken(string text)
-    {
-        var token = new CssTokenizer(text).NextToken();
-        return token.Type is CssTokenType.Eof or CssTokenType.Whitespace ? null : token;
-    }
+            int start = Text.Length;
+            Text.Append(piece);
 
-    private static CssToken? LastToken(string text)
-    {
-        var tokens = CssTokenizer.Tokenize(text);
-        var last = tokens.Count >= 2 ? tokens[^2] : default;
-        return tokens.Count >= 2 && last.Type != CssTokenType.Whitespace ? last : null;
+            // A trailing escape can absorb a character or whitespace from
+            // the next piece. The opening of a comment token can also span
+            // a join. Retokenize only the affected pieces in these cases.
+            if (_unfinished >= 0)
+            {
+                var combined = Text.ToString(_unfinished, Text.Length - _unfinished);
+                var tokenizer = new CssTokenizer(combined);
+                last = new CssToken(CssTokenType.Eof);
+                while (tokenizer.NextToken() is { Type: not CssTokenType.Eof } token)
+                {
+                    last = token;
+                }
+                start = _unfinished;
+                unclosed = tokenizer.HasUnclosedToken;
+                piece = combined;
+            }
+
+            _unfinished = unclosed || CanContinue(piece) ? start : -1;
+
+            if (last.Type != CssTokenType.Eof)
+            {
+                _last = last.Type == CssTokenType.Whitespace ? null : last;
+            }
+        }
+
+        private static bool CanContinue(ReadOnlySpan<char> text)
+        {
+            if (text[^1] == '<' || text.EndsWith("<!") || text.EndsWith("<!-"))
+            {
+                return true;
+            }
+
+            int i = text.Length - 1;
+            while (i >= 0 && text.Length - i <= 6 && char.IsAsciiHexDigit(text[i]))
+            {
+                i--;
+            }
+            return i >= 0 && text[i] == '\\';
+        }
     }
 
     // CSS Syntax 3 §9: the pairs of adjacent tokens that need a comment

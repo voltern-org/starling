@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers;
+using System.Collections.Frozen;
+using System.Text;
 
 namespace Starling.Net;
 
@@ -10,9 +12,10 @@ public sealed class MimeTypeRecord
     private static readonly SearchValues<char> TokenCodePoints =
         SearchValues.Create("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
 
-    private readonly Dictionary<string, string> _parameters;
+    private readonly Dictionary<string, string>? _parameters;
+    private string? _essence;
 
-    private MimeTypeRecord(string type, string subtype, Dictionary<string, string> parameters)
+    private MimeTypeRecord(string type, string subtype, Dictionary<string, string>? parameters)
     {
         Type = type;
         Subtype = subtype;
@@ -21,13 +24,18 @@ public sealed class MimeTypeRecord
 
     public string Type { get; }
     public string Subtype { get; }
-    public string Essence => Type + "/" + Subtype;
-    public IReadOnlyDictionary<string, string> Parameters => _parameters;
+    public string Essence => _essence ??= Type + "/" + Subtype;
+    public IReadOnlyDictionary<string, string> Parameters => _parameters is null ? FrozenDictionary<string, string>.Empty : _parameters;
 
     /// <summary>"serialize a MIME type".</summary>
     public string Serialize()
     {
-        var text = new System.Text.StringBuilder(Essence);
+        if (_parameters is null)
+        {
+            return Essence;
+        }
+
+        var text = new StringBuilder(Type).Append('/').Append(Subtype);
         foreach (var (name, value) in _parameters)
         {
             text.Append(';').Append(name).Append('=');
@@ -74,7 +82,7 @@ public sealed class MimeTypeRecord
             return null;
         }
 
-        var parameters = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string>? parameters = null;
         int position = semicolon < 0 ? rest.Length : semicolon;
         while (position < rest.Length)
         {
@@ -90,7 +98,7 @@ public sealed class MimeTypeRecord
                 position++;
             }
 
-            string name = rest[nameStart..position].ToString().ToLowerInvariant();
+            var name = rest[nameStart..position];
             if (position < rest.Length && rest[position] == ';')
             {
                 continue;
@@ -126,16 +134,21 @@ public sealed class MimeTypeRecord
                 }
             }
 
-            if (name.Length > 0 && IsToken(name) && IsQuotedStringTokens(value))
+            if (IsToken(name) && IsQuotedStringTokens(value))
             {
-                parameters.TryAdd(name, value);
+                parameters ??= new(StringComparer.Ordinal);
+                parameters.TryAdd(LowercaseToken(name), value);
             }
         }
 
-        return new MimeTypeRecord(type.ToString().ToLowerInvariant(), subtype.ToString().ToLowerInvariant(), parameters);
+        return new MimeTypeRecord(LowercaseToken(type), LowercaseToken(subtype), parameters);
     }
 
-    private static bool IsToken(ReadOnlySpan<char> value) => !value.IsEmpty && !value.ContainsAnyExcept(TokenCodePoints);
+    internal static bool IsToken(ReadOnlySpan<char> value) => !value.IsEmpty && !value.ContainsAnyExcept(TokenCodePoints);
+
+    // Token validation has already restricted these characters to ASCII.
+    internal static string LowercaseToken(ReadOnlySpan<char> token) =>
+        string.Create(token.Length, token, static (destination, source) => Ascii.ToLower(source, destination, out _));
 
     private static bool IsQuotedStringTokens(string value)
     {
@@ -153,37 +166,21 @@ public sealed class MimeTypeRecord
     // Fetch "collect an HTTP quoted string" with the extract-value flag set.
     private static string CollectQuotedString(ReadOnlySpan<char> input, ref int position)
     {
-        var value = new System.Text.StringBuilder();
+        StringBuilder? value = null;
         position++;
         while (true)
         {
-            while (position < input.Length && input[position] is not ('"' or '\\'))
+            var remaining = input[position..];
+            var stop = remaining.IndexOfAny('"', '\\');
+            if (stop < 0 || remaining[stop] == '"' || stop == remaining.Length - 1)
             {
-                value.Append(input[position++]);
+                var quoted = stop < 0 || remaining[stop] != '"' ? remaining : remaining[..stop];
+                position += stop < 0 ? remaining.Length : stop + 1;
+                return value is null ? quoted.ToString() : value.Append(quoted).ToString();
             }
 
-            if (position >= input.Length)
-            {
-                break;
-            }
-
-            char quoteOrBackslash = input[position++];
-            if (quoteOrBackslash == '\\')
-            {
-                if (position >= input.Length)
-                {
-                    value.Append('\\');
-                    break;
-                }
-
-                value.Append(input[position++]);
-            }
-            else
-            {
-                break;
-            }
+            (value ??= new StringBuilder()).Append(remaining[..stop]).Append(remaining[stop + 1]);
+            position += stop + 2;
         }
-
-        return value.ToString();
     }
 }

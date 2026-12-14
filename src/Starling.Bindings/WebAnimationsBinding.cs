@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using Starling.Bindings.Streams;
 using Starling.Loop;
@@ -30,7 +31,7 @@ internal static class WebAnimationsBinding
     // Web Animations 1 §6.6.4: the animatable properties by IDL attribute
     // name. Animation, transition and writing-direction properties are not
     // animatable.
-    private static readonly Dictionary<string, string> CssNameByIdlName = BuildIdlNames();
+    private static readonly FrozenDictionary<string, string> CssNameByIdlName = BuildIdlNames();
 
     // Keyframes and per-property value lists past this length are rejected,
     // so a script iterator cannot grow an effect without bound.
@@ -660,7 +661,7 @@ internal static class WebAnimationsBinding
         _ => NodeBindings.KebabToCamelPublic(cssName),
     };
 
-    private static Dictionary<string, string> BuildIdlNames()
+    private static FrozenDictionary<string, string> BuildIdlNames()
     {
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var cssName in PropertyRegistry.SupportedNames)
@@ -676,7 +677,7 @@ internal static class WebAnimationsBinding
             names.TryAdd(IdlName(cssName), cssName);
         }
 
-        return names;
+        return names.ToFrozenDictionary(StringComparer.Ordinal);
     }
 
     private static CompositeOperation? ParseComposite(JsRealm realm, JsValue value) => IdlMarshal.ToDomString(realm, value) switch

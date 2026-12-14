@@ -553,18 +553,21 @@ public sealed partial class HtmlTreeBuilder
     private static bool MayRunCustomElementConstructor(Element element)
         => element.LocalName.Contains('-') || element.HasAttribute("is");
 
-    private void InsertCharacter(string data)
+    private void InsertCharacter(int codePoint)
     {
-        if (data.Length == 0)
+        if (PendingTextBuffer() is { } buffer)
         {
-            return;
+            CharacterToken.AppendCodePoint(buffer, codePoint);
         }
+    }
 
+    private StringBuilder? PendingTextBuffer()
+    {
         var (parent, before) = AppropriatePlaceForInserting();
         // Never create a text node directly under the Document.
         if (parent is Document)
         {
-            return;
+            return null;
         }
 
         if (_pending.Length > 0 && (!ReferenceEquals(_pendingParent, parent) || !ReferenceEquals(_pendingBefore, before)))
@@ -573,7 +576,7 @@ public sealed partial class HtmlTreeBuilder
         }
 
         if (_pending.Length == 0) { _pendingParent = parent; _pendingBefore = before; }
-        _pending.Append(data);
+        return _pending;
     }
 
     private void FlushText()
@@ -611,11 +614,6 @@ public sealed partial class HtmlTreeBuilder
         var (parent, before) = AppropriatePlaceForInserting();
         parent.InsertBefore(_document.CreateComment(token.Data), before);
     }
-
-    private void AppendCharToken(CharacterToken c) => InsertCharacter(CodePointToString(c.CodePoint));
-
-    private static string CodePointToString(int codePoint)
-        => codePoint <= char.MaxValue ? ((char)codePoint).ToString() : char.ConvertFromUtf32(codePoint);
 
     private static bool IsWhitespaceChar(int c)
         => c is '\t' or '\n' or '\f' or '\r' or ' ';

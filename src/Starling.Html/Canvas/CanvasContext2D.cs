@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
 using Starling.Common.Canvas;
 using Starling.Common.Image;
 using Starling.Css.Geometry;
@@ -68,7 +69,7 @@ public sealed record CanvasContextSettings(bool Alpha, bool Desynchronized, bool
 /// </summary>
 public abstract class CanvasContext2D
 {
-    private static readonly Dictionary<string, CanvasCompositeOperation> CompositeOperations = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, CanvasCompositeOperation> CompositeOperations = new Dictionary<string, CanvasCompositeOperation>(StringComparer.Ordinal)
     {
         ["source-over"] = CanvasCompositeOperation.SourceOver,
         ["source-in"] = CanvasCompositeOperation.SourceIn,
@@ -96,7 +97,7 @@ public abstract class CanvasContext2D
         ["saturation"] = CanvasCompositeOperation.Saturation,
         ["color"] = CanvasCompositeOperation.Color,
         ["luminosity"] = CanvasCompositeOperation.Luminosity,
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private readonly Stack<DrawingState> _stack = new();
     private readonly CanvasPathBuilder _path = new();

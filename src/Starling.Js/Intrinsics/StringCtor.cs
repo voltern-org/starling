@@ -1,5 +1,8 @@
+using System.Buffers;
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
+using Starling.Common.Text;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
@@ -113,8 +116,8 @@ public static class StringCtor
             new IntrinsicHelpers.BulkMember("trimEnd", 0, (thisV, args) => JsValue.String(TrimJs(CoerceThisString(realm, thisV), trimStart: false, trimEnd: true))),
             new IntrinsicHelpers.BulkMember("toString", 0, (thisV, args) => JsValue.String(ThisStringValue(realm, thisV))),
             new IntrinsicHelpers.BulkMember("valueOf", 0, (thisV, args) => JsValue.String(ThisStringValue(realm, thisV))),
-            new IntrinsicHelpers.BulkMember("isWellFormed", 0, (thisV, args) => JsValue.Boolean(IsWellFormedString(CoerceThisString(realm, thisV)))),
-            new IntrinsicHelpers.BulkMember("toWellFormed", 0, (thisV, args) => JsValue.String(ToWellFormedString(CoerceThisString(realm, thisV)))),
+            new IntrinsicHelpers.BulkMember("isWellFormed", 0, (thisV, args) => JsValue.Boolean(Utf16.IsWellFormed(CoerceThisString(realm, thisV)))),
+            new IntrinsicHelpers.BulkMember("toWellFormed", 0, (thisV, args) => JsValue.String(Utf16.ToWellFormed(CoerceThisString(realm, thisV)))),
             // Annex B §B.2.2.2–.14 HTML wrapper methods.
             new IntrinsicHelpers.BulkMember("anchor", 1, (thisV, args) => CreateHtml(realm, thisV, "a", "name", args)),
             new IntrinsicHelpers.BulkMember("big", 0, (thisV, args) => CreateHtml(realm, thisV, "big", "", args)),
@@ -257,41 +260,52 @@ public static class StringCtor
             return JsValue.Char((char)ToUint16(realm, args[0]));
         }
 
-        var chars = new char[args.Length];
-        for (var i = 0; i < args.Length; i++)
+        return JsValue.String(string.Create(args.Length, (realm, args), static (chars, state) =>
         {
-            chars[i] = (char)ToUint16(realm, args[i]);
-        }
-
-        return JsValue.String(new string(chars));
+            for (var i = 0; i < chars.Length; i++)
+            {
+                chars[i] = (char)ToUint16(state.realm, state.args[i]);
+            }
+        }));
     }
 
     private static JsValue FromCodePoint(JsRealm realm, JsValue[] args)
     {
-        var sb = new StringBuilder();
-        foreach (var arg in args)
+        // Converting an argument can run script. Convert only once, in order,
+        // and reserve room for the longest possible UTF-16 representation.
+        var capacity = checked(args.Length * 2);
+        char[]? rented = null;
+        Span<char> chars = capacity <= 256 ? stackalloc char[capacity] : (rented = ArrayPool<char>.Shared.Rent(capacity));
+        try
         {
-            var n = ToNumberJs(realm, arg);
-            if (!IsIntegral(n) || n < 0 || n > 0x10FFFF)
+            var next = 0;
+            foreach (var arg in args)
             {
-                throw new JsThrow(realm.NewRangeError("Invalid code point"));
-            }
+                var n = ToNumberJs(realm, arg);
+                if (!IsIntegral(n) || n < 0 || n > 0x10FFFF)
+                {
+                    throw new JsThrow(realm.NewRangeError("Invalid code point"));
+                }
 
-            // UTF16EncodeCodePoint: lone surrogates are legal here and encode
-            // as their own code unit, so avoid ConvertFromUtf32 (it rejects them).
-            var cp = (int)n;
-            if (cp <= 0xFFFF)
-            {
-                sb.Append((char)cp);
+                // Lone surrogates are legal code points in ECMAScript.
+                if (n <= 0xFFFF)
+                {
+                    chars[next++] = (char)n;
+                }
+                else
+                {
+                    next += new Rune((int)n).EncodeToUtf16(chars[next..]);
+                }
             }
-            else
+            return next == 1 ? JsValue.Char(chars[0]) : JsValue.String(new string(chars[..next]));
+        }
+        finally
+        {
+            if (rented is not null)
             {
-                cp -= 0x10000;
-                sb.Append((char)(0xD800 + (cp >> 10)));
-                sb.Append((char)(0xDC00 + (cp & 0x3FF)));
+                ArrayPool<char>.Shared.Return(rented);
             }
         }
-        return JsValue.String(sb.ToString());
     }
 
     private static JsValue Raw(JsRealm realm, JsValue[] args)
@@ -358,13 +372,31 @@ public static class StringCtor
 
     private static JsValue Concat(JsRealm realm, JsValue thisV, JsValue[] args)
     {
-        var sb = new StringBuilder(CoerceThisString(realm, thisV));
-        foreach (var arg in args)
+        var s = CoerceThisString(realm, thisV);
+        switch (args.Length)
         {
-            sb.Append(ToStringArg(realm, arg));
+            case 0:
+                return JsValue.String(s);
+            case 1:
+                return JsValue.String(string.Concat(s, ToStringArg(realm, args[0])));
+            case 2:
+                return JsValue.String(string.Concat(s, ToStringArg(realm, args[0]), ToStringArg(realm, args[1])));
         }
 
-        return JsValue.String(sb.ToString());
+        var parts = ArrayPool<string>.Shared.Rent(args.Length + 1);
+        try
+        {
+            parts[0] = s;
+            for (var i = 0; i < args.Length; i++)
+            {
+                parts[i + 1] = ToStringArg(realm, args[i]);
+            }
+            return JsValue.String(string.Concat(parts.AsSpan(0, args.Length + 1)));
+        }
+        finally
+        {
+            ArrayPool<string>.Shared.Return(parts, clearArray: true);
+        }
     }
 
     private static JsValue EndsWith(JsRealm realm, JsValue thisV, JsValue[] args)
@@ -448,7 +480,7 @@ public static class StringCtor
         return upper ? StringCasing.ToUpperJs(s) : StringCasing.ToLowerJs(s);
     }
 
-    private static readonly HashSet<int> SoftDottedCodePoints =
+    private static readonly FrozenSet<int> SoftDottedCodePoints =
     [
         0x0069, 0x006A, 0x012F, 0x0249, 0x0268, 0x029D, 0x02B2, 0x03F3, 0x0456, 0x0458,
         0x1D62, 0x1D96, 0x1DA4, 0x1DA8, 0x1E2D, 0x1ECB, 0x2071, 0x2148, 0x2149, 0x2C7C,
@@ -552,7 +584,7 @@ public static class StringCtor
 
     private static string TurkicLower(string s)
     {
-        var sb = new System.Text.StringBuilder(s.Length);
+        var sb = new StringBuilder(s.Length);
         var skip = -1;
         for (var i = 0; i < s.Length; i++)
         {
@@ -581,7 +613,7 @@ public static class StringCtor
             }
             else
             {
-                sb.Append(StringCasing.ToLowerJs(c.ToString()));
+                StringCasing.AppendCase(sb, c, upper: false);
             }
         }
 
@@ -590,7 +622,7 @@ public static class StringCtor
 
     private static string TurkicUpper(string s)
     {
-        var sb = new System.Text.StringBuilder(s.Length);
+        var sb = new StringBuilder(s.Length);
         for (var i = 0; i < s.Length; i++)
         {
             var c = s[i];
@@ -604,7 +636,7 @@ public static class StringCtor
             }
             else
             {
-                sb.Append(StringCasing.ToUpperJs(c.ToString()));
+                StringCasing.AppendCase(sb, c, upper: true);
             }
         }
 
@@ -613,7 +645,7 @@ public static class StringCtor
 
     private static string LithuanianLower(string s)
     {
-        var sb = new System.Text.StringBuilder(s.Length + 4);
+        var sb = new StringBuilder(s.Length + 4);
         for (var i = 0; i < s.Length; i++)
         {
             var c = s[i];
@@ -638,7 +670,7 @@ public static class StringCtor
                     sb.Append("i\u0307\u0303");
                     break;
                 default:
-                    sb.Append(StringCasing.ToLowerJs(c.ToString()));
+                    StringCasing.AppendCase(sb, c, upper: false);
                     break;
             }
         }
@@ -648,7 +680,7 @@ public static class StringCtor
 
     private static string LithuanianUpper(string s)
     {
-        var sb = new System.Text.StringBuilder(s.Length);
+        var sb = new StringBuilder(s.Length);
         for (var i = 0; i < s.Length; i++)
         {
             if (s[i] == '\u0307' && IsAfterSoftDotted(s, i))
@@ -656,7 +688,7 @@ public static class StringCtor
                 continue;
             }
 
-            sb.Append(StringCasing.ToUpperJs(s[i].ToString()));
+            StringCasing.AppendCase(sb, s[i], upper: true);
         }
 
         return sb.ToString();
@@ -694,8 +726,12 @@ public static class StringCtor
 
         try
         {
-            var filler = RepeatToLength(fill, (int)(maxLength - s.Length));
-            return JsValue.String(atStart ? filler + s : s + filler);
+            return JsValue.String(string.Create((int)maxLength, (s, fill, atStart), static (result, state) =>
+            {
+                var padding = result.Length - state.s.Length;
+                state.s.CopyTo(state.atStart ? result[padding..] : result);
+                FillRepeated(state.atStart ? result[..padding] : result[state.s.Length..], state.fill);
+            }));
         }
         catch (OutOfMemoryException)
         {
@@ -724,13 +760,7 @@ public static class StringCtor
 
         try
         {
-            var sb = new StringBuilder(s.Length * (int)count);
-            for (var i = 0; i < count; i++)
-            {
-                sb.Append(s);
-            }
-
-            return JsValue.String(sb.ToString());
+            return JsValue.String(count == 1 ? s : string.Create(s.Length * (int)count, s, FillRepeated));
         }
         catch (OutOfMemoryException)
         {
@@ -780,100 +810,143 @@ public static class StringCtor
 
         var s = CoerceThisString(realm, thisV);
         var search = ToStringArg(realm, searchValue);
-        var functional = AbstractOperations.IsCallable(replacement);
-        var replStr = functional ? null : ToStringArg(realm, replacement);
-        if (!replaceAll)
+        var text = AbstractOperations.IsCallable(replacement) ? null : ToStringArg(realm, replacement);
+        var first = s.IndexOf(search, StringComparison.Ordinal);
+        if (first < 0)
         {
-            var pos = s.IndexOf(search, StringComparison.Ordinal);
-            if (pos < 0)
+            return JsValue.String(s);
+        }
+
+        // The match is constant. Only the prefix and suffix depend on position.
+        if (text is not null && text.Contains('$'))
+        {
+            if (replaceAll && (text.Contains("$`", StringComparison.Ordinal) || text.Contains("$'", StringComparison.Ordinal)))
             {
-                return JsValue.String(s);
+                return ReplaceDynamic(realm, s, search, first, replacement, text);
             }
 
-            var text = ReplacementText(realm, replacement, replStr, search, pos, s);
+            var expanded = new StringBuilder(text.Length);
+            AppendSubstitution(realm, expanded, text, search, first, s);
+            text = expanded.ToString();
+        }
+
+        if (!replaceAll)
+        {
+            text ??= CallReplacer(realm, replacement, search, first, s);
             if ((long)s.Length - search.Length + text.Length > JsValue.MaxStringLength)
             {
                 throw new JsThrow(realm.NewRangeError("Invalid string length"));
             }
 
-            return JsValue.String(string.Concat(s.AsSpan(0, pos), text, s.AsSpan(pos + search.Length)));
+            return JsValue.String(string.Concat(s.AsSpan(0, first), text, s.AsSpan(first + search.Length)));
+        }
+
+        if (text is null)
+        {
+            return ReplaceDynamic(realm, s, search, first, replacement, null);
         }
 
         if (search.Length == 0)
         {
-            var sbEmpty = new StringBuilder();
-            for (var i = 0; i <= s.Length; i++)
+            if (text.Length == 0)
             {
-                sbEmpty.Append(ReplacementText(realm, replacement, replStr, search, i, s));
-                CheckLength(realm, sbEmpty);
-                if (i < s.Length)
+                return JsValue.String(s);
+            }
+
+            var length = s.Length + (s.Length + 1L) * text.Length;
+            if (length > JsValue.MaxStringLength)
+            {
+                throw new JsThrow(realm.NewRangeError("Invalid string length"));
+            }
+
+            return JsValue.String(string.Create((int)length, (s, text), static (result, state) =>
+            {
+                state.text.CopyTo(result);
+                var offset = state.text.Length;
+                foreach (var c in state.s)
                 {
-                    sbEmpty.Append(s[i]);
+                    result[offset++] = c;
+                    state.text.CopyTo(result[offset..]);
+                    offset += state.text.Length;
                 }
-            }
-            return JsValue.String(sbEmpty.ToString());
+            }));
         }
 
-        var sb = new StringBuilder();
+        var growth = (long)text.Length - search.Length;
+        if (growth > 0 && s.Length + (s.Length / search.Length) * growth > JsValue.MaxStringLength
+            && s.Length + s.AsSpan().Count(search.AsSpan()) * growth > JsValue.MaxStringLength)
+        {
+            throw new JsThrow(realm.NewRangeError("Invalid string length"));
+        }
+
+        return JsValue.String(s.Replace(search, text, StringComparison.Ordinal));
+    }
+
+    private static JsValue ReplaceDynamic(JsRealm realm, string s, string search, int pos, JsValue replacement, string? text)
+    {
+        var result = new StringBuilder(s.Length);
         var cursor = 0;
-        while (cursor <= s.Length)
+        while (pos >= 0)
         {
-            var pos = s.IndexOf(search, cursor, StringComparison.Ordinal);
-            if (pos < 0)
+            result.Append(s, cursor, pos - cursor);
+            if (text is null)
             {
-                break;
+                result.Append(CallReplacer(realm, replacement, search, pos, s));
+            }
+            else
+            {
+                AppendSubstitution(realm, result, text, search, pos, s);
             }
 
-            sb.Append(s, cursor, pos - cursor);
-            sb.Append(ReplacementText(realm, replacement, replStr, search, pos, s));
-            CheckLength(realm, sb);
+            CheckLength(realm, result);
             cursor = pos + search.Length;
+            pos = search.Length != 0 ? s.IndexOf(search, cursor, StringComparison.Ordinal)
+                : pos < s.Length ? pos + 1 : -1;
         }
-        sb.Append(s, cursor, s.Length - cursor);
-        return JsValue.String(sb.ToString());
+        result.Append(s, cursor, s.Length - cursor);
+        CheckLength(realm, result);
+        return JsValue.String(result.ToString());
     }
 
-    private static string ReplacementText(JsRealm realm, JsValue replacement, string? replStr, string matched, int position, string whole)
+    private static string CallReplacer(JsRealm realm, JsValue replacement, string matched, int position, string whole)
     {
-        if (replStr is null)
+        var args = JsVm.RentArgs(3);
+        try
         {
-            var result = AbstractOperations.Call(realm.ActiveVm, replacement, JsValue.Undefined,
-                new[] { JsValue.String(matched), JsValue.Number(position), JsValue.String(whole) });
-            return ToStringArg(realm, result);
+            args[0] = JsValue.String(matched);
+            args[1] = JsValue.Number(position);
+            args[2] = JsValue.String(whole);
+            return ToStringArg(realm, AbstractOperations.Call(realm.ActiveVm, replacement, JsValue.Undefined, args));
         }
-        return GetSubstitution(realm, replStr, matched, position, whole);
+        finally
+        {
+            JsVm.ReturnArgs(args);
+        }
     }
 
-    private static string GetSubstitution(JsRealm realm, string replacement, string matched, int position, string whole)
+    private static void AppendSubstitution(JsRealm realm, StringBuilder result, string replacement, string matched, int position, string whole)
     {
-        if (!replacement.Contains('$'))
-        {
-            return replacement;
-        }
-
-        var sb = new StringBuilder();
         for (var i = 0; i < replacement.Length; i++)
         {
             if (replacement[i] != '$' || i + 1 >= replacement.Length)
             {
-                sb.Append(replacement[i]);
+                result.Append(replacement[i]);
                 continue;
             }
+
             var next = replacement[++i];
             switch (next)
             {
-                case '$': sb.Append('$'); break;
-                case '&': sb.Append(matched); break;
-                case '`': sb.Append(whole[..position]); break;
-                case '\'': sb.Append(whole[(position + matched.Length)..]); break;
+                case '$': result.Append('$'); break;
+                case '&': result.Append(matched); break;
+                case '`': result.Append(whole, 0, position); break;
+                case '\'': result.Append(whole.AsSpan(position + matched.Length)); break;
                 default:
-                    sb.Append('$').Append(next);
+                    result.Append('$').Append(next);
                     break;
             }
-
-            CheckLength(realm, sb);
+            CheckLength(realm, result);
         }
-        return sb.ToString();
     }
 
     private static JsValue Slice(JsRealm realm, JsValue thisV, JsValue[] args)
@@ -966,13 +1039,7 @@ public static class StringCtor
         var limit = limitArg.IsUndefined ? uint.MaxValue : ToUint32(realm, limitArg);
         if (separator.IsUndefined)
         {
-            var whole = new List<JsValue>();
-            if (limit != 0)
-            {
-                whole.Add(JsValue.String(s));
-            }
-
-            return MakeArrayLike(realm, whole);
+            return JsValue.Object(limit == 0 ? new JsArray(realm) : new JsArray(realm, JsValue.String(s)));
         }
 
         var sep = ToStringArg(realm, separator);
@@ -993,24 +1060,16 @@ public static class StringCtor
             return JsValue.Object(chars);
         }
 
-        var result = new JsArray(realm);
-        var cursor = 0;
-        while (result.Length < limit)
+        var capacity = sep.Length == 1 && limit > s.Length ? s.AsSpan().Count(sep[0]) + 1 : 0;
+        var result = new JsArray(realm, capacity);
+        foreach (var range in s.AsSpan().Split(sep.AsSpan()))
         {
-            var pos = sep.Length == 1
-                ? s.IndexOf(sep[0], cursor)
-                : s.IndexOf(sep, cursor, StringComparison.Ordinal);
-            if (pos < 0)
+            var (start, length) = range.GetOffsetAndLength(s.Length);
+            result.Push(JsValue.Substring(s, start, length));
+            if (result.Length == limit)
             {
                 break;
             }
-
-            result.Push(JsValue.String(s.Substring(cursor, pos - cursor)));
-            cursor = pos + sep.Length;
-        }
-        if (result.Length < limit)
-        {
-            result.Push(JsValue.String(s.Substring(cursor)));
         }
 
         return JsValue.Object(result);
@@ -1104,74 +1163,22 @@ public static class StringCtor
         return JsValue.String(sb.ToString());
     }
 
-    private static bool IsWellFormedString(string s)
+    private static void FillRepeated(Span<char> result, string pattern)
     {
-        for (var i = 0; i < s.Length; i++)
+        if (pattern.Length == 1)
         {
-            var c = s[i];
-            if (char.IsHighSurrogate(c))
-            {
-                if (i + 1 >= s.Length || !char.IsLowSurrogate(s[i + 1]))
-                {
-                    return false;
-                }
-
-                i++;
-            }
-            else if (char.IsLowSurrogate(c))
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static string ToWellFormedString(string s)
-    {
-        if (IsWellFormedString(s))
-        {
-            return s;
+            result.Fill(pattern[0]);
+            return;
         }
 
-        var chars = s.ToCharArray();
-        for (var i = 0; i < chars.Length; i++)
+        var written = Math.Min(pattern.Length, result.Length);
+        pattern.AsSpan(0, written).CopyTo(result);
+        while (written < result.Length)
         {
-            var c = chars[i];
-            if (char.IsHighSurrogate(c))
-            {
-                if (i + 1 < chars.Length && char.IsLowSurrogate(chars[i + 1]))
-                {
-                    i++;
-                }
-                else
-                {
-                    chars[i] = '\uFFFD';
-                }
-            }
-            else if (char.IsLowSurrogate(c))
-            {
-                chars[i] = '\uFFFD';
-            }
+            var count = Math.Min(written, result.Length - written);
+            result[..count].CopyTo(result[written..]);
+            written += count;
         }
-        return new string(chars);
-    }
-
-    // §22.1.3.21 String.prototype.split returns a genuine Array (ArrayCreate),
-    // not a bare array-like — callers do `.split(x).join(y)`, `.map(...)`, etc.,
-    // which require Array.prototype. (Was returning an ordinary object, so those
-    // methods were undefined.)
-    private static JsValue MakeArrayLike(JsRealm realm, List<JsValue> items)
-        => JsValue.Object(new JsArray(realm, items));
-
-    private static string RepeatToLength(string fill, int length)
-    {
-        var sb = new StringBuilder(length);
-        while (sb.Length < length)
-        {
-            sb.Append(fill);
-        }
-
-        return sb.ToString(0, length);
     }
 
     private static string TrimJs(string s, bool trimStart, bool trimEnd)

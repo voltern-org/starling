@@ -114,20 +114,25 @@ public readonly struct JsToken
     {
         get
         {
+            var digits = BigIntDigitSpan;
+            int count = digits.Count('_');
+            return count == 0 ? digits.ToString() : string.Create(digits.Length - count, digits,
+                static (destination, source) => CopyDigits(source, destination));
+        }
+    }
+
+    internal ReadOnlySpan<char> BigIntDigitSpan
+    {
+        get
+        {
             var text = LexemeSpan;
             if (text.IsEmpty)
             {
-                return string.Empty;
+                return default;
             }
 
-            var prefix = text.Length > 2 && text[0] == '0' && (text[1] | 0x20) is 'x' or 'o' or 'b' ? 2 : 0;
-            var digits = text[prefix..^1];
-            if (digits.IndexOf('_') < 0)
-            {
-                return digits.ToString();
-            }
-
-            return RemoveSeparators(digits);
+            int prefix = text.Length > 2 && text[0] == '0' && (text[1] | 0x20) is 'x' or 'o' or 'b' ? 2 : 0;
+            return text[prefix..^1];
         }
     }
 
@@ -232,18 +237,17 @@ public readonly struct JsToken
     private string TextSlice(int offset, int length)
         => _text.IsEmpty ? string.Empty : _text.Span.Slice(offset, length).ToString();
 
-    private static string RemoveSeparators(ReadOnlySpan<char> source)
+    internal static int CopyDigits(ReadOnlySpan<char> source, Span<char> destination)
     {
-        var chars = new char[source.Length];
         var count = 0;
         foreach (var ch in source)
         {
             if (ch != '_')
             {
-                chars[count++] = ch;
+                destination[count++] = ch;
             }
         }
-        return new string(chars, 0, count);
+        return count;
     }
 
     private enum JsTokenValueKind : byte

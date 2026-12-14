@@ -792,9 +792,12 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         var conversion = ConvertArguments(ifaceName, name, operation.Arguments);
         string call = conversion is null ? "" : $"self.{MemberName(ifaceName, name)}({string.Join(", ", conversion.Names)})";
         bool undefined = resultType.Name == "undefined";
+        // Operations that return a [NewObject] Uint8Array give up ownership of their byte[].
         // An operation's NodeList, as from querySelectorAll, is a static snapshot.
         string? result = undefined ? "JsValue.Undefined"
             : resultType is { Name: "NodeList", Nullable: false } ? $"IdlMarshal.WrapStaticNodeList(realm, {call})"
+            : resultType is { Name: "Uint8Array", Nullable: false } && operation.ExtendedAttributes.Any(static a => a.Name == "NewObject")
+                ? $"JsValue.Object(Starling.Js.Intrinsics.TypedArrayCtors.CreateUint8ArrayFromOwnedBytes(realm, {call}))"
             : Wrap(resultType, call);
         if (conversion is null || result is null)
         {

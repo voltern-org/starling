@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Starling.Css.Selectors;
 using Starling.Css.Tokenizer;
 
 namespace Starling.Css.Cssom;
@@ -52,15 +53,27 @@ public static class CssValueSerializer
 
     private static string? SpecifiedColor(string value)
     {
-        var components = new Parser.CssParser(value).ParseComponentValueList()
-            .Where(static c => c is not Parser.CssTokenValue { Token.Type: CssTokenType.Whitespace })
-            .ToList();
-        switch (components)
+        var components = new Parser.CssParser(value).ParseComponentValueList();
+        Parser.CssComponentValue? single = null;
+        for (var i = 0; i < components.Count; i++)
         {
-            case [Parser.CssTokenValue { Token: { Type: CssTokenType.Hash, Value: var hex } }]
+            if (components[i] is Parser.CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            {
+                continue;
+            }
+            if (single is not null)
+            {
+                return null;
+            }
+            single = components[i];
+        }
+
+        switch (single)
+        {
+            case Parser.CssTokenValue { Token: { Type: CssTokenType.Hash, Value: var hex } }
                 when Values.ColorParser.TryParseHex(hex, out var hexColor):
                 return hexColor.ToString();
-            case [Parser.CssFunction function] when function.Name.ToLowerInvariant() is
+            case Parser.CssFunction function when function.Name.ToLowerInvariant() is
                     "rgb" or "rgba" or "hsl" or "hsla" or "hwb" or "lab" or "lch" or "oklab" or "oklch" or "color"
                 && !ContainsFrom(function)
                 && Values.ColorParser.TryParseFunction(function.Name, function.Values, out var color):
@@ -79,17 +92,18 @@ public static class CssValueSerializer
     public static string? Canonicalize(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        var tokens = CssTokenizer.Tokenize(value);
-        var sb = new StringBuilder();
+        var tokenizer = new CssTokenizer(value);
+        var sb = new StringBuilder(Math.Min(value.Length, 4096));
         var any = false;
         var pendingWhitespace = false;
 
-        foreach (var t in tokens)
+        while (true)
         {
+            var t = tokenizer.NextToken();
             switch (t.Type)
             {
                 case CssTokenType.Eof:
-                    break;
+                    return any ? sb.ToString() : null;
                 case CssTokenType.Whitespace:
                     if (any)
                     {
@@ -120,42 +134,107 @@ public static class CssValueSerializer
                         sb.Append(' ');
                         pendingWhitespace = false;
                     }
-                    sb.Append(SerializeToken(t));
+                    AppendToken(sb, t, custom: false);
                     any = true;
                     break;
             }
         }
-
-        if (!any)
-        {
-            return null;
-        }
-
-        return sb.ToString();
     }
 
-    private static string SerializeToken(CssToken t) => t.Type switch
+    internal static void AppendToken(StringBuilder sb, in CssToken token, bool custom)
     {
-        CssTokenType.Number => SerializeNumber(t.Number),
-        CssTokenType.Percentage => SerializeNumber(t.Number) + "%",
-        CssTokenType.Dimension => SerializeNumber(t.Number) + t.Unit,
-        CssTokenType.Ident => t.Value,
-        CssTokenType.String => Selectors.SelectorSerializer.SerializeString(t.Value),
-        CssTokenType.Hash => "#" + t.Value,
-        CssTokenType.Function => t.Value + "(",
-        CssTokenType.Url => "url(" + Selectors.SelectorSerializer.SerializeString(t.Value) + ")",
-        CssTokenType.Delim => t.Delimiter.ToString(),
-        CssTokenType.Colon => ":",
-        CssTokenType.Comma => ",",
-        CssTokenType.Semicolon => ";",
-        CssTokenType.LeftParen => "(",
-        CssTokenType.RightParen => ")",
-        CssTokenType.LeftSquare => "[",
-        CssTokenType.RightSquare => "]",
-        CssTokenType.LeftBrace => "{",
-        CssTokenType.RightBrace => "}",
-        _ => t.Value,
-    };
+        switch (token.Type)
+        {
+            case CssTokenType.Number:
+            case CssTokenType.Percentage:
+            case CssTokenType.Dimension:
+                AppendNumber(sb, token.Number);
+                if (token.Type == CssTokenType.Percentage)
+                {
+                    sb.Append('%');
+                }
+                else if (token.Type == CssTokenType.Dimension)
+                {
+                    sb.Append(token.Unit);
+                }
+                break;
+            case CssTokenType.String when custom:
+                AppendCustomString(sb, token.Value);
+                break;
+            case CssTokenType.String:
+                SelectorSerializer.AppendString(sb, token.Value);
+                break;
+            case CssTokenType.Url:
+                SelectorSerializer.AppendString(sb.Append("url("), token.Value);
+                sb.Append(')');
+                break;
+            case CssTokenType.Hash: sb.Append('#').Append(token.Value); break;
+            case CssTokenType.Function: sb.Append(token.Value).Append('('); break;
+            case CssTokenType.Delim: sb.Append(token.Delimiter); break;
+            case CssTokenType.Whitespace: sb.Append(' '); break;
+            case CssTokenType.Colon: sb.Append(':'); break;
+            case CssTokenType.Comma: sb.Append(','); break;
+            case CssTokenType.Semicolon: sb.Append(';'); break;
+            case CssTokenType.LeftParen: sb.Append('('); break;
+            case CssTokenType.RightParen: sb.Append(')'); break;
+            case CssTokenType.LeftSquare: sb.Append('['); break;
+            case CssTokenType.RightSquare: sb.Append(']'); break;
+            case CssTokenType.LeftBrace: sb.Append('{'); break;
+            case CssTokenType.RightBrace: sb.Append('}'); break;
+            case CssTokenType.AtKeyword when custom: sb.Append('@').Append(token.Value); break;
+            case CssTokenType.Cdc when custom: sb.Append("-->"); break;
+            case CssTokenType.Cdo when custom: sb.Append("<!--"); break;
+            default: sb.Append(token.Value); break;
+        }
+    }
+
+    private static void AppendCustomString(StringBuilder sb, ReadOnlySpan<char> text)
+    {
+        var quote = text.Contains('"') ? '\'' : '"';
+        sb.Append(quote);
+        int escape;
+        while ((escape = text.IndexOfAny(quote, '\\')) >= 0)
+        {
+            sb.Append(text[..escape]).Append('\\').Append(text[escape]);
+            text = text[(escape + 1)..];
+        }
+        sb.Append(text).Append(quote);
+    }
+
+    private const string DecimalFormat = "0.################";
+
+    private static int FormatNumber(double value, Span<char> buffer)
+    {
+        if (value == 0)
+        {
+            buffer[0] = '0';
+            return 1;
+        }
+
+        // The round-trip format needs at most 24 characters. CSSOM writes
+        // exponential values with the decimal format instead.
+        value.TryFormat(buffer, out var length, "R", CultureInfo.InvariantCulture);
+        if (!buffer[..length].Contains('E'))
+        {
+            return length;
+        }
+
+        return value.TryFormat(buffer, out length, DecimalFormat, CultureInfo.InvariantCulture) ? length : 0;
+    }
+
+    internal static void AppendNumber(StringBuilder sb, double value)
+    {
+        Span<char> buffer = stackalloc char[32];
+        var length = FormatNumber(value, buffer);
+        if (length == 0)
+        {
+            sb.Append(value.ToString(DecimalFormat, CultureInfo.InvariantCulture));
+        }
+        else
+        {
+            sb.Append(buffer[..length]);
+        }
+    }
 
     /// <summary>Serialize a number per CSS Syntax 3 §8.2 (shortest form, no
     /// trailing zeros, leading 0 for fractions, e.g. 1.0→"1", .1→"0.1").</summary>
@@ -165,15 +244,9 @@ public static class CssValueSerializer
         {
             return "0";
         }
-        // "R" gives the shortest round-trippable form; for integers this is "5",
-        // for fractions "0.1"/"-0.5" — which matches CSS number serialization.
-        var s = n.ToString("R", CultureInfo.InvariantCulture);
-        // Guard against exponent forms for typical CSS magnitudes.
-        if (s.Contains('E') || s.Contains('e'))
-        {
-            s = n.ToString("0.################", CultureInfo.InvariantCulture);
-        }
 
-        return s;
+        Span<char> buffer = stackalloc char[32];
+        var length = FormatNumber(n, buffer);
+        return length == 0 ? n.ToString(DecimalFormat, CultureInfo.InvariantCulture) : new string(buffer[..length]);
     }
 }

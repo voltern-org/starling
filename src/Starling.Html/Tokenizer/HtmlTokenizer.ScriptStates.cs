@@ -38,12 +38,12 @@ public sealed partial class HtmlTokenizer
         switch (_state)
         {
             case TokenizerState.ScriptDataLessThanSign:
-                _emitted.Enqueue(new CharacterToken('<'));
+                EmitCharacter('<');
                 break;
             case TokenizerState.ScriptDataEndTagOpen:
             case TokenizerState.ScriptDataEscapedEndTagOpen:
-                _emitted.Enqueue(new CharacterToken('<'));
-                _emitted.Enqueue(new CharacterToken('/'));
+                EmitCharacter('<');
+                EmitCharacter('/');
                 break;
             case TokenizerState.ScriptDataEndTagName:
             case TokenizerState.ScriptDataEscapedEndTagName:
@@ -52,7 +52,7 @@ public sealed partial class HtmlTokenizer
             case TokenizerState.ScriptDataEscapedLessThanSign:
                 // "anything else" (EOF): emit the pending '<', reconsume in script
                 // data escaped → eof-in-script-html-comment-like-text.
-                _emitted.Enqueue(new CharacterToken('<'));
+                EmitCharacter('<');
                 _errors.Report(HtmlParseError.EofInScriptHtmlCommentLikeText, _line, _column);
                 break;
             case TokenizerState.ScriptDataEscapeStart:
@@ -83,10 +83,10 @@ public sealed partial class HtmlTokenizer
                 return;
             case 0:
                 _errors.Report(HtmlParseError.UnexpectedNullCharacter, _line, _column);
-                _emitted.Enqueue(new CharacterToken(0xFFFD));
+                EmitCharacter(0xFFFD);
                 return;
             default:
-                _emitted.Enqueue(new CharacterToken(c));
+                EmitCharacter(c);
                 return;
         }
     }
@@ -102,11 +102,11 @@ public sealed partial class HtmlTokenizer
                 return;
             case '!':
                 _state = TokenizerState.ScriptDataEscapeStart;
-                _emitted.Enqueue(new CharacterToken('<'));
-                _emitted.Enqueue(new CharacterToken('!'));
+                EmitCharacter('<');
+                EmitCharacter('!');
                 return;
             default:
-                _emitted.Enqueue(new CharacterToken('<'));
+                EmitCharacter('<');
                 Reconsume(c, TokenizerState.ScriptData);
                 return;
         }
@@ -122,8 +122,8 @@ public sealed partial class HtmlTokenizer
             return;
         }
 
-        _emitted.Enqueue(new CharacterToken('<'));
-        _emitted.Enqueue(new CharacterToken('/'));
+        EmitCharacter('<');
+        EmitCharacter('/');
         Reconsume(c, TokenizerState.ScriptData);
     }
 
@@ -137,7 +137,7 @@ public sealed partial class HtmlTokenizer
         if (c == '-')
         {
             _state = TokenizerState.ScriptDataEscapeStartDash;
-            _emitted.Enqueue(new CharacterToken('-'));
+            EmitCharacter('-');
             return;
         }
 
@@ -150,7 +150,7 @@ public sealed partial class HtmlTokenizer
         if (c == '-')
         {
             _state = TokenizerState.ScriptDataEscapedDashDash;
-            _emitted.Enqueue(new CharacterToken('-'));
+            EmitCharacter('-');
             return;
         }
 
@@ -164,17 +164,17 @@ public sealed partial class HtmlTokenizer
         {
             case '-':
                 _state = TokenizerState.ScriptDataEscapedDash;
-                _emitted.Enqueue(new CharacterToken('-'));
+                EmitCharacter('-');
                 return;
             case '<':
                 _state = TokenizerState.ScriptDataEscapedLessThanSign;
                 return;
             case 0:
                 _errors.Report(HtmlParseError.UnexpectedNullCharacter, _line, _column);
-                _emitted.Enqueue(new CharacterToken(0xFFFD));
+                EmitCharacter(0xFFFD);
                 return;
             default:
-                _emitted.Enqueue(new CharacterToken(c));
+                EmitCharacter(c);
                 return;
         }
     }
@@ -186,7 +186,7 @@ public sealed partial class HtmlTokenizer
         {
             case '-':
                 _state = TokenizerState.ScriptDataEscapedDashDash;
-                _emitted.Enqueue(new CharacterToken('-'));
+                EmitCharacter('-');
                 return;
             case '<':
                 _state = TokenizerState.ScriptDataEscapedLessThanSign;
@@ -194,11 +194,11 @@ public sealed partial class HtmlTokenizer
             case 0:
                 _state = TokenizerState.ScriptDataEscaped;
                 _errors.Report(HtmlParseError.UnexpectedNullCharacter, _line, _column);
-                _emitted.Enqueue(new CharacterToken(0xFFFD));
+                EmitCharacter(0xFFFD);
                 return;
             default:
                 _state = TokenizerState.ScriptDataEscaped;
-                _emitted.Enqueue(new CharacterToken(c));
+                EmitCharacter(c);
                 return;
         }
     }
@@ -209,23 +209,23 @@ public sealed partial class HtmlTokenizer
         switch (c)
         {
             case '-':
-                _emitted.Enqueue(new CharacterToken('-'));
+                EmitCharacter('-');
                 return;
             case '<':
                 _state = TokenizerState.ScriptDataEscapedLessThanSign;
                 return;
             case '>':
                 _state = TokenizerState.ScriptData;
-                _emitted.Enqueue(new CharacterToken('>'));
+                EmitCharacter('>');
                 return;
             case 0:
                 _state = TokenizerState.ScriptDataEscaped;
                 _errors.Report(HtmlParseError.UnexpectedNullCharacter, _line, _column);
-                _emitted.Enqueue(new CharacterToken(0xFFFD));
+                EmitCharacter(0xFFFD);
                 return;
             default:
                 _state = TokenizerState.ScriptDataEscaped;
-                _emitted.Enqueue(new CharacterToken(c));
+                EmitCharacter(c);
                 return;
         }
     }
@@ -245,12 +245,12 @@ public sealed partial class HtmlTokenizer
             _tempBuffer.Clear();
             AppendToTempLower(c);
             _state = TokenizerState.ScriptDataDoubleEscapeStart;
-            _emitted.Enqueue(new CharacterToken('<'));
-            _emitted.Enqueue(new CharacterToken(c));
+            EmitCharacter('<');
+            EmitCharacter(c);
             return;
         }
 
-        _emitted.Enqueue(new CharacterToken('<'));
+        EmitCharacter('<');
         Reconsume(c, TokenizerState.ScriptDataEscaped);
     }
 
@@ -264,8 +264,8 @@ public sealed partial class HtmlTokenizer
             return;
         }
 
-        _emitted.Enqueue(new CharacterToken('<'));
-        _emitted.Enqueue(new CharacterToken('/'));
+        EmitCharacter('<');
+        EmitCharacter('/');
         Reconsume(c, TokenizerState.ScriptDataEscaped);
     }
 
@@ -287,18 +287,18 @@ public sealed partial class HtmlTokenizer
         {
             case '-':
                 _state = TokenizerState.ScriptDataDoubleEscapedDash;
-                _emitted.Enqueue(new CharacterToken('-'));
+                EmitCharacter('-');
                 return;
             case '<':
                 _state = TokenizerState.ScriptDataDoubleEscapedLessThanSign;
-                _emitted.Enqueue(new CharacterToken('<'));
+                EmitCharacter('<');
                 return;
             case 0:
                 _errors.Report(HtmlParseError.UnexpectedNullCharacter, _line, _column);
-                _emitted.Enqueue(new CharacterToken(0xFFFD));
+                EmitCharacter(0xFFFD);
                 return;
             default:
-                _emitted.Enqueue(new CharacterToken(c));
+                EmitCharacter(c);
                 return;
         }
     }
@@ -310,20 +310,20 @@ public sealed partial class HtmlTokenizer
         {
             case '-':
                 _state = TokenizerState.ScriptDataDoubleEscapedDashDash;
-                _emitted.Enqueue(new CharacterToken('-'));
+                EmitCharacter('-');
                 return;
             case '<':
                 _state = TokenizerState.ScriptDataDoubleEscapedLessThanSign;
-                _emitted.Enqueue(new CharacterToken('<'));
+                EmitCharacter('<');
                 return;
             case 0:
                 _state = TokenizerState.ScriptDataDoubleEscaped;
                 _errors.Report(HtmlParseError.UnexpectedNullCharacter, _line, _column);
-                _emitted.Enqueue(new CharacterToken(0xFFFD));
+                EmitCharacter(0xFFFD);
                 return;
             default:
                 _state = TokenizerState.ScriptDataDoubleEscaped;
-                _emitted.Enqueue(new CharacterToken(c));
+                EmitCharacter(c);
                 return;
         }
     }
@@ -334,24 +334,24 @@ public sealed partial class HtmlTokenizer
         switch (c)
         {
             case '-':
-                _emitted.Enqueue(new CharacterToken('-'));
+                EmitCharacter('-');
                 return;
             case '<':
                 _state = TokenizerState.ScriptDataDoubleEscapedLessThanSign;
-                _emitted.Enqueue(new CharacterToken('<'));
+                EmitCharacter('<');
                 return;
             case '>':
                 _state = TokenizerState.ScriptData;
-                _emitted.Enqueue(new CharacterToken('>'));
+                EmitCharacter('>');
                 return;
             case 0:
                 _state = TokenizerState.ScriptDataDoubleEscaped;
                 _errors.Report(HtmlParseError.UnexpectedNullCharacter, _line, _column);
-                _emitted.Enqueue(new CharacterToken(0xFFFD));
+                EmitCharacter(0xFFFD);
                 return;
             default:
                 _state = TokenizerState.ScriptDataDoubleEscaped;
-                _emitted.Enqueue(new CharacterToken(c));
+                EmitCharacter(c);
                 return;
         }
     }
@@ -363,7 +363,7 @@ public sealed partial class HtmlTokenizer
         {
             _tempBuffer.Clear();
             _state = TokenizerState.ScriptDataDoubleEscapeEnd;
-            _emitted.Enqueue(new CharacterToken('/'));
+            EmitCharacter('/');
             return;
         }
 
@@ -385,14 +385,14 @@ public sealed partial class HtmlTokenizer
         if (IsAsciiWhitespace(c) || c == '/' || c == '>')
         {
             _state = TempBufferIsScript() ? ifScript : otherwise;
-            _emitted.Enqueue(new CharacterToken(c));
+            EmitCharacter(c);
             return;
         }
 
         if (IsAsciiAlpha(c))
         {
             AppendToTempLower(c);
-            _emitted.Enqueue(new CharacterToken(c));
+            EmitCharacter(c);
             return;
         }
 
@@ -405,5 +405,5 @@ public sealed partial class HtmlTokenizer
     }
 
     private bool TempBufferIsScript()
-        => _tempBuffer.Length == 6 && _tempBuffer.ToString() == "script";
+        => _tempBuffer.Equals("script".AsSpan());
 }

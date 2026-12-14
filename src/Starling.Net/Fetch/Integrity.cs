@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
 using System.Security.Cryptography;
 
 namespace Starling.Net.Fetch;
@@ -6,31 +7,30 @@ namespace Starling.Net.Fetch;
 /// <summary>Subresource Integrity §3.3: checks a body against integrity metadata.</summary>
 public static class Integrity
 {
+    private static readonly SearchValues<char> Whitespace = SearchValues.Create(" \t\n\f\r");
+
     /// <summary>"Do bytes match metadataList": true when the metadata has no
     /// valid entry, or when a digest of the strongest algorithm in it matches.</summary>
     public static bool Matches(ReadOnlySpan<byte> bytes, string metadata)
     {
         ArgumentNullException.ThrowIfNull(metadata);
+        var tokens = metadata.AsSpan();
         var strongest = 0;
-        var expected = new List<(int Strength, string Digest)>();
-        foreach (var token in metadata.Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries))
+        var first = 0;
+        foreach (var range in tokens.SplitAny(Whitespace))
         {
-            var dash = token.IndexOf('-', StringComparison.Ordinal);
-            if (dash < 0)
+            var token = tokens[range];
+            var dash = token.IndexOf('-');
+            var strength = dash > 0 ? Strength(token[..dash]) : 0;
+            if (strength > strongest)
             {
-                continue;
+                strongest = strength;
+                first = range.Start.Value;
+                if (strength == 512)
+                {
+                    break;
+                }
             }
-
-            var strength = Strength(token.AsSpan(0, dash));
-            if (strength == 0)
-            {
-                continue;
-            }
-
-            var value = token[(dash + 1)..];
-            var options = value.IndexOf('?', StringComparison.Ordinal);
-            expected.Add((strength, Normalize(options < 0 ? value : value[..options])));
-            strongest = Math.Max(strongest, strength);
         }
 
         if (strongest == 0)
@@ -38,15 +38,35 @@ public static class Integrity
             return true;
         }
 
-        var actual = Normalize(Convert.ToBase64String(strongest switch
+        // Hash the body once, independent of the number of candidate digests.
+        Span<byte> hash = stackalloc byte[SHA512.HashSizeInBytes];
+        var count = strongest switch
         {
-            256 => SHA256.HashData(bytes),
-            384 => SHA384.HashData(bytes),
-            _ => SHA512.HashData(bytes),
-        }));
-        foreach (var (strength, digest) in expected)
+            256 => SHA256.HashData(bytes, hash),
+            384 => SHA384.HashData(bytes, hash),
+            _ => SHA512.HashData(bytes, hash),
+        };
+        Span<char> encoded = stackalloc char[(SHA512.HashSizeInBytes + 2) / 3 * 4];
+        Convert.TryToBase64Chars(hash[..count], encoded, out var written);
+        var actual = encoded[..written].TrimEnd('=');
+        tokens = tokens[first..];
+        foreach (var range in tokens.SplitAny(Whitespace))
         {
-            if (strength == strongest && digest == actual)
+            var token = tokens[range];
+            var dash = token.IndexOf('-');
+            if (dash <= 0 || Strength(token[..dash]) != strongest)
+            {
+                continue;
+            }
+
+            var digest = token[(dash + 1)..];
+            var options = digest.IndexOf('?');
+            if (options >= 0)
+            {
+                digest = digest[..options];
+            }
+
+            if (MatchesDigest(digest.TrimEnd('='), actual))
             {
                 return true;
             }
@@ -62,5 +82,22 @@ public static class Integrity
         : 0;
 
     // base64 and base64url spell the same digest.
-    private static string Normalize(string digest) => digest.TrimEnd('=').Replace('-', '+').Replace('_', '/');
+    private static bool MatchesDigest(ReadOnlySpan<char> digest, ReadOnlySpan<char> actual)
+    {
+        if (digest.Length != actual.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < digest.Length; i++)
+        {
+            var c = digest[i] switch { '-' => '+', '_' => '/', var other => other };
+            if (c != actual[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }

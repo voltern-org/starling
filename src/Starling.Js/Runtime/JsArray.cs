@@ -60,6 +60,10 @@ public sealed class JsArray : JsObject
 
     public JsArray(JsRealm realm) : base(realm.ArrayPrototype) { _realm = realm; UseArrayStorage(); }
 
+    /// <summary>Takes exclusive ownership of a fully populated dense array.</summary>
+    internal static JsArray FromOwnedElements(JsRealm realm, JsValue[] items)
+        => new(realm) { _items = new ElementStore(items), _length = (uint)items.Length };
+
     internal JsArray(JsRealm realm, JsValue onlyElement) : this(realm)
     {
         _items = new ElementStore(onlyElement);
@@ -441,6 +445,18 @@ public sealed class JsArray : JsObject
         }
 
         items = _items.AsSpan();
+        return true;
+    }
+
+    /// <summary>Overwrite an existing writable dense prefix. Recheck after
+    /// comparators have had a chance to change the receiver.</summary>
+    internal bool TryOverwriteDensePrefix(ReadOnlySpan<JsValue> values)
+    {
+        if (!IsPlainDense || values.Length > _items.Count)
+        {
+            return false;
+        }
+        values.CopyTo(_items.AsSpan());
         return true;
     }
 
@@ -1332,6 +1348,12 @@ public sealed class JsArray : JsObject
             Count = 0;
         }
 
+        public ElementStore(JsValue[] items)
+        {
+            _buf = items;
+            Count = items.Length;
+        }
+
         public ElementStore(JsValue onlyElement)
         {
             _buf = [onlyElement];
@@ -1346,7 +1368,7 @@ public sealed class JsArray : JsObject
             set => _buf[_head + index] = value;
         }
 
-        public ReadOnlySpan<JsValue> AsSpan() => _buf.AsSpan(_head, Count);
+        public Span<JsValue> AsSpan() => _buf.AsSpan(_head, Count);
 
         public void EnsureCapacity(int capacity)
         {

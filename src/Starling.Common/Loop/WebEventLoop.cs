@@ -13,19 +13,18 @@ public sealed class WebEventLoop
     // stays in the heap and is skipped when it reaches the top.
     private readonly HashSet<int> _liveTimers = [];
     private readonly Queue<Action> _microtasks = new();
-    // HTML "run the animation frame callbacks": the handles are snapshotted at
-    // the top of RunFrame, so a callback scheduled during the run waits for the
-    // next frame, and a callback cancelled during the run does not run.
-    private readonly List<int> _animationOrder = [];
-    private readonly Dictionary<int, Action<double>> _animationCallbacks = [];
+    private AnimationBatch _pendingAnimations = new();
+    private AnimationBatch? _runningAnimations;
+    private AnimationBatch? _spareAnimations;
     // HTML "update the rendering" steps that run once, before the animation
     // frame callbacks of the next frame.
-    private readonly List<Action> _renderingSteps = new();
-    // requestIdleCallback §4: requests wait in the first list and move to the
-    // second when an idle period starts, so a request made by an idle callback
-    // waits for the next period.
-    private readonly List<IdleCallback> _idleRequests = new();
-    private readonly List<IdleCallback> _runnableIdleCallbacks = new();
+    private List<Action> _renderingSteps = [];
+    private List<Action>? _spareSteps;
+    // The two queues hold only handles. Removing a callback releases its references
+    // immediately, whether the timeout or the idle period got to it first.
+    private readonly Dictionary<int, Action<IdleDeadline>> _idleCallbacks = [];
+    private readonly Queue<IdleRequest> _idleRequests = new();
+    private readonly PriorityQueue<int, TimerKey> _idleTimeouts = new();
     // Includes the real time that script has used in tasks, so it can fall between whole milliseconds.
     private double _nowMs;
     private double _taskTimeMs;
@@ -74,8 +73,21 @@ public sealed class WebEventLoop
     public int PendingMicrotaskCount => _microtasks.Count;
     /// <summary>Animation frame callbacks and rendering steps that wait for
     /// the next frame.</summary>
-    public int PendingAnimationFrameCount => _animationCallbacks.Count + _renderingSteps.Count;
-    public int PendingIdleCallbackCount => _idleRequests.Count + _runnableIdleCallbacks.Count;
+    public int PendingAnimationFrameCount
+    {
+        get
+        {
+            int count = _pendingAnimations.Remaining + _renderingSteps.Count;
+            for (var running = _runningAnimations; running is not null; running = running.Outer)
+            {
+                count += running.Remaining;
+            }
+
+            return count;
+        }
+    }
+
+    public int PendingIdleCallbackCount => _idleCallbacks.Count;
 
     /// <summary>The clock time with its fraction of a millisecond.</summary>
     public double PreciseNowMilliseconds
@@ -166,10 +178,14 @@ public sealed class WebEventLoop
         // Cleared entries wait in the heap until they reach the top. Rebuild
         // it when they outnumber the live ones, so set-then-clear loops with
         // long delays do not grow it without bound.
-        if (_timers.Count > 1024 && _timers.Count > 2 * _liveTimers.Count)
+        if (_liveTimers.Count == 0)
+        {
+            _timers.Clear();
+        }
+        else if (_timers.Count > 1024 && _timers.Count > 2 * _liveTimers.Count)
         {
             var live = new List<(TimerTask, TimerKey)>(_liveTimers.Count);
-            while (_timers.TryDequeue(out var task, out var key))
+            foreach (var (task, key) in _timers.UnorderedItems)
             {
                 if (_liveTimers.Contains(task.Id))
                 {
@@ -177,6 +193,7 @@ public sealed class WebEventLoop
                 }
             }
 
+            _timers.Clear();
             _timers.EnqueueRange(live);
         }
 
@@ -190,8 +207,7 @@ public sealed class WebEventLoop
     {
         ArgumentNullException.ThrowIfNull(callback);
         var id = _nextRafId++;
-        _animationOrder.Add(id);
-        _animationCallbacks.Add(id, callback);
+        _pendingAnimations.Add(id, callback);
         return id;
     }
 
@@ -207,7 +223,23 @@ public sealed class WebEventLoop
     /// <summary>Cancel a pending rAF callback by handle, including one that
     /// the running frame has not reached yet. Returns true if a pending
     /// callback was removed.</summary>
-    public bool CancelAnimationFrame(int handle) => _animationCallbacks.Remove(handle);
+    public bool CancelAnimationFrame(int handle)
+    {
+        if (_pendingAnimations.Cancel(handle))
+        {
+            return true;
+        }
+
+        for (var running = _runningAnimations; running is not null; running = running.Outer)
+        {
+            if (running.Cancel(handle))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Schedule <paramref name="callback"/> for the next idle period:
     /// the end of a <see cref="RunFrame(double)"/> that leaves time before the next
@@ -220,15 +252,61 @@ public sealed class WebEventLoop
         ArgumentNullException.ThrowIfNull(callback);
         var id = _nextIdleCallbackId++;
         SyncClock();
-        double? timeoutAt = timeoutMilliseconds is > 0 ? _nowMs + timeoutMilliseconds.Value : null;
-        _idleRequests.Add(new IdleCallback(id, callback, timeoutAt));
+        var timeoutAt = timeoutMilliseconds is > 0 ? _nowMs + timeoutMilliseconds.Value : double.PositiveInfinity;
+        var key = new TimerKey(timeoutAt, _sequence++);
+        _idleCallbacks.Add(id, callback);
+        _idleRequests.Enqueue(new IdleRequest(id, key));
+        if (timeoutMilliseconds is > 0)
+        {
+            _idleTimeouts.Enqueue(id, key);
+        }
+
         return id;
     }
 
     /// <summary>Cancel a pending idle callback by handle. Returns true if one
     /// was removed.</summary>
-    public bool CancelIdleCallback(int handle) =>
-        _idleRequests.RemoveAll(c => c.Id == handle) + _runnableIdleCallbacks.RemoveAll(c => c.Id == handle) > 0;
+    public bool CancelIdleCallback(int handle)
+    {
+        if (!_idleCallbacks.Remove(handle))
+        {
+            return false;
+        }
+
+        TrimIdleQueues();
+        return true;
+    }
+
+    // Limit the space used by cancelled handles even if no idle period starts.
+    private void TrimIdleQueues()
+    {
+        if (_idleCallbacks.Count == 0)
+        {
+            _idleRequests.Clear();
+            _idleTimeouts.Clear();
+            return;
+        }
+
+        int limit = Math.Max(1024, 2 * _idleCallbacks.Count);
+        if (_idleRequests.Count <= limit && _idleTimeouts.Count <= limit)
+        {
+            return;
+        }
+
+        _idleTimeouts.Clear();
+        for (int remaining = _idleRequests.Count; remaining > 0; remaining--)
+        {
+            var request = _idleRequests.Dequeue();
+            if (_idleCallbacks.ContainsKey(request.Id))
+            {
+                _idleRequests.Enqueue(request);
+                if (double.IsFinite(request.Key.DueMilliseconds))
+                {
+                    _idleTimeouts.Enqueue(request.Id, request.Key);
+                }
+            }
+        }
+    }
 
     /// <summary>Drop every pending timer, animation frame callback, idle
     /// callback and microtask. A discarded document's tasks never run.</summary>
@@ -236,10 +314,15 @@ public sealed class WebEventLoop
     {
         _timers.Clear();
         _liveTimers.Clear();
-        _animationOrder.Clear();
-        _animationCallbacks.Clear();
+        _pendingAnimations.Clear();
+        for (var running = _runningAnimations; running is not null; running = running.Outer)
+        {
+            running.Clear();
+        }
+
         _idleRequests.Clear();
-        _runnableIdleCallbacks.Clear();
+        _idleTimeouts.Clear();
+        _idleCallbacks.Clear();
         _microtasks.Clear();
     }
 
@@ -319,7 +402,10 @@ public sealed class WebEventLoop
         SyncClock();
         _nowMs = Math.Max(_nowMs, nowMs);
         nowMs = _nowMs;
-        RunTimedOutIdleCallbacks();
+        if (_idleTimeouts.Count != 0)
+        {
+            RunTimedOutIdleCallbacks();
+        }
 
         // HTML "update the rendering": update animations and send events, then
         // run the fullscreen steps, then the animation frame callbacks.
@@ -329,36 +415,128 @@ public sealed class WebEventLoop
             DrainMicrotasks();
         }
 
-        if (_renderingSteps.Count > 0)
+        if (_renderingSteps.Count == 1)
         {
-            var steps = _renderingSteps.ToArray();
+            var step = _renderingSteps[0];
             _renderingSteps.Clear();
+            step();
+            DrainMicrotasks();
+        }
+        else if (_renderingSteps.Count > 1)
+        {
+            RunRenderingSteps();
+        }
+
+        if (_pendingAnimations.Remaining > 0)
+        {
+            RunAnimationCallbacks(nowMs);
+        }
+
+        DrainMicrotasks();
+        RunIdlePeriod();
+    }
+
+    private void RunRenderingSteps()
+    {
+        var steps = _renderingSteps;
+        _renderingSteps = _spareSteps ?? [];
+        _spareSteps = null;
+        try
+        {
             foreach (var step in steps)
             {
                 step();
                 DrainMicrotasks();
             }
         }
-
-        if (_animationOrder.Count > 0)
+        finally
         {
-            var snapshot = _animationOrder.ToArray();
-            _animationOrder.Clear();
-            var timestamp = (double)nowMs;
-            foreach (var handle in snapshot)
-            {
-                if (!_animationCallbacks.Remove(handle, out var callback))
-                {
-                    continue;
-                }
+            steps.Clear();
+            _spareSteps = steps;
+        }
+    }
 
-                callback(timestamp);
-                DrainMicrotasks();
+    private void RunAnimationCallbacks(double nowMs)
+    {
+        // Detach this batch so only a later frame can run newly scheduled callbacks.
+        var batch = _pendingAnimations;
+        _pendingAnimations = _spareAnimations ?? new AnimationBatch();
+        _spareAnimations = null;
+        batch.Outer = _runningAnimations;
+        _runningAnimations = batch;
+        try
+        {
+            for (int i = 0; i < batch.Callbacks.Count; i++)
+            {
+                if (batch.Take(i) is { } callback)
+                {
+                    callback(nowMs);
+                    DrainMicrotasks();
+                }
             }
         }
+        finally
+        {
+            _runningAnimations = batch.Outer;
+            batch.Outer = null;
+            batch.Clear();
+            _spareAnimations = batch;
+        }
+    }
 
-        DrainMicrotasks();
-        RunIdlePeriod();
+    // Handles in one batch are consecutive. A cancelled slot stays in place so
+    // later handles still address their original callbacks, even in a nested frame.
+    private sealed class AnimationBatch
+    {
+        private int _firstHandle;
+        public List<Action<double>?> Callbacks { get; } = [];
+        public int Remaining { get; private set; }
+        public AnimationBatch? Outer { get; set; }
+
+        public void Add(int handle, Action<double> callback)
+        {
+            if (Callbacks.Count == 0)
+            {
+                _firstHandle = handle;
+            }
+
+            Callbacks.Add(callback);
+            Remaining++;
+        }
+
+        public bool Cancel(int handle)
+        {
+            int index = unchecked(handle - _firstHandle);
+            if ((uint)index >= (uint)Callbacks.Count || Take(index) is null)
+            {
+                return false;
+            }
+
+            if (Remaining == 0)
+            {
+                Clear();
+            }
+
+            return true;
+        }
+
+        public Action<double>? Take(int index)
+        {
+            var callback = Callbacks[index];
+            if (callback is not null)
+            {
+                Callbacks[index] = null;
+                Remaining--;
+            }
+
+            return callback;
+        }
+
+        public void Clear()
+        {
+            Callbacks.Clear();
+            Remaining = 0;
+        }
     }
 
     /// <summary>Drain microtasks, then run the timers due at the current
@@ -426,32 +604,20 @@ public sealed class WebEventLoop
     // timeout first.
     private void RunTimedOutIdleCallbacks()
     {
-        if (PendingIdleCallbackCount == 0)
+        while (_idleTimeouts.TryPeek(out int handle, out var key) && key.DueMilliseconds <= _nowMs)
         {
-            return;
-        }
-
-        while (NextTimedOutIdleCallback() is { } callback)
-        {
-            CancelIdleCallback(callback.Id);
-            callback.Callback(new IdleDeadline(0, didTimeout: true));
-            DrainMicrotasks();
-        }
-    }
-
-    private IdleCallback? NextTimedOutIdleCallback()
-    {
-        IdleCallback? next = null;
-        foreach (var callback in _runnableIdleCallbacks.Concat(_idleRequests))
-        {
-            if (callback.TimeoutAtMilliseconds <= _nowMs
-                && (next is null || callback.TimeoutAtMilliseconds < next.Value.TimeoutAtMilliseconds))
+            _idleTimeouts.Dequeue();
+            if (_idleCallbacks.Remove(handle, out var callback))
             {
-                next = callback;
+                callback(new IdleDeadline(0, didTimeout: true));
+                DrainMicrotasks();
             }
         }
 
-        return next;
+        if (_idleRequests.Count > _idleCallbacks.Count)
+        {
+            TrimIdleQueues();
+        }
     }
 
     // requestIdleCallback §5.1 and §5.2: the idle period lasts until the next
@@ -476,15 +642,19 @@ public sealed class WebEventLoop
             return;
         }
 
-        _runnableIdleCallbacks.AddRange(_idleRequests);
-        _idleRequests.Clear();
-        while (_runnableIdleCallbacks.Count > 0)
+        // Requests made by these callbacks wait for a later idle period.
+        long end = _sequence;
+        while (_idleRequests.TryPeek(out var request) && request.Key.Sequence < end)
         {
-            var callback = _runnableIdleCallbacks[0];
-            _runnableIdleCallbacks.RemoveAt(0);
-            callback.Callback(new IdleDeadline(deadline - _nowMs, didTimeout: false));
-            DrainMicrotasks();
+            _idleRequests.Dequeue();
+            if (_idleCallbacks.Remove(request.Id, out var callback))
+            {
+                callback(new IdleDeadline(deadline - _nowMs, didTimeout: false));
+                DrainMicrotasks();
+            }
         }
+
+        TrimIdleQueues();
     }
 
     private double? NextLiveTimerDue()
@@ -512,7 +682,7 @@ public sealed class WebEventLoop
 
     private readonly record struct TimerTask(int Id, Action Callback, int NestingLevel);
 
-    private readonly record struct IdleCallback(int Id, Action<IdleDeadline> Callback, double? TimeoutAtMilliseconds);
+    private readonly record struct IdleRequest(int Id, TimerKey Key);
 
     private readonly record struct TimerKey(double DueMilliseconds, long Sequence) : IComparable<TimerKey>
     {

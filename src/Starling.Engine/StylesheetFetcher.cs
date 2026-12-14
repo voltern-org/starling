@@ -120,7 +120,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         // I/O overlaps). Pass 2 awaits them all, then records each sheet against
         // its element in document order.
         var pending = new List<(Element Link, StarlingUrl Url, Task<FetchedSheet?> Task)>();
-        foreach (var link in document.GetElementsByTagName("link"))
+        foreach (var link in document.ElementsByTagName("link"))
         {
             ct.ThrowIfCancellationRequested();
 

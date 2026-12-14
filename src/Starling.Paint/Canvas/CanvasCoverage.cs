@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
 using System.Numerics;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -10,12 +11,29 @@ namespace Starling.Paint.Canvas;
 
 /// <summary>Antialiased coverage of a shape over a device-pixel rectangle,
 /// one byte per pixel, row by row.</summary>
-internal sealed class CanvasCoverage
+internal sealed class CanvasCoverage : IDisposable
 {
-    private CanvasCoverage(Rectangle area, byte[] alpha)
+    private bool _pooled;
+
+    private CanvasCoverage(Rectangle area, bool retain)
     {
         Area = area;
-        Alpha = alpha;
+        var length = checked(area.Width * area.Height);
+        _pooled = !retain && length >= 1024;
+        Alpha = _pooled ? ArrayPool<byte>.Shared.Rent(length) : new byte[length];
+        if (_pooled)
+        {
+            Alpha.AsSpan(0, length).Clear();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_pooled)
+        {
+            _pooled = false;
+            ArrayPool<byte>.Shared.Return(Alpha);
+        }
     }
 
     public Rectangle Area { get; }
@@ -25,31 +43,40 @@ internal sealed class CanvasCoverage
     /// <summary>Rasterizes what <paramref name="draw"/> paints in white over
     /// <paramref name="area"/>. <paramref name="toDevice"/> maps drawing
     /// coordinates to device pixels.</summary>
-    public static CanvasCoverage Rasterize(Rectangle area, Matrix4x4 toDevice, IntersectionRule rule, Action<DrawingCanvas> draw)
+    public static CanvasCoverage Rasterize(Rectangle area, Matrix4x4 toDevice, IntersectionRule rule, Action<DrawingCanvas> draw, bool retain = false)
     {
-        var alpha = new byte[area.Width * area.Height];
-        if (alpha.Length == 0)
+        var coverage = new CanvasCoverage(area, retain);
+        if (area.IsEmpty)
         {
-            return new CanvasCoverage(area, alpha);
+            return coverage;
         }
 
-        using var mask = Image.WrapMemory<L8>(alpha.AsMemory(), area.Width, area.Height);
-        var options = new DrawingOptions
+        try
         {
-            Transform = toDevice * Matrix4x4.CreateTranslation(-area.X, -area.Y, 0),
-            IntersectionRule = rule,
-        };
-        mask.Mutate(context => context.Paint(canvas =>
+            var pixels = coverage.Alpha.AsMemory(0, area.Width * area.Height);
+            using var mask = Image.WrapMemory<L8>(pixels, area.Width, area.Height);
+            var options = new DrawingOptions
+            {
+                Transform = toDevice * Matrix4x4.CreateTranslation(-area.X, -area.Y, 0),
+                IntersectionRule = rule,
+            };
+            mask.Mutate(context => context.Paint(canvas =>
+            {
+                canvas.Save(options);
+                draw(canvas);
+                canvas.Restore();
+            }));
+            return coverage;
+        }
+        catch
         {
-            canvas.Save(options);
-            draw(canvas);
-            canvas.Restore();
-        }));
-        return new CanvasCoverage(area, alpha);
+            coverage.Dispose();
+            throw;
+        }
     }
 
-    public static CanvasCoverage Fill(Rectangle area, IPath path, IntersectionRule rule) =>
-        Rasterize(area, Matrix4x4.Identity, rule, canvas => canvas.Fill(CoverageBrush.Instance, path));
+    public static CanvasCoverage Fill(Rectangle area, IPath path, IntersectionRule rule, bool retain = false) =>
+        Rasterize(area, Matrix4x4.Identity, rule, canvas => canvas.Fill(CoverageBrush.Instance, path), retain);
 
     // Each path paints once onto an empty L8 mask. Its scanline already contains
     // the result of blending white over black, including antialiased edges.

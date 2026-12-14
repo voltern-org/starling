@@ -38,10 +38,6 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
     // The src and srcset of each <img> whose selected source failed to fetch or decode.
     private readonly Dictionary<Element, (string? Src, string? Srcset)> _failed = [];
-    // Concurrent because FetchAllAsync / FetchBackgroundsAsync start multiple
-    // decodes in parallel; their cache writes (on the network/decode
-    // continuation) can race.
-    private readonly ConcurrentDictionary<string, ImageSource> _byUrl = new(StringComparer.Ordinal);
 
     // Advances on each fetched image or frame raster. An inline SVG raster
     // follows its subtree, which a later layout from scratch would see the same way.
@@ -70,7 +66,6 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     // fetch still registering on its token would fail.
     private CancellationTokenSource _liveScope;
     private readonly ConcurrentQueue<string> _missedCssUrls = new();
-    private readonly ConcurrentDictionary<string, byte> _requestedCssUrls = new(StringComparer.Ordinal);
     private volatile bool _disposed;
     private readonly FetchClient _client;
 
@@ -200,25 +195,28 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         // The fetcher's prefetch pass keys the cache by absolute URL string;
         // the paint pipeline calls this with the verbatim CSS url() value, so
         // we look up by the same key the resolver code stored.
-        if (_byUrl.TryGetValue(url, out var cached))
+        lock (_cacheLock)
         {
-            Touch(cached, fromCss: true);
-            image = cached;
-            return true;
-        }
+            if (_byUrl.TryGetValue(url, out var node))
+            {
+                Touch(node, fromCss: true);
+                image = node.Value.Image;
+                return true;
+            }
 
-        // A scripted page fetches a CSS image the first time layout or paint asks for it.
-        if (_live is not null && _requestedCssUrls.TryAdd(url, 0))
-        {
-            _missedCssUrls.Enqueue(url);
+            // A scripted page fetches a CSS image the first time layout or paint asks for it.
+            if (_live is not null && _requestedCssUrls.Add(url))
+            {
+                _missedCssUrls.Enqueue(url);
+            }
         }
 
         image = null!;
         return false;
     }
 
-    public async Task FetchAllAsync(Document document, CancellationToken ct)
-        => await FetchAllAsync(document, viewportWidthCssPx: 0, fontSizeCssPx: 16, deviceScale: 1, ct).ConfigureAwait(false);
+    public Task FetchAllAsync(Document document, CancellationToken ct)
+        => FetchAllAsync(document, viewportWidthCssPx: 0, fontSizeCssPx: 16, deviceScale: 1, ct);
 
     /// <summary>
     /// Fetch every <c>&lt;img&gt;</c> and <c>&lt;video poster&gt;</c> in the document. When an element has
@@ -229,12 +227,31 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// candidate's pixel density. <paramref name="waitForFetches"/> waits for the fetches, so a load that
     /// shares the page with its host records the results in its own turn; null awaits them.
     /// </summary>
-    public async Task FetchAllAsync(
+    public Task FetchAllAsync(
         Document document,
         double viewportWidthCssPx, double fontSizeCssPx, double deviceScale,
         CancellationToken ct, Func<Task, Task>? waitForFetches = null)
     {
-        ArgumentNullException.ThrowIfNull(document);
+        if (document is null)
+        {
+            return Task.FromException(new ArgumentNullException(nameof(document)));
+        }
+
+        var images = document.ElementsByTagName("img");
+        var videos = document.ElementsByTagName("video");
+        if (_frames is null && waitForFetches is null && images.Count == 0 && videos.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        return FetchElementsAsync(document, images, videos, viewportWidthCssPx, fontSizeCssPx, deviceScale, ct, waitForFetches);
+    }
+
+    private async Task FetchElementsAsync(
+        Document document, LiveElementCollection images, LiveElementCollection videos,
+        double viewportWidthCssPx, double fontSizeCssPx, double deviceScale,
+        CancellationToken ct, Func<Task, Task>? waitForFetches)
+    {
         StarlingUrl baseUrl = document.BaseUrl;
 
         // Two-pass fetch so the images download in parallel instead of one
@@ -243,8 +260,9 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         // selection, URL resolve, cache probe — still runs sequentially here;
         // only the network I/O + decode overlap). Pass 2 awaits them all, then
         // records the resolved intrinsic sizes against each element.
-        var pending = new List<(Element Img, double Density, Task<ImageSource?> Task)>();
-        foreach (var img in document.GetElementsByTagName("img"))
+        var loads = new PageLoop.PendingLoads();
+        List<(Element Img, double Density, Task<ImageSource?> Task)>? pending = null;
+        foreach (var img in images)
         {
             ct.ThrowIfCancellationRequested();
             // After the live loads stop, a one-shot render still fetches the
@@ -274,12 +292,14 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((img, density, DecodeOrNullAsync(absolute, HtmlImageElements.CorsMode(img), Js.Hosting.DocumentReferrers.ForElement(img), ct)));
+            var load = DecodeOrNullAsync(absolute, HtmlImageElements.CorsMode(img), Js.Hosting.DocumentReferrers.ForElement(img), ct);
+            (pending ??= []).Add((img, density, load));
+            loads.Add(load);
         }
 
         // HTML §4.8.9: a <video>'s poster supplies its natural size and the
         // picture it paints. Media data is never fetched.
-        foreach (var video in document.GetElementsByTagName("video"))
+        foreach (var video in videos)
         {
             ct.ThrowIfCancellationRequested();
             var poster = video.GetAttribute("poster");
@@ -295,15 +315,22 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((video, 1, DecodeOrNullAsync(absolute, _client.ReferrerPolicy.Value, ct)));
+            var load = DecodeOrNullAsync(absolute, _client.ReferrerPolicy.Value, ct);
+            (pending ??= []).Add((video, 1, load));
+            loads.Add(load);
         }
 
-        var frames = _frames?.LoadAllAsync(document, ct) ?? Task.CompletedTask;
+        if (_frames is not null)
+        {
+            loads.Add(_frames.LoadAllAsync(document, ct));
+        }
 
-        // Task.WhenAll observes every task so a cancellation can't leave an
-        // unobserved faulted task behind, matching the old sequential loop.
-        var fetches = Task.WhenAll(pending.Select(static p => (Task)p.Task).Append(frames));
+        var fetches = loads.WhenAll();
         await (waitForFetches?.Invoke(fetches) ?? fetches).ConfigureAwait(false);
+        if (pending is null)
+        {
+            return;
+        }
 
         foreach (var (img, density, task) in pending)
         {
@@ -353,21 +380,20 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         var rawByBase = new Dictionary<string, StarlingUrl?>(StringComparer.Ordinal);
         foreach (var (sheet, sheetBase) in stylesheets)
         {
-            var perSheet = new HashSet<string>(StringComparer.Ordinal);
-            CollectBackgroundUrls(sheet, perSheet, deviceScale);
-            foreach (var raw in perSheet)
-            {
-                rawByBase.TryAdd(raw, sheetBase ?? documentBaseUrl);
-            }
+            CollectBackgroundUrls(sheet, rawByBase, sheetBase ?? documentBaseUrl, deviceScale);
         }
 
         if (document is not null)
         {
             // CSS Style Attributes §4: url()s in a style attribute resolve
             // against the document.
-            var inlineUrls = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var element in document.DescendantElements())
+            for (var node = document.FirstChild; node is not null; node = node.NextInSubtree(document))
             {
+                if (node is not Element element)
+                {
+                    continue;
+                }
+
                 var inlineStyle = element.GetAttribute("style");
                 if (string.IsNullOrWhiteSpace(inlineStyle)
                     || !inlineStyle.Contains("url(", StringComparison.OrdinalIgnoreCase))
@@ -377,13 +403,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
                 foreach (var decl in new Starling.Css.Parser.CssParser(inlineStyle).ParseDeclarationList())
                 {
-                    CollectFromDeclaration(decl, inlineUrls, deviceScale);
+                    CollectFromDeclaration(decl, rawByBase, documentBaseUrl, deviceScale);
                 }
-            }
-
-            foreach (var raw in inlineUrls)
-            {
-                rawByBase.TryAdd(raw, documentBaseUrl);
             }
         }
 
@@ -391,13 +412,17 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         // parallel (pass 1), then index the results under the raw CSS url()
         // string (pass 2) so the paint-time lookup — which only sees the CSS
         // value — finds the prefetched bitmap.
-        var pending = new List<(string Raw, Task<ImageSource?> Task)>();
+        var loads = new PageLoop.PendingLoads();
+        List<(string Raw, Task<ImageSource?> Task)>? pending = null;
         foreach (var (raw, baseUrl) in rawByBase)
         {
             ct.ThrowIfCancellationRequested();
-            if (_byUrl.ContainsKey(raw))
+            lock (_cacheLock)
             {
-                continue;
+                if (_byUrl.ContainsKey(raw))
+                {
+                    continue;
+                }
             }
 
             var absolute = ResolveAbsolute(raw, baseUrl);
@@ -406,15 +431,17 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((raw, DecodeOrNullAsync(absolute, _client.ReferrerPolicy.Value, ct)));
+            var load = DecodeOrNullAsync(absolute, _client.ReferrerPolicy.Value, ct);
+            (pending ??= []).Add((raw, load));
+            loads.Add(load);
         }
 
-        if (pending.Count == 0)
+        if (pending is null)
         {
             return;
         }
 
-        var fetches = Task.WhenAll(pending.Select(static p => p.Task));
+        var fetches = loads.WhenAll();
         await (waitForFetches?.Invoke(fetches) ?? fetches).ConfigureAwait(false);
 
         foreach (var (raw, task) in pending)
@@ -425,27 +452,26 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            _byUrl[raw] = decoded;
-            Settle(decoded);
+            Settle(raw, decoded, fromCss: false);
             Interlocked.Increment(ref _version);
         }
     }
 
-    private static void CollectBackgroundUrls(Starling.Css.Parser.StyleSheet sheet, HashSet<string> urls, double deviceScale)
+    private static void CollectBackgroundUrls(Starling.Css.Parser.StyleSheet sheet, Dictionary<string, StarlingUrl?> urls, StarlingUrl? baseUrl, double deviceScale)
     {
         foreach (var rule in sheet.Rules)
         {
-            CollectFromRule(rule, urls, deviceScale);
+            CollectFromRule(rule, urls, baseUrl, deviceScale);
         }
     }
 
-    private static void CollectFromRule(Starling.Css.Parser.CssRule rule, HashSet<string> urls, double deviceScale)
+    private static void CollectFromRule(Starling.Css.Parser.CssRule rule, Dictionary<string, StarlingUrl?> urls, StarlingUrl? baseUrl, double deviceScale)
     {
         if (rule is Starling.Css.Parser.StyleRule sr)
         {
             foreach (var decl in sr.Declarations)
             {
-                CollectFromDeclaration(decl, urls, deviceScale);
+                CollectFromDeclaration(decl, urls, baseUrl, deviceScale);
             }
         }
         else if (rule is Starling.Css.Parser.AtRule at)
@@ -454,17 +480,17 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             // declarations carried directly on the at-rule (rare, but harmless).
             foreach (var inner in at.Rules)
             {
-                CollectFromRule(inner, urls, deviceScale);
+                CollectFromRule(inner, urls, baseUrl, deviceScale);
             }
 
             foreach (var decl in at.Declarations)
             {
-                CollectFromDeclaration(decl, urls, deviceScale);
+                CollectFromDeclaration(decl, urls, baseUrl, deviceScale);
             }
         }
     }
 
-    private static void CollectFromDeclaration(Starling.Css.Parser.CssDeclaration decl, HashSet<string> urls, double deviceScale)
+    private static void CollectFromDeclaration(Starling.Css.Parser.CssDeclaration decl, Dictionary<string, StarlingUrl?> urls, StarlingUrl? baseUrl, double deviceScale)
     {
         // Prefetch url() images referenced by background-image, mask-image (and
         // the -webkit-mask-* aliases / mask shorthand), border-image,
@@ -477,22 +503,35 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             return;
         }
 
-        foreach (var v in Starling.Css.Values.CssValueParser.ParseList(decl.Value))
+        var parsed = Starling.Css.Values.CssValueParser.Parse(decl.Value);
+        if (parsed is Starling.Css.Values.CssValueList list)
         {
-            if (v is Starling.Css.Values.CssUrl u && !string.IsNullOrEmpty(u.Value))
+            for (var i = 0; i < list.Values.Count; i++)
             {
-                urls.Add(u.Value);
+                CollectImage(list.Values[i], urls, baseUrl, deviceScale);
             }
-            else if (v is Starling.Css.Values.CssFunctionValue { Name: "image-set" or "-webkit-image-set" })
+        }
+        else
+        {
+            CollectImage(parsed, urls, baseUrl, deviceScale);
+        }
+    }
+
+    private static void CollectImage(Starling.Css.Values.CssValue value, Dictionary<string, StarlingUrl?> urls, StarlingUrl? baseUrl, double deviceScale)
+    {
+        if (value is Starling.Css.Values.CssUrl url && !string.IsNullOrEmpty(url.Value))
+        {
+            urls.TryAdd(url.Value, baseUrl);
+        }
+        else if (value is Starling.Css.Values.CssFunctionValue { Name: "image-set" or "-webkit-image-set" })
+        {
+            // Only the option that paint selects needs fetching.
+            foreach (var image in Starling.Css.Values.CssBackground.ParseImages(value))
             {
-                // Only the option that paint selects needs fetching.
-                foreach (var image in Starling.Css.Values.CssBackground.ParseImages(v))
+                if (image is Starling.Css.Values.BackgroundImage.ImageSet set
+                    && SelectImageSetOption(set.Options, deviceScale) is Starling.Css.Values.BackgroundImage.Url chosen)
                 {
-                    if (image is Starling.Css.Values.BackgroundImage.ImageSet set
-                        && SelectImageSetOption(set.Options, deviceScale) is Starling.Css.Values.BackgroundImage.Url chosen)
-                    {
-                        urls.Add(chosen.Value);
-                    }
+                    urls.TryAdd(chosen.Value, baseUrl);
                 }
             }
         }
@@ -530,7 +569,13 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 return null;
             }
 
-            Touch(cached.Image, fromCss: false);
+            lock (_cacheLock)
+            {
+                if (_entries.TryGetValue(cached.Image, out var node))
+                {
+                    Touch(node, fromCss: false);
+                }
+            }
             return cached;
         }
 
@@ -565,19 +610,13 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 return null;
             }
 
-            if (!Admit(decoded, decoded.ByteSize))
+            var fetched = new FetchedImage(decoded, body.CorsSameOrigin, body.ResponseUrl);
+            if (!Admit(key, fetched, cors == ImageCorsMode.NoCors))
             {
                 (decoded as IDisposable)?.Dispose();
                 ImageFetcherLog.DecodedBudgetExceeded(_log, url.ToString(), Pixels.CapacityBytes);
                 StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
                 return null;
-            }
-
-            var fetched = new FetchedImage(decoded, body.CorsSameOrigin, body.ResponseUrl);
-            _fetched[key] = fetched;
-            if (cors == ImageCorsMode.NoCors)
-            {
-                _byUrl[key] = decoded;
             }
 
             // Each caller advances the version when it puts the image where layout or paint reads it.
@@ -715,24 +754,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         _disposed = true;
         _reclaimer.Dispose();
         _lifetime.Cancel();
-        foreach (var decoded in _byUrl.Values)
-        {
-            (decoded as IDisposable)?.Dispose();
-        }
-
-        foreach (var fetched in _fetched.Values)
-        {
-            (fetched.Image as IDisposable)?.Dispose();
-        }
-
-        _byUrl.Clear();
-        _fetched.Clear();
-        foreach (var entry in _entries.Values)
-        {
-            entry.Lease.Release();
-        }
-
-        _entries.Clear();
+        DisposeCache();
         _frames?.Dispose();
         _byElement.Clear();
         if (_ownsHttp)

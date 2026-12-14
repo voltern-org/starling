@@ -6,10 +6,13 @@ namespace Starling.Js.Intrinsics;
 /// <summary>ECMA-262 §25.1 ArrayBuffer Objects.</summary>
 public static class ArrayBufferCtor
 {
-    public static JsArrayBuffer FromBytes(JsRealm realm, ReadOnlySpan<byte> bytes)
+    public static JsArrayBuffer FromBytes(JsRealm realm, ReadOnlySpan<byte> bytes) => FromOwnedBytes(realm, bytes.ToArray());
+
+    /// <summary>Transfers exclusive ownership of <paramref name="bytes"/> to the new buffer.</summary>
+    public static JsArrayBuffer FromOwnedBytes(JsRealm realm, byte[] bytes)
     {
         ((JsGlobalObject)realm.GlobalObject).EnsureInstalled("ArrayBuffer");
-        return JsArrayBuffer.Wrap(realm.ArrayBufferPrototype, bytes.ToArray());
+        return JsArrayBuffer.FromOwnedBytes(realm.ArrayBufferPrototype, bytes);
     }
 
     public static void Install(JsRealm realm)
@@ -215,18 +218,38 @@ public static class ArrayBufferCtor
             throw new JsThrow(realm.NewRangeError("ArrayBuffer.prototype.transfer beyond maxByteLength"));
         }
 
-        var result = AllocateBuffer(realm, realm.ArrayBufferPrototype, newByteLength, preserveResizable ? buffer.MaxByteLength : -1);
-        var length = result.ByteLength;
-        var src = buffer.GetSpan();
-        var copy = Math.Min(src.Length, length);
-        src[..copy].CopyTo(result.GetSpan(0, copy));
-        buffer.Detach();
+        var result = CopyAndDetach(realm, buffer, newByteLength, preserveResizable ? buffer.MaxByteLength : -1);
         if (mode == TransferMode.Immutable)
         {
             result.MarkImmutable();
         }
 
         return JsValue.Object(result);
+    }
+
+    /// <summary>Transfers a byte stream buffer at its current length.</summary>
+    public static JsArrayBuffer TransferToFixedLength(JsRealm realm, JsArrayBuffer buffer)
+    {
+        if (buffer.IsDetached || buffer.IsShared || buffer.IsImmutable)
+        {
+            throw new JsThrow(realm.NewTypeError("The buffer cannot be transferred."));
+        }
+
+        return CopyAndDetach(realm, buffer, buffer.ByteLength, -1);
+    }
+
+    private static JsArrayBuffer CopyAndDetach(JsRealm realm, JsArrayBuffer buffer, long byteLength, int maxByteLength)
+    {
+        if (byteLength == buffer.ByteLength && buffer.MoveOwnedStorage(realm.ArrayBufferPrototype, maxByteLength) is { } moved)
+        {
+            return moved;
+        }
+
+        var result = AllocateBuffer(realm, realm.ArrayBufferPrototype, byteLength, maxByteLength);
+        var src = buffer.GetSpan();
+        src[..Math.Min(src.Length, result.ByteLength)].CopyTo(result.GetSpan());
+        buffer.Detach();
+        return result;
     }
 
     /// <summary>§25.1.6.7 ArrayBuffer.prototype.slice.</summary>

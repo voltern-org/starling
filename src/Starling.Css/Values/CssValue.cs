@@ -23,19 +23,27 @@ public sealed record CssKeyword(string Name) : CssValue
 
 public sealed record CssNumber(double Value) : CssValue
 {
+    internal static string WithUnit(double value, string unit)
+    {
+        // Even the longest round-trip representation fits in 24 characters.
+        Span<char> number = stackalloc char[32];
+        value.TryFormat(number, out var length, default, CultureInfo.InvariantCulture);
+        return string.Concat(number[..length], unit.AsSpan());
+    }
+
     public override string ToString() => Value.ToString(CultureInfo.InvariantCulture);
 }
 
 public sealed record CssPercentage(double Value) : CssValue
 {
-    public override string ToString() => Value.ToString(CultureInfo.InvariantCulture) + "%";
+    public override string ToString() => CssNumber.WithUnit(Value, "%");
 }
 
 public sealed record CssLength(double Value, CssLengthUnit Unit) : CssValue
 {
     public static CssLength Zero { get; } = new(0, CssLengthUnit.Px);
 
-    public override string ToString() => Value.ToString(CultureInfo.InvariantCulture) + Unit.ToCssText();
+    public override string ToString() => CssNumber.WithUnit(Value, Unit.ToCssText());
 }
 
 public enum CssLengthUnit
@@ -101,7 +109,10 @@ public sealed record CssDimension(double Value, string Unit) : CssValue;
 /// </summary>
 public sealed record CssTime(double Value, CssTimeUnit Unit) : CssValue
 {
-    public override string ToString() => Value.ToString(CultureInfo.InvariantCulture) + (Unit == CssTimeUnit.Seconds ? "s" : "ms");
+    public override string ToString() => Format(Value, Unit);
+
+    internal static string Format(double value, CssTimeUnit unit)
+        => CssNumber.WithUnit(value, unit == CssTimeUnit.Seconds ? "s" : "ms");
 
     public double InSeconds => Unit == CssTimeUnit.Seconds ? Value : Value / 1000d;
 }
@@ -113,14 +124,17 @@ public enum CssTimeUnit { Seconds, Milliseconds }
 /// </summary>
 public sealed record CssAngle(double Value, CssAngleUnit Unit) : CssValue
 {
-    public override string ToString() => Value.ToString(CultureInfo.InvariantCulture) + Unit switch
-    {
-        CssAngleUnit.Degrees => "deg",
-        CssAngleUnit.Gradians => "grad",
-        CssAngleUnit.Radians => "rad",
-        CssAngleUnit.Turns => "turn",
-        _ => "deg",
-    };
+    public override string ToString() => Format(Value, Unit);
+
+    internal static string Format(double value, CssAngleUnit unit)
+        => CssNumber.WithUnit(value, unit switch
+        {
+            CssAngleUnit.Degrees => "deg",
+            CssAngleUnit.Gradians => "grad",
+            CssAngleUnit.Radians => "rad",
+            CssAngleUnit.Turns => "turn",
+            _ => "deg",
+        });
 
     public double InDegrees => Unit switch
     {
@@ -141,7 +155,10 @@ public enum CssAngleUnit { Degrees, Gradians, Radians, Turns }
 /// </summary>
 public sealed record CssFrequency(double Value, CssFrequencyUnit Unit) : CssValue
 {
-    public override string ToString() => Value.ToString(CultureInfo.InvariantCulture) + (Unit == CssFrequencyUnit.Hertz ? "hz" : "khz");
+    public override string ToString() => Format(Value, Unit);
+
+    internal static string Format(double value, CssFrequencyUnit unit)
+        => CssNumber.WithUnit(value, unit == CssFrequencyUnit.Hertz ? "hz" : "khz");
 
     public double InHertz => Unit == CssFrequencyUnit.Hertz ? Value : Value * 1000d;
 }
@@ -153,13 +170,16 @@ public enum CssFrequencyUnit { Hertz, Kilohertz }
 /// </summary>
 public sealed record CssResolution(double Value, CssResolutionUnit Unit) : CssValue
 {
-    public override string ToString() => Value.ToString(CultureInfo.InvariantCulture) + Unit switch
-    {
-        CssResolutionUnit.Dpi => "dpi",
-        CssResolutionUnit.Dpcm => "dpcm",
-        CssResolutionUnit.Dppx => "dppx",
-        _ => "dppx",
-    };
+    public override string ToString() => Format(Value, Unit);
+
+    internal static string Format(double value, CssResolutionUnit unit)
+        => CssNumber.WithUnit(value, unit switch
+        {
+            CssResolutionUnit.Dpi => "dpi",
+            CssResolutionUnit.Dpcm => "dpcm",
+            CssResolutionUnit.Dppx => "dppx",
+            _ => "dppx",
+        });
 
     public double InDppx => Unit switch
     {
@@ -399,37 +419,37 @@ public sealed record CalcNumber(double Value) : CalcNode
 public sealed record CalcLength(double Value, CssLengthUnit Unit) : CalcNode
 {
     public override NumericType Type => NumericType.Length;
-    public override string ToString() => Value.ToString(CultureInfo.InvariantCulture) + Unit.ToCssText();
+    public override string ToString() => CssNumber.WithUnit(Value, Unit.ToCssText());
 }
 
 public sealed record CalcPercentage(double Value) : CalcNode
 {
     public override NumericType Type => NumericType.Percentage;
-    public override string ToString() => Value.ToString(CultureInfo.InvariantCulture) + "%";
+    public override string ToString() => CssNumber.WithUnit(Value, "%");
 }
 
 public sealed record CalcAngle(double Value, CssAngleUnit Unit) : CalcNode
 {
     public override NumericType Type => NumericType.Angle;
-    public override string ToString() => new CssAngle(Value, Unit).ToString();
+    public override string ToString() => CssAngle.Format(Value, Unit);
 }
 
 public sealed record CalcTime(double Value, CssTimeUnit Unit) : CalcNode
 {
     public override NumericType Type => NumericType.Time;
-    public override string ToString() => new CssTime(Value, Unit).ToString();
+    public override string ToString() => CssTime.Format(Value, Unit);
 }
 
 public sealed record CalcFrequency(double Value, CssFrequencyUnit Unit) : CalcNode
 {
     public override NumericType Type => NumericType.Frequency;
-    public override string ToString() => new CssFrequency(Value, Unit).ToString();
+    public override string ToString() => CssFrequency.Format(Value, Unit);
 }
 
 public sealed record CalcResolution(double Value, CssResolutionUnit Unit) : CalcNode
 {
     public override NumericType Type => NumericType.Resolution;
-    public override string ToString() => new CssResolution(Value, Unit).ToString();
+    public override string ToString() => CssResolution.Format(Value, Unit);
 }
 
 public enum CalcOperator { Add, Subtract, Multiply, Divide }

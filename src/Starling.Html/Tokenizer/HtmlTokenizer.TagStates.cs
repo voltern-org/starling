@@ -136,15 +136,15 @@ public sealed partial class HtmlTokenizer
             case TokenizerState.TagOpen:
                 // §13.2.5.6: eof-before-tag-name. Emit '<' then EOF.
                 _errors.Report(HtmlParseError.EofBeforeTagName, _line, _column);
-                _emitted.Enqueue(new CharacterToken('<'));
+                EmitCharacter('<');
                 _emitted.Enqueue(EndOfFileToken.Instance);
                 break;
 
             case TokenizerState.EndTagOpen:
                 // §13.2.5.7: eof-before-tag-name. Emit '<', '/', EOF.
                 _errors.Report(HtmlParseError.EofBeforeTagName, _line, _column);
-                _emitted.Enqueue(new CharacterToken('<'));
-                _emitted.Enqueue(new CharacterToken('/'));
+                EmitCharacter('<');
+                EmitCharacter('/');
                 _emitted.Enqueue(EndOfFileToken.Instance);
                 break;
 
@@ -195,7 +195,7 @@ public sealed partial class HtmlTokenizer
                     _errors.Report(
                         HtmlParseError.InvalidFirstCharacterOfTagName,
                         _line, _column);
-                    _emitted.Enqueue(new CharacterToken('<'));
+                    EmitCharacter('<');
                     Reconsume(c, TokenizerState.Data);
                 }
                 break;

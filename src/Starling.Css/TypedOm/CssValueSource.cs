@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
 using System.Text;
 using Starling.Css.Cascade;
 using Starling.Css.Cssom;
@@ -18,8 +19,8 @@ internal static class CssValueSource
 {
     public const int MaxNesting = CssNumericValue.MaxDepth;
 
-    private static readonly HashSet<string> ListValued = new(StringComparer.Ordinal)
-    {
+    private static readonly FrozenSet<string> ListValued = FrozenSet.ToFrozenSet(
+    [
         "animation", "animation-composition", "animation-delay", "animation-direction", "animation-duration",
         "animation-fill-mode", "animation-iteration-count", "animation-name", "animation-play-state",
         "animation-timeline", "animation-timing-function",
@@ -32,7 +33,7 @@ internal static class CssValueSource
         "transition", "transition-behavior", "transition-delay", "transition-duration", "transition-property",
         "transition-timing-function",
         "will-change",
-    };
+    ], StringComparer.Ordinal);
 
     /// <summary>"Custom property name string": starts with two dashes.</summary>
     public static bool IsCustom(string property) => property.StartsWith("--", StringComparison.Ordinal);
@@ -56,8 +57,16 @@ internal static class CssValueSource
 
     public static bool IsShorthand(string property) => PropertyRegistry.TryGetLonghands(property, out _);
 
-    public static bool IsListValued(string property) =>
-        ListValued.Contains(property.StartsWith("-webkit-", StringComparison.Ordinal) ? property[8..] : property);
+    public static bool IsListValued(string property)
+    {
+        var name = property.AsSpan();
+        if (name.StartsWith("-webkit-", StringComparison.Ordinal))
+        {
+            name = name[8..];
+        }
+
+        return ListValued.GetAlternateLookup<ReadOnlySpan<char>>().Contains(name);
+    }
 
     /// <summary>The component values of <paramref name="text"/> without leading or
     /// trailing whitespace, or null when the text cannot be one declaration's value:

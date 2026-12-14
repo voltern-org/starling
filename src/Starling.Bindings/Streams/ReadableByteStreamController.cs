@@ -67,9 +67,9 @@ internal sealed class ReadableByteStreamController(JsRealm realm) : ReadableStre
 
     public bool Pulling { get; set; }
 
-    public List<PullIntoDescriptor> PendingPullIntos { get; } = [];
+    public Queue<PullIntoDescriptor> PendingPullIntos { get; } = new();
 
-    public List<ByteQueueEntry> Queue { get; } = [];
+    public Queue<ByteQueueEntry> Queue { get; } = new();
 
     public double QueueTotalSize { get; set; }
 
@@ -164,7 +164,7 @@ internal sealed class ReadableByteStreamController(JsRealm realm) : ReadableStre
                 return;
             }
 
-            PendingPullIntos.Add(new PullIntoDescriptor(buffer, 0, chunkSize, 1, 1, JsTypedArrayKind.Uint8, ReaderType.Default));
+            PendingPullIntos.Enqueue(new PullIntoDescriptor(buffer, 0, chunkSize, 1, 1, JsTypedArrayKind.Uint8, ReaderType.Default));
         }
 
         ReadableStreamOps.ReadableStreamAddReadRequest(stream, readRequest);
@@ -175,10 +175,10 @@ internal sealed class ReadableByteStreamController(JsRealm realm) : ReadableStre
     {
         if (PendingPullIntos.Count > 0)
         {
-            var firstPullInto = PendingPullIntos[0];
+            var firstPullInto = PendingPullIntos.Peek();
             firstPullInto.ReaderType = ReaderType.None;
             PendingPullIntos.Clear();
-            PendingPullIntos.Add(firstPullInto);
+            PendingPullIntos.Enqueue(firstPullInto);
         }
     }
 }
@@ -298,7 +298,7 @@ internal static partial class ReadableStreamOps
 
         if (controller.PendingPullIntos.Count > 0)
         {
-            var firstPendingPullInto = controller.PendingPullIntos[0];
+            var firstPendingPullInto = controller.PendingPullIntos.Peek();
             if (firstPendingPullInto.BytesFilled % firstPendingPullInto.ElementSize != 0)
             {
                 var e = controller.Realm.NewTypeError("Insufficient bytes to fill elements in the given buffer.");
@@ -352,7 +352,7 @@ internal static partial class ReadableStreamOps
         var transferredBuffer = ByteStreamSupport.TransferArrayBuffer(realm, buffer);
         if (controller.PendingPullIntos.Count > 0)
         {
-            var firstPendingPullInto = controller.PendingPullIntos[0];
+            var firstPendingPullInto = controller.PendingPullIntos.Peek();
             if (firstPendingPullInto.Buffer.IsDetached)
             {
                 throw StreamSupport.TypeError(realm, "The BYOB request's buffer has been detached and cannot be filled with an enqueued chunk.");
@@ -404,7 +404,7 @@ internal static partial class ReadableStreamOps
     public static void ReadableByteStreamControllerEnqueueChunkToQueue(ReadableByteStreamController controller, JsArrayBuffer buffer,
         int byteOffset, int byteLength)
     {
-        controller.Queue.Add(new ByteQueueEntry(buffer, byteOffset, byteLength));
+        controller.Queue.Enqueue(new ByteQueueEntry(buffer, byteOffset, byteLength));
         controller.QueueTotalSize += byteLength;
     }
 
@@ -473,13 +473,13 @@ internal static partial class ReadableStreamOps
         var queue = controller.Queue;
         while (totalBytesToCopyRemaining > 0)
         {
-            var headOfQueue = queue[0];
+            var headOfQueue = queue.Peek();
             int bytesToCopy = Math.Min(totalBytesToCopyRemaining, headOfQueue.ByteLength);
             int destStart = pullIntoDescriptor.ByteOffset + pullIntoDescriptor.BytesFilled;
             ByteStreamSupport.CopyDataBlockBytes(pullIntoDescriptor.Buffer, destStart, headOfQueue.Buffer, headOfQueue.ByteOffset, bytesToCopy);
             if (headOfQueue.ByteLength == bytesToCopy)
             {
-                queue.RemoveAt(0);
+                queue.Dequeue();
             }
             else
             {
@@ -497,8 +497,7 @@ internal static partial class ReadableStreamOps
 
     public static void ReadableByteStreamControllerFillReadRequestFromQueue(ReadableByteStreamController controller, ReadRequest readRequest)
     {
-        var entry = controller.Queue[0];
-        controller.Queue.RemoveAt(0);
+        var entry = controller.Queue.Dequeue();
         controller.QueueTotalSize -= entry.ByteLength;
         ReadableByteStreamControllerHandleQueueDrain(controller);
         var view = ByteStreamSupport.CreateUint8Array(controller.Realm, entry.Buffer, entry.ByteOffset, entry.ByteLength);
@@ -509,7 +508,7 @@ internal static partial class ReadableStreamOps
     {
         if (controller.ByobRequest is null && controller.PendingPullIntos.Count > 0)
         {
-            var firstDescriptor = controller.PendingPullIntos[0];
+            var firstDescriptor = controller.PendingPullIntos.Peek();
             var view = ByteStreamSupport.CreateUint8Array(controller.Realm, firstDescriptor.Buffer,
                 firstDescriptor.ByteOffset + firstDescriptor.BytesFilled, firstDescriptor.ByteLength - firstDescriptor.BytesFilled);
             controller.ByobRequest = new ReadableStreamBYOBRequest(controller.Realm, controller, view);
@@ -561,7 +560,7 @@ internal static partial class ReadableStreamOps
                 break;
             }
 
-            var pullIntoDescriptor = controller.PendingPullIntos[0];
+            var pullIntoDescriptor = controller.PendingPullIntos.Peek();
             if (ReadableByteStreamControllerFillPullIntoDescriptorFromQueue(controller, pullIntoDescriptor))
             {
                 ReadableByteStreamControllerShiftPendingPullInto(controller);
@@ -582,8 +581,7 @@ internal static partial class ReadableStreamOps
                 return;
             }
 
-            var readRequest = reader.ReadRequests[0];
-            reader.ReadRequests.RemoveAt(0);
+            var readRequest = reader.ReadRequests.Dequeue();
             ReadableByteStreamControllerFillReadRequestFromQueue(controller, readRequest);
         }
     }
@@ -611,7 +609,7 @@ internal static partial class ReadableStreamOps
         var pullIntoDescriptor = new PullIntoDescriptor(buffer, byteOffset, byteLength, minimumFill, elementSize, viewKind, ReaderType.Byob);
         if (controller.PendingPullIntos.Count > 0)
         {
-            controller.PendingPullIntos.Add(pullIntoDescriptor);
+            controller.PendingPullIntos.Enqueue(pullIntoDescriptor);
             ReadableStreamAddReadIntoRequest(stream, readIntoRequest);
             return;
         }
@@ -642,7 +640,7 @@ internal static partial class ReadableStreamOps
             }
         }
 
-        controller.PendingPullIntos.Add(pullIntoDescriptor);
+        controller.PendingPullIntos.Enqueue(pullIntoDescriptor);
         ReadableStreamAddReadIntoRequest(stream, readIntoRequest);
         ReadableByteStreamControllerCallPullIfNeeded(controller);
     }
@@ -650,7 +648,7 @@ internal static partial class ReadableStreamOps
     public static void ReadableByteStreamControllerRespond(ReadableByteStreamController controller, ulong bytesWritten)
     {
         var realm = controller.Realm;
-        var firstDescriptor = controller.PendingPullIntos[0];
+        var firstDescriptor = controller.PendingPullIntos.Peek();
         var state = controller.Stream.State;
         if (state == ReadableStreamState.Closed)
         {
@@ -739,7 +737,7 @@ internal static partial class ReadableStreamOps
 
     public static void ReadableByteStreamControllerRespondInternal(ReadableByteStreamController controller, int bytesWritten)
     {
-        var firstDescriptor = controller.PendingPullIntos[0];
+        var firstDescriptor = controller.PendingPullIntos.Peek();
         ReadableByteStreamControllerInvalidateBYOBRequest(controller);
         if (controller.Stream.State == ReadableStreamState.Closed)
         {
@@ -756,7 +754,7 @@ internal static partial class ReadableStreamOps
     public static void ReadableByteStreamControllerRespondWithNewView(ReadableByteStreamController controller, JsObject view)
     {
         var realm = controller.Realm;
-        var firstDescriptor = controller.PendingPullIntos[0];
+        var firstDescriptor = controller.PendingPullIntos.Peek();
         var (viewBuffer, viewByteOffset, viewByteLength) = ByteStreamSupport.ViewParts(view);
         if (controller.Stream.State == ReadableStreamState.Closed)
         {
@@ -791,9 +789,7 @@ internal static partial class ReadableStreamOps
 
     public static PullIntoDescriptor ReadableByteStreamControllerShiftPendingPullInto(ReadableByteStreamController controller)
     {
-        var descriptor = controller.PendingPullIntos[0];
-        controller.PendingPullIntos.RemoveAt(0);
-        return descriptor;
+        return controller.PendingPullIntos.Dequeue();
     }
 
     public static bool ReadableByteStreamControllerShouldCallPull(ReadableByteStreamController controller)

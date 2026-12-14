@@ -14,6 +14,10 @@ internal static class Uint8ArrayBase64
     private const string StandardAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     private const string UrlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
+    private static readonly SearchValues<char> StandardDigits = SearchValues.Create(StandardAlphabet);
+    private static readonly SearchValues<char> UrlDigits = SearchValues.Create(UrlAlphabet);
+    private static readonly SearchValues<char> WhitespaceAndPadding = SearchValues.Create("\t\n\f\r =");
+
     private enum Base64Alphabet
     {
         Unknown = 0,
@@ -31,7 +35,7 @@ internal static class Uint8ArrayBase64
 
     /// <summary>The outcome of FromBase64: the characters consumed,
     /// the bytes decoded, and an error message when decoding stopped on bad input.</summary>
-    private readonly record struct DecodeResult(int Read, List<byte> Bytes, string? Error);
+    private readonly record struct DecodeResult(int Read, int Written, string? Error);
 
     /// <summary>Adds the methods to the realm's Uint8Array constructor and
     /// prototype. Runs after the typed array constructors are installed.</summary>
@@ -47,10 +51,10 @@ internal static class Uint8ArrayBase64
             var opts = GetOptionsObject(realm, Arg(args, 1));
             var alphabet = GetAlphabet(realm, opts);
             var lastChunk = GetLastChunkHandling(realm, opts);
-            var result = FromBase64(str, alphabet, lastChunk, int.MaxValue);
+            var array = Allocate(realm, proto, DecodedLength(str, lastChunk));
+            var result = FromBase64(str, alphabet, lastChunk, array.Buffer.GetSpan(), int.MaxValue);
             ThrowIfError(realm, result);
-            var array = Allocate(realm, proto, result.Bytes.Count);
-            result.Bytes.CopyTo(array.Buffer.GetSpan());
+            Debug.Assert(result.Written == array.Length);
             return JsValue.Object(array);
         });
         IntrinsicHelpers.DefineMethod(realm, ctor, "fromHex", 1, (_, args) =>
@@ -65,7 +69,7 @@ internal static class Uint8ArrayBase64
             var ta = ValidateUint8Array(realm, thisV);
             var opts = GetOptionsObject(realm, Arg(args, 0));
             var alphabet = GetAlphabet(realm, opts);
-            var omitPadding = JsValue.ToBoolean(AbstractOperations.Get(realm.ActiveVm, opts, "omitPadding"));
+            var omitPadding = opts is not null && JsValue.ToBoolean(AbstractOperations.Get(realm.ActiveVm, opts, "omitPadding"));
             var bytes = GetBytes(realm, ta);
             return JsValue.String(ToBase64(bytes, alphabet, omitPadding));
         });
@@ -82,8 +86,11 @@ internal static class Uint8ArrayBase64
             var alphabet = GetAlphabet(realm, opts);
             var lastChunk = GetLastChunkHandling(realm, opts);
             var byteLength = RequireInBounds(realm, into);
-            var result = FromBase64(str, alphabet, lastChunk, byteLength);
-            return SetBytes(realm, into, result);
+            var target = into.Buffer.GetSpan(into.ByteOffset, byteLength);
+            var result = FromBase64(str, alphabet, lastChunk, target, byteLength);
+            // Complete chunks remain in the view when the next chunk is invalid.
+            ThrowIfError(realm, result);
+            return ReadWriteCounts(realm, result.Read, result.Written);
         });
         IntrinsicHelpers.DefineMethod(realm, proto, "setFromHex", 1, (thisV, args) =>
         {
@@ -116,27 +123,28 @@ internal static class Uint8ArrayBase64
             ? throw new JsThrow(realm.NewTypeError("Uint8Array is detached or out of bounds"))
             : ta.Length;
 
-    /// <summary>The spec's GetUint8ArrayBytes: a copy of the viewed bytes.</summary>
-    private static byte[] GetBytes(JsRealm realm, JsTypedArray ta)
+    private static ReadOnlySpan<byte> GetBytes(JsRealm realm, JsTypedArray ta)
     {
         var length = RequireInBounds(realm, ta);
-        return ta.Buffer.GetSpan(ta.ByteOffset, length).ToArray();
+        var bytes = ta.Buffer.GetSpan(ta.ByteOffset, length);
+        // After option getters have run, only shared storage can change under us.
+        return ta.Buffer.IsShared ? bytes.ToArray() : bytes;
     }
 
-    /// <summary>GetOptionsObject: undefined gives an empty null-prototype object.</summary>
-    private static JsObject GetOptionsObject(JsRealm realm, JsValue options)
+    // No property lookup can succeed on the spec's empty null-prototype object.
+    private static JsObject? GetOptionsObject(JsRealm realm, JsValue options)
     {
         if (options.IsUndefined)
         {
-            return new JsObject(null);
+            return null;
         }
 
         return options.IsObject ? options.AsObject : throw new JsThrow(realm.NewTypeError("Options must be an object"));
     }
 
-    private static Base64Alphabet GetAlphabet(JsRealm realm, JsObject opts)
+    private static Base64Alphabet GetAlphabet(JsRealm realm, JsObject? opts)
     {
-        var alphabet = AbstractOperations.Get(realm.ActiveVm, opts, "alphabet");
+        var alphabet = opts is null ? JsValue.Undefined : AbstractOperations.Get(realm.ActiveVm, opts, "alphabet");
         if (alphabet.IsUndefined)
         {
             return Base64Alphabet.Base64;
@@ -156,9 +164,9 @@ internal static class Uint8ArrayBase64
         throw new JsThrow(realm.NewTypeError("alphabet must be \"base64\" or \"base64url\""));
     }
 
-    private static LastChunkHandling GetLastChunkHandling(JsRealm realm, JsObject opts)
+    private static LastChunkHandling GetLastChunkHandling(JsRealm realm, JsObject? opts)
     {
-        var value = AbstractOperations.Get(realm.ActiveVm, opts, "lastChunkHandling");
+        var value = opts is null ? JsValue.Undefined : AbstractOperations.Get(realm.ActiveVm, opts, "lastChunkHandling");
         if (value.IsUndefined)
         {
             return LastChunkHandling.Loose;
@@ -212,20 +220,6 @@ internal static class Uint8ArrayBase64
         return new JsTypedArray(proto, JsTypedArrayKind.Uint8, buffer, 0, length, lengthTracking: false, realm);
     }
 
-    /// <summary>Writes the decoded bytes, then throws a decode error, so a
-    /// partial result stays in the target as the spec requires.</summary>
-    private static JsValue SetBytes(JsRealm realm, JsTypedArray into, DecodeResult result)
-    {
-        var target = into.Buffer.GetSpan(into.ByteOffset, result.Bytes.Count);
-        for (var i = 0; i < result.Bytes.Count; i++)
-        {
-            target[i] = result.Bytes[i];
-        }
-
-        ThrowIfError(realm, result);
-        return ReadWriteCounts(realm, result.Read, result.Bytes.Count);
-    }
-
     private static JsValue ReadWriteCounts(JsRealm realm, int read, int written)
     {
         var obj = realm.NewOrdinaryObject();
@@ -234,10 +228,7 @@ internal static class Uint8ArrayBase64
         return JsValue.Object(obj);
     }
 
-    private static string Characters(Base64Alphabet alphabet)
-        => alphabet == Base64Alphabet.Base64Url ? UrlAlphabet : StandardAlphabet;
-
-    private static string ToBase64(byte[] bytes, Base64Alphabet alphabet, bool omitPadding)
+    private static string ToBase64(ReadOnlySpan<byte> bytes, Base64Alphabet alphabet, bool omitPadding)
     {
         if (alphabet == Base64Alphabet.Base64Url)
         {
@@ -253,8 +244,19 @@ internal static class Uint8ArrayBase64
             });
         }
 
-        var encoded = Convert.ToBase64String(bytes);
-        return omitPadding ? encoded.TrimEnd('=') : encoded;
+        if (!omitPadding || bytes.Length % 3 == 0)
+        {
+            return Convert.ToBase64String(bytes);
+        }
+
+        return string.Create(Base64Url.GetEncodedLength(bytes.Length), bytes, static (destination, source) =>
+        {
+            var full = source.Length / 3 * 3;
+            Convert.TryToBase64Chars(source[..full], destination, out var written);
+            Span<char> last = stackalloc char[4];
+            Convert.TryToBase64Chars(source[full..], last, out _);
+            last[..(destination.Length - written)].CopyTo(destination[written..]);
+        });
     }
 
     private static int SkipAsciiWhitespace(string s, int index)
@@ -267,100 +269,108 @@ internal static class Uint8ArrayBase64
         return index;
     }
 
-    /// <summary>DecodeBase64Chunk and DecodeFinalBase64Chunk. Returns false when
-    /// <paramref name="throwOnExtraBits"/> is set and the padding bits are not zero.</summary>
-    private static bool DecodeChunk(int[] chunk, int chunkLength, bool throwOnExtraBits, List<byte> output)
+    private static int DecodedLength(ReadOnlySpan<char> text, LastChunkHandling lastChunk)
     {
-        var n = 0;
-        for (var i = 0; i < 4; i++)
+        // Count data digits only. The decoder checks their spelling and padding.
+        var digits = text.Length - text.CountAny(WhitespaceAndPadding);
+        var tail = digits % 4;
+        var length = digits / 4 * 3;
+        if (tail >= 2 && (lastChunk != LastChunkHandling.StopBeforePartial || text.Count('=') >= 4 - tail))
         {
-            n = (n << 6) | (i < chunkLength ? chunk[i] : 0);
+            length += tail - 1;
         }
 
-        var b0 = (byte)(n >> 16);
-        var b1 = (byte)(n >> 8);
-        var b2 = (byte)n;
-        switch (chunkLength)
-        {
-            case 2:
-                if (throwOnExtraBits && b1 != 0)
-                {
-                    return false;
-                }
-
-                output.Add(b0);
-                return true;
-            case 3:
-                if (throwOnExtraBits && b2 != 0)
-                {
-                    return false;
-                }
-
-                output.Add(b0);
-                output.Add(b1);
-                return true;
-            default:
-                output.Add(b0);
-                output.Add(b1);
-                output.Add(b2);
-                return true;
-        }
+        return length;
     }
 
-    private static DecodeResult FromBase64(string s, Base64Alphabet alphabet, LastChunkHandling lastChunk, int maxLength)
+    private static DecodeResult FromBase64(string s, Base64Alphabet alphabet, LastChunkHandling lastChunk,
+        Span<byte> destination, int maxLength)
     {
-        var bytes = new List<byte>();
         if (maxLength == 0)
         {
-            return new DecodeResult(0, bytes, null);
+            return new DecodeResult(0, 0, null);
         }
 
+        var digits = alphabet == Base64Alphabet.Base64Url ? UrlDigits : StandardDigits;
+        var characters = alphabet == Base64Alphabet.Base64Url ? UrlAlphabet : StandardAlphabet;
         var read = 0;
-        var chunk = new int[4];
+        var written = 0;
+        var chunk = 0;
         var chunkLength = 0;
         var index = 0;
-        var length = s.Length;
         const string BadInput = "Invalid base64 string";
         while (true)
         {
             index = SkipAsciiWhitespace(s, index);
-            if (index == length)
+            if (index == s.Length)
             {
-                if (chunkLength > 0)
+                if (chunkLength == 0)
                 {
-                    if (lastChunk == LastChunkHandling.StopBeforePartial)
-                    {
-                        return new DecodeResult(read, bytes, null);
-                    }
-
-                    if (lastChunk == LastChunkHandling.Strict || chunkLength == 1)
-                    {
-                        return new DecodeResult(read, bytes, BadInput);
-                    }
-
-                    DecodeChunk(chunk, chunkLength, throwOnExtraBits: false, bytes);
+                    return new DecodeResult(index, written, null);
                 }
 
-                return new DecodeResult(length, bytes, null);
+                if (lastChunk == LastChunkHandling.StopBeforePartial)
+                {
+                    return new DecodeResult(read, written, null);
+                }
+
+                if (lastChunk == LastChunkHandling.Strict || chunkLength == 1)
+                {
+                    return new DecodeResult(read, written, BadInput);
+                }
+                break;
             }
 
-            var c = s[index];
-            index++;
+            var remaining = maxLength - written;
+            if (chunkLength == 0 && remaining >= 3 && s.Length - index >= 4)
+            {
+                // Only complete, unpadded quartets use the framework decoder.
+                // The JS rules for whitespace, partial writes and the tail differ.
+                var length = Math.Min((s.Length - index) / 4, remaining / 3) * 4;
+                var block = s.AsSpan(index, length);
+                var stop = block.IndexOfAnyExcept(digits);
+                if (stop >= 0)
+                {
+                    block = block[..(stop & ~3)];
+                }
+
+                if (!block.IsEmpty)
+                {
+                    int count;
+                    if (alphabet == Base64Alphabet.Base64Url)
+                    {
+                        count = Base64Url.DecodeFromChars(block, destination[written..]);
+                    }
+                    else if (!Convert.TryFromBase64Chars(block, destination[written..], out count))
+                    {
+                        return new DecodeResult(read, written, BadInput);
+                    }
+
+                    written += count;
+                    index += block.Length;
+                    read = index;
+                    if (written == maxLength)
+                    {
+                        return new DecodeResult(read, written, null);
+                    }
+                    continue;
+                }
+            }
+
+            var c = s[index++];
             if (c == '=')
             {
                 if (chunkLength < 2)
                 {
-                    return new DecodeResult(read, bytes, BadInput);
+                    return new DecodeResult(read, written, BadInput);
                 }
 
                 index = SkipAsciiWhitespace(s, index);
                 if (chunkLength == 2)
                 {
-                    if (index == length)
+                    if (index == s.Length)
                     {
-                        return lastChunk == LastChunkHandling.StopBeforePartial
-                            ? new DecodeResult(read, bytes, null)
-                            : new DecodeResult(read, bytes, BadInput);
+                        return new DecodeResult(read, written, lastChunk == LastChunkHandling.StopBeforePartial ? null : BadInput);
                     }
 
                     if (s[index] == '=')
@@ -369,43 +379,54 @@ internal static class Uint8ArrayBase64
                     }
                 }
 
-                if (index < length)
+                if (index < s.Length)
                 {
-                    return new DecodeResult(read, bytes, BadInput);
+                    return new DecodeResult(read, written, BadInput);
                 }
-
-                if (!DecodeChunk(chunk, chunkLength, lastChunk == LastChunkHandling.Strict, bytes))
-                {
-                    return new DecodeResult(read, bytes, BadInput);
-                }
-
-                return new DecodeResult(length, bytes, null);
+                break;
             }
 
-            var value = Characters(alphabet).IndexOf(c, StringComparison.Ordinal);
+            var value = characters.IndexOf(c);
             if (value < 0)
             {
-                return new DecodeResult(read, bytes, BadInput);
+                return new DecodeResult(read, written, BadInput);
             }
 
-            var remaining = maxLength - bytes.Count;
             if ((remaining == 1 && chunkLength == 2) || (remaining == 2 && chunkLength == 3))
             {
-                return new DecodeResult(read, bytes, null);
+                return new DecodeResult(read, written, null);
             }
 
-            chunk[chunkLength++] = value;
-            if (chunkLength == 4)
+            chunk = (chunk << 6) | value;
+            if (++chunkLength == 4)
             {
-                DecodeChunk(chunk, 4, throwOnExtraBits: false, bytes);
+                destination[written++] = (byte)(chunk >> 16);
+                destination[written++] = (byte)(chunk >> 8);
+                destination[written++] = (byte)chunk;
                 chunkLength = 0;
+                chunk = 0;
                 read = index;
-                if (bytes.Count == maxLength)
+                if (written == maxLength)
                 {
-                    return new DecodeResult(read, bytes, null);
+                    return new DecodeResult(read, written, null);
                 }
             }
         }
+
+        // Two or three digits remain. In strict mode their unused bits must be zero.
+        if (lastChunk == LastChunkHandling.Strict && (chunk & (chunkLength == 2 ? 15 : 3)) != 0)
+        {
+            return new DecodeResult(read, written, BadInput);
+        }
+
+        chunk <<= (4 - chunkLength) * 6;
+        destination[written++] = (byte)(chunk >> 16);
+        if (chunkLength == 3)
+        {
+            destination[written++] = (byte)(chunk >> 8);
+        }
+
+        return new DecodeResult(s.Length, written, null);
     }
 
     private static int HexByteLength(JsRealm realm, string hex)

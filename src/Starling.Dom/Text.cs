@@ -29,6 +29,18 @@ public abstract class CharacterData : Node
         set => ReplaceDataCore(0, CurrentLength, value ?? string.Empty);
     }
 
+    internal void CopyTo(Span<char> destination)
+    {
+        if (_data is not null)
+        {
+            _data.AsSpan().CopyTo(destination);
+        }
+        else
+        {
+            _appended!.CopyTo(0, destination, _appended.Length);
+        }
+    }
+
     public override string? NodeValue
     {
         get => Data;
@@ -62,7 +74,9 @@ public abstract class CharacterData : Node
 
         uint available = (uint)length - offset;
         uint take = count > available ? available : count;
-        return Current.Substring((int)offset, (int)take);
+        return _data is not null
+            ? _data.Substring((int)offset, (int)take)
+            : _appended!.ToString((int)offset, (int)take);
     }
 
     /// <summary>Append data to the end. <a href="https://dom.spec.whatwg.org/#dom-characterdata-appenddata">DOM §4.10</a></summary>
@@ -98,8 +112,8 @@ public abstract class CharacterData : Node
     private void ReplaceDataCore(int offset, int count, string data)
     {
         var oldLength = CurrentLength;
+        var oldData = new PreviousData(_data, _appended, oldLength);
         bool changed;
-        Func<string> oldData;
         if (offset == oldLength && count == 0 && oldLength >= BuilderThreshold)
         {
             changed = data.Length > 0;
@@ -109,17 +123,22 @@ public abstract class CharacterData : Node
                 _appended.Append(data);
                 _data = null;
             }
-
-            var appended = _appended;
-            oldData = changed ? () => appended!.ToString(0, oldLength) : () => Current;
+        }
+        else if (count == oldLength)
+        {
+            changed = _data is null ? !_appended!.Equals(data.AsSpan()) : _data != data;
+            _data = data;
+            _appended = null;
         }
         else
         {
             var old = Current;
-            _data = string.Concat(old.AsSpan(0, offset), data, old.AsSpan(offset + count));
-            _appended = null;
-            changed = !string.Equals(old, _data, StringComparison.Ordinal);
-            oldData = () => old;
+            changed = !old.AsSpan(offset, count).SequenceEqual(data);
+            if (changed)
+            {
+                _data = string.Concat(old.AsSpan(0, offset), data, old.AsSpan(offset + count));
+                _appended = null;
+            }
         }
 
         DomRange.OnReplaceData(this, offset, count, data.Length);
@@ -138,6 +157,13 @@ public abstract class CharacterData : Node
         }
 
         OwnerDocument?.CharacterDataMutated?.Invoke(this, oldData);
+    }
+
+    // Appends keep the old prefix intact. Materialize it only when the first
+    // observer requests it and share the resulting string with later observers.
+    internal struct PreviousData(string? value, StringBuilder? builder, int length)
+    {
+        internal string GetValue() => value ??= builder!.ToString(0, length);
     }
 }
 
@@ -165,19 +191,31 @@ public class Text : CharacterData
     {
         get
         {
-            Node start = this;
-            while (start.PreviousSibling is Text prev)
+            if (PreviousSibling is not Text && NextSibling is not Text)
             {
-                start = prev;
+                return Data;
             }
 
-            var sb = new System.Text.StringBuilder();
-            for (Node? n = start; n is Text t; n = n.NextSibling)
+            var start = this;
+            var length = Length;
+            while (start.PreviousSibling is Text previous)
             {
-                sb.Append(t.Data);
+                length = checked(length + previous.Length);
+                start = previous;
+            }
+            for (var node = NextSibling; node is Text text; node = node.NextSibling)
+            {
+                length = checked(length + text.Length);
             }
 
-            return sb.ToString();
+            return string.Create(length, start, static (target, first) =>
+            {
+                for (Node? node = first; node is Text text; node = node.NextSibling)
+                {
+                    text.CopyTo(target);
+                    target = target[text.Length..];
+                }
+            });
         }
     }
 

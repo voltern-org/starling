@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Collections.Frozen;
+using System.Text;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
@@ -24,24 +27,53 @@ public static partial class IntlObj
 
         public string BaseName()
         {
-            var sb = new System.Text.StringBuilder(16);
-            sb.Append(Language);
+            if (Variants.Count == 0)
+            {
+                if (Script is null)
+                {
+                    return Region is null ? Language : string.Concat(Language, "-", Region);
+                }
+                if (Region is null)
+                {
+                    return string.Concat(Language, "-", Script);
+                }
+                return $"{Language}-{Script}-{Region}";
+            }
+
+            var result = new StringBuilder();
+            AppendBaseName(result, lower: false);
+            return result.ToString();
+        }
+
+        private void AppendBaseName(StringBuilder result, bool lower)
+        {
+            result.Append(Language);
             if (Script is not null)
             {
-                sb.Append('-').Append(Script);
+                AppendSubtag(result, Script, lower);
             }
-
             if (Region is not null)
             {
-                sb.Append('-').Append(Region);
+                AppendSubtag(result, Region, lower);
             }
-
-            for (var i = 0; i < Variants.Count; i++)
+            foreach (var variant in Variants)
             {
-                sb.Append('-').Append(Variants[i]);
+                result.Append('-').Append(variant);
             }
+        }
 
-            return sb.ToString();
+        private static void AppendSubtag(StringBuilder result, string value, bool lower)
+        {
+            result.Append('-');
+            if (!lower)
+            {
+                result.Append(value);
+                return;
+            }
+            foreach (var c in value)
+            {
+                result.Append(char.ToLowerInvariant(c));
+            }
         }
 
         public string? UKeywordValue(string key)
@@ -75,350 +107,302 @@ public static partial class IntlObj
 
         public string ToCanonicalString()
         {
-            var sb = new System.Text.StringBuilder(24);
-            sb.Append(BaseName());
+            if (!HasT && !HasU && OtherExtensions.Count == 0 && PrivateUse is null)
+            {
+                return BaseName();
+            }
 
-            var extensions = new List<(char Singleton, string Content)>(OtherExtensions.Count + 2);
+            var result = new StringBuilder(48);
+            AppendBaseName(result, lower: false);
+            // OtherExtensions is already sorted. Insert t and u in order
+            // without constructing a second list or separate extension strings.
+            var i = 0;
+            while (i < OtherExtensions.Count && OtherExtensions[i].Singleton < 't')
+            {
+                AppendExtension(result, OtherExtensions[i++]);
+            }
+
             if (HasT)
             {
-                var tsb = new System.Text.StringBuilder(12);
+                result.Append("-t");
                 if (TLang is not null)
                 {
-                    tsb.Append(TLang.BaseName().ToLowerInvariant());
+                    result.Append('-');
+                    TLang.AppendBaseName(result, lower: true);
                 }
-
                 foreach (var (key, value) in TFields)
                 {
-                    if (tsb.Length > 0)
-                    {
-                        tsb.Append('-');
-                    }
-
-                    tsb.Append(key).Append('-').Append(value);
+                    result.Append('-').Append(key).Append('-').Append(value);
                 }
-
-                extensions.Add(('t', tsb.ToString()));
             }
 
             if (HasU)
             {
-                var usb = new System.Text.StringBuilder(12);
+                result.Append("-u");
                 foreach (var attr in UAttributes)
                 {
-                    if (usb.Length > 0)
-                    {
-                        usb.Append('-');
-                    }
-
-                    usb.Append(attr);
+                    result.Append('-').Append(attr);
                 }
-
                 foreach (var (key, value) in UKeywords)
                 {
-                    if (usb.Length > 0)
-                    {
-                        usb.Append('-');
-                    }
-
-                    usb.Append(key);
+                    result.Append('-').Append(key);
                     if (value.Length > 0)
                     {
-                        usb.Append('-').Append(value);
+                        result.Append('-').Append(value);
                     }
                 }
-
-                extensions.Add(('u', usb.ToString()));
             }
 
-            foreach (var other in OtherExtensions)
+            while (i < OtherExtensions.Count)
             {
-                extensions.Add(other);
+                AppendExtension(result, OtherExtensions[i++]);
             }
-
-            extensions.Sort((a, b) => a.Singleton.CompareTo(b.Singleton));
-            foreach (var (singleton, content) in extensions)
-            {
-                sb.Append('-').Append(singleton);
-                if (content.Length > 0)
-                {
-                    sb.Append('-').Append(content);
-                }
-            }
-
             if (PrivateUse is not null)
             {
-                sb.Append("-x-").Append(PrivateUse);
+                result.Append("-x-").Append(PrivateUse);
             }
 
-            return sb.ToString();
+            return result.ToString();
         }
+
+        private static void AppendExtension(StringBuilder result, (char Singleton, string Value) extension)
+            => result.Append('-').Append(extension.Singleton).Append('-').Append(extension.Value);
     }
 
-    private static bool IsLanguageSubtag(string s)
+    private static bool IsLanguageSubtag(ReadOnlySpan<char> s)
         => (s.Length is 2 or 3 || s.Length is >= 5 and <= 8) && IsAsciiLetters(s);
 
-    private static bool IsScriptSubtag(string s) => s.Length == 4 && IsAsciiLetters(s);
+    private static bool IsScriptSubtag(ReadOnlySpan<char> s) => s.Length == 4 && IsAsciiLetters(s);
 
-    private static bool IsVariantSubtag(string s)
-        => (s.Length is >= 5 and <= 8 && IsAsciiAlnum(s))
-            || (s.Length == 4 && char.IsAsciiDigit(s[0]) && IsAsciiAlnum(s));
+    private static bool IsVariantSubtag(ReadOnlySpan<char> s)
+        => (s.Length is >= 5 and <= 8 || (s.Length == 4 && char.IsAsciiDigit(s[0]))) && IsAsciiAlnum(s);
 
-    private static string TitleCaseSubtag(string s)
-        => char.ToUpperInvariant(s[0]) + s[1..].ToLowerInvariant();
+    private static string TitleCaseSubtag(ReadOnlySpan<char> s)
+        => string.Create(s.Length, s, static (result, source) =>
+        {
+            result[0] = char.ToUpperInvariant(source[0]);
+            source[1..].ToLowerInvariant(result[1..]);
+        });
 
-    /// <summary>Parses a unicode_locale_id, validating structure (UTS 35 §3.2):
-    /// no extlang, singleton/variant uniqueness, real -t-/-u- grammars.</summary>
+    private static readonly SearchValues<char> LocaleCharacters =
+        SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-");
+
+    private ref struct LocaleParts
+    {
+        private ReadOnlySpan<char> _remaining;
+        public ReadOnlySpan<char> Current { get; private set; }
+        public readonly bool Done => _remaining.IsEmpty;
+
+        public LocaleParts(ReadOnlySpan<char> tag)
+        {
+            _remaining = tag;
+            Current = First(tag);
+        }
+
+        private static ReadOnlySpan<char> First(ReadOnlySpan<char> text)
+        {
+            var end = text.IndexOf('-');
+            return end < 0 ? text : text[..end];
+        }
+
+        public void Advance()
+        {
+            _remaining = Current.Length == _remaining.Length ? default : _remaining[(Current.Length + 1)..];
+            Current = First(_remaining);
+        }
+
+        public string Lower()
+        {
+            var part = Current;
+            Advance();
+            return Lowercase(part);
+        }
+
+        public string Value(int minimumLength)
+        {
+            var start = _remaining;
+            var length = 0;
+            while (Current.Length >= minimumLength && Current.Length <= 8)
+            {
+                length = start.Length - _remaining.Length + Current.Length;
+                Advance();
+            }
+
+            return Lowercase(start[..length]);
+        }
+
+        private static string Lowercase(ReadOnlySpan<char> text)
+            => string.Create(text.Length, text, static (output, source) => source.ToLowerInvariant(output));
+    }
+
+    /// <summary>UTS 35 §3.2. Validate the alphabet once before reading subtags.</summary>
     private static bool TryParseUnicodeLocaleId(string tag, out UnicodeLocaleId id)
     {
         id = new UnicodeLocaleId();
-        if (tag.Length == 0)
+        if (tag.Length == 0 || tag[^1] == '-' || tag.AsSpan().ContainsAnyExcept(LocaleCharacters))
+        {
+            return false;
+        }
+        if (!tag.Contains('-'))
+        {
+            if (!IsLanguageSubtag(tag))
+            {
+                return false;
+            }
+
+            id.Language = tag.ToLowerInvariant();
+            return true;
+        }
+
+        var parts = new LocaleParts(tag);
+        if (!ParseLanguageId(ref parts, id))
         {
             return false;
         }
 
-        for (var c = 0; c < tag.Length; c++)
+        ulong seen = 0;
+        while (!parts.Done)
         {
-            if (!char.IsAsciiLetterOrDigit(tag[c]) && tag[c] != '-')
-            {
-                return false;
-            }
-        }
-
-        var parts = tag.Split('-');
-        var i = 0;
-        if (!IsLanguageSubtag(parts[0]))
-        {
-            return false;
-        }
-
-        id.Language = parts[0].ToLowerInvariant();
-        i = 1;
-        if (i < parts.Length && IsScriptSubtag(parts[i]))
-        {
-            id.Script = TitleCaseSubtag(parts[i]);
-            i++;
-        }
-
-        if (i < parts.Length && IsRegionSubtag(parts[i]))
-        {
-            id.Region = parts[i].ToUpperInvariant();
-            i++;
-        }
-
-        var seenVariants = new HashSet<string>(StringComparer.Ordinal);
-        while (i < parts.Length && IsVariantSubtag(parts[i]))
-        {
-            var v = parts[i].ToLowerInvariant();
-            if (!seenVariants.Add(v))
+            if (parts.Current.Length != 1)
             {
                 return false;
             }
 
-            id.Variants.Add(v);
-            i++;
-        }
-
-        var seenSingletons = new HashSet<char>();
-        while (i < parts.Length)
-        {
-            var s = parts[i];
-            if (s.Length != 1 || !char.IsAsciiLetterOrDigit(s[0]))
+            var singleton = char.ToLowerInvariant(parts.Current[0]);
+            var bit = 1UL << (singleton - '0');
+            if ((seen & bit) != 0)
             {
                 return false;
             }
+            seen |= bit;
+            parts.Advance();
 
-            var singleton = char.ToLowerInvariant(s[0]);
-            if (!seenSingletons.Add(singleton))
+            switch (singleton)
             {
-                return false;
-            }
-
-            i++;
-            if (singleton == 'x')
-            {
-                if (i >= parts.Length)
-                {
-                    return false;
-                }
-
-                var pu = new List<string>();
-                for (; i < parts.Length; i++)
-                {
-                    if (parts[i].Length is < 1 or > 8 || !IsAsciiAlnum(parts[i]))
+                case 'x':
+                    id.PrivateUse = parts.Value(1);
+                    return parts.Done && id.PrivateUse.Length != 0;
+                case 't':
+                    if (!ParseTExtension(ref parts, id))
                     {
                         return false;
                     }
-
-                    pu.Add(parts[i].ToLowerInvariant());
-                }
-
-                id.PrivateUse = string.Join('-', pu);
-                return true;
-            }
-
-            if (singleton == 't')
-            {
-                if (!ParseTExtension(parts, ref i, id))
-                {
-                    return false;
-                }
-            }
-            else if (singleton == 'u')
-            {
-                if (!ParseUExtension(parts, ref i, id))
-                {
-                    return false;
-                }
-            }
-            else
-            {
-                var values = new List<string>();
-                while (i < parts.Length && parts[i].Length is >= 2 and <= 8 && IsAsciiAlnum(parts[i]))
-                {
-                    values.Add(parts[i].ToLowerInvariant());
-                    i++;
-                }
-
-                if (values.Count == 0)
-                {
-                    return false;
-                }
-
-                id.OtherExtensions.Add((singleton, string.Join('-', values)));
+                    break;
+                case 'u':
+                    if (!ParseUExtension(ref parts, id))
+                    {
+                        return false;
+                    }
+                    break;
+                default:
+                    var value = parts.Value(2);
+                    if (value.Length == 0)
+                    {
+                        return false;
+                    }
+                    id.OtherExtensions.Add((singleton, value));
+                    break;
             }
         }
-
         return true;
     }
 
-    private static bool ParseUExtension(string[] parts, ref int i, UnicodeLocaleId id)
+    private static bool ParseLanguageId(ref LocaleParts parts, UnicodeLocaleId id)
     {
-        var any = false;
-        while (i < parts.Length && parts[i].Length is >= 3 and <= 8 && IsAsciiAlnum(parts[i]))
-        {
-            id.UAttributes.Add(parts[i].ToLowerInvariant());
-            i++;
-            any = true;
-        }
-
-        while (i < parts.Length && parts[i].Length == 2
-            && char.IsAsciiLetterOrDigit(parts[i][0]) && char.IsAsciiLetter(parts[i][1]))
-        {
-            var key = parts[i].ToLowerInvariant();
-            i++;
-            var values = new List<string>();
-            while (i < parts.Length && parts[i].Length is >= 3 and <= 8 && IsAsciiAlnum(parts[i]))
-            {
-                values.Add(parts[i].ToLowerInvariant());
-                i++;
-            }
-
-            id.UKeywords.Add((key, string.Join('-', values)));
-            any = true;
-        }
-
-        if (!any)
+        if (!IsLanguageSubtag(parts.Current))
         {
             return false;
         }
 
-        id.HasU = true;
-        return true;
-    }
-
-    private static bool ParseTExtension(string[] parts, ref int i, UnicodeLocaleId id)
-    {
-        var any = false;
-        if (i < parts.Length && IsLanguageSubtag(parts[i]))
+        id.Language = parts.Lower();
+        if (IsScriptSubtag(parts.Current))
         {
-            var tlang = new UnicodeLocaleId { Language = parts[i].ToLowerInvariant() };
-            i++;
-            if (i < parts.Length && IsScriptSubtag(parts[i]))
-            {
-                tlang.Script = TitleCaseSubtag(parts[i]);
-                i++;
-            }
-
-            if (i < parts.Length && IsRegionSubtag(parts[i]))
-            {
-                tlang.Region = parts[i].ToUpperInvariant();
-                i++;
-            }
-
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            while (i < parts.Length && IsVariantSubtag(parts[i]))
-            {
-                var v = parts[i].ToLowerInvariant();
-                if (!seen.Add(v))
-                {
-                    return false;
-                }
-
-                tlang.Variants.Add(v);
-                i++;
-            }
-
-            id.TLang = tlang;
-            any = true;
+            id.Script = TitleCaseSubtag(parts.Current);
+            parts.Advance();
+        }
+        if (IsRegionSubtag(parts.Current))
+        {
+            id.Region = string.Create(parts.Current.Length, parts.Current, static (output, source) => source.ToUpperInvariant(output));
+            parts.Advance();
         }
 
-        while (i < parts.Length && parts[i].Length == 2
-            && char.IsAsciiLetter(parts[i][0]) && char.IsAsciiDigit(parts[i][1]))
+        HashSet<string>? seen = null;
+        while (IsVariantSubtag(parts.Current))
         {
-            var key = parts[i].ToLowerInvariant();
-            i++;
-            var values = new List<string>();
-            while (i < parts.Length && parts[i].Length is >= 3 and <= 8 && IsAsciiAlnum(parts[i]))
+            var variant = parts.Lower();
+            if (id.Variants.Count == 4)
             {
-                values.Add(parts[i].ToLowerInvariant());
-                i++;
+                seen = new HashSet<string>(id.Variants, StringComparer.Ordinal);
             }
-
-            if (values.Count == 0)
+            if (seen is not null ? !seen.Add(variant) : id.Variants.Contains(variant))
             {
                 return false;
             }
-
-            id.TFields.Add((key, string.Join('-', values)));
-            any = true;
+            id.Variants.Add(variant);
         }
-
-        if (!any)
-        {
-            return false;
-        }
-
-        // A trailing subtag that is neither a tfield nor a new singleton means
-        // the -t- section is malformed (e.g. "en-t-en-latn-latn").
-        if (i < parts.Length && parts[i].Length != 1)
-        {
-            return false;
-        }
-
-        id.HasT = true;
         return true;
+    }
+
+    private static bool ParseUExtension(ref LocaleParts parts, UnicodeLocaleId id)
+    {
+        while (parts.Current.Length is >= 3 and <= 8)
+        {
+            id.UAttributes.Add(parts.Lower());
+        }
+        while (parts.Current.Length == 2 && char.IsAsciiLetter(parts.Current[1]))
+        {
+            var key = parts.Lower();
+            id.UKeywords.Add((key, parts.Value(3)));
+        }
+
+        id.HasU = id.UAttributes.Count > 0 || id.UKeywords.Count > 0;
+        return id.HasU;
+    }
+
+    private static bool ParseTExtension(ref LocaleParts parts, UnicodeLocaleId id)
+    {
+        if (IsLanguageSubtag(parts.Current))
+        {
+            id.TLang = new UnicodeLocaleId();
+            if (!ParseLanguageId(ref parts, id.TLang))
+            {
+                return false;
+            }
+        }
+
+        while (parts.Current.Length == 2 && char.IsAsciiLetter(parts.Current[0]) && char.IsAsciiDigit(parts.Current[1]))
+        {
+            var key = parts.Lower();
+            var value = parts.Value(3);
+            if (value.Length == 0)
+            {
+                return false;
+            }
+            id.TFields.Add((key, value));
+        }
+
+        id.HasT = id.TLang is not null || id.TFields.Count > 0;
+        return id.HasT;
     }
 
     // =====================================================================
     //                      Canonicalization (UTS 35 §3.2.1)
     // =====================================================================
 
-    /// <summary>Whole-language-id aliases keyed by lowercase
-    /// language[-script][-region][-variants].</summary>
-    private static readonly Dictionary<string, string> LanguageIdAliases = new(StringComparer.Ordinal)
-    {
-        ["art-lojban"] = "jbo",
-        ["cel-gaulish"] = "xtg",
-        ["zh-guoyu"] = "zh",
-        ["zh-hakka"] = "hak",
-        ["zh-xiang"] = "hsn",
-        ["sgn-gr"] = "gss",
-        ["ja-latn-hepburn-heploc"] = "ja-Latn-alalc97",
-        ["hy-arevela"] = "hy",
-        ["hy-arevmda"] = "hyw",
-    };
+    // The first matching set of variants supplies the language replacement.
+    private static readonly (string Language, string? Script, string[] Variants, string Replacement)[] VariantAliases =
+    [
+        ("art", null, ["lojban"], "jbo"),
+        ("cel", null, ["gaulish"], "xtg"),
+        ("zh", null, ["guoyu"], "zh"),
+        ("zh", null, ["hakka"], "hak"),
+        ("zh", null, ["xiang"], "hsn"),
+        ("ja", "Latn", ["hepburn", "heploc"], "ja-Latn-alalc97"),
+        ("hy", null, ["arevela"], "hy"),
+        ("hy", null, ["arevmda"], "hyw"),
+    ];
 
-    private static readonly Dictionary<string, string> LanguageSubtagAliases = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, string> LanguageSubtagAliases = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["cmn"] = "zh",
         ["in"] = "id",
@@ -434,9 +418,9 @@ public static partial class IntlObj
         ["cnr"] = "sr-ME",
         ["swc"] = "sw-CD",
         ["twi"] = "ak",
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static readonly Dictionary<string, string> RegionSimpleAliases = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, string> RegionSimpleAliases = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["DD"] = "DE",
         ["BU"] = "MM",
@@ -447,20 +431,20 @@ public static partial class IntlObj
         ["554"] = "NZ",
         ["276"] = "DE",
         ["840"] = "US",
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static readonly Dictionary<string, string[]> RegionComplexAliases = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, string[]> RegionComplexAliases = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         ["SU"] = ["RU", "AM", "AZ", "BY", "EE", "GE", "KZ", "KG", "LV", "LT", "MD", "TJ", "TM", "UA", "UZ"],
         ["810"] = ["RU", "AM", "AZ", "BY", "EE", "GE", "KZ", "KG", "LV", "LT", "MD", "TJ", "TM", "UA", "UZ"],
         ["CS"] = ["RS", "ME"],
         ["YU"] = ["RS", "ME"],
         ["NT"] = ["SA", "IQ"],
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>CLDR likely-subtags entries the test corpus exercises, keyed
     /// lang[-script][-region] (case-normalized).</summary>
-    private static readonly Dictionary<string, (string Lang, string Script, string Region)> LikelySubtags = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, (string Lang, string Script, string Region)> LikelySubtags = new Dictionary<string, (string Lang, string Script, string Region)>(StringComparer.Ordinal)
     {
         ["en"] = ("en", "Latn", "US"),
         ["en-Shaw"] = ("en", "Shaw", "GB"),
@@ -518,34 +502,38 @@ public static partial class IntlObj
         ["aae"] = ("aae", "Latn", "IT"),
         ["und-CW"] = ("pap", "Latn", "CW"),
         ["pap"] = ("pap", "Latn", "CW"),
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static (string Lang, string Script, string Region)? LikelyLookup(string lang, string? script, string? region)
     {
-        if (script is not null && region is not null
-            && LikelySubtags.TryGetValue($"{lang}-{script}-{region}", out var m1))
+        // Eight language letters, a four-letter script, a three-digit region
+        // and two separators are the longest valid composite key.
+        Span<char> key = stackalloc char[17];
+        var lookup = LikelySubtags.GetAlternateLookup<ReadOnlySpan<char>>();
+        if (script is not null && region is not null && key.TryWrite($"{lang}-{script}-{region}", out var length)
+            && lookup.TryGetValue(key[..length], out var match))
         {
-            return m1;
+            return match;
         }
 
-        if (region is not null && LikelySubtags.TryGetValue($"{lang}-{region}", out var m2))
+        if (region is not null && key.TryWrite($"{lang}-{region}", out length) && lookup.TryGetValue(key[..length], out match))
         {
-            return m2;
+            return match;
         }
 
-        if (script is not null && LikelySubtags.TryGetValue($"{lang}-{script}", out var m3))
+        if (script is not null && key.TryWrite($"{lang}-{script}", out length) && lookup.TryGetValue(key[..length], out match))
         {
-            return m3;
+            return match;
         }
 
-        if (LikelySubtags.TryGetValue(lang, out var m4))
+        if (LikelySubtags.TryGetValue(lang, out match))
         {
-            return m4;
+            return match;
         }
 
-        if (script is not null && LikelySubtags.TryGetValue($"und-{script}", out var m5))
+        if (script is not null && key.TryWrite($"und-{script}", out length) && lookup.TryGetValue(key[..length], out match))
         {
-            return m5;
+            return match;
         }
 
         return null;
@@ -569,32 +557,32 @@ public static partial class IntlObj
     private static (string Lang, string? Script, string? Region) RemoveLikelySubtags(string lang, string? script, string? region)
     {
         var max = AddLikelySubtags(lang, script, region);
-        var trials = new (string Lang, string? Script, string? Region)[]
+        if (AddLikelySubtags(max.Lang, null, null) == max)
         {
-            (max.Lang, null, null),
-            (max.Lang, null, max.Region),
-            (max.Lang, max.Script, null),
-        };
-        foreach (var trial in trials)
+            return (max.Lang, null, null);
+        }
+
+        if (AddLikelySubtags(max.Lang, null, max.Region) == max)
         {
-            var expanded = AddLikelySubtags(trial.Lang, trial.Script, trial.Region);
-            if (expanded == max)
-            {
-                return trial;
-            }
+            return (max.Lang, null, max.Region);
+        }
+
+        if (AddLikelySubtags(max.Lang, max.Script, null) == max)
+        {
+            return (max.Lang, max.Script, null);
         }
 
         return max;
     }
 
-    private static readonly Dictionary<string, string> UValueAliasesCa = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, string> UValueAliasesCa = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["islamicc"] = "islamic-civil",
         ["ethiopic-amete-alem"] = "ethioaa",
         ["gregorian"] = "gregory",
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static readonly Dictionary<string, string> UValueAliasesKs = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, string> UValueAliasesKs = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["primary"] = "level1",
         ["secondary"] = "level2",
@@ -602,14 +590,14 @@ public static partial class IntlObj
         ["quaternary"] = "level4",
         ["quarternary"] = "level4",
         ["identical"] = "identic",
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static readonly Dictionary<string, string> UValueAliasesMs = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, string> UValueAliasesMs = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["imperial"] = "uksystem",
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static readonly Dictionary<string, string> UValueAliasesTz = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, string> UValueAliasesTz = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["cnckg"] = "cnsha",
         ["eire"] = "iedub",
@@ -617,9 +605,9 @@ public static partial class IntlObj
         ["gmt0"] = "gmt",
         ["uct"] = "utc",
         ["zulu"] = "utc",
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static readonly Dictionary<string, string> UValueAliasesRegionish = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, string> UValueAliasesRegionish = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["no23"] = "no50",
         ["cn11"] = "cnbj",
@@ -627,7 +615,7 @@ public static partial class IntlObj
         ["fra"] = "frges",
         ["frg"] = "frges",
         ["lud"] = "lucl",
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static string CanonicalizeUKeywordValue(string key, string value)
     {
@@ -662,60 +650,38 @@ public static partial class IntlObj
             // A language+variants alias matches when all of its variants are
             // present; the matched variants are consumed, the rest kept
             // ("art-fonipa-lojban" -> "jbo-fonipa").
-            foreach (var (key, replacement) in LanguageIdAliases)
+            foreach (var alias in VariantAliases)
             {
-                var keyParts = key.Split('-');
-                if (keyParts[0] != id.Language || keyParts.Length < 2)
-                {
-                    continue;
-                }
-
-                var keyIndex = 1;
-                if (keyParts.Length > 1 && keyParts[1].Length == 4 && IsAsciiLetters(keyParts[1]))
-                {
-                    if (id.Script is null || !string.Equals(id.Script, keyParts[1], StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    keyIndex = 2;
-                }
-
-                if (keyIndex >= keyParts.Length || !IsVariantSubtag(keyParts[keyIndex]))
+                if (alias.Language != id.Language || (alias.Script is not null && alias.Script != id.Script))
                 {
                     continue;
                 }
 
                 var allPresent = true;
-                for (var k = keyIndex; k < keyParts.Length; k++)
+                foreach (var variant in alias.Variants)
                 {
-                    if (!id.Variants.Contains(keyParts[k]))
+                    if (!id.Variants.Contains(variant))
                     {
                         allPresent = false;
                         break;
                     }
                 }
-
-                if (!allPresent)
+                if (allPresent)
                 {
-                    continue;
+                    foreach (var variant in alias.Variants)
+                    {
+                        id.Variants.Remove(variant);
+                    }
+                    ApplyLanguageReplacement(id, alias.Replacement, replaceAll: true);
+                    break;
                 }
-
-                for (var k = keyIndex; k < keyParts.Length; k++)
-                {
-                    id.Variants.Remove(keyParts[k]);
-                }
-
-                ApplyLanguageReplacement(id, replacement, replaceAll: true);
-                break;
             }
         }
 
-        if (id.Region is not null
-            && LanguageIdAliases.TryGetValue(id.Language + "-" + id.Region.ToLowerInvariant(), out var regionReplacement))
+        if (id is { Language: "sgn", Region: "GR" })
         {
             id.Region = null;
-            ApplyLanguageReplacement(id, regionReplacement, replaceAll: true);
+            id.Language = "gss";
         }
 
         if (LanguageSubtagAliases.TryGetValue(id.Language, out var langReplacement))
@@ -749,6 +715,12 @@ public static partial class IntlObj
 
     private static void ApplyLanguageReplacement(UnicodeLocaleId id, string replacement, bool replaceAll)
     {
+        if (!replacement.Contains('-'))
+        {
+            id.Language = replacement;
+            return;
+        }
+
         var parts = replacement.Split('-');
         id.Language = parts[0];
         string? newScript = null;
@@ -766,20 +738,13 @@ public static partial class IntlObj
             i++;
         }
 
-        var newVariants = new List<string>();
-        while (i < parts.Length)
-        {
-            newVariants.Add(parts[i].ToLowerInvariant());
-            i++;
-        }
-
         if (replaceAll)
         {
             id.Script = newScript ?? id.Script;
             id.Region = newRegion ?? id.Region;
-            if (newVariants.Count > 0)
+            for (; i < parts.Length; i++)
             {
-                id.Variants.AddRange(newVariants);
+                id.Variants.Add(parts[i].ToLowerInvariant());
             }
         }
         else
@@ -811,29 +776,29 @@ public static partial class IntlObj
                 }
             }
 
-            id.TFields.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
+            id.TFields.Sort(static (a, b) => string.CompareOrdinal(a.Key, b.Key));
         }
 
         if (id.HasU)
         {
             id.UAttributes.Sort(StringComparer.Ordinal);
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            var keywords = new List<(string Key, string Value)>(id.UKeywords.Count);
-            foreach (var (key, value) in id.UKeywords)
+            var keywords = id.UKeywords;
+            var seen = keywords.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
+            var kept = 0;
+            for (var i = 0; i < keywords.Count; i++)
             {
-                if (!seen.Add(key))
+                var (key, value) = keywords[i];
+                if (seen is null || seen.Add(key))
                 {
-                    continue;
+                    keywords[kept++] = (key, CanonicalizeUKeywordValue(key, value));
                 }
-
-                keywords.Add((key, CanonicalizeUKeywordValue(key, value)));
             }
 
-            keywords.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
-            id.UKeywords = keywords;
+            keywords.RemoveRange(kept, keywords.Count - kept);
+            keywords.Sort(static (a, b) => string.CompareOrdinal(a.Key, b.Key));
         }
 
-        id.OtherExtensions.Sort((a, b) => a.Singleton.CompareTo(b.Singleton));
+        id.OtherExtensions.Sort(static (a, b) => a.Singleton.CompareTo(b.Singleton));
     }
 
     /// <summary>CanonicalizeUnicodeLocaleId over a raw tag; the tag must

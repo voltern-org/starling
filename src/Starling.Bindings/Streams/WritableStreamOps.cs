@@ -93,7 +93,7 @@ internal static class WritableStreamOps
     public static JsPromise WritableStreamAddWriteRequest(WritableStream stream)
     {
         var promise = StreamPromises.New(stream.Realm);
-        stream.WriteRequests.Add(promise);
+        stream.WriteRequests.Enqueue(promise);
         return promise;
     }
 
@@ -209,8 +209,7 @@ internal static class WritableStreamOps
 
     public static void WritableStreamMarkFirstWriteRequestInFlight(WritableStream stream)
     {
-        stream.InFlightWriteRequest = stream.WriteRequests[0];
-        stream.WriteRequests.RemoveAt(0);
+        stream.InFlightWriteRequest = stream.WriteRequests.Dequeue();
     }
 
     public static void WritableStreamRejectCloseAndClosedPromiseIfNeeded(WritableStream stream)

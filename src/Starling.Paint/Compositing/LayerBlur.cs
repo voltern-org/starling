@@ -47,7 +47,7 @@ internal static class LayerBlur
 
         if (sigma < ReducedSigma)
         {
-            image.Mutate(ctx => ctx.GaussianBlur(sigma));
+            GaussianBlur(image, sigma);
             return;
         }
 
@@ -56,21 +56,30 @@ internal static class LayerBlur
         var height = image.Height;
         var smallWidth = (width + factor - 1) / factor;
         var smallHeight = (height + factor - 1) / factor;
-        var length = smallWidth * smallHeight;
-        var small = ArrayPool<Vector4>.Shared.Rent(length);
-        var scratch = ArrayPool<Vector4>.Shared.Rent(length);
+        var length = checked(smallWidth * smallHeight);
+        // Reduction and expansion use the box pass's scratch space for rows.
+        var capacity = checked(length + Math.Max(length, 3 * width));
+        Vector4[]? rented = null;
+        Span<Vector4> work = capacity <= 64 ? stackalloc Vector4[capacity] : (rented = ArrayPool<Vector4>.Shared.Rent(capacity));
         try
         {
-            Reduce(image, small, factor, smallWidth, smallHeight, edge);
-            BoxBlur(small.AsSpan(0, length), scratch.AsSpan(0, length), smallWidth, smallHeight, sigma / factor, edge);
-            Expand(small, image, factor, smallWidth, smallHeight);
+            var small = work[..length];
+            var scratch = work[length..];
+            Reduce(image, small, scratch[..width], factor, smallWidth, edge);
+            BoxBlur(small, scratch[..length], smallWidth, smallHeight, sigma / factor, edge);
+            Expand(small, image, scratch, factor, smallWidth, smallHeight);
         }
         finally
         {
-            ArrayPool<Vector4>.Shared.Return(small);
-            ArrayPool<Vector4>.Shared.Return(scratch);
+            if (rented is not null)
+            {
+                ArrayPool<Vector4>.Shared.Return(rented);
+            }
         }
     }
+
+    private static void GaussianBlur(Image<Rgba32> image, float sigma)
+        => image.Mutate(ctx => ctx.GaussianBlur(sigma));
 
     /// <summary>How far the blur spreads a pixel, in the units of <paramref name="sigma"/>.</summary>
     public static double Extent(double sigma) => sigma > 0 ? Math.Ceiling(3 * sigma) : 0;
@@ -78,72 +87,114 @@ internal static class LayerBlur
     // Area average of each factor-by-factor block, premultiplied. A block
     // cut by the image edge averages the pixels it has under Clamp and counts
     // the missing ones as transparent otherwise.
-    private static void Reduce(Image<Rgba32> image, Vector4[] small, int factor, int smallWidth, int smallHeight, BlurEdge edge)
+    private static void Reduce(Image<Rgba32> image, Span<Vector4> small, Span<Vector4> row, int factor, int smallWidth, BlurEdge edge)
     {
-        var length = smallWidth * smallHeight;
-        Array.Clear(small, 0, length);
-        var counts = edge == BlurEdge.Clamp ? new int[length] : null;
-        var row = new Vector4[image.Width];
-        image.ProcessPixelRows(accessor =>
+        var pixels = image.Frames.RootFrame.PixelBuffer;
+        small.Clear();
+        for (var y = 0; y < image.Height; y++)
         {
-            for (var y = 0; y < accessor.Height; y++)
+            var source = pixels.DangerousGetRowSpan(y);
+            PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, source, row, PixelConversionModifiers.Premultiply);
+            var target = small.Slice((y / factor) * smallWidth, smallWidth);
+            var x = 0;
+            for (var column = 0; column < target.Length; column++)
             {
-                PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, accessor.GetRowSpan(y), row, PixelConversionModifiers.Premultiply);
-                var target = (y / factor) * smallWidth;
-                for (var x = 0; x < row.Length; x++)
+                var end = Math.Min(x + factor, row.Length);
+                var sum = target[column];
+                for (; x < end; x++)
                 {
-                    small[target + (x / factor)] += row[x];
-                    if (counts is not null)
-                    {
-                        counts[target + (x / factor)]++;
-                    }
+                    sum += row[x];
                 }
+                target[column] = sum;
             }
-        });
+        }
 
-        var full = 1f / (factor * factor);
-        for (var i = 0; i < length; i++)
+        if (edge != BlurEdge.Clamp)
         {
-            small[i] = counts is null ? small[i] * full : small[i] / Math.Max(1, counts[i]);
+            var full = 1f / (factor * factor);
+            for (var i = 0; i < small.Length; i++)
+            {
+                small[i] *= full;
+            }
+            return;
+        }
+
+        // Only the final block in each dimension can be partial.
+        var index = 0;
+        for (var y = 0; y < image.Height; y += factor)
+        {
+            var rows = Math.Min(factor, image.Height - y);
+            for (var x = 0; x < image.Width; x += factor)
+            {
+                small[index++] /= rows * Math.Min(factor, image.Width - x);
+            }
         }
     }
 
-    // Bilinear upscale of the reduced copy back over the whole image, with
-    // pixel centres aligned, then back to straight alpha.
-    private static void Expand(Vector4[] source, Image<Rgba32> image, int factor, int smallWidth, int smallHeight)
-    {
-        var row = new Vector4[image.Width];
-        var x0 = new int[image.Width];
-        var x1 = new int[image.Width];
-        var fx = new float[image.Width];
-        for (var x = 0; x < row.Length; x++)
-        {
-            var u = Math.Clamp(((x + 0.5f) / factor) - 0.5f, 0, smallWidth - 1);
-            x0[x] = (int)u;
-            x1[x] = Math.Min(x0[x] + 1, smallWidth - 1);
-            fx[x] = u - x0[x];
-        }
+    private readonly record struct Column(int Left, int Right, float Fraction);
 
-        image.ProcessPixelRows(accessor =>
+    // Bilinear upscale with pixel centres aligned. Consecutive output rows
+    // share one or both horizontally interpolated rows.
+    private static void Expand(ReadOnlySpan<Vector4> source, Image<Rgba32> image, Span<Vector4> scratch, int factor, int smallWidth, int smallHeight)
+    {
+        var width = image.Width;
+        var pixels = image.Frames.RootFrame.PixelBuffer;
+        var row = scratch[..width];
+        var upper = scratch.Slice(width, width);
+        var lower = scratch.Slice(2 * width, width);
+        Column[]? rented = null;
+        Span<Column> columns = width <= 64 ? stackalloc Column[width] : (rented = ArrayPool<Column>.Shared.Rent(width)).AsSpan(0, width);
+        try
         {
-            for (var y = 0; y < accessor.Height; y++)
+            for (var x = 0; x < width; x++)
+            {
+                var u = Math.Clamp(((x + 0.5f) / factor) - 0.5f, 0, smallWidth - 1);
+                var left = (int)u;
+                columns[x] = new Column(left, Math.Min(left + 1, smallWidth - 1), u - left);
+            }
+
+            Interpolate(source[..smallWidth], columns, lower);
+            var previous = -1;
+            for (var y = 0; y < image.Height; y++)
             {
                 var v = Math.Clamp(((y + 0.5f) / factor) - 0.5f, 0, smallHeight - 1);
                 var top = (int)v;
-                var bottom = Math.Min(top + 1, smallHeight - 1);
-                var fy = v - top;
-                var topRow = top * smallWidth;
-                var bottomRow = bottom * smallWidth;
-                for (var x = 0; x < row.Length; x++)
+                if (top != previous)
                 {
-                    var upper = Vector4.Lerp(source[topRow + x0[x]], source[topRow + x1[x]], fx[x]);
-                    var lower = Vector4.Lerp(source[bottomRow + x0[x]], source[bottomRow + x1[x]], fx[x]);
-                    row[x] = Vector4.Lerp(upper, lower, fy);
+                    var swap = upper;
+                    upper = lower;
+                    lower = swap;
+                    var bottom = Math.Min(top + 1, smallHeight - 1);
+                    Interpolate(source.Slice(bottom * smallWidth, smallWidth), columns, lower);
+                    previous = top;
                 }
 
-                PixelOperations<Rgba32>.Instance.FromVector4Destructive(Configuration.Default, row, accessor.GetRowSpan(y), PixelConversionModifiers.Premultiply);
+                var fraction = v - top;
+                for (var x = 0; x < row.Length; x++)
+                {
+                    row[x] = Vector4.Lerp(upper[x], lower[x], fraction);
+                }
+
+                var destination = pixels.DangerousGetRowSpan(y);
+                PixelOperations<Rgba32>.Instance.FromVector4Destructive(Configuration.Default, row, destination, PixelConversionModifiers.Premultiply);
             }
-        });
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<Column>.Shared.Return(rented);
+            }
+        }
+
+        static void Interpolate(ReadOnlySpan<Vector4> pixels, ReadOnlySpan<Column> columns, Span<Vector4> result)
+        {
+            for (var x = 0; x < columns.Length; x++)
+            {
+                var column = columns[x];
+                result[x] = Vector4.Lerp(pixels[column.Left], pixels[column.Right], column.Fraction);
+            }
+        }
     }
 
     /// <summary>
@@ -161,8 +212,8 @@ internal static class LayerBlur
                 continue;
             }
 
-            BoxPass(pixels, scratch, width, height, radius, edge, horizontal: true);
-            BoxPass(scratch, pixels, width, height, radius, edge, horizontal: false);
+            Horizontal(pixels, scratch, width, radius, edge);
+            Vertical(scratch, pixels, width, height, radius, edge);
         }
     }
 
@@ -184,41 +235,66 @@ internal static class LayerBlur
         }
     }
 
-    private static void BoxPass(Span<Vector4> source, Span<Vector4> target, int width, int height, int radius, BlurEdge edge, bool horizontal)
+    private static void Horizontal(ReadOnlySpan<Vector4> source, Span<Vector4> target, int width, int radius, BlurEdge edge)
     {
-        var lines = horizontal ? height : width;
-        var count = horizontal ? width : height;
-        var stride = horizontal ? 1 : width;
-        var scale = 1f / ((2 * radius) + 1);
-        for (var line = 0; line < lines; line++)
+        var scale = 1f / (2 * radius + 1);
+        for (var offset = 0; offset < source.Length; offset += width)
         {
-            var start = horizontal ? line * width : line;
+            var row = source.Slice(offset, width);
+            var output = target.Slice(offset, width);
+            var left = edge == BlurEdge.Clamp ? row[0] : Vector4.Zero;
+            var right = edge == BlurEdge.Clamp ? row[^1] : Vector4.Zero;
             var sum = Vector4.Zero;
-            for (var i = -radius; i <= radius; i++)
+            for (var x = -radius; x <= radius; x++)
             {
-                sum += At(source, start, stride, count, i, edge);
+                sum += x < 0 ? left : x < width ? row[x] : right;
             }
 
-            for (var i = 0; i < count; i++)
+            for (var x = 0; x < width; x++)
             {
-                target[start + (i * stride)] = sum * scale;
-                sum += At(source, start, stride, count, i + radius + 1, edge) - At(source, start, stride, count, i - radius, edge);
+                output[x] = sum * scale;
+                var incoming = x + radius + 1;
+                sum += (incoming < width ? row[incoming] : right) - (x >= radius ? row[x - radius] : left);
             }
         }
     }
 
-    private static Vector4 At(Span<Vector4> source, int start, int stride, int count, int index, BlurEdge edge)
+    // Walk contiguous rows even in the vertical pass. The last output row
+    // holds the column sums until it is time to write the last pixels.
+    private static void Vertical(ReadOnlySpan<Vector4> source, Span<Vector4> target, int width, int height, int radius, BlurEdge edge)
     {
-        if ((uint)index < (uint)count)
+        var sums = target[^width..];
+        sums.Clear();
+        var first = edge == BlurEdge.Clamp ? source[..width] : default;
+        var last = edge == BlurEdge.Clamp ? source[^width..] : default;
+        for (var y = -radius; y <= radius; y++)
         {
-            return source[start + (index * stride)];
+            var row = y < 0 ? first : y < height ? source.Slice(y * width, width) : last;
+            for (var x = 0; x < row.Length; x++)
+            {
+                sums[x] += row[x];
+            }
         }
 
-        if (edge != BlurEdge.Clamp)
+        var scale = 1f / (2 * radius + 1);
+        for (var y = 0; y < height - 1; y++)
         {
-            return Vector4.Zero;
+            var output = target.Slice(y * width, width);
+            var next = y + radius + 1;
+            var entering = next < height ? source.Slice(next * width, width) : last;
+            var leaving = y >= radius ? source.Slice((y - radius) * width, width) : first;
+            for (var x = 0; x < width; x++)
+            {
+                output[x] = sums[x] * scale;
+                var added = entering.IsEmpty ? Vector4.Zero : entering[x];
+                var removed = leaving.IsEmpty ? Vector4.Zero : leaving[x];
+                sums[x] += added - removed;
+            }
         }
 
-        return source[start + (Math.Clamp(index, 0, count - 1) * stride)];
+        for (var x = 0; x < sums.Length; x++)
+        {
+            sums[x] *= scale;
+        }
     }
 }

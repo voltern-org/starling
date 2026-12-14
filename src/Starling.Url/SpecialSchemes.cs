@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Starling.Url;
 
 /// <summary>
@@ -8,7 +10,7 @@ namespace Starling.Url;
 /// </summary>
 internal static class SpecialSchemes
 {
-    private static readonly Dictionary<string, int?> Map = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, int?> Map = new Dictionary<string, int?>(StringComparer.Ordinal)
     {
         ["ftp"] = 21,
         ["file"] = null, // file has no default port
@@ -16,7 +18,7 @@ internal static class SpecialSchemes
         ["https"] = 443,
         ["ws"] = 80,
         ["wss"] = 443,
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
     public static bool IsSpecial(string scheme) => Map.ContainsKey(scheme);
 

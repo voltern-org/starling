@@ -203,41 +203,33 @@ public class IdbCursor
     // IndexedDB §6.7 "iterate a cursor".
     private IdbResult Iterate(IdbKey? key, IdbKey? primaryKey, uint count)
     {
-        var position = _position;
-        var objectStorePosition = _objectStorePosition;
-        var found = -1;
-        for (; count > 0; count--)
+        int found = Direction switch
         {
-            found = Direction switch
-            {
-                IDBCursorDirection.Next => FindNext(key, primaryKey, position, objectStorePosition, unique: false),
-                IDBCursorDirection.Nextunique => FindNext(key, null, position, null, unique: true),
-                IDBCursorDirection.Prev => FindPrev(key, primaryKey, position, objectStorePosition),
-                _ => FindPrevUnique(key, position),
-            };
-            if (found < 0)
-            {
-                Key = null;
-                if (_index is not null)
-                {
-                    _objectStorePosition = null;
-                }
-
-                CurrentValue = null;
-                PositionVersion++;
-                return IdbResult.Null.Instance;
-            }
-
-            position = KeyAt(found);
-            objectStorePosition = _index is null ? null : PrimaryAt(found);
+            IDBCursorDirection.Next => FindNext(key, primaryKey, _position, _objectStorePosition, unique: false),
+            IDBCursorDirection.Nextunique => FindNext(key, null, _position, null, unique: true),
+            IDBCursorDirection.Prev => FindPrev(key, primaryKey, _position, _objectStorePosition),
+            _ => FindPrevUnique(key, _position),
+        };
+        if (found >= 0 && count > 1)
+        {
+            found = AdvanceFrom(found, count - 1);
         }
 
-        _position = position;
-        _objectStorePosition = objectStorePosition;
-        Key = position;
+        if (found < 0)
+        {
+            Key = null;
+            _objectStorePosition = null;
+            CurrentValue = null;
+            PositionVersion++;
+            return IdbResult.Null.Instance;
+        }
+
+        _position = KeyAt(found);
+        _objectStorePosition = _index is null ? null : PrimaryAt(found);
+        Key = _position;
         if (!KeyOnly)
         {
-            CurrentValue = _index is null ? _store.Records[found].Value : _store.ValueOf(PrimaryAt(found)!);
+            CurrentValue = _index is null ? _store.Records[found].Value : _store.ValueOf(_objectStorePosition!);
         }
 
         _gotValue = true;
@@ -251,10 +243,70 @@ public class IdbCursor
 
     private IdbKey PrimaryAt(int i) => _index is null ? _store.Records[i].Key : _index.Records[i].PrimaryKey;
 
-    private int CompareAt(int i, IdbKey key, IdbKey? primaryKey)
+    private int Bound(IdbKey key, bool afterEqual, IdbKey? primaryKey = null) => _index is null
+        ? Search.Bound(_store.Records, key, afterEqual)
+        : Search.Bound(_index.Records, key, afterEqual, primaryKey);
+
+    // No script runs between steps of one advance(). Regular cursors can jump
+    // directly. A unique index cursor visits the first row of each distinct key.
+    private int AdvanceFrom(int found, uint steps)
     {
-        var c = KeyAt(i).CompareTo(key);
-        return c != 0 || primaryKey is null ? c : PrimaryAt(i).CompareTo(primaryKey);
+        if (steps >= Count)
+        {
+            return -1;
+        }
+
+        if (_index is null || Direction is IDBCursorDirection.Next or IDBCursorDirection.Prev)
+        {
+            bool forward = Direction is IDBCursorDirection.Next or IDBCursorDirection.Nextunique;
+            long target = forward ? (long)found + steps : (long)found - steps;
+            return target >= 0 && target < Count && _range.Includes(KeyAt((int)target)) ? (int)target : -1;
+        }
+
+        // Adjacent keys usually differ after a few rows. Bound the walk
+        // within a duplicate group, then binary search for its far edge.
+        var records = _index.Records;
+        for (; steps > 0; steps--)
+        {
+            if (Direction == IDBCursorDirection.Nextunique)
+            {
+                int start = found;
+                var key = records[found].Key;
+                while (++found < records.Count && records[found].Key.CompareTo(key) == 0)
+                {
+                    if (found - start == 8)
+                    {
+                        found = Search.Bound(records, key, afterEqual: true);
+                        break;
+                    }
+                }
+                if (found == records.Count)
+                {
+                    return -1;
+                }
+            }
+            else
+            {
+                if (found == 0)
+                {
+                    return -1;
+                }
+
+                int last = --found;
+                var key = records[found].Key;
+                while (found > 0 && records[found - 1].Key.CompareTo(key) == 0)
+                {
+                    found--;
+                    if (last - found == 8)
+                    {
+                        found = Search.Bound(records, key, afterEqual: false);
+                        break;
+                    }
+                }
+            }
+        }
+
+        return _range.Includes(KeyAt(found)) ? found : -1;
     }
 
     // The first record that satisfies every lower-bound condition is the
@@ -265,18 +317,18 @@ public class IdbCursor
         var start = 0;
         if (key is not null)
         {
-            start = Math.Max(start, Search.First(count, i => CompareAt(i, key, primaryKey) >= 0));
+            start = Math.Max(start, Bound(key, afterEqual: false, primaryKey));
         }
 
         if (position is not null)
         {
             var byPrimary = !unique && _index is not null ? objectStorePosition : null;
-            start = Math.Max(start, Search.First(count, i => CompareAt(i, position, byPrimary) > 0));
+            start = Math.Max(start, Bound(position, afterEqual: true, byPrimary));
         }
 
         if (_range.LowerBound is not null)
         {
-            start = Math.Max(start, Search.First(count, i => !_range.IsBelow(KeyAt(i))));
+            start = Math.Max(start, Bound(_range.LowerBound, _range.LowerOpen));
         }
 
         return start < count && !_range.IsAbove(KeyAt(start)) ? start : -1;
@@ -298,7 +350,7 @@ public class IdbCursor
         }
 
         var lastKey = KeyAt(last);
-        return Search.First(Count, i => KeyAt(i).CompareTo(lastKey) >= 0);
+        return Bound(lastKey, afterEqual: false);
     }
 
     // The last record at or below key, below position, and below the range's upper bound.
@@ -308,17 +360,17 @@ public class IdbCursor
         var end = count;
         if (key is not null)
         {
-            end = Math.Min(end, Search.First(count, i => CompareAt(i, key, primaryKey) > 0));
+            end = Math.Min(end, Bound(key, afterEqual: true, primaryKey));
         }
 
         if (position is not null)
         {
-            end = Math.Min(end, Search.First(count, i => CompareAt(i, position, objectStorePosition) >= 0));
+            end = Math.Min(end, Bound(position, afterEqual: false, objectStorePosition));
         }
 
         if (_range.UpperBound is not null)
         {
-            end = Math.Min(end, Search.First(count, i => _range.IsAbove(KeyAt(i))));
+            end = Math.Min(end, Bound(_range.UpperBound, !_range.UpperOpen));
         }
 
         return end - 1;

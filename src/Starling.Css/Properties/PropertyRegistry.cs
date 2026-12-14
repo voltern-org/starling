@@ -2562,7 +2562,7 @@ public static partial class PropertyRegistry
     private static readonly PropertyId[] AllLonghands =
         [.. Enum.GetValues<PropertyId>().Where(static id => id is not PropertyId.Direction and not PropertyId.UnicodeBidi)];
 
-    private static readonly Dictionary<string, PropertyId[]> ShorthandLonghands = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly FrozenDictionary<string, PropertyId[]> ShorthandLonghands = new Dictionary<string, PropertyId[]>(StringComparer.OrdinalIgnoreCase)
     {
         ["all"] = AllLonghands,
         ["margin"] = [PropertyId.MarginTop, PropertyId.MarginRight, PropertyId.MarginBottom, PropertyId.MarginLeft],
@@ -2659,7 +2659,7 @@ public static partial class PropertyRegistry
             PropertyId.AnimationDelay, PropertyId.AnimationIterationCount, PropertyId.AnimationDirection,
             PropertyId.AnimationFillMode, PropertyId.AnimationPlayState,
         ],
-    };
+    }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The longhand names in ordinal order. <c>text-decoration</c>
     /// is a shorthand here although it also has a <see cref="PropertyId"/>.</summary>

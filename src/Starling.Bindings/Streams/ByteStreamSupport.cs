@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
+using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings.Streams;
@@ -67,19 +68,8 @@ internal static class ByteStreamSupport
     /// <summary>TransferArrayBuffer: a new ArrayBuffer with the same bytes, after
     /// detaching <paramref name="buffer"/>. Throws a TypeError for a buffer that
     /// cannot be detached.</summary>
-    public static JsArrayBuffer TransferArrayBuffer(JsRealm realm, JsArrayBuffer buffer)
-    {
-        if (!CanTransferArrayBuffer(buffer))
-        {
-            throw StreamSupport.TypeError(realm, "The buffer cannot be transferred.");
-        }
-
-        var bytes = buffer.GetSpan().ToArray();
-        buffer.Detach();
-        return JsArrayBuffer.Wrap(realm.ArrayBufferPrototype, bytes);
-    }
-
-    public static bool CanTransferArrayBuffer(JsArrayBuffer buffer) => !buffer.IsDetached && !buffer.IsShared && !buffer.IsImmutable;
+    public static JsArrayBuffer TransferArrayBuffer(JsRealm realm, JsArrayBuffer buffer) =>
+        ArrayBufferCtor.TransferToFixedLength(realm, buffer);
 
     /// <summary>CopyDataBlockBytes.</summary>
     public static void CopyDataBlockBytes(JsArrayBuffer destination, int destinationOffset, JsArrayBuffer source, int sourceOffset, int count) =>
@@ -94,7 +84,7 @@ internal static class ByteStreamSupport
             throw StreamSupport.TypeError(realm, "The buffer is detached.");
         }
 
-        return JsArrayBuffer.Wrap(realm.ArrayBufferPrototype, buffer.GetSpan(byteOffset, byteLength).ToArray());
+        return ArrayBufferCtor.FromBytes(realm, buffer.GetSpan(byteOffset, byteLength));
     }
 
     /// <summary>Constructs a view of the given kind (a DataView for null) over

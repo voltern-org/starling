@@ -5,9 +5,10 @@ public static class SpecificityCalculator
     public static Specificity Calculate(ComplexSelector selector)
     {
         var result = Specificity.Zero;
-        foreach (var part in selector.Parts)
+        var parts = selector.Parts;
+        for (var i = 0; i < parts.Count; i++)
         {
-            result += Calculate(part.Compound);
+            result += Calculate(parts[i].Compound);
         }
 
         return result;
@@ -16,9 +17,10 @@ public static class SpecificityCalculator
     public static Specificity Calculate(CompoundSelector selector)
     {
         var result = Specificity.Zero;
-        foreach (var simple in selector.SimpleSelectors)
+        var simples = selector.SimpleSelectors;
+        for (var i = 0; i < simples.Count; i++)
         {
-            result += simple switch
+            result += simples[i] switch
             {
                 IdSelector => new Specificity(1, 0, 0),
                 ClassSelector or AttributeSelector => new Specificity(0, 1, 0),
@@ -49,7 +51,17 @@ public static class SpecificityCalculator
         => selector.Argument is SelectorList list ? MaxList(list) : Specificity.Zero;
 
     private static Specificity MaxList(SelectorList list)
-        => list.Selectors.Count == 0
-            ? Specificity.Zero
-            : list.Selectors.Select(selector => selector.Specificity).Max();
+    {
+        var max = Specificity.Zero;
+        var selectors = list.Selectors;
+        for (var i = 0; i < selectors.Count; i++)
+        {
+            var specificity = Calculate(selectors[i]);
+            if (specificity.CompareTo(max) > 0)
+            {
+                max = specificity;
+            }
+        }
+        return max;
+    }
 }

@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Starling.Html.Tokenizer;
 
 /// <summary>
@@ -11,7 +13,23 @@ public abstract record HtmlToken;
 /// point; NULL handling is per state (Data emits as-is; name-buffer states
 /// map to U+FFFD with parse error).
 /// </summary>
-public sealed record CharacterToken(int CodePoint) : HtmlToken;
+public sealed record CharacterToken(int CodePoint) : HtmlToken
+{
+    internal static void AppendCodePoint(StringBuilder output, int codePoint)
+    {
+        // Source text can contain individual UTF-16 units. A decoded reference can
+        // instead supply a whole supplementary code point in one token.
+        if (codePoint <= char.MaxValue)
+        {
+            output.Append((char)codePoint);
+            return;
+        }
+
+        Span<char> pair = stackalloc char[2];
+        int written = new Rune(codePoint).EncodeToUtf16(pair);
+        output.Append(pair[..written]);
+    }
+}
 
 /// <summary>
 /// Start tag. Attributes are added in order discovered; duplicates are

@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using Starling.Bindings.Streams;
+using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
@@ -551,58 +552,54 @@ internal static partial class WebFetchBindings
     private static partial JsValue RequestBodyUsed(JsRealm realm, FetchRequest self, JsObject wrapper) => JsValue.Boolean(FetchBodies.Used(self));
 
     private static partial JsValue RequestArrayBuffer(JsRealm realm, FetchRequest self, JsObject wrapper) =>
-        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsValue.Object(ArrayBufferCtor.FromBytes(realm, bytes))));
+        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsValue.Object(bytes.ToBuffer(realm))));
 
     private static partial JsValue RequestBlob(JsRealm realm, FetchRequest self, JsObject wrapper) =>
-        JsValue.Object(FetchBodies.Consume(realm, self, bytes => IdlInterfaces.Wrap(realm, new WebBlob(bytes, BlobType(self.Headers)))));
+        JsValue.Object(FetchBodies.Consume(realm, self, bytes => IdlInterfaces.Wrap(realm, new WebBlob(bytes.Retain(), BlobType(self.Headers)))));
 
     private static partial JsValue RequestBytes(JsRealm realm, FetchRequest self, JsObject wrapper) =>
-        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsValue.Object(TypedArrayCtors.CreateUint8Array(realm, bytes))));
+        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsValue.Object(bytes.ToUint8Array(realm))));
 
     private static partial JsValue RequestFormData(JsRealm realm, FetchRequest self, JsObject wrapper) =>
-        JsValue.Object(FetchBodies.Consume(realm, self, bytes => FormData(realm, self.Headers, bytes)));
+        JsValue.Object(FetchBodies.Consume(realm, self, bytes => FormData(realm, self.Headers, bytes.Span)));
 
     private static partial JsValue RequestJson(JsRealm realm, FetchRequest self, JsObject wrapper) =>
-        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsonObj.ParseText(realm, Utf8Decode(bytes))));
+        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsonObj.ParseText(realm, WhatwgDecoder.Utf8Decode(bytes.Span))));
 
     private static partial JsValue RequestText(JsRealm realm, FetchRequest self, JsObject wrapper) =>
-        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsValue.String(Utf8Decode(bytes))));
+        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsValue.String(WhatwgDecoder.Utf8Decode(bytes.Span))));
 
     private static partial JsValue ResponseBody(JsRealm realm, FetchResponse self, JsObject wrapper) => FetchBodies.BodyValue(realm, self);
 
     private static partial JsValue ResponseBodyUsed(JsRealm realm, FetchResponse self, JsObject wrapper) => JsValue.Boolean(FetchBodies.Used(self));
 
     private static partial JsValue ResponseArrayBuffer(JsRealm realm, FetchResponse self, JsObject wrapper) =>
-        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsValue.Object(ArrayBufferCtor.FromBytes(realm, bytes))));
+        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsValue.Object(bytes.ToBuffer(realm))));
 
     private static partial JsValue ResponseBlob(JsRealm realm, FetchResponse self, JsObject wrapper) =>
-        JsValue.Object(FetchBodies.Consume(realm, self, bytes => IdlInterfaces.Wrap(realm, new WebBlob(bytes, BlobType(self.Headers)))));
+        JsValue.Object(FetchBodies.Consume(realm, self, bytes => IdlInterfaces.Wrap(realm, new WebBlob(bytes.Retain(), BlobType(self.Headers)))));
 
     private static partial JsValue ResponseBytes(JsRealm realm, FetchResponse self, JsObject wrapper) =>
-        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsValue.Object(TypedArrayCtors.CreateUint8Array(realm, bytes))));
+        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsValue.Object(bytes.ToUint8Array(realm))));
 
     private static partial JsValue ResponseFormData(JsRealm realm, FetchResponse self, JsObject wrapper) =>
-        JsValue.Object(FetchBodies.Consume(realm, self, bytes => FormData(realm, self.Headers, bytes)));
+        JsValue.Object(FetchBodies.Consume(realm, self, bytes => FormData(realm, self.Headers, bytes.Span)));
 
     private static partial JsValue ResponseJson(JsRealm realm, FetchResponse self, JsObject wrapper) =>
-        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsonObj.ParseText(realm, Utf8Decode(bytes))));
+        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsonObj.ParseText(realm, WhatwgDecoder.Utf8Decode(bytes.Span))));
 
     private static partial JsValue ResponseText(JsRealm realm, FetchResponse self, JsObject wrapper) =>
-        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsValue.String(Utf8Decode(bytes))));
-
-    /// <summary>"UTF-8 decode": strips one byte order mark and replaces invalid sequences.</summary>
-    private static string Utf8Decode(byte[] bytes) =>
-        Encoding.UTF8.GetString(bytes.AsSpan(bytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]) ? 3 : 0));
+        JsValue.Object(FetchBodies.Consume(realm, self, bytes => JsValue.String(WhatwgDecoder.Utf8Decode(bytes.Span))));
 
     private static string BlobType(HttpHeaders headers) => headers.Get("Content-Type") is { } type ? WebBlob.NormalizeType(type) : "";
 
-    private static JsValue FormData(JsRealm realm, HttpHeaders headers, byte[] bytes)
+    private static JsValue FormData(JsRealm realm, HttpHeaders headers, ReadOnlySpan<byte> bytes)
     {
         var contentType = headers.Get("Content-Type") ?? "";
         switch (FetchHeaderRules.MimeEssence(contentType))
         {
             case "application/x-www-form-urlencoded":
-                return IdlInterfaces.Wrap(realm, WebFormData.Parse(Utf8Decode(bytes)));
+                return IdlInterfaces.Wrap(realm, WebFormData.Parse(WhatwgDecoder.Utf8Decode(bytes)));
             case "multipart/form-data":
                 var parsed = MultipartFormData.Parse(bytes, contentType, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                 return parsed.IsOk

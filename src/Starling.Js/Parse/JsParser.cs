@@ -1824,6 +1824,12 @@ public ref partial struct JsParser
         var lex = t.LexemeSpan;
         var trim = t.Kind is JsTokenKind.TemplateHead or JsTokenKind.TemplateMiddle ? 2 : 1;
         var raw = trim <= lex.Length ? lex[..^trim] : lex;
+        // Without escapes both values share the same line-ending normalization.
+        if (!raw.Contains('\\') && t.Value is string cooked)
+        {
+            return cooked;
+        }
+
         if (raw.IndexOf('\r') < 0)
         {
             return raw.ToString();
@@ -2302,79 +2308,39 @@ public ref partial struct JsParser
     private static System.Numerics.BigInteger ParseBigIntToken(in JsToken token)
     {
         var lexeme = token.LexemeSpan;
-        var digits = token.BigIntDigits;
-        if (lexeme.Length > 2 && lexeme[0] == '0')
+        var digits = token.BigIntDigitSpan;
+        int prefix = lexeme.Length > 2 && lexeme[0] == '0' ? lexeme[1] | 0x20 : 0;
+        if (prefix is 'b' or 'o')
         {
-            var p = lexeme[1];
-            if (p == 'x' || p == 'X')
-            {
-                return System.Numerics.BigInteger.Parse("0" + digits,
-                    System.Globalization.NumberStyles.HexNumber,
-                    System.Globalization.CultureInfo.InvariantCulture);
-            }
-
-            if (p == 'b' || p == 'B')
-            {
-                return ParseRadixBigInt(digits, 2, token.Start);
-            }
-
-            if (p == 'o' || p == 'O')
-            {
-                return ParseRadixBigInt(digits, 8, token.Start);
-            }
+            return ParseRadixBigInt(digits, prefix == 'b' ? 2 : 8, token.Start);
         }
-        return System.Numerics.BigInteger.Parse(digits,
-            System.Globalization.NumberStyles.Integer,
+
+        if (prefix != 'x' && !digits.Contains('_'))
+        {
+            return System.Numerics.BigInteger.Parse(digits, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        // A leading zero prevents HexNumber from sign-extending a high first digit.
+        int length = digits.Length + 1;
+        Span<char> buffer = length <= 256 ? stackalloc char[length] : new char[length];
+        buffer[0] = '0';
+        int count = JsToken.CopyDigits(digits, buffer[1..]);
+        return System.Numerics.BigInteger.Parse(buffer[..(count + 1)],
+            prefix == 'x' ? System.Globalization.NumberStyles.HexNumber : System.Globalization.NumberStyles.Integer,
             System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private static System.Numerics.BigInteger ParseBigIntLexeme(string lexeme, JsPosition pos)
-    {
-        if (lexeme.Length > 0 && lexeme[^1] == 'n')
-        {
-            lexeme = lexeme[..^1];
-        }
-        // Numeric separators (`1_000n`, `0xA_Bn`) are validated for placement by
-        // the lexer; strip them before BigInteger conversion. They never sit at
-        // the prefix boundary, so the `0x`/`0b`/`0o` checks below stay correct.
-        if (lexeme.IndexOf('_') >= 0)
-        {
-            lexeme = lexeme.Replace("_", "");
-        }
-
-        if (lexeme.Length > 2 && lexeme[0] == '0')
-        {
-            var p = lexeme[1];
-            if (p == 'x' || p == 'X')
-            {
-                // Prefix '0' so BigInteger.Parse(HexNumber) treats the value
-                // as non-negative — a leading hex digit ≥ 8 would otherwise
-                // sign-extend (e.g. "FF" → -1).
-                return System.Numerics.BigInteger.Parse("0" + lexeme[2..],
-                    System.Globalization.NumberStyles.HexNumber,
-                    System.Globalization.CultureInfo.InvariantCulture);
-            }
-
-            if (p == 'b' || p == 'B')
-            {
-                return ParseRadixBigInt(lexeme[2..], 2, pos);
-            }
-
-            if (p == 'o' || p == 'O')
-            {
-                return ParseRadixBigInt(lexeme[2..], 8, pos);
-            }
-        }
-        return System.Numerics.BigInteger.Parse(lexeme,
-            System.Globalization.NumberStyles.Integer,
-            System.Globalization.CultureInfo.InvariantCulture);
-    }
-
-    private static System.Numerics.BigInteger ParseRadixBigInt(string digits, int radix, JsPosition pos)
+    private static System.Numerics.BigInteger ParseRadixBigInt(ReadOnlySpan<char> digits, int radix, JsPosition pos)
     {
         var v = System.Numerics.BigInteger.Zero;
         foreach (var c in digits)
         {
+            if (c == '_')
+            {
+                continue;
+            }
+
             var d = c switch
             {
                 >= '0' and <= '9' => c - '0',

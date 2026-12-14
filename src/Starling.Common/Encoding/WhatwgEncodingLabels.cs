@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Starling.Common.Encoding;
 
 /// <summary>
@@ -76,12 +78,11 @@ public static class WhatwgEncodingLabels
         public const string Replacement = "replacement";
     }
 
-    /// <summary>
-    /// Label → canonical encoding name. Keys are already normalised
-    /// (ASCII-lowercase, whitespace-trimmed); lookups should normalise the
-    /// caller input via <see cref="Normalize"/> first.
-    /// </summary>
-    public static IReadOnlyDictionary<string, string> Map { get; } = BuildMap();
+    private static readonly FrozenDictionary<string, string> Labels = BuildMap().ToFrozenDictionary(StringComparer.Ordinal);
+    private static readonly int MaxLabelLength = Labels.Keys.Max(static key => key.Length);
+
+    /// <summary>Canonical names by normalized label. See <see cref="Normalize"/>.</summary>
+    public static IReadOnlyDictionary<string, string> Map => Labels;
 
     /// <summary>
     /// Normalises a candidate label per WHATWG Encoding § "getting an
@@ -108,15 +109,25 @@ public static class WhatwgEncodingLabels
     /// Resolves <paramref name="label"/> to its canonical WHATWG name.
     /// Returns <c>null</c> for unknown labels.
     /// </summary>
-    public static string? TryGetCanonicalName(string? label)
+    public static string? TryGetCanonicalName(string? label) => TryGetCanonicalName(label.AsSpan());
+
+    internal static string? TryGetCanonicalName(ReadOnlySpan<char> label)
     {
-        var normalized = Normalize(label);
-        if (normalized is null)
+        label = label.Trim(AsciiWhitespace);
+        if (label.IsEmpty || label.Length > MaxLabelLength)
         {
             return null;
         }
 
-        return Map.TryGetValue(normalized, out var canonical) ? canonical : null;
+        var lookup = Labels.GetAlternateLookup<ReadOnlySpan<char>>();
+        if (lookup.TryGetValue(label, out string? canonical))
+        {
+            return canonical;
+        }
+
+        Span<char> normalized = stackalloc char[label.Length];
+        int written = label.ToLowerInvariant(normalized);
+        return written >= 0 && lookup.TryGetValue(normalized[..written], out canonical) ? canonical : null;
     }
 
     /// <summary>

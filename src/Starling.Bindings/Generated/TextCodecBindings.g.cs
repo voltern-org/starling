@@ -35,7 +35,7 @@ internal static partial class TextCodecBindings
             var self = IdlMarshal.Receiver<Starling.Common.TextEncoder>(realm, thisValue, "TextEncoder", "encode");
             var value0 = IdlMarshal.Argument(args, 0);
             var arg0 = value0.IsUndefined ? "" : IdlMarshal.ToUsvString(realm, value0);
-            return JsValue.Object(Starling.Js.Intrinsics.TypedArrayCtors.CreateUint8Array(realm, self.Encode(arg0)));
+            return JsValue.Object(Starling.Js.Intrinsics.TypedArrayCtors.CreateUint8ArrayFromOwnedBytes(realm, self.Encode(arg0)));
         });
         IdlInterfaces.Operation(realm, prototype, "encodeInto", 2, (thisValue, args) =>
         {

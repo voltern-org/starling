@@ -141,6 +141,37 @@ internal sealed class PageLoop
         }
     }
 
+    /// <summary>Captures loads that a caller still needs to wait for.</summary>
+    internal struct PendingLoads
+    {
+        private Task? _first;
+        private List<Task>? _multiple;
+
+        public void Add(Task load)
+        {
+            if (load.IsCompletedSuccessfully)
+            {
+                return;
+            }
+
+            if (_first is null)
+            {
+                _first = load;
+            }
+            else
+            {
+                (_multiple ??= [_first]).Add(load);
+            }
+        }
+
+        public readonly Task WhenAll() => _multiple is null ? _first ?? Task.CompletedTask : Task.WhenAll(_multiple);
+
+        // The pump handles each failed or cancelled fetch when it reads the results.
+        public readonly Task WhenSettled() => _first is null ? Task.CompletedTask : Wait(WhenAll());
+
+        private static async Task Wait(Task task) => await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    }
+
     /// <summary>Calls <paramref name="signal"/> when <paramref name="work"/> completes. Null calls nothing.</summary>
     public static void SignalWhenDone(Action? signal, Task work)
     {

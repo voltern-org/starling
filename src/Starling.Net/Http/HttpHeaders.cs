@@ -1,4 +1,6 @@
 using System.Collections;
+using System.Runtime.InteropServices;
+using System.Text;
 using Starling.Net.Fetch;
 
 namespace Starling.Net.Http;
@@ -32,6 +34,9 @@ public sealed class HttpHeaders : IEnumerable<KeyValuePair<string, string>>
 
     public int Count => _items.Count;
 
+    // Only for synchronous inspection while the headers are unchanged.
+    internal ReadOnlySpan<KeyValuePair<string, string>> Fields => CollectionsMarshal.AsSpan(_items);
+
     /// <summary>The guard of the script <c>Headers</c> object. Only
     /// <see cref="Append"/>, <see cref="Set"/> and <see cref="Delete"/> apply
     /// it; <see cref="Clone"/> returns a copy with no guard.</summary>
@@ -42,18 +47,36 @@ public sealed class HttpHeaders : IEnumerable<KeyValuePair<string, string>>
 
     private List<KeyValuePair<string, string>> SortedEntries()
     {
-        var result = new List<KeyValuePair<string, string>>();
-        foreach (var group in _items.GroupBy(kv => kv.Key.ToLowerInvariant(), StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+        var order = new (string Name, int Index)[_items.Count];
+        for (var i = 0; i < order.Length; i++)
         {
-            var name = group.Key;
-            if (name == "set-cookie")
+            order[i] = (_items[i].Key.ToLowerInvariant(), i);
+        }
+
+        // Duplicate fields must remain in wire order, including separate Set-Cookie fields.
+        Array.Sort(order, static (a, b) =>
+        {
+            var comparison = string.CompareOrdinal(a.Name, b.Name);
+            return comparison != 0 ? comparison : a.Index.CompareTo(b.Index);
+        });
+
+        var result = new List<KeyValuePair<string, string>>(order.Length);
+        for (var i = 0; i < order.Length; i++)
+        {
+            var (name, index) = order[i];
+            var value = _items[index].Value;
+            if (name != "set-cookie" && i + 1 < order.Length && order[i + 1].Name == name)
             {
-                result.AddRange(group.Select(kv => new KeyValuePair<string, string>(name, kv.Value)));
+                var combined = new StringBuilder(value);
+                do
+                {
+                    combined.Append(", ").Append(_items[order[++i].Index].Value);
+                }
+                while (i + 1 < order.Length && order[i + 1].Name == name);
+                value = combined.ToString();
             }
-            else
-            {
-                result.Add(new(name, string.Join(", ", group.Select(kv => kv.Value))));
-            }
+
+            result.Add(new(name, value));
         }
 
         return result;
@@ -137,8 +160,23 @@ public sealed class HttpHeaders : IEnumerable<KeyValuePair<string, string>>
     public string? Get(string name)
     {
         ValidateName(name);
-        var values = GetAll(name);
-        return values.Count == 0 ? null : string.Join(", ", values);
+        var index = IndexOf(name);
+        if (index < 0)
+        {
+            return null;
+        }
+
+        var first = _items[index].Value;
+        StringBuilder? combined = null;
+        for (var i = index + 1; i < _items.Count; i++)
+        {
+            if (NameEquals(_items[i].Key, name))
+            {
+                (combined ??= new StringBuilder(first)).Append(", ").Append(_items[i].Value);
+            }
+        }
+
+        return combined?.ToString() ?? first;
     }
 
     public IReadOnlyList<string> GetSetCookie() => GetAll("set-cookie");
@@ -192,6 +230,25 @@ public sealed class HttpHeaders : IEnumerable<KeyValuePair<string, string>>
         return i < 0 ? null : _items[i].Value;
     }
 
+    internal string? GetLast(string name)
+    {
+        for (var i = _items.Count - 1; i >= 0; i--)
+        {
+            if (_items[i].Key.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return _items[i].Value;
+            }
+        }
+
+        return null;
+    }
+
+    internal string? GetSingle(string name)
+    {
+        var index = IndexOf(name);
+        return index >= 0 && IndexOf(name, index + 1) < 0 ? _items[index].Value : null;
+    }
+
     public IReadOnlyList<string> GetAll(string name)
     {
         List<string>? matches = null;
@@ -208,15 +265,32 @@ public sealed class HttpHeaders : IEnumerable<KeyValuePair<string, string>>
     public int RemoveAll(string name)
     {
         _entries = null;
-        return _items.RemoveAll(kv => NameEquals(kv.Key, name));
+        var write = IndexOf(name);
+        if (write < 0)
+        {
+            return 0;
+        }
+
+        for (var read = write + 1; read < _items.Count; read++)
+        {
+            var item = _items[read];
+            if (!NameEquals(item.Key, name))
+            {
+                _items[write++] = item;
+            }
+        }
+
+        var removed = _items.Count - write;
+        _items.RemoveRange(write, removed);
+        return removed;
     }
 
     public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => _items.GetEnumerator();
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-    private int IndexOf(string name)
+    private int IndexOf(string name, int start = 0)
     {
-        for (var i = 0; i < _items.Count; i++)
+        for (var i = start; i < _items.Count; i++)
         {
             if (NameEquals(_items[i].Key, name))
             {
@@ -236,24 +310,11 @@ public sealed class HttpHeaders : IEnumerable<KeyValuePair<string, string>>
             throw new InvalidHeaderException("Header name must not be empty.", nameof(name));
         }
 
-        foreach (var c in name)
+        if (!MimeTypeRecord.IsToken(name))
         {
-            if (!IsTokenChar(c))
-            {
-                throw new InvalidHeaderException($"Header name '{name}' contains an invalid character.", nameof(name));
-            }
+            throw new InvalidHeaderException($"Header name '{name}' contains an invalid character.", nameof(name));
         }
     }
-
-    // RFC 9110 §5.6.2: tchar = "!" / "#" / "$" / "%" / "&" / "'" / "*" /
-    //                          "+" / "-" / "." / "^" / "_" / "`" / "|" / "~"
-    //                          / DIGIT / ALPHA
-    private static bool IsTokenChar(char c) =>
-        c is (>= 'a' and <= 'z')
-            or (>= 'A' and <= 'Z')
-            or (>= '0' and <= '9')
-            or '!' or '#' or '$' or '%' or '&' or '\'' or '*'
-            or '+' or '-' or '.' or '^' or '_' or '`' or '|' or '~';
 }
 
 public sealed class InvalidHeaderException : ArgumentException

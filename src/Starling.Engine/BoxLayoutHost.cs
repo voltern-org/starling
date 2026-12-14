@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using Starling.Bindings;
@@ -213,8 +214,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// pass when a <see cref="_cascadeOnlyBuilder"/> was supplied. Conservative
     /// allowlist — anything not here forces layout, matching the previous
     /// behavior.</summary>
-    private static readonly HashSet<string> s_cascadeOnlyProperties = new(StringComparer.OrdinalIgnoreCase)
-    {
+    private static readonly FrozenSet<string> s_cascadeOnlyProperties = FrozenSet.ToFrozenSet(
+    [
         "visibility",
         "opacity",
         "color",
@@ -248,7 +249,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         "box-sizing",
         "float",
         "clear",
-    };
+    ], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Diagnostic counter — number of <see cref="GetComputedProperty"/>
     /// reads answered via the cascade-only fast path. Reads tied to a layout

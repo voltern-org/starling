@@ -15,14 +15,14 @@ public static class CssCalcResolver
     public static CssValue Resolve(CssValue value, CssResolutionContext ctx)
         => value switch
         {
-            CssCalc calc => NodeToValue(ResolveNode(calc.Expression, ctx)),
+            CssCalc calc => ResolveCalc(calc, ctx),
             CssLength { Unit: CssLengthUnit.Px } len => len,
             CssLength len => new CssLength(ToPx(len.Value, len.Unit, ctx), CssLengthUnit.Px),
             CssPercentage pct => ctx.HasPercentageBasis
                 ? new CssLength(pct.Value / 100.0 * ctx.PercentageBasisPx, CssLengthUnit.Px)
                 : pct,
-            CssValueList list => new CssValueList(ResolveEach(list.Values, ctx)),
-            CssFunctionValue fn => new CssFunctionValue(fn.Name, ResolveEach(fn.Arguments, ctx)),
+            CssValueList list => ResolveEach(list, list.Values, ctx),
+            CssFunctionValue fn => ResolveEach(fn, fn.Arguments, ctx),
             CssClipPath clip => ResolveClipPath(clip, ctx),
             CssShapeOutside shape => ResolveShapeOutside(shape, ctx),
             _ => value,
@@ -59,17 +59,49 @@ public static class CssCalcResolver
         };
     }
 
-    // A loop, not a lambda: a lambda's closure would be allocated on every
-    // Resolve call, including the many that return the value unchanged.
-    private static List<CssValue> ResolveEach(IReadOnlyList<CssValue> values, CssResolutionContext ctx)
+    private static CssValue ResolveCalc(CssCalc calc, CssResolutionContext ctx)
     {
-        var resolved = new List<CssValue>(values.Count);
-        foreach (var value in values)
+        var node = ResolveNode(calc.Expression, ctx);
+        return ReferenceEquals(node, calc.Expression) && node is CalcFunction or CalcBinary or CalcNegate
+            ? calc
+            : NodeToValue(node);
+    }
+
+    private static CssValue ResolveEach(CssValue parent, IReadOnlyList<CssValue> values, CssResolutionContext ctx)
+    {
+        CssValue[]? changed = null;
+        for (int i = 0; i < values.Count; i++)
         {
-            resolved.Add(Resolve(value, ctx));
+            var original = values[i];
+            var resolved = Resolve(original, ctx);
+            if (changed is null && !ReferenceEquals(original, resolved))
+            {
+                changed = CopyPrefix(values, i);
+            }
+
+            if (changed is not null)
+            {
+                changed[i] = resolved;
+            }
         }
 
-        return resolved;
+        if (changed is null)
+        {
+            return parent;
+        }
+
+        return parent is CssFunctionValue fn ? new CssFunctionValue(fn.Name, changed) : new CssValueList(changed);
+    }
+
+    private static T[] CopyPrefix<T>(IReadOnlyList<T> values, int length)
+    {
+        var result = new T[values.Count];
+        for (int i = 0; i < length; i++)
+        {
+            result[i] = values[i];
+        }
+
+        return result;
     }
 
     /// <summary>True when resolving <paramref name="value"/> reads the query
@@ -175,6 +207,9 @@ public static class CssCalcResolver
     public static CalcNode ResolveNode(CalcNode node, CssResolutionContext ctx)
         => node switch
         {
+            CalcLength { Unit: CssLengthUnit.Px } or CalcAngle { Unit: CssAngleUnit.Degrees }
+                or CalcTime { Unit: CssTimeUnit.Seconds } or CalcFrequency { Unit: CssFrequencyUnit.Hertz }
+                or CalcResolution { Unit: CssResolutionUnit.Dppx } => node,
             CalcLength l => new CalcLength(ToPx(l.Value, l.Unit, ctx), CssLengthUnit.Px),
             CalcPercentage p when ctx.HasPercentageBasis
                 => new CalcLength(p.Value / 100.0 * ctx.PercentageBasisPx, CssLengthUnit.Px),
@@ -191,30 +226,72 @@ public static class CssCalcResolver
 
     private static CalcNode ResolveFunction(CalcFunction f, CssResolutionContext ctx)
     {
-        var args = f.Arguments.Select(a => ResolveNode(a, ctx)).ToList();
-        var name = f.Name.StartsWith("round-") ? "round" : f.Name;
-        var strategy = f.Name.StartsWith("round-") ? f.Name["round-".Length..] : "nearest";
-
-        // A percentage without a basis cannot be compared with a length, so
-        // such a function stays symbolic until layout gives the basis.
-        if (!args.All(IsLiteralOrFolded)
-            || (args.Any(a => a is CalcPercentage) && !args.All(a => a is CalcPercentage)))
+        CalcNode[]? changed = null;
+        bool canFold = true;
+        bool percentage = false;
+        for (int i = 0; i < f.Arguments.Count; i++)
         {
-            return f with { Arguments = args };
+            var original = f.Arguments[i];
+            var resolved = ResolveNode(original, ctx);
+            if (changed is null && !ReferenceEquals(original, resolved))
+            {
+                changed = CopyPrefix(f.Arguments, i);
+            }
+
+            if (changed is not null)
+            {
+                changed[i] = resolved;
+            }
+
+            if (i == 0)
+            {
+                percentage = resolved is CalcPercentage;
+            }
+
+            // Percentages without a basis can only be compared with percentages.
+            canFold &= IsLiteralOrFolded(resolved) && (resolved is CalcPercentage) == percentage;
         }
 
+        if (!canFold)
+        {
+            return changed is null ? f : f with { Arguments = changed };
+        }
+
+        var args = changed ?? f.Arguments;
+        bool round = f.Name.StartsWith("round-", StringComparison.Ordinal);
+        var name = round ? "round" : f.Name;
         return name switch
         {
-            "min" => Literal(args.Min(GetValue), PreferredUnit(args), args[0].Type),
-            "max" => Literal(args.Max(GetValue), PreferredUnit(args), args[0].Type),
+            "min" or "max" => Literal(Extreme(args, name == "min"), PreferredUnit(args), args[0].Type),
             "clamp" => Literal(Math.Clamp(GetValue(args[1]), GetValue(args[0]), GetValue(args[2])), PreferredUnit(args), args[1].Type),
             "mod" => DoMod(GetValue(args[0]), GetValue(args[1]), PreferredUnit(args), args[0].Type, true),
             "rem" => DoMod(GetValue(args[0]), GetValue(args[1]), PreferredUnit(args), args[0].Type, false),
             "abs" => Literal(Math.Abs(GetValue(args[0])), PreferredUnit(args), args[0].Type),
             "sign" => Literal(Math.Sign(GetValue(args[0])), default, NumericType.Number),
-            "round" => DoRound(GetValue(args[0]), GetValue(args[1]), strategy, PreferredUnit(args), args[0].Type),
-            _ => f with { Arguments = args },
+            "round" => DoRound(GetValue(args[0]), GetValue(args[1]), round ? f.Name.AsSpan(6) : "nearest", PreferredUnit(args), args[0].Type),
+            _ => changed is null ? f : f with { Arguments = changed },
         };
+    }
+
+    private static double Extreme(IReadOnlyList<CalcNode> args, bool minimum)
+    {
+        if (args.Count == 0)
+        {
+            throw new InvalidOperationException("Sequence contains no elements");
+        }
+
+        double result = GetValue(args[0]);
+        for (int i = 1; i < args.Count; i++)
+        {
+            double next = GetValue(args[i]);
+            int order = next.CompareTo(result);
+            if (minimum ? order < 0 : order > 0)
+            {
+                result = next;
+            }
+        }
+
+        return result;
     }
 
     private static CalcNode DoMod(double a, double b, UnitKind unit, NumericType type, bool isMod)
@@ -228,7 +305,7 @@ public static class CssCalcResolver
         return Literal(v, unit, type);
     }
 
-    private static CalcNode DoRound(double a, double b, string strategy, UnitKind unit, NumericType type)
+    private static CalcNode DoRound(double a, double b, ReadOnlySpan<char> strategy, UnitKind unit, NumericType type)
     {
         if (b == 0)
         {
@@ -392,9 +469,9 @@ public static class CssCalcResolver
 
     private static UnitKind PreferredUnit(IReadOnlyList<CalcNode> args)
     {
-        foreach (var a in args)
+        for (int i = 0; i < args.Count; i++)
         {
-            switch (a)
+            switch (args[i])
             {
                 case CalcLength: return UnitKind.LengthPx;
                 case CalcAngle: return UnitKind.AngleDeg;

@@ -595,7 +595,8 @@ public ref struct JsLexer
             Advance();
         }
         var begin = _i;
-        var sb = new StringBuilder();
+        // Only escapes and CR normalization change the cooked text.
+        StringBuilder? sb = null;
         // §12.9.6 — within a template body an invalid escape is a NotEscapeSequence:
         // it produces no cooked value (legal only in a tagged template) rather than
         // a lexer error. Track that here so the token can be flagged with no cooked
@@ -613,17 +614,18 @@ public ref struct JsLexer
                     Advance();
                     var kind = head ? JsTokenKind.TemplateNoSubstitution : JsTokenKind.TemplateTail;
                     return MakeSourceToken(kind, begin, _i - begin, start, CurrentPos(), precededByLT,
-                        segmentInvalid ? null : sb.ToString(), invalidEscape: segmentInvalid);
+                        segmentInvalid ? null : sb?.ToString() ?? _src[begin..(_i - 1)].ToString(), invalidEscape: segmentInvalid);
                 }
                 if (c == '$' && _i + 1 < _src.Length && _src[_i + 1] == '{')
                 {
                     Advance(); Advance();
                     var kind = head ? JsTokenKind.TemplateHead : JsTokenKind.TemplateMiddle;
                     return MakeSourceToken(kind, begin, _i - begin, start, CurrentPos(), precededByLT,
-                        segmentInvalid ? null : sb.ToString(), invalidEscape: segmentInvalid);
+                        segmentInvalid ? null : sb?.ToString() ?? _src[begin..(_i - 2)].ToString(), invalidEscape: segmentInvalid);
                 }
                 if (c == '\\')
                 {
+                    sb ??= new StringBuilder().Append(_src[begin.._i]);
                     Advance();
                     if (_i >= _src.Length)
                     {
@@ -653,21 +655,26 @@ public ref struct JsLexer
                 {
                     // A line terminator inside a template is part of the token,
                     // so it does not count for ASI before the next token.
-                    if (c == '\r' && _i + 1 < _src.Length && _src[_i + 1] == '\n')
+                    if (c == '\r')
                     {
-                        AdvanceRaw();
+                        sb ??= new StringBuilder().Append(_src[begin.._i]);
+                        if (_i + 1 < _src.Length && _src[_i + 1] == '\n')
+                        {
+                            AdvanceRaw();
+                        }
                     }
 
                     // §12.9.6 — only CR and CRLF normalize to LF; LS and PS stay.
-                    sb.Append(c == '\r' ? '\n' : c);
+                    sb?.Append(c == '\r' ? '\n' : c);
                     _i++; _line++; _col = 1;
                     continue;
                 }
-                sb.Append(c);
+                sb?.Append(c);
                 Advance();
             }
             _errors.Report(JsLexError.UnterminatedTemplate, start, "unterminated template literal");
-            return MakeSourceToken(JsTokenKind.Invalid, begin, _i - begin, start, CurrentPos(), precededByLT, sb.ToString());
+            return MakeSourceToken(JsTokenKind.Invalid, begin, _i - begin, start, CurrentPos(), precededByLT,
+                sb?.ToString() ?? _src[begin.._i].ToString());
         }
         finally { _inTemplateBody = prevInTemplate; }
     }
@@ -676,10 +683,8 @@ public ref struct JsLexer
     {
         var begin = _i;
         Advance(); // '#'
-        var sb = new StringBuilder("#");
-        // The #-name allows the same \u escapes as a plain identifier (§12.6).
-        ScanIdentifierChars(sb, start);
-        var lex = sb.ToString();
+        var decoded = ScanIdentifierChars(begin, start);
+        var lex = decoded ?? _src[begin.._i].ToString();
         return MakeSourceToken(JsTokenKind.PrivateIdentifier, begin, _i - begin, start, CurrentPos(), precededByLT, lex);
     }
 
@@ -803,7 +808,37 @@ public ref struct JsLexer
             }
         }
 
-        var containsEscape = false;
+        var decoded = ScanIdentifierChars(begin, start);
+        var end = CurrentPos();
+        if (decoded is null)
+        {
+            var span = _src.Slice(begin, _i - begin);
+            var sourceKind = KeywordLookup(span);
+            return MakeSourceToken(sourceKind, begin, _i - begin, start, end, precededByLT,
+                sourceKind == JsTokenKind.BooleanLiteral ? span.SequenceEqual("true")
+                    : sourceKind == JsTokenKind.NullLiteral ? (object?)null
+                    : null);
+        }
+
+        var lex = decoded.AsMemory();
+        // The token keeps its keyword kind even when written with a \u escape, so
+        // an escaped reserved word stays usable as an IdentifierName (property /
+        // member name — `a.if`, `{ if: 1 }`) while the parser still
+        // rejects a keyword-kind token where a BindingIdentifier / reference is
+        // required (`var if` → SyntaxError), per §12.7.2. A non-reserved
+        // escaped name resolves to a plain Identifier.
+        var kind = KeywordLookup(lex.Span);
+        return MakeToken(kind, lex, start, end, precededByLT,
+            kind == JsTokenKind.BooleanLiteral ? lex.Span.SequenceEqual("true")
+                : kind == JsTokenKind.NullLiteral ? (object?)null
+                : null,
+            containsEscape: true);
+    }
+
+    // Private names include the leading # in the decoded text. Plain names
+    // can use the source directly until the first Unicode escape.
+    private string? ScanIdentifierChars(int begin, JsPosition start)
+    {
         StringBuilder? sb = null;
         var first = true;
         while (_i < _src.Length)
@@ -818,14 +853,12 @@ public ref struct JsLexer
                         "invalid unicode escape in identifier");
                     break;
                 }
-                sb ??= new StringBuilder(_src.Slice(begin, _i - begin).ToString());
+                sb ??= new StringBuilder().Append(_src[begin.._i]);
                 sb.Append(char.ConvertFromUtf32(cp));
                 for (var k = 0; k < len; k++)
                 {
                     Advance();
                 }
-
-                containsEscape = true;
             }
             else if (first ? IsIdStart(c) : IsIdPart(c))
             {
@@ -853,82 +886,7 @@ public ref struct JsLexer
 
             first = false;
         }
-        var end = CurrentPos();
-        if (!containsEscape)
-        {
-            var span = _src.Slice(begin, _i - begin);
-            var sourceKind = KeywordLookup(span);
-            return MakeSourceToken(sourceKind, begin, _i - begin, start, end, precededByLT,
-                sourceKind == JsTokenKind.BooleanLiteral ? span.SequenceEqual("true")
-                    : sourceKind == JsTokenKind.NullLiteral ? (object?)null
-                    : null);
-        }
-
-        var lex = sb is not null ? sb.ToString().AsMemory() : _srcMemory.Slice(begin, _i - begin);
-        // The token keeps its keyword kind even when written with a \u escape, so
-        // an escaped reserved word stays usable as an IdentifierName (property /
-        // member name — `a.if`, `{ if: 1 }`) while the parser still
-        // rejects a keyword-kind token where a BindingIdentifier / reference is
-        // required (`var if` → SyntaxError), per §12.7.2. A non-reserved
-        // escaped name resolves to a plain Identifier.
-        var kind = KeywordLookup(lex.Span);
-        return MakeToken(kind, lex, start, end, precededByLT,
-            kind == JsTokenKind.BooleanLiteral ? lex.Span.SequenceEqual("true")
-                : kind == JsTokenKind.NullLiteral ? (object?)null
-                : null,
-            containsEscape: containsEscape);
-    }
-
-    /// <summary>Consume IdentifierStart followed by IdentifierPart* into
-    /// <paramref name="sb"/>, decoding any <c>\u</c> escapes (§12.6). Returns
-    /// true if at least one escape was used. Stops at the first char that is
-    /// neither a raw IdentifierPart nor a valid identifier escape.</summary>
-    private bool ScanIdentifierChars(StringBuilder sb, JsPosition start)
-    {
-        var hasEscape = false;
-        var first = true;
-        while (_i < _src.Length)
-        {
-            var c = _src[_i];
-            if (c == '\\')
-            {
-                var cp = PeekUnicodeEscape(_i, out var len);
-                if (cp < 0 || (first ? !IsIdStartCp(cp) : !IsIdPartCp(cp)))
-                {
-                    _errors.Report(JsLexError.InvalidUnicodeEscape, start,
-                        "invalid unicode escape in identifier");
-                    break;
-                }
-                sb.Append(char.ConvertFromUtf32(cp));
-                for (var k = 0; k < len; k++)
-                {
-                    Advance();
-                }
-
-                hasEscape = true;
-            }
-            else if (first ? IsIdStart(c) : IsIdPart(c))
-            {
-                sb.Append(c);
-                Advance();
-            }
-            else if (TryAstralIdChar(_i, first, out _))
-            {
-                // Astral IdentifierStart/Part written as a surrogate pair —
-                // copy both UTF-16 units.
-                sb.Append(c);
-                sb.Append(_src[_i + 1]);
-                Advance();
-                Advance();
-            }
-            else
-            {
-                break;
-            }
-
-            first = false;
-        }
-        return hasEscape;
+        return sb?.ToString();
     }
 
     private static JsTokenKind KeywordLookup(string s) => s switch
@@ -1092,14 +1050,10 @@ public ref struct JsLexer
         if (isInteger && _i < _src.Length && _src[_i] == 'n')
         {
             var rawBi = _src.Slice(begin, _i - begin);
-            // ScanDecimalDigits already reports a trailing `_` as a separator
-            // error; no second report needed here.
-            var digitsBi = rawBi.IndexOf('_') >= 0 ? RemoveSeparators(rawBi) : null;
-            var digitsSpan = digitsBi is null ? rawBi : digitsBi.AsSpan();
             // §12.9.3 — `LegacyOctalIntegerLiteral` / `NonOctalDecimalIntegerLiteral`
             // (a leading `0` immediately followed by a decimal digit) cannot carry
             // a BigInt suffix: `00n`, `01n`, `08n` are SyntaxErrors.
-            if (digitsSpan.Length >= 2 && digitsSpan[0] == '0' && IsAsciiDigit(digitsSpan[1]))
+            if (rawBi[0] == '0' && rawBi[1..].ContainsAnyExcept('_'))
             {
                 _errors.Report(JsLexError.InvalidNumericLiteral, start,
                     "legacy octal / non-octal-decimal literal cannot have a BigInt suffix");
@@ -1112,9 +1066,20 @@ public ref struct JsLexer
         }
 
         var lex = _src.Slice(begin, _i - begin);
-        // Strip separators before numeric conversion so `1_000` parses as 1000.
-        var lexNoSep = lex.IndexOf('_') >= 0 ? RemoveSeparators(lex) : null;
-        var parseSpan = lexNoSep is null ? lex : lexNoSep.AsSpan();
+        var value = ParseDecimal(lex, start, isInteger, out bool legacyOctal);
+        CheckNoIdentifierAfterNumber(start);
+        return MakeSourceToken(JsTokenKind.NumericLiteral, begin, _i - begin,
+            start, CurrentPos(), precededByLT, value, legacyOctal);
+    }
+
+    private double ParseDecimal(ReadOnlySpan<char> lex, JsPosition start, bool isInteger, out bool legacyOctal)
+    {
+        scoped ReadOnlySpan<char> parseSpan = lex;
+        if (lex.Contains('_'))
+        {
+            Span<char> buffer = lex.Length <= 256 ? stackalloc char[lex.Length] : new char[lex.Length];
+            parseSpan = buffer[..JsToken.CopyDigits(lex, buffer)];
+        }
         if (!double.TryParse(parseSpan, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
         {
             _errors.Report(JsLexError.InvalidNumericLiteral, start, lex.ToString());
@@ -1126,11 +1091,11 @@ public ref struct JsLexer
         // SyntaxErrors. Tag the token so the parser can raise the error when the
         // surrounding scope is strict. A leading-zero literal with a `.` or `e`
         // (e.g. `0.5`, `0e3`) is an ordinary DecimalLiteral and not tagged.
-        var legacyOctal = isInteger && parseSpan.Length >= 2 && parseSpan[0] == '0' && IsAsciiDigit(parseSpan[1]);
+        legacyOctal = isInteger && parseSpan.Length >= 2 && parseSpan[0] == '0' && IsAsciiDigit(parseSpan[1]);
         // §12.9.3 — LegacyOctalIntegerLiteral / NonOctalDecimalIntegerLiteral do
         // not permit numeric separators. If the raw lexeme contains `_` and the
         // stripped form qualifies as a legacy-leading-zero literal, report it.
-        if (legacyOctal && lex.IndexOf('_') >= 0)
+        if (legacyOctal && lex.Length != parseSpan.Length)
         {
             _errors.Report(JsLexError.InvalidNumericLiteral, start,
                 "numeric separator is not allowed in legacy octal / non-octal decimal literals");
@@ -1146,9 +1111,7 @@ public ref struct JsLexer
                 value = value * 8 + (parseSpan[k] - '0');
             }
         }
-        CheckNoIdentifierAfterNumber(start);
-        return MakeSourceToken(JsTokenKind.NumericLiteral, begin, _i - begin,
-            start, CurrentPos(), precededByLT, value, legacyOctal);
+        return value;
     }
 
     /// <summary>Consume a run of decimal digits, allowing a single <c>_</c>
@@ -1243,22 +1206,16 @@ public ref struct JsLexer
             _errors.Report(JsLexError.InvalidNumericLiteral, start, "radix literal has no digits");
         }
 
-        var isInteger = true; // always for these prefixes
-        _ = isInteger; // silence unused
         // BigInt suffix permitted on integer radix forms too.
         if (_i < _src.Length && _src[_i] == 'n')
         {
-            var rawBi = _src.Slice(digitStart, _i - digitStart);
             // ScanRadixDigits already reports a trailing `_`; no second report.
             Advance();
             CheckNoIdentifierAfterNumber(start);
-            _ = rawBi;
             return JsToken.BigIntLiteral(_srcMemory, begin, _i - begin,
                 start, CurrentPos(), precededByLT);
         }
-        var rawDigits = _src.Slice(digitStart, _i - digitStart);
-        var digitsNoSep = rawDigits.IndexOf('_') >= 0 ? RemoveSeparators(rawDigits) : null;
-        var digits = digitsNoSep is null ? rawDigits : digitsNoSep.AsSpan();
+        var digits = _src[digitStart.._i];
         double value;
         try
         {
@@ -1345,15 +1302,7 @@ public ref struct JsLexer
             ScanDecimalDigits(start, allowSeparator: true);
         }
         var lex = _src.Slice(begin, _i - begin);
-        // Strip separators before numeric conversion (`.0_1e2` -> `.01e2`).
-        var lexNoSep = lex.IndexOf('_') >= 0 ? RemoveSeparators(lex) : null;
-        var parseSpan = lexNoSep is null ? lex : lexNoSep.AsSpan();
-        if (!double.TryParse(parseSpan, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out var value))
-        {
-            _errors.Report(JsLexError.InvalidNumericLiteral, start, lex.ToString());
-            value = double.NaN;
-        }
+        var value = ParseDecimal(lex, start, isInteger: false, out _);
         return MakeSourceToken(JsTokenKind.NumericLiteral, begin, _i - begin,
             start, CurrentPos(), precededByLT, value);
     }
@@ -1363,6 +1312,11 @@ public ref struct JsLexer
         double value = 0;
         foreach (var ch in digits)
         {
+            if (ch == '_')
+            {
+                continue;
+            }
+
             var digit = ch switch
             {
                 >= '0' and <= '9' => ch - '0',
@@ -1421,7 +1375,7 @@ public ref struct JsLexer
             // LINE SEPARATOR or U+2029 PARAGRAPH SEPARATOR; only CR and LF end it.
             if (c is '\n' or '\r')
             {
-                sb ??= new StringBuilder(_src.Slice(valueBegin, _i - valueBegin).ToString());
+                sb ??= new StringBuilder().Append(_src[valueBegin.._i]);
                 _errors.Report(JsLexError.UnterminatedString, start,
                     "string literal contains unescaped line terminator");
                 return MakeSourceToken(JsTokenKind.Invalid, begin, _i - begin,
@@ -1429,7 +1383,7 @@ public ref struct JsLexer
             }
             if (c == '\\')
             {
-                sb ??= new StringBuilder(_src.Slice(valueBegin, _i - valueBegin).ToString());
+                sb ??= new StringBuilder().Append(_src[valueBegin.._i]);
                 Advance();
                 if (_i >= _src.Length)
                 {
@@ -1451,7 +1405,7 @@ public ref struct JsLexer
 
             Advance();
         }
-        sb ??= new StringBuilder(_src.Slice(valueBegin, _i - valueBegin).ToString());
+        sb ??= new StringBuilder().Append(_src[valueBegin.._i]);
         _errors.Report(JsLexError.UnterminatedString, start, "closing quote not found");
         return MakeSourceToken(JsTokenKind.Invalid, begin, _i - begin,
             start, CurrentPos(), precededByLT, sb.ToString());
@@ -2214,18 +2168,4 @@ public ref struct JsLexer
         bool containsEscape = false, bool invalidEscape = false)
         => JsToken.FromDecodedText(kind, lexeme, start, end, precededByLT,
             value, legacyOctal, containsEscape, invalidEscape);
-
-    private static string RemoveSeparators(ReadOnlySpan<char> source)
-    {
-        var chars = new char[source.Length];
-        var count = 0;
-        foreach (var ch in source)
-        {
-            if (ch != '_')
-            {
-                chars[count++] = ch;
-            }
-        }
-        return new string(chars, 0, count);
-    }
 }

@@ -72,7 +72,7 @@ public sealed class SvgSvgElement : SvgGraphicsElement
             return null;
         }
 
-        for (Node? node = FirstChild; node is not null; node = NextInSubtree(node))
+        for (Node? node = FirstChild; node is not null; node = node.NextInSubtree(this))
         {
             if (node is Element element && element.GetAttribute("id") == elementId)
             {
@@ -103,25 +103,6 @@ public sealed class SvgSvgElement : SvgGraphicsElement
 
     /// <summary>Removes all ranges from the selection of the element's document.</summary>
     public void DeselectAll() => OwnerDocument?.Selection.RemoveAllRanges();
-
-    // The node after node in tree order, within this element's descendants.
-    private Node? NextInSubtree(Node node)
-    {
-        if (node.FirstChild is { } child)
-        {
-            return child;
-        }
-
-        for (var current = node; current is not null && !ReferenceEquals(current, this); current = current.ParentNode)
-        {
-            if (current.NextSibling is { } sibling)
-            {
-                return sibling;
-            }
-        }
-
-        return null;
-    }
 }
 
 /// <summary><c>SVGGElement</c>.</summary>

@@ -38,15 +38,19 @@ public abstract class IdbKeyPath
             throw InvalidPath();
         }
 
-        foreach (var path in paths)
+        var copy = new string[paths.Count];
+        for (var i = 0; i < copy.Length; i++)
         {
+            var path = paths[i];
             if (!IsValid(path))
             {
                 throw InvalidPath();
             }
+
+            copy[i] = path;
         }
 
-        return new Sequence(paths.ToArray());
+        return new Sequence(copy);
     }
 
     private static DomException InvalidPath() => DomException.Create("SyntaxError", "The key path is not valid.");
@@ -58,9 +62,10 @@ public abstract class IdbKeyPath
             return true;
         }
 
-        foreach (var identifier in path.Split('.'))
+        var text = path.AsSpan();
+        foreach (var range in text.Split('.'))
         {
-            if (!IsIdentifierName(identifier))
+            if (!IsIdentifierName(text[range]))
             {
                 return false;
             }
@@ -70,7 +75,7 @@ public abstract class IdbKeyPath
     }
 
     // ECMAScript IdentifierName with literal code points only.
-    private static bool IsIdentifierName(string identifier)
+    private static bool IsIdentifierName(ReadOnlySpan<char> identifier)
     {
         if (identifier.Length == 0)
         {
@@ -133,18 +138,20 @@ public abstract class IdbKeyPath
             return value;
         }
 
-        foreach (var identifier in path.Split('.'))
+        var text = path.AsSpan();
+        foreach (var range in text.Split('.'))
         {
-            SerializedValue? next = (value, identifier) switch
+            var identifier = text[range];
+            SerializedValue? next = value switch
             {
-                (SerializedValue.Text text, "length") => new SerializedValue.Number(text.Value.Length),
-                (SerializedValue.Array array, "length") => new SerializedValue.Number(array.Length),
-                (SerializedValue.Blob blob, "size") => new SerializedValue.Number(blob.Bytes.Length),
-                (SerializedValue.Blob blob, "type") => new SerializedValue.Text(blob.Type),
-                (SerializedValue.File file, "size") => new SerializedValue.Number(file.Bytes.Length),
-                (SerializedValue.File file, "type") => new SerializedValue.Text(file.Type),
-                (SerializedValue.File file, "name") => new SerializedValue.Text(file.Name),
-                (SerializedValue.File file, "lastModified") => new SerializedValue.Number(file.LastModified),
+                SerializedValue.Text t when identifier is "length" => new SerializedValue.Number(t.Value.Length),
+                SerializedValue.Array array when identifier is "length" => new SerializedValue.Number(array.Length),
+                SerializedValue.Blob blob when identifier is "size" => new SerializedValue.Number(blob.Bytes.Length),
+                SerializedValue.Blob blob when identifier is "type" => new SerializedValue.Text(blob.Type),
+                SerializedValue.File file when identifier is "size" => new SerializedValue.Number(file.Bytes.Length),
+                SerializedValue.File file when identifier is "type" => new SerializedValue.Text(file.Type),
+                SerializedValue.File file when identifier is "name" => new SerializedValue.Text(file.Name),
+                SerializedValue.File file when identifier is "lastModified" => new SerializedValue.Number(file.LastModified),
                 _ => OwnProperty(value, identifier),
             };
             if (next is null or SerializedValue.Undefined)
@@ -158,12 +165,12 @@ public abstract class IdbKeyPath
         return value;
     }
 
-    private static SerializedValue? OwnProperty(SerializedValue value, string identifier) => value switch
+    private static SerializedValue? OwnProperty(SerializedValue value, ReadOnlySpan<char> identifier)
     {
-        SerializedValue.Object o => o.Properties.GetValueOrDefault(identifier),
-        SerializedValue.Array a => a.Properties.GetValueOrDefault(identifier),
-        _ => null,
-    };
+        return value is SerializedValue.Object or SerializedValue.Array
+            && Properties(value).GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(identifier, out var entry)
+                ? entry : null;
+    }
 
     /// <summary>IndexedDB §7.1 "extract a key from a value using a key path".</summary>
     public IdbExtraction Extract(SerializedValue value, bool multiEntry = false)
@@ -181,15 +188,18 @@ public abstract class IdbKeyPath
     /// Only a string key path can be used with a key generator.</summary>
     internal static bool CanInject(SerializedValue value, string path)
     {
-        var identifiers = path.Split('.');
-        for (var i = 0; i < identifiers.Length - 1; i++)
+        var rest = path.AsSpan();
+        int dot;
+        while ((dot = rest.IndexOf('.')) >= 0)
         {
+            var identifier = rest[..dot];
+            rest = rest[(dot + 1)..];
             if (value is not (SerializedValue.Object or SerializedValue.Array))
             {
                 return false;
             }
 
-            if (OwnProperty(value, identifiers[i]) is not { } next)
+            if (OwnProperty(value, identifier) is not { } next)
             {
                 return true;
             }
@@ -204,20 +214,24 @@ public abstract class IdbKeyPath
     /// <see cref="CanInject"/> returned true for the same arguments.</summary>
     internal static void Inject(SerializedValue value, IdbKey key, string path)
     {
-        var identifiers = path.Split('.');
-        for (var i = 0; i < identifiers.Length - 1; i++)
+        var rest = path.AsSpan();
+        int dot;
+        while ((dot = rest.IndexOf('.')) >= 0)
         {
-            var properties = Properties(value);
-            if (!properties.TryGetValue(identifiers[i], out var next))
+            var identifier = rest[..dot];
+            rest = rest[(dot + 1)..];
+            var properties = Properties(value).GetAlternateLookup<ReadOnlySpan<char>>();
+            if (!properties.TryGetValue(identifier, out var next))
             {
                 next = new SerializedValue.Object();
-                properties.Add(identifiers[i], next);
+                properties[identifier] = next;
             }
 
             value = next;
         }
 
-        Properties(value)[identifiers[^1]] = IdbValueKeys.ToValue(key);
+        var target = Properties(value).GetAlternateLookup<ReadOnlySpan<char>>();
+        target[rest] = IdbValueKeys.ToValue(key);
     }
 
     private static Dictionary<string, SerializedValue> Properties(SerializedValue value) => value switch

@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace Starling.Url;
 
 /// <summary>
@@ -49,43 +47,20 @@ public sealed record Url(
 
     public override string ToString()
     {
-        var sb = new StringBuilder();
-        sb.Append(Scheme).Append(':');
-        if (Host is not null || IsFile)
+        var authority = Host is not null || IsFile;
+        var prefix = authority ? "://" : ":";
+        var credentials = authority && !string.IsNullOrEmpty(Username);
+        if (!credentials && Port is null && Query is null && Fragment is null)
         {
-            sb.Append("//");
-            if (Username is not null && Username.Length > 0)
-            {
-                sb.Append(Username);
-                if (Password is not null && Password.Length > 0)
-                {
-                    sb.Append(':').Append(Password);
-                }
-
-                sb.Append('@');
-            }
-            if (Host is not null)
-            {
-                sb.Append(Host);
-            }
-
-            if (Port is int p)
-            {
-                sb.Append(':').Append(p);
-            }
-        }
-        sb.Append(Path);
-        if (Query is not null)
-        {
-            sb.Append('?').Append(Query);
+            return string.Concat(Scheme, prefix, Host, Path);
         }
 
-        if (Fragment is not null)
-        {
-            sb.Append('#').Append(Fragment);
-        }
-
-        return sb.ToString();
+        var password = credentials && !string.IsNullOrEmpty(Password);
+        var hasPort = authority && Port.HasValue;
+        return string.Concat(Scheme, prefix,
+            credentials ? Username : null, password ? ":" : null, password ? Password : null, credentials ? "@" : null,
+            Host, hasPort ? ":" : null, hasPort ? Port.GetValueOrDefault().ToString() : null,
+            Path, Query is null ? null : "?", Query, Fragment is null ? null : "#", Fragment);
     }
 
     /// <summary>
@@ -102,7 +77,7 @@ public sealed record Url(
         // WHATWG: file URLs may have an empty host (file:///foo) or "localhost".
         // For relative file paths supplied as `file://./foo.html` we treat the
         // path verbatim. This is loose vs spec, but keeps local file inputs useful.
-        var path = Path;
+        var path = Path.AsSpan();
         if (path.StartsWith("//", StringComparison.Ordinal))
         {
             path = path[1..];
@@ -114,6 +89,6 @@ public sealed record Url(
             path = path[1..];
         }
 
-        return path;
+        return path.Length == Path.Length ? Path : path.ToString();
     }
 }

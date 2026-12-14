@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
 
@@ -12,7 +14,7 @@ namespace Starling.Js.Intrinsics;
 internal static class StringCasing
 {
     // SpecialCasing.txt unconditional uppercase full mappings.
-    private static readonly Dictionary<char, string> UpperSpecial = new()
+    private static readonly FrozenDictionary<char, string> UpperSpecial = new Dictionary<char, string>()
     {
         ['\u00DF'] = "\u0053\u0053",
         ['\u0130'] = "\u0130",
@@ -122,11 +124,11 @@ internal static class StringCasing
         ['\uA7CF'] = "\uA7CE",
         ['\uA7D3'] = "\uA7D2",
         ['\uA7D5'] = "\uA7D4",
-    };
+    }.ToFrozenDictionary();
 
     // SpecialCasing.txt lowercase full mappings (all unconditional except
     // Final_Sigma, which is handled in code).
-    private static readonly Dictionary<char, string> LowerSpecial = new()
+    private static readonly FrozenDictionary<char, string> LowerSpecial = new Dictionary<char, string>()
     {
         ['\u0130'] = "\u0069\u0307",
         ['\u1F88'] = "\u1F80",
@@ -159,98 +161,97 @@ internal static class StringCasing
         ['\uA7CE'] = "\uA7CF",
         ['\uA7D2'] = "\uA7D3",
         ['\uA7D4'] = "\uA7D5",
-    };
+    }.ToFrozenDictionary();
 
-    internal static string ToUpperJs(string s)
+    private static readonly SearchValues<char> UpperChanges = SearchValues.Create(UpperSpecial.Keys.AsSpan());
+    private static readonly SearchValues<char> LowerChanges = SearchValues.Create([.. LowerSpecial.Keys, '\u03A3']);
+
+    internal static string ToUpperJs(string s) => ChangeCase(s, upper: true);
+
+    internal static string ToLowerJs(string s) => ChangeCase(s, upper: false);
+
+    private static string ChangeCase(string s, bool upper)
     {
-        var special = -1;
-        for (var i = 0; i < s.Length; i++)
+        var first = s.AsSpan().IndexOfAny(upper ? UpperChanges : LowerChanges);
+        if (first < 0)
         {
-            if (s[i] >= '\u00DF' && UpperSpecial.ContainsKey(s[i]))
+            return upper ? s.ToUpperInvariant() : s.ToLowerInvariant();
+        }
+
+        var length = s.Length;
+        if (upper)
+        {
+            foreach (var c in s.AsSpan(first))
             {
-                special = i;
-                break;
+                if (c >= '\u00DF' && UpperSpecial.TryGetValue(c, out var expansion))
+                {
+                    length = checked(length + expansion.Length - 1);
+                }
             }
         }
-
-        if (special < 0)
+        else
         {
-            return s.ToUpperInvariant();
+            // Only capital I with dot above expands in default lowercase.
+            length += s.AsSpan(first).Count('\u0130');
         }
 
-        var sb = new StringBuilder(s.Length + 8);
-        var runStart = 0;
-        for (var i = special; i < s.Length; i++)
+        return string.Create(length, (s, first, upper), static (result, state) =>
         {
-            if (s[i] >= '\u00DF' && UpperSpecial.TryGetValue(s[i], out var mapped))
+            var (s, first, upper) = state;
+            var special = upper ? UpperSpecial : LowerSpecial;
+            var start = 0;
+            for (var i = first; i < s.Length; i++)
             {
-                if (i > runStart)
+                var c = s[i];
+                string? mapped;
+                if (!upper && c == '\u03A3')
                 {
-                    sb.Append(s[runStart..i].ToUpperInvariant());
+                    mapped = IsFinalSigmaContext(s, i) ? "\u03C2" : "\u03C3";
+                }
+                else if (c < '\u00DF' || !special.TryGetValue(c, out mapped))
+                {
+                    continue;
                 }
 
-                sb.Append(mapped);
-                runStart = i + 1;
+                WriteRun(s.AsSpan(start, i - start), result, upper);
+                mapped.CopyTo(result[(i - start)..]);
+                result = result[(i - start + mapped.Length)..];
+                start = i + 1;
             }
-        }
-        if (runStart < s.Length)
-        {
-            sb.Append(s[runStart..].ToUpperInvariant());
-        }
 
-        return sb.ToString();
+            WriteRun(s.AsSpan(start), result, upper);
+        });
     }
 
-    internal static string ToLowerJs(string s)
+    private static void WriteRun(ReadOnlySpan<char> source, Span<char> result, bool upper)
     {
-        var special = -1;
-        for (var i = 0; i < s.Length; i++)
+        if (source.Length == 1)
         {
-            var c = s[i];
-            if (c == '\u03A3' || (c >= '\u0130' && LowerSpecial.ContainsKey(c)))
+            result[0] = upper ? char.ToUpperInvariant(source[0]) : char.ToLowerInvariant(source[0]);
+        }
+        else if (!source.IsEmpty)
+        {
+            if (upper)
             {
-                special = i;
-                break;
+                source.ToUpperInvariant(result);
+            }
+            else
+            {
+                source.ToLowerInvariant(result);
             }
         }
+    }
 
-        if (special < 0)
+    internal static void AppendCase(StringBuilder result, char c, bool upper)
+    {
+        if (c >= '\u00DF' && (upper ? UpperSpecial : LowerSpecial).TryGetValue(c, out var mapped))
         {
-            return s.ToLowerInvariant();
+            result.Append(mapped);
         }
-
-        var sb = new StringBuilder(s.Length + 4);
-        var runStart = 0;
-        for (var i = special; i < s.Length; i++)
+        else
         {
-            var c = s[i];
-            if (c == '\u03A3')
-            {
-                if (i > runStart)
-                {
-                    sb.Append(s[runStart..i].ToLowerInvariant());
-                }
-
-                sb.Append(IsFinalSigmaContext(s, i) ? '\u03C2' : '\u03C3');
-                runStart = i + 1;
-            }
-            else if (c >= '\u0130' && LowerSpecial.TryGetValue(c, out var mapped))
-            {
-                if (i > runStart)
-                {
-                    sb.Append(s[runStart..i].ToLowerInvariant());
-                }
-
-                sb.Append(mapped);
-                runStart = i + 1;
-            }
+            result.Append(upper ? char.ToUpperInvariant(c) : char.ToLowerInvariant(c));
         }
-        if (runStart < s.Length)
-        {
-            sb.Append(s[runStart..].ToLowerInvariant());
-        }
-
-        return sb.ToString();
     }
 
     /// <summary>Unicode 3.13 Final_Sigma: preceded by a Cased character after

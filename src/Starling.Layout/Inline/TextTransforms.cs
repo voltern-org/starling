@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
 using System.Text;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
@@ -14,7 +15,7 @@ namespace Starling.Layout.Inline;
 /// </summary>
 public static class TextTransforms
 {
-    private static readonly System.Buffers.SearchValues<char> LineControls = System.Buffers.SearchValues.Create("\r\v\f\u0085");
+    private static readonly SearchValues<char> LineControls = SearchValues.Create("\r\v\f\u0085");
 
     /// <summary>
     /// <paramref name="text"/> as <paramref name="style"/>'s <c>text-transform</c>
@@ -25,77 +26,43 @@ public static class TextTransforms
     public static string Apply(string text, ComputedStyle? style, List<int>? sourceIndex = null)
     {
         ArgumentNullException.ThrowIfNull(text);
-        // CSS Text 3 §4: DOM carriage returns act as spaces. The other
-        // line-control characters need visible symbols before shaping.
-        if (text.AsSpan().IndexOfAny(LineControls) >= 0)
-        {
-            text = string.Create(text.Length, text, static (output, source) =>
-            {
-                for (var i = 0; i < source.Length; i++)
-                {
-                    output[i] = source[i] switch
-                    {
-                        '\r' => ' ',
-                        '\v' => '\u240B',
-                        '\f' => '\u240C',
-                        '\u0085' => '\u2424',
-                        _ => source[i],
-                    };
-                }
-            });
-        }
         sourceIndex?.Clear();
         var kind = style?.Get(PropertyId.TextTransform) is CssKeyword { Name: var name } ? name : null;
-        if (kind is not ("uppercase" or "lowercase" or "capitalize"))
+        var controls = text.AsSpan().ContainsAny(LineControls);
+        if (kind == "capitalize" || (kind == "uppercase" && (controls || !Ascii.IsValid(text))))
         {
-            AppendIdentity(sourceIndex, text.Length);
-            return text;
+            return ChangeCase(text, kind == "capitalize", controls, sourceIndex);
         }
 
-        if (kind == "lowercase")
+        AppendIdentity(sourceIndex, text.Length);
+        if (!controls)
         {
-            AppendIdentity(sourceIndex, text.Length);
-            return text.ToLowerInvariant();
+            return kind switch
+            {
+                "uppercase" => text.ToUpperInvariant(),
+                "lowercase" => text.ToLowerInvariant(),
+                _ => text,
+            };
         }
 
-        StringBuilder? changed = null;
-        var atWordStart = true;
-        for (var i = 0; i < text.Length; i++)
+        return string.Create(text.Length, (text, lower: kind == "lowercase"), static (output, state) =>
         {
-            var c = text[i];
-            // Null when the character renders unchanged.
-            string? replacement;
-            if (kind == "uppercase")
+            if (state.lower)
             {
-                replacement = FullUppercase(c);
-            }
-            else if (char.IsWhiteSpace(c))
-            {
-                atWordStart = true;
-                replacement = null;
+                state.text.AsSpan().ToLowerInvariant(output);
             }
             else
             {
-                replacement = atWordStart && char.IsLetter(c) ? FullTitlecase(c) : null;
-                atWordStart = false;
+                state.text.CopyTo(output);
             }
 
-            if (replacement is null)
+            for (var i = output.IndexOfAny(LineControls); i >= 0;)
             {
-                changed?.Append(c);
-                sourceIndex?.Add(i);
-                continue;
+                output[i] = NormalizeControl(output[i]);
+                var next = output[(i + 1)..].IndexOfAny(LineControls);
+                i = next < 0 ? -1 : i + 1 + next;
             }
-
-            changed ??= new StringBuilder(text.Length + 4).Append(text, 0, i);
-            changed.Append(replacement);
-            for (var k = 0; k < replacement.Length; k++)
-            {
-                sourceIndex?.Add(i);
-            }
-        }
-
-        return changed?.ToString() ?? text;
+        });
     }
 
     /// <summary>
@@ -113,29 +80,103 @@ public static class TextTransforms
             case "lowercase":
                 return text.ToLowerInvariant();
             case "capitalize":
-                var chars = text.ToCharArray();
-                var atWordStart = true;
-                for (var i = 0; i < chars.Length; i++)
-                {
-                    if (char.IsWhiteSpace(chars[i]))
-                    {
-                        atWordStart = true;
-                    }
-                    else
-                    {
-                        if (atWordStart && char.IsLetter(chars[i]))
-                        {
-                            chars[i] = char.ToUpperInvariant(chars[i]);
-                        }
-
-                        atWordStart = false;
-                    }
-                }
-
-                return new string(chars);
+                return Capitalize(text);
             default:
                 return text;
         }
+    }
+
+    // CSS Text 3 §4: carriage returns act as spaces. The other controls
+    // become visible symbols before word boundaries are determined.
+    private static char NormalizeControl(char c) => c switch
+    {
+        '\r' => ' ',
+        '\v' => '\u240B',
+        '\f' => '\u240C',
+        '\u0085' => '\u2424',
+        _ => c,
+    };
+
+    private static string Capitalize(string text)
+    {
+        var atWordStart = true;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (atWordStart && char.IsLetter(c) && char.ToUpperInvariant(c) != c)
+            {
+                return string.Create(text.Length, (text, i), static (output, state) =>
+                {
+                    state.text.CopyTo(output);
+                    var atWordStart = true;
+                    for (var j = state.i; j < output.Length; j++)
+                    {
+                        var c = output[j];
+                        if (atWordStart && char.IsLetter(c))
+                        {
+                            output[j] = char.ToUpperInvariant(c);
+                        }
+                        atWordStart = char.IsWhiteSpace(c);
+                    }
+                });
+            }
+            atWordStart = char.IsWhiteSpace(c);
+        }
+        return text;
+    }
+
+    private static string ChangeCase(string text, bool title, bool controls, List<int>? sourceIndex)
+    {
+        // Count only the length-changing mappings. For title case only
+        // the first character after a normalized separator can expand.
+        var length = text.Length;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] >= 'ß' && Expansion(text[i], title) is { } expansion
+                && (!title || i == 0 || char.IsWhiteSpace(NormalizeControl(text[i - 1]))))
+            {
+                length = checked(length + expansion.Length - 1);
+            }
+        }
+
+        if (length == text.Length)
+        {
+            AppendIdentity(sourceIndex, length);
+            if (!controls && title)
+            {
+                return Capitalize(text);
+            }
+            sourceIndex = null;
+        }
+        else
+        {
+            sourceIndex?.EnsureCapacity(length);
+        }
+
+        return string.Create(length, (text, title, sourceIndex), static (output, state) =>
+        {
+            var next = 0;
+            var atWordStart = true;
+            for (var i = 0; i < state.text.Length; i++)
+            {
+                var c = NormalizeControl(state.text[i]);
+                var convert = !state.title || (atWordStart && char.IsLetter(c));
+                atWordStart = char.IsWhiteSpace(c);
+                if (convert && c >= 'ß' && Expansion(c, state.title) is { } expansion)
+                {
+                    foreach (var mapped in expansion)
+                    {
+                        output[next++] = mapped;
+                        state.sourceIndex?.Add(i);
+                    }
+                }
+                else
+                {
+                    output[next++] = convert ? char.ToUpperInvariant(c) : c;
+                    state.sourceIndex?.Add(i);
+                }
+            }
+        });
     }
 
     private static void AppendIdentity(List<int>? sourceIndex, int length)
@@ -145,6 +186,7 @@ public static class TextTransforms
             return;
         }
 
+        sourceIndex.EnsureCapacity(length);
         for (var i = 0; i < length; i++)
         {
             sourceIndex.Add(i);
@@ -152,29 +194,16 @@ public static class TextTransforms
     }
 
     // Unicode SpecialCasing.txt unconditional mappings that change length.
-    private static string? FullUppercase(char c) => c switch
+    private static string? Expansion(char c, bool title) => c switch
     {
-        'ß' => "SS",
+        'ß' => title ? "Ss" : "SS",
         'ŉ' => "ʼN",
-        'ﬀ' => "FF",
-        'ﬁ' => "FI",
-        'ﬂ' => "FL",
-        'ﬃ' => "FFI",
-        'ﬄ' => "FFL",
-        'ﬅ' or 'ﬆ' => "ST",
-        _ => char.ToUpperInvariant(c) is var upper && upper != c ? upper.ToString() : null,
-    };
-
-    private static string? FullTitlecase(char c) => c switch
-    {
-        'ß' => "Ss",
-        'ŉ' => "ʼN",
-        'ﬀ' => "Ff",
-        'ﬁ' => "Fi",
-        'ﬂ' => "Fl",
-        'ﬃ' => "Ffi",
-        'ﬄ' => "Ffl",
-        'ﬅ' or 'ﬆ' => "St",
-        _ => char.ToUpperInvariant(c) is var upper && upper != c ? upper.ToString() : null,
+        'ﬀ' => title ? "Ff" : "FF",
+        'ﬁ' => title ? "Fi" : "FI",
+        'ﬂ' => title ? "Fl" : "FL",
+        'ﬃ' => title ? "Ffi" : "FFI",
+        'ﬄ' => title ? "Ffl" : "FFL",
+        'ﬅ' or 'ﬆ' => title ? "St" : "ST",
+        _ => null,
     };
 }

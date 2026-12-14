@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
+using System.Globalization;
 using System.Text;
 
 namespace Starling.Net.ServerSentEvents;
@@ -26,14 +28,12 @@ public abstract record EventStreamItem
 /// </summary>
 public sealed class EventStreamParser
 {
-    private readonly Decoder _decoder = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false).GetDecoder();
-    private readonly StringBuilder _line = new();
-    private readonly StringBuilder _data = new();
+    private readonly ArrayBufferWriter<byte> _line = new();
+    private readonly ArrayBufferWriter<byte> _data = new();
     private string _eventType = "";
     private string _lastEventIdBuffer = "";
     private bool _atStreamStart = true;
     private bool _afterCr;
-    private char[] _chars = new char[256];
 
     /// <summary>The event source's last event ID string, sent as <c>Last-Event-ID</c> on reconnection.</summary>
     public string LastEventId { get; private set; } = "";
@@ -43,14 +43,41 @@ public sealed class EventStreamParser
     public void Feed(ReadOnlySpan<byte> bytes, List<EventStreamItem> output)
     {
         ArgumentNullException.ThrowIfNull(output);
-        var needed = _decoder.GetCharCount(bytes, flush: false);
-        if (needed > _chars.Length)
+        // UTF-8 continuation bytes cannot contain an ASCII line or field separator.
+        // Decode only values retained by the interpreter, after reassembling splits.
+        while (!bytes.IsEmpty)
         {
-            _chars = new char[Math.Max(needed, _chars.Length * 2)];
-        }
+            if (_afterCr)
+            {
+                _afterCr = false;
+                if (bytes[0] == '\n')
+                {
+                    bytes = bytes[1..];
+                    continue;
+                }
+            }
 
-        var count = _decoder.GetChars(bytes, _chars, flush: false);
-        Consume(_chars.AsSpan(0, count), output);
+            var end = bytes.IndexOfAny((byte)'\r', (byte)'\n');
+            if (end < 0)
+            {
+                _line.Write(bytes);
+                return;
+            }
+
+            _afterCr = bytes[end] == '\r';
+            if (_line.WrittenCount == 0)
+            {
+                ProcessLine(bytes[..end], output);
+            }
+            else
+            {
+                _line.Write(bytes[..end]);
+                ProcessLine(_line.WrittenSpan, output);
+                _line.ResetWrittenCount();
+            }
+
+            bytes = bytes[(end + 1)..];
+        }
     }
 
     /// <summary>Ends the current response. The standard discards an event that
@@ -59,136 +86,76 @@ public sealed class EventStreamParser
     /// next <see cref="Feed"/> starts a new stream, which may begin with a BOM.</summary>
     public void EndOfStream()
     {
-        _decoder.Reset();
-        _line.Clear();
-        _data.Clear();
+        _line.ResetWrittenCount();
+        _data.ResetWrittenCount();
         _eventType = "";
         _lastEventIdBuffer = LastEventId;
         _atStreamStart = true;
         _afterCr = false;
     }
 
-    private void Consume(ReadOnlySpan<char> chars, List<EventStreamItem> output)
+    private void ProcessLine(ReadOnlySpan<byte> line, List<EventStreamItem> output)
     {
-        foreach (var c in chars)
+        if (_atStreamStart)
         {
-            if (_atStreamStart)
+            _atStreamStart = false;
+            if (line.StartsWith(Encoding.UTF8.Preamble))
             {
-                _atStreamStart = false;
-                if (c == '﻿')
-                {
-                    continue;
-                }
-            }
-
-            if (_afterCr)
-            {
-                _afterCr = false;
-                if (c == '\n')
-                {
-                    continue;
-                }
-            }
-
-            switch (c)
-            {
-                case '\r':
-                    _afterCr = true;
-                    ProcessLine(output);
-                    break;
-                case '\n':
-                    ProcessLine(output);
-                    break;
-                default:
-                    _line.Append(c);
-                    break;
+                line = line[Encoding.UTF8.Preamble.Length..];
             }
         }
-    }
 
-    private void ProcessLine(List<EventStreamItem> output)
-    {
-        var line = _line.ToString();
-        _line.Clear();
-        if (line.Length == 0)
+        if (line.IsEmpty)
         {
             Dispatch(output);
             return;
         }
 
-        if (line[0] == ':')
+        var colon = line.IndexOf((byte)':');
+        if (colon == 0)
         {
             return;
         }
 
-        var colon = line.IndexOf(':', StringComparison.Ordinal);
-        if (colon < 0)
+        var field = colon < 0 ? line : line[..colon];
+        var value = colon < 0 ? default : line[(colon + 1)..];
+        if (!value.IsEmpty && value[0] == ' ')
         {
-            ProcessField(line, "", output);
-            return;
+            value = value[1..];
         }
 
-        var valueStart = colon + 1;
-        if (valueStart < line.Length && line[valueStart] == ' ')
+        if (field.SequenceEqual("data"u8))
         {
-            valueStart++;
+            var destination = _data.GetSpan(value.Length + 1);
+            value.CopyTo(destination);
+            destination[value.Length] = (byte)'\n';
+            _data.Advance(value.Length + 1);
         }
-
-        ProcessField(line[..colon], line[valueStart..], output);
-    }
-
-    private void ProcessField(string field, string value, List<EventStreamItem> output)
-    {
-        switch (field)
+        else if (field.SequenceEqual("event"u8))
         {
-            case "event":
-                _eventType = value;
-                break;
-            case "data":
-                _data.Append(value).Append('\n');
-                break;
-            case "id":
-                if (!value.Contains('\0', StringComparison.Ordinal))
-                {
-                    _lastEventIdBuffer = value;
-                }
-
-                break;
-            case "retry":
-                if (value.Length > 0 && IsAsciiDigits(value) && long.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ms))
-                {
-                    output.Add(new EventStreamItem.Retry(ms));
-                }
-
-                break;
+            _eventType = Encoding.UTF8.GetString(value);
+        }
+        else if (field.SequenceEqual("id"u8) && !value.Contains((byte)0))
+        {
+            _lastEventIdBuffer = Encoding.UTF8.GetString(value);
+        }
+        else if (field.SequenceEqual("retry"u8) && !value.ContainsAnyExceptInRange((byte)'0', (byte)'9')
+            && long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var ms))
+        {
+            output.Add(new EventStreamItem.Retry(ms));
         }
     }
 
     private void Dispatch(List<EventStreamItem> output)
     {
         LastEventId = _lastEventIdBuffer;
-        if (_data.Length == 0)
+        if (_data.WrittenCount > 0)
         {
-            _eventType = "";
-            return;
+            var data = Encoding.UTF8.GetString(_data.WrittenSpan[..^1]);
+            output.Add(new EventStreamItem.Message(_eventType.Length == 0 ? "message" : _eventType, data, LastEventId));
+            _data.ResetWrittenCount();
         }
 
-        _data.Length--;
-        output.Add(new EventStreamItem.Message(_eventType.Length == 0 ? "message" : _eventType, _data.ToString(), LastEventId));
-        _data.Clear();
         _eventType = "";
-    }
-
-    private static bool IsAsciiDigits(string value)
-    {
-        foreach (var c in value)
-        {
-            if (!char.IsAsciiDigit(c))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Starling.Common.Text;
 
 namespace Starling.Js.Runtime;
 
@@ -142,6 +143,11 @@ public readonly struct JsValue : IEquatable<JsValue>
         if (length == s.Length)
         {
             return String(s);
+        }
+
+        if (length == 1)
+        {
+            return Char(s[start]);
         }
 
         return length < MinSliceNodeLength
@@ -370,25 +376,13 @@ public readonly struct JsValue : IEquatable<JsValue>
         JsValueKind.Undefined => "undefined",
         JsValueKind.Null => "null",
         JsValueKind.Boolean => v._num != 0 ? "true" : "false",
-        JsValueKind.Number => NumberToString(v._num),
+        JsValueKind.Number => EcmaNumber.ToString(v._num),
         JsValueKind.String => v.Str,
         JsValueKind.Object => "[object Object]", // simplified
         JsValueKind.BigInt => ((BigInteger)v._ref!).ToString(CultureInfo.InvariantCulture),
         JsValueKind.Symbol => ((JsSymbol)v._ref!).DescriptiveString,
         _ => "",
     };
-
-    private static string NumberToString(double d)
-    {
-        // Integers up to 2^53 print all their digits; -0 prints as "0".
-        if (d == Math.Truncate(d) && Math.Abs(d) <= 9007199254740992d)
-        {
-            return ((long)d).ToString(CultureInfo.InvariantCulture);
-        }
-
-        Span<char> buffer = stackalloc char[NumberConversion.MaxFormattedLength];
-        return new string(buffer[..NumberConversion.FormatNumber(d, buffer)]);
-    }
 
     /// <summary>Strict equality per §7.2.16 (no coercion).</summary>
     public static bool StrictEquals(JsValue a, JsValue b)

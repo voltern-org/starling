@@ -78,7 +78,7 @@ public sealed partial class HtmlTokenizer
         {
             for (var i = 0; i < _tempBuffer.Length; i++)
             {
-                _emitted.Enqueue(new CharacterToken(_tempBuffer[i]));
+                EmitCharacter(_tempBuffer[i]);
             }
         }
 
@@ -89,18 +89,11 @@ public sealed partial class HtmlTokenizer
     {
         if (IsReturnStateAttribute())
         {
-            if (cp <= 0xFFFF)
-            {
-                _attrValue.Append((char)cp);
-            }
-            else
-            {
-                _attrValue.Append(char.ConvertFromUtf32(cp));
-            }
+            CharacterToken.AppendCodePoint(_attrValue, cp);
         }
         else
         {
-            _emitted.Enqueue(new CharacterToken(cp));
+            EmitCharacter(cp);
         }
     }
 
@@ -137,11 +130,12 @@ public sealed partial class HtmlTokenizer
     {
         // c is the first alphanumeric char after '&', already consumed.
         // _tempBuffer currently holds "&". Build a candidate "c + peeks".
-        var candidate = new System.Text.StringBuilder();
-        candidate.Append((char)c);
-        for (var i = 0; i < 31; i++)
+        Span<char> candidate = stackalloc char[NamedCharacterReferences.MaxNameLength];
+        candidate[0] = (char)c;
+        int length = 1;
+        while (length < candidate.Length)
         {
-            var pk = _stream.PeekAt(i);
+            var pk = _stream.PeekAt(length - 1);
             if (pk == -1)
             {
                 // Input split inside a reference by document.write: wait for
@@ -160,21 +154,14 @@ public sealed partial class HtmlTokenizer
                 break;
             }
 
-            candidate.Append((char)pk);
+            candidate[length++] = (char)pk;
             if (pk == ';')
             {
                 break;
             }
         }
 
-        var span = candidate.ToString();
-        NamedCharacterReferences.Match? best = null;
-        for (var len = span.Length; len > 0; len--)
-        {
-            var m = NamedCharacterReferences.FindLongest(span.AsSpan(0, len));
-            if (m is not null) { best = m; break; }
-        }
-
+        var best = NamedCharacterReferences.FindLongest(candidate[..length]);
         if (best is null)
         {
             // No match. Per spec §13.2.5.73: "Flush code points consumed as
@@ -193,11 +180,11 @@ public sealed partial class HtmlTokenizer
         _stream.Advance(matchLen - 1);
         for (var i = 0; i < matchLen - 1; i++)
         {
-            TrackPosition(span[i + 1]);
+            TrackPosition(candidate[i + 1]);
         }
 
-        var matched = span[..matchLen];
-        var lastIsSemicolon = matched.EndsWith(';');
+        var matched = candidate[..matchLen];
+        var lastIsSemicolon = matched[^1] == ';';
 
         // Historical attribute-value quirk (§13.2.5.73): if the return state
         // is an attribute value AND the match doesn't end in ';' AND the
@@ -244,7 +231,7 @@ public sealed partial class HtmlTokenizer
             }
             else
             {
-                _emitted.Enqueue(new CharacterToken(c));
+                EmitCharacter(c);
             }
 
             return;

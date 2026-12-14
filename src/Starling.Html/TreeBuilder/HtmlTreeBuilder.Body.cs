@@ -32,7 +32,7 @@ public sealed partial class HtmlTreeBuilder
                 }
 
                 ReconstructActiveFormattingElements();
-                InsertCharacter(CodePointToString(c.CodePoint));
+                InsertCharacter(c.CodePoint);
                 if (!IsWhitespaceChar(c.CodePoint))
                 {
                     _framesetOk = false;
@@ -549,7 +549,7 @@ public sealed partial class HtmlTreeBuilder
         switch (token)
         {
             case CharacterToken c:
-                InsertCharacter(CodePointToString(c.CodePoint));
+                InsertCharacter(c.CodePoint);
                 return;
             case EndOfFileToken:
                 FlushText();

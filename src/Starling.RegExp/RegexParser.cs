@@ -253,7 +253,7 @@ public sealed class RegexParser
             return false;
         }
 
-        if (!int.TryParse(_src[start..i], out min))
+        if (!int.TryParse(_src.AsSpan(start, i - start), out min))
         {
             min = int.MaxValue;
         }
@@ -279,7 +279,7 @@ public sealed class RegexParser
                 {
                     max = -1;
                 }
-                else if (!int.TryParse(_src[maxStart..i], out max))
+                else if (!int.TryParse(_src.AsSpan(maxStart, i - maxStart), out max))
                 {
                     max = int.MaxValue;
                 }
@@ -1277,8 +1277,8 @@ public sealed class RegexParser
     private static ClassSet IntersectSets(ClassSet a, ClassSet b)
     {
         var result = ClassSet.Empty();
-        var normA = NormalizeRanges(a.Ranges);
-        var normB = NormalizeRanges(b.Ranges);
+        var normA = RegexCharClass.CopyNormalizedRanges(a.Ranges);
+        var normB = RegexCharClass.CopyNormalizedRanges(b.Ranges);
         int i = 0, j = 0;
         while (i < normA.Count && j < normB.Count)
         {
@@ -1313,8 +1313,8 @@ public sealed class RegexParser
     private static ClassSet SubtractSets(ClassSet a, ClassSet b)
     {
         var result = ClassSet.Empty();
-        var normB = NormalizeRanges(b.Ranges);
-        foreach (var (lo, hi) in NormalizeRanges(a.Ranges))
+        var normB = RegexCharClass.CopyNormalizedRanges(b.Ranges);
+        foreach (var (lo, hi) in RegexCharClass.CopyNormalizedRanges(a.Ranges))
         {
             var cursor = lo;
             foreach (var (blo, bhi) in normB)
@@ -1382,7 +1382,7 @@ public sealed class RegexParser
 
     private static ClassSet FoldOperand(ClassSet set, bool complement)
     {
-        var norm = NormalizeRanges(set.Ranges);
+        var norm = RegexCharClass.CopyNormalizedRanges(set.Ranges);
         var sources = ClassSet.Empty();
         var folded = ClassSet.Empty();
         foreach (var str in set.Strings)
@@ -1453,26 +1453,6 @@ public sealed class RegexParser
         return false;
     }
 
-    private static List<(int, int)> NormalizeRanges(List<(int Lo, int Hi)> ranges)
-    {
-        var sorted = new List<(int, int)>(ranges);
-        sorted.Sort((x, y) => x.Item1.CompareTo(y.Item1));
-        var merged = new List<(int, int)>();
-        foreach (var r in sorted)
-        {
-            if (merged.Count > 0 && r.Item1 <= merged[^1].Item2 + 1)
-            {
-                merged[^1] = (merged[^1].Item1, Math.Max(merged[^1].Item2, r.Item2));
-            }
-            else
-            {
-                merged.Add(r);
-            }
-        }
-
-        return merged;
-    }
-
     private static readonly string[] SequenceProperties =
     [
         "RGI_Emoji", "Basic_Emoji", "Emoji_Keycap_Sequence",
@@ -1488,23 +1468,18 @@ public sealed class RegexParser
             return false;
         }
 
-        var end = _i + 1;
-        while (end < _src.Length && _src[end] != '}')
-        {
-            end++;
-        }
-
-        if (end >= _src.Length)
+        var end = _src.IndexOf('}', _i + 1);
+        if (end < 0)
         {
             return false;
         }
 
-        var candidate = _src[(_i + 1)..end].ToString();
+        var candidate = _src.AsSpan(_i + 1, end - _i - 1);
         foreach (var p in SequenceProperties)
         {
-            if (string.Equals(p, candidate, StringComparison.Ordinal))
+            if (candidate.SequenceEqual(p))
             {
-                name = candidate;
+                name = p;
                 return true;
             }
         }
@@ -1857,7 +1832,7 @@ public sealed class RegexParser
             throw new RegexSyntaxException("Unterminated \\p{ escape");
         }
 
-        var raw = _src[start.._i].ToString();
+        var raw = _src.AsSpan(start, _i - start);
         _i++;
         // UnicodePropertyValueExpression: either Name=Value (only the three
         // enumerated properties admit values) or a lone binary/GC name. Both
@@ -2105,7 +2080,7 @@ public sealed class RegexParser
             throw new RegexSyntaxException("Invalid hex escape");
         }
 
-        var hex = _src.Substring(_i, digits);
+        var hex = _src.AsSpan(_i, digits);
         if (!int.TryParse(hex, System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out var v))
         {
             throw new RegexSyntaxException("Invalid hex escape");
@@ -2159,7 +2134,7 @@ public sealed class RegexParser
                 throw new RegexSyntaxException("Unterminated \\u{ escape");
             }
 
-            var hex = _src[start.._i];
+            var hex = _src.AsSpan(start, _i - start);
             if (hex.Length == 0
                 || !int.TryParse(hex, System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out var v))
             {

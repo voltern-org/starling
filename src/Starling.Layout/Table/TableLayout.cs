@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
 using System.Globalization;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
@@ -70,7 +71,13 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         public BorderGrid? Borders { get; set; }
     }
 
-    private sealed record ColumnSizes(double[] Min, double[] Max, double?[] Fixed, double?[] Percent);
+    private enum ColumnKind { Auto, Fixed, Percent }
+
+    private sealed record ColumnSizes(double[] Min, double[] Max, double?[] Fixed, double?[] Percent)
+    {
+        public ColumnKind Kind(int column) => Percent[column] is not null ? ColumnKind.Percent
+            : Fixed[column] is not null ? ColumnKind.Fixed : ColumnKind.Auto;
+    }
 
     /// <summary>
     /// The minimum and maximum content-box widths of <paramref name="table"/>:
@@ -166,7 +173,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         var gridWidth = count > 0 ? x[count] - hs : 0;
         var y = LayoutCaptions(below: false, 0);
 
-        if (structure.Groups.Any(g => g.Rows.Count > 0))
+        if (structure.Groups.Exists(static group => group.Rows.Count > 0))
         {
             y += vs;
         }
@@ -248,9 +255,12 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             box.Frame = rightToLeft ? Mirror(area, x[^1] + hs) : area;
             if (rightToLeft && TableBoxes.Display(box) == "table-column-group")
             {
-                foreach (var column in box.Children.Where(child => TableBoxes.Display(child) == "table-column"))
+                foreach (var column in box.Children)
                 {
-                    column.Frame = Mirror(column.Frame, area.Width);
+                    if (TableBoxes.Display(column) == "table-column")
+                    {
+                        column.Frame = Mirror(column.Frame, area.Width);
+                    }
                 }
             }
         }
@@ -377,7 +387,18 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             return;
         }
 
-        foreach (var (start, cell) in spanning.OrderBy(entry => entry.Cell.RowSpan))
+        // Equal spans must keep their original row and column order.
+        spanning.Sort(static (left, right) =>
+        {
+            var bySpan = left.Cell.RowSpan.CompareTo(right.Cell.RowSpan);
+            if (bySpan != 0)
+            {
+                return bySpan;
+            }
+            var byRow = left.Start.CompareTo(right.Start);
+            return byRow != 0 ? byRow : left.Cell.Column.CompareTo(right.Cell.Column);
+        });
+        foreach (var (start, cell) in spanning)
         {
             var height = SpanHeight(rows, start, cell.RowSpan, spacing);
             var extra = cell.MinimumHeight - height;
@@ -480,9 +501,15 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     private double[] FixedColumns(Structure structure, double available, double hs)
     {
         var widths = new double[structure.ColumnCount];
-        var set = new bool[structure.ColumnCount];
-        var firstRow = structure.Groups.SelectMany(g => g.Rows).FirstOrDefault();
-        foreach (var cell in firstRow?.Cells ?? [])
+        var firstRow = structure.Groups.Find(static group => group.Rows.Count > 0)?.Rows[0];
+        if (firstRow is null)
+        {
+            return widths;
+        }
+
+        Span<bool> set = widths.Length <= 256 ? stackalloc bool[widths.Length] : new bool[widths.Length];
+        set.Clear();
+        foreach (var cell in firstRow.Cells)
         {
             ResolveCellEdges(cell, available);
             double? width = cell.Box.Style?.Get(PropertyId.Width) switch
@@ -504,7 +531,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             }
         }
 
-        var unset = set.Count(s => !s);
+        var unset = set.Count(false);
         var remaining = available - widths.Sum();
         if (unset > 0)
         {
@@ -519,7 +546,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         }
         else if (remaining > 0)
         {
-            Grow(widths, remaining, _ => true);
+            Grow(widths, remaining);
         }
 
         return widths;
@@ -533,13 +560,33 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     private double[] AutoColumns(Structure structure, double available, double hs)
     {
         var sizes = MeasureColumns(structure, hs);
-        var widths = (double[])sizes.Min.Clone();
-        if (available <= widths.Sum())
+        if (available <= sizes.Min.Sum())
         {
-            return widths;
+            return sizes.Min;
         }
 
-        var autos = new List<int>();
+        if (sizes.Min.Length <= 128)
+        {
+            return DistributeColumns(sizes, available, stackalloc int[sizes.Min.Length]);
+        }
+
+        var rented = ArrayPool<int>.Shared.Rent(sizes.Min.Length);
+        try
+        {
+            return DistributeColumns(sizes, available, rented);
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(rented);
+        }
+    }
+
+    private static double[] DistributeColumns(ColumnSizes sizes, double available, Span<int> autos)
+    {
+        var widths = new double[sizes.Min.Length];
+        var autoCount = 0;
+        var autoMax = 0d;
+        var hasFixed = false;
         for (var c = 0; c < widths.Length; c++)
         {
             if (sizes.Percent[c] is { } percent)
@@ -549,77 +596,79 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             else if (sizes.Fixed[c] is not null)
             {
                 widths[c] = sizes.Max[c];
+                hasFixed = true;
             }
             else
             {
-                autos.Add(c);
+                widths[c] = sizes.Min[c];
+                autos[autoCount++] = c;
+                autoMax += sizes.Max[c];
             }
         }
+        autos = autos[..autoCount];
 
         // Too little room: percentage columns give way first, then fixed ones.
         var excess = widths.Sum() - available;
-        excess = Shrink(widths, sizes.Min, excess, c => sizes.Percent[c] is not null);
-        Shrink(widths, sizes.Min, excess, c => sizes.Fixed[c] is not null && sizes.Percent[c] is null);
+        excess = Shrink(widths, sizes, excess, ColumnKind.Percent);
+        Shrink(widths, sizes, excess, ColumnKind.Fixed);
 
-        if (autos.Count == 0)
+        if (autos.IsEmpty)
         {
             var leftover = available - widths.Sum();
             if (leftover > 0)
             {
-                Func<int, bool> fixedColumn = c => sizes.Fixed[c] is not null && sizes.Percent[c] is null;
-                Func<int, bool> percentColumn = c => sizes.Percent[c] is not null;
-                Grow(widths, leftover, Enumerable.Range(0, widths.Length).Any(fixedColumn) ? fixedColumn : percentColumn);
+                Grow(widths, leftover, hasFixed ? sizes : null);
             }
-
             return widths;
         }
 
         var rest = available;
         for (var c = 0; c < widths.Length; c++)
         {
-            if (!autos.Contains(c))
+            if (sizes.Kind(c) != ColumnKind.Auto)
             {
                 rest -= widths[c];
             }
         }
 
-        var autoMax = autos.Sum(c => sizes.Max[c]);
         if (rest >= autoMax)
         {
             foreach (var c in autos)
             {
-                widths[c] = sizes.Max[c] + ((rest - autoMax) * (autoMax > 0 ? sizes.Max[c] / autoMax : 1d / autos.Count));
+                widths[c] = sizes.Max[c] + ((rest - autoMax) * (autoMax > 0 ? sizes.Max[c] / autoMax : 1d / autos.Length));
             }
-
             return widths;
         }
 
-        // Shares in proportion to the maximum widths; a column whose share is
-        // below its minimum keeps the minimum and leaves the others the rest.
-        var pool = new List<int>(autos);
-        while (pool.Count > 0)
+        // Pin all columns below their minimum using the same budget for
+        // this round. Compact the remaining column indices in place.
+        while (!autos.IsEmpty)
         {
-            var total = pool.Sum(c => sizes.Max[c]);
-            var share = (int c) => total > 0 ? rest * sizes.Max[c] / total : rest / pool.Count;
-            var pinned = pool.Where(c => share(c) < sizes.Min[c]).ToList();
-            if (pinned.Count == 0)
+            var budget = rest;
+            var total = autoMax;
+            autoMax = 0;
+            var remaining = 0;
+            foreach (var c in autos)
             {
-                foreach (var c in pool)
+                var share = total > 0 ? budget * sizes.Max[c] / total : budget / autos.Length;
+                if (share < sizes.Min[c])
                 {
-                    widths[c] = share(c);
+                    widths[c] = sizes.Min[c];
+                    rest -= sizes.Min[c];
                 }
-
+                else
+                {
+                    widths[c] = share;
+                    autos[remaining++] = c;
+                    autoMax += sizes.Max[c];
+                }
+            }
+            if (remaining == autos.Length)
+            {
                 break;
             }
-
-            foreach (var c in pinned)
-            {
-                widths[c] = sizes.Min[c];
-                rest -= sizes.Min[c];
-                pool.Remove(c);
-            }
+            autos = autos[..remaining];
         }
-
         return widths;
     }
 
@@ -632,27 +681,33 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     {
         var count = structure.ColumnCount;
         var sizes = new ColumnSizes(new double[count], new double[count], new double?[count], new double?[count]);
-        var spanning = new List<Cell>();
-        foreach (var cell in structure.Groups.SelectMany(g => g.Rows).SelectMany(r => r.Cells))
+        List<Cell>? spanning = null;
+        foreach (var group in structure.Groups)
         {
-            if (cell.Span > 1)
+            foreach (var row in group.Rows)
             {
-                spanning.Add(cell);
-                continue;
-            }
+                foreach (var cell in row.Cells)
+                {
+                    if (cell.Span > 1)
+                    {
+                        (spanning ??= []).Add(cell);
+                        continue;
+                    }
 
-            var (min, max, fixedWidth, percent) = CellWidths(cell);
-            var c = cell.Column;
-            sizes.Min[c] = Math.Max(sizes.Min[c], min);
-            sizes.Max[c] = Math.Max(sizes.Max[c], max);
-            if (fixedWidth is { } f)
-            {
-                sizes.Fixed[c] = Math.Max(sizes.Fixed[c] ?? 0, f);
-            }
+                    var (min, max, fixedWidth, percent) = CellWidths(cell);
+                    var c = cell.Column;
+                    sizes.Min[c] = Math.Max(sizes.Min[c], min);
+                    sizes.Max[c] = Math.Max(sizes.Max[c], max);
+                    if (fixedWidth is { } f)
+                    {
+                        sizes.Fixed[c] = Math.Max(sizes.Fixed[c] ?? 0, f);
+                    }
 
-            if (percent is { } p)
-            {
-                sizes.Percent[c] = Math.Max(sizes.Percent[c] ?? 0, p);
+                    if (percent is { } p)
+                    {
+                        sizes.Percent[c] = Math.Max(sizes.Percent[c] ?? 0, p);
+                    }
+                }
             }
         }
 
@@ -663,6 +718,11 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             {
                 sizes.Max[c] = Math.Max(sizes.Min[c], f);
             }
+        }
+
+        if (spanning is null)
+        {
+            return sizes;
         }
 
         foreach (var cell in spanning)
@@ -706,7 +766,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     /// <summary>Takes up to <paramref name="excess"/> from the selected
     /// columns, in proportion to how far each is above its minimum. Returns
     /// the excess that remains.</summary>
-    private static double Shrink(double[] widths, double[] min, double excess, Func<int, bool> selected)
+    private static double Shrink(double[] widths, ColumnSizes sizes, double excess, ColumnKind kind)
     {
         if (excess <= 0)
         {
@@ -716,9 +776,9 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         var room = 0d;
         for (var c = 0; c < widths.Length; c++)
         {
-            if (selected(c))
+            if (sizes.Kind(c) == kind)
             {
-                room += widths[c] - min[c];
+                room += widths[c] - sizes.Min[c];
             }
         }
 
@@ -730,9 +790,9 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         var factor = Math.Min(1, excess / room);
         for (var c = 0; c < widths.Length; c++)
         {
-            if (selected(c))
+            if (sizes.Kind(c) == kind)
             {
-                widths[c] -= (widths[c] - min[c]) * factor;
+                widths[c] -= (widths[c] - sizes.Min[c]) * factor;
             }
         }
 
@@ -741,18 +801,25 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
 
     /// <summary>Adds <paramref name="extra"/> to the selected columns in
     /// proportion to their widths, or equally when they have none.</summary>
-    private static void Grow(double[] widths, double extra, Func<int, bool> selected)
+    private static void Grow(double[] widths, double extra, ColumnSizes? fixedOnly = null)
     {
-        var columns = Enumerable.Range(0, widths.Length).Where(selected).ToList();
-        if (columns.Count == 0)
+        var total = 0d;
+        var count = 0;
+        for (var c = 0; c < widths.Length; c++)
         {
-            columns = [.. Enumerable.Range(0, widths.Length)];
+            if (fixedOnly is null || fixedOnly.Kind(c) == ColumnKind.Fixed)
+            {
+                total += widths[c];
+                count++;
+            }
         }
 
-        var total = columns.Sum(c => widths[c]);
-        foreach (var c in columns)
+        for (var c = 0; c < widths.Length; c++)
         {
-            widths[c] += extra * (total > 0 ? widths[c] / total : 1d / columns.Count);
+            if (fixedOnly is null || fixedOnly.Kind(c) == ColumnKind.Fixed)
+            {
+                widths[c] += extra * (total > 0 ? widths[c] / total : 1d / count);
+            }
         }
     }
 

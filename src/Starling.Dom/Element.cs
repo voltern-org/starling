@@ -26,10 +26,6 @@ public class Element : Node
         Namespace = @namespace ?? HtmlNamespace;
         TagName = LocalName;
         CustomElementState = InitialCustomElementState(Namespace, LocalName);
-        Attributes = new NamedNodeMap(this);
-        ClassList = new DomTokenList(
-            () => GetAttribute("class"),
-            value => SetAttribute("class", value));
     }
 
     // Namespace-aware construction (createElementNS / createDocument): unlike the
@@ -43,10 +39,6 @@ public class Element : Node
         Prefix = prefix;
         Namespace = @namespace;
         CustomElementState = InitialCustomElementState(Namespace, LocalName);
-        Attributes = new NamedNodeMap(this);
-        ClassList = new DomTokenList(
-            () => GetAttribute("class"),
-            value => SetAttribute("class", value));
     }
 
     /// <summary>DOM §4.5 createElementNS construction: parse <paramref name="qualifiedName"/>
@@ -250,7 +242,18 @@ public class Element : Node
     /// <summary>Lower-cased tag name used by HTML parser and layout tests.</summary>
     public string TagName { get; }
 
-    public NamedNodeMap Attributes { get; }
+    private NamedNodeMap? _attributes;
+    private DomTokenList? _classList;
+
+    // A parallel style pass can be the first reader. Publish one live map and
+    // token list for the element, even when two readers arrive together.
+    public NamedNodeMap Attributes => _attributes ?? GetOrCreateAttributes();
+
+    private NamedNodeMap GetOrCreateAttributes()
+    {
+        var map = new NamedNodeMap(this);
+        return Interlocked.CompareExchange(ref _attributes, map, null) ?? map;
+    }
 
     public string Id
     {
@@ -265,7 +268,15 @@ public class Element : Node
         set => SetAttribute("class", value);
     }
 
-    public DomTokenList ClassList { get; }
+    public DomTokenList ClassList => _classList ?? GetOrCreateClassList();
+
+    private DomTokenList GetOrCreateClassList()
+    {
+        var tokens = new DomTokenList(this, "class");
+        return Interlocked.CompareExchange(ref _classList, tokens, null) ?? tokens;
+    }
+
+    internal DomTokenList? ClassesForMatching => _classList ?? (ClassName.Length > 0 ? ClassList : null);
 
     /// <summary>DOM §4.9 <c>slot</c>: reflects the <c>slot</c> attribute.</summary>
     public string Slot
@@ -297,9 +308,7 @@ public class Element : Node
     public DomTokenList TokenListFor(string attributeName)
     {
         ArgumentException.ThrowIfNullOrEmpty(attributeName);
-        return new DomTokenList(
-            () => GetAttribute(attributeName),
-            value => SetAttribute(attributeName, value))
+        return new DomTokenList(this, attributeName)
         {
             SupportedTokens = HtmlSupportedTokens.For(this, attributeName),
         };
@@ -380,7 +389,7 @@ public class Element : Node
     public string? GetAttribute(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        return Attributes.GetNamedItem(name)?.Value;
+        return _attributes?.GetNamedItem(name)?.Value;
     }
 
     public void SetAttribute(string name, string value)
@@ -402,13 +411,13 @@ public class Element : Node
     public bool HasAttribute(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        return Attributes.GetNamedItem(name) is not null;
+        return _attributes?.GetNamedItem(name) is not null;
     }
 
     public void RemoveAttribute(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        Attributes.RemoveNamedItem(name);
+        _attributes?.RemoveNamedItem(name);
     }
 
     // ---- Namespace-aware attributes (DOM §4.9). setAttributeNS preserves the
@@ -417,7 +426,7 @@ public class Element : Node
     public string? GetAttributeNS(string? @namespace, string localName)
     {
         ArgumentNullException.ThrowIfNull(localName);
-        return Attributes.GetNamedItemNS(@namespace, localName)?.Value;
+        return _attributes?.GetNamedItemNS(@namespace, localName)?.Value;
     }
 
     public void SetAttributeNS(string? @namespace, string qualifiedName, string value)
@@ -439,13 +448,13 @@ public class Element : Node
     public bool HasAttributeNS(string? @namespace, string localName)
     {
         ArgumentNullException.ThrowIfNull(localName);
-        return Attributes.GetNamedItemNS(@namespace, localName) is not null;
+        return _attributes?.GetNamedItemNS(@namespace, localName) is not null;
     }
 
     public void RemoveAttributeNS(string? @namespace, string localName)
     {
         ArgumentNullException.ThrowIfNull(localName);
-        Attributes.RemoveNamedItemNS(@namespace, localName);
+        _attributes?.RemoveNamedItemNS(@namespace, localName);
     }
 
     /// <summary>DOM §4.9 getElementsByTagName over this element's descendants
@@ -454,11 +463,11 @@ public class Element : Node
     {
         ArgumentNullException.ThrowIfNull(name);
         var list = new List<Element>();
-        foreach (var d in DescendantElements())
+        for (var node = FirstChild; node is not null; node = node.NextInSubtree(this))
         {
-            if (name == "*" || d.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase))
+            if (node is Element child && (name == "*" || child.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase)))
             {
-                list.Add(d);
+                list.Add(child);
             }
         }
 
@@ -470,34 +479,57 @@ public class Element : Node
     public IReadOnlyList<Element> GetElementsByClassName(string names)
     {
         ArgumentNullException.ThrowIfNull(names);
-        var classes = names.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var list = new List<Element>();
+        var classes = names.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (classes.Length == 0)
         {
-            return list;
+            return [];
         }
 
-        foreach (var d in DescendantElements())
+        var list = new List<Element>();
+        for (var node = FirstChild; node is not null; node = node.NextInSubtree(this))
         {
-            if (classes.All(d.ClassList.Contains))
+            if (node is Element child && child.HasAllClasses(classes))
             {
-                list.Add(d);
+                list.Add(child);
             }
         }
 
         return list;
     }
 
+    internal bool HasAllClasses(ReadOnlySpan<string> classes)
+    {
+        if (classes.IsEmpty || ClassesForMatching is not { } tokens)
+        {
+            return false;
+        }
+
+        foreach (var name in classes)
+        {
+            if (!tokens.HasToken(name))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /// <summary>DOM §4.9 "hasAttributes".</summary>
-    public bool HasAttributes() => Attributes.Count > 0;
+    public bool HasAttributes() => _attributes is { Count: > 0 };
 
     /// <summary>DOM §4.9 "getAttributeNames": the qualified attribute names.</summary>
     public IReadOnlyList<string> GetAttributeNames()
     {
-        var names = new List<string>(Attributes.Count);
-        foreach (var attr in Attributes)
+        var attributes = _attributes;
+        if (attributes is null)
         {
-            names.Add(attr.Name);
+            return [];
+        }
+
+        var names = new string[attributes.Count];
+        for (var i = 0; i < names.Length; i++)
+        {
+            names[i] = attributes[i].Name;
         }
 
         return names;

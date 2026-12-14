@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Starling.Common.Text;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
@@ -1094,8 +1095,8 @@ public static class JsonObj
             return;
         }
 
-        Span<char> buffer = stackalloc char[NumberConversion.MaxFormattedLength];
-        sb.Append(buffer[..NumberConversion.FormatNumber(d, buffer)]);
+        Span<char> buffer = stackalloc char[EcmaNumber.MaxFormattedLength];
+        sb.Append(buffer[..EcmaNumber.Format(d, buffer)]);
     }
 
     /// <summary>Chars that QuoteJSONString may rewrite: '"', '\\', controls

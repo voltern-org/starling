@@ -54,7 +54,7 @@ public static partial class HtmlEncodingSniffer
             return new DecodedHtml(DecoderFor(bom.Name).GetString(body[bom.Length..]), bom.Name);
         }
 
-        var name = ExtractCharset(contentType) is { } charset && WhatwgEncodingLabels.TryGetCanonicalName(charset) is { } transport
+        var name = TransportEncoding(contentType) is { } transport
             ? transport
             : WhatwgEncodingLabels.Canonical.Utf8;
         if (name == WhatwgEncodingLabels.Canonical.Replacement)
@@ -94,7 +94,7 @@ public static partial class HtmlEncodingSniffer
             return new DecodedHtml(DecoderFor(bom.Name).GetString(body[bom.Length..]), bom.Name);
         }
 
-        var name = ExtractCharset(contentType) is { } charset && WhatwgEncodingLabels.TryGetCanonicalName(charset) is { } transport
+        var name = TransportEncoding(contentType) is { } transport
             ? transport
             : body switch
             {
@@ -122,7 +122,7 @@ public static partial class HtmlEncodingSniffer
         var end = body.IndexOf("?>"u8);
         var declaration = System.Text.Encoding.Latin1.GetString(end < 0 ? body[..Math.Min(body.Length, 1024)] : body[..end]);
         var match = XmlEncodingDeclRegex().Match(declaration);
-        if (!match.Success || WhatwgEncodingLabels.TryGetCanonicalName(match.Groups["label"].Value) is not { } name)
+        if (!match.Success || WhatwgEncodingLabels.TryGetCanonicalName(match.Groups["label"].ValueSpan) is not { } name)
         {
             return null;
         }
@@ -140,7 +140,7 @@ public static partial class HtmlEncodingSniffer
             return bom.Name;
         }
 
-        if (ExtractCharset(contentType) is { } charset && WhatwgEncodingLabels.TryGetCanonicalName(charset) is { } transport)
+        if (TransportEncoding(contentType) is { } transport)
         {
             return transport;
         }
@@ -184,20 +184,16 @@ public static partial class HtmlEncodingSniffer
         }
     }
 
-    private static string? ExtractCharset(string? contentType)
+    private static string? TransportEncoding(string? contentType)
     {
-        if (string.IsNullOrEmpty(contentType))
+        var header = contentType.AsSpan();
+        foreach (Range range in header.Split(';'))
         {
-            return null;
-        }
-
-        foreach (var raw in contentType.Split(';'))
-        {
-            var part = raw.Trim();
+            var part = header[range].Trim();
             const string prefix = "charset=";
             if (part.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
-                return part[prefix.Length..].Trim().Trim('"', '\'');
+                return WhatwgEncodingLabels.TryGetCanonicalName(part[prefix.Length..].Trim().Trim("\"'"));
             }
         }
 
@@ -206,12 +202,25 @@ public static partial class HtmlEncodingSniffer
 
     private static string? PrescanMeta(ReadOnlySpan<byte> body)
     {
-        if (body.IsEmpty)
+        var bytes = body[..Math.Min(body.Length, PrescanLength)];
+        while (true)
         {
-            return null;
+            int start = bytes.IndexOf((byte)'<');
+            if (start < 0 || bytes.Length - start < 5)
+            {
+                return null;
+            }
+
+            bytes = bytes[start..];
+            if (System.Text.Ascii.EqualsIgnoreCase(bytes[..5], "<meta"u8))
+            {
+                break;
+            }
+
+            bytes = bytes[1..];
         }
 
-        var prefix = System.Text.Encoding.Latin1.GetString(body[..Math.Min(body.Length, PrescanLength)]);
+        var prefix = System.Text.Encoding.Latin1.GetString(bytes);
         var name = MetaLabel(MetaCharsetRegex().Match(prefix)) ?? MetaLabel(MetaPragmaRegex().Match(prefix));
 
         // HTML prescan: a UTF-16 declaration cannot be true of bytes that were
@@ -228,10 +237,10 @@ public static partial class HtmlEncodingSniffer
             return null;
         }
 
-        var label = match.Groups["label"].Value;
+        var label = match.Groups["label"].ValueSpan.Trim("\t\n\f\r ");
 
         // HTML prescan maps x-user-defined, which has no .NET decoder, to windows-1252.
-        if (WhatwgEncodingLabels.Normalize(label) == "x-user-defined")
+        if (label.Equals("x-user-defined", StringComparison.OrdinalIgnoreCase))
         {
             return WhatwgEncodingLabels.Canonical.Windows1252;
         }

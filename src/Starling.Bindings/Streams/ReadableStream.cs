@@ -99,10 +99,10 @@ internal static partial class ReadableStreamOps
     public static bool IsReadableStreamLocked(ReadableStream stream) => stream.Reader is not null;
 
     public static void ReadableStreamAddReadIntoRequest(ReadableStream stream, ReadIntoRequest readIntoRequest) =>
-        ((ReadableStreamBYOBReader)stream.Reader!).ReadIntoRequests.Add(readIntoRequest);
+        ((ReadableStreamBYOBReader)stream.Reader!).ReadIntoRequests.Enqueue(readIntoRequest);
 
     public static void ReadableStreamAddReadRequest(ReadableStream stream, ReadRequest readRequest) =>
-        ((ReadableStreamDefaultReader)stream.Reader!).ReadRequests.Add(readRequest);
+        ((ReadableStreamDefaultReader)stream.Reader!).ReadRequests.Enqueue(readRequest);
 
     public static JsPromise ReadableStreamCancel(ReadableStream stream, JsValue reason)
     {
@@ -121,9 +121,7 @@ internal static partial class ReadableStreamOps
         ReadableStreamClose(stream);
         if (stream.Reader is ReadableStreamBYOBReader reader)
         {
-            var readIntoRequests = reader.ReadIntoRequests.ToArray();
-            reader.ReadIntoRequests.Clear();
-            foreach (var readIntoRequest in readIntoRequests)
+            foreach (var readIntoRequest in reader.TakeReadIntoRequests())
             {
                 readIntoRequest.CloseSteps(JsValue.Undefined);
             }
@@ -145,9 +143,7 @@ internal static partial class ReadableStreamOps
         StreamPromises.Resolve(stream.Realm, reader.ClosedPromise, JsValue.Undefined);
         if (reader is ReadableStreamDefaultReader defaultReader)
         {
-            var readRequests = defaultReader.ReadRequests.ToArray();
-            defaultReader.ReadRequests.Clear();
-            foreach (var readRequest in readRequests)
+            foreach (var readRequest in defaultReader.TakeReadRequests())
             {
                 readRequest.CloseSteps();
             }
@@ -179,8 +175,7 @@ internal static partial class ReadableStreamOps
     public static void ReadableStreamFulfillReadIntoRequest(ReadableStream stream, JsValue chunk, bool done)
     {
         var reader = (ReadableStreamBYOBReader)stream.Reader!;
-        var readIntoRequest = reader.ReadIntoRequests[0];
-        reader.ReadIntoRequests.RemoveAt(0);
+        var readIntoRequest = reader.ReadIntoRequests.Dequeue();
         if (done)
         {
             readIntoRequest.CloseSteps(chunk);
@@ -194,8 +189,7 @@ internal static partial class ReadableStreamOps
     public static void ReadableStreamFulfillReadRequest(ReadableStream stream, JsValue chunk, bool done)
     {
         var reader = (ReadableStreamDefaultReader)stream.Reader!;
-        var readRequest = reader.ReadRequests[0];
-        reader.ReadRequests.RemoveAt(0);
+        var readRequest = reader.ReadRequests.Dequeue();
         if (done)
         {
             readRequest.CloseSteps();

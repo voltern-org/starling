@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
 using Starling.Css.Selectors;
 using Starling.Dom;
 
@@ -44,11 +45,11 @@ internal sealed class KeyInvalidation
 
 internal sealed partial class SelectorDependencies
 {
-    private static readonly HashSet<string> s_positionalPseudoClasses =
+    private static readonly FrozenSet<string> s_positionalPseudoClasses = FrozenSet.ToFrozenSet(
     [
         "first-child", "last-child", "only-child", "first-of-type", "last-of-type", "only-of-type",
         "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type",
-    ];
+    ], StringComparer.Ordinal);
 
     private readonly Dictionary<string, KeyInvalidation> _classKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, KeyInvalidation> _idKeys = new(StringComparer.OrdinalIgnoreCase);

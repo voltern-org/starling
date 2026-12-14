@@ -1,4 +1,6 @@
+using System.Collections.Frozen;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
@@ -8,12 +10,32 @@ namespace Starling.Js.Intrinsics;
 /// partitioner, and resolvedOptions.</summary>
 public static partial class IntlObj
 {
-    private static readonly int[] GroupSize3 = [3];
-    private static readonly int[] GroupSize32 = [3, 2];
-
-    private static string LocaleGroup(NumberFormatState st)
+    private readonly record struct NumberSymbols(
+        string Locale, string Decimal, string Separator, int Primary, int Secondary, int GroupingThreshold)
     {
-        var n = st.LocaleName;
+        public int SeparatorCount(int length) =>
+            length > GroupingThreshold ? (length - Primary + Secondary - 1) / Secondary : 0;
+
+        // The primary group is rightmost. Only the first group can be narrower than the secondary width.
+        public int FirstGroupSize(int length, int separators) => length - Primary - (separators - 1) * Secondary;
+    }
+
+    private static NumberSymbols ResolveNumberSymbols(string locale, CultureInfo culture, string grouping)
+    {
+        var g = LocaleGroup(locale);
+        var (dec, grp, primary, secondary) = NumberSeparators(culture, g);
+        var threshold = grouping switch
+        {
+            "false" => int.MaxValue,
+            "min2" => primary + 1,
+            "auto" => primary + MinimumGroupingDigits(g) - 1,
+            _ => primary,
+        };
+        return new NumberSymbols(g, dec, grp, primary, secondary, primary > 0 ? threshold : int.MaxValue);
+    }
+
+    private static string LocaleGroup(string n)
+    {
         if (n.StartsWith("en-IN", StringComparison.OrdinalIgnoreCase))
         {
             return "en-IN";
@@ -68,7 +90,7 @@ public static partial class IntlObj
         return string.Empty;
     }
 
-    private static (string Dec, string Grp, int[] Sizes) NumberSeparators(NumberFormatState st, string g)
+    private static (string Dec, string Grp, int Primary, int Secondary) NumberSeparators(CultureInfo culture, string g)
     {
         switch (g)
         {
@@ -77,26 +99,28 @@ public static partial class IntlObj
             case "ko":
             case "zh":
             case "zh-Hant":
-                return (".", ",", GroupSize3);
+                return (".", ",", 3, 3);
             case "en-IN":
-                return (".", ",", GroupSize32);
+                return (".", ",", 3, 2);
             case "de":
-                return (",", ".", GroupSize3);
+                return (",", ".", 3, 3);
             case "pt":
             case "pl":
-                return (",", " ", GroupSize3);
+                return (",", " ", 3, 3);
             default:
                 {
                     if (UnitLocaleNumbersByLocale.TryGetValue(g, out var numbers))
                     {
-                        return (numbers.Decimal, numbers.Group, GroupSize3);
+                        return (numbers.Decimal, numbers.Group, 3, 3);
                     }
 
-                    var nfi = st.Culture.NumberFormat;
-                    var sizes = nfi.NumberGroupSizes is { Length: > 0 } s ? s : GroupSize3;
+                    var nfi = culture.NumberFormat;
+                    var sizes = nfi.NumberGroupSizes;
+                    var primary = sizes.Length == 0 ? 3 : sizes[0];
+                    var secondary = sizes.Length > 1 && sizes[1] > 0 ? sizes[1] : primary;
                     var dec = string.IsNullOrEmpty(nfi.NumberDecimalSeparator) ? "." : nfi.NumberDecimalSeparator;
                     var grp = string.IsNullOrEmpty(nfi.NumberGroupSeparator) ? "," : nfi.NumberGroupSeparator;
-                    return (dec, grp, sizes);
+                    return (dec, grp, primary, secondary);
                 }
         }
     }
@@ -262,7 +286,7 @@ public static partial class IntlObj
         public string? ShortOther { get; init; }
     }
 
-    private static readonly Dictionary<string, UnitNames> EnUnits = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, UnitNames> EnUnits = new Dictionary<string, UnitNames>
     {
         ["acre"] = new("ac", "ac", "acre", "acres"),
         ["bit"] = new("bit", "bit", "bit", "bits"),
@@ -309,18 +333,25 @@ public static partial class IntlObj
         ["week"] = new("wk", "w", "week", "weeks") { ShortOther = "wks" },
         ["yard"] = new("yd", "yd", "yard", "yards"),
         ["year"] = new("yr", "y", "year", "years") { ShortOther = "yrs" },
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static UnitNames UnitNamesFor(string unit)
-        => EnUnits.TryGetValue(unit, out var names) ? names : new UnitNames(unit, unit, unit, unit);
+    private static UnitNames UnitNamesFor(ReadOnlySpan<char> unit)
+    {
+        if (EnUnits.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(unit, out var names))
+        {
+            return names;
+        }
+
+        var label = unit.ToString();
+        return new UnitNames(label, label, label, label);
+    }
 
     /// <summary>Builds the unit affixes around the number. The tested
     /// kilometer-per-hour forms carry locale overrides; everything else uses
     /// the en CLDR-style tables (compound "a-per-b" composed generically).</summary>
-    private static (List<NumPart> Prefix, List<NumPart> Suffix) UnitAffixes(NumberFormatState st, string g, string plural)
+    private static void AppendUnitAffixes(NumberFormatState st, string g, string plural,
+        List<NumPart> prefix, List<NumPart> suffix)
     {
-        var prefix = new List<NumPart>();
-        var suffix = new List<NumPart>();
         var unit = st.Unit!;
         var display = st.UnitDisplay;
         if (unit == "kilometer-per-hour" && g is "de" or "ja" or "ko" or "zh-Hant" or "zh")
@@ -330,7 +361,7 @@ public static partial class IntlObj
                 case "de":
                     suffix.Add(new NumPart("literal", " "));
                     suffix.Add(new NumPart("unit", display == "long" ? "Kilometer pro Stunde" : "km/h"));
-                    return (prefix, suffix);
+                    return;
                 case "ja":
                     if (display == "long")
                     {
@@ -349,7 +380,7 @@ public static partial class IntlObj
                         suffix.Add(new NumPart("unit", "km/h"));
                     }
 
-                    return (prefix, suffix);
+                    return;
                 case "ko":
                     if (display == "long")
                     {
@@ -362,7 +393,7 @@ public static partial class IntlObj
                         suffix.Add(new NumPart("unit", "km/h"));
                     }
 
-                    return (prefix, suffix);
+                    return;
                 default:
                     if (display == "long")
                     {
@@ -381,13 +412,13 @@ public static partial class IntlObj
                         suffix.Add(new NumPart("unit", "公里/小時"));
                     }
 
-                    return (prefix, suffix);
+                    return;
             }
         }
 
         if (TryDurationUnitAffixes(g, unit, display, plural, prefix, suffix))
         {
-            return (prefix, suffix);
+            return;
         }
 
         var pluralOne = plural == "one";
@@ -396,8 +427,8 @@ public static partial class IntlObj
         var perIdx = unit.IndexOf("-per-", StringComparison.Ordinal);
         if (perIdx > 0 && !SanctionedUnits.Contains(unit))
         {
-            var a = UnitNamesFor(unit[..perIdx]);
-            var b = UnitNamesFor(unit[(perIdx + 5)..]);
+            var a = UnitNamesFor(unit.AsSpan(0, perIdx));
+            var b = UnitNamesFor(unit.AsSpan(perIdx + 5));
             switch (display)
             {
                 case "narrow":
@@ -442,7 +473,6 @@ public static partial class IntlObj
         }
 
         suffix.Add(new NumPart("unit", text));
-        return (prefix, suffix);
     }
 
     // =====================================================================
@@ -458,10 +488,14 @@ public static partial class IntlObj
         _ => negative ? "-" : "",
     };
 
-    private static List<NumPart> PartitionNumberPattern(NumberFormatState st, DecimalNum x)
+    private static List<NumPart> PartitionNumberPattern(NumberFormatState st, DecimalNum x) =>
+        PartitionNumberPattern(st, x, toParts: true, out _);
+
+    private static List<NumPart> PartitionNumberPattern(NumberFormatState st, DecimalNum x, bool toParts, out int separators)
     {
-        var g = LocaleGroup(st);
-        var num = new List<NumPart>();
+        separators = 0;
+        var g = st.Symbols.Locale;
+        var num = st.Style == "unit" ? new List<NumPart>(6) : new List<NumPart>();
         string sign;
         var plural = "other";
         if (x.IsNaN)
@@ -485,14 +519,22 @@ public static partial class IntlObj
             var intD = result.Int;
             if (intD.Length < st.MinIntegerDigits)
             {
-                intD = new string('0', st.MinIntegerDigits - intD.Length) + intD;
+                intD = intD.PadLeft(st.MinIntegerDigits, '0');
             }
 
-            var (dec, grp, sizes) = NumberSeparators(st, g);
-            AppendGroupedInteger(st, intD, grp, sizes, num);
+            separators = st.Symbols.SeparatorCount(intD.Length);
+            if (toParts && separators > 0)
+            {
+                AppendGroupedInteger(intD, st.Symbols, separators, num, result.Frac.Length != 0);
+            }
+            else
+            {
+                num.Add(new NumPart("integer", intD));
+            }
+
             if (result.Frac.Length > 0)
             {
-                num.Add(new NumPart("decimal", dec));
+                num.Add(new NumPart("decimal", st.Symbols.Decimal));
                 num.Add(new NumPart("fraction", result.Frac));
             }
 
@@ -521,48 +563,32 @@ public static partial class IntlObj
             }
         }
 
-        var parts = new List<NumPart>();
-        WrapStyle(st, g, sign, plural, num, parts);
-        MapPartsDigits(parts, st.NumberingSystem);
+        var parts = num;
+        if (st.Style != "decimal" || sign.Length != 0)
+        {
+            parts = new List<NumPart>(num.Count + 4);
+            WrapStyle(st, g, sign, plural, num, parts);
+        }
+        if (toParts)
+        {
+            MapPartsDigits(parts, st.NumberingSystem);
+        }
         return parts;
     }
 
-    private static void AppendGroupedInteger(NumberFormatState st, string intD, string grp, int[] sizes, List<NumPart> num)
+    private static void AppendGroupedInteger(string integer, NumberSymbols symbols, int separators, List<NumPart> num, bool hasFraction)
     {
-        var primary = sizes[0];
-        var secondary = sizes.Length > 1 && sizes[1] > 0 ? sizes[1] : primary;
-        var len = intD.Length;
-        var grouped = st.UseGrouping switch
-        {
-            "false" => false,
-            "min2" => len > primary + 1,
-            "auto" => len > primary + MinimumGroupingDigits(LocaleGroup(st)) - 1,
-            _ => len > primary,
-        };
-        if (!grouped || primary <= 0)
-        {
-            num.Add(new NumPart("integer", intD));
-            return;
-        }
-
-        var cuts = new List<int>();
-        var pos = len - primary;
-        while (pos > 0)
-        {
-            cuts.Add(pos);
-            pos -= secondary;
-        }
-
-        cuts.Reverse();
+        num.EnsureCapacity(separators * 2 + (hasFraction ? 3 : 1));
         var start = 0;
-        for (var i = 0; i < cuts.Count; i++)
+        var end = symbols.FirstGroupSize(integer.Length, separators);
+        for (var i = 0; i < separators; i++, end += symbols.Secondary)
         {
-            num.Add(new NumPart("integer", intD[start..cuts[i]]));
-            num.Add(new NumPart("group", grp));
-            start = cuts[i];
+            num.Add(new NumPart("integer", integer[start..end]));
+            num.Add(new NumPart("group", symbols.Separator));
+            start = end;
         }
 
-        num.Add(new NumPart("integer", intD[start..]));
+        num.Add(new NumPart("integer", integer[start..]));
     }
 
     private static void WrapStyle(NumberFormatState st, string g, string sign, string plural, List<NumPart> num, List<NumPart> parts)
@@ -594,11 +620,10 @@ public static partial class IntlObj
 
             case "unit":
                 {
-                    var (prefix, suffix) = UnitAffixes(st, g, plural);
-                    parts.AddRange(prefix);
+                    // Add the prefix before the sign and put the suffix directly after the digits.
+                    AppendUnitAffixes(st, g, plural, parts, num);
                     AddSign();
                     parts.AddRange(num);
-                    parts.AddRange(suffix);
                     break;
                 }
 
@@ -672,7 +697,7 @@ public static partial class IntlObj
 
         for (var i = 0; i < parts.Count; i++)
         {
-            if (parts[i].Type is "integer" or "fraction" or "exponentInteger")
+            if (HasDigits(parts[i]))
             {
                 parts[i] = parts[i] with { Value = MapDigits(parts[i].Value, numberingSystem) };
             }
@@ -683,11 +708,11 @@ public static partial class IntlObj
     //                 formatRange / formatRangeToParts (v3)
     // =====================================================================
 
-    private static readonly HashSet<string> NumericPartTypes = new(StringComparer.Ordinal)
-    {
+    private static readonly FrozenSet<string> NumericPartTypes = FrozenSet.ToFrozenSet(
+    [
         "integer", "group", "decimal", "fraction", "exponentSeparator",
         "exponentMinusSign", "exponentInteger", "compact", "nan", "infinity",
-    };
+    ], StringComparer.Ordinal);
 
     private static JsValue FormatRangeImpl(JsRealm realm, JsValue thisV, JsValue[] args, bool toParts)
     {
@@ -709,9 +734,9 @@ public static partial class IntlObj
 
         var px = PartitionNumberPattern(st, x);
         var py = PartitionNumberPattern(st, y);
-        var g = LocaleGroup(st);
-        var result = new List<(NumPart Part, string Source)>();
-        if (PartListsEqual(px, py))
+        var g = st.Symbols.Locale;
+        var result = new List<(NumPart Part, string Source)>(px.Count + py.Count + 1);
+        if (CollectionsMarshal.AsSpan(px).SequenceEqual(CollectionsMarshal.AsSpan(py)))
         {
             result.Add((new NumPart("approximatelySign", "~"), "shared"));
             for (var i = 0; i < px.Count; i++)
@@ -723,9 +748,9 @@ public static partial class IntlObj
         {
             SplitAffixes(px, out var prefX, out var coreX, out var sufX);
             SplitAffixes(py, out var prefY, out var coreY, out var sufY);
-            var prefixEqual = PartListsEqual(prefX, prefY) && prefX.Count > 0;
+            var prefixEqual = prefX.SequenceEqual(prefY) && prefX.Length > 0;
             var prefixHasSign = false;
-            for (var i = 0; i < prefX.Count; i++)
+            for (var i = 0; i < prefX.Length; i++)
             {
                 if (prefX[i].Type is "minusSign" or "plusSign")
                 {
@@ -734,26 +759,26 @@ public static partial class IntlObj
             }
 
             var collapsePrefix = prefixEqual && prefixHasSign;
-            var collapseSuffix = PartListsEqual(sufX, sufY) && sufX.Count > 0;
+            var collapseSuffix = sufX.SequenceEqual(sufY) && sufX.Length > 0;
             var sep = g == "pt" ? " - " : "–";
             if (sep == "–" && prefixEqual && !collapsePrefix)
             {
                 sep = " – ";
             }
 
-            for (var i = 0; i < prefX.Count; i++)
+            for (var i = 0; i < prefX.Length; i++)
             {
                 result.Add((prefX[i], "startRange"));
             }
 
-            for (var i = 0; i < coreX.Count; i++)
+            for (var i = 0; i < coreX.Length; i++)
             {
                 result.Add((coreX[i], "startRange"));
             }
 
             if (!collapseSuffix)
             {
-                for (var i = 0; i < sufX.Count; i++)
+                for (var i = 0; i < sufX.Length; i++)
                 {
                     result.Add((sufX[i], "startRange"));
                 }
@@ -762,18 +787,18 @@ public static partial class IntlObj
             result.Add((new NumPart("literal", sep), "shared"));
             if (!collapsePrefix)
             {
-                for (var i = 0; i < prefY.Count; i++)
+                for (var i = 0; i < prefY.Length; i++)
                 {
                     result.Add((prefY[i], "endRange"));
                 }
             }
 
-            for (var i = 0; i < coreY.Count; i++)
+            for (var i = 0; i < coreY.Length; i++)
             {
                 result.Add((coreY[i], "endRange"));
             }
 
-            for (var i = 0; i < sufY.Count; i++)
+            for (var i = 0; i < sufY.Length; i++)
             {
                 result.Add((sufY[i], "endRange"));
             }
@@ -781,13 +806,20 @@ public static partial class IntlObj
 
         if (!toParts)
         {
-            var sb = new System.Text.StringBuilder();
-            for (var i = 0; i < result.Count; i++)
+            var length = 0;
+            foreach (var item in result)
             {
-                sb.Append(result[i].Part.Value);
+                length = checked(length + item.Part.Value.Length);
             }
-
-            return JsValue.String(sb.ToString());
+            return JsValue.String(string.Create(length, result, static (target, items) =>
+            {
+                foreach (var item in items)
+                {
+                    var value = item.Part.Value;
+                    value.AsSpan().CopyTo(target);
+                    target = target[value.Length..];
+                }
+            }));
         }
 
         var arr = new JsArray(realm);
@@ -801,33 +833,17 @@ public static partial class IntlObj
         return JsValue.Object(arr);
     }
 
-    private static bool PartListsEqual(List<NumPart> a, List<NumPart> b)
+    private static void SplitAffixes(List<NumPart> source, out ReadOnlySpan<NumPart> prefix,
+        out ReadOnlySpan<NumPart> core, out ReadOnlySpan<NumPart> suffix)
     {
-        if (a.Count != b.Count)
-        {
-            return false;
-        }
-
-        for (var i = 0; i < a.Count; i++)
-        {
-            if (a[i] != b[i])
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static void SplitAffixes(List<NumPart> parts, out List<NumPart> prefix, out List<NumPart> core, out List<NumPart> suffix)
-    {
+        var parts = CollectionsMarshal.AsSpan(source);
         var first = 0;
-        while (first < parts.Count && !NumericPartTypes.Contains(parts[first].Type))
+        while (first < parts.Length && !NumericPartTypes.Contains(parts[first].Type))
         {
             first++;
         }
 
-        var last = parts.Count - 1;
+        var last = parts.Length - 1;
         while (last >= first && !NumericPartTypes.Contains(parts[last].Type))
         {
             last--;

@@ -7,7 +7,12 @@ namespace Starling.Dom.Events;
 /// </summary>
 public abstract class EventTarget
 {
-    private List<ListenerEntry>? _listeners;
+    private sealed class ListenerList : List<ListenerEntry>
+    {
+        public ListenerEntry[]? Snapshot { get; set; }
+    }
+
+    private ListenerList? _listeners;
 
     public void AddEventListener(string type, EventListener listener, AddEventListenerOptions options = default)
     {
@@ -31,12 +36,25 @@ public abstract class EventTarget
         }
 
         _listeners.Add(new ListenerEntry(type, listener, options));
+        _listeners.Snapshot = null;
         ListenersChanged(type);
     }
 
     /// <summary>Whether a listener for <paramref name="type"/> is registered and not removed.</summary>
     public bool HasEventListener(string type)
-        => _listeners is not null && _listeners.Exists(e => !e.Removed && e.Type == type);
+    {
+        if (_listeners is not null)
+        {
+            foreach (var entry in _listeners)
+            {
+                if (!entry.Removed && entry.Type == type)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
 
     /// <summary>Runs after <see cref="AddEventListener"/> adds a listener or
     /// <see cref="RemoveEventListener"/> removes one. A <c>once</c> listener removed by
@@ -65,6 +83,8 @@ public abstract class EventTarget
             if (entry.Type == type && entry.Capture == options.Capture && entry.Listener == listener)
             {
                 entry.Removed = true;
+                _listeners.RemoveAt(i);
+                _listeners.Snapshot = null;
                 ListenersChanged(type);
                 return true;
             }
@@ -104,8 +124,10 @@ public abstract class EventTarget
     /// Null ends the event path.</summary>
     protected internal virtual EventTarget? GetTheParent() => null;
 
-    internal IReadOnlyList<ListenerEntry> ListenersSnapshot()
-        => _listeners is null ? Array.Empty<ListenerEntry>() : _listeners.ToArray();
+    // The array fixes the invocation order. Each entry's Removed flag remains
+    // visible to a listener loop that already holds an older snapshot.
+    internal ListenerEntry[] ListenersSnapshot()
+        => _listeners is null ? [] : _listeners.Snapshot ??= _listeners.ToArray();
 
     internal void CompactListeners()
     {
@@ -114,7 +136,10 @@ public abstract class EventTarget
             return;
         }
 
-        _listeners.RemoveAll(e => e.Removed);
+        if (_listeners.RemoveAll(static e => e.Removed) > 0)
+        {
+            _listeners.Snapshot = null;
+        }
     }
 }
 

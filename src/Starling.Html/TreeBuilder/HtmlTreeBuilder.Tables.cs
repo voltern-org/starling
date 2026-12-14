@@ -141,7 +141,7 @@ public sealed partial class HtmlTreeBuilder
             case CharacterToken { CodePoint: 0 }:
                 return; // parse error, ignore.
             case CharacterToken c:
-                _pendingTableText.Append(CodePointToString(c.CodePoint));
+                CharacterToken.AppendCodePoint(_pendingTableText, c.CodePoint);
                 if (!IsWhitespaceChar(c.CodePoint))
                 {
                     _pendingTableTextHasNonWhitespace = true;
@@ -158,14 +158,14 @@ public sealed partial class HtmlTreeBuilder
             // Process as the "anything else" of InTable for each character.
             _fosterParenting = true;
             ReconstructActiveFormattingElements();
-            InsertCharacter(text);
+            PendingTextBuffer()?.Append(text);
             FlushText();
             _framesetOk = false;
             _fosterParenting = false;
         }
         else
         {
-            InsertCharacter(text);
+            PendingTextBuffer()?.Append(text);
             FlushText();
         }
         _pendingTableTextHasNonWhitespace = false;
@@ -218,7 +218,7 @@ public sealed partial class HtmlTreeBuilder
         switch (token)
         {
             case CharacterToken c when IsWhitespaceChar(c.CodePoint):
-                InsertCharacter(CodePointToString(c.CodePoint));
+                InsertCharacter(c.CodePoint);
                 return;
             case CommentToken comment: InsertComment(comment); return;
             case DoctypeToken: return;

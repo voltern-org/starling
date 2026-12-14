@@ -1,3 +1,7 @@
+using System.Buffers;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using System.Text;
 
 namespace Starling.Url;
@@ -68,7 +72,7 @@ internal static class Percent
 
         // UTF-8 encode the code point, then percent-encode each byte.
         Span<byte> buf = stackalloc byte[4];
-        var rune = new System.Text.Rune(cp);
+        var rune = new Rune(cp);
         var n = rune.EncodeToUtf8(buf);
         for (var i = 0; i < n; i++)
         {
@@ -89,46 +93,101 @@ internal static class Percent
             return s;
         }
 
-        var bytes = new List<byte>(s.Length);
-        Span<byte> rbuf = stackalloc byte[4];
-        for (var i = 0; i < s.Length; i++)
+        var capacity = Ascii.IsValid(s) ? s.Length : checked((int)DecodedLength(s));
+        byte[]? rented = null;
+        Span<byte> bytes = capacity <= 256 ? stackalloc byte[256] : (rented = ArrayPool<byte>.Shared.Rent(capacity));
+        try
         {
-            if (s[i] == '%' && i + 2 < s.Length
-                && IsHex(s[i + 1]) && IsHex(s[i + 2]))
+            var length = DecodeInto(s, bytes, replaceInvalid: false);
+            return Encoding.UTF8.GetString(bytes[..length]);
+        }
+        finally
+        {
+            if (rented is not null)
             {
-                bytes.Add((byte)((HexVal(s[i + 1]) << 4) | HexVal(s[i + 2])));
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+    }
+
+    public static long DecodedLength(ReadOnlySpan<char> input)
+    {
+        if (!input.Contains('%') && Ascii.IsValid(input))
+        {
+            return input.Length;
+        }
+
+        long length = input.Length;
+        if (Vector128.IsHardwareAccelerated && input.Length >= 64 && Ascii.IsValid(input))
+        {
+            // Leave two characters of lookahead for the next block. An escape
+            // consumes two extra characters only when both following digits are hex.
+            var chars = MemoryMarshal.Cast<char, ushort>(input);
+            while (chars.Length >= Vector128<byte>.Count)
+            {
+                var values = Vector128.Narrow(Vector128.Create(chars), Vector128.Create(chars[Vector128<ushort>.Count..]));
+                var percent = Vector128.Equals(values, Vector128.Create((byte)'%')).ExtractMostSignificantBits();
+                var numbers = Vector128.LessThanOrEqual(values - Vector128.Create((byte)'0'), Vector128.Create((byte)9));
+                var lower = values | Vector128.Create((byte)0x20);
+                var letters = Vector128.LessThanOrEqual(lower - Vector128.Create((byte)'a'), Vector128.Create((byte)5));
+                var hex = (numbers | letters).ExtractMostSignificantBits();
+                length -= 2 * BitOperations.PopCount(percent & (hex >> 1) & (hex >> 2));
+                chars = chars[(Vector128<byte>.Count - 2)..];
+            }
+
+            input = input[^chars.Length..];
+        }
+
+        for (var i = 0; i < input.Length; i++)
+        {
+            var c = input[i];
+            if (c == '%' && IsEscape(input, i))
+            {
+                length -= 2;
                 i += 2;
             }
-            else if (s[i] < 0x80)
+            else if (c >= 0x80)
             {
-                bytes.Add((byte)s[i]);
+                length += c < 0x800 ? 1 : 2;
+            }
+        }
+
+        return length;
+    }
+
+    public static int DecodeInto(ReadOnlySpan<char> input, Span<byte> bytes, bool replaceInvalid = true)
+    {
+        if (!input.Contains('%') && Ascii.IsValid(input))
+        {
+            return Encoding.UTF8.GetBytes(input, bytes);
+        }
+
+        var offset = 0;
+        for (var i = 0; i < input.Length; i++)
+        {
+            var c = input[i];
+            if (c == '%' && IsEscape(input, i))
+            {
+                bytes[offset++] = (byte)((HexVal(input[i + 1]) << 4) | HexVal(input[i + 2]));
+                i += 2;
+            }
+            else if (c < 0x80)
+            {
+                bytes[offset++] = (byte)c;
             }
             else
             {
-                // Non-ASCII chars get UTF-8 encoded into the byte buffer
-                // (the per-iteration stackalloc above is hoisted out of the loop).
-                var rune = new System.Text.Rune(s[i]);
-                var n = rune.EncodeToUtf8(rbuf);
-                for (var b = 0; b < n; b++)
-                {
-                    bytes.Add(rbuf[b]);
-                }
+                var rune = replaceInvalid && char.IsSurrogate(c) ? Rune.ReplacementChar : new Rune(c);
+                offset += rune.EncodeToUtf8(bytes[offset..]);
             }
         }
-        return Encoding.UTF8.GetString(bytes.ToArray());
+        return offset;
     }
 
-    private static bool IsHex(char c)
-        => (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
+    private static bool IsEscape(ReadOnlySpan<char> input, int i)
+        => i + 2 < input.Length && char.IsAsciiHexDigit(input[i + 1]) && char.IsAsciiHexDigit(input[i + 2]);
 
-    private static int HexVal(char c)
-        => c switch
-        {
-            >= '0' and <= '9' => c - '0',
-            >= 'A' and <= 'F' => c - 'A' + 10,
-            >= 'a' and <= 'f' => c - 'a' + 10,
-            _ => 0,
-        };
+    private static int HexVal(char c) => c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10;
 
     private static char HexUpper(int v) => (char)(v < 10 ? '0' + v : 'A' + v - 10);
 }

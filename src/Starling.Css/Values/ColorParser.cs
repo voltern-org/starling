@@ -1,3 +1,4 @@
+using System.Buffers;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
 
@@ -819,25 +820,38 @@ public static class ColorParser
     // ---------- hex parsing ----------
 
     public static bool TryParseHex(string text, out CssColor color)
+        => TryParseHex(text.AsSpan(), out color);
+
+    internal static bool TryParseHex(ReadOnlySpan<char> text, out CssColor color)
     {
         color = CssColor.Transparent;
-        if (text.Length is not (3 or 4 or 6 or 8) || text.Any(c => !Uri.IsHexDigit(c)))
+        if (text.Length is not (3 or 4 or 6 or 8))
         {
             return false;
         }
 
-        var expanded = text.Length switch
+        Span<byte> rgba = stackalloc byte[4];
+        rgba[3] = byte.MaxValue;
+        if (text.Length <= 4)
         {
-            3 => string.Concat(text.Select(c => $"{c}{c}")) + "ff",
-            4 => string.Concat(text.Select(c => $"{c}{c}")),
-            6 => text + "ff",
-            _ => text,
-        };
-        color = new CssColor(
-            Convert.ToByte(expanded[..2], 16),
-            Convert.ToByte(expanded[2..4], 16),
-            Convert.ToByte(expanded[4..6], 16),
-            Convert.ToByte(expanded[6..8], 16));
+            for (int i = 0; i < text.Length; i++)
+            {
+                char digit = text[i];
+                if (!char.IsAsciiHexDigit(digit))
+                {
+                    return false;
+                }
+
+                // Short notation repeats each digit in both halves of the byte.
+                rgba[i] = (byte)(Uri.FromHex(digit) * 0x11);
+            }
+        }
+        else if (Convert.FromHexString(text, rgba, out _, out _) != OperationStatus.Done)
+        {
+            return false;
+        }
+
+        color = new CssColor(rgba[0], rgba[1], rgba[2], rgba[3]);
         return true;
     }
 

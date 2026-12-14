@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using Starling.Css.Cssom;
 using Starling.Dom;
@@ -43,20 +44,20 @@ internal sealed class LinkResourceLoader
 
     // Fetch destinations the `as` attribute maps to a state. A value outside
     // this set maps to no state, which modulepreload treats as "script".
-    private static readonly HashSet<string> Destinations = new(StringComparer.OrdinalIgnoreCase)
-    {
+    private static readonly FrozenSet<string> Destinations = FrozenSet.ToFrozenSet(
+    [
         "audio", "audioworklet", "document", "embed", "fetch", "font", "frame", "iframe", "image", "json",
         "manifest", "object", "paintworklet", "report", "script", "serviceworker", "sharedworker", "style",
         "text", "track", "video", "webidentity", "worker", "xslt",
-    };
+    ], StringComparer.OrdinalIgnoreCase);
 
     // The script-like module preload destinations. "json", "style" and "text"
     // are module preload destinations too, but the module map holds only
     // JavaScript modules, so those links fire error.
-    private static readonly HashSet<string> ScriptLikeDestinations = new(StringComparer.OrdinalIgnoreCase)
-    {
+    private static readonly FrozenSet<string> ScriptLikeDestinations = FrozenSet.ToFrozenSet(
+    [
         "script", "audioworklet", "paintworklet", "serviceworker", "sharedworker", "worker",
-    };
+    ], StringComparer.OrdinalIgnoreCase);
 
 
     private readonly StylesheetFetcher _stylesheets;
@@ -108,7 +109,7 @@ internal sealed class LinkResourceLoader
     public void QueueParserLinks(Document document)
     {
         _document = document;
-        foreach (var link in document.GetElementsByTagName("link"))
+        foreach (var link in document.ElementsByTagName("link"))
         {
             Process(link);
         }
@@ -215,14 +216,21 @@ internal sealed class LinkResourceLoader
     /// <summary>Completes when the fetches queued now have finished, whatever their outcome.</summary>
     public Task WhenFetchesSettle()
     {
-        Task[] fetches;
+        var pending = new PageLoop.PendingLoads();
         lock (_pending)
         {
-            fetches = [.. _pending.Select(static r => r.Fetch), .. _imports.Select(static i => i.Fetch)];
+            foreach (var request in _pending)
+            {
+                pending.Add(request.Fetch);
+            }
+
+            foreach (var import in _imports)
+            {
+                pending.Add(import.Fetch);
+            }
         }
 
-        return fetches.Length == 0 ? Task.CompletedTask : Task.WhenAll(fetches).ContinueWith(
-            static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return pending.WhenSettled();
     }
 
     /// <summary>True while a queued fetch has not completed. Each one delays the document's <c>load</c>.</summary>
@@ -292,7 +300,7 @@ internal sealed class LinkResourceLoader
     // ignored import, such as a cycle, is not a failure.
     private void ScanStyles(Document document)
     {
-        foreach (var style in document.GetElementsByTagName("style"))
+        foreach (var style in document.ElementsByTagName("style"))
         {
             if (style.Sheet is not { } sheet || (_styleSheets.TryGetValue(style, out var seen) && ReferenceEquals(seen, sheet)))
             {

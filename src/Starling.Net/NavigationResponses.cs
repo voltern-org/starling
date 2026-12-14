@@ -43,10 +43,8 @@ public static class NavigationResponses
             return new NavigationResponseOutcome.NoContent(status.Value);
         }
 
-        var contentType = headers.GetAll("Content-Type") is { Count: > 0 } values ? values[^1] : null;
-        var noSniff = FetchHeaderRules.ExtractListValues(headers, "X-Content-Type-Options") is [var first, ..]
-            && first.Equals("nosniff", StringComparison.OrdinalIgnoreCase);
-        var type = MimeSniffing.ComputedType(contentType, noSniff, body);
+        var contentType = headers.GetLast("Content-Type");
+        var type = MimeSniffing.ComputedType(contentType, FetchHeaderRules.HasNoSniff(headers), body);
         if (ContentDisposition.IsAttachment(headers.GetFirst("Content-Disposition")))
         {
             return new NavigationResponseOutcome.Download(type.Essence);

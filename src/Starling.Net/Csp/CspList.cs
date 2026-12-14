@@ -160,9 +160,10 @@ public sealed class CspList
 
     private static void AddPolicies(List<ContentSecurityPolicy> policies, HttpHeaders headers, string name, CspDisposition disposition)
     {
-        foreach (var token in FetchHeaderRules.ExtractListValues(headers, name))
+        var values = FetchHeaderRules.ListValues(headers, name);
+        while (values.MoveNext())
         {
-            var policy = ContentSecurityPolicy.Parse(token, disposition, CspSource.Header);
+            var policy = ContentSecurityPolicy.Parse(values.CurrentString, disposition, CspSource.Header);
             if (!policy.IsEmpty)
             {
                 policies.Add(policy);

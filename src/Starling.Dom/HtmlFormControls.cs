@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using System.Text;
 
@@ -28,10 +29,10 @@ public sealed record FormValidityState(
 /// owners and the entry list.</summary>
 public static partial class HtmlFormControls
 {
-    private static readonly HashSet<string> TextInputTypes = new(StringComparer.OrdinalIgnoreCase)
-    {
+    private static readonly FrozenSet<string> TextInputTypes = FrozenSet.ToFrozenSet(
+    [
         "text", "search", "email", "url", "tel", "password", "number",
-    };
+    ], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A listed element (HTML §4.10.2).</summary>
     public static bool IsFormControl(Element element) => element.IsFormAssociatedCustomElement

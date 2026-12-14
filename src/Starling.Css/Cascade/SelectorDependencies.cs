@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers;
+using System.Collections.Frozen;
 using Starling.Css.Selectors;
 using Starling.Dom;
 
@@ -29,27 +30,27 @@ public enum StyleChangeReach
 internal sealed partial class SelectorDependencies
 {
     // Pseudo-classes that match only through a SelectorMatchContext.
-    private static readonly HashSet<string> s_statePseudoClasses =
+    private static readonly FrozenSet<string> s_statePseudoClasses = FrozenSet.ToFrozenSet(
     [
         "hover", "active", "target", "target-within",
-    ];
+    ], StringComparer.Ordinal);
 
     // Attributes that SelectorMatcher reads for pseudo-classes.
-    private static readonly HashSet<string> s_pseudoClassAttributes = new(StringComparer.OrdinalIgnoreCase)
-    {
+    private static readonly FrozenSet<string> s_pseudoClassAttributes = FrozenSet.ToFrozenSet(
+    [
         "checked", "contenteditable", "dir", "disabled", "href", "indeterminate", "lang", "placeholder",
         "readonly", "required", "selected", "type", "value",
         // Constraint attributes: :valid and :invalid on a form or fieldset read its controls.
         "pattern", "min", "max", "minlength", "maxlength", "step", "multiple", "form",
-    };
+    ], StringComparer.OrdinalIgnoreCase);
 
     private static readonly string[] s_formValuePseudoClasses = ["in-range", "out-of-range", "placeholder-shown"];
 
-    private static readonly HashSet<string> s_structuralPseudoClasses =
+    private static readonly FrozenSet<string> s_structuralPseudoClasses = FrozenSet.ToFrozenSet(
     [
         "empty", "first-child", "last-child", "only-child", "first-of-type", "last-of-type", "only-of-type",
         "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type",
-    ];
+    ], StringComparer.Ordinal);
 
     // Class names compare without case: quirks mode matches them that way.
     private readonly HashSet<string> _classNames = new(StringComparer.OrdinalIgnoreCase);
@@ -204,25 +205,20 @@ internal sealed partial class SelectorDependencies
         var inHas = _hasAttributeNames.Contains(name);
         var inSibling = _siblingAttributeNames.Contains(name);
         var named = _attributeNames.Contains(name);
-        var oldTokens = Tokens(oldValue);
-        var newTokens = Tokens(element.GetAttribute("class"));
-        foreach (var token in oldTokens)
+        var previous = oldValue.AsSpan();
+        var current = element.GetAttribute("class").AsSpan();
+        if (_classNames.Count != 0 && !inHas)
         {
-            if (!newTokens.Contains(token))
+            // Tokens in a common prefix are present on both sides. Include
+            // that prefix in membership checks for duplicates farther on.
+            int common = previous.CommonPrefixLength(current);
+            bool boundary = (common == previous.Length || s_whitespace.Contains(previous[common]))
+                && (common == current.Length || s_whitespace.Contains(current[common]));
+            int start = boundary ? common : previous[..common].LastIndexOfAny(s_whitespace) + 1;
+            CheckClassChanges(previous[start..], current, ref named, ref inHas, ref inSibling);
+            if (!inHas)
             {
-                named |= _classNames.Contains(token);
-                inHas |= _hasClassNames.Contains(token);
-                inSibling |= _siblingClassNames.Contains(token);
-            }
-        }
-
-        foreach (var token in newTokens)
-        {
-            if (!oldTokens.Contains(token))
-            {
-                named |= _classNames.Contains(token);
-                inHas |= _hasClassNames.Contains(token);
-                inSibling |= _siblingClassNames.Contains(token);
+                CheckClassChanges(current[start..], previous, ref named, ref inHas, ref inSibling);
             }
         }
 
@@ -479,10 +475,66 @@ internal sealed partial class SelectorDependencies
 
     private static readonly SearchValues<char> s_whitespace = SearchValues.Create(" \t\n\f\r");
 
-    private static HashSet<string> Tokens(string? value)
-        => value is null
-            ? []
-            : new HashSet<string>(value.Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
+    // Compare the attribute tokens ordinally, even when the selector index
+    // ignores case. Only a name used by a selector can increase the reach.
+    private void CheckClassChanges(ReadOnlySpan<char> tokens, ReadOnlySpan<char> other,
+        ref bool named, ref bool inHas, ref bool inSibling)
+    {
+        var classes = _classNames.GetAlternateLookup<ReadOnlySpan<char>>();
+        HashSet<string>? index = null;
+        var checks = 0;
+        foreach (var range in tokens.SplitAny(s_whitespace))
+        {
+            var token = tokens[range];
+            if (token.IsEmpty || !classes.TryGetValue(token, out var name))
+            {
+                continue;
+            }
+
+            // Bound repeated scans for long, selector-dense attributes.
+            if (other.Length > 256 && ++checks == 8)
+            {
+                index = new HashSet<string>(StringComparer.Ordinal);
+                var lookup = index.GetAlternateLookup<ReadOnlySpan<char>>();
+                foreach (var part in other.SplitAny(s_whitespace))
+                {
+                    lookup.Add(other[part]);
+                }
+            }
+            if (index is null ? HasToken(other, token) : index.GetAlternateLookup<ReadOnlySpan<char>>().Contains(token))
+            {
+                continue;
+            }
+
+            named = true;
+            if (_hasClassNames.Contains(name))
+            {
+                inHas = true;
+                return;
+            }
+
+            inSibling |= _siblingClassNames.Contains(name);
+        }
+    }
+
+    private static bool HasToken(ReadOnlySpan<char> text, ReadOnlySpan<char> token)
+    {
+        int start = 0;
+        int offset;
+        while ((offset = text[start..].IndexOf(token)) >= 0)
+        {
+            start += offset;
+            int end = start + token.Length;
+            if ((start == 0 || s_whitespace.Contains(text[start - 1]))
+                && (end == text.Length || s_whitespace.Contains(text[end])))
+            {
+                return true;
+            }
+            // A token has no whitespace, so a match cannot start inside it.
+            start = end;
+        }
+        return false;
+    }
 
     // The subtree is inserted or removed whole, so its :empty states are
     // the ones before the removal or after the insertion.

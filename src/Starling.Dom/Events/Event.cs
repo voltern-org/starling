@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Starling.Dom.Events;
 
 /// <summary>
@@ -5,8 +7,6 @@ namespace Starling.Dom.Events;
 /// </summary>
 public class Event
 {
-    private IReadOnlyList<EventPathEntry> _path = [];
-
     public Event(string type, EventInit init = default)
     {
         // Empty type is allowed: document.createEvent() produces an event whose
@@ -78,7 +78,9 @@ public class Event
 
     /// <summary>DOM §2.2 <c>composedPath()</c>: the path as seen from the current target. Targets inside a
     /// closed shadow tree that the current target is outside of are left out. Empty outside a dispatch.</summary>
-    public IReadOnlyList<EventTarget> ComposedPath => ComputeComposedPath();
+    public IReadOnlyList<EventTarget> ComposedPath => Path is { Count: > 0 } path && CurrentTarget is { } current
+        ? ComputeComposedPath(CollectionsMarshal.AsSpan(path), current)
+        : [];
 
     /// <summary>The DOM "relatedTarget" of the event. <see cref="MouseEvent"/> and <see cref="FocusEvent"/> expose
     /// it; dispatch retargets it for each tree on the path.</summary>
@@ -97,26 +99,16 @@ public class Event
     /// current event is not set for such a listener.</summary>
     internal bool InvocationTargetInShadowTree { get; set; }
 
-    internal IReadOnlyList<EventPathEntry> Path
-    {
-        get => _path;
-        set => _path = value;
-    }
+    internal List<EventPathEntry>? Path { get; set; }
 
     // DOM §2.2 composedPath() steps.
-    private List<EventTarget> ComputeComposedPath()
+    private static List<EventTarget> ComputeComposedPath(ReadOnlySpan<EventPathEntry> path, EventTarget currentTarget)
     {
-        var composedPath = new List<EventTarget>();
-        var path = _path;
-        if (path.Count == 0 || CurrentTarget is not { } currentTarget)
-        {
-            return composedPath;
-        }
-
+        var composedPath = new List<EventTarget>(path.Length);
         composedPath.Add(currentTarget);
         var currentTargetIndex = 0;
         var currentTargetHiddenSubtreeLevel = 0;
-        for (var index = path.Count - 1; index >= 0; index--)
+        for (var index = path.Length - 1; index >= 0; index--)
         {
             if (path[index].RootOfClosedTree)
             {
@@ -146,7 +138,7 @@ public class Event
 
             if (currentHiddenLevel <= maxHiddenLevel)
             {
-                composedPath.Insert(0, path[index].InvocationTarget);
+                composedPath.Add(path[index].InvocationTarget);
             }
 
             if (path[index].SlotInClosedTree)
@@ -156,9 +148,10 @@ public class Event
             }
         }
 
+        composedPath.Reverse();
         currentHiddenLevel = currentTargetHiddenSubtreeLevel;
         maxHiddenLevel = currentTargetHiddenSubtreeLevel;
-        for (var index = currentTargetIndex + 1; index < path.Count; index++)
+        for (var index = currentTargetIndex + 1; index < path.Length; index++)
         {
             if (path[index].SlotInClosedTree)
             {
@@ -215,12 +208,12 @@ public class Event
         DefaultPrevented = false;
         PropagationStopped = false;
         ImmediatePropagationStopped = false;
-        _path = [];
+        Path = null;
     }
 }
 
 /// <summary>One entry of a DOM event path ("struct").</summary>
-internal sealed record EventPathEntry
+internal readonly struct EventPathEntry
 {
     public required EventTarget InvocationTarget { get; init; }
 

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
+
 namespace Starling.Net.Fetch;
 
 /// <summary>A request's mode (Fetch Standard §2.2.5).</summary>
@@ -128,30 +130,48 @@ public static class FetchKeywords
         _ => throw new ArgumentOutOfRangeException(nameof(value)),
     };
 
-    public static bool TryParse(string keyword, out RequestMode value) => TryParse(keyword, Of, out value);
+    private static readonly FrozenDictionary<string, RequestMode> Modes = Keywords<RequestMode>(Of);
+    private static readonly FrozenDictionary<string, RequestCredentials> Credentials = Keywords<RequestCredentials>(Of);
+    private static readonly FrozenDictionary<string, RequestCache> Caches = Keywords<RequestCache>(Of);
+    private static readonly FrozenDictionary<string, RequestRedirect> Redirects = Keywords<RequestRedirect>(Of);
+    private static readonly FrozenDictionary<string, ReferrerPolicy> Policies = Keywords<ReferrerPolicy>(Of);
 
-    public static bool TryParse(string keyword, out RequestCredentials value) => TryParse(keyword, Of, out value);
+    private static FrozenDictionary<string, T> Keywords<T>(Func<T, string> of) where T : struct, Enum =>
+        Enum.GetValues<T>().ToFrozenDictionary(of, StringComparer.Ordinal);
 
-    public static bool TryParse(string keyword, out RequestCache value) => TryParse(keyword, Of, out value);
+    public static bool TryParse(string keyword, out RequestMode value) => TryParse(keyword, Modes, out value);
 
-    public static bool TryParse(string keyword, out RequestRedirect value) => TryParse(keyword, Of, out value);
+    public static bool TryParse(string keyword, out RequestCredentials value) => TryParse(keyword, Credentials, out value);
 
-    public static bool TryParse(string keyword, out ReferrerPolicy value) => TryParse(keyword, Of, out value);
+    public static bool TryParse(string keyword, out RequestCache value) => TryParse(keyword, Caches, out value);
 
-    private static bool TryParse<T>(string keyword, Func<T, string> of, out T value)
-        where T : struct, Enum
+    public static bool TryParse(string keyword, out RequestRedirect value) => TryParse(keyword, Redirects, out value);
+
+    public static bool TryParse(string keyword, out ReferrerPolicy value) => TryParse(keyword, Policies, out value);
+
+    internal static bool TryParsePolicyHeader(ReadOnlySpan<char> token, out ReferrerPolicy policy)
     {
-        foreach (var candidate in Enum.GetValues<T>())
+        // Header keywords are case-insensitive. The Web IDL parser is case-sensitive.
+        Span<char> lower = stackalloc char["strict-origin-when-cross-origin".Length];
+        var length = token.ToLowerInvariant(lower);
+        if (length <= 0)
         {
-            if (of(candidate) == keyword)
-            {
-                value = candidate;
-                return true;
-            }
+            policy = default;
+            return false;
         }
 
-        value = default;
-        return false;
+        return Policies.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(lower[..length], out policy);
+    }
+
+    private static bool TryParse<T>(string keyword, FrozenDictionary<string, T> keywords, out T value) where T : struct
+    {
+        if (keyword is null)
+        {
+            value = default;
+            return false;
+        }
+
+        return keywords.TryGetValue(keyword, out value);
     }
 }
 

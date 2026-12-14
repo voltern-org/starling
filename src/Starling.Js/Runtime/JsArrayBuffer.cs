@@ -3,7 +3,9 @@ namespace Starling.Js.Runtime;
 /// <summary>ECMA-262 §25.1 ArrayBuffer object with pluggable [[ArrayBufferData]].</summary>
 public sealed class JsArrayBuffer : JsObject
 {
-    private static readonly ManagedArrayBufferStorage DetachedStorage = new(System.Array.Empty<byte>());
+    private byte[] _bytes = [];
+    private IJsArrayBufferStorage? _external;
+    private bool _ownsBytes;
 
     public JsArrayBuffer(JsObject? prototype, int byteLength) : base(prototype)
     {
@@ -12,7 +14,8 @@ public sealed class JsArrayBuffer : JsObject
             throw new ArgumentOutOfRangeException(nameof(byteLength));
         }
 
-        Storage = new ManagedArrayBufferStorage(new byte[byteLength]);
+        _bytes = new byte[byteLength];
+        _ownsBytes = true;
         MaxByteLength = -1;
     }
 
@@ -23,23 +26,23 @@ public sealed class JsArrayBuffer : JsObject
             throw new ArgumentOutOfRangeException(nameof(byteLength));
         }
 
-        Storage = new ManagedArrayBufferStorage(new byte[byteLength]);
+        _bytes = new byte[byteLength];
+        _ownsBytes = true;
         MaxByteLength = maxByteLength;
-    }
-
-    private JsArrayBuffer(JsObject? prototype, byte[] bytes) : base(prototype)
-    {
-        Storage = new ManagedArrayBufferStorage(bytes);
-        MaxByteLength = -1;
     }
 
     private JsArrayBuffer(JsObject? prototype, IJsArrayBufferStorage storage) : base(prototype)
     {
-        Storage = storage;
+        _external = storage;
         MaxByteLength = -1;
     }
 
-    private IJsArrayBufferStorage Storage { get; set; }
+    private JsArrayBuffer(JsObject? prototype, byte[] bytes, bool owned) : base(prototype)
+    {
+        _bytes = bytes;
+        _ownsBytes = owned;
+        MaxByteLength = -1;
+    }
 
     /// <summary>The block of a SharedArrayBuffer (§25.2); null for an ArrayBuffer.</summary>
     internal SharedDataBlock? SharedBlock { get; private init; }
@@ -53,7 +56,7 @@ public sealed class JsArrayBuffer : JsObject
         return new JsArrayBuffer(prototype, block) { SharedBlock = block, MaxByteLength = block.MaxByteLength };
     }
 
-    public int ByteLength => Storage.ByteLength;
+    public int ByteLength => _external?.ByteLength ?? _bytes.Length;
 
     /// <summary>[[ArrayBufferMaxByteLength]]; -1 for a fixed-length buffer.</summary>
     public int MaxByteLength { get; private set; }
@@ -65,16 +68,35 @@ public sealed class JsArrayBuffer : JsObject
     /// <summary>[[ArrayBufferIsImmutable]] (immutable ArrayBuffer proposal).</summary>
     public bool IsImmutable { get; private set; }
 
-    public Span<byte> GetSpan() => Storage.GetSpan();
+    public Span<byte> GetSpan() => _external is null ? _bytes : _external.GetSpan();
 
-    public Span<byte> GetSpan(int start) => Storage.GetSpan()[start..];
+    public Span<byte> GetSpan(int start) => GetSpan()[start..];
 
-    public Span<byte> GetSpan(int start, int length) => Storage.GetSpan().Slice(start, length);
+    public Span<byte> GetSpan(int start, int length) => GetSpan().Slice(start, length);
 
     public static JsArrayBuffer Wrap(JsObject? prototype, byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(bytes);
-        return new JsArrayBuffer(prototype, bytes);
+        return new JsArrayBuffer(prototype, bytes, owned: false);
+    }
+
+    internal static JsArrayBuffer FromOwnedBytes(JsObject? prototype, byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        return new JsArrayBuffer(prototype, bytes, owned: true);
+    }
+
+    // A host can retain wrapped bytes after detachment, for example in WebAssembly memory.
+    internal JsArrayBuffer? MoveOwnedStorage(JsObject prototype, int maxByteLength)
+    {
+        if (!_ownsBytes)
+        {
+            return null;
+        }
+
+        var result = new JsArrayBuffer(prototype, _bytes, owned: true) { MaxByteLength = maxByteLength };
+        Detach();
+        return result;
     }
 
     public static JsArrayBuffer Wrap(JsObject? prototype, IJsArrayBufferStorage storage)
@@ -86,7 +108,9 @@ public sealed class JsArrayBuffer : JsObject
     public void ReplaceBytes(byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(bytes);
-        Storage = new ManagedArrayBufferStorage(bytes);
+        _bytes = bytes;
+        _external = null;
+        _ownsBytes = false;
     }
 
     /// <summary>§25.1.3.5 DetachArrayBuffer — zero the data block. Callers must
@@ -94,8 +118,10 @@ public sealed class JsArrayBuffer : JsObject
     /// <see cref="IDisposable"/>, since the buffer no longer reaches it.</summary>
     public void Detach()
     {
-        (Storage as IDisposable)?.Dispose();
-        Storage = DetachedStorage;
+        (_external as IDisposable)?.Dispose();
+        _external = null;
+        _bytes = [];
+        _ownsBytes = false;
         IsDetached = true;
     }
 
@@ -103,10 +129,17 @@ public sealed class JsArrayBuffer : JsObject
     /// resizability checks belong to the caller.</summary>
     public void Resize(int newByteLength)
     {
+        if (_ownsBytes && newByteLength == _bytes.Length)
+        {
+            return;
+        }
+
         var next = new byte[newByteLength];
-        var old = Storage.GetSpan();
+        var old = GetSpan();
         old[..Math.Min(old.Length, newByteLength)].CopyTo(next);
-        Storage = new ManagedArrayBufferStorage(next);
+        _bytes = next;
+        _external = null;
+        _ownsBytes = true;
     }
 
     public void MarkImmutable()
@@ -123,16 +156,4 @@ public interface IJsArrayBufferStorage
     int ByteLength { get; }
 
     Span<byte> GetSpan();
-}
-
-internal sealed class ManagedArrayBufferStorage : IJsArrayBufferStorage
-{
-    private readonly byte[] _bytes;
-
-    public ManagedArrayBufferStorage(byte[] bytes)
-        => _bytes = bytes ?? throw new ArgumentNullException(nameof(bytes));
-
-    public int ByteLength => _bytes.Length;
-
-    public Span<byte> GetSpan() => _bytes;
 }

@@ -97,7 +97,7 @@ public sealed partial class HtmlTreeBuilder
         switch (token)
         {
             case CharacterToken c when IsWhitespaceChar(c.CodePoint):
-                InsertCharacter(CodePointToString(c.CodePoint));
+                InsertCharacter(c.CodePoint);
                 return;
             case CommentToken comment: InsertComment(comment); return;
             case DoctypeToken: return;
@@ -187,7 +187,7 @@ public sealed partial class HtmlTreeBuilder
         switch (token)
         {
             case CharacterToken c when IsWhitespaceChar(c.CodePoint):
-                InsertCharacter(CodePointToString(c.CodePoint));
+                InsertCharacter(c.CodePoint);
                 return;
             case CommentToken comment: InsertComment(comment); return;
             case DoctypeToken: return;

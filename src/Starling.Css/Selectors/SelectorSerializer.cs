@@ -1,27 +1,66 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 
 namespace Starling.Css.Selectors;
 
 /// <summary>
-/// Serializes a parsed selector back to its canonical CSS text form
-/// (CSSOM §6.7.2 "serialize a group of selectors" + CSS Syntax §9.2 "serialize
-/// an &lt;an+b&gt; value"). Used by <c>CSSStyleRule.selectorText</c>.
+/// Serializes parsed selectors for CSSStyleRule.selectorText (CSSOM §6.7.2).
 /// </summary>
 public static class SelectorSerializer
 {
-    private const char Replacement = '�';
+    private const string Controls = "\0\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\v\f\r\u000e\u000f"
+        + "\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f";
+
+    private static readonly SearchValues<char> StringEscapes = SearchValues.Create(Controls + "\"\\");
+    private static readonly SearchValues<char> IdentEscapes = SearchValues.Create(Controls + " !\"#$%&'()*+,./:;<=>?@[\\]^`{|}~");
 
     public static string Serialize(SelectorList list)
     {
         ArgumentNullException.ThrowIfNull(list);
-        return string.Join(", ", list.Selectors.Select(Serialize));
+        var sb = new StringBuilder();
+        Append(sb, list);
+        return sb.ToString();
     }
 
     public static string Serialize(ComplexSelector complex)
     {
         ArgumentNullException.ThrowIfNull(complex);
         var sb = new StringBuilder();
+        Append(sb, complex);
+        return sb.ToString();
+    }
+
+    public static string Serialize(CompoundSelector compound)
+    {
+        ArgumentNullException.ThrowIfNull(compound);
+        var sb = new StringBuilder();
+        Append(sb, compound);
+        return sb.ToString();
+    }
+
+    public static string Serialize(SimpleSelector simple)
+    {
+        ArgumentNullException.ThrowIfNull(simple);
+        var sb = new StringBuilder();
+        Append(sb, simple);
+        return sb.ToString();
+    }
+
+    private static void Append(StringBuilder sb, SelectorList list)
+    {
+        for (var i = 0; i < list.Selectors.Count; i++)
+        {
+            if (i != 0)
+            {
+                sb.Append(", ");
+            }
+            Append(sb, list.Selectors[i]);
+        }
+    }
+
+    private static void Append(StringBuilder sb, ComplexSelector complex)
+    {
         for (var i = 0; i < complex.Parts.Count; i++)
         {
             var part = complex.Parts[i];
@@ -31,82 +70,109 @@ public static class SelectorSerializer
             }
             else if (part.CombinatorFromPrevious is not (SelectorCombinator.None or SelectorCombinator.Descendant))
             {
-                // A leading explicit combinator (e.g. inside :has(> a)).
-                sb.Append(Combinator(part.CombinatorFromPrevious).TrimStart());
+                // A leading explicit combinator, as in :has(> a).
+                sb.Append(Combinator(part.CombinatorFromPrevious).AsSpan().TrimStart());
             }
 
-            sb.Append(Serialize(part.Compound));
+            Append(sb, part.Compound);
         }
-        return sb.ToString();
     }
 
-    public static string Serialize(CompoundSelector compound)
+    private static void Append(StringBuilder sb, CompoundSelector compound)
     {
-        ArgumentNullException.ThrowIfNull(compound);
-        var sb = new StringBuilder();
-        // CSSOM §6.7.2 "serialize a compound selector": a universal selector with
-        // no namespace prefix is omitted when the compound has other simple
-        // selectors (e.g. `*.c` serializes as `.c`, `*:hover` as `:hover`). A
-        // namespaced universal (`ns|*`) is always kept, and a lone `*` stays `*`.
-        var omitUniversal = compound.SimpleSelectors.Count > 1
-            && compound.SimpleSelectors.Any(s => s is UniversalSelector { Namespace: null });
-        foreach (var simple in compound.SimpleSelectors)
+        var selectors = compound.SimpleSelectors;
+        for (var i = 0; i < selectors.Count; i++)
         {
-            if (omitUniversal && simple is UniversalSelector { Namespace: null })
+            var simple = selectors[i];
+            // A bare universal is omitted only when another selector is present.
+            if (selectors.Count > 1 && simple is UniversalSelector { Namespace: null })
             {
                 continue;
             }
 
-            sb.Append(Serialize(simple));
+            Append(sb, simple);
         }
-        return sb.ToString();
     }
 
-    public static string Serialize(SimpleSelector simple)
+    private static void Append(StringBuilder sb, SimpleSelector simple)
     {
-        ArgumentNullException.ThrowIfNull(simple);
-        return simple switch
+        switch (simple)
         {
-            TypeSelector t => SerializeNamespace(t.Namespace) + SerializeIdent(t.LocalName),
-            UniversalSelector u => SerializeNamespace(u.Namespace) + "*",
-            IdSelector id => "#" + SerializeIdent(id.Id),
-            ClassSelector c => "." + SerializeIdent(c.ClassName),
-            AttributeSelector a => SerializeAttribute(a),
-            PseudoClassSelector pc => SerializePseudoClass(pc),
-            PartSelector part => "::part(" + string.Join(' ', part.Names.Select(SerializeIdent)) + ")",
-            SlottedSelector slotted => "::slotted(" + Serialize(slotted.Argument) + ")",
-            PseudoElementSelector pe => "::" + SerializeIdent(pe.Name),
-            _ => string.Empty,
-        };
+            case TypeSelector type:
+                AppendNamespace(sb, type.Namespace);
+                AppendIdent(sb, type.LocalName);
+                break;
+            case UniversalSelector universal:
+                AppendNamespace(sb, universal.Namespace);
+                sb.Append('*');
+                break;
+            case IdSelector id:
+                AppendIdent(sb.Append('#'), id.Id);
+                break;
+            case ClassSelector cls:
+                AppendIdent(sb.Append('.'), cls.ClassName);
+                break;
+            case AttributeSelector attribute:
+                AppendAttribute(sb, attribute);
+                break;
+            case PseudoClassSelector pseudo:
+                AppendPseudoClass(sb, pseudo);
+                break;
+            case PartSelector part:
+                sb.Append("::part(");
+                for (var i = 0; i < part.Names.Count; i++)
+                {
+                    if (i != 0)
+                    {
+                        sb.Append(' ');
+                    }
+                    AppendIdent(sb, part.Names[i]);
+                }
+                sb.Append(')');
+                break;
+            case SlottedSelector slotted:
+                Append(sb.Append("::slotted("), slotted.Argument);
+                sb.Append(')');
+                break;
+            case PseudoElementSelector element:
+                AppendIdent(sb.Append("::"), element.Name);
+                break;
+        }
     }
 
-    private static string SerializeNamespace(string? ns) => ns switch
+    private static void AppendNamespace(StringBuilder sb, string? ns)
     {
-        null => string.Empty,
-        "*" => "*|",
-        "" => "|",
-        _ => SerializeIdent(ns) + "|",
-    };
+        if (ns is not null)
+        {
+            if (ns == "*")
+            {
+                sb.Append('*');
+            }
+            else
+            {
+                AppendIdent(sb, ns);
+            }
+            sb.Append('|');
+        }
+    }
 
-    private static string SerializeAttribute(AttributeSelector a)
+    private static void AppendAttribute(StringBuilder sb, AttributeSelector attribute)
     {
-        var op = a.Operator switch
+        sb.Append(attribute.AnyNamespace ? "[*|" : "[");
+        AppendIdent(sb, attribute.Name);
+        if (attribute.Operator != AttributeOperator.Exists)
         {
-            AttributeOperator.Exists => null,
-            AttributeOperator.Equals => "=",
-            AttributeOperator.Includes => "~=",
-            AttributeOperator.DashMatch => "|=",
-            AttributeOperator.Prefix => "^=",
-            AttributeOperator.Suffix => "$=",
-            AttributeOperator.Substring => "*=",
-            _ => "=",
-        };
-        var sb = new StringBuilder();
-        sb.Append('[').Append(a.AnyNamespace ? "*|" : string.Empty).Append(SerializeIdent(a.Name));
-        if (op is not null)
-        {
-            sb.Append(op).Append(SerializeString(a.Value ?? string.Empty));
-            sb.Append(a.Case switch
+            sb.Append(attribute.Operator switch
+            {
+                AttributeOperator.Includes => "~=",
+                AttributeOperator.DashMatch => "|=",
+                AttributeOperator.Prefix => "^=",
+                AttributeOperator.Suffix => "$=",
+                AttributeOperator.Substring => "*=",
+                _ => "=",
+            });
+            AppendString(sb, attribute.Value ?? string.Empty);
+            sb.Append(attribute.Case switch
             {
                 AttributeValueCase.Insensitive => " i",
                 AttributeValueCase.Sensitive => " s",
@@ -114,67 +180,94 @@ public static class SelectorSerializer
             });
         }
         sb.Append(']');
-        return sb.ToString();
     }
 
-    private static string SerializePseudoClass(PseudoClassSelector pc)
+    private static void AppendPseudoClass(StringBuilder sb, PseudoClassSelector pseudo)
     {
-        var name = SerializeIdent(pc.Name);
-        return pc.Argument switch
+        AppendIdent(sb.Append(':'), pseudo.Name);
+        if (pseudo.Argument is not (NthArgument or NthPattern or SelectorList or HeadingArgument or string))
         {
-            null => ":" + name,
-            NthArgument nth => ":" + name + "(" + SerializeAnb(nth.Pattern) +
-                (nth.OfSelector is { Selectors.Count: > 0 } of ? " of " + Serialize(of) : "") + ")",
-            NthPattern pat => ":" + name + "(" + SerializeAnb(pat) + ")",
-            SelectorList sl => ":" + name + "(" + Serialize(sl) + ")",
-            HeadingArgument h => ":" + name + "(" +
-                string.Join(", ", h.Levels.Select(l => l.ToString(CultureInfo.InvariantCulture))) + ")",
-            string s => ":" + name + "(" + s + ")",
-            _ => ":" + name,
-        };
+            return;
+        }
+
+        sb.Append('(');
+        switch (pseudo.Argument)
+        {
+            case NthArgument nth:
+                AppendAnb(sb, nth.Pattern);
+                if (nth.OfSelector is { Selectors.Count: > 0 } of)
+                {
+                    Append(sb.Append(" of "), of);
+                }
+                break;
+            case NthPattern pattern:
+                AppendAnb(sb, pattern);
+                break;
+            case SelectorList selectors:
+                Append(sb, selectors);
+                break;
+            case HeadingArgument headings:
+                for (var i = 0; i < headings.Levels.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        sb.Append(", ");
+                    }
+                    sb.Append(CultureInfo.InvariantCulture, $"{headings.Levels[i]}");
+                }
+                break;
+            case string argument:
+                sb.Append(argument);
+                break;
+        }
+
+        sb.Append(')');
     }
 
     /// <summary>Serialize an &lt;an+b&gt; value (CSS Syntax 3 §9.2).</summary>
     public static string SerializeAnb(NthPattern p)
     {
         ArgumentNullException.ThrowIfNull(p);
-        var a = p.A;
-        var b = p.B;
-
-        if (a == 0)
+        if (p.A == 0)
         {
-            return b.ToString(CultureInfo.InvariantCulture);
+            return p.B.ToString(CultureInfo.InvariantCulture);
         }
 
         var sb = new StringBuilder();
-        if (a == 1)
-        {
-            sb.Append('n');
-        }
-        else if (a == -1)
-        {
-            sb.Append("-n");
-        }
-        else
-        {
-            sb.Append(a.ToString(CultureInfo.InvariantCulture)).Append('n');
-        }
-
-        if (b > 0)
-        {
-            sb.Append('+').Append(b.ToString(CultureInfo.InvariantCulture));
-        }
-        else if (b < 0)
-        {
-            sb.Append('-').Append((-b).ToString(CultureInfo.InvariantCulture));
-        }
-
+        AppendAnb(sb, p);
         return sb.ToString();
+    }
+
+    private static void AppendAnb(StringBuilder sb, NthPattern p)
+    {
+        if (p.A == 0)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"{p.B}");
+            return;
+        }
+
+        if (p.A == -1)
+        {
+            sb.Append('-');
+        }
+        else if (p.A != 1)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"{p.A}");
+        }
+        sb.Append('n');
+
+        if (p.B > 0)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"+{p.B}");
+        }
+        else if (p.B < 0)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"-{-p.B}");
+        }
     }
 
     private static string Combinator(SelectorCombinator c) => c switch
     {
-        SelectorCombinator.Descendant => " ",
         SelectorCombinator.Child => " > ",
         SelectorCombinator.NextSibling => " + ",
         SelectorCombinator.SubsequentSibling => " ~ ",
@@ -182,85 +275,152 @@ public static class SelectorSerializer
         _ => " ",
     };
 
-    /// <summary>Serialize an identifier (CSSOM §6.7.1 "serialize an identifier").</summary>
+    /// <summary>Serialize an identifier (CSSOM §6.7.1).</summary>
     public static string SerializeIdent(string ident)
     {
         if (string.IsNullOrEmpty(ident))
         {
             return string.Empty;
         }
-
-        var sb = new StringBuilder(ident.Length);
-        for (var i = 0; i < ident.Length; i++)
+        if (!LeadingEscape(ident) && !ident.AsSpan().ContainsAny(IdentEscapes))
         {
-            var c = ident[i];
-            if (c == '\0')
-            {
-                sb.Append(Replacement);
-            }
-            else if (IsControlOrDelete(c))
-            {
-                AppendCodePointEscape(sb, c);
-            }
-            else if (i == 0 && char.IsAsciiDigit(c))
-            {
-                AppendCodePointEscape(sb, c);
-            }
-            else if (i == 1 && char.IsAsciiDigit(c) && ident[0] == '-')
-            {
-                AppendCodePointEscape(sb, c);
-            }
-            else if (i == 0 && c == '-' && ident.Length == 1)
-            {
-                sb.Append('\\').Append(c);
-            }
-            else if (c >= 0x80 || c == '-' || c == '_' || char.IsAsciiLetterOrDigit(c))
-            {
-                sb.Append(c);
-            }
-            else
-            {
-                sb.Append('\\').Append(c);
-            }
+            return ident;
         }
+
+        var sb = new StringBuilder(ident.Length + 2);
+        AppendIdent(sb, ident);
         return sb.ToString();
     }
 
-    /// <summary>Serialize a string (CSSOM §6.7.1 "serialize a string").</summary>
+    private static bool LeadingEscape(string ident) =>
+        char.IsAsciiDigit(ident[0]) || (ident[0] == '-' && (ident.Length == 1 || char.IsAsciiDigit(ident[1])));
+
+    private static void AppendIdent(StringBuilder sb, string ident)
+    {
+        if (string.IsNullOrEmpty(ident))
+        {
+            return;
+        }
+
+        var text = ident.AsSpan();
+        if (LeadingEscape(ident))
+        {
+            if (ident == "-")
+            {
+                sb.Append("\\-");
+                return;
+            }
+            if (ident[0] == '-')
+            {
+                sb.Append('-');
+                text = text[1..];
+            }
+            AppendCodePointEscape(sb, text[0]);
+            text = text[1..];
+        }
+
+        AppendEscaped(sb, text, IdentEscapes);
+    }
+
+    /// <summary>Serialize a string (CSSOM §6.7.1).</summary>
     public static string SerializeString(string value)
     {
-        var sb = new StringBuilder(value.Length + 2);
-        sb.Append('"');
-        foreach (var c in value)
+        int first = value.AsSpan().IndexOfAny(StringEscapes);
+        if (first < 0)
         {
+            return string.Concat("\"", value, "\"");
+        }
+
+        int length = checked(value.Length + 2);
+        foreach (var c in value.AsSpan(first))
+        {
+            length = checked(length + (c switch
+            {
+                '"' or '\\' => 1,
+                >= '\u0001' and <= '\u000f' => 2,
+                >= '\u0010' and <= '\u001f' or '\u007f' => 3,
+                _ => 0,
+            }));
+        }
+
+        return string.Create(length, value, static (destination, input) =>
+        {
+            destination[0] = '"';
+            int pos = 1;
+            foreach (var c in input)
+            {
+                if (c == '\0')
+                {
+                    destination[pos++] = '�';
+                }
+                else if (c <= '\u001f' || c == '\u007f')
+                {
+                    pos += WriteCodePointEscape(destination[pos..], c);
+                }
+                else
+                {
+                    if (c is '"' or '\\')
+                    {
+                        destination[pos++] = '\\';
+                    }
+                    destination[pos++] = c;
+                }
+            }
+            destination[pos] = '"';
+        });
+    }
+
+    internal static void AppendString(StringBuilder sb, string value)
+    {
+        sb.Append('"');
+        AppendEscaped(sb, value, StringEscapes);
+        sb.Append('"');
+    }
+
+    private static void AppendEscaped(StringBuilder sb, ReadOnlySpan<char> text, SearchValues<char> escapes)
+    {
+        int index;
+        while ((index = text.IndexOfAny(escapes)) >= 0)
+        {
+            sb.Append(text[..index]);
+            var c = text[index];
             if (c == '\0')
             {
-                sb.Append(Replacement);
+                sb.Append('�');
             }
-            else if (IsControlOrDelete(c))
+            else if (c <= '\u001f' || c == '\u007f')
             {
                 AppendCodePointEscape(sb, c);
             }
-            else if (c == '"' || c == '\\')
+            else
             {
                 sb.Append('\\').Append(c);
             }
-            else
-            {
-                sb.Append(c);
-            }
-        }
-        sb.Append('"');
-        return sb.ToString();
-    }
 
-    // U+0001..U+001F or U+007F.
-    private static bool IsControlOrDelete(char c) => (c >= 0x01 && c <= 0x1F) || c == 0x7F;
+            text = text[(index + 1)..];
+        }
+        sb.Append(text);
+    }
 
     private static void AppendCodePointEscape(StringBuilder sb, char c)
     {
-        sb.Append('\\')
-          .Append(((int)c).ToString("x", CultureInfo.InvariantCulture))
-          .Append(' ');
+        Span<char> escape = stackalloc char[4];
+        int length = WriteCodePointEscape(escape, c);
+        sb.Append(escape[..length]);
+    }
+
+    // All escaped code points here are ASCII controls or digits.
+    private static int WriteCodePointEscape(Span<char> destination, char c)
+    {
+        const string Hex = "0123456789abcdef";
+        destination[0] = '\\';
+        int pos = 1;
+        if (c >= 16)
+        {
+            destination[pos++] = Hex[c >> 4];
+        }
+        destination[pos++] = Hex[c & 15];
+        destination[pos++] = ' ';
+        return pos;
     }
 }

@@ -231,30 +231,74 @@ public sealed class Document : Node
         return complete;
     }
 
-    internal void NoteInlineStyleWrite(Element element) => NoteStyleChange(element, new InlineStyleChange(element));
+    private bool RecordingStyleChanges => _styleLogRecording && _styleLogComplete;
+
+    // A non-structural change to a removed subtree invalidates the log.
+    // Otherwise detached trees need no records until insertion.
+    private bool ShouldLog(Node target)
+    {
+        if (!RecordingStyleChanges)
+        {
+            return false;
+        }
+
+        if (target.IsConnectedToDocument)
+        {
+            return true;
+        }
+
+        if (_removedSubtrees.Count != 0 && _removedSubtrees.ContainsKey(TreeRoot(target)))
+        {
+            NoteStyleInputChange();
+        }
+        return false;
+    }
+
+    internal void NoteInlineStyleWrite(Element element)
+    {
+        if (ShouldLog(element))
+        {
+            Append(new InlineStyleChange(element));
+        }
+    }
 
     /// <summary>Records a write to an attribute other than <c>style</c>.</summary>
     internal void NoteAttributeWrite(Element element, AttrNode attribute, string? oldValue)
     {
-        var name = attribute.Name;
-        NoteStyleChange(
-            element,
-            attribute.Namespace is null ? new AttributeChange(element, name, oldValue) : null);
+        if (ShouldLog(element))
+        {
+            Append(attribute.Namespace is null ? new AttributeChange(element, attribute.Name, oldValue) : null);
+        }
     }
 
-    internal void NoteCustomElementStateChange(Element element) => NoteStyleChange(element, new CustomElementStateChange(element));
+    internal void NoteCustomElementStateChange(Element element)
+    {
+        if (ShouldLog(element))
+        {
+            Append(new CustomElementStateChange(element));
+        }
+    }
 
     internal void NoteStatePseudoClassChange(Element element, ElementStatePseudoClass pseudoClass)
-        => NoteStyleChange(element, new StatePseudoClassChange(element, pseudoClass));
+    {
+        if (ShouldLog(element))
+        {
+            Append(new StatePseudoClassChange(element, pseudoClass));
+        }
+    }
 
-    // A form state change that notes no state pseudo-class change, such as a reset or the
-    // indeterminate flag, has no case in the log, so it forces a full restyle.
-    internal void NoteFormStateChange(Element element) => NoteStyleChange(element, change: null);
+    // A form state change with no state pseudo-class change forces a full restyle.
+    internal void NoteFormStateChange(Element element)
+    {
+        if (ShouldLog(element))
+        {
+            NoteStyleInputChange();
+        }
+    }
 
     internal void NoteChildInserted(Node parent, Node child)
     {
-        NoteStyleChange(parent, new ChildInsertedChange(parent, child));
-        NoteSlotMove(parent, child);
+        NoteChildChange(parent, child, inserted: true);
         NoteBaseElementsMoved(parent, child);
         // The tree-membership walk is as deep as the parent, so it runs only
         // for a subtree that carries a name.
@@ -266,8 +310,7 @@ public sealed class Document : Node
 
     internal void NoteChildRemoved(Node parent, Node child)
     {
-        NoteStyleChange(parent, new ChildRemovedChange(parent, child));
-        NoteSlotMove(parent, child);
+        NoteChildChange(parent, child, inserted: false);
         NoteBaseElementsMoved(parent, child);
         // The tree-membership walk is as deep as the parent, so it runs only
         // for a subtree that carries a name.
@@ -276,7 +319,7 @@ public sealed class Document : Node
             named.RemoveSubtree(child);
         }
 
-        if (_styleLogRecording && _styleLogComplete && parent.IsConnectedToDocument)
+        if (RecordingStyleChanges && parent.IsConnectedToDocument)
         {
             _removedSubtrees[child] = parent;
         }
@@ -284,72 +327,42 @@ public sealed class Document : Node
 
     internal void NoteCharacterDataChange(CharacterData node, int oldLength)
     {
-        switch (node)
+        if (node is not Comment && ShouldLog(node))
         {
-            case Comment:
-                // No selector or property reads a comment.
-                break;
-            case Text text:
-                NoteStyleChange(text, new TextChange(text, oldLength == 0));
-                break;
-            default:
-                NoteStyleChange(node, change: null);
-                break;
+            Append(node is Text text ? new TextChange(text, oldLength == 0) : null);
         }
     }
 
-    // A null change is one the log cannot describe.
-    private void NoteStyleChange(Node target, StyleChange? change)
+    private void NoteChildChange(Node parent, Node child, bool inserted)
     {
-        if (!_styleLogRecording || !_styleLogComplete)
+        if (!RecordingStyleChanges)
         {
             return;
         }
 
-        if (!target.IsConnectedToDocument)
+        if (parent.IsConnectedToDocument)
         {
-            // A tree outside the document styles nothing until it is inserted,
-            // and its insertion is recorded.
-            NoteDetachedChange(target, change);
-            return;
+            Append(inserted ? new ChildInsertedChange(parent, child) : new ChildRemovedChange(parent, child));
         }
-
-        Append(change);
-    }
-
-    private void NoteDetachedChange(Node target, StyleChange? change)
-    {
-        if (_removedSubtrees.Count == 0)
+        else if (_removedSubtrees.Count != 0)
         {
-            return;
-        }
-
-        var root = TreeRoot(target);
-        if (!_removedSubtrees.TryGetValue(root, out var removedFrom))
-        {
-            // A removed subtree that joins another detached tree now has that
-            // tree's root.
-            if (change is ChildInsertedChange inserted && _removedSubtrees.TryGetValue(inserted.Child, out var parent))
+            var root = TreeRoot(parent);
+            if (_removedSubtrees.TryGetValue(root, out var removedFrom))
             {
-                _removedSubtrees[root] = parent;
+                if (!inserted)
+                {
+                    _removedSubtrees[child] = removedFrom;
+                    Append(new ChildRemovedChange(removedFrom, child));
+                }
             }
-
-            return;
+            else if (inserted && _removedSubtrees.TryGetValue(child, out var originalParent))
+            {
+                // A removed subtree that joins a detached tree now has that tree's root.
+                _removedSubtrees[root] = originalParent;
+            }
         }
 
-        switch (change)
-        {
-            case ChildRemovedChange removed:
-                _removedSubtrees[removed.Child] = removedFrom;
-                Append(new ChildRemovedChange(removedFrom, removed.Child));
-                break;
-            case ChildInsertedChange:
-                // The removed subtree only gains nodes to inspect.
-                break;
-            default:
-                NoteStyleInputChange();
-                break;
-        }
+        NoteSlotMove(parent, child);
     }
 
     private void Append(StyleChange? change)
@@ -367,9 +380,10 @@ public sealed class Document : Node
     // children to a slot outside the parent's subtree, all within the host's flat tree.
     private void NoteSlotMove(Node parent, Node child)
     {
-        if (child is Element element && parent.IsInShadowTree && HoldsSlot(element) && parent.GetRootNode(default) is ShadowRoot shadow)
+        if (child is Element element && parent.IsInShadowTree && HoldsSlot(element)
+            && parent.GetRootNode(default) is ShadowRoot shadow && ShouldLog(shadow.Host))
         {
-            NoteStyleChange(shadow.Host, new FlatTreeChange(shadow.Host));
+            Append(new FlatTreeChange(shadow.Host));
         }
     }
 
@@ -380,7 +394,7 @@ public sealed class Document : Node
             return true;
         }
 
-        foreach (var node in element.Descendants())
+        for (var node = element.FirstChild; node is not null; node = node.NextInSubtree(element))
         {
             if (node is Element descendant && FlatTree.IsSlotElement(descendant))
             {
@@ -415,7 +429,10 @@ public sealed class Document : Node
     /// different nodes. The caller has advanced <see cref="MutationVersion"/>.</summary>
     internal void RecordSlotAssignmentChange(Element host)
     {
-        NoteStyleChange(host, new FlatTreeChange(host));
+        if (ShouldLog(host))
+        {
+            Append(new FlatTreeChange(host));
+        }
         BumpLayoutInvalidationVersion();
         BumpRenderInvalidationVersion();
         RecordLayoutMutation(host, LayoutChangeKind.LayoutRelevantAttr);
@@ -433,22 +450,9 @@ public sealed class Document : Node
             return;
         }
 
-        if (!FlatTree.IsSlotElement(element))
+        if (!HoldsSlot(element))
         {
-            var found = false;
-            foreach (var node in element.Descendants())
-            {
-                if (node is Element descendant && FlatTree.IsSlotElement(descendant))
-                {
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found)
-            {
-                return;
-            }
+            return;
         }
 
         RecordLayoutMutation(shadow.Host, LayoutChangeKind.LayoutRelevantAttr);
@@ -696,7 +700,7 @@ public sealed class Document : Node
     /// <summary>Fired after a CharacterData (Text/Comment/CDATA) data change:
     /// (target, a reader of the old data). Subscribed by MutationObserverBinding for characterData
     /// MutationRecords.</summary>
-    internal Action<Node, Func<string>>? CharacterDataMutated { get; set; }
+    internal Action<Node, CharacterData.PreviousData>? CharacterDataMutated { get; set; }
 
     /// <summary>HTML iframe "removing steps": raised once for each <c>iframe</c>
     /// or <c>frame</c> element that leaves this document's tree, after it is
@@ -1131,7 +1135,7 @@ public sealed class Document : Node
     {
         get
         {
-            foreach (var node in Descendants())
+            for (var node = FirstChild; node is not null; node = node.NextInSubtree(this))
             {
                 if (node is Element { LocalName: "head" } element)
                 {
@@ -1147,7 +1151,7 @@ public sealed class Document : Node
     {
         get
         {
-            foreach (var node in Descendants())
+            for (var node = FirstChild; node is not null; node = node.NextInSubtree(this))
             {
                 if (node is Element { LocalName: "body" } element)
                 {
@@ -1194,7 +1198,7 @@ public sealed class Document : Node
     public Element? GetElementById(string id)
     {
         ArgumentNullException.ThrowIfNull(id);
-        foreach (var node in Descendants())
+        for (var node = FirstChild; node is not null; node = node.NextInSubtree(this))
         {
             if (node is Element element && element.Id == id)
             {
@@ -1229,8 +1233,8 @@ public sealed class Document : Node
     private Dictionary<string, WeakReference<LiveElementCollection>>? _classCollections;
     private Dictionary<string, WeakReference<LiveElementCollection>>? _nameCollections;
 
-    private static LiveElementCollection Collection(ref Dictionary<string, WeakReference<LiveElementCollection>>? cache, string key,
-        Func<LiveElementCollection> create)
+    private LiveElementCollection Collection(ref Dictionary<string, WeakReference<LiveElementCollection>>? cache, string key,
+        Func<Document, string, LiveElementCollection> create)
     {
         cache ??= new(StringComparer.Ordinal);
         if (cache.TryGetValue(key, out var held) && held.TryGetTarget(out var collection))
@@ -1246,25 +1250,28 @@ public sealed class Document : Node
             }
         }
 
-        collection = create();
+        collection = create(this, key);
         cache[key] = new WeakReference<LiveElementCollection>(collection);
         return collection;
     }
 
-    public IReadOnlyList<Element> GetElementsByTagName(string name)
+    public IReadOnlyList<Element> GetElementsByTagName(string name) => ElementsByTagName(name);
+
+    // Engine traversals keep the snapshot enumerator unboxed.
+    internal LiveElementCollection ElementsByTagName(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        return Collection(ref _tagCollections, name, () => new LiveElementCollection(this, element =>
-            name == "*" || element.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase)));
+        return Collection(ref _tagCollections, name, static (doc, key) => new LiveElementCollection(doc, element =>
+            key == "*" || element.LocalName.Equals(key, StringComparison.OrdinalIgnoreCase)));
     }
 
     public IReadOnlyList<Element> GetElementsByClassName(string names)
     {
         ArgumentNullException.ThrowIfNull(names);
-        return Collection(ref _classCollections, names, () =>
+        return Collection(ref _classCollections, names, static (doc, key) =>
         {
-            var classes = names.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            return new LiveElementCollection(this, element => classes.Length > 0 && classes.All(element.ClassList.Contains));
+            var classes = key.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            return new LiveElementCollection(doc, element => element.HasAllClasses(classes));
         });
     }
 
@@ -1273,7 +1280,8 @@ public sealed class Document : Node
     internal IReadOnlyList<Element> ElementsNamed(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        return Collection(ref _nameCollections, name, () => new LiveElementCollection(this, element => element.GetAttribute("name") == name));
+        return Collection(ref _nameCollections, name, static (doc, key) =>
+            new LiveElementCollection(doc, element => element.GetAttribute("name") == key));
     }
 
     public IReadOnlyList<Element> GetElementsByTagNameNS(string? @namespace, string localName)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Text.Json;
 
@@ -7,6 +8,9 @@ namespace Starling.Ipc;
 
 public static class IpcFraming
 {
+    private const int HeaderSize = sizeof(int);
+    private const int InitialCapacity = 1024;
+
     public static IpcEnvelope CreateEnvelope<TPayload>(
         long messageId,
         string? sessionId,
@@ -35,16 +39,13 @@ public static class IpcFraming
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope, IpcJsonContext.Default.IpcEnvelope);
-        if (bytes.Length > IpcProtocol.DefaultMaxMessageBytes)
+        using var frame = new FrameBuffer();
+        using (var writer = new Utf8JsonWriter(frame))
         {
-            throw new InvalidOperationException($"IPC message is too large: {bytes.Length} bytes.");
+            JsonSerializer.Serialize(writer, envelope, IpcJsonContext.Default.IpcEnvelope);
         }
 
-        var header = new byte[4];
-        BinaryPrimitives.WriteInt32LittleEndian(header, bytes.Length);
-        await stream.WriteAsync(header, ct).ConfigureAwait(false);
-        await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
+        await stream.WriteAsync(frame.Finish(), ct).ConfigureAwait(false);
         await stream.FlushAsync(ct).ConfigureAwait(false);
     }
 
@@ -53,65 +54,91 @@ public static class IpcFraming
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        var header = new byte[4];
-        var read = await ReadExactlyOrEndAsync(stream, header, ct).ConfigureAwait(false);
-        if (read == 0)
+        var buffer = ArrayPool<byte>.Shared.Rent(InitialCapacity);
+        try
         {
-            return null;
-        }
-
-        if (read != header.Length)
-        {
-            throw new EndOfStreamException("IPC stream ended in the middle of a message header.");
-        }
-
-        var length = BinaryPrimitives.ReadInt32LittleEndian(header);
-        if (length <= 0 || length > IpcProtocol.DefaultMaxMessageBytes)
-        {
-            throw new InvalidDataException($"Invalid IPC message length: {length}.");
-        }
-
-        var payload = new byte[length];
-        await ReadExactlyAsync(stream, payload, ct).ConfigureAwait(false);
-        return JsonSerializer.Deserialize(payload, IpcJsonContext.Default.IpcEnvelope)
-            ?? throw new InvalidDataException("IPC message did not contain an envelope.");
-    }
-
-    private static async ValueTask<int> ReadExactlyOrEndAsync(
-        Stream stream,
-        byte[] buffer,
-        CancellationToken ct)
-    {
-        var total = 0;
-        while (total < buffer.Length)
-        {
-            var read = await stream.ReadAsync(buffer.AsMemory(total), ct).ConfigureAwait(false);
+            var read = await stream.ReadAtLeastAsync(buffer.AsMemory(0, HeaderSize), HeaderSize, throwOnEndOfStream: false, ct).ConfigureAwait(false);
             if (read == 0)
             {
-                return total;
+                return null;
             }
 
-            total += read;
-        }
+            if (read != HeaderSize)
+            {
+                throw new EndOfStreamException("IPC stream ended in the middle of a message header.");
+            }
 
-        return total;
-    }
+            var length = BinaryPrimitives.ReadInt32LittleEndian(buffer);
+            if (length <= 0 || length > IpcProtocol.DefaultMaxMessageBytes)
+            {
+                throw new InvalidDataException($"Invalid IPC message length: {length}.");
+            }
 
-    private static async ValueTask ReadExactlyAsync(
-        Stream stream,
-        byte[] buffer,
-        CancellationToken ct)
-    {
-        var total = 0;
-        while (total < buffer.Length)
-        {
-            var read = await stream.ReadAsync(buffer.AsMemory(total), ct).ConfigureAwait(false);
-            if (read == 0)
+            if (length > buffer.Length)
+            {
+                var small = buffer;
+                buffer = ArrayPool<byte>.Shared.Rent(length);
+                ArrayPool<byte>.Shared.Return(small);
+            }
+
+            var payload = buffer.AsMemory(0, length);
+            if (await stream.ReadAtLeastAsync(payload, length, throwOnEndOfStream: false, ct).ConfigureAwait(false) != length)
             {
                 throw new EndOfStreamException("IPC stream ended in the middle of a message payload.");
             }
 
-            total += read;
+            // Deserialize copies the JsonElement data that must outlive this frame.
+            return JsonSerializer.Deserialize(payload.Span, IpcJsonContext.Default.IpcEnvelope)
+                ?? throw new InvalidDataException("IPC message did not contain an envelope.");
         }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    // Reserve the length before the JSON so that the stream receives one contiguous frame.
+    private sealed class FrameBuffer : IBufferWriter<byte>, IDisposable
+    {
+        private byte[] _buffer = ArrayPool<byte>.Shared.Rent(InitialCapacity);
+        private int _written = HeaderSize;
+
+        public void Advance(int count)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(count);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(count, _buffer.Length - _written);
+            _written += count;
+        }
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(sizeHint);
+            if (Math.Max(1, sizeHint) > _buffer.Length - _written)
+            {
+                var capacity = Math.Max(checked(_written + sizeHint), checked(_buffer.Length * 2));
+                var larger = ArrayPool<byte>.Shared.Rent(capacity);
+                _buffer.AsSpan(HeaderSize, _written - HeaderSize).CopyTo(larger.AsSpan(HeaderSize));
+                ArrayPool<byte>.Shared.Return(_buffer);
+                _buffer = larger;
+            }
+
+            return _buffer.AsMemory(_written);
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
+
+        public ReadOnlyMemory<byte> Finish()
+        {
+            var length = _written - HeaderSize;
+            if (length > IpcProtocol.DefaultMaxMessageBytes)
+            {
+                throw new InvalidOperationException($"IPC message is too large: {length} bytes.");
+            }
+
+            BinaryPrimitives.WriteInt32LittleEndian(_buffer, length);
+            return _buffer.AsMemory(0, _written);
+        }
+
+        public void Dispose() => ArrayPool<byte>.Shared.Return(_buffer);
     }
 }

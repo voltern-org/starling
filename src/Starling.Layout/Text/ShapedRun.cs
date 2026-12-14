@@ -80,7 +80,13 @@ public abstract class ShapedRun
             glyphs[i] = Glyphs[i] with { X = Glyphs[i].X + (float)(i * spacing) };
         }
 
-        return new GlyphShapedRun(glyphs, Advance + new StringInfo(text).LengthInTextElements * spacing)
+        var elements = 0;
+        for (var start = 0; start < text.Length; elements++)
+        {
+            start += StringInfo.GetNextTextElementLength(text.AsSpan(start));
+        }
+
+        return new GlyphShapedRun(glyphs, Advance + elements * spacing)
         {
             GlyphsInSourceOrder = GlyphsInSourceOrder,
             LetterSpacing = LetterSpacing + spacing,
@@ -105,6 +111,11 @@ public abstract class ShapedRun
     /// means "to the end of the run"; the slice's advance then uses this run's
     /// <see cref="Advance"/> as the trailing pen-X.</param>
     public abstract ShapedRun Slice(int startGlyph, int endGlyph);
+
+    // Layout already owns the exact substring for a 1:1 run. Backends
+    // that retain it can reuse it along with the sliced glyphs.
+    internal virtual ShapedRun Slice(int startGlyph, int endGlyph, string? sliceText)
+        => Slice(startGlyph, endGlyph);
 
     /// <summary>
     /// Slices the backend-neutral glyph data shared by all shaped-run

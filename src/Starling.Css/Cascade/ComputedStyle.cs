@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Text;
+using Starling.Css.Cssom;
+using Starling.Css.Tokenizer;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Transforms;
@@ -574,9 +577,7 @@ public sealed class ComputedStyle
             return sourced.Text.Length == 0 ? " " : sourced.Text;
         }
 
-        var flat = new List<Starling.Css.Tokenizer.CssToken>();
-        Flatten(tokens, flat);
-        var text = SerializeWithComments(flat).Trim();
+        var text = SerializeComponents(tokens, comments: true);
         return text.Length == 0 ? " " : text;
     }
 
@@ -733,162 +734,144 @@ public sealed class ComputedStyle
     // Custom-property serialization (CSS Syntax §8.1)
     // -----------------------------------------------------------------
 
-    /// <summary>Appends the tokens of a component-value list, with functions
-    /// and blocks written as their opening and closing tokens.</summary>
-    private static void Flatten(IReadOnlyList<CssComponentValue> values, List<Starling.Css.Tokenizer.CssToken> result)
+    private static string SerializeComponents(IReadOnlyList<CssComponentValue> values, bool comments)
     {
-        foreach (var cv in values)
-        {
-            switch (cv)
-            {
-                case CssTokenValue tv:
-                    result.Add(tv.Token);
-                    break;
-                case CssFunction func:
-                    result.Add(new Starling.Css.Tokenizer.CssToken(Starling.Css.Tokenizer.CssTokenType.Function, func.Name));
-                    Flatten(func.Values, result);
-                    result.Add(new Starling.Css.Tokenizer.CssToken(Starling.Css.Tokenizer.CssTokenType.RightParen));
-                    break;
-                case CssSimpleBlock block:
-                    result.Add(new Starling.Css.Tokenizer.CssToken(block.StartToken));
-                    Flatten(block.Values, result);
-                    result.Add(new Starling.Css.Tokenizer.CssToken(
-                        block.StartToken == Starling.Css.Tokenizer.CssTokenType.LeftParen ? Starling.Css.Tokenizer.CssTokenType.RightParen :
-                        block.StartToken == Starling.Css.Tokenizer.CssTokenType.LeftSquare ? Starling.Css.Tokenizer.CssTokenType.RightSquare :
-                        Starling.Css.Tokenizer.CssTokenType.RightBrace));
-                    break;
-            }
-        }
+        var writer = new ComponentWriter(new StringBuilder(), comments);
+        writer.Append(values);
+        return writer.Text.ToString().Trim();
     }
 
-    /// <summary>Serialize a flat token list, inserting <c>/**/</c> between
-    /// consecutive tokens that would re-tokenize differently (CSS Syntax 3 §9
-    /// serialization table). A run of white space tokens keeps the first
-    /// token's text.</summary>
-    private static string SerializeWithComments(IReadOnlyList<Starling.Css.Tokenizer.CssToken> tokens)
+    // The two sides of a function or block participate in the CSS Syntax
+    // serialization table just like ordinary tokens.
+    private struct ComponentWriter(StringBuilder text, bool comments)
     {
-        var sb = new System.Text.StringBuilder();
-        Starling.Css.Tokenizer.CssToken? prev = null;
-        foreach (var t in tokens)
+        public StringBuilder Text { get; } = text;
+        private CssToken? _previous;
+
+        public void Append(IReadOnlyList<CssComponentValue> values)
         {
-            // Skip whitespace — we re-insert via comment or space.
-            if (t.Type == Starling.Css.Tokenizer.CssTokenType.Whitespace)
+            for (int i = 0; i < values.Count; i++)
             {
-                // Mark that a space was seen so we can insert it if no comment needed.
-                if (prev.HasValue)
+                switch (values[i])
                 {
-                    sb.Append(t.Value.Length > 0 ? t.Value : " ");
-                    prev = null;
+                    case CssTokenValue token:
+                        Write(token.Token);
+                        break;
+                    case CssFunction function:
+                        Write(new CssToken(CssTokenType.Function, function.Name));
+                        Append(function.Values);
+                        Write(new CssToken(CssTokenType.RightParen));
+                        break;
+                    case CssSimpleBlock block:
+                        var end = block.StartToken switch
+                        {
+                            CssTokenType.LeftParen => CssTokenType.RightParen,
+                            CssTokenType.LeftSquare => CssTokenType.RightSquare,
+                            _ => CssTokenType.RightBrace,
+                        };
+                        Write(new CssToken(block.StartToken));
+                        Append(block.Values);
+                        Write(new CssToken(end));
+                        break;
+                }
+            }
+        }
+
+        private void Write(in CssToken token)
+        {
+            if (comments)
+            {
+                if (token.Type == CssTokenType.Whitespace)
+                {
+                    if (_previous.HasValue)
+                    {
+                        Text.Append(token.Value.Length > 0 ? token.Value : " ");
+                        _previous = null;
+                    }
+
+                    return;
                 }
 
-                continue;
-            }
-            if (prev.HasValue && SubstitutionText.NeedsComment(prev.Value, t))
-            {
-                sb.Append("/**/");
+                if (_previous is { } last && SubstitutionText.NeedsComment(last, token))
+                {
+                    Text.Append("/**/");
+                }
+
+                _previous = token;
             }
 
-            sb.Append(TokenToText(t));
-            prev = t;
+            CssValueSerializer.AppendToken(Text, token, custom: true);
         }
-        return sb.ToString();
     }
 
-    private static string ComponentValueToText(CssComponentValue value) => value switch
+    private static string SerializeCompound(CssValue value)
     {
-        CssTokenValue token => TokenToText(token.Token),
-        CssFunction func => func.Name + "(" + string.Concat(func.Values.Select(ComponentValueToText)) + ")",
-        CssSimpleBlock block => BlockStart(block.StartToken) + string.Concat(block.Values.Select(ComponentValueToText)) + BlockEnd(block.StartToken),
-        _ => string.Empty,
-    };
-
-    private static string TokenToText(Starling.Css.Tokenizer.CssToken t) => t.Type switch
-    {
-        Starling.Css.Tokenizer.CssTokenType.Ident => t.Value,
-        Starling.Css.Tokenizer.CssTokenType.AtKeyword => "@" + t.Value,
-        // Prefer single-quote serialization when the string contains a double
-        // quote (avoids backslash escaping and matches what the author likely wrote).
-        Starling.Css.Tokenizer.CssTokenType.String when t.Value.Contains('"') =>
-            "'" + t.Value.Replace("\\", "\\\\").Replace("'", "\\'") + "'",
-        Starling.Css.Tokenizer.CssTokenType.String => "\"" + t.Value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"",
-        Starling.Css.Tokenizer.CssTokenType.Hash => "#" + t.Value,
-        Starling.Css.Tokenizer.CssTokenType.Number => SerializeNum(t.Number),
-        Starling.Css.Tokenizer.CssTokenType.Percentage => SerializeNum(t.Number) + "%",
-        Starling.Css.Tokenizer.CssTokenType.Dimension => SerializeNum(t.Number) + t.Unit,
-        Starling.Css.Tokenizer.CssTokenType.Delim => t.Delimiter.ToString(),
-        Starling.Css.Tokenizer.CssTokenType.Whitespace => " ",
-        Starling.Css.Tokenizer.CssTokenType.Colon => ":",
-        Starling.Css.Tokenizer.CssTokenType.Comma => ",",
-        Starling.Css.Tokenizer.CssTokenType.Semicolon => ";",
-        Starling.Css.Tokenizer.CssTokenType.LeftParen => "(",
-        Starling.Css.Tokenizer.CssTokenType.RightParen => ")",
-        Starling.Css.Tokenizer.CssTokenType.LeftSquare => "[",
-        Starling.Css.Tokenizer.CssTokenType.RightSquare => "]",
-        Starling.Css.Tokenizer.CssTokenType.LeftBrace => "{",
-        Starling.Css.Tokenizer.CssTokenType.RightBrace => "}",
-        Starling.Css.Tokenizer.CssTokenType.Url => "url(" + Selectors.SelectorSerializer.SerializeString(t.Value) + ")",
-        Starling.Css.Tokenizer.CssTokenType.Function => t.Value + "(",
-        Starling.Css.Tokenizer.CssTokenType.Cdc => "-->",
-        Starling.Css.Tokenizer.CssTokenType.Cdo => "<!--",
-        _ => t.Value,
-    };
-
-    // Number serialization per CSS Syntax 3 §8.2 (shortest form, no trailing
-    // zeros, leading 0 for fractions). Mirrors CssValueSerializer.SerializeNumber
-    // without creating a cross-assembly dependency.
-    private static string SerializeNum(double n)
-    {
-        if (n == 0)
-        {
-            return "0";
-        }
-
-        var s = n.ToString("R", CultureInfo.InvariantCulture);
-        if (s.Contains('E') || s.Contains('e'))
-        {
-            s = n.ToString("0.################", CultureInfo.InvariantCulture);
-        }
-
-        return s;
-    }
-
-    private static string BlockStart(Starling.Css.Tokenizer.CssTokenType type) => type switch
-    {
-        Starling.Css.Tokenizer.CssTokenType.LeftParen => "(",
-        Starling.Css.Tokenizer.CssTokenType.LeftSquare => "[",
-        Starling.Css.Tokenizer.CssTokenType.LeftBrace => "{",
-        _ => string.Empty,
-    };
-
-    private static string BlockEnd(Starling.Css.Tokenizer.CssTokenType type) => type switch
-    {
-        Starling.Css.Tokenizer.CssTokenType.LeftParen => ")",
-        Starling.Css.Tokenizer.CssTokenType.LeftSquare => "]",
-        Starling.Css.Tokenizer.CssTokenType.LeftBrace => "}",
-        _ => string.Empty,
-    };
-
-    // A top-level comma is stored as an empty keyword between components.
-    private static string ListToCssText(CssValueList list)
-    {
-        var builder = new System.Text.StringBuilder();
-        foreach (var item in list.Values)
-        {
-            if (item is CssKeyword { Name: "" })
-            {
-                builder.Append(',');
-                continue;
-            }
-
-            if (builder.Length > 0)
-            {
-                builder.Append(' ');
-            }
-
-            builder.Append(ToCssText(item));
-        }
-
+        var builder = new StringBuilder();
+        AppendValue(builder, value);
         return builder.ToString();
+    }
+
+    private static void AppendValue(StringBuilder builder, CssValue value)
+    {
+        switch (value)
+        {
+            case CssValueList list:
+                var start = builder.Length;
+                for (var i = 0; i < list.Values.Count; i++)
+                {
+                    var item = list.Values[i];
+                    // A top-level comma is stored as an empty keyword.
+                    if (item is CssKeyword { Name: "" })
+                    {
+                        builder.Append(',');
+                        continue;
+                    }
+                    if (builder.Length > start)
+                    {
+                        builder.Append(' ');
+                    }
+                    AppendValue(builder, item);
+                }
+                break;
+            case CssFunctionValue function:
+                builder.Append(function.Name).Append('(');
+                for (var i = 0; i < function.Arguments.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        builder.Append(", ");
+                    }
+                    AppendValue(builder, function.Arguments[i]);
+                }
+                builder.Append(')');
+                break;
+            case CssVarReference variable:
+                builder.Append("var(").Append(variable.Name);
+                if (variable.Fallback is { } fallback)
+                {
+                    AppendValue(builder.Append(", "), fallback);
+                }
+                builder.Append(')');
+                break;
+            case CssNumber number:
+                builder.Append(CultureInfo.InvariantCulture, $"{number.Value}");
+                break;
+            case CssLength length:
+                builder.Append(CultureInfo.InvariantCulture, $"{length.Value}{length.Unit.ToCssText()}");
+                break;
+            case CssPercentage percentage:
+                builder.Append(CultureInfo.InvariantCulture, $"{percentage.Value}%");
+                break;
+            case CssDimension dimension:
+                builder.Append(CultureInfo.InvariantCulture, $"{dimension.Value}{dimension.Unit}");
+                break;
+            case CssUrl url:
+                builder.Append("url(").Append(url.Value).Append(')');
+                break;
+            default:
+                builder.Append(ToCssText(value));
+                break;
+        }
     }
 
     // value with every currentcolor in it replaced by color; value itself when it holds none.
@@ -931,18 +914,15 @@ public sealed class ComputedStyle
             CssTextShadow shadow => TextShadowToCssText(shadow),
             CssKeyword keyword => keyword.Name,
             CssNumber number => number.Value.ToString(CultureInfo.InvariantCulture),
-            CssPercentage percentage => percentage.Value.ToString(CultureInfo.InvariantCulture) + "%",
+            CssPercentage percentage => percentage.ToString(),
             CssLength length => length.ToString(),
-            CssDimension dimension => dimension.Value.ToString(CultureInfo.InvariantCulture) + dimension.Unit,
+            CssDimension dimension => CssNumber.WithUnit(dimension.Value, dimension.Unit),
             CssColor color => color.ToString(),
             CssString text => text.Value,
             CssUrl url => $"url({url.Value})",
-            CssValueList list => ListToCssText(list),
-            CssFunctionValue function => $"{function.Name}({string.Join(", ", function.Arguments.Select(ToCssText))})",
-            CssVarReference var => var.Fallback is null
-                ? $"var({var.Name})"
-                : $"var({var.Name}, {ToCssText(var.Fallback)})",
-            CssPendingSubstitution pending => string.Concat(pending.Values.Select(ComponentValueToText)).Trim(),
+            CssValueList or CssFunctionValue => SerializeCompound(value),
+            CssVarReference variable => variable.Fallback is null ? $"var({variable.Name})" : SerializeCompound(variable),
+            CssPendingSubstitution pending => SerializeComponents(pending.Values, comments: false),
             CssCustomPropertyValue custom => custom.Text,
             PropertiesValues.RegisteredPropertyValue registered => registered.Text,
             _ => value.ToString() ?? string.Empty,

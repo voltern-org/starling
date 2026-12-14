@@ -65,21 +65,9 @@ public abstract class Node : EventTarget
             return;
         }
 
-        if (FirstChild is null)
-        {
-            _inShadowTree = inShadowTree;
-            return;
-        }
-
-        var pending = new Stack<Node>();
-        pending.Push(this);
-        while (pending.TryPop(out var node))
+        for (Node? node = this; node is not null; node = node.NextInSubtree(this))
         {
             node._inShadowTree = inShadowTree;
-            for (var child = node.FirstChild; child is not null; child = child.NextSibling)
-            {
-                pending.Push(child);
-            }
         }
     }
 
@@ -1429,6 +1417,25 @@ public abstract class Node : EventTarget
         }
     }
 
+    // Use this preorder walk only while the tree is stable. A public iterator
+    // must still visit siblings that were pending before a caller removed a node.
+    internal Node? NextInSubtree(Node? root)
+    {
+        return FirstChild ?? (this == root ? null : NextSibling ?? NextAncestorSibling(root));
+    }
+
+    private Node? NextAncestorSibling(Node? root)
+    {
+        for (var node = ParentNode; node is not null && node != root; node = node.ParentNode)
+        {
+            if (node.NextSibling is { } sibling)
+            {
+                return sibling;
+            }
+        }
+        return null;
+    }
+
     public IEnumerable<Node> Descendants()
     {
         // Iterative pre-order walk avoids unbounded recursion on hostile DOM depth.
@@ -1465,7 +1472,7 @@ public abstract class Node : EventTarget
             return true;
         }
 
-        foreach (var node in element.Descendants())
+        for (var node = element.FirstChild; node is not null; node = node.NextInSubtree(element))
         {
             if (IsStyleElement(node))
             {
@@ -1488,7 +1495,7 @@ public abstract class Node : EventTarget
             return true;
         }
 
-        foreach (var node in element.Descendants())
+        for (var node = element.FirstChild; node is not null; node = node.NextInSubtree(element))
         {
             if (node is Element { LocalName: "link" })
             {
@@ -1619,20 +1626,28 @@ public abstract class Node : EventTarget
         return i >= 0 ? (name[..i], name[(i + 1)..]) : (null, name);
     }
 
+    [ThreadStatic]
+    private static List<Text>? t_textNodes;
+
     [System.Diagnostics.CodeAnalysis.AllowNull]
     public virtual string TextContent
     {
         get
         {
-            var sb = new System.Text.StringBuilder();
-            foreach (var node in Descendants())
+            Text? first = null;
+            for (var node = FirstChild; node is not null; node = node.NextInSubtree(this))
             {
-                if (node is Text text)
+                if (node is Text { Length: > 0 } text)
                 {
-                    sb.Append(text.Data);
+                    if (first is not null)
+                    {
+                        return JoinText(first, text);
+                    }
+                    first = text;
                 }
             }
-            return sb.ToString();
+
+            return first?.Data ?? string.Empty;
         }
         set
         {
@@ -1648,6 +1663,44 @@ public abstract class Node : EventTarget
                 AppendChild(document is null
                     ? new Text(value)
                     : document.CreateTextNode(value));
+            }
+        }
+    }
+
+    // Keep only the source nodes during the walk. A second tree walk would
+    // visit every intervening element again to copy the text.
+    private string JoinText(Text first, Text second)
+    {
+        var nodes = t_textNodes ?? [];
+        t_textNodes = null;
+        try
+        {
+            nodes.Add(first);
+            var length = first.Length;
+            for (Node? node = second; node is not null; node = node.NextInSubtree(this))
+            {
+                if (node is Text { Length: > 0 } text)
+                {
+                    nodes.Add(text);
+                    length = checked(length + text.Length);
+                }
+            }
+
+            return string.Create(length, nodes, static (target, sources) =>
+            {
+                foreach (var text in sources)
+                {
+                    text.CopyTo(target);
+                    target = target[text.Length..];
+                }
+            });
+        }
+        finally
+        {
+            if (nodes.Capacity <= 4096)
+            {
+                nodes.Clear();
+                t_textNodes = nodes;
             }
         }
     }
@@ -1766,7 +1819,7 @@ public abstract class Node : EventTarget
 
                 // The new document's script realm, if any, takes over the
                 // element's event handler content attributes.
-                if (node is Element adopted && document is not null && !ReferenceEquals(previous, document))
+                if (node is Element adopted && document is not null && !ReferenceEquals(previous, document) && adopted.HasAttributes())
                 {
                     foreach (var attribute in adopted.Attributes)
                     {

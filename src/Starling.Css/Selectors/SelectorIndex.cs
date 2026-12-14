@@ -17,9 +17,10 @@ public sealed class SelectorIndex<T>
     public void Add(SelectorList selectorList, T value)
     {
         ArgumentNullException.ThrowIfNull(selectorList);
-        foreach (var selector in selectorList.Selectors)
+        var selectors = selectorList.Selectors;
+        for (var i = 0; i < selectors.Count; i++)
         {
-            Add(selector, value);
+            Add(selectors[i], value);
         }
     }
 
@@ -29,7 +30,22 @@ public sealed class SelectorIndex<T>
         var pseudo = selector.TargetPseudoElement;
         var entry = new SelectorIndexEntry<T>(selector, value, _sequence++, pseudo);
 
-        foreach (var bucket in BucketsFor(selector))
+        var compound = selector.RightmostCompound;
+        var direct = DirectBucket(compound);
+        if (direct.Kind != BucketKind.Universal)
+        {
+            AddToBucket(direct, entry);
+            return;
+        }
+
+        var buckets = new List<Bucket>();
+        if (!TryAddFunctionalPseudoBuckets(compound, buckets))
+        {
+            _universal.Add(entry);
+            return;
+        }
+
+        foreach (var bucket in buckets)
         {
             AddToBucket(bucket, entry);
         }
@@ -62,26 +78,31 @@ public sealed class SelectorIndex<T>
             return;
         }
 
-        if (!string.IsNullOrEmpty(element.Id) && _ids.TryGetValue(element.Id, out var idEntries))
+        if (_ids.Count != 0 && element.Id is { Length: > 0 } id && _ids.TryGetValue(id, out var idEntries))
         {
             AddEntries(results, seenSequences, idEntries, filterPseudoElement, pseudoElement);
         }
 
-        foreach (var className in element.ClassList)
+        if (_classes.Count != 0 && element.ClassesForMatching is { } classes)
         {
-            if (_classes.TryGetValue(className, out var classEntries))
+            foreach (var className in classes)
             {
-                AddEntries(results, seenSequences, classEntries, filterPseudoElement, pseudoElement);
+                if (_classes.TryGetValue(className, out var classEntries))
+                {
+                    AddEntries(results, seenSequences, classEntries, filterPseudoElement, pseudoElement);
+                }
             }
         }
 
-        // An index loop: the attribute map's enumerator is boxed.
-        var attributes = element.Attributes;
-        for (var i = 0; i < attributes.Count; i++)
+        if (_attributes.Count != 0 && element.HasAttributes())
         {
-            if (_attributes.TryGetValue(attributes[i].Name, out var attributeEntries))
+            var attributes = element.Attributes;
+            for (var i = 0; i < attributes.Count; i++)
             {
-                AddEntries(results, seenSequences, attributeEntries, filterPseudoElement, pseudoElement);
+                if (_attributes.TryGetValue(attributes[i].Name, out var attributeEntries))
+                {
+                    AddEntries(results, seenSequences, attributeEntries, filterPseudoElement, pseudoElement);
+                }
             }
         }
 
@@ -96,7 +117,15 @@ public sealed class SelectorIndex<T>
         }
 
         AddEntries(results, seenSequences, _universal, filterPseudoElement, pseudoElement);
-        results.Sort(static (left, right) => left.Sequence.CompareTo(right.Sequence));
+        // Each bucket is already in source order.
+        for (var i = 1; i < results.Count; i++)
+        {
+            if (results[i - 1].Sequence > results[i].Sequence)
+            {
+                results.Sort(static (left, right) => left.Sequence.CompareTo(right.Sequence));
+                break;
+            }
+        }
     }
 
     private static void AddTo(
@@ -138,126 +167,72 @@ public sealed class SelectorIndex<T>
         }
     }
 
-    private static List<Bucket> BucketsFor(ComplexSelector selector)
+    // Choose the first key of the most selective kind in one pass.
+    private static Bucket DirectBucket(CompoundSelector compound)
     {
-        var buckets = new List<Bucket>();
-        if (TryAddDirectBucket(selector.RightmostCompound, buckets))
+        var best = Bucket.Universal;
+        var simples = compound.SimpleSelectors;
+        for (var i = 0; i < simples.Count; i++)
         {
-            return buckets;
-        }
-
-        if (TryAddFunctionalPseudoBuckets(selector.RightmostCompound, buckets))
-        {
-            return buckets;
-        }
-
-        buckets.Add(Bucket.Universal);
-        return buckets;
-    }
-
-    private static bool TryAddDirectBucket(CompoundSelector compound, List<Bucket> buckets)
-    {
-        foreach (var simple in compound.SimpleSelectors)
-        {
-            if (simple is IdSelector id)
+            switch (simples[i])
             {
-                AddUnique(buckets, new Bucket(BucketKind.Id, id.Id));
-                return true;
+                case IdSelector id:
+                    return new Bucket(BucketKind.Id, id.Id);
+                case ClassSelector cls when best.Kind > BucketKind.Class:
+                    best = new Bucket(BucketKind.Class, cls.ClassName);
+                    break;
+                case AttributeSelector attr when best.Kind > BucketKind.Attribute:
+                    best = new Bucket(BucketKind.Attribute, attr.Name);
+                    break;
+                case TypeSelector type when best.Kind > BucketKind.Tag:
+                    best = new Bucket(BucketKind.Tag, type.LocalName);
+                    break;
+                case PseudoClassSelector { Name: "root" } when best.Kind > BucketKind.Root:
+                    best = new Bucket(BucketKind.Root, null);
+                    break;
             }
         }
-
-        foreach (var simple in compound.SimpleSelectors)
-        {
-            if (simple is ClassSelector @class)
-            {
-                AddUnique(buckets, new Bucket(BucketKind.Class, @class.ClassName));
-                return true;
-            }
-        }
-
-        foreach (var simple in compound.SimpleSelectors)
-        {
-            if (simple is AttributeSelector attribute)
-            {
-                AddUnique(buckets, new Bucket(BucketKind.Attribute, attribute.Name));
-                return true;
-            }
-        }
-
-        foreach (var simple in compound.SimpleSelectors)
-        {
-            if (simple is TypeSelector type)
-            {
-                AddUnique(buckets, new Bucket(BucketKind.Tag, type.LocalName));
-                return true;
-            }
-        }
-
-        foreach (var simple in compound.SimpleSelectors)
-        {
-            if (simple is PseudoClassSelector { Name: "root" })
-            {
-                AddUnique(buckets, new Bucket(BucketKind.Root, null));
-                return true;
-            }
-        }
-
-        return false;
+        return best;
     }
 
     private static bool TryAddFunctionalPseudoBuckets(CompoundSelector compound, List<Bucket> buckets)
     {
-        var start = buckets.Count;
-        foreach (var simple in compound.SimpleSelectors)
+        var found = false;
+        var simples = compound.SimpleSelectors;
+        for (var i = 0; i < simples.Count; i++)
         {
-            if (simple is not PseudoClassSelector { Argument: SelectorList list } pseudo)
+            if (simples[i] is PseudoClassSelector { Name: "is" or "where" or "matches", Argument: SelectorList list })
             {
-                continue;
+                found |= TryAddSelectorListBuckets(list, buckets);
             }
-
-            if (pseudo.Name is not ("is" or "where" or "matches"))
-            {
-                continue;
-            }
-
-            TryAddSelectorListBuckets(list, buckets);
         }
-
-        return buckets.Count > start;
+        return found;
     }
 
     private static bool TryAddSelectorListBuckets(SelectorList list, List<Bucket> buckets)
     {
         var start = buckets.Count;
-        foreach (var selector in list.Selectors)
+        var selectors = list.Selectors;
+        for (var i = 0; i < selectors.Count; i++)
         {
-            var selectorBuckets = new List<Bucket>();
-            if (!TryAddDirectBucket(selector.RightmostCompound, selectorBuckets)
-                && !TryAddFunctionalPseudoBuckets(selector.RightmostCompound, selectorBuckets))
+            var compound = selectors[i].RightmostCompound;
+            var bucket = DirectBucket(compound);
+            if (bucket.Kind != BucketKind.Universal)
             {
-                while (buckets.Count > start)
+                if (!buckets.Contains(bucket))
                 {
-                    buckets.RemoveAt(buckets.Count - 1);
+                    buckets.Add(bucket);
                 }
-
+            }
+            else if (!TryAddFunctionalPseudoBuckets(compound, buckets))
+            {
+                // Every alternative needs a key. Keep keys from earlier pseudos.
+                buckets.RemoveRange(start, buckets.Count - start);
                 return false;
             }
-
-            foreach (var bucket in selectorBuckets)
-            {
-                AddUnique(buckets, bucket);
-            }
         }
 
-        return buckets.Count > start;
-    }
-
-    private static void AddUnique(List<Bucket> buckets, Bucket bucket)
-    {
-        if (!buckets.Contains(bucket))
-        {
-            buckets.Add(bucket);
-        }
+        return selectors.Count != 0;
     }
 
     private static void AddEntries(
@@ -287,8 +262,8 @@ public sealed class SelectorIndex<T>
         Class,
         Attribute,
         Tag,
-        Universal,
         Root,
+        Universal,
     }
 
     private readonly record struct Bucket(BucketKind Kind, string? Value)

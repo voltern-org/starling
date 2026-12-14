@@ -7,6 +7,9 @@ public sealed class SelectorMatchContext
 {
     public static SelectorMatchContext Default => new();
 
+    // Standalone matches have no pass in which to reuse an element or a result.
+    internal static SelectorMatchContext Empty { get; } = new();
+
     // :has() results, which hold only while the tree is unchanged. A cascade
     // pass takes a fresh memo through ForPass and may match on several threads.
     private ConcurrentDictionary<HasMatchCacheKey, bool>? _hasMatchCache;
@@ -52,23 +55,7 @@ public sealed class SelectorMatchContext
             _hasMatchCache = _hasMatchCache,
         };
 
-    internal SelectorMatchContext WithHasDepth(int depth) => new()
-    {
-        HoveredElement = HoveredElement,
-        ActiveElement = ActiveElement,
-        FocusedElement = FocusedElement,
-        FocusVisible = FocusVisible,
-        TargetElement = TargetElement,
-        ScopeElement = ScopeElement,
-        PseudoElement = PseudoElement,
-        DocumentUrl = DocumentUrl,
-        VisitedHrefs = VisitedHrefs,
-        ShadowHost = ShadowHost,
-        HasDepth = depth,
-        _hasMatchCache = _hasMatchCache,
-    };
-
-    internal SelectorMatchContext WithScope(Element? scope) => new()
+    internal SelectorMatchContext WithScope(Element? scope, bool enterHas = false) => new()
     {
         HoveredElement = HoveredElement,
         ActiveElement = ActiveElement,
@@ -80,7 +67,7 @@ public sealed class SelectorMatchContext
         DocumentUrl = DocumentUrl,
         VisitedHrefs = VisitedHrefs,
         ShadowHost = ShadowHost,
-        HasDepth = HasDepth,
+        HasDepth = enterHas ? HasDepth + 1 : HasDepth,
         _hasMatchCache = _hasMatchCache,
     };
 
@@ -132,6 +119,11 @@ public sealed class SelectorMatchContext
 
     internal void SetHasMatch(Element scope, SelectorList list, bool matched)
     {
+        if (ReferenceEquals(this, Empty))
+        {
+            return;
+        }
+
         var memo = _hasMatchCache ?? Interlocked.CompareExchange(ref _hasMatchCache, new(), null) ?? _hasMatchCache;
         memo[new HasMatchCacheKey(scope, list, HasDepth)] = matched;
     }
@@ -185,7 +177,7 @@ public static class SelectorMatcher
     {
         ArgumentNullException.ThrowIfNull(selectorList);
         ArgumentNullException.ThrowIfNull(element);
-        context ??= new SelectorMatchContext();
+        context ??= SelectorMatchContext.Empty;
         var selectors = selectorList.Selectors;
         for (var i = 0; i < selectors.Count; i++)
         {
@@ -201,7 +193,7 @@ public static class SelectorMatcher
     {
         ArgumentNullException.ThrowIfNull(selector);
         ArgumentNullException.ThrowIfNull(element);
-        context ??= new SelectorMatchContext();
+        context ??= SelectorMatchContext.Empty;
         return MatchWithResult(selector, element, context).Matched;
     }
 
@@ -213,7 +205,7 @@ public static class SelectorMatcher
     {
         ArgumentNullException.ThrowIfNull(selector);
         ArgumentNullException.ThrowIfNull(element);
-        context ??= new SelectorMatchContext();
+        context ??= SelectorMatchContext.Empty;
         if (selector.Parts.Count == 0)
         {
             return SelectorMatchResult.NoMatch;
@@ -404,7 +396,7 @@ public static class SelectorMatcher
     {
         ArgumentNullException.ThrowIfNull(selector);
         ArgumentNullException.ThrowIfNull(element);
-        context ??= new SelectorMatchContext();
+        context ??= SelectorMatchContext.Empty;
         return MatchesCompound(selector, element, context);
     }
 
@@ -458,7 +450,7 @@ public static class SelectorMatcher
             IdSelector id => element.Id.Equals(id.Id, StringComparison.Ordinal),
             // HasToken skips Contains's argument check: a class name with whitespace
             // simply matches no token.
-            ClassSelector @class => element.ClassList.HasToken(@class.ClassName),
+            ClassSelector @class => element.ClassesForMatching?.HasToken(@class.ClassName) == true,
             AttributeSelector attribute => MatchesAttribute(attribute, element),
             PseudoClassSelector pseudo => MatchesPseudoClass(pseudo, element, context),
             PseudoElementSelector => true, // handled at complex-selector level
@@ -484,6 +476,11 @@ public static class SelectorMatcher
 
     private static bool MatchesAttribute(AttributeSelector selector, Element element)
     {
+        if (!element.HasAttributes())
+        {
+            return false;
+        }
+
         // Selectors 4 §6.1: the name is ASCII case-insensitive only for an HTML
         // element in an HTML document.
         var html = element.Namespace == Element.HtmlNamespace && (element.OwnerDocument?.IsHtml ?? true);
@@ -532,16 +529,33 @@ public static class SelectorMatcher
         return selector.Operator switch
         {
             AttributeOperator.Equals => actual.Equals(expected, comparison),
-            AttributeOperator.Includes => actual
-                .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Contains(expected, ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal),
-            AttributeOperator.DashMatch => actual.Equals(expected, comparison) ||
-                actual.StartsWith(expected + "-", comparison),
+            AttributeOperator.Includes => ContainsAttributeWord(actual, expected, comparison),
+            AttributeOperator.DashMatch => actual.StartsWith(expected, comparison) &&
+                (actual.Length == expected.Length || actual[expected.Length] == '-'),
             AttributeOperator.Prefix => actual.StartsWith(expected, comparison),
             AttributeOperator.Suffix => actual.EndsWith(expected, comparison),
             AttributeOperator.Substring => actual.Contains(expected, comparison),
             _ => false,
         };
+    }
+
+    private static bool ContainsAttributeWord(ReadOnlySpan<char> value, ReadOnlySpan<char> expected, StringComparison comparison)
+    {
+        int start = 0;
+        for (int i = 0; i < value.Length; i++)
+        {
+            if (!char.IsWhiteSpace(value[i]))
+            {
+                continue;
+            }
+
+            if (i > start && value[start..i].Equals(expected, comparison))
+            {
+                return true;
+            }
+            start = i + 1;
+        }
+        return start < value.Length && value[start..].Equals(expected, comparison);
     }
 
     private static bool MatchesPseudoClass(
@@ -673,24 +687,24 @@ public static class SelectorMatcher
             return pattern.Matches(ElementIndex(element, ofType, fromEnd));
         }
 
-        // "of S" form: index counts only siblings matching S.
-        var siblings = fromEnd
-            ? ElementSiblingsFromEnd(element)
-            : ElementSiblingsFromStart(element);
-        var index = 0;
-        foreach (var sibling in siblings)
+        // Only matching siblings on the counting side contribute to the index.
+        if (element.ParentNode is null || !Matches(ofSelector, element, context))
+        {
+            return false;
+        }
+
+        var index = 1;
+        var sibling = fromEnd ? NextElementSibling(element) : PreviousElementSibling(element);
+        while (sibling is not null)
         {
             if (Matches(ofSelector, sibling, context))
             {
                 index++;
             }
 
-            if (sibling == element)
-            {
-                return Matches(ofSelector, element, context) && pattern.Matches(index);
-            }
+            sibling = fromEnd ? NextElementSibling(sibling) : PreviousElementSibling(sibling);
         }
-        return false;
+        return pattern.Matches(index);
     }
 
     private static bool MatchesHas(object? argument, Element element, SelectorMatchContext context)
@@ -710,84 +724,85 @@ public static class SelectorMatcher
             return cached;
         }
 
-        var childContext = context.WithHasDepth(context.HasDepth + 1).WithScope(element);
-
-        foreach (var selector in list.Selectors)
+        SelectorMatchContext? scoped = null;
+        var selectors = list.Selectors;
+        for (var i = 0; i < selectors.Count; i++)
         {
+            var selector = selectors[i];
             if (selector.Parts.Count == 0)
             {
                 continue;
             }
 
-            var search = ElementsForHas(element, selector);
-            foreach (var candidate in search)
+            // Only pseudo-classes can observe a different scope or :has() depth.
+            var searchContext = NeedsHasScope(selector)
+                ? scoped ??= context.WithScope(element, enterHas: true)
+                : context;
+            if (MatchesRelative(selector, element, searchContext))
             {
-                if (MatchesScoped(selector, candidate, element, childContext))
-                {
-                    context.SetHasMatch(element, list, true);
-                    return true;
-                }
+                context.SetHasMatch(element, list, true);
+                return true;
             }
         }
+
         context.SetHasMatch(element, list, false);
         return false;
     }
 
-    private static IEnumerable<Element> ElementsForHas(Element scope, ComplexSelector selector)
+    private static bool NeedsHasScope(ComplexSelector selector)
     {
-        var leading = selector.Parts[0].CombinatorFromPrevious;
-        var onePart = selector.Parts.Count == 1;
-        return leading switch
+        var parts = selector.Parts;
+        for (var i = 0; i < parts.Count; i++)
         {
-            SelectorCombinator.Child when onePart => ChildElements(scope),
-            SelectorCombinator.NextSibling when onePart => SingleElement(NextElementSibling(scope)),
-            SelectorCombinator.SubsequentSibling when onePart => NextElementSiblings(scope),
-            SelectorCombinator.NextSibling or SelectorCombinator.SubsequentSibling =>
-                NextElementSiblingsAndDescendants(scope),
-            _ => scope.Descendants().OfType<Element>(),
-        };
-    }
-
-    private static IEnumerable<Element> ChildElements(Element scope)
-    {
-        for (var child = scope.FirstChild; child is not null; child = child.NextSibling)
-        {
-            if (child is Element childElement)
+            var simples = parts[i].Compound.SimpleSelectors;
+            for (var j = 0; j < simples.Count; j++)
             {
-                yield return childElement;
+                if (simples[j] is PseudoClassSelector)
+                {
+                    return true;
+                }
             }
         }
+
+        return false;
     }
 
-    private static IEnumerable<Element> SingleElement(Element? element)
+    private static bool MatchesRelative(ComplexSelector selector, Element scope, SelectorMatchContext context)
     {
-        if (element is not null)
+        var first = selector.Parts[0];
+        var leading = first.CombinatorFromPrevious;
+        var last = selector.Parts.Count - 1;
+        if (last == 0 && leading is SelectorCombinator.Child or SelectorCombinator.NextSibling or SelectorCombinator.SubsequentSibling)
         {
-            yield return element;
-        }
-    }
-
-    private static IEnumerable<Element> NextElementSiblingsAndDescendants(Element scope)
-    {
-        for (var sibling = NextElementSibling(scope); sibling is not null; sibling = NextElementSibling(sibling))
-        {
-            yield return sibling;
-            foreach (var d in sibling.Descendants().OfType<Element>())
+            // The walk itself satisfies the combinator. Do not search backwards
+            // again for the anchor on every subsequent sibling.
+            var candidate = leading == SelectorCombinator.Child ? scope.FirstElementChild : NextElementSibling(scope);
+            while (candidate is not null)
             {
-                yield return d;
+                if (MatchesCompound(first.Compound, candidate, context))
+                {
+                    return true;
+                }
+
+                if (leading == SelectorCombinator.NextSibling)
+                {
+                    break;
+                }
+                candidate = NextElementSibling(candidate);
+            }
+            return false;
+        }
+
+        var siblings = leading is SelectorCombinator.NextSibling or SelectorCombinator.SubsequentSibling;
+        var boundary = siblings ? scope.ParentNode : scope;
+        for (var node = siblings ? scope.NextSibling : scope.FirstChild; node is not null; node = node.NextInSubtree(boundary))
+        {
+            if (node is Element candidate && MatchScopedFrom(selector, last, candidate, scope, context))
+            {
+                return true;
             }
         }
-    }
-
-    /// <summary>Match a selector whose leftmost combinator is anchored to <paramref name="scope"/>.</summary>
-    private static bool MatchesScoped(
-        ComplexSelector selector,
-        Element element,
-        Element scope,
-        SelectorMatchContext context)
-    {
-        // Walk right-to-left like MatchesFrom but stop when the leftmost part anchors against scope.
-        return MatchScopedFrom(selector, selector.Parts.Count - 1, element, scope, context);
+        return false;
     }
 
     private static bool MatchScopedFrom(
@@ -1146,12 +1161,6 @@ public static class SelectorMatcher
         return index;
     }
 
-    private static IEnumerable<Element> ElementSiblingsFromStart(Element element)
-        => element.ParentNode?.ChildNodes.OfType<Element>() ?? [];
-
-    private static IEnumerable<Element> ElementSiblingsFromEnd(Element element)
-        => ElementSiblingsFromStart(element).Reverse();
-
     private static bool SameType(Element left, Element right)
         => left.Namespace == right.Namespace &&
            left.LocalName.Equals(right.LocalName, StringComparison.OrdinalIgnoreCase);
@@ -1318,13 +1327,5 @@ public static class SelectorMatcher
         }
 
         return null;
-    }
-
-    private static IEnumerable<Element> NextElementSiblings(Element element)
-    {
-        for (var sibling = NextElementSibling(element); sibling is not null; sibling = NextElementSibling(sibling))
-        {
-            yield return sibling;
-        }
     }
 }

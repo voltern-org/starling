@@ -8,13 +8,32 @@ public static class CssValueParser
     public static CssValue Parse(IReadOnlyList<CssComponentValue> values)
     {
         ArgumentNullException.ThrowIfNull(values);
-        if (values is [var single] && single is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
+        return Parse(new ComponentValues(values));
+    }
+
+    private static CssValue Parse(ComponentValues values)
+    {
+        CssValue? first = null;
+        List<CssValue>? multiple = null;
+        for (int i = 0; i < values.Length; i++)
         {
-            return ParseComponentValue(single);
+            if (values[i] is CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            {
+                continue;
+            }
+
+            var value = ParseComponentValue(values[i]);
+            if (first is null)
+            {
+                first = value;
+            }
+            else
+            {
+                (multiple ??= [first]).Add(value);
+            }
         }
 
-        var parsed = ParseComponents(values);
-        return parsed.Count == 1 ? parsed[0] : new CssValueList(parsed);
+        return multiple is not null ? new CssValueList(multiple) : first ?? new CssValueList(new List<CssValue>());
     }
 
     public static IReadOnlyList<CssValue> ParseList(IReadOnlyList<CssComponentValue> values)
@@ -43,11 +62,20 @@ public static class CssValueParser
         {
             CssTokenValue token => ParseToken(token.Token),
             CssFunction function => ParseFunction(function),
-            CssSimpleBlock block => new CssFunctionValue(
-                block.StartToken.ToString(),
-                block.Values.Select(ParseComponentValue).ToList()),
+            CssSimpleBlock block => ParseBlock(block),
             _ => new CssKeyword("initial"),
         };
+
+    private static CssFunctionValue ParseBlock(CssSimpleBlock block)
+    {
+        var items = new List<CssValue>(block.Values.Count);
+        for (int i = 0; i < block.Values.Count; i++)
+        {
+            items.Add(ParseComponentValue(block.Values[i]));
+        }
+
+        return new CssFunctionValue(block.StartToken.ToString(), items);
+    }
 
     private static CssValue ParseToken(CssToken token)
         => token.Type switch
@@ -95,32 +123,9 @@ public static class CssValueParser
     private static CssValue ParseFunction(CssFunction function)
     {
         var name = function.Name.ToLowerInvariant();
-        if (name == "var")
+        if (name is "var" or "env" or "attr")
         {
-            return ParseVar(function.Values);
-        }
-
-        if (name == "env")
-        {
-            return ParseEnv(function.Values);
-        }
-
-        if (name == "attr")
-        {
-            return ParseAttr(function.Values);
-        }
-
-        if (name == "url")
-        {
-            // `url("…")` tokenizes as a function token (`url(` + string +
-            // `)`) rather than a `<url-token>`. Unify both shapes to CssUrl
-            // so downstream property handling doesn't need to special-case
-            // quoted vs. bare URLs.
-            var args = SplitArguments(function.Values).ToList();
-            if (args.Count > 0 && Parse(args[0]) is CssString s)
-            {
-                return new CssUrl(s.Value);
-            }
+            return ParseSubstitution(name, new ComponentValues(function.Values));
         }
 
         if (IsMathFunction(name))
@@ -143,7 +148,21 @@ public static class CssValueParser
             }
         }
 
-        return new CssFunctionValue(name, SplitArguments(function.Values).Select(Parse).ToList());
+        var input = new ComponentValues(function.Values);
+        int position = 0;
+        var first = Parse(input.ReadArgument(ref position));
+        if (name == "url" && first is CssString url)
+        {
+            return new CssUrl(url.Value);
+        }
+
+        var arguments = new List<CssValue>(1 + input.ArgumentCount(position)) { first };
+        while (position <= input.Length)
+        {
+            arguments.Add(Parse(input.ReadArgument(ref position)));
+        }
+
+        return new CssFunctionValue(name, arguments);
     }
 
     private static bool IsMathFunction(string name)
@@ -178,66 +197,48 @@ public static class CssValueParser
         => name is "rgb" or "rgba" or "hsl" or "hsla" or "hwb"
             or "lab" or "lch" or "oklab" or "oklch" or "color" or "color-mix";
 
-    private static CssVarReference ParseVar(IReadOnlyList<CssComponentValue> values)
+    private static CssValue ParseSubstitution(string function, ComponentValues values)
     {
-        var args = SplitArguments(values).ToList();
-        var name = args.Count > 0
-            ? args[0].OfType<CssTokenValue>().FirstOrDefault(v => v.Token.Type == CssTokenType.Ident)?.Token.Value
-            : null;
-        var fallback = args.Count > 1 ? Parse(args[1]) : null;
-        return new CssVarReference(name ?? string.Empty, fallback);
-    }
-
-    private static CssEnvReference ParseEnv(IReadOnlyList<CssComponentValue> values)
-    {
-        var args = SplitArguments(values).ToList();
-        var name = args.Count > 0
-            ? args[0].OfType<CssTokenValue>().FirstOrDefault(v => v.Token.Type == CssTokenType.Ident)?.Token.Value
-            : null;
-        var indexCount = args.Count > 0
-            ? args[0].Count(v => v is not CssTokenValue { Token.Type: CssTokenType.Whitespace }) - 1
-            : 0;
-        var fallback = args.Count > 1 ? Parse(args[1]) : null;
-        return new CssEnvReference(name ?? string.Empty, fallback, Math.Max(indexCount, 0));
-    }
-
-    private static CssAttrReference ParseAttr(IReadOnlyList<CssComponentValue> values)
-    {
-        var args = SplitArguments(values).ToList();
-        if (args.Count == 0)
+        int position = 0;
+        var first = values.ReadArgument(ref position);
+        string? name = null;
+        string? type = null;
+        int components = 0;
+        int tokens = 0;
+        for (int i = 0; i < first.Length; i++)
         {
-            return new CssAttrReference(string.Empty, null, null);
-        }
-        // First argument: name [type-or-unit]
-        var firstTokens = args[0]
-            .Where(v => v is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
-            .OfType<CssTokenValue>()
-            .Select(v => v.Token)
-            .ToList();
-        var attrName = firstTokens.FirstOrDefault(t => t.Type == CssTokenType.Ident).Value ?? string.Empty;
-        var typeOrUnit = firstTokens
-            .Skip(1)
-            .FirstOrDefault(t => t.Type is CssTokenType.Ident or CssTokenType.Percentage or CssTokenType.Dimension)
-            .Value;
-        var fallback = args.Count > 1 ? Parse(args[1]) : null;
-        return new CssAttrReference(attrName, string.IsNullOrEmpty(typeOrUnit) ? null : typeOrUnit, fallback);
-    }
-
-    private static IEnumerable<IReadOnlyList<CssComponentValue>> SplitArguments(IReadOnlyList<CssComponentValue> values)
-    {
-        var current = new List<CssComponentValue>();
-        foreach (var value in values)
-        {
-            if (value is CssTokenValue { Token.Type: CssTokenType.Comma })
+            var item = first[i];
+            if (item is CssTokenValue { Token.Type: CssTokenType.Whitespace })
             {
-                yield return current;
-                current = [];
                 continue;
             }
 
-            current.Add(value);
+            components++;
+            if (item is not CssTokenValue token)
+            {
+                continue;
+            }
+
+            if (token.Token.Type == CssTokenType.Ident)
+            {
+                name ??= token.Token.Value;
+            }
+
+            if (function == "attr" && tokens > 0 && token.Token.Type is CssTokenType.Ident or CssTokenType.Percentage or CssTokenType.Dimension)
+            {
+                type ??= token.Token.Value;
+            }
+
+            tokens++;
         }
 
-        yield return current;
+        name ??= string.Empty;
+        var fallback = position <= values.Length ? Parse(values.ReadArgument(ref position)) : null;
+        return function switch
+        {
+            "var" => new CssVarReference(name, fallback),
+            "env" => new CssEnvReference(name, fallback, Math.Max(components - 1, 0)),
+            _ => new CssAttrReference(name, string.IsNullOrEmpty(type) ? null : type, fallback),
+        };
     }
 }

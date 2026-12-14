@@ -18,6 +18,9 @@ public sealed class CssTokenizer
     private readonly string _source;
     private int _position;
 
+    // Appending more source can extend an unterminated string, URL or comment.
+    internal bool HasUnclosedToken { get; private set; }
+
     public CssTokenizer(string source)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -33,6 +36,11 @@ public sealed class CssTokenizer
         for (var i = 0; i < source.Length; i++)
         {
             var c = source[i];
+            if (char.IsHighSurrogate(c) && i + 1 < source.Length && char.IsLowSurrogate(source[i + 1]))
+            {
+                i++;
+                continue;
+            }
             if (c is '\r' or '\f' or '\0' || char.IsSurrogate(c))
             {
                 needsWork = true;
@@ -227,55 +235,57 @@ public sealed class CssTokenizer
             _position++;
         }
 
-        return new CssToken(CssTokenType.Whitespace, _source[start.._position]);
+        var value = _position == start + 1 && _source[start] == ' ' ? " " : _source[start.._position];
+        return new CssToken(CssTokenType.Whitespace, value);
     }
+
+    // Unescaped tokens need only the final string. Copy runs to a builder
+    // when an escape or line continuation interrupts the source text.
+    private string FinishValue(StringBuilder? builder, int start, int end)
+        => builder is null ? _source[start..end] : builder.Append(_source.AsSpan(start, end - start)).ToString();
 
     private CssToken ConsumeString(char ending)
     {
-        var value = new StringBuilder();
+        StringBuilder? builder = null;
+        var start = _position;
         while (!IsEnd)
         {
-            var c = Peek();
-            if (c == ending)
+            // Preprocessing has already normalized CR and FF to LF.
+            var offset = _source.AsSpan(_position).IndexOfAny(ending, '\\', '\n');
+            if (offset < 0)
+            {
+                _position = _source.Length;
+                break;
+            }
+
+            _position += offset;
+            if (Peek() == ending)
+            {
+                var value = FinishValue(builder, start, _position);
+                _position++;
+                return new CssToken(CssTokenType.String, value);
+            }
+            if (Peek() == '\n')
+            {
+                return new CssToken(CssTokenType.BadString, FinishValue(builder, start, _position));
+            }
+
+            builder ??= new StringBuilder();
+            builder.Append(_source.AsSpan(start, _position - start));
+            _position++;
+            if (Peek() == '\n')
             {
                 _position++;
-                return new CssToken(CssTokenType.String, value.ToString());
             }
-            if (c is '\n' or '\r' or '\f')
+            else if (!IsEnd)
             {
-                return new CssToken(CssTokenType.BadString, value.ToString());
+                ConsumeEscape(builder);
             }
-
-            if (c == '\\')
-            {
-                if (_position + 1 >= _source.Length)
-                {
-                    _position++;
-                    continue;
-                }
-                var next = Peek(1);
-                if (next is '\n' or '\r' or '\f')
-                {
-                    // \<newline> in a string is a line continuation per spec §4.3.5.
-                    _position++; // backslash
-                    if (Peek() == '\r' && Peek(1) == '\n')
-                    {
-                        _position++;
-                    }
-
-                    _position++;
-                    continue;
-                }
-                _position++; // backslash
-                value.Append(ConsumeEscape());
-                continue;
-            }
-
-            _position++;
-            value.Append(c);
+            start = _position;
         }
 
-        return new CssToken(CssTokenType.String, value.ToString());
+        HasUnclosedToken = true;
+        return new CssToken(CssTokenType.String, FinishValue(builder, start, _position));
     }
 
     private CssToken ConsumeNumeric()
@@ -312,7 +322,7 @@ public sealed class CssTokenizer
             ConsumeDigits();
         }
 
-        var numberText = _source[start.._position];
+        var numberText = _source.AsSpan(start, _position - start);
         var number = double.Parse(numberText, CultureInfo.InvariantCulture);
         if (Peek() == '%')
         {
@@ -358,33 +368,32 @@ public sealed class CssTokenizer
             return new CssToken(CssTokenType.Function, "url");
         }
 
-        var value = new StringBuilder();
+        StringBuilder? builder = null;
+        var start = _position;
         while (!IsEnd)
         {
             var c = Peek();
-            if (c == ')')
+            if (c == ')' || IsCssWhitespace(c))
             {
-                _position++;
-                return new CssToken(CssTokenType.Url, value.ToString());
-            }
-
-            if (IsCssWhitespace(c))
-            {
-                while (!IsEnd && IsCssWhitespace(Peek()))
+                var end = _position;
+                while (IsCssWhitespace(Peek()))
                 {
                     _position++;
                 }
 
-                if (IsEnd || Peek() == ')')
+                if (!IsEnd && Peek() != ')')
                 {
-                    if (!IsEnd)
-                    {
-                        _position++;
-                    }
-
-                    return new CssToken(CssTokenType.Url, value.ToString());
+                    return ConsumeBadUrlRemnants();
                 }
-                return ConsumeBadUrlRemnants();
+                if (!IsEnd)
+                {
+                    _position++;
+                }
+                else
+                {
+                    HasUnclosedToken = true;
+                }
+                return new CssToken(CssTokenType.Url, FinishValue(builder, start, end));
             }
 
             if (c is '"' or '\'' or '(' || IsNonPrintable(c))
@@ -394,20 +403,23 @@ public sealed class CssTokenizer
 
             if (c == '\\')
             {
-                if (StartsValidEscape())
+                if (!StartsValidEscape())
                 {
-                    _position++;
-                    value.Append(ConsumeEscape());
-                    continue;
+                    return ConsumeBadUrlRemnants();
                 }
-                return ConsumeBadUrlRemnants();
+                builder ??= new StringBuilder();
+                builder.Append(_source.AsSpan(start, _position - start));
+                _position++;
+                ConsumeEscape(builder);
+                start = _position;
+                continue;
             }
 
             _position++;
-            value.Append(c);
         }
 
-        return new CssToken(CssTokenType.Url, value.ToString());
+        HasUnclosedToken = true;
+        return new CssToken(CssTokenType.Url, FinishValue(builder, start, _position));
     }
 
     private CssToken ConsumeBadUrlRemnants()
@@ -417,79 +429,86 @@ public sealed class CssTokenizer
             var c = Read();
             if (c == ')')
             {
-                break;
+                return new CssToken(CssTokenType.BadUrl);
             }
 
             if (c == '\\' && _position < _source.Length && _source[_position] is not ('\n' or '\r' or '\f'))
             {
-                ConsumeEscape();
+                ConsumeEscape(null);
             }
         }
+        HasUnclosedToken = true;
         return new CssToken(CssTokenType.BadUrl);
     }
 
     private string ConsumeName()
     {
-        var builder = new StringBuilder();
+        StringBuilder? builder = null;
+        var start = _position;
         while (true)
         {
-            var c = Peek();
-            if (IsName(c))
+            while (IsName(Peek()))
             {
                 _position++;
-                builder.Append(c);
-                continue;
             }
-            if (c == '\\' && StartsValidEscape())
+            if (!StartsValidEscape())
             {
-                _position++;
-                builder.Append(ConsumeEscape());
-                continue;
+                return FinishValue(builder, start, _position);
             }
-            break;
+
+            builder ??= new StringBuilder();
+            builder.Append(_source.AsSpan(start, _position - start));
+            _position++;
+            ConsumeEscape(builder);
+            start = _position;
         }
-        return builder.ToString();
     }
 
-    private string ConsumeEscape()
+    private void ConsumeEscape(StringBuilder? builder)
     {
         if (IsEnd)
         {
-            return "�";
+            builder?.Append('�');
+            return;
         }
 
         var c = Read();
         if (IsHex(c))
         {
-            Span<char> hex = stackalloc char[6];
-            hex[0] = c;
-            var count = 1;
-            while (count < 6 && IsHex(Peek()))
+            var start = _position - 1;
+            while (_position - start < 6 && IsHex(Peek()))
             {
-                hex[count++] = _source[_position++];
-            }
-
-            if (IsCssWhitespace(Peek()))
-            {
-                // Spec: a single trailing whitespace after a hex escape is consumed (CRLF as one).
-                if (Peek() == '\r' && Peek(1) == '\n')
-                {
-                    _position++;
-                }
-
                 _position++;
             }
 
-            var code = uint.Parse(hex[..count], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            if (code == 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF))
+            var hex = _source.AsSpan(start, _position - start);
+            if (IsCssWhitespace(Peek()))
             {
-                return "�";
+                _position++;
             }
 
-            return char.ConvertFromUtf32((int)code);
+            if (builder is null)
+            {
+                return;
+            }
+
+            var code = int.Parse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            if (code == 0 || !Rune.IsValid(code))
+            {
+                builder.Append('�');
+            }
+            else if (code <= char.MaxValue)
+            {
+                builder.Append((char)code);
+            }
+            else
+            {
+                builder.Append(char.ConvertFromUtf32(code));
+            }
+            return;
         }
 
-        return c.ToString();
+        builder?.Append(c);
     }
 
     private bool StartsValidEscape(int offset = 0)
@@ -499,8 +518,7 @@ public sealed class CssTokenizer
         return first == '\\' && second is not ('\n' or '\r' or '\f');
     }
 
-    private static bool IsHex(char c)
-        => char.IsAsciiDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    private static bool IsHex(char c) => char.IsAsciiHexDigit(c);
 
     // CSS Syntax 3 §4.2: U+0000..U+0008, U+000B, U+000E..U+001F, U+007F.
     private static bool IsNonPrintable(char c)
@@ -518,6 +536,7 @@ public sealed class CssTokenizer
     {
         _position += 2;
         var end = _source.IndexOf("*/", _position, StringComparison.Ordinal);
+        HasUnclosedToken = end < 0;
         _position = end < 0 ? _source.Length : end + 2;
     }
 
@@ -552,8 +571,7 @@ public sealed class CssTokenizer
     }
 
     private bool StartsWith(string value)
-        => _position + value.Length <= _source.Length &&
-           string.CompareOrdinal(_source, _position, value, 0, value.Length) == 0;
+        => _source.AsSpan(_position).StartsWith(value, StringComparison.Ordinal);
 
     private bool IsEnd => _position >= _source.Length;
 

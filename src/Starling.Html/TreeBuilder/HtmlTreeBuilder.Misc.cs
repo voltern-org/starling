@@ -11,7 +11,7 @@ public sealed partial class HtmlTreeBuilder
         switch (token)
         {
             case CharacterToken { CodePoint: 0 }: return;
-            case CharacterToken c: InsertCharacter(CodePointToString(c.CodePoint)); return;
+            case CharacterToken c: InsertCharacter(c.CodePoint); return;
             case CommentToken comment: InsertComment(comment); return;
             case DoctypeToken: return;
             case StartTagToken { Name: "html" }: HandleInBody(token); return;
@@ -217,7 +217,7 @@ public sealed partial class HtmlTreeBuilder
         switch (token)
         {
             case CharacterToken c when IsWhitespaceChar(c.CodePoint):
-                InsertCharacter(CodePointToString(c.CodePoint));
+                InsertCharacter(c.CodePoint);
                 return;
             case CommentToken comment: InsertComment(comment); return;
             case DoctypeToken: return;
@@ -256,7 +256,7 @@ public sealed partial class HtmlTreeBuilder
         switch (token)
         {
             case CharacterToken c when IsWhitespaceChar(c.CodePoint):
-                InsertCharacter(CodePointToString(c.CodePoint));
+                InsertCharacter(c.CodePoint);
                 return;
             case CommentToken comment: InsertComment(comment); return;
             case DoctypeToken: return;

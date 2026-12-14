@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
@@ -982,7 +983,7 @@ internal sealed class GridLayout
     // grid-template-areas (css-grid-1 §7.3)
     // ====================================================================
 
-    private readonly record struct AreaRect(int R0, int R1, int C0, int C1);
+    private readonly record struct AreaRect(int R0, int R1, int C0, int C1, int CellCount);
 
     private sealed class AreaMap
     {
@@ -998,81 +999,63 @@ internal sealed class GridLayout
     /// </summary>
     private static AreaMap? ParseAreas(CssValue? value)
     {
-        List<string>? rows = null;
-        switch (value)
+        AreaMap? map = null;
+        if (value is CssString single)
         {
-            case CssString s:
-                rows = [s.Value];
-                break;
-            case CssValueList list:
-                foreach (var v in list.Values)
-                {
-                    if (v is CssString rs)
-                    {
-                        (rows ??= new List<string>(list.Values.Count)).Add(rs.Value);
-                    }
-                }
-
-                break;
+            map = new AreaMap();
+            AddRow(map, single.Value);
         }
-        if (rows is null || rows.Count == 0)
+        else if (value is CssValueList list)
         {
-            return null;
-        }
-
-        var tokens = new string[rows.Count][];
-        var cols = 0;
-        for (var r = 0; r < rows.Count; r++)
-        {
-            tokens[r] = rows[r].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (tokens[r].Length > cols)
+            for (var i = 0; i < list.Values.Count; i++)
             {
-                cols = tokens[r].Length;
-            }
-        }
-        if (cols == 0)
-        {
-            return null;
-        }
-
-        var map = new AreaMap { Rows = rows.Count, Cols = cols };
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var r = 0; r < tokens.Length; r++)
-        {
-            var rowTokens = tokens[r];
-            for (var c = 0; c < rowTokens.Length; c++)
-            {
-                var name = rowTokens[c];
-                if (name.Length == 0 || name[0] == '.')
+                if (list.Values[i] is CssString row)
                 {
-                    continue; // null cell token
-                }
-
-                if (map.Areas.TryGetValue(name, out var rect))
-                {
-                    map.Areas[name] = new AreaRect(
-                        Math.Min(rect.R0, r), Math.Max(rect.R1, r),
-                        Math.Min(rect.C0, c), Math.Max(rect.C1, c));
-                    counts[name]++;
-                }
-                else
-                {
-                    map.Areas[name] = new AreaRect(r, r, c, c);
-                    counts[name] = 1;
+                    AddRow(map ??= new AreaMap(), row.Value);
                 }
             }
         }
 
-        // Rectangle validation: a name's cell count must fill its bounding box.
-        foreach (var (name, rect) in map.Areas)
+        if (map is null || map.Cols == 0)
         {
-            var area = (rect.R1 - rect.R0 + 1) * (rect.C1 - rect.C0 + 1);
-            if (counts[name] != area)
+            return null;
+        }
+
+        // A name's cell count must fill its bounding box.
+        foreach (var rect in map.Areas.Values)
+        {
+            if (rect.CellCount != (rect.R1 - rect.R0 + 1) * (rect.C1 - rect.C0 + 1))
             {
                 return null;
             }
         }
         return map;
+
+        static void AddRow(AreaMap map, ReadOnlySpan<char> text)
+        {
+            var names = map.Areas.GetAlternateLookup<ReadOnlySpan<char>>();
+            var row = map.Rows++;
+            var column = 0;
+            // An empty separator set splits on Unicode whitespace.
+            foreach (var range in text.SplitAny(ReadOnlySpan<char>.Empty))
+            {
+                var name = text[range];
+                if (name.IsEmpty)
+                {
+                    continue;
+                }
+
+                if (name[0] != '.')
+                {
+                    ref var rect = ref CollectionsMarshal.GetValueRefOrAddDefault(names, name, out var exists);
+                    rect = exists
+                        ? new AreaRect(rect.R0, row, Math.Min(rect.C0, column), Math.Max(rect.C1, column), rect.CellCount + 1)
+                        : new AreaRect(row, row, column, column, 1);
+                }
+                column++;
+            }
+            map.Cols = Math.Max(map.Cols, column);
+        }
     }
 
     // ====================================================================

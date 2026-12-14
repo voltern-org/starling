@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Starling.Html.Tokenizer;
 
 /// <summary>WHATWG HTML named character-reference table.</summary>
@@ -5,27 +7,19 @@ public static class NamedCharacterReferences
 {
     public readonly record struct Match(int Length, int CodePoint1, int? CodePoint2);
 
+    // The longest name is "CounterClockwiseContourIntegral;" including its semicolon.
+    internal const int MaxNameLength = 32;
+
     public static Match? FindLongest(ReadOnlySpan<char> input)
     {
-        Match? best = null;
-        foreach (var (name, cp1, cp2) in Table)
+        for (int length = Math.Min(input.Length, MaxNameLength); length > 0; length--)
         {
-            if (input.Length < name.Length)
+            if (ByName.TryGetValue(input[..length], out var match))
             {
-                continue;
-            }
-
-            if (!input.StartsWith(name))
-            {
-                continue;
-            }
-
-            if (best is null || name.Length > best.Value.Length)
-            {
-                best = new Match(name.Length, cp1, cp2);
+                return match;
             }
         }
-        return best;
+        return null;
     }
 
     internal static ReadOnlySpan<(string Name, int Cp1, int? Cp2)> Entries => Table;
@@ -2264,4 +2258,9 @@ public static class NamedCharacterReferences
         ("zwj;", 0x200D, null),
         ("zwnj;", 0x200C, null),
     ];
+
+    private static readonly FrozenDictionary<string, Match>.AlternateLookup<ReadOnlySpan<char>> ByName =
+        Table.ToFrozenDictionary(static entry => entry.Name,
+            static entry => new Match(entry.Name.Length, entry.Cp1, entry.Cp2), StringComparer.Ordinal)
+            .GetAlternateLookup<ReadOnlySpan<char>>();
 }

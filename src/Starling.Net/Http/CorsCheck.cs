@@ -16,13 +16,11 @@ public static class CorsCheck
         ArgumentNullException.ThrowIfNull(requestOrigin);
 
         // A header that appears more than once fails, like a combined list would.
-        var allowOrigins = responseHeaders.GetAll("Access-Control-Allow-Origin");
-        if (allowOrigins.Count != 1)
+        if (responseHeaders.GetSingle("Access-Control-Allow-Origin") is not { } allowOrigin)
         {
             return false;
         }
 
-        var allowOrigin = allowOrigins[0];
         if (!credentialsIncluded && allowOrigin == "*")
         {
             return true;
@@ -38,7 +36,6 @@ public static class CorsCheck
             return true;
         }
 
-        var allowCredentials = responseHeaders.GetAll("Access-Control-Allow-Credentials");
-        return allowCredentials.Count == 1 && allowCredentials[0] == "true";
+        return responseHeaders.GetSingle("Access-Control-Allow-Credentials") == "true";
     }
 }

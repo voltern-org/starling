@@ -30,7 +30,19 @@ internal abstract class ReadableStreamGenericReader(JsRealm realm)
 /// <summary><see href="https://streams.spec.whatwg.org/#default-reader-class"/>.</summary>
 internal sealed class ReadableStreamDefaultReader(JsRealm realm) : ReadableStreamGenericReader(realm)
 {
-    public List<ReadRequest> ReadRequests { get; } = [];
+    public Queue<ReadRequest> ReadRequests { get; private set; } = new();
+
+    // A callback can reenter the reader and must see an empty request queue.
+    public Queue<ReadRequest> TakeReadRequests()
+    {
+        var pending = ReadRequests;
+        if (pending.Count > 0)
+        {
+            ReadRequests = new();
+        }
+
+        return pending;
+    }
 
     /// <summary>The <c>read()</c> method.</summary>
     public JsPromise Read()
@@ -64,7 +76,19 @@ internal sealed class ReadableStreamDefaultReader(JsRealm realm) : ReadableStrea
 /// <summary><see href="https://streams.spec.whatwg.org/#byob-reader-class"/>.</summary>
 internal sealed class ReadableStreamBYOBReader(JsRealm realm) : ReadableStreamGenericReader(realm)
 {
-    public List<ReadIntoRequest> ReadIntoRequests { get; } = [];
+    public Queue<ReadIntoRequest> ReadIntoRequests { get; private set; } = new();
+
+    // A callback can reenter the reader and must see an empty request queue.
+    public Queue<ReadIntoRequest> TakeReadIntoRequests()
+    {
+        var pending = ReadIntoRequests;
+        if (pending.Count > 0)
+        {
+            ReadIntoRequests = new();
+        }
+
+        return pending;
+    }
 
     /// <summary>The <c>read(view, options)</c> method, after argument conversion.</summary>
     public JsPromise Read(JsObject view, ulong min)
@@ -196,9 +220,7 @@ internal static partial class ReadableStreamOps
 
     public static void ReadableStreamBYOBReaderErrorReadIntoRequests(ReadableStreamBYOBReader reader, JsValue e)
     {
-        var readIntoRequests = reader.ReadIntoRequests.ToArray();
-        reader.ReadIntoRequests.Clear();
-        foreach (var readIntoRequest in readIntoRequests)
+        foreach (var readIntoRequest in reader.TakeReadIntoRequests())
         {
             readIntoRequest.ErrorSteps(e);
         }
@@ -231,9 +253,7 @@ internal static partial class ReadableStreamOps
 
     public static void ReadableStreamDefaultReaderErrorReadRequests(ReadableStreamDefaultReader reader, JsValue e)
     {
-        var readRequests = reader.ReadRequests.ToArray();
-        reader.ReadRequests.Clear();
-        foreach (var readRequest in readRequests)
+        foreach (var readRequest in reader.TakeReadRequests())
         {
             readRequest.ErrorSteps(e);
         }

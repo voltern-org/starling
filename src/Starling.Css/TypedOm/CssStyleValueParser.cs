@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
 using System.Text;
 using Starling.Css.Geometry;
 using Starling.Css.Parser;
@@ -15,19 +16,19 @@ namespace Starling.Css.TypedOm;
 /// </summary>
 internal static class CssStyleValueParser
 {
-    private static readonly HashSet<string> ColorProperties = new(StringComparer.Ordinal)
-    {
+    private static readonly FrozenSet<string> ColorProperties = FrozenSet.ToFrozenSet(
+    [
         "accent-color", "background-color", "border-block-end-color", "border-block-start-color",
         "border-bottom-color", "border-inline-end-color", "border-inline-start-color", "border-left-color",
         "border-right-color", "border-top-color", "caret-color", "color", "column-rule-color", "fill",
         "flood-color", "lighting-color", "outline-color", "stop-color", "stroke", "text-decoration-color",
         "text-emphasis-color",
-    };
+    ], StringComparer.Ordinal);
 
-    private static readonly HashSet<string> ImageProperties = new(StringComparer.Ordinal)
-    {
+    private static readonly FrozenSet<string> ImageProperties = FrozenSet.ToFrozenSet(
+    [
         "background-image", "border-image-source", "list-style-image", "mask-image", "-webkit-mask-image",
-    };
+    ], StringComparer.Ordinal);
 
     /// <summary>Throws <see cref="CssTypeError"/> when the property is unknown or the text is not a valid value for it.</summary>
     public static IReadOnlyList<CssStyleValue> Parse(string property, string cssText, bool multiple)

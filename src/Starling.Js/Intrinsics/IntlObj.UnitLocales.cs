@@ -15,29 +15,38 @@ public static partial class IntlObj
     private readonly record struct UnitPatterns(string One, string Few, string Other);
 
     private static readonly FrozenDictionary<string, UnitLocaleNumbers> UnitLocaleNumbersByLocale = ParseUnitLocaleTable(
-        CldrUnitLocaleNumbers, 1, f => new UnitLocaleNumbers(f[1], f[2], int.Parse(f[3], CultureInfo.InvariantCulture), f[4]));
+        CldrUnitLocaleNumbers, static f => (f[0], new UnitLocaleNumbers(f[1], f[2], int.Parse(f[3], CultureInfo.InvariantCulture), f[4])));
 
-    private static readonly FrozenDictionary<string, ListPatterns> UnitListPatternsByLocale =
-        ParseUnitLocaleTable(CldrUnitListPatterns, 2, f => new ListPatterns(f[2], f[3], f[4]));
+    private static readonly FrozenDictionary<(string Language, string Style), ListPatterns> UnitListPatternsByLocale =
+        ParseUnitLocaleTable(CldrUnitListPatterns, static f => ((f[0], f[1]), new ListPatterns(f[2], f[3], f[4])));
 
-    private static readonly FrozenDictionary<string, UnitPatterns> DurationUnitPatternsByKey =
-        ParseUnitLocaleTable(CldrDurationUnitPatterns, 3, f => new UnitPatterns(f[3], f[4], f[5]));
+    private static readonly FrozenDictionary<(string Language, string Unit, string Display), UnitPatterns> DurationUnitPatternsByKey =
+        ParseUnitLocaleTable(CldrDurationUnitPatterns, static f => ((f[0], f[1], f[2]), new UnitPatterns(f[3], f[4], f[5])));
 
     private static readonly FrozenSet<string> DurationFormatLocales =
         UnitLocaleNumbersByLocale.Keys.Append("en").ToFrozenSet(StringComparer.Ordinal);
 
-    /// <summary>Reads a generated "field|field;field|field" table keyed by its
-    /// first <paramref name="keyFields"/> fields joined with |.</summary>
-    private static FrozenDictionary<string, T> ParseUnitLocaleTable<T>(string data, int keyFields, Func<string[], T> parse)
+    // These generated tables have five or six fields per row. Keep the individual keys for lookup.
+    private static FrozenDictionary<TKey, T> ParseUnitLocaleTable<TKey, T>(string data,
+        Func<ReadOnlySpan<string>, (TKey Key, T Value)> parse) where TKey : notnull
     {
-        var map = new Dictionary<string, T>(StringComparer.Ordinal);
-        foreach (var entry in data.Split(';'))
+        var map = new Dictionary<TKey, T>();
+        var fields = new string[6];
+        var source = data.AsSpan();
+        foreach (var line in source.Split(';'))
         {
-            var fields = entry.Split('|');
-            map.Add(string.Join('|', fields, 0, keyFields), parse(fields));
+            var entry = source[line];
+            int count = 0;
+            foreach (var field in entry.Split('|'))
+            {
+                fields[count++] = entry[field].ToString();
+            }
+
+            var (key, value) = parse(fields.AsSpan(0, count));
+            map.Add(key, value);
         }
 
-        return map.ToFrozenDictionary(StringComparer.Ordinal);
+        return map.ToFrozenDictionary();
     }
 
     private static string LanguageOf(string locale)
@@ -64,7 +73,7 @@ public static partial class IntlObj
         // CLDR sr: one is i%10=1 and i%100≠11 without fraction digits, else the
         // same test on f; few is 2..4 outside 12..14 likewise.
         var digits = fracDigits.Length == 0 ? intDigits : fracDigits;
-        var mod100 = int.Parse(digits.Length > 2 ? digits[^2..] : digits, CultureInfo.InvariantCulture);
+        var mod100 = int.Parse(digits.AsSpan(Math.Max(0, digits.Length - 2)), CultureInfo.InvariantCulture);
         var mod10 = mod100 % 10;
         if (mod10 == 1 && mod100 != 11)
         {
@@ -78,7 +87,7 @@ public static partial class IntlObj
     /// pattern; false when the locale carries no pattern for the unit.</summary>
     private static bool TryDurationUnitAffixes(string g, string unit, string display, string plural, List<NumPart> prefix, List<NumPart> suffix)
     {
-        if (!DurationUnitPatternsByKey.TryGetValue(g + "|" + unit + "|" + display, out var forms))
+        if (!DurationUnitPatternsByKey.TryGetValue((g, unit, display), out var forms))
         {
             return false;
         }

@@ -102,8 +102,10 @@ internal static class TableBoxes
     /// rejects in one anonymous box of <paramref name="wrapperDisplay"/>.</summary>
     private static void WrapRuns(Box.Box parent, Func<string?, bool> proper, string wrapperDisplay)
     {
-        var children = parent.Children.ToList();
-        parent.Children.Clear();
+        // A wrapper takes the place of its first child, so the output
+        // never overtakes the unread children.
+        var children = parent.Children;
+        var written = 0;
         Box.Box? wrapper = null;
         for (var index = 0; index < children.Count; index++)
         {
@@ -111,7 +113,11 @@ internal static class TableBoxes
             if (proper(Display(child)))
             {
                 wrapper = null;
-                Append(parent, child);
+                if (written != index)
+                {
+                    children[written] = child;
+                }
+                written++;
                 continue;
             }
 
@@ -138,11 +144,12 @@ internal static class TableBoxes
             if (wrapper is null)
             {
                 wrapper = NewAnonymous(parent, wrapperDisplay);
-                Append(parent, wrapper);
+                children[written++] = wrapper;
             }
 
-            Append(wrapper, child);
+            wrapper.AppendChild(child);
         }
+        children.RemoveRange(written, children.Count - written);
 
         // Whitespace that trails the last content of a wrapper is not content.
         if (wrapper is not null)
@@ -158,75 +165,57 @@ internal static class TableBoxes
     /// a table part in an anonymous table. Whitespace inside a run joins it.</summary>
     private static void WrapMisparented(Box.Box parent)
     {
-        var any = false;
-        foreach (var child in parent.Children)
+        var children = parent.Children;
+        var written = 0;
+        var index = 0;
+        while (index < children.Count)
         {
-            if (IsTableInternal(Display(child)) && !IsOutOfFlow(child))
+            var child = children[index];
+            if (!NeedsTable(child))
             {
-                any = true;
-                break;
-            }
-        }
-
-        if (!any)
-        {
-            return;
-        }
-
-        var children = parent.Children.ToList();
-        parent.Children.Clear();
-        Box.Box? table = null;
-        var pendingWhitespace = new List<Box.Box>();
-        foreach (var child in children)
-        {
-            if (IsTableInternal(Display(child)) && !IsOutOfFlow(child))
-            {
-                if (table is null)
+                if (written != index)
                 {
-                    FlushTo(parent, pendingWhitespace);
-                    table = NewAnonymous(parent, "table");
-                    Append(parent, table);
+                    children[written] = child;
+                }
+                written++;
+                index++;
+                continue;
+            }
+
+            var table = NewAnonymous(parent, "table");
+            children[written++] = table;
+            table.AppendChild(child);
+            index++;
+            while (index < children.Count)
+            {
+                // Only whitespace followed by another table part belongs
+                // to this wrapper. Leave trailing whitespace in the parent.
+                var next = index;
+                while (next < children.Count && IsWhitespace(children[next]))
+                {
+                    next++;
+                }
+                if (next == children.Count || !NeedsTable(children[next]))
+                {
+                    break;
                 }
 
-                FlushTo(table, pendingWhitespace);
-                Append(table, child);
-            }
-            else if (table is not null && IsWhitespace(child))
-            {
-                pendingWhitespace.Add(child);
-            }
-            else
-            {
-                table = null;
-                FlushTo(parent, pendingWhitespace);
-                Append(parent, child);
+                while (index <= next)
+                {
+                    table.AppendChild(children[index++]);
+                }
             }
         }
+        children.RemoveRange(written, children.Count - written);
 
-        FlushTo(parent, pendingWhitespace);
-    }
-
-    private static void FlushTo(Box.Box target, List<Box.Box> boxes)
-    {
-        foreach (var box in boxes)
-        {
-            Append(target, box);
-        }
-
-        boxes.Clear();
-    }
-
-    private static void Append(Box.Box parent, Box.Box child)
-    {
-        child.Parent = parent;
-        parent.Children.Add(child);
+        static bool NeedsTable(Box.Box child) => IsTableInternal(Display(child)) && !IsOutOfFlow(child);
     }
 
     private static BlockBox NewAnonymous(Box.Box parent, string display)
     {
         var style = parent.Style?.ForAnonymousChild().WithOverrides(
             new Dictionary<PropertyId, CssValue> { [PropertyId.Display] = new CssKeyword(display) });
-        return new BlockBox(style, element: null);
+        return new BlockBox(style, element: null) { Parent = parent };
     }
 
     private static readonly SearchValues<char> CollapsibleWhiteSpace = SearchValues.Create(" \t\n\r");

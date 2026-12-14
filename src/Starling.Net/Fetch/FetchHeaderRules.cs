@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
 using System.Collections.Frozen;
+using System.Globalization;
 using Starling.Net.Http;
 
 namespace Starling.Net.Fetch;
@@ -28,7 +30,9 @@ public static class FetchHeaderRules
 
     /// <summary>A forbidden method: <c>CONNECT</c>, <c>TRACE</c> or <c>TRACK</c>,
     /// in any case.</summary>
-    public static bool IsForbiddenMethod(string method) =>
+    public static bool IsForbiddenMethod(string method) => IsForbiddenMethod(method.AsSpan());
+
+    private static bool IsForbiddenMethod(ReadOnlySpan<char> method) =>
         method.Equals("CONNECT", StringComparison.OrdinalIgnoreCase)
         || method.Equals("TRACE", StringComparison.OrdinalIgnoreCase)
         || method.Equals("TRACK", StringComparison.OrdinalIgnoreCase);
@@ -36,25 +40,12 @@ public static class FetchHeaderRules
     /// <summary>"Normalize" a method: the six standard methods are upper-cased,
     /// any other method is kept as given.</summary>
     public static string NormalizeMethod(string method) =>
-        NormalizedMethods.Contains(method) ? method.ToUpperInvariant() : method;
+        NormalizedMethods.TryGetValue(method, out var normalized) ? normalized : method;
 
     /// <summary>True when <paramref name="method"/> is an HTTP token.</summary>
     public static bool IsMethod(string method)
     {
-        if (method.Length == 0)
-        {
-            return false;
-        }
-
-        foreach (var c in method)
-        {
-            if (!IsTokenChar(c))
-            {
-                return false;
-            }
-        }
-
-        return true;
+        return MimeTypeRecord.IsToken(method);
     }
 
     public static bool IsCorsSafelistedMethod(string method) => method is "GET" or "HEAD" or "POST";
@@ -95,9 +86,10 @@ public static class FetchHeaderRules
             return false;
         }
 
-        foreach (var method in SplitList(value))
+        var methods = value.AsSpan();
+        foreach (var range in methods.Split(','))
         {
-            if (IsForbiddenMethod(method))
+            if (IsForbiddenMethod(methods[range].Trim(" \t")))
             {
                 return true;
             }
@@ -130,60 +122,75 @@ public static class FetchHeaderRules
             return false;
         }
 
-        switch (name.ToLowerInvariant())
+        if (name.Equals("accept", StringComparison.OrdinalIgnoreCase))
         {
-            case "accept":
-                return !value.AsSpan().ContainsAny(CorsUnsafeBytes.AsSpan());
-            case "accept-language":
-            case "content-language":
-                foreach (var c in value)
-                {
-                    if (!(char.IsAsciiLetterOrDigit(c) || c is ' ' or '*' or ',' or '-' or '.' or ';' or '='))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            case "content-type":
-                if (value.AsSpan().ContainsAny(CorsUnsafeBytes.AsSpan()))
-                {
-                    return false;
-                }
-
-                return MimeEssence(value) is "application/x-www-form-urlencoded" or "multipart/form-data" or "text/plain";
-            case "range":
-                return IsSimpleRange(value);
-            default:
-                return false;
+            return !value.AsSpan().ContainsAny(CorsUnsafeBytes);
         }
+
+        if (name.Equals("accept-language", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("content-language", StringComparison.OrdinalIgnoreCase))
+        {
+            return !value.AsSpan().ContainsAnyExcept(LanguageBytes);
+        }
+
+        if (name.Equals("content-type", StringComparison.OrdinalIgnoreCase))
+        {
+            if (value.AsSpan().ContainsAny(CorsUnsafeBytes))
+            {
+                return false;
+            }
+
+            var essence = EssenceSpan(value);
+            return essence.Equals("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)
+                || essence.Equals("multipart/form-data", StringComparison.OrdinalIgnoreCase)
+                || essence.Equals("text/plain", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return name.Equals("range", StringComparison.OrdinalIgnoreCase) && IsSimpleRange(value);
     }
 
     /// <summary>The CORS-unsafe request-header names of <paramref name="headers"/>:
     /// lower-cased, sorted and without duplicates.</summary>
     public static IReadOnlyList<string> CorsUnsafeRequestHeaderNames(HttpHeaders headers)
     {
-        var unsafeNames = new SortedSet<string>(StringComparer.Ordinal);
-        var potentiallyUnsafe = new SortedSet<string>(StringComparer.Ordinal);
+        HashSet<string>? unsafeNames = null;
         var safelistedSize = 0;
-        foreach (var (name, value) in headers)
+        foreach (var (name, value) in headers.Fields)
         {
-            if (!IsCorsSafelistedRequestHeader(name, value))
+            if (IsCorsSafelistedRequestHeader(name, value))
             {
-                unsafeNames.Add(name.ToLowerInvariant());
-                continue;
+                safelistedSize += value.Length;
             }
-
-            potentiallyUnsafe.Add(name.ToLowerInvariant());
-            safelistedSize += value.Length;
+            else
+            {
+                (unsafeNames ??= new(StringComparer.OrdinalIgnoreCase)).Add(name);
+            }
         }
 
+        // Only an over-budget request needs the safelisted names as well.
         if (safelistedSize > 1024)
         {
-            unsafeNames.UnionWith(potentiallyUnsafe);
+            unsafeNames ??= new(StringComparer.OrdinalIgnoreCase);
+            foreach (var header in headers.Fields)
+            {
+                unsafeNames.Add(header.Key);
+            }
         }
 
-        return [.. unsafeNames];
+        if (unsafeNames is null)
+        {
+            return [];
+        }
+
+        var result = new string[unsafeNames.Count];
+        var index = 0;
+        foreach (var name in unsafeNames)
+        {
+            result[index++] = name.ToLowerInvariant();
+        }
+
+        Array.Sort(result, StringComparer.Ordinal);
+        return result;
     }
 
     /// <summary>A CORS-safelisted response-header name given the names of
@@ -211,22 +218,60 @@ public static class FetchHeaderRules
     public static List<string> ExtractListValues(HttpHeaders headers, string name)
     {
         var values = new List<string>();
-        foreach (var field in headers.GetAll(name))
+        var parts = ListValues(headers, name);
+        while (parts.MoveNext())
         {
-            values.AddRange(SplitList(field));
+            values.Add(parts.CurrentString);
         }
 
         return values;
     }
 
-    private static IEnumerable<string> SplitList(string value)
+    internal static bool HasNoSniff(HttpHeaders headers)
     {
-        foreach (var part in value.Split(','))
+        var parts = ListValues(headers, "X-Content-Type-Options");
+        return parts.MoveNext() && parts.Current.Equals("nosniff", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static ListValueEnumerator ListValues(HttpHeaders headers, string name) => new(headers.Fields, name);
+
+    internal ref struct ListValueEnumerator(ReadOnlySpan<KeyValuePair<string, string>> fields, string name)
+    {
+        private readonly ReadOnlySpan<KeyValuePair<string, string>> _fields = fields;
+        private ReadOnlySpan<char> _remaining;
+        private int _index = -1;
+
+        public readonly ListValueEnumerator GetEnumerator() => this;
+
+        public ReadOnlySpan<char> Current { get; private set; }
+
+        public readonly string CurrentString => Current.Length == _fields[_index].Value.Length
+            ? _fields[_index].Value
+            : Current.ToString();
+
+        public bool MoveNext()
         {
-            var trimmed = part.Trim(' ', '\t');
-            if (trimmed.Length > 0)
+            while (true)
             {
-                yield return trimmed;
+                while (_remaining.IsEmpty)
+                {
+                    if (++_index >= _fields.Length)
+                    {
+                        return false;
+                    }
+                    if (_fields[_index].Key.Equals(name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _remaining = _fields[_index].Value.AsSpan();
+                    }
+                }
+
+                var comma = _remaining.IndexOf(',');
+                Current = (comma < 0 ? _remaining : _remaining[..comma]).Trim(" \t");
+                _remaining = comma < 0 ? default : _remaining[(comma + 1)..];
+                if (!Current.IsEmpty)
+                {
+                    return true;
+                }
             }
         }
     }
@@ -235,28 +280,33 @@ public static class FetchHeaderRules
     /// does not start with a <c>type/subtype</c> pair of tokens.</summary>
     public static string? MimeEssence(string value)
     {
-        var semicolon = value.IndexOf(';', StringComparison.Ordinal);
-        var essence = (semicolon < 0 ? value : value[..semicolon]).Trim(' ', '\t', '\r', '\n');
-        var slash = essence.IndexOf('/', StringComparison.Ordinal);
-        if (slash <= 0 || slash == essence.Length - 1)
+        var essence = EssenceSpan(value);
+        var slash = essence.IndexOf('/');
+        if (slash <= 0 || !MimeTypeRecord.IsToken(essence[..slash]) || !MimeTypeRecord.IsToken(essence[(slash + 1)..]))
         {
             return null;
         }
 
-        foreach (var c in essence)
+        if (essence.Length == value.Length)
         {
-            if (c != '/' && !IsTokenChar(c))
-            {
-                return null;
-            }
+            return value.ToLowerInvariant();
         }
 
-        return essence.IndexOf('/', slash + 1) >= 0 ? null : essence.ToLowerInvariant();
+        return MimeTypeRecord.LowercaseToken(essence);
     }
 
-    private const string CorsUnsafeBytes =
+    private static ReadOnlySpan<char> EssenceSpan(string value)
+    {
+        var semicolon = value.IndexOf(';', StringComparison.Ordinal);
+        return value.AsSpan(0, semicolon < 0 ? value.Length : semicolon).Trim(" \t\r\n");
+    }
+
+    private static readonly SearchValues<char> LanguageBytes =
+        SearchValues.Create(" *,-.;=0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+
+    private static readonly SearchValues<char> CorsUnsafeBytes = SearchValues.Create(
         "\"():<>?@[\\]{}\u007f\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u000a\u000b\u000c\u000d\u000e\u000f"
-        + "\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f";
+        + "\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f");
 
     private static bool IsSimpleRange(string value)
     {
@@ -274,27 +324,12 @@ public static class FetchHeaderRules
 
         var start = range[..dash];
         var end = range[(dash + 1)..];
-        if (start.Length == 0 || !IsDigits(start) || (end.Length > 0 && !IsDigits(end)))
+        if (start.Length is 0 or > 19 || end.Length > 19 || range.Contains('\0')
+            || !ulong.TryParse(start, NumberStyles.None, CultureInfo.InvariantCulture, out var first))
         {
             return false;
         }
 
-        return end.Length == 0 || ulong.Parse(start, provider: null) <= ulong.Parse(end, provider: null);
+        return end.IsEmpty || (ulong.TryParse(end, NumberStyles.None, CultureInfo.InvariantCulture, out var last) && first <= last);
     }
-
-    private static bool IsDigits(ReadOnlySpan<char> value)
-    {
-        foreach (var c in value)
-        {
-            if (!char.IsAsciiDigit(c))
-            {
-                return false;
-            }
-        }
-
-        return value.Length <= 19;
-    }
-
-    private static bool IsTokenChar(char c) =>
-        char.IsAsciiLetterOrDigit(c) || c is '!' or '#' or '$' or '%' or '&' or '\'' or '*' or '+' or '-' or '.' or '^' or '_' or '`' or '|' or '~';
 }

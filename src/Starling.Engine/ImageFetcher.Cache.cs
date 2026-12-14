@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Collections.Concurrent;
 using Starling.Common.Image;
 using Starling.Dom;
 
@@ -7,124 +6,141 @@ namespace Starling.Engine;
 
 internal sealed partial class ImageFetcher
 {
-    // The decoded images the fetch cache holds, each leased from the page's
-    // pixel budget. An image no element, CSS reference or recent request uses
-    // is released in least-recently-used order when a new image or a canvas
-    // needs room. Release drops the cache's references but not the pixels,
-    // because a display list may still draw them. A canvas object that keeps
-    // an image, such as an ImageBitmap or pattern, holds a lease on the same
-    // charge, which then lasts until that holder lets go too.
-    private readonly ConcurrentDictionary<ImageSource, CacheEntry> _entries = new(ReferenceEqualityComparer.Instance);
+    // All changes to the lookup tables and usage order share this lock.
+    // Fetches can probe _fetched concurrently before checking policy.
     private readonly Lock _cacheLock = new();
-    private long _useClock;
+    private readonly Dictionary<ImageSource, LinkedListNode<CacheEntry>> _entries = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<string, LinkedListNode<CacheEntry>> _byUrl = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _requestedCssUrls = new(StringComparer.Ordinal);
+    private readonly LinkedList<CacheEntry> _usage = [];
 
-    // Advances at each sweep. An entry layout or paint resolved for CSS since
-    // the last sweep counts as in use.
+    // An image that layout or paint resolved for CSS since the last sweep counts as in use.
     private long _cssEpoch;
 
-    private sealed class CacheEntry(ImageSource image, PixelLease lease)
+    private sealed class CacheEntry(string key, ImageSource image, PixelLease lease)
     {
+        public string Key { get; } = key;
         public ImageSource Image { get; } = image;
-
         public PixelLease Lease { get; } = lease;
-
-        public long LastUse;
-
         public long LastCssEpoch = -1;
+        public List<string>? Aliases;
+        public List<WeakReference<Element>>? Claimants;
 
         // An image a one-shot render placed on an element. It lives as long as the page.
         public bool Pinned;
 
         // Decoded but not yet handed to the element or style that asked for it.
         public bool Fresh = true;
-
-        public readonly List<WeakReference<Element>> Claimants = [];
     }
 
-    // Charges a new image to the budget. The budget asks Reclaim for room when
-    // it does not fit. False when it still does not fit.
-    private bool Admit(ImageSource image, long bytes)
+    private bool Admit(string key, FetchedImage fetched, bool indexUrl)
     {
         // A vector image is charged for its raster at the default size, the
-        // same pixels an uncropped ImageBitmap of it shares.
+        // same pixels an uncropped ImageBitmap of it shares. Getting the lease
+        // can call Reclaim, so do this outside the lock.
+        var image = fetched.Image;
         var pixels = image is VectorImage vector ? vector.PixelsAtConcreteSize(300, 150) : image;
-        if (Pixels.TryLease(pixels, bytes) is not { } lease)
+        if (Pixels.TryLease(pixels, image.ByteSize) is not { } lease)
         {
             return false;
         }
 
         lock (_cacheLock)
         {
-            _entries[image] = new CacheEntry(image, lease) { LastUse = ++_useClock };
+            if (_disposed)
+            {
+                lease.Release();
+                return false;
+            }
+
+            var node = _usage.AddLast(new CacheEntry(key, image, lease));
+            _entries.Add(image, node);
+            _fetched[key] = fetched;
+            if (indexUrl)
+            {
+                _byUrl[key] = node;
+            }
         }
 
         return true;
     }
 
-    // The budget's request for room, made on the thread that needs it.
-    private void Reclaim(long needed)
+    private void Touch(LinkedListNode<CacheEntry> node, bool fromCss)
     {
-        if (_disposed)
+        if (node != _usage.Last)
         {
-            return;
+            _usage.Remove(node);
+            _usage.AddLast(node);
         }
 
-        lock (_cacheLock)
+        if (fromCss)
         {
-            Sweep(needed);
-        }
-    }
-
-    private void Touch(ImageSource image, bool fromCss)
-    {
-        if (_entries.TryGetValue(image, out var entry))
-        {
-            lock (_cacheLock)
-            {
-                entry.LastUse = ++_useClock;
-                if (fromCss)
-                {
-                    entry.LastCssEpoch = _cssEpoch;
-                    entry.Fresh = false;
-                }
-            }
+            node.Value.LastCssEpoch = _cssEpoch;
+            node.Value.Fresh = false;
         }
     }
 
     private void Claim(ImageSource image, Element element)
     {
-        if (_entries.TryGetValue(image, out var entry))
+        lock (_cacheLock)
         {
-            lock (_cacheLock)
+            if (!_entries.TryGetValue(image, out var node))
             {
-                entry.LastUse = ++_useClock;
-                entry.Fresh = false;
-                entry.Claimants.RemoveAll(static claimant => !claimant.TryGetTarget(out _));
-                entry.Claimants.Add(new WeakReference<Element>(element));
+                return;
             }
+
+            Touch(node, fromCss: false);
+            node.Value.Fresh = false;
+            var claimants = node.Value.Claimants ??= [];
+            for (var i = claimants.Count - 1; i >= 0; i--)
+            {
+                if (!claimants[i].TryGetTarget(out var target))
+                {
+                    claimants.RemoveAt(i);
+                }
+                else if (ReferenceEquals(target, element))
+                {
+                    return;
+                }
+            }
+
+            claimants.Add(new WeakReference<Element>(element));
         }
     }
 
-    // A CSS image now waits under its url() text for layout to resolve it.
-    private void Settle(ImageSource image)
+    private void Settle(string raw, ImageSource image, bool fromCss)
     {
-        if (_entries.TryGetValue(image, out var entry))
+        lock (_cacheLock)
         {
-            lock (_cacheLock)
+            if (!_entries.TryGetValue(image, out var node))
             {
-                entry.Fresh = false;
+                _requestedCssUrls.Remove(raw);
+                return;
+            }
+
+            var entry = node.Value;
+            if (raw != entry.Key && (!_byUrl.TryGetValue(raw, out var current) || current != node))
+            {
+                (entry.Aliases ??= []).Add(raw);
+                _byUrl[raw] = node;
+            }
+
+            entry.Fresh = false;
+            if (fromCss)
+            {
+                Touch(node, fromCss: true);
             }
         }
     }
 
     private void Pin(ImageSource image)
     {
-        if (_entries.TryGetValue(image, out var entry))
+        lock (_cacheLock)
         {
-            lock (_cacheLock)
+            if (_entries.TryGetValue(image, out var node))
             {
-                entry.Pinned = true;
-                entry.Fresh = false;
+                node.Value.Pinned = true;
+                node.Value.Fresh = false;
             }
         }
     }
@@ -136,48 +152,95 @@ internal sealed partial class ImageFetcher
             return true;
         }
 
-        foreach (var claimant in entry.Claimants)
+        if (entry.Claimants is { } claimants)
         {
-            if (claimant.TryGetTarget(out var element)
-                && ReferenceEquals(HtmlImageElements.CurrentImage(element)?.Image, entry.Image))
+            foreach (var claimant in claimants)
             {
-                return true;
+                if (claimant.TryGetTarget(out var element)
+                    && ReferenceEquals(HtmlImageElements.CurrentImage(element)?.Image, entry.Image))
+                {
+                    return true;
+                }
             }
         }
 
         return false;
     }
 
-    // Releases unused entries in least-recently-used order until the request fits.
-    private void Sweep(long needed)
+    // Drop the least recently used entries until the request fits. Other
+    // holders may keep the same pixels charged after we release our lease.
+    private void Reclaim(long needed)
     {
-        var unused = new Queue<CacheEntry>(_entries.Values.Where(entry => !InUse(entry)).OrderBy(static entry => entry.LastUse));
-        _cssEpoch++;
-        while (unused.Count > 0 && Pixels.UsedBytes + needed > Pixels.CapacityBytes)
+        lock (_cacheLock)
         {
-            Release(unused.Dequeue());
+            if (_disposed)
+            {
+                return;
+            }
+
+            var node = _usage.First;
+            while (node is not null && Pixels.UsedBytes > Pixels.CapacityBytes - needed)
+            {
+                var next = node.Next;
+                if (!InUse(node.Value))
+                {
+                    Release(node);
+                }
+
+                node = next;
+            }
+
+            _cssEpoch++;
         }
     }
 
-    private void Release(CacheEntry entry)
+    private void Release(LinkedListNode<CacheEntry> node)
     {
-        _entries.TryRemove(entry.Image, out _);
+        var entry = node.Value;
+        _usage.Remove(node);
+        _entries.Remove(entry.Image);
         entry.Lease.Release();
-        foreach (var (key, fetched) in _fetched)
+
+        // A parallel decode may have replaced a URL since this entry arrived.
+        if (_fetched.TryGetValue(entry.Key, out var fetched) && ReferenceEquals(fetched.Image, entry.Image))
         {
-            if (ReferenceEquals(fetched.Image, entry.Image))
-            {
-                _fetched.TryRemove(key, out _);
-            }
+            _fetched.TryRemove(entry.Key, out _);
         }
 
-        foreach (var (key, image) in _byUrl)
+        RemoveUrl(entry.Key, node);
+        if (entry.Aliases is { } aliases)
         {
-            if (ReferenceEquals(image, entry.Image))
+            foreach (var raw in aliases)
             {
-                _byUrl.TryRemove(key, out _);
-                _requestedCssUrls.TryRemove(key, out _);
+                RemoveUrl(raw, node);
             }
+        }
+    }
+
+    private void RemoveUrl(string url, LinkedListNode<CacheEntry> node)
+    {
+        if (_byUrl.TryGetValue(url, out var current) && current == node)
+        {
+            _byUrl.Remove(url);
+            _requestedCssUrls.Remove(url);
+        }
+    }
+
+    private void DisposeCache()
+    {
+        lock (_cacheLock)
+        {
+            foreach (var entry in _usage)
+            {
+                (entry.Image as IDisposable)?.Dispose();
+                entry.Lease.Release();
+            }
+
+            _usage.Clear();
+            _entries.Clear();
+            _byUrl.Clear();
+            _fetched.Clear();
+            _requestedCssUrls.Clear();
         }
     }
 }

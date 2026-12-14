@@ -432,11 +432,10 @@ internal sealed partial class InlineLayout
         var ws = WhiteSpaceMode.Resolve(effectiveStyle);
         var letterSpacing = ResolveSpacing(effectiveStyle, PropertyId.LetterSpacing, localFontSize);
         var wordSpacing = ResolveSpacing(effectiveStyle, PropertyId.WordSpacing, localFontSize);
-        var tabSize = ResolveTabSize(effectiveStyle, localFontSize, localSpec);
         var breakMode = ResolveBreakMode(effectiveStyle, _lineStates.Peek().IsMinContentProbe);
         var wrapping = LineBreakRules.CharacterWrappingFor(effectiveStyle);
 
-        var segments = SegmentTokens(run, effectiveStyle, ws, tabSize, localFontSize, localSpec, wrapping);
+        var segments = SegmentTokens(run, effectiveStyle, ws, letterSpacing, localFontSize, localSpec, wrapping);
         var firstFragment = run.Owner.Fragments.Count;
         for (var s = 0; s < segments.Length; s++)
         {
@@ -478,7 +477,7 @@ internal sealed partial class InlineLayout
         TextRun run,
         ComputedStyle? style,
         WhiteSpaceMode ws,
-        double tabSize,
+        double letterSpacing,
         double fontSize,
         FontSpec spec,
         CharacterWrapping wrapping)
@@ -498,20 +497,25 @@ internal sealed partial class InlineLayout
         Token[][] segments = [];
         if (text.Length > 0)
         {
-            // Segment the run into "lines" on forced breaks (preserved newlines),
-            // then split each segment into break-separated tokens. For
-            // collapsing modes the whole run is a single segment with whitespace
-            // collapsed to single spaces.
-            var parts = ws.PreserveNewlines
-                ? SplitOnNewlines(text)
-                : new[] { ws.CollapseSpaces ? NormalizeWhitespace(text) : text };
-            segments = new Token[parts.Length][];
-            for (var i = 0; i < parts.Length; i++)
+            var tabSize = ws.PreserveSpaces && text.Contains('\t') ? ResolveTabSize(style, fontSize, spec) : 0;
+            var justify = style?.Get(PropertyId.TextAlign) is CssKeyword { Name: "justify" }
+                || style?.Get(PropertyId.TextAlignLast) is CssKeyword { Name: "justify" };
+            ShapedRun? space = null;
+            if (ws.PreserveNewlines && text.Contains('\n'))
             {
-                segments[i] = [.. Tokenize(parts[i], ws, tabSize, fontSize, spec,
-                    ResolveSpacing(style, PropertyId.LetterSpacing, fontSize), wrapping,
-                    style?.Get(PropertyId.TextAlign) is CssKeyword { Name: "justify" }
-                    || style?.Get(PropertyId.TextAlignLast) is CssKeyword { Name: "justify" })];
+                // TextTransforms has already handled carriage returns. Empty
+                // segments still force a line break.
+                segments = new Token[text.AsSpan().Count('\n') + 1][];
+                var i = 0;
+                foreach (var range in text.AsSpan().Split('\n'))
+                {
+                    segments[i++] = Tokenize(text[range], ws, tabSize, fontSize, spec, letterSpacing, wrapping, justify, ref space);
+                }
+            }
+            else
+            {
+                var segment = ws.CollapseSpaces && !ws.PreserveNewlines ? NormalizeWhitespace(text) : text;
+                segments = [Tokenize(segment, ws, tabSize, fontSize, spec, letterSpacing, wrapping, justify, ref space)];
             }
         }
 
@@ -873,6 +877,52 @@ internal sealed partial class InlineLayout
         bool IsTab,
         int SpaceCount);
 
+    // Most segments fit inline. A large paragraph only keeps its final
+    // token array. Return temporary storage even when shaping fails.
+    [System.Runtime.CompilerServices.InlineArray(8)]
+    private struct ShortSegment
+    {
+        private Token _first;
+    }
+
+    private ref struct TokenBuffer
+    {
+        private ShortSegment _short;
+        private Token[]? _rented;
+        private int _count;
+
+        public void Add(Token token)
+        {
+            Span<Token> buffer = _rented is null ? _short : _rented;
+            if (_count == buffer.Length)
+            {
+                var larger = ArrayPool<Token>.Shared.Rent(checked(buffer.Length * 2));
+                buffer.CopyTo(larger);
+                if (_rented is not null)
+                {
+                    ArrayPool<Token>.Shared.Return(_rented, clearArray: true);
+                }
+                _rented = larger;
+                buffer = larger;
+            }
+            buffer[_count++] = token;
+        }
+
+        public readonly Token[] ToArray()
+        {
+            ReadOnlySpan<Token> buffer = _rented is null ? _short : _rented;
+            return buffer[.._count].ToArray();
+        }
+
+        public readonly void Dispose()
+        {
+            if (_rented is not null)
+            {
+                ArrayPool<Token>.Shared.Return(_rented, clearArray: true);
+            }
+        }
+    }
+
     /// <summary>
     /// Split a run into tokens honouring the resolved white-space mode, shaping
     /// the whole segment <em>once</em> and slicing each word out of it (the
@@ -883,7 +933,7 @@ internal sealed partial class InlineLayout
     /// spaces are kept verbatim in preserving modes and collapsed to a single
     /// space in collapsing modes (e.g. pre-line).
     /// </summary>
-    private IEnumerable<Token> Tokenize(
+    private Token[] Tokenize(
         string segment,
         WhiteSpaceMode ws,
         double tabSize,
@@ -891,11 +941,12 @@ internal sealed partial class InlineLayout
         FontSpec spec,
         double letterSpacing,
         CharacterWrapping wrapping,
-        bool justify)
+        bool justify,
+        ref ShapedRun? spaceShape)
     {
         if (segment.Length == 0)
         {
-            yield break;
+            return [];
         }
 
         // Collapsed spaces get a separate advance below. Exclude edge spaces
@@ -907,11 +958,15 @@ internal sealed partial class InlineLayout
             content = content.TrimStart(" \t");
         }
         var startOffset = segment.Length - content.Length;
-        var shapingText = ws.CollapseSpaces
-            ? segment.Substring(startOffset, content.TrimEnd(" \t").Length)
-            : segment;
-        var whole = _measurer.Shape(shapingText, fontSize, spec).WithLetterSpacing(shapingText, letterSpacing);
-        var canSlice = whole.GlyphsInSourceOrder && whole.Glyphs.Length == shapingText.Length;
+        var shapingLength = ws.CollapseSpaces ? content.TrimEnd(" \t").Length : content.Length;
+        ShapedRun? whole = null;
+        if (_measurer is not DefaultTextMeasurer && shapingLength > 0)
+        {
+            var shapingText = segment.Substring(startOffset, shapingLength);
+            whole = _measurer.Shape(shapingText, fontSize, spec).WithLetterSpacing(shapingText, letterSpacing);
+        }
+        var sliced = whole is { GlyphsInSourceOrder: true } && whole.Glyphs.Length == shapingLength ? whole : null;
+        using var tokens = new TokenBuffer();
 
         var i = 0;
         while (i < segment.Length)
@@ -920,8 +975,8 @@ internal sealed partial class InlineLayout
             if (ws.PreserveSpaces && c == '\t')
             {
                 // Tab: advance to the next multiple of tab-size (CSS Text 3 §6.4).
-                var tabShape = canSlice ? whole.Slice(i, i + 1) : _measurer.Shape("\t", fontSize, spec);
-                yield return new Token("\t", tabShape, tabSize, IsSpace: true, IsTab: true, SpaceCount: 0);
+                var tabShape = sliced?.Slice(i, i + 1, "\t") ?? _measurer.Shape("\t", fontSize, spec);
+                tokens.Add(new Token("\t", tabShape, tabSize, IsSpace: true, IsTab: true, SpaceCount: 0));
                 i++;
                 continue;
             }
@@ -938,21 +993,21 @@ internal sealed partial class InlineLayout
 
                 if (ws.PreserveSpaces)
                 {
-                    var spaces = segment[start..i];
-                    var shaped = canSlice ? whole.Slice(start, i) : _measurer.Shape(spaces, fontSize, spec).WithLetterSpacing(spaces, letterSpacing);
+                    var spaces = i - start == 1 ? " " : segment[start..i];
+                    var shaped = sliced?.Slice(start, i, spaces) ?? _measurer.Shape(spaces, fontSize, spec).WithLetterSpacing(spaces, letterSpacing);
                     // Without a glyph for every space, the run's advance may
                     // account for only one. Preserve the authored count.
                     var advance = shaped.Glyphs.Length < spaces.Length
-                        ? _measurer.Shape(" ", fontSize, spec).WithLetterSpacing(" ", letterSpacing).Advance * spaces.Length
+                        ? (spaceShape ??= _measurer.Shape(" ", fontSize, spec).WithLetterSpacing(" ", letterSpacing)).Advance * spaces.Length
                         : shaped.Advance;
-                    yield return new Token(spaces, shaped, advance, IsSpace: true, IsTab: false, SpaceCount: spaces.Length);
+                    tokens.Add(new Token(spaces, shaped, advance, IsSpace: true, IsTab: false, SpaceCount: spaces.Length));
                 }
                 else
                 {
                     // Collapsed: a single space; its exact glyph data is unused
                     // by the painter (whitespace-only fragments are skipped).
-                    var shaped = _measurer.Shape(" ", fontSize, spec).WithLetterSpacing(" ", letterSpacing);
-                    yield return new Token(" ", shaped, shaped.Advance, IsSpace: true, IsTab: false, SpaceCount: 1);
+                    var shaped = spaceShape ??= _measurer.Shape(" ", fontSize, spec).WithLetterSpacing(" ", letterSpacing);
+                    tokens.Add(new Token(" ", shaped, shaped.Advance, IsSpace: true, IsTab: false, SpaceCount: 1));
                 }
                 continue;
             }
@@ -963,8 +1018,8 @@ internal sealed partial class InlineLayout
             if (Separates(c, ws))
             {
                 var space = segment.Substring(i, 1);
-                var shaped = canSlice ? whole.Slice(i - startOffset, i + 1 - startOffset) : _measurer.Shape(space, fontSize, spec).WithLetterSpacing(space, letterSpacing);
-                yield return new Token(space, shaped, shaped.Advance, IsSpace: true, IsTab: false, SpaceCount: 0);
+                var shaped = sliced?.Slice(i - startOffset, i + 1 - startOffset, space) ?? _measurer.Shape(space, fontSize, spec).WithLetterSpacing(space, letterSpacing);
+                tokens.Add(new Token(space, shaped, shaped.Advance, IsSpace: true, IsTab: false, SpaceCount: 0));
                 i++;
                 continue;
             }
@@ -1006,24 +1061,19 @@ internal sealed partial class InlineLayout
             }
 
             var word = segment[wordStart..i];
-            var wordShaped = canSlice ? whole.Slice(wordStart - startOffset, i - startOffset) : _measurer.Shape(word, fontSize, spec).WithLetterSpacing(word, letterSpacing);
-            yield return new Token(word, wordShaped, wordShaped.Advance, IsSpace: false, IsTab: false, SpaceCount: 0);
+            var wordShaped = sliced?.Slice(wordStart - startOffset, i - startOffset, word)
+                ?? (word.Length == shapingLength ? whole : null)
+                ?? _measurer.Shape(word, fontSize, spec).WithLetterSpacing(word, letterSpacing);
+            tokens.Add(new Token(word, wordShaped, wordShaped.Advance, IsSpace: false, IsTab: false, SpaceCount: 0));
         }
+
+        return tokens.ToArray();
     }
 
     private static bool Separates(char c, WhiteSpaceMode mode)
         => WhiteSpaceMode.IsOtherSpaceSeparator(c) && (!mode.BreakSpaces || !IsGlueSeparator(c));
 
     private static bool IsGlueSeparator(char c) => c is '\u2007' or '\u202F';
-
-    /// <summary>Split text on \n into forced-line segments, dropping the newlines.</summary>
-    private static string[] SplitOnNewlines(string text)
-    {
-        // Normalize CRLF / CR to LF first so a forced break is a single split.
-        var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal)
-                             .Replace('\r', '\n');
-        return normalized.Split('\n');
-    }
 
     /// <summary>
     /// Resolve <c>letter-spacing</c> / <c>word-spacing</c> to px. The initial
@@ -2862,7 +2912,8 @@ internal sealed partial class InlineLayout
 
             var fontSize = ResolveFontSize(style);
             var spec = ResolveFontSpec(style);
-            var segments = SegmentTokens(run, style, ws, ResolveTabSize(style, fontSize, spec), fontSize, spec, LineBreakRules.CharacterWrappingFor(style));
+            var segments = SegmentTokens(run, style, ws, ResolveSpacing(style, PropertyId.LetterSpacing, fontSize),
+                fontSize, spec, LineBreakRules.CharacterWrappingFor(style));
             if (segments.Length == 0)
             {
                 continue;
@@ -3978,74 +4029,53 @@ internal sealed partial class InlineLayout
 
     private static string DiscardWhitespace(string text)
     {
-        var first = text.AsSpan().IndexOfAny(CollapsibleWhiteSpace);
-        if (first < 0)
+        var count = text.AsSpan().CountAny(CollapsibleWhiteSpace);
+        return count == 0 ? text : string.Create(text.Length - count, text, static (result, source) =>
         {
-            return text;
-        }
-
-        var result = new System.Text.StringBuilder(text.Length);
-        result.Append(text.AsSpan(0, first));
-        foreach (var c in text.AsSpan(first + 1))
-        {
-            if (!CollapsibleWhiteSpace.Contains(c))
+            var next = 0;
+            foreach (var c in source)
             {
-                result.Append(c);
+                if (!CollapsibleWhiteSpace.Contains(c))
+                {
+                    result[next++] = c;
+                }
             }
-        }
-        return result.ToString();
+        });
     }
 
     private static string NormalizeWhitespace(string text)
     {
-        if (text.Length == 0)
+        if (!text.AsSpan().ContainsAny('\t', '\n', '\r') && !text.Contains("  ", StringComparison.Ordinal))
         {
             return text;
         }
 
-        var sb = new System.Text.StringBuilder(text.Length);
-        var prevSpace = false;
+        var length = text.Length;
+        var previousSpace = false;
         foreach (var c in text)
         {
-            if (c is ' ' or '\t' or '\n' or '\r')
+            var space = CollapsibleWhiteSpace.Contains(c);
+            if (space && previousSpace)
             {
-                if (!prevSpace)
-                {
-                    sb.Append(' ');
-                }
-
-                prevSpace = true;
+                length--;
             }
-            else
-            {
-                sb.Append(c);
-                prevSpace = false;
-            }
+            previousSpace = space;
         }
-        return sb.ToString();
-    }
 
-    private static IEnumerable<string> SplitToWords(string text)
-    {
-        // Each word is one or more non-space chars, possibly preceded by a space.
-        var start = 0;
-        for (var i = 0; i < text.Length; i++)
+        return string.Create(length, text, static (result, source) =>
         {
-            if (text[i] == ' ')
+            var next = 0;
+            var previousSpace = false;
+            foreach (var c in source)
             {
-                if (i > start)
+                var space = CollapsibleWhiteSpace.Contains(c);
+                if (!space || !previousSpace)
                 {
-                    yield return text[start..i];
+                    result[next++] = space ? ' ' : c;
                 }
-
-                yield return " ";
-                start = i + 1;
+                previousSpace = space;
             }
-        }
-        if (start < text.Length)
-        {
-            yield return text[start..];
-        }
+        });
     }
 
     private double ResolveFontSize(ComputedStyle? style)

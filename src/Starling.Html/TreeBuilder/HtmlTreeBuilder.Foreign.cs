@@ -35,10 +35,10 @@ public sealed partial class HtmlTreeBuilder
         switch (token)
         {
             case CharacterToken { CodePoint: 0 }:
-                InsertCharacter("�");
+                InsertCharacter('�');
                 return;
             case CharacterToken c:
-                InsertCharacter(CodePointToString(c.CodePoint));
+                InsertCharacter(c.CodePoint);
                 if (!IsWhitespaceChar(c.CodePoint))
                 {
                     _framesetOk = false;

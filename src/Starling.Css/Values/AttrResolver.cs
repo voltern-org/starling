@@ -124,7 +124,7 @@ public static class AttrResolver
             return null;
         }
 
-        if (raw.StartsWith('#') && ColorParser.TryParseHex(raw[1..], out var hex))
+        if (raw.StartsWith('#') && ColorParser.TryParseHex(raw.AsSpan(1), out var hex))
         {
             return hex;
         }

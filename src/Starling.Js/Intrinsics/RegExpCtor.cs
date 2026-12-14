@@ -81,23 +81,24 @@ public static class RegExpCtor
 
             var obj = thisV.AsObject;
             var vm = realm.ActiveVm;
-            var sb = new StringBuilder(8);
-            void Add(string prop, char ch)
+            Span<char> flags = stackalloc char[8];
+            var count = 0;
+            void Add(string prop, char ch, Span<char> destination)
             {
                 if (JsValue.ToBoolean(AbstractOperations.Get(vm, obj, prop)))
                 {
-                    sb.Append(ch);
+                    destination[count++] = ch;
                 }
             }
-            Add("hasIndices", 'd');
-            Add("global", 'g');
-            Add("ignoreCase", 'i');
-            Add("multiline", 'm');
-            Add("dotAll", 's');
-            Add("unicode", 'u');
-            Add("unicodeSets", 'v');
-            Add("sticky", 'y');
-            return JsValue.String(sb.ToString());
+            Add("hasIndices", 'd', flags);
+            Add("global", 'g', flags);
+            Add("ignoreCase", 'i', flags);
+            Add("multiline", 'm', flags);
+            Add("dotAll", 's', flags);
+            Add("unicode", 'u', flags);
+            Add("unicodeSets", 'v', flags);
+            Add("sticky", 'y', flags);
+            return count == 1 ? JsValue.Char(flags[0]) : JsValue.String(new string(flags[..count]));
         });
 
         // Symbol.match / Symbol.replace / Symbol.search / Symbol.split / Symbol.matchAll
@@ -579,7 +580,7 @@ public static class RegExpCtor
 
     // The backtracking matcher can exceed its stack of pending choices; a
     // script sees that as a RangeError, as in other engines.
-    private static bool MatchSpans(JsRealm realm, JsRegExp re, string input, int start, int[] spans)
+    private static bool MatchSpans(JsRealm realm, JsRegExp re, string input, int start, Span<int> spans)
     {
         try
         {
@@ -636,7 +637,7 @@ public static class RegExpCtor
         int captureCount = re.Compiled.CaptureCount;
         int m0s = spanBuffer[0];
         int m0e = spanBuffer[1];
-        var fullMatch = JsValue.String(m0s < 0 ? string.Empty : input.Substring(m0s, m0e - m0s));
+        var fullMatch = m0s < 0 ? JsValue.String(string.Empty) : JsValue.Substring(input, m0s, m0e - m0s);
         JsArray arr;
         if (captureCount == 0)
         {
@@ -650,7 +651,7 @@ public static class RegExpCtor
             {
                 int gs = spanBuffer[i * 2];
                 int ge = spanBuffer[i * 2 + 1];
-                arr.Push(gs < 0 ? JsValue.Undefined : JsValue.String(input.Substring(gs, ge - gs)));
+                arr.Push(gs < 0 ? JsValue.Undefined : JsValue.Substring(input, gs, ge - gs));
             }
         }
 
@@ -787,6 +788,26 @@ public static class RegExpCtor
         return results.Length == 0 ? JsValue.Null : JsValue.Object(results);
     }
 
+    // Keep at most 64 KiB of match offsets per thread, with no script references.
+    private const int MaxCachedBounds = 16 * 1024;
+    [ThreadStatic] private static List<int>? t_matchBounds;
+
+    private static List<int> RentBounds()
+    {
+        var bounds = t_matchBounds ?? new List<int>();
+        t_matchBounds = null;
+        return bounds;
+    }
+
+    private static void ReturnBounds(List<int> bounds)
+    {
+        if (bounds.Capacity <= MaxCachedBounds)
+        {
+            bounds.Clear();
+            t_matchBounds = bounds;
+        }
+    }
+
     // The @@match global fast path. Mirrors Exec's lastIndex bookkeeping exactly
     // (set 0 first, advance to match end per match, empty-match AdvanceStringIndex,
     // reset to 0 on no-match, return null when zero matches). Pushes only the
@@ -798,10 +819,23 @@ public static class RegExpCtor
         // No user code runs during the scan, so only the final lastIndex is
         // observable: 0 after the failed search that ends the scan, or the
         // position after the last match when the matcher throws.
-        var bounds = new List<int>();
+        var bounds = RentBounds();
         try
         {
             re.Compiled.ExecAll(s, 0, fullUnicode, bounds);
+            re.LastIndex = 0;
+            if (bounds.Count == 0)
+            {
+                return JsValue.Null;
+            }
+
+            var results = new JsArray(realm, bounds.Count / 2);
+            for (int i = 0; i < bounds.Count; i += 2)
+            {
+                results.Push(JsValue.Substring(s, bounds[i], bounds[i + 1] - bounds[i]));
+            }
+
+            return JsValue.Object(results);
         }
         catch (RegexBacktrackLimitException ex)
         {
@@ -813,21 +847,10 @@ public static class RegExpCtor
 
             throw new JsThrow(realm.NewRangeError(ex.Message));
         }
-
-        re.LastIndex = 0;
-        if (bounds.Count == 0)
+        finally
         {
-            return JsValue.Null;
+            ReturnBounds(bounds);
         }
-
-        var results = new JsArray(realm, bounds.Count / 2);
-        for (int i = 0; i < bounds.Count; i += 2)
-        {
-            int len = bounds[i + 1] - bounds[i];
-            results.Push(JsValue.String(len == 0 ? string.Empty : s.Substring(bounds[i], len)));
-        }
-
-        return JsValue.Object(results);
     }
 
     // True only when re.exec resolves to the realm's built-in exec and the
@@ -1136,7 +1159,7 @@ public static class RegExpCtor
         }
 
         // Step 14: gather every match through RegExpExec (which calls rx.exec).
-        var results = new List<JsValue>();
+        List<JsObject>? results = null;
         while (true)
         {
             var result = RegExpExec(realm, rx, s);
@@ -1145,7 +1168,7 @@ public static class RegExpCtor
                 break;
             }
 
-            results.Add(result);
+            (results ??= new List<JsObject>(global ? 4 : 1)).Add(result.AsObject);
             if (!global)
             {
                 break;
@@ -1160,11 +1183,15 @@ public static class RegExpCtor
             }
         }
 
-        var sb = new StringBuilder();
-        int nextSourcePosition = 0;
-        foreach (var result in results)
+        if (results is null)
         {
-            var resObj = result.AsObject;
+            return JsValue.String(s);
+        }
+
+        var sb = new StringBuilder(s.Length);
+        int nextSourcePosition = 0;
+        foreach (var resObj in results)
+        {
             // Step 14: every read off the (possibly user-built) result object
             // and every coercion is observable, in spec order.
             int nCaptures = System.Math.Max(0,
@@ -1173,47 +1200,63 @@ public static class RegExpCtor
             int matchLength = matched.Length;
             var rawIndex = ToIntegerObservable(realm, AbstractOperations.Get(vm, resObj, "index"));
             int position = (int)System.Math.Max(0, System.Math.Min(rawIndex, s.Length));
-            var captures = new List<JsValue>(nCaptures);
-            for (var n = 1; n <= nCaptures; n++)
+            var captures = JsVm.RentArgs(nCaptures);
+            try
             {
-                var cap = AbstractOperations.Get(vm, resObj, n.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                captures.Add(cap.IsUndefined ? JsValue.Undefined : JsValue.String(AbstractOperations.ToStringJs(vm, cap)));
-            }
-            var namedCaptures = AbstractOperations.Get(vm, resObj, "groups");
-
-            string replacementText;
-            if (functional)
-            {
-                var fnArgs = new List<JsValue> { JsValue.String(matched) };
-                fnArgs.AddRange(captures);
-                fnArgs.Add(JsValue.Number(position));
-                fnArgs.Add(JsValue.String(s));
-                if (!namedCaptures.IsUndefined)
+                for (var n = 1; n <= nCaptures; n++)
                 {
-                    fnArgs.Add(namedCaptures);
+                    var cap = AbstractOperations.Get(vm, resObj, JsArray.IndexToString((uint)n));
+                    captures[n - 1] = cap.IsUndefined ? JsValue.Undefined : JsValue.String(AbstractOperations.ToStringJs(vm, cap));
+                }
+                var namedCaptures = AbstractOperations.Get(vm, resObj, "groups");
+
+                // An overridden exec can return overlapping matches. Their
+                // replacers and property reads are still observable.
+                var include = position >= nextSourcePosition;
+                var target = include ? sb : new StringBuilder();
+                if (include)
+                {
+                    sb.Append(s, nextSourcePosition, position - nextSourcePosition);
+                    nextSourcePosition = position + matchLength;
                 }
 
-                var r = AbstractOperations.Call(vm, replacement, JsValue.Undefined, fnArgs.ToArray());
-                replacementText = AbstractOperations.ToStringJs(vm, r);
-            }
-            else
-            {
-                // Step 14.k: ToObject(namedCaptures) happens up front (null
-                // groups is a TypeError even when "$<" never appears).
-                if (!namedCaptures.IsUndefined)
+                if (functional)
                 {
-                    namedCaptures = JsValue.Object(AbstractOperations.ToObject(realm, namedCaptures));
+                    var args = JsVm.RentArgs(nCaptures + (namedCaptures.IsUndefined ? 3 : 4));
+                    try
+                    {
+                        args[0] = JsValue.String(matched);
+                        captures.CopyTo(args, 1);
+                        args[nCaptures + 1] = JsValue.Number(position);
+                        args[nCaptures + 2] = JsValue.String(s);
+                        if (!namedCaptures.IsUndefined)
+                        {
+                            args[nCaptures + 3] = namedCaptures;
+                        }
+
+                        var r = AbstractOperations.Call(vm, replacement, JsValue.Undefined, args);
+                        target.Append(AbstractOperations.ToStringJs(vm, r));
+                    }
+                    finally
+                    {
+                        JsVm.ReturnArgs(args);
+                    }
                 }
+                else
+                {
+                    // ToObject(groups) must run even when "$<" never appears.
+                    if (!namedCaptures.IsUndefined)
+                    {
+                        namedCaptures = JsValue.Object(AbstractOperations.ToObject(realm, namedCaptures));
+                    }
 
-                replacementText = GetSubstitution(realm, replStr!, matched, s, position, captures, namedCaptures);
+                    AppendSubstitution(realm, target, replStr!, matched, s, position, captures, namedCaptures);
+                }
+                StringCtor.CheckLength(realm, target);
             }
-
-            if (position >= nextSourcePosition)
+            finally
             {
-                sb.Append(s, nextSourcePosition, position - nextSourcePosition);
-                sb.Append(replacementText);
-                StringCtor.CheckLength(realm, sb);
-                nextSourcePosition = position + matchLength;
+                JsVm.ReturnArgs(captures);
             }
         }
         if (nextSourcePosition < s.Length)
@@ -1252,31 +1295,59 @@ public static class RegExpCtor
             }
         }
 
-        var spans = ArrayPool<int>.Shared.Rent(2 * (captureCount + 1));
+        var substitute = replStr?.Contains('$') == true;
+        // Even a pattern matching every boundary fits in the cached offsets.
+        // Stream longer inputs to avoid an unbounded table of matches.
+        if (global && !functional && !substitute && s.Length < MaxCachedBounds / 2)
+        {
+            return ReplaceLiteral(realm, re, s, replStr!, fullUnicode);
+        }
+
+        var width = 2 * (captureCount + 1);
+        var spans = ArrayPool<int>.Shared.Rent(width);
         try
         {
             StringBuilder? sb = null;
-            int nextSourcePosition = 0;
-            int pos = 0;
-            // §22.2.6.11 collects every match before it calls a replacer, so a
-            // replacer that recompiles the RegExp cannot change later matches.
-            var collected = functional ? new List<int[]>() : null;
-            while (MatchSpans(realm, re, s, pos, spans))
+            var nextSourcePosition = 0;
+            var pos = 0;
+            var used = 0;
+            while (pos <= s.Length)
             {
-                int matchStart = spans[0], matchEnd = spans[1];
-                int matchLen = matchEnd - matchStart;
-                if (collected is not null)
+                // A callback can recompile the expression. Write each match
+                // directly into the snapshot and call script only after the scan.
+                if (spans.Length - used < width)
                 {
-                    collected.Add(spans.AsSpan(0, 2 * (captureCount + 1)).ToArray());
+                    var larger = ArrayPool<int>.Shared.Rent(checked(used + width));
+                    spans.AsSpan(0, used).CopyTo(larger);
+                    ArrayPool<int>.Shared.Return(spans);
+                    spans = larger;
+                }
+
+                var match = spans.AsSpan(used, width);
+                if (!MatchSpans(realm, re, s, pos, match))
+                {
+                    break;
+                }
+
+                int matchStart = match[0], matchEnd = match[1];
+                if (functional)
+                {
+                    used += width;
                 }
                 else
                 {
-                    // Forward scan ⇒ matchStart >= nextSourcePosition always.
                     sb ??= new StringBuilder(s.Length + 16);
                     sb.Append(s, nextSourcePosition, matchStart - nextSourcePosition);
-                    sb.Append(GetSubstitutionFast(realm, replStr!, s, matchStart, matchEnd, spans, captureCount));
+                    if (substitute)
+                    {
+                        AppendSubstitutionFast(realm, sb, replStr!, s, match);
+                    }
+                    else
+                    {
+                        sb.Append(replStr);
+                    }
                     StringCtor.CheckLength(realm, sb);
-                    nextSourcePosition = matchStart + matchLen;
+                    nextSourcePosition = matchEnd;
                 }
 
                 if (!global)
@@ -1284,36 +1355,27 @@ public static class RegExpCtor
                     break;
                 }
 
-                pos = matchLen == 0 ? AdvanceStringIndex(s, matchEnd, fullUnicode) : matchEnd;
-                if (pos > s.Length)
-                {
-                    break;
-                }
+                pos = matchStart == matchEnd ? AdvanceStringIndex(s, matchEnd, fullUnicode) : matchEnd;
             }
 
-            if (collected is not null)
+            for (var i = 0; i < used; i += width)
             {
-                foreach (var m in collected)
-                {
-                    var replacementText = CallReplaceFn(vm, replacement, s, m[0], m[1], m, captureCount);
-                    sb ??= new StringBuilder(s.Length + 16);
-                    sb.Append(s, nextSourcePosition, m[0] - nextSourcePosition);
-                    sb.Append(replacementText);
-                    StringCtor.CheckLength(realm, sb);
-                    nextSourcePosition = m[1];
-                }
+                var match = spans.AsSpan(i, width);
+                var replacementText = CallReplaceFn(vm, replacement, s, match, captureCount);
+                sb ??= new StringBuilder(s.Length + 16);
+                sb.Append(s, nextSourcePosition, match[0] - nextSourcePosition);
+                sb.Append(replacementText);
+                StringCtor.CheckLength(realm, sb);
+                nextSourcePosition = match[1];
             }
 
             if (sb is null)
             {
-                return JsValue.String(s); // no match → original string, no allocation
+                return JsValue.String(s);
             }
 
-            if (nextSourcePosition < s.Length)
-            {
-                sb.Append(s, nextSourcePosition, s.Length - nextSourcePosition);
-            }
-
+            sb.Append(s, nextSourcePosition, s.Length - nextSourcePosition);
+            StringCtor.CheckLength(realm, sb);
             return JsValue.String(sb.ToString());
         }
         finally
@@ -1322,55 +1384,97 @@ public static class RegExpCtor
         }
     }
 
-    // Build the (matched, cap1..capN, position, string) argument list for a
-    // functional replacement directly from spans (no named-captures arg — the
-    // fast path only runs when there are none).
-    private static string CallReplaceFn(JsVm? vm, JsValue replacement, string s, int matchStart, int matchEnd, int[] spans, int captureCount)
+    private static JsValue ReplaceLiteral(JsRealm realm, JsRegExp re, string s, string text, bool fullUnicode)
     {
-        var fnArgs = new JsValue[captureCount + 3];
-        fnArgs[0] = JsValue.String(s.Substring(matchStart, matchEnd - matchStart));
-        for (var c = 1; c <= captureCount; c++)
+        var bounds = RentBounds();
+        try
         {
-            int cs = spans[2 * c], ce = spans[2 * c + 1];
-            fnArgs[c] = cs < 0 ? JsValue.Undefined : JsValue.String(s.Substring(cs, ce - cs));
+            re.Compiled.ExecAll(s, 0, fullUnicode, bounds);
+            if (bounds.Count == 0)
+            {
+                return JsValue.String(s);
+            }
+
+            var length = s.Length + (long)(bounds.Count / 2) * text.Length;
+            for (var i = 0; i < bounds.Count; i += 2)
+            {
+                length -= bounds[i + 1] - bounds[i];
+            }
+
+            if (length > JsValue.MaxStringLength)
+            {
+                throw new JsThrow(realm.NewRangeError("Invalid string length"));
+            }
+
+            return JsValue.String(string.Create((int)length, (s, text, bounds), static (output, state) =>
+            {
+                var (s, text, bounds) = state;
+                var start = 0;
+                for (var i = 0; i < bounds.Count; i += 2)
+                {
+                    var prefix = s.AsSpan(start, bounds[i] - start);
+                    prefix.CopyTo(output);
+                    text.CopyTo(output[prefix.Length..]);
+                    output = output[(prefix.Length + text.Length)..];
+                    start = bounds[i + 1];
+                }
+                s.AsSpan(start).CopyTo(output);
+            }));
         }
-        fnArgs[captureCount + 1] = JsValue.Number(matchStart);
-        fnArgs[captureCount + 2] = JsValue.String(s);
-        return AbstractOperations.ToStringJs(vm, AbstractOperations.Call(vm, replacement, JsValue.Undefined, fnArgs));
+        catch (RegexBacktrackLimitException ex)
+        {
+            throw new JsThrow(realm.NewRangeError(ex.Message));
+        }
+        finally
+        {
+            ReturnBounds(bounds);
+        }
+    }
+
+    private static string CallReplaceFn(JsVm? vm, JsValue replacement, string s, ReadOnlySpan<int> spans, int captureCount)
+    {
+        var args = JsVm.RentArgs(captureCount + 3);
+        try
+        {
+            for (var c = 0; c <= captureCount; c++)
+            {
+                int start = spans[2 * c], end = spans[2 * c + 1];
+                args[c] = start < 0 ? JsValue.Undefined : JsValue.Substring(s, start, end - start);
+            }
+            args[captureCount + 1] = JsValue.Number(spans[0]);
+            args[captureCount + 2] = JsValue.String(s);
+            return AbstractOperations.ToStringJs(vm, AbstractOperations.Call(vm, replacement, JsValue.Undefined, args));
+        }
+        finally
+        {
+            JsVm.ReturnArgs(args);
+        }
     }
 
     // §22.2.6.11.1 GetSubstitution working directly off match spans + the source
     // string (no captures list, no exec-result object). $<name> is treated as
     // literal — the fast path only runs when the regex has no named captures.
-    private static string GetSubstitutionFast(JsRealm realm, string replacement, string str, int matchStart, int matchEnd, int[] spans, int captureCount)
+    private static void AppendSubstitutionFast(JsRealm realm, StringBuilder sb, string replacement, string str, ReadOnlySpan<int> spans)
     {
-        // No '$' ⇒ the replacement is literal (the common case, e.g. "0"); skip
-        // the StringBuilder entirely.
-        if (replacement.IndexOf('$') < 0)
-        {
-            return replacement;
-        }
-
-        // Measure first: each token can copy the whole subject, so a short
-        // replacement can ask for more than the longest string.
-        var length = SubstituteFast(null, replacement, str, matchStart, matchEnd, spans, captureCount);
-        if (length > JsValue.MaxStringLength)
+        // A token can copy at most the entire input. Measure only when
+        // that upper bound can exceed the remaining string capacity.
+        var remaining = JsValue.MaxStringLength - sb.Length;
+        if ((long)replacement.Length * Math.Max(1, str.Length) > remaining
+            && SubstituteFast(null, replacement, str, spans) > remaining)
         {
             throw new JsThrow(realm.NewRangeError("Invalid string length"));
         }
 
-        var sb = new StringBuilder((int)length);
-        SubstituteFast(sb, replacement, str, matchStart, matchEnd, spans, captureCount);
-        return sb.ToString();
+        SubstituteFast(sb, replacement, str, spans);
     }
 
     /// <summary>Appends the substitution to <paramref name="sb"/>, or only
     /// measures it when <paramref name="sb"/> is null. Returns its length.</summary>
-    private static long SubstituteFast(StringBuilder? sb, string replacement, string str, int matchStart, int matchEnd, int[] spans, int captureCount)
+    private static long SubstituteFast(StringBuilder? sb, string replacement, string str, ReadOnlySpan<int> spans)
     {
         long length = 0;
-        int position = matchStart;
-        int tailPos = matchEnd;
+        int matchStart = spans[0], matchEnd = spans[1];
+        int captureCount = spans.Length / 2 - 1;
         for (var i = 0; i < replacement.Length; i++)
         {
             if (replacement[i] != '$' || i + 1 >= replacement.Length) { Put(sb, ref length, replacement, i, 1); continue; }
@@ -1379,8 +1483,8 @@ public static class RegExpCtor
             {
                 case '$': Put(sb, ref length, replacement, i, 1); i++; break;
                 case '&': Put(sb, ref length, str, matchStart, matchEnd - matchStart); i++; break;
-                case '`': Put(sb, ref length, str, 0, position); i++; break;
-                case '\'': Put(sb, ref length, str, tailPos, str.Length - tailPos); i++; break;
+                case '`': Put(sb, ref length, str, 0, matchStart); i++; break;
+                case '\'': Put(sb, ref length, str, matchEnd, str.Length - matchEnd); i++; break;
                 // No named captures here, so $<name> is literal $<name> (GetSubstitution
                 // §22.2.6.11.1: refReplacement is "$<" when namedCaptures is undefined).
                 // Emit "$<" and let the loop copy the rest of the token verbatim — emitting
@@ -1435,13 +1539,18 @@ public static class RegExpCtor
 
     // §22.2.6.11.1 GetSubstitution — operates on the captures list + namedCaptures
     // object pulled from the exec result, per spec (not on the raw RegexMatch).
-    private static string GetSubstitution(JsRealm realm, string replacement, string matched,
-        string str, int position, List<JsValue> captures, JsValue namedCaptures)
+    private static void AppendSubstitution(JsRealm realm, StringBuilder sb, string replacement, string matched,
+        string str, int position, ReadOnlySpan<JsValue> captures, JsValue namedCaptures)
     {
+        if (!replacement.Contains('$'))
+        {
+            sb.Append(replacement);
+            return;
+        }
+
         var vm = realm.ActiveVm;
         int tailPos = position + matched.Length;
-        int m = captures.Count;
-        var sb = new StringBuilder();
+        int m = captures.Length;
         for (var i = 0; i < replacement.Length; i++)
         {
             if (replacement[i] != '$' || i + 1 >= replacement.Length)
@@ -1473,8 +1582,7 @@ public static class RegExpCtor
                         var close = replacement.IndexOf('>', i + 2);
                         if (close < 0) { sb.Append('$').Append('<'); i++; break; }
                         var name = replacement.Substring(i + 2, close - (i + 2));
-                        var groupsObj = AbstractOperations.ToObject(realm, namedCaptures);
-                        var cap = AbstractOperations.Get(vm, groupsObj, name);
+                        var cap = AbstractOperations.Get(vm, namedCaptures.AsObject, name);
                         if (!cap.IsUndefined)
                         {
                             sb.Append(AbstractOperations.ToStringJs(vm, cap));
@@ -1519,7 +1627,6 @@ public static class RegExpCtor
 
             StringCtor.CheckLength(realm, sb);
         }
-        return sb.ToString();
     }
 
     private static JsValue SymbolSearch(JsRealm realm, JsValue thisV, JsValue[] args)
@@ -1637,7 +1744,7 @@ public static class RegExpCtor
                     pos = AdvanceStringIndex(s, pos, unicode);
                     continue;
                 }
-                arr.Push(JsValue.String(s[prev..matchStart]));
+                arr.Push(JsValue.Substring(s, prev, matchStart - prev));
                 if (arr.Length >= limit)
                 {
                     return JsValue.Object(arr);
@@ -1647,7 +1754,7 @@ public static class RegExpCtor
                 {
                     int gs = spanBuffer[i * 2];
                     int ge = spanBuffer[i * 2 + 1];
-                    arr.Push(gs < 0 ? JsValue.Undefined : JsValue.String(s.Substring(gs, ge - gs)));
+                    arr.Push(gs < 0 ? JsValue.Undefined : JsValue.Substring(s, gs, ge - gs));
                     if (arr.Length >= limit)
                     {
                         return JsValue.Object(arr);
@@ -1656,7 +1763,7 @@ public static class RegExpCtor
                 prev = matchEnd;
                 pos = matchEnd;
             }
-            arr.Push(JsValue.String(s[prev..]));
+            arr.Push(JsValue.Substring(s, prev, s.Length - prev));
             return JsValue.Object(arr);
         }
         finally
@@ -1769,7 +1876,7 @@ public static class RegExpCtor
                 continue;
             }
 
-            arr.Push(JsValue.String(s[p..q]));
+            arr.Push(JsValue.Substring(s, p, q - p));
             if (arr.Length >= limit)
             {
                 return JsValue.Object(arr);
@@ -1789,7 +1896,7 @@ public static class RegExpCtor
             q = p;
         }
 
-        arr.Push(JsValue.String(s[p..]));
+        arr.Push(JsValue.Substring(s, p, s.Length - p));
         return JsValue.Object(arr);
     }
 

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using Starling.Js.Runtime;
 
@@ -373,6 +374,7 @@ public static class ArrayCtor
             throw new JsThrow(realm.NewTypeError("Array.from: map fn must be callable"));
         }
 
+        var mapArgs = mapping ? ReusableArgs(mapFn, 2) : null;
         var usingIterator = AbstractOperations.GetMethod(vm, items, SymbolCtor.Iterator);
         if (!usingIterator.IsUndefined)
         {
@@ -402,7 +404,7 @@ public static class ArrayCtor
                 try
                 {
                     elem = mapping
-                        ? AbstractOperations.Call(vm, mapFn, thisArg, new[] { value, JsValue.Number(k) })
+                        ? CallMapFn(vm, mapFn, thisArg, mapArgs, value, k)
                         : value;
                     CreateIndexPropertyThrow(realm, target, k, elem);
                 }
@@ -427,7 +429,7 @@ public static class ArrayCtor
             var elem = GetElement(realm, arrayLike, i);
             if (mapping)
             {
-                elem = AbstractOperations.Call(vm, mapFn, thisArg, new[] { elem, JsValue.Number(i) });
+                elem = CallMapFn(vm, mapFn, thisArg, mapArgs, elem, i);
             }
 
             CreateIndexPropertyThrow(realm, arr, i, elem);
@@ -730,23 +732,33 @@ public static class ArrayCtor
         // §23.1.3.30.1 SortIndexedProperties (skip-holes): only PRESENT
         // elements are read, sorted, and written back; the hole tail is
         // deleted afterwards.
-        var items = new List<JsValue>(len < 64 ? (int)len : 64);
-        for (long i = 0; i < len; i++)
+        using var items = new JsValueBuffer();
+        if (obj is JsArray dense && dense.TryGetDenseSpan(out var values) && values.Length == len)
         {
-            if (TryGetElement(realm, obj, i, out var v))
+            items.AddRange(values);
+        }
+        else
+        {
+            for (long i = 0; i < len; i++)
             {
-                items.Add(v);
+                if (TryGetElement(realm, obj, i, out var v))
+                {
+                    items.Add(v);
+                }
             }
         }
 
-        var arr = items.ToArray();
-        StableSort(realm, arr, cmpV);
-        for (var i = 0; i < arr.Length; i++)
+        var sorted = items.Values;
+        StableSort(realm, sorted, cmpV);
+        if (obj is not JsArray target || !target.TryOverwriteDensePrefix(sorted))
         {
-            SetElementThrow(realm, obj, i, arr[i]);
+            for (var i = 0; i < sorted.Length; i++)
+            {
+                SetElementThrow(realm, obj, i, sorted[i]);
+            }
         }
 
-        for (long i = arr.Length; i < len; i++)
+        for (long i = sorted.Length; i < len; i++)
         {
             DeleteThrow(realm, obj, i);
         }
@@ -754,54 +766,54 @@ public static class ArrayCtor
         return JsValue.Object(obj);
     }
 
-    /// <summary>§23.1.3.30.2 SortCompare. Undefineds sort last regardless of
-    /// the comparator; a NaN comparator result counts as equal.
-    /// <paramref name="callArgs"/> is a reusable two-slot argument array, or
-    /// null to allocate one per call.</summary>
-    private static double SortCompare(JsRealm realm, JsValue a, JsValue b, JsValue cmpFn, JsValue[]? callArgs = null)
+    // SortCompare needs only an ordering decision. A NaN callback result
+    // is a tie, so it takes the left element just like zero.
+    private interface ISortOrder<T>
     {
-        var aIsU = a.IsUndefined;
-        var bIsU = b.IsUndefined;
-        if (aIsU && bIsU)
-        {
-            return 0;
-        }
-
-        if (aIsU)
-        {
-            return 1;
-        }
-
-        if (bIsU)
-        {
-            return -1;
-        }
-
-        if (!cmpFn.IsUndefined)
-        {
-            var args = callArgs ?? new JsValue[2];
-            args[0] = a;
-            args[1] = b;
-            var r = AbstractOperations.Call(realm.ActiveVm, cmpFn, JsValue.Undefined, args);
-            if (r.IsNumber)
-            {
-                return double.IsNaN(r.AsNumber) ? 0 : r.AsNumber;
-            }
-
-            var prim = AbstractOperations.ToPrimitive(realm.ActiveVm, r, "number");
-            var n = JsValue.ToNumber(prim);
-            return double.IsNaN(n) ? 0 : n;
-        }
-        return string.CompareOrdinal(
-            AbstractOperations.ToStringJs(realm.ActiveVm, a),
-            AbstractOperations.ToStringJs(realm.ActiveVm, b));
+        bool InOrder(in T left, in T right);
     }
 
-    /// <summary>An element with its default-order string key, computed once
-    /// when ToString is unobservable (a primitive other than a Symbol).</summary>
+    private readonly struct ValueComparer(JsRealm realm, JsValue callback, JsValue[]? reuse) : ISortOrder<JsValue>
+    {
+        public bool InOrder(in JsValue left, in JsValue right)
+        {
+            if (left.IsUndefined || right.IsUndefined)
+            {
+                return right.IsUndefined;
+            }
+
+            var args = reuse ?? new JsValue[2];
+            args[0] = left;
+            args[1] = right;
+            var vm = realm.ActiveVm;
+            var result = vm is not null && callback.AsObject is JsFunction fn
+                ? vm.CallFunction(fn, JsValue.Undefined, args)
+                : AbstractOperations.Call(vm, callback, JsValue.Undefined, args);
+            var value = result.IsNumber ? result.AsNumber
+                : JsValue.ToNumber(AbstractOperations.ToPrimitive(realm.ActiveVm, result, "number"));
+            return !(value > 0);
+        }
+    }
+
+    /// <summary>Cache the sort key only when conversion is unobservable.</summary>
     private readonly record struct SortEntry(JsValue Value, string? Key);
 
-    private static void StableSort(JsRealm realm, JsValue[] items, JsValue cmpFn)
+    private readonly struct KeyComparer(JsRealm realm) : ISortOrder<SortEntry>
+    {
+        public bool InOrder(in SortEntry left, in SortEntry right)
+        {
+            if (left.Value.IsUndefined || right.Value.IsUndefined)
+            {
+                return right.Value.IsUndefined;
+            }
+
+            return string.CompareOrdinal(
+                left.Key ?? AbstractOperations.ToStringJs(realm.ActiveVm, left.Value),
+                right.Key ?? AbstractOperations.ToStringJs(realm.ActiveVm, right.Value)) <= 0;
+        }
+    }
+
+    private static void StableSort(JsRealm realm, Span<JsValue> items, JsValue cmpFn)
     {
         var n = items.Length;
         if (n < 2)
@@ -813,63 +825,78 @@ public static class ArrayCtor
         {
             // A normal JS function's frame does not keep its argument array
             // after it returns, so one array serves every comparison.
-            var callArgs = cmpFn.AsObject is JsFunction { Kind: JsFunctionKind.Normal } ? new JsValue[2] : null;
-            MergeSort(items, (a, b) => SortCompare(realm, a, b, cmpFn, callArgs));
+            var callArgs = ReusableArgs(cmpFn, 2);
+            MergeSort(items, new ValueComparer(realm, cmpFn, callArgs));
             return;
         }
 
-        var entries = new SortEntry[n];
-        for (var i = 0; i < n; i++)
+        var rented = ArrayPool<SortEntry>.Shared.Rent(n);
+        try
         {
-            var v = items[i];
-            var key = v.IsObject || v.IsSymbol || v.IsUndefined ? null : AbstractOperations.ToStringJs(realm.ActiveVm, v);
-            entries[i] = new SortEntry(v, key);
-        }
+            var entries = rented.AsSpan(0, n);
+            for (var i = 0; i < n; i++)
+            {
+                var v = items[i];
+                var key = v.IsObject || v.IsSymbol || v.IsUndefined ? null : AbstractOperations.ToStringJs(realm.ActiveVm, v);
+                entries[i] = new SortEntry(v, key);
+            }
 
-        MergeSort(entries, (a, b) => a.Key is not null && b.Key is not null
-            ? string.CompareOrdinal(a.Key, b.Key)
-            : SortCompare(realm, a.Value, b.Value, JsValue.Undefined));
-        for (var i = 0; i < n; i++)
+            MergeSort(entries, new KeyComparer(realm));
+            for (var i = 0; i < n; i++)
+            {
+                items[i] = entries[i].Value;
+            }
+        }
+        finally
         {
-            items[i] = entries[i].Value;
+            ArrayPool<SortEntry>.Shared.Return(rented, clearArray: true);
         }
     }
 
-    /// <summary>Bottom-up merge sort: stable, and — unlike the BCL introsort —
-    /// tolerant of inconsistent user comparators (the spec leaves the order
-    /// implementation-defined then, but it must not crash).</summary>
-    private static void MergeSort<T>(T[] items, Func<T, T, double> compare)
+    /// <summary>Bottom-up merge sort is stable and tolerates inconsistent script comparators.</summary>
+    private static void MergeSort<T, TComparer>(Span<T> items, TComparer comparer) where TComparer : struct, ISortOrder<T>
     {
         var n = items.Length;
-        var src = items;
-        var dst = new T[n];
-        for (var width = 1; width < n; width *= 2)
+        var buffer = ArrayPool<T>.Shared.Rent(n);
+        try
         {
-            for (var lo = 0; lo < n; lo += 2 * width)
+            var src = items;
+            var dst = buffer.AsSpan(0, n);
+            var inBuffer = false;
+            for (var width = 1; width < n; width *= 2)
             {
-                var mid = Math.Min(lo + width, n);
-                var hi = Math.Min(lo + 2 * width, n);
-                int i = lo, j = mid, k = lo;
-                while (i < mid && j < hi)
+                for (var lo = 0; lo < n; lo += 2 * width)
                 {
-                    dst[k++] = compare(src[i], src[j]) <= 0 ? src[i++] : src[j++];
-                }
+                    var mid = Math.Min(lo + width, n);
+                    var hi = Math.Min(lo + 2 * width, n);
+                    int i = lo, j = mid, k = lo;
+                    while (i < mid && j < hi)
+                    {
+                        dst[k++] = comparer.InOrder(src[i], src[j]) ? src[i++] : src[j++];
+                    }
 
-                while (i < mid)
-                {
-                    dst[k++] = src[i++];
+                    while (i < mid)
+                    {
+                        dst[k++] = src[i++];
+                    }
+                    while (j < hi)
+                    {
+                        dst[k++] = src[j++];
+                    }
                 }
-
-                while (j < hi)
-                {
-                    dst[k++] = src[j++];
-                }
+                var previous = src;
+                src = dst;
+                dst = previous;
+                inBuffer = !inBuffer;
             }
-            (src, dst) = (dst, src);
+            if (inBuffer)
+            {
+                src.CopyTo(items);
+            }
         }
-        if (!ReferenceEquals(src, items))
+        finally
         {
-            Array.Copy(src, items, n);
+            ArrayPool<T>.Shared.Return(buffer, clearArray: true);
         }
     }
 
@@ -1371,10 +1398,18 @@ public static class ArrayCtor
     /// <summary>One argument array for every call of <paramref name="fn"/>, or
     /// null to allocate one per call. A normal JS function's frame does not
     /// keep its argument array after it returns.</summary>
-    private static JsValue[]? ReusableArgs(JsValue fn, int count)
+    internal static JsValue[]? ReusableArgs(JsValue fn, int count)
         => fn.AsObject is JsFunction { Kind: JsFunctionKind.Normal } ? new JsValue[count] : null;
 
-    private static JsValue CallElementCallback(JsRealm realm, JsValue fn, JsValue thisArg, JsValue[]? reuse,
+    internal static JsValue CallMapFn(JsVm? vm, JsValue fn, JsValue thisArg, JsValue[]? reuse, JsValue value, long index)
+    {
+        var args = reuse ?? new JsValue[2];
+        args[0] = value;
+        args[1] = JsValue.Number(index);
+        return AbstractOperations.Call(vm, fn, thisArg, args);
+    }
+
+    internal static JsValue CallElementCallback(JsRealm realm, JsValue fn, JsValue thisArg, JsValue[]? reuse,
         JsValue value, long index, JsObject obj)
     {
         var a = reuse ?? new JsValue[3];
@@ -1709,19 +1744,20 @@ public static class ArrayCtor
         // §23.1.3.34 uses SortIndexedProperties in read-through-holes mode:
         // every index is read (holes become undefined and sort to the end).
         var items = new JsValue[len];
-        for (long i = 0; i < len; i++)
+        if (obj is JsArray dense && dense.TryGetDenseSpan(out var values) && values.Length == len)
         {
-            items[i] = GetElement(realm, obj, i);
+            values.CopyTo(items);
+        }
+        else
+        {
+            for (long i = 0; i < len; i++)
+            {
+                items[i] = GetElement(realm, obj, i);
+            }
         }
 
         StableSort(realm, items, cmpV);
-        var result = ArrayCreate(realm, len);
-        for (long i = 0; i < len; i++)
-        {
-            CreateIndexPropertyThrow(realm, result, i, items[i]);
-        }
-
-        return JsValue.Object(result);
+        return JsValue.Object(JsArray.FromOwnedElements(realm, items));
     }
 
     private static JsValue ToSpliced(JsRealm realm, JsValue thisV, JsValue[] args)

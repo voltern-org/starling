@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common;
+using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings.Streams;
@@ -31,7 +32,7 @@ internal sealed class TextEncoderStream
             return;
         }
 
-        var buffer = JsArrayBuffer.Wrap(realm.ArrayBufferPrototype, bytes);
+        var buffer = ArrayBufferCtor.FromOwnedBytes(realm, bytes);
         var chunk = ByteStreamSupport.CreateUint8Array(realm, buffer, 0, bytes.Length);
         TransformStreamOps.TransformStreamDefaultControllerEnqueue(controller, JsValue.Object(chunk));
     }

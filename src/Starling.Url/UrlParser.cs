@@ -62,15 +62,15 @@ public static class UrlParser
 
         // Tab and newline removal per §4.4 (inputs may contain them when
         // sources like HTML attributes are concerned).
-        var clean = StripTabsAndNewlines(trimmed.ToString());
+        var clean = StripTabsAndNewlines(trimmed);
 
         var sm = new StateMachine(clean, baseUrl);
         return sm.Run();
     }
 
-    private static string StripTabsAndNewlines(string s)
+    private static ReadOnlySpan<char> StripTabsAndNewlines(ReadOnlySpan<char> s)
     {
-        if (s.IndexOfAny(['\t', '\n', '\r']) < 0)
+        if (s.IndexOfAny('\t', '\n', '\r') < 0)
         {
             return s;
         }
@@ -115,15 +115,16 @@ public static class UrlParser
         Fragment,
     }
 
-    private sealed class StateMachine
+    private ref struct StateMachine
     {
-        private readonly string _input;
+        private readonly ReadOnlySpan<char> _input;
         private readonly Url? _base;
         private int _i;
         private State _state = State.SchemeStart;
 
         // Builder fields for the URL under construction.
-        private readonly StringBuilder _scheme = new();
+        private string _scheme = "";
+        private int _portStart;
         private readonly StringBuilder _buffer = new();
         private string? _host;
         private int? _port;
@@ -137,7 +138,7 @@ public static class UrlParser
         private bool _atSignSeen;
         private bool _isSpecial;
 
-        public StateMachine(string input, Url? baseUrl)
+        public StateMachine(ReadOnlySpan<char> input, Url? baseUrl)
         {
             _input = input;
             _base = baseUrl;
@@ -194,7 +195,6 @@ public static class UrlParser
         {
             if (IsAsciiAlpha(c))
             {
-                _scheme.Append(char.ToLowerInvariant(c));
                 _state = State.Scheme;
                 return null;
             }
@@ -209,19 +209,18 @@ public static class UrlParser
         {
             if (IsAsciiAlphanumeric(c) || c == '+' || c == '-' || c == '.')
             {
-                _scheme.Append(char.ToLowerInvariant(c));
                 return null;
             }
             if (c == ':')
             {
-                var schemeStr = _scheme.ToString();
-                _isSpecial = SpecialSchemes.IsSpecial(schemeStr);
-                if (schemeStr == "file")
+                _scheme = _input[.._i].ToString().ToLowerInvariant();
+                _isSpecial = SpecialSchemes.IsSpecial(_scheme);
+                if (_scheme == "file")
                 {
                     _state = State.File;
                     return null;
                 }
-                if (_isSpecial && _base?.Scheme == schemeStr)
+                if (_isSpecial && _base?.Scheme == _scheme)
                 {
                     _state = State.SpecialRelativeOrAuthority;
                     return null;
@@ -243,7 +242,6 @@ public static class UrlParser
                 return null;
             }
             // Not a valid scheme char → back up and try NoScheme.
-            _scheme.Clear();
             _i = -1;
             _state = State.NoScheme;
             return null;
@@ -257,8 +255,7 @@ public static class UrlParser
                 return Result<Url, ParseError>.Err(ParseError.MissingScheme);
             }
             // Inherit from base.
-            _scheme.Clear();
-            _scheme.Append(_base.Scheme);
+            _scheme = _base.Scheme;
             _isSpecial = _base.IsSpecial;
             if (c == '#')
             {
@@ -490,6 +487,7 @@ public static class UrlParser
 
                 _host = hostResult.Host;
                 _buffer.Clear();
+                _portStart = _i + 1;
                 _state = State.Port;
                 return null;
             }
@@ -527,21 +525,19 @@ public static class UrlParser
         {
             if (IsAsciiDigit(c))
             {
-                _buffer.Append(c);
                 return null;
             }
             if (IsEof(c) || c == '/' || c == '?' || c == '#' || (_isSpecial && c == '\\'))
             {
-                if (_buffer.Length > 0)
+                if (_i > _portStart)
                 {
-                    if (!int.TryParse(_buffer.ToString(), out var port) || port < 0 || port > 0xFFFF)
+                    if (!ushort.TryParse(_input[_portStart.._i], out var port))
                     {
                         return Result<Url, ParseError>.Err(ParseError.InvalidPort);
                     }
 
-                    var defaultPort = SpecialSchemes.DefaultPort(_scheme.ToString());
+                    var defaultPort = SpecialSchemes.DefaultPort(_scheme);
                     _port = port == defaultPort ? null : port;
-                    _buffer.Clear();
                 }
                 _state = State.PathStart;
                 _i--;
@@ -822,7 +818,7 @@ public static class UrlParser
                     : "/" + string.Join('/', _pathSegments));
 
             return Result<Url, ParseError>.Ok(new Url(
-                Scheme: _scheme.ToString(),
+                Scheme: _scheme,
                 Host: _host,
                 Port: _port,
                 Path: pathStr,
@@ -862,17 +858,12 @@ public static class UrlParser
                 return [];
             }
 
-            var parts = path.Split('/');
-            // Leading '/' produces an empty first segment we drop.
-            var list = new List<string>(parts.Length);
-            for (var i = 0; i < parts.Length; i++)
+            // Drop only the leading slash. Interior and trailing empty segments matter.
+            var segments = path.AsSpan(path[0] == '/' ? 1 : 0);
+            var list = new List<string>(segments.Count('/') + 1);
+            foreach (var range in segments.Split('/'))
             {
-                if (i == 0 && parts[i].Length == 0)
-                {
-                    continue;
-                }
-
-                list.Add(parts[i]);
+                list.Add(segments[range].ToString());
             }
             return list;
         }

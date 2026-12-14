@@ -293,7 +293,7 @@ internal static class WebCryptoConversions
                 break;
             case RsaHashedKeyAlgorithm rsa:
                 Data(result, "modulusLength", JsValue.Number(rsa.ModulusLength));
-                Data(result, "publicExponent", JsValue.Object(Js.Intrinsics.TypedArrayCtors.CreateUint8Array(realm, rsa.PublicExponent.ToArray())));
+                Data(result, "publicExponent", JsValue.Object(Js.Intrinsics.TypedArrayCtors.CreateUint8Array(realm, rsa.PublicExponent)));
                 Data(result, "hash", JsValue.Object(HashObject(realm, rsa.Hash)));
                 break;
             case EcKeyAlgorithm ec:

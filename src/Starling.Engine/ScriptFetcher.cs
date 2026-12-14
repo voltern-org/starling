@@ -106,7 +106,7 @@ internal sealed class ScriptFetcher : IDisposable
     {
         ArgumentNullException.ThrowIfNull(document);
 
-        foreach (var script in document.GetElementsByTagName("script"))
+        foreach (var script in document.ElementsByTagName("script"))
         {
             if (ScriptElementType.KindOf(script) is ScriptElementKind.Classic or ScriptElementKind.Module)
             {
@@ -137,7 +137,7 @@ internal sealed class ScriptFetcher : IDisposable
     private void Prepare(Document document, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(document);
-        foreach (var script in document.GetElementsByTagName("script"))
+        foreach (var script in document.ElementsByTagName("script"))
         {
             ct.ThrowIfCancellationRequested();
             // HTML "prepare the script element": a script's URL and its base URL

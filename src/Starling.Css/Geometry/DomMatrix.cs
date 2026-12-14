@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Text;
+using Starling.Common.Text;
 using Starling.Dom;
 
 namespace Starling.Css.Geometry;
@@ -133,19 +133,25 @@ public class DomMatrixReadOnly
             }
         }
 
-        var text = new StringBuilder(is2D ? "matrix(" : "matrix3d(");
-        ReadOnlySpan<int> indices = is2D ? [0, 1, 4, 5, 12, 13] : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-        for (int i = 0; i < indices.Length; i++)
+        ReadOnlySpan<byte> affine = [0, 1, 4, 5, 12, 13];
+        var count = is2D ? affine.Length : m.Length;
+        ReadOnlySpan<char> prefix = is2D ? "matrix(" : "matrix3d(";
+        Span<char> text = stackalloc char[prefix.Length + (EcmaNumber.MaxFormattedLength + 2) * count];
+        prefix.CopyTo(text);
+        var length = prefix.Length;
+        for (int i = 0; i < count; i++)
         {
             if (i > 0)
             {
-                text.Append(", ");
+                text[length++] = ',';
+                text[length++] = ' ';
             }
 
-            text.Append(EcmaNumber.ToString(m[indices[i]]));
+            length += EcmaNumber.Format(m[is2D ? affine[i] : i], text[length..]);
         }
 
-        return text.Append(')').ToString();
+        text[length++] = ')';
+        return new string(text[..length]);
     }
 
     private DomMatrix Copy() => new(Snapshot());

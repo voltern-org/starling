@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
@@ -10,6 +11,11 @@ public static class Globals
 {
     private const string UriReserved = ";/?:@&=+$,#";
     private const string UriUnescaped = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()";
+
+    private const string Hex = "0123456789ABCDEF";
+    private static readonly SearchValues<char> LegacyChars = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@*_+-./");
+    private static readonly SearchValues<char> ComponentChars = SearchValues.Create(UriUnescaped);
+    private static readonly SearchValues<char> UriChars = SearchValues.Create(UriUnescaped + UriReserved);
 
     public static void Install(JsRealm realm)
     {
@@ -24,10 +30,10 @@ public static class Globals
         realm.GlobalObject.DefineOwnProperty("parseFloat", PropertyDescriptor.Data(number.Get("parseFloat"), true, false, true));
         DefineGlobal(realm, "isNaN", (_, args) => JsValue.Boolean(double.IsNaN(AbstractOperations.ToNumber(realm, args.Length > 0 ? args[0] : JsValue.Undefined))), 1);
         DefineGlobal(realm, "isFinite", (_, args) => JsValue.Boolean(double.IsFinite(AbstractOperations.ToNumber(realm, args.Length > 0 ? args[0] : JsValue.Undefined))), 1);
-        DefineGlobal(realm, "escape", (_, args) => JsValue.String(EscapeLegacy(AbstractOperations.ToStringJs(realm, args.Length > 0 ? args[0] : JsValue.Undefined))), 1);
+        DefineGlobal(realm, "escape", (_, args) => JsValue.String(Encode(args.Length > 0 ? args[0] : JsValue.Undefined, LegacyChars, realm)), 1);
         DefineGlobal(realm, "unescape", (_, args) => JsValue.String(UnescapeLegacy(AbstractOperations.ToStringJs(realm, args.Length > 0 ? args[0] : JsValue.Undefined))), 1);
-        DefineGlobal(realm, "encodeURI", (_, args) => JsValue.String(Encode(args.Length > 0 ? args[0] : JsValue.Undefined, UriReserved, realm)), 1);
-        DefineGlobal(realm, "encodeURIComponent", (_, args) => JsValue.String(Encode(args.Length > 0 ? args[0] : JsValue.Undefined, string.Empty, realm)), 1);
+        DefineGlobal(realm, "encodeURI", (_, args) => JsValue.String(Encode(args.Length > 0 ? args[0] : JsValue.Undefined, UriChars, realm)), 1);
+        DefineGlobal(realm, "encodeURIComponent", (_, args) => JsValue.String(Encode(args.Length > 0 ? args[0] : JsValue.Undefined, ComponentChars, realm)), 1);
         DefineGlobal(realm, "decodeURI", (_, args) => JsValue.String(Decode(args.Length > 0 ? args[0] : JsValue.Undefined, preserveReserved: true, realm)), 1);
         DefineGlobal(realm, "decodeURIComponent", (_, args) => JsValue.String(Decode(args.Length > 0 ? args[0] : JsValue.Undefined, preserveReserved: false, realm)), 1);
     }
@@ -91,175 +97,240 @@ public static class Globals
         throw new JsThrow(realm.NewTypeError("eval requires an active execution context"));
     }
 
-    private static string EscapeLegacy(string s)
+    // Legacy escape encodes UTF-16 units. URI functions encode Unicode
+    // scalars as UTF-8 and reject lone surrogates.
+    private static string Encode(JsValue value, SearchValues<char> allowed, JsRealm realm)
     {
-        var sb = new StringBuilder();
-        foreach (var c in s)
+        var text = AbstractOperations.ToStringJs(realm, value);
+        var first = text.AsSpan().IndexOfAnyExcept(allowed);
+        if (first < 0)
         {
-            if (IsLegacyEscapeUnescaped(c))
-            {
-                sb.Append(c);
-            }
-            else if (c <= 0xFF)
-            {
-                sb.Append('%');
-                sb.Append(((int)c).ToString("X2", System.Globalization.CultureInfo.InvariantCulture));
-            }
-            else
-            {
-                sb.Append("%u");
-                sb.Append(((int)c).ToString("X4", System.Globalization.CultureInfo.InvariantCulture));
-            }
+            return text;
         }
-        return sb.ToString();
-    }
 
-    private static string UnescapeLegacy(string s)
-    {
-        var sb = new StringBuilder();
-        for (var i = 0; i < s.Length;)
+        var legacy = ReferenceEquals(allowed, LegacyChars);
+        long length = text.Length;
+        for (var i = first; i < text.Length; i++)
         {
-            if (s[i] == '%' && i + 5 < s.Length && s[i + 1] == 'u'
-                && IsHex(s[i + 2]) && IsHex(s[i + 3])
-                && IsHex(s[i + 4]) && IsHex(s[i + 5]))
+            var c = text[i];
+            if (allowed.Contains(c))
             {
-                var code = (HexValue(s[i + 2]) << 12)
-                    | (HexValue(s[i + 3]) << 8)
-                    | (HexValue(s[i + 4]) << 4)
-                    | HexValue(s[i + 5]);
-                sb.Append((char)code);
-                i += 6;
                 continue;
             }
 
-            if (s[i] == '%' && i + 2 < s.Length && IsHex(s[i + 1]) && IsHex(s[i + 2]))
+            if (legacy)
             {
-                var code = (HexValue(s[i + 1]) << 4) | HexValue(s[i + 2]);
-                sb.Append((char)code);
-                i += 3;
-                continue;
-            }
-
-            sb.Append(s[i]);
-            i++;
-        }
-        return sb.ToString();
-    }
-
-    /// <summary>§19.2.6.5 Encode. A lone surrogate throws URIError.</summary>
-    private static string Encode(JsValue value, string extraUnescaped, JsRealm realm)
-    {
-        var s = AbstractOperations.ToStringJs(realm, value);
-        var sb = new StringBuilder(s.Length);
-        Span<byte> bytes = stackalloc byte[4];
-        for (var i = 0; i < s.Length; i++)
-        {
-            var c = s[i];
-            if (c < 0x80 && (UriUnescaped.Contains(c, StringComparison.Ordinal) || extraUnescaped.Contains(c, StringComparison.Ordinal)))
-            {
-                sb.Append(c);
-                continue;
-            }
-
-            int codePoint = c;
-            if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
-            {
-                codePoint = char.ConvertToUtf32(c, s[++i]);
+                length += c <= 0xFF ? 2 : 5;
             }
             else if (char.IsSurrogate(c))
             {
-                throw new JsThrow(realm.NewUriError("URI malformed"));
+                if (i + 1 >= text.Length || !char.IsSurrogatePair(c, text[i + 1]))
+                {
+                    throw new JsThrow(realm.NewUriError("URI malformed"));
+                }
+                length += 10;
+                i++;
             }
-
-            var count = new Rune(codePoint).EncodeToUtf8(bytes);
-            for (var k = 0; k < count; k++)
+            else
             {
-                sb.Append('%');
-                sb.Append(bytes[k].ToString("X2", System.Globalization.CultureInfo.InvariantCulture));
+                length += c <= 0x7F ? 2 : c <= 0x7FF ? 5 : 8;
             }
         }
-
-        return sb.ToString();
-    }
-
-    /// <summary>§19.2.6.6 Decode. decodeURI keeps the escape of a character
-    /// in the reserved set or <c>#</c> as written.</summary>
-    private static string Decode(JsValue value, bool preserveReserved, JsRealm realm)
-    {
-        var s = AbstractOperations.ToStringJs(realm, value);
-        var sb = new StringBuilder(s.Length);
-        Span<byte> octets = stackalloc byte[4];
-        for (var i = 0; i < s.Length;)
+        if (length > JsValue.MaxStringLength)
         {
-            if (s[i] != '%')
-            {
-                sb.Append(s[i++]);
-                continue;
-            }
+            throw new JsThrow(realm.NewRangeError("Invalid string length"));
+        }
 
-            var start = i;
-            var first = ReadOctet(s, i, realm);
-            i += 3;
-            if (first < 0x80)
+        return string.Create((int)length, (text, first, allowed, legacy), static (result, state) =>
+        {
+            state.text.AsSpan(0, state.first).CopyTo(result);
+            var next = state.first;
+            Span<byte> bytes = stackalloc byte[4];
+            for (var i = state.first; i < state.text.Length; i++)
             {
-                if (preserveReserved && UriReserved.Contains((char)first, StringComparison.Ordinal))
+                var c = state.text[i];
+                if (state.allowed.Contains(c))
                 {
-                    sb.Append(s, start, 3);
+                    result[next++] = c;
+                }
+                else if (state.legacy || char.IsAscii(c))
+                {
+                    result[next++] = '%';
+                    if (c > 0xFF)
+                    {
+                        result[next++] = 'u';
+                        result[next++] = Hex[c >> 12];
+                        result[next++] = Hex[(c >> 8) & 15];
+                    }
+                    result[next++] = Hex[(c >> 4) & 15];
+                    result[next++] = Hex[c & 15];
                 }
                 else
                 {
-                    sb.Append((char)first);
+                    var rune = Rune.GetRuneAt(state.text, i);
+                    i += rune.Utf16SequenceLength - 1;
+                    var count = rune.EncodeToUtf8(bytes);
+                    foreach (var b in bytes[..count])
+                    {
+                        result[next++] = '%';
+                        result[next++] = Hex[b >> 4];
+                        result[next++] = Hex[b & 15];
+                    }
+                }
+            }
+        });
+    }
+
+    private static string UnescapeLegacy(string text)
+    {
+        var first = text.IndexOf('%');
+        if (first < 0)
+        {
+            return text;
+        }
+
+        var length = text.Length;
+        for (var i = first; i < text.Length; i++)
+        {
+            var size = LegacyEscapeSize(text.AsSpan(i));
+            length -= size - 1;
+            i += size - 1;
+        }
+        return length == text.Length ? text : string.Create(length, (text, first), static (result, state) =>
+        {
+            state.text.AsSpan(0, state.first).CopyTo(result);
+            var next = state.first;
+            for (var i = state.first; i < state.text.Length;)
+            {
+                var input = state.text.AsSpan(i);
+                var size = LegacyEscapeSize(input);
+                result[next++] = size switch
+                {
+                    6 => (char)((HexValue(input[2]) << 12) | (HexValue(input[3]) << 8) | (HexValue(input[4]) << 4) | HexValue(input[5])),
+                    3 => (char)((HexValue(input[1]) << 4) | HexValue(input[2])),
+                    _ => input[0],
+                };
+                i += size;
+            }
+        });
+
+        static int LegacyEscapeSize(ReadOnlySpan<char> s)
+        {
+            if (s[0] != '%' || s.Length < 3)
+            {
+                return 1;
+            }
+
+            if (s[1] == 'u')
+            {
+                return s.Length >= 6 && IsHex(s[2]) && IsHex(s[3]) && IsHex(s[4]) && IsHex(s[5]) ? 6 : 1;
+            }
+            return IsHex(s[1]) && IsHex(s[2]) ? 3 : 1;
+        }
+    }
+
+    /// <summary>§19.2.6.6 Decode. decodeURI keeps reserved escapes as written.</summary>
+    private static string Decode(JsValue value, bool preserveReserved, JsRealm realm)
+    {
+        var s = AbstractOperations.ToStringJs(realm, value);
+        var first = s.IndexOf('%');
+        if (first < 0)
+        {
+            return s;
+        }
+
+        // The decoded length is known only after validating each sequence.
+        // Keep the untouched prefix out of the temporary buffer.
+        var capacity = s.Length - first;
+        char[]? rented = null;
+        Span<char> decoded = capacity <= 256 ? stackalloc char[capacity] : (rented = ArrayPool<char>.Shared.Rent(capacity));
+        try
+        {
+            var next = 0;
+            Span<byte> octets = stackalloc byte[4];
+            for (var i = first; i < s.Length;)
+            {
+                if (s[i] != '%')
+                {
+                    decoded[next++] = s[i++];
+                    continue;
                 }
 
-                continue;
-            }
-
-            var n = first >= 0xF0 ? 4 : first >= 0xE0 ? 3 : first >= 0xC0 ? 2 : 1;
-            if (n == 1 || first >= 0xF8)
-            {
-                throw new JsThrow(realm.NewUriError("URI malformed"));
-            }
-
-            octets[0] = (byte)first;
-            for (var k = 1; k < n; k++)
-            {
                 var b = ReadOctet(s, i, realm);
-                if ((b & 0xC0) != 0x80)
+                if (b < 0x80)
+                {
+                    if (preserveReserved && UriReserved.Contains((char)b, StringComparison.Ordinal))
+                    {
+                        s.AsSpan(i, 3).CopyTo(decoded[next..]);
+                        next += 3;
+                    }
+                    else
+                    {
+                        decoded[next++] = (char)b;
+                    }
+                    i += 3;
+                    continue;
+                }
+
+                var n = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : 2;
+                if (b is < 0xC2 or > 0xF4)
                 {
                     throw new JsThrow(realm.NewUriError("URI malformed"));
                 }
 
-                octets[k] = (byte)b;
+                octets[0] = (byte)b;
                 i += 3;
-            }
+                for (var k = 1; k < n; k++)
+                {
+                    octets[k] = (byte)ReadOctet(s, i, realm);
+                    i += 3;
+                }
 
-            // Rejects overlong forms, surrogate code points and values above U+10FFFF.
-            if (Rune.DecodeFromUtf8(octets[..n], out var rune, out var consumed) != System.Buffers.OperationStatus.Done || consumed != n)
-            {
-                throw new JsThrow(realm.NewUriError("URI malformed"));
+                if (Rune.DecodeFromUtf8(octets[..n], out var rune, out _) != OperationStatus.Done)
+                {
+                    throw new JsThrow(realm.NewUriError("URI malformed"));
+                }
+                next += rune.EncodeToUtf16(decoded[next..]);
             }
-
-            sb.Append(rune.ToString());
+            return next == capacity ? s : string.Concat(s.AsSpan(0, first), decoded[..next]);
         }
-
-        return sb.ToString();
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<char>.Shared.Return(rented);
+            }
+        }
     }
 
     private static int ReadOctet(string s, int i, JsRealm realm)
     {
-        if (i + 2 >= s.Length || s[i] != '%' || !IsHex(s[i + 1]) || !IsHex(s[i + 2]))
+        if (i + 2 < s.Length && s[i] == '%')
         {
-            throw new JsThrow(realm.NewUriError("URI malformed"));
+            var hi = HexValue(s[i + 1]);
+            var lo = HexValue(s[i + 2]);
+            if ((hi | lo) >= 0)
+            {
+                return (hi << 4) | lo;
+            }
         }
 
-        return (HexValue(s[i + 1]) << 4) | HexValue(s[i + 2]);
+        throw new JsThrow(realm.NewUriError("URI malformed"));
     }
 
-    private static bool IsLegacyEscapeUnescaped(char c)
-        => char.IsAsciiLetterOrDigit(c) || c is '@' or '*' or '_' or '+' or '-' or '.' or '/';
-
     private static bool IsHex(char c) => char.IsAsciiHexDigit(c);
-    private static int HexValue(char c) => c <= '9' ? c - '0' : (c <= 'F' ? c - 'A' + 10 : c - 'a' + 10);
+
+    private static int HexValue(char c)
+    {
+        var digit = c - '0';
+        if ((uint)digit <= 9)
+        {
+            return digit;
+        }
+
+        var letter = (c | 0x20) - 'a';
+        return (uint)letter <= 5 ? letter + 10 : -1;
+    }
 
     private static JsNativeFunction DefineGlobal(JsRealm realm, string name, Func<JsValue, JsValue[], JsValue> body, int length)
     {

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -8,11 +9,15 @@ namespace Starling.Dom.Events;
 /// </summary>
 internal static class EventDispatcher
 {
+    [ThreadStatic]
+    private static List<EventPathEntry>? t_path;
+
     public static bool Dispatch(EventTarget target, Event @event)
     {
         Element? activationTarget = null;
         PreActivation preActivation = PreActivation.None.Instance;
         var clearTargets = false;
+        List<EventPathEntry>? path = null;
         @event.DispatchFlag = true;
         @event.ListenerThrew = false;
         try
@@ -26,7 +31,10 @@ internal static class EventDispatcher
                 // costs time in proportion to its length.
                 var targetRoot = (target as Node)?.GetRootNode(default);
                 var firstRoot = targetRoot;
-                var path = new List<EventPathEntry>();
+                // A listener may dispatch another event before this path is released.
+                path = t_path ?? [];
+                t_path = null;
+                var lastTargetIndex = 0;
                 Append(path, target, target, target, relatedTarget, RetargetTouches(touches, target), slotInClosedTree: false,
                     inShadowTree: targetRoot is ShadowRoot);
                 var isActivationEvent = HtmlActivation.IsActivationEvent(@event);
@@ -102,6 +110,7 @@ internal static class EventDispatcher
                             activationTarget = host;
                         }
 
+                        lastTargetIndex = path.Count;
                         Append(path, parent, target, target, relatedTarget, touchTargets, slotInClosedTree, parentRoot is ShadowRoot);
                     }
 
@@ -116,25 +125,27 @@ internal static class EventDispatcher
                 }
 
                 @event.Path = path;
-                var clearTargetsEntry = path.FindLast(static entry => entry.ShadowAdjustedTarget is not null)!;
+                // The path stays fixed until dispatch finishes, even when listeners change the tree.
+                ReadOnlySpan<EventPathEntry> entries = CollectionsMarshal.AsSpan(path);
+                ref readonly var clearTargetsEntry = ref entries[lastTargetIndex];
                 clearTargets = IsInShadowTree(clearTargetsEntry.ShadowAdjustedTarget)
                     || IsInShadowTree(clearTargetsEntry.RelatedTarget)
-                    || clearTargetsEntry.TouchTargets.Any(IsInShadowTree);
+                    || (clearTargetsEntry.TouchTargets.Count > 0 && clearTargetsEntry.TouchTargets.Any(IsInShadowTree));
 
                 if (activationTarget is not null)
                 {
                     preActivation = HtmlActivation.LegacyPreActivation(activationTarget);
                 }
 
-                for (var i = path.Count - 1; i >= 0; i--)
+                for (var i = entries.Length - 1; i >= 0; i--)
                 {
-                    @event.EventPhase = path[i].ShadowAdjustedTarget is not null ? EventPhase.AtTarget : EventPhase.CapturingPhase;
-                    Invoke(path, i, @event, capture: true);
+                    @event.EventPhase = entries[i].ShadowAdjustedTarget is not null ? EventPhase.AtTarget : EventPhase.CapturingPhase;
+                    Invoke(in entries[i], @event, capture: true);
                 }
 
-                for (var i = 0; i < path.Count; i++)
+                for (var i = 0; i < entries.Length; i++)
                 {
-                    if (path[i].ShadowAdjustedTarget is not null)
+                    if (entries[i].ShadowAdjustedTarget is not null)
                     {
                         @event.EventPhase = EventPhase.AtTarget;
                     }
@@ -147,7 +158,7 @@ internal static class EventDispatcher
                         @event.EventPhase = EventPhase.BubblingPhase;
                     }
 
-                    Invoke(path, i, @event, capture: false);
+                    Invoke(in entries[i], @event, capture: false);
                 }
             }
         }
@@ -158,7 +169,12 @@ internal static class EventDispatcher
             // can be dispatched again (canceled flag is preserved).
             @event.EventPhase = EventPhase.None;
             @event.CurrentTarget = null;
-            @event.Path = [];
+            @event.Path = null;
+            if (path is { Capacity: <= 1024 })
+            {
+                path.Clear();
+                t_path = path;
+            }
             @event.InvocationTargetInShadowTree = false;
             @event.DispatchFlag = false;
             @event.ClearPropagationFlags();
@@ -221,6 +237,10 @@ internal static class EventDispatcher
 
     private static EventTarget[] RetargetTouches(IReadOnlyList<Touch> touches, EventTarget against)
     {
+        if (touches.Count == 0)
+        {
+            return [];
+        }
         var targets = new EventTarget[touches.Count];
         for (var i = 0; i < touches.Count; i++)
         {
@@ -250,9 +270,8 @@ internal static class EventDispatcher
     }
 
     // DOM "invoke": the event's target is the nearest shadow-adjusted target at or before the entry.
-    private static void Invoke(List<EventPathEntry> path, int index, Event @event, bool capture)
+    private static void Invoke(in EventPathEntry entry, Event @event, bool capture)
     {
-        var entry = path[index];
         @event.Target = entry.Target;
 
         @event.DispatchRelatedTarget = entry.RelatedTarget;

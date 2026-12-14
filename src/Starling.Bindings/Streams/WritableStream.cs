@@ -45,7 +45,7 @@ internal sealed class WritableStream(JsRealm realm)
 
     public WritableStreamDefaultWriter? Writer { get; set; }
 
-    public List<JsPromise> WriteRequests { get; } = [];
+    public Queue<JsPromise> WriteRequests { get; } = new();
 
     /// <summary>The <c>locked</c> getter.</summary>
     public bool Locked => WritableStreamOps.IsWritableStreamLocked(this);

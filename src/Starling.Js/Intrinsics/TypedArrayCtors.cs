@@ -1,3 +1,7 @@
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
@@ -192,11 +196,11 @@ public static class TypedArrayCtors
 
         var len = source.Length;
         var target = Allocate(realm, proto, kind, len);
-        for (var i = 0; i < len; i++)
+        CopyElements(source, target, len, 0);
+        if (kind == source.Kind && kind is JsTypedArrayKind.Float16 or JsTypedArrayKind.Float32)
         {
-            target.SetElement(i, source.GetElement(i), realm);
+            QuietNaNs(kind, target.Buffer.GetSpan());
         }
-
         return target;
     }
 
@@ -208,11 +212,11 @@ public static class TypedArrayCtors
         var usingIterator = AbstractOperations.GetMethod(vm, first, SymbolCtor.Iterator);
         if (!usingIterator.IsUndefined)
         {
-            var values = IteratorToList(realm, first, usingIterator);
+            using var values = IteratorToList(realm, first, usingIterator);
             var target = Allocate(realm, proto, kind, values.Count);
             for (var i = 0; i < values.Count; i++)
             {
-                target.SetElement(i, values[i], realm);
+                target.SetElement(i, values.Values[i], realm);
             }
 
             return target;
@@ -232,7 +236,7 @@ public static class TypedArrayCtors
     /// <summary>§7.4.3 GetIteratorFromMethod + §7.4.14 IteratorToList. The
     /// caller passes the already-fetched @@iterator method so the getter is not
     /// observably read twice; pass undefined to fetch it here (string sources).</summary>
-    private static List<JsValue> IteratorToList(JsRealm realm, JsValue iterable, JsValue method)
+    private static JsValueBuffer IteratorToList(JsRealm realm, JsValue iterable, JsValue method)
     {
         var vm = realm.ActiveVm;
         IteratorRecord record;
@@ -252,13 +256,20 @@ public static class TypedArrayCtors
             record = new IteratorRecord(iterObj, nextMethod, Done: false);
         }
 
-        var values = new List<JsValue>();
-        while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } result)
+        var values = new JsValueBuffer();
+        try
         {
-            values.Add(AbstractOperations.IteratorValue(vm, result));
+            while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } result)
+            {
+                values.Add(AbstractOperations.IteratorValue(vm, result));
+            }
+            return values;
         }
-
-        return values;
+        catch
+        {
+            values.Dispose();
+            throw;
+        }
     }
 
     /// <summary>§7.3.19 LengthOfArrayLike clamped to the allocatable range.</summary>
@@ -344,19 +355,20 @@ public static class TypedArrayCtors
             throw new JsThrow(realm.NewTypeError("TypedArray.from mapFn must be callable"));
         }
 
+        var mapArgs = mapFn.IsUndefined ? null : ArrayCtor.ReusableArgs(mapFn, 2);
         var usingIterator = source.IsNullish
             ? JsValue.Undefined
             : AbstractOperations.GetMethod(vm, source, SymbolCtor.Iterator);
         if (!usingIterator.IsUndefined)
         {
-            var values = IteratorToList(realm, source, usingIterator);
+            using var values = IteratorToList(realm, source, usingIterator);
             var target = TypedArrayCreate(realm, thisV, new[] { JsValue.Number(values.Count) }, values.Count, forWrite: true);
             for (var i = 0; i < values.Count; i++)
             {
-                var v = values[i];
+                var v = values.Values[i];
                 if (!mapFn.IsUndefined)
                 {
-                    v = AbstractOperations.Call(vm, mapFn, thisArg, new[] { v, JsValue.Number(i) });
+                    v = ArrayCtor.CallMapFn(vm, mapFn, thisArg, mapArgs, v, i);
                 }
 
                 SetCreated(realm, target, i, v);
@@ -378,7 +390,7 @@ public static class TypedArrayCtors
             var v = AbstractOperations.Get(vm, arrayLike, ArrayBufferCtor.IndexKey(i));
             if (!mapFn.IsUndefined)
             {
-                v = AbstractOperations.Call(vm, mapFn, thisArg, new[] { v, JsValue.Number(i) });
+                v = ArrayCtor.CallMapFn(vm, mapFn, thisArg, mapArgs, v, i);
             }
 
             SetCreated(realm, result, i, v);
@@ -504,13 +516,15 @@ public static class TypedArrayCtors
 
     public static JsTypedArray CreateUint8Array(JsRealm realm, ReadOnlySpan<byte> bytes) => Create(realm, JsTypedArrayKind.Uint8, bytes);
 
+    /// <summary>Transfers exclusive ownership of <paramref name="bytes"/> to a new Uint8Array.</summary>
+    public static JsTypedArray CreateUint8ArrayFromOwnedBytes(JsRealm realm, byte[] bytes) =>
+        CreateView(realm, JsTypedArrayKind.Uint8, ArrayBufferCtor.FromOwnedBytes(realm, bytes));
+
     /// <summary>A new typed array of <paramref name="kind"/> over a copy of
     /// <paramref name="bytes"/>, which hold whole elements in platform byte order.</summary>
     public static JsTypedArray Create(JsRealm realm, JsTypedArrayKind kind, ReadOnlySpan<byte> bytes)
     {
-        var buffer = ArrayBufferCtor.FromBytes(realm, bytes);
-        int length = bytes.Length / JsTypedArray.BytesPerElementOf(kind);
-        return new JsTypedArray(IntrinsicCtor(realm, kind).Get("prototype").AsObject, kind, buffer, 0, length, lengthTracking: false, realm);
+        return CreateView(realm, kind, ArrayBufferCtor.FromBytes(realm, bytes));
     }
 
     /// <summary>A new typed array of <paramref name="kind"/> over a new
@@ -518,8 +532,12 @@ public static class TypedArrayCtors
     public static JsTypedArray Create(JsRealm realm, JsTypedArrayKind kind, IJsArrayBufferStorage storage)
     {
         ArgumentNullException.ThrowIfNull(storage);
-        var buffer = JsArrayBuffer.Wrap(realm.ArrayBufferPrototype, storage);
-        int length = storage.ByteLength / JsTypedArray.BytesPerElementOf(kind);
+        return CreateView(realm, kind, JsArrayBuffer.Wrap(realm.ArrayBufferPrototype, storage));
+    }
+
+    private static JsTypedArray CreateView(JsRealm realm, JsTypedArrayKind kind, JsArrayBuffer buffer)
+    {
+        int length = buffer.ByteLength / JsTypedArray.BytesPerElementOf(kind);
         return new JsTypedArray(IntrinsicCtor(realm, kind).Get("prototype").AsObject, kind, buffer, 0, length, lengthTracking: false, realm);
     }
 
@@ -625,12 +643,38 @@ public static class TypedArrayCtors
         // re-validate, then clamp the end to the current length.
         ValidateBounds(realm, ta);
         end = Math.Min(end, ta.Length);
-        for (var i = start; i < end; i++)
+        if (start >= end)
         {
-            ta.SetElement(i, value, realm);
+            return thisV;
         }
 
+        if (ta.Buffer.IsShared)
+        {
+            // Another agent can overwrite an element between writes.
+            for (var i = start; i < end; i++)
+            {
+                ta.SetElement(i, value, realm);
+            }
+            return thisV;
+        }
+
+        ta.SetElement(start, value, realm);
+        var size = ta.BytesPerElement;
+        var bytes = ta.Buffer.GetSpan(ta.ByteOffset + start * size, (end - start) * size);
+        switch (size)
+        {
+            case 1: bytes.Fill(bytes[0]); break;
+            case 2: FillElements<ushort>(bytes); break;
+            case 4: FillElements<uint>(bytes); break;
+            case 8: FillElements<ulong>(bytes); break;
+        }
         return thisV;
+    }
+
+    private static void FillElements<T>(Span<byte> bytes) where T : unmanaged
+    {
+        var elements = MemoryMarshal.Cast<byte, T>(bytes);
+        elements.Fill(elements[0]);
     }
 
     /// <summary>§23.2.3.6 %TypedArray%.prototype.copyWithin.</summary>
@@ -710,28 +754,55 @@ public static class TypedArrayCtors
             throw new JsThrow(realm.NewTypeError("TypedArray.prototype.set content type mismatch"));
         }
 
-        var offset = (int)targetOffset;
-        if (target.Kind == source.Kind)
+        CopyElements(source, target, srcLength, (int)targetOffset);
+    }
+
+    private static void CopyElements(JsTypedArray source, JsTypedArray target, int count, int offset)
+    {
+        var sourceSize = source.BytesPerElement;
+        var targetSize = target.BytesPerElement;
+        var input = source.Buffer.GetSpan(source.ByteOffset, count * sourceSize);
+        var output = target.Buffer.GetSpan(target.ByteOffset + offset * targetSize, count * targetSize);
+        if (target.Kind == source.Kind || source.IsBigIntKind)
         {
-            // Same element type: copy the bytes, which keeps NaN payloads. Span
-            // copies handle overlapping ranges in one buffer.
-            var size = source.BytesPerElement;
-            source.Buffer.GetSpan(source.ByteOffset, srcLength * size)
-                .CopyTo(target.Buffer.GetSpan(target.ByteOffset + offset * size, srcLength * size));
+            // Both BigInt kinds store the same low 64 bits. Span.CopyTo also
+            // handles overlap and preserves floating-point NaN payloads.
+            input.CopyTo(output);
             return;
         }
 
-        // Read every source value first, as the spec clones the source bytes
-        // when both views share one buffer.
-        var values = new JsValue[srcLength];
-        for (var i = 0; i < srcLength; i++)
+        if (!input.Overlaps(output))
         {
-            values[i] = source.GetElement(i);
+            ConvertElements(source, target, input, output);
+            return;
         }
 
-        for (var i = 0; i < srcLength; i++)
+        // A change of element width or representation can overwrite unread bytes.
+        byte[]? rented = null;
+        Span<byte> snapshot = input.Length <= 512 ? stackalloc byte[input.Length] : (rented = ArrayPool<byte>.Shared.Rent(input.Length)).AsSpan(0, input.Length);
+        try
         {
-            target.SetElement(offset + i, values[i], realm);
+            input.CopyTo(snapshot);
+            ConvertElements(source, target, snapshot, output);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+    }
+
+    private static void ConvertElements(JsTypedArray source, JsTypedArray target, ReadOnlySpan<byte> input, Span<byte> output)
+    {
+        var sourceSize = source.BytesPerElement;
+        var targetSize = target.BytesPerElement;
+        while (!input.IsEmpty)
+        {
+            target.WriteNumber(output, source.ReadElement(input).AsNumber);
+            input = input[sourceSize..];
+            output = output[targetSize..];
         }
     }
 
@@ -769,20 +840,30 @@ public static class TypedArrayCtors
         {
             ValidateBounds(realm, ta);
             end = Math.Min(end, ta.Length);
-            count = Math.Max(end - start, 0);
+            // The original start can now lie beyond the backing buffer.
+            if (start >= end)
+            {
+                return JsValue.Object(result);
+            }
+
             if (ta.Kind == result.Kind)
             {
-                // Byte by byte, in order, as the spec requires when the result
-                // shares the source buffer.
                 var size = ta.BytesPerElement;
-                var srcBytes = ta.Buffer.GetSpan();
-                var dstBytes = result.Buffer.GetSpan();
-                var srcIndex = start * size + ta.ByteOffset;
-                var dstIndex = result.ByteOffset;
-                var endIndex = dstIndex + count * size;
-                while (dstIndex < endIndex)
+                var bytes = (end - start) * size;
+                var input = ta.Buffer.GetSpan(ta.ByteOffset + start * size, bytes);
+                var output = result.Buffer.GetSpan(result.ByteOffset, bytes);
+                if (input.Overlaps(output, out var distance) && distance > 0)
                 {
-                    dstBytes[dstIndex++] = srcBytes[srcIndex++];
+                    // Species can return a later view into the same buffer.
+                    // Slice observes earlier writes as it reads forward.
+                    for (var i = 0; i < input.Length; i++)
+                    {
+                        output[i] = input[i];
+                    }
+                }
+                else
+                {
+                    input.CopyTo(output);
                 }
             }
             else
@@ -827,14 +908,21 @@ public static class TypedArrayCtors
     private static JsValue Reverse(JsRealm realm, JsValue thisV)
     {
         var ta = ThisMutableTA(realm, thisV);
-        var len = ta.Length;
-        for (int lower = 0, upper = len - 1; lower < upper; lower++, upper--)
+        var bytes = ta.Buffer.GetSpan(ta.ByteOffset, ta.ByteLength);
+        switch (ta.BytesPerElement)
         {
-            var a = ta.GetElement(lower);
-            ta.SetElement(lower, ta.GetElement(upper), realm);
-            ta.SetElement(upper, a, realm);
+            case 1: bytes.Reverse(); break;
+            case 2: MemoryMarshal.Cast<byte, ushort>(bytes).Reverse(); break;
+            case 4: MemoryMarshal.Cast<byte, uint>(bytes).Reverse(); break;
+            case 8: MemoryMarshal.Cast<byte, ulong>(bytes).Reverse(); break;
         }
-
+        if (ta.Kind is JsTypedArrayKind.Float16 or JsTypedArrayKind.Float32)
+        {
+            // The middle element of an odd-length view is never read or written.
+            var half = ta.Length / 2 * ta.BytesPerElement;
+            QuietNaNs(ta.Kind, bytes[..half]);
+            QuietNaNs(ta.Kind, bytes[^half..]);
+        }
         return thisV;
     }
 
@@ -843,12 +931,83 @@ public static class TypedArrayCtors
         var ta = ThisTA(realm, thisV);
         var len = ta.Length;
         var result = CreateSameType(realm, ta, len);
-        for (var k = 0; k < len; k++)
+        var size = ta.BytesPerElement;
+        var source = ta.Buffer.GetSpan(ta.ByteOffset, len * size);
+        var target = result.Buffer.GetSpan();
+        switch (size)
         {
-            result.SetElement(k, ta.ElementOrUndefined(len - 1 - k), realm);
+            case 1: CopyReversed<byte>(source, target); break;
+            case 2: CopyReversed<ushort>(source, target); break;
+            case 4: CopyReversed<uint>(source, target); break;
+            case 8: CopyReversed<ulong>(source, target); break;
+        }
+        QuietNaNs(ta.Kind, target);
+        return JsValue.Object(result);
+    }
+
+    private static void CopyReversed<T>(ReadOnlySpan<byte> input, Span<byte> output) where T : unmanaged
+    {
+        var source = MemoryMarshal.Cast<byte, T>(input);
+        var target = MemoryMarshal.Cast<byte, T>(output);
+        for (var i = 0; i < source.Length; i++)
+        {
+            target[i] = source[^(i + 1)];
+        }
+    }
+
+    // Reading a half or single as an ECMAScript Number and storing it again
+    // sets the quiet bit of a signaling NaN. Keep its sign and payload. Raw
+    // byte operations (set, slice and copyWithin) skip this conversion.
+    private static void QuietNaNs(JsTypedArrayKind kind, Span<byte> bytes)
+    {
+        if (kind == JsTypedArrayKind.Float16)
+        {
+            bytes = QuietNaNVectors<ushort>(bytes, 0x7fff, 0x7c00, 0x0200);
+            while (!bytes.IsEmpty)
+            {
+                if ((BinaryPrimitives.ReadUInt16LittleEndian(bytes) & 0x7fff) > 0x7c00)
+                {
+                    bytes[1] |= 0x02;
+                }
+                bytes = bytes[2..];
+            }
+        }
+        else if (kind == JsTypedArrayKind.Float32)
+        {
+            bytes = QuietNaNVectors<uint>(bytes, 0x7fffffff, 0x7f800000, 0x00400000);
+            while (!bytes.IsEmpty)
+            {
+                if ((BinaryPrimitives.ReadUInt32LittleEndian(bytes) & 0x7fffffff) > 0x7f800000)
+                {
+                    bytes[2] |= 0x40;
+                }
+                bytes = bytes[4..];
+            }
+        }
+    }
+
+    private static Span<byte> QuietNaNVectors<T>(Span<byte> bytes, T magnitudeMask, T infinity, T quietBit)
+        where T : unmanaged
+    {
+        if (!Vector.IsHardwareAccelerated || !BitConverter.IsLittleEndian)
+        {
+            return bytes;
         }
 
-        return JsValue.Object(result);
+        var vectors = MemoryMarshal.Cast<byte, Vector<T>>(bytes);
+        var magnitude = new Vector<T>(magnitudeMask);
+        var limit = new Vector<T>(infinity);
+        var quiet = new Vector<T>(quietBit);
+        foreach (ref var bits in vectors)
+        {
+            var nan = Vector.GreaterThan(bits & magnitude, limit);
+            if (nan != Vector<T>.Zero)
+            {
+                bits |= nan & quiet;
+            }
+        }
+
+        return bytes[(vectors.Length * Vector<byte>.Count)..];
     }
 
     private static JsValue RequireComparator(JsRealm realm, JsValue[] args)
@@ -867,12 +1026,7 @@ public static class TypedArrayCtors
     {
         var compare = RequireComparator(realm, args);
         var ta = ThisMutableTA(realm, thisV);
-        var sorted = SortedElements(realm, ta, ta.Length, compare);
-        for (var j = 0; j < sorted.Length; j++)
-        {
-            ta.SetElement(j, sorted[j], realm);
-        }
-
+        SortInto(realm, ta, ta, ta.Length, compare);
         return thisV;
     }
 
@@ -882,93 +1036,154 @@ public static class TypedArrayCtors
         var ta = ThisTA(realm, thisV);
         var len = ta.Length;
         var result = CreateSameType(realm, ta, len);
-        var sorted = SortedElements(realm, ta, len, compare);
-        for (var j = 0; j < sorted.Length; j++)
-        {
-            result.SetElement(j, sorted[j], realm);
-        }
-
+        SortInto(realm, ta, result, len, compare);
         return JsValue.Object(result);
     }
 
-    /// <summary>§23.1.3.30.1 SortIndexedProperties with §23.2.4.7
-    /// CompareTypedArrayElements, as a stable merge sort.</summary>
-    private static JsValue[] SortedElements(JsRealm realm, JsTypedArray ta, int len, JsValue compare)
+    private static void SortInto(JsRealm realm, JsTypedArray source, JsTypedArray target, int length, JsValue compare)
     {
-        var items = new JsValue[len];
-        if (compare.IsUndefined && !ta.IsBigIntKind)
-        {
-            // No user code runs, and equal numbers cannot be told apart, so an
-            // unstable sort under the same total order gives the same result.
-            var numbers = new double[len];
-            for (var k = 0; k < len; k++)
-            {
-                numbers[k] = ta.GetElement(k).AsNumber;
-            }
-
-            Array.Sort(numbers, CompareNumbers);
-            for (var k = 0; k < len; k++)
-            {
-                items[k] = JsValue.Number(numbers[k]);
-            }
-
-            return items;
-        }
-
-        for (var k = 0; k < len; k++)
-        {
-            items[k] = ta.ElementOrUndefined(k);
-        }
-
-        var scratch = new JsValue[len];
-        MergeSort(items, scratch, 0, len, (x, y) => CompareElements(realm, x, y, compare));
-        return items;
-    }
-
-    private static void MergeSort(JsValue[] items, JsValue[] scratch, int lo, int hi, Func<JsValue, JsValue, double> compare)
-    {
-        if (hi - lo < 2)
+        if (length == 0)
         {
             return;
         }
 
-        var mid = lo + ((hi - lo) / 2);
-        MergeSort(items, scratch, lo, mid, compare);
-        MergeSort(items, scratch, mid, hi, compare);
-        int i = lo, j = mid, k = lo;
-        while (i < mid && j < hi)
+        // The default order runs no script. Shared storage still needs a
+        // snapshot so other agents cannot change values during comparisons.
+        if (compare.IsUndefined && BitConverter.IsLittleEndian && !target.Buffer.IsShared)
         {
-            scratch[k++] = compare(items[j], items[i]) < 0 ? items[j++] : items[i++];
+            var size = length * source.BytesPerElement;
+            var bytes = target.Buffer.GetSpan(target.ByteOffset, size);
+            if (source.BytesPerElement == 1 && length >= 1024)
+            {
+                SortByteValues(source.Buffer.GetSpan(source.ByteOffset, size), bytes, source.Kind == JsTypedArrayKind.Int8);
+                return;
+            }
+            if (!ReferenceEquals(source, target))
+            {
+                source.Buffer.GetSpan(source.ByteOffset, size).CopyTo(bytes);
+            }
+            SortBytes(bytes, source.Kind);
+            QuietNaNs(source.Kind, bytes);
+            return;
         }
 
-        while (i < mid)
+        // A comparator can resize or detach the source. Capture every value
+        // before the first call and check each write after the last one.
+        var items = ArrayPool<JsValue>.Shared.Rent(length);
+        try
         {
-            scratch[k++] = items[i++];
-        }
+            for (var i = 0; i < length; i++)
+            {
+                items[i] = source.GetElement(i);
+            }
 
-        while (j < hi)
+            var scratch = ArrayPool<JsValue>.Shared.Rent(length / 2);
+            try
+            {
+                MergeSort(realm, items.AsSpan(0, length), scratch, compare);
+            }
+            finally
+            {
+                ArrayPool<JsValue>.Shared.Return(scratch, clearArray: true);
+            }
+
+            for (var i = 0; i < length; i++)
+            {
+                target.SetElement(i, items[i], realm);
+            }
+        }
+        finally
         {
-            scratch[k++] = items[j++];
+            ArrayPool<JsValue>.Shared.Return(items, clearArray: true);
         }
-
-        Array.Copy(scratch, lo, items, lo, hi - lo);
     }
 
-    /// <summary>§23.2.4.7 CompareTypedArrayElements.</summary>
+    // The 256 buckets have a fixed cost. Small views use Span.Sort instead.
+    private static void SortByteValues(ReadOnlySpan<byte> source, Span<byte> destination, bool signed)
+    {
+        Span<int> counts = stackalloc int[256];
+        counts.Clear();
+        foreach (var value in source)
+        {
+            counts[value]++;
+        }
+
+        var signBit = signed ? 0x80 : 0;
+        for (var i = 0; i < counts.Length; i++)
+        {
+            var value = i ^ signBit;
+            var count = counts[value];
+            destination[..count].Fill((byte)value);
+            destination = destination[count..];
+        }
+    }
+
+    private static void SortBytes(Span<byte> bytes, JsTypedArrayKind kind)
+    {
+        switch (kind)
+        {
+            case JsTypedArrayKind.Int8: MemoryMarshal.Cast<byte, sbyte>(bytes).Sort(); break;
+            case JsTypedArrayKind.Uint8:
+            case JsTypedArrayKind.Uint8Clamped: bytes.Sort(); break;
+            case JsTypedArrayKind.Int16: MemoryMarshal.Cast<byte, short>(bytes).Sort(); break;
+            case JsTypedArrayKind.Uint16: MemoryMarshal.Cast<byte, ushort>(bytes).Sort(); break;
+            case JsTypedArrayKind.Int32: MemoryMarshal.Cast<byte, int>(bytes).Sort(); break;
+            case JsTypedArrayKind.Uint32: MemoryMarshal.Cast<byte, uint>(bytes).Sort(); break;
+            case JsTypedArrayKind.BigInt64: MemoryMarshal.Cast<byte, long>(bytes).Sort(); break;
+            case JsTypedArrayKind.BigUint64: MemoryMarshal.Cast<byte, ulong>(bytes).Sort(); break;
+            case JsTypedArrayKind.Float16:
+                MemoryMarshal.Cast<byte, Half>(bytes).Sort(static (a, b) => CompareNumbers((double)a, (double)b));
+                break;
+            case JsTypedArrayKind.Float32:
+                MemoryMarshal.Cast<byte, float>(bytes).Sort(static (a, b) => CompareNumbers(a, b));
+                break;
+            case JsTypedArrayKind.Float64:
+                MemoryMarshal.Cast<byte, double>(bytes).Sort(CompareNumbers);
+                break;
+        }
+    }
+
+    /// <summary>§23.2.4.7 Stable sort. Only the left run needs scratch space.</summary>
+    private static void MergeSort(JsRealm realm, Span<JsValue> items, Span<JsValue> scratch, JsValue compare)
+    {
+        if (items.Length < 2)
+        {
+            return;
+        }
+
+        var mid = items.Length / 2;
+        MergeSort(realm, items[..mid], scratch, compare);
+        MergeSort(realm, items[mid..], scratch, compare);
+        items[..mid].CopyTo(scratch);
+        int left = 0, right = mid, next = 0;
+        while (left < mid && right < items.Length)
+        {
+            items[next++] = CompareElements(realm, items[right], scratch[left], compare) < 0
+                ? items[right++] : scratch[left++];
+        }
+
+        scratch[left..mid].CopyTo(items[next..]);
+    }
+
     private static double CompareElements(JsRealm realm, JsValue x, JsValue y, JsValue compare)
     {
-        if (!compare.IsUndefined)
+        if (compare.IsUndefined)
         {
-            var v = AbstractOperations.ToNumber(realm, AbstractOperations.Call(realm.ActiveVm, compare, JsValue.Undefined, new[] { x, y }));
+            return x.IsBigInt ? x.AsBigInt.CompareTo(y.AsBigInt) : CompareNumbers(x.AsNumber, y.AsNumber);
+        }
+
+        var args = JsVm.RentArgs(2);
+        try
+        {
+            args[0] = x;
+            args[1] = y;
+            var v = AbstractOperations.ToNumber(realm, AbstractOperations.Call(realm.ActiveVm, compare, JsValue.Undefined, args));
             return double.IsNaN(v) ? 0 : v;
         }
-
-        if (x.IsBigInt && y.IsBigInt)
+        finally
         {
-            return x.AsBigInt.CompareTo(y.AsBigInt);
+            JsVm.ReturnArgs(args);
         }
-
-        return CompareNumbers(x.AsNumber, y.AsNumber);
     }
 
     /// <summary>NaN sorts last and -0 before +0.</summary>
@@ -998,10 +1213,11 @@ public static class TypedArrayCtors
         var len = ta.Length;
         var cb = RequireCallback(realm, args);
         var thisArg = Arg(args, 1);
+        var reuse = ArrayCtor.ReusableArgs(cb, 3);
         var result = SpeciesCreate(realm, ta, new[] { JsValue.Number(len) }, forWrite: true);
         for (var k = 0; k < len; k++)
         {
-            var mapped = AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { ta.ElementOrUndefined(k), JsValue.Number(k), thisV });
+            var mapped = ArrayCtor.CallElementCallback(realm, cb, thisArg, reuse, ta.ElementOrUndefined(k), k, ta);
             result.SetElement(k, mapped, realm);
         }
 
@@ -1014,11 +1230,12 @@ public static class TypedArrayCtors
         var len = ta.Length;
         var cb = RequireCallback(realm, args);
         var thisArg = Arg(args, 1);
-        var kept = new List<JsValue>();
+        var reuse = ArrayCtor.ReusableArgs(cb, 3);
+        using var kept = new JsValueBuffer();
         for (var k = 0; k < len; k++)
         {
             var v = ta.ElementOrUndefined(k);
-            if (JsValue.ToBoolean(AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { v, JsValue.Number(k), thisV })))
+            if (JsValue.ToBoolean(ArrayCtor.CallElementCallback(realm, cb, thisArg, reuse, v, k, ta)))
             {
                 kept.Add(v);
             }
@@ -1027,7 +1244,7 @@ public static class TypedArrayCtors
         var result = SpeciesCreate(realm, ta, new[] { JsValue.Number(kept.Count) }, forWrite: true);
         for (var n = 0; n < kept.Count; n++)
         {
-            result.SetElement(n, kept[n], realm);
+            result.SetElement(n, kept.Values[n], realm);
         }
 
         return JsValue.Object(result);
@@ -1039,9 +1256,10 @@ public static class TypedArrayCtors
         var len = ta.Length;
         var cb = RequireCallback(realm, args);
         var thisArg = Arg(args, 1);
+        var reuse = ArrayCtor.ReusableArgs(cb, 3);
         for (var k = 0; k < len; k++)
         {
-            AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { ta.ElementOrUndefined(k), JsValue.Number(k), thisV });
+            ArrayCtor.CallElementCallback(realm, cb, thisArg, reuse, ta.ElementOrUndefined(k), k, ta);
         }
 
         return JsValue.Undefined;
@@ -1053,9 +1271,10 @@ public static class TypedArrayCtors
         var len = ta.Length;
         var cb = RequireCallback(realm, args);
         var thisArg = Arg(args, 1);
+        var reuse = ArrayCtor.ReusableArgs(cb, 3);
         for (var k = 0; k < len; k++)
         {
-            if (!JsValue.ToBoolean(AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { ta.ElementOrUndefined(k), JsValue.Number(k), thisV })))
+            if (!JsValue.ToBoolean(ArrayCtor.CallElementCallback(realm, cb, thisArg, reuse, ta.ElementOrUndefined(k), k, ta)))
             {
                 return JsValue.False;
             }
@@ -1070,9 +1289,10 @@ public static class TypedArrayCtors
         var len = ta.Length;
         var cb = RequireCallback(realm, args);
         var thisArg = Arg(args, 1);
+        var reuse = ArrayCtor.ReusableArgs(cb, 3);
         for (var k = 0; k < len; k++)
         {
-            if (JsValue.ToBoolean(AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { ta.ElementOrUndefined(k), JsValue.Number(k), thisV })))
+            if (JsValue.ToBoolean(ArrayCtor.CallElementCallback(realm, cb, thisArg, reuse, ta.ElementOrUndefined(k), k, ta)))
             {
                 return JsValue.True;
             }
@@ -1087,11 +1307,12 @@ public static class TypedArrayCtors
         var len = ta.Length;
         var cb = RequireCallback(realm, args);
         var thisArg = Arg(args, 1);
+        var reuse = ArrayCtor.ReusableArgs(cb, 3);
         for (var step = 0; step < len; step++)
         {
             var k = last ? len - 1 - step : step;
             var v = ta.ElementOrUndefined(k);
-            if (JsValue.ToBoolean(AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { v, JsValue.Number(k), thisV })))
+            if (JsValue.ToBoolean(ArrayCtor.CallElementCallback(realm, cb, thisArg, reuse, v, k, ta)))
             {
                 return indexOnly ? JsValue.Number(k) : v;
             }
@@ -1123,9 +1344,15 @@ public static class TypedArrayCtors
             k += step;
         }
 
+        var reuse = ArrayCtor.ReusableArgs(cb, 4);
         for (; right ? k >= 0 : k < len; k += step)
         {
-            acc = AbstractOperations.Call(realm.ActiveVm, cb, JsValue.Undefined, new[] { acc, ta.ElementOrUndefined(k), JsValue.Number(k), thisV });
+            var callArgs = reuse ?? new JsValue[4];
+            callArgs[0] = acc;
+            callArgs[1] = ta.ElementOrUndefined(k);
+            callArgs[2] = JsValue.Number(k);
+            callArgs[3] = thisV;
+            acc = AbstractOperations.Call(realm.ActiveVm, cb, JsValue.Undefined, callArgs);
         }
 
         return acc;
@@ -1142,21 +1369,16 @@ public static class TypedArrayCtors
         }
 
         var search = Arg(args, 0);
-        var n = AbstractOperations.ToIntegerOrInfinity(realm, Arg(args, 1));
-        if (double.IsPositiveInfinity(n))
+        var from = RelativeIndex(realm, Arg(args, 1), len);
+        // Coercing fromIndex can shrink or detach the view. Includes reads
+        // missing elements as undefined, while indexOf skips them.
+        var end = Math.Min(ta.Length, len);
+        if (search.IsUndefined)
         {
-            return JsValue.False;
+            return JsValue.Boolean(from < len && end < len);
         }
 
-        for (var k = (int)(n >= 0 ? n : Math.Max(len + n, 0)); k < len; k++)
-        {
-            if (AbstractOperations.SameValueZero(ta.ElementOrUndefined(k), search))
-            {
-                return JsValue.True;
-            }
-        }
-
-        return JsValue.False;
+        return JsValue.Boolean(FindElement(ta, search, from, end, last: false) >= 0);
     }
 
     /// <summary>§23.2.3.17 indexOf and §23.2.3.20 lastIndexOf.</summary>
@@ -1170,40 +1392,91 @@ public static class TypedArrayCtors
         }
 
         var search = Arg(args, 0);
+        var start = 0;
+        var end = len;
         if (last)
         {
             var n = args.Length > 1 ? AbstractOperations.ToIntegerOrInfinity(realm, args[1]) : len - 1;
-            if (double.IsNegativeInfinity(n))
-            {
-                return JsValue.Number(-1);
-            }
+            end = n >= 0 ? (int)Math.Min(n + 1, len) : (int)Math.Max(len + n + 1, 0);
+        }
+        else
+        {
+            start = RelativeIndex(realm, Arg(args, 1), len);
+        }
 
-            for (var k = n >= 0 ? Math.Min(n, len - 1) : len + n; k >= 0; k--)
+        if (search.IsNumber && double.IsNaN(search.AsNumber))
+        {
+            return JsValue.Number(-1);
+        }
+        return JsValue.Number(FindElement(ta, search, start, Math.Min(end, ta.Length), last));
+    }
+
+    private static int FindElement(JsTypedArray ta, JsValue value, int start, int end, bool last)
+    {
+        if (start >= end || (ta.IsBigIntKind ? !value.IsBigInt : !value.IsNumber))
+        {
+            return -1;
+        }
+
+        if (!BitConverter.IsLittleEndian)
+        {
+            for (var i = last ? end - 1 : start; i >= start && i < end; i += last ? -1 : 1)
             {
-                if (ta.IsValidIndex(k) && JsValue.StrictEquals(ta.GetElement((int)k), search))
+                if (AbstractOperations.SameValueZero(ta.GetElement(i), value))
                 {
-                    return JsValue.Number(k);
+                    return i;
                 }
             }
-
-            return JsValue.Number(-1);
+            return -1;
         }
 
-        var from = AbstractOperations.ToIntegerOrInfinity(realm, Arg(args, 1));
-        if (double.IsPositiveInfinity(from))
+        var size = ta.BytesPerElement;
+        var bytes = ta.Buffer.GetSpan(ta.ByteOffset + start * size, (end - start) * size);
+        int found;
+        if (ta.IsBigIntKind)
         {
-            return JsValue.Number(-1);
-        }
-
-        for (var k = (int)(from >= 0 ? from : Math.Max(len + from, 0)); k < len; k++)
-        {
-            if (ta.IsValidIndex(k) && JsValue.StrictEquals(ta.GetElement(k), search))
+            var n = value.AsBigInt;
+            if (ta.Kind == JsTypedArrayKind.BigInt64)
             {
-                return JsValue.Number(k);
+                found = n < long.MinValue || n > long.MaxValue ? -1 : FindValue(bytes, (long)n, last);
+            }
+            else
+            {
+                found = n < 0 || n > ulong.MaxValue ? -1 : FindValue(bytes, (ulong)n, last);
             }
         }
+        else
+        {
+            var n = value.AsNumber;
+            found = ta.Kind switch
+            {
+                JsTypedArrayKind.Int8 => FindNumber<sbyte>(bytes, n, last),
+                JsTypedArrayKind.Uint8 or JsTypedArrayKind.Uint8Clamped => FindNumber<byte>(bytes, n, last),
+                JsTypedArrayKind.Int16 => FindNumber<short>(bytes, n, last),
+                JsTypedArrayKind.Uint16 => FindNumber<ushort>(bytes, n, last),
+                JsTypedArrayKind.Int32 => FindNumber<int>(bytes, n, last),
+                JsTypedArrayKind.Uint32 => FindNumber<uint>(bytes, n, last),
+                JsTypedArrayKind.Float16 => FindNumber<Half>(bytes, n, last),
+                JsTypedArrayKind.Float32 => FindNumber<float>(bytes, n, last),
+                JsTypedArrayKind.Float64 => FindValue(bytes, n, last),
+                _ => -1,
+            };
+        }
+        return found < 0 ? -1 : start + found;
+    }
 
-        return JsValue.Number(-1);
+    private static int FindNumber<T>(ReadOnlySpan<byte> bytes, double number, bool last) where T : unmanaged, INumberBase<T>
+    {
+        // Equality never rounds a search key to the element type. Double.Equals
+        // also treats NaN as equal for includes.
+        var key = T.CreateTruncating(number);
+        return double.CreateTruncating(key).Equals(number) ? FindValue(bytes, key, last) : -1;
+    }
+
+    private static int FindValue<T>(ReadOnlySpan<byte> bytes, T key, bool last) where T : unmanaged, IEquatable<T>
+    {
+        var values = MemoryMarshal.Cast<byte, T>(bytes);
+        return last ? values.LastIndexOf(key) : values.IndexOf(key);
     }
 
     /// <summary>§23.2.3.32 %TypedArray%.prototype.toLocaleString (ECMA-402 §19.5.1).</summary>
@@ -1278,9 +1551,19 @@ public static class TypedArrayCtors
         }
 
         var result = CreateSameType(realm, ta, len);
-        for (var k = 0; k < len; k++)
+        // Converting index or value may have changed a length-tracking view.
+        var available = Math.Min(ta.Length, len);
+        var size = ta.BytesPerElement;
+        var copied = result.Buffer.GetSpan(0, available * size);
+        ta.Buffer.GetSpan(ta.ByteOffset, copied.Length).CopyTo(copied);
+        QuietNaNs(ta.Kind, copied);
+        if (actual < len)
         {
-            result.SetElement(k, k == actual ? value : ta.ElementOrUndefined(k), realm);
+            result.SetElement((int)actual, value, realm);
+        }
+        for (var k = available; k < len; k++)
+        {
+            result.SetElement(k, JsValue.Undefined, realm);
         }
 
         return JsValue.Object(result);

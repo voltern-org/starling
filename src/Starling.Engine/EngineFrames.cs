@@ -26,8 +26,23 @@ public sealed partial class StarlingEngine
     private LiveFrames? CreateLiveFrames(RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, PixelBudget pixels)
         => depth >= MaxFrameDepth ? null : new LiveFrames(this, options.WithoutLoadHooks(), rasterScale, http, depth, pixels);
 
-    private static bool HasFrames(Document document) => document.GetElementsByTagName("iframe").Count > 0
-        || document.GetElementsByTagName("object").Any(HtmlIFrameElements.CanLoadObjectDocument);
+    private static bool HasFrames(Document document)
+    {
+        if (document.ElementsByTagName("iframe").Count != 0)
+        {
+            return true;
+        }
+
+        foreach (var element in document.ElementsByTagName("object"))
+        {
+            if (HtmlIFrameElements.CanLoadObjectDocument(element))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Paints the documents that the <c>&lt;iframe&gt;</c> elements of one document show.
@@ -97,7 +112,7 @@ public sealed partial class StarlingEngine
                 return Task.CompletedTask;
             }
 
-            var loads = new List<Task>();
+            var loads = new PageLoop.PendingLoads();
             foreach (var element in Containers(document))
             {
                 if (Frame(element) is { } frame)
@@ -107,7 +122,7 @@ public sealed partial class StarlingEngine
             }
 
             Prune();
-            return Task.WhenAll(loads);
+            return loads.WhenAll();
         }
 
         /// <summary>The frames whose documents this keeps resources and paints for.</summary>

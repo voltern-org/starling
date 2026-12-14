@@ -38,26 +38,44 @@ public static class Referrers
             return null;
         }
 
-        var referrerUrl = Strip(referrer, originOnly: false);
-        var referrerOrigin = Strip(referrer, originOnly: true);
-        if (referrerUrl.Length > MaxReferrerLength)
+        if (policy == ReferrerPolicy.Unset)
         {
-            referrerUrl = referrerOrigin;
+            policy = DefaultPolicy;
         }
 
-        var sameOrigin = Origin.Of(referrer) == Origin.Of(currentUrl);
-        var downgrade = referrer.IsPotentiallyTrustworthy && !currentUrl.IsPotentiallyTrustworthy;
-        return (policy == ReferrerPolicy.Unset ? DefaultPolicy : policy) switch
+        // Resolve the cross-origin policies before serializing either form.
+        if (policy is ReferrerPolicy.SameOrigin or ReferrerPolicy.OriginWhenCrossOrigin or ReferrerPolicy.StrictOriginWhenCrossOrigin)
         {
-            ReferrerPolicy.NoReferrer => null,
-            ReferrerPolicy.Origin => referrerOrigin,
-            ReferrerPolicy.UnsafeUrl => referrerUrl,
-            ReferrerPolicy.StrictOrigin => downgrade ? null : referrerOrigin,
-            ReferrerPolicy.StrictOriginWhenCrossOrigin => sameOrigin ? referrerUrl : downgrade ? null : referrerOrigin,
-            ReferrerPolicy.SameOrigin => sameOrigin ? referrerUrl : null,
-            ReferrerPolicy.OriginWhenCrossOrigin => sameOrigin ? referrerUrl : referrerOrigin,
-            _ => downgrade ? null : referrerUrl,
-        };
+            policy = Origin.Of(referrer) == Origin.Of(currentUrl) ? ReferrerPolicy.UnsafeUrl : policy switch
+            {
+                ReferrerPolicy.SameOrigin => ReferrerPolicy.NoReferrer,
+                ReferrerPolicy.OriginWhenCrossOrigin => ReferrerPolicy.Origin,
+                _ => ReferrerPolicy.StrictOrigin,
+            };
+        }
+
+        if (policy == ReferrerPolicy.NoReferrer
+            || (policy is not (ReferrerPolicy.Origin or ReferrerPolicy.UnsafeUrl)
+                && referrer.IsPotentiallyTrustworthy && !currentUrl.IsPotentiallyTrustworthy))
+        {
+            return null;
+        }
+
+        if (policy is not (ReferrerPolicy.Origin or ReferrerPolicy.StrictOrigin)
+            && (long)referrer.Path.Length + (referrer.Query?.Length ?? 0) <= MaxReferrerLength)
+        {
+            var stripped = referrer.Username is null && referrer.Password is null && referrer.Fragment is null
+                ? referrer
+                : referrer with { Username = null, Password = null, Fragment = null };
+            var text = stripped.ToString();
+            if (text.Length <= MaxReferrerLength)
+            {
+                return text;
+            }
+        }
+
+        var origin = referrer with { Username = null, Password = null, Fragment = null, Path = "/", Query = null };
+        return origin.ToString();
     }
 
     /// <summary>"Parse a referrer policy from a Referrer-Policy header": the
@@ -66,9 +84,9 @@ public static class Referrers
     {
         ArgumentNullException.ThrowIfNull(headers);
         var policy = ReferrerPolicy.Unset;
-        foreach (var token in FetchHeaderRules.ExtractListValues(headers, "Referrer-Policy"))
+        foreach (var token in FetchHeaderRules.ListValues(headers, "Referrer-Policy"))
         {
-            if (FetchKeywords.TryParse(token.ToLowerInvariant(), out ReferrerPolicy parsed) && parsed != ReferrerPolicy.Unset)
+            if (FetchKeywords.TryParsePolicyHeader(token, out var parsed) && parsed != ReferrerPolicy.Unset)
             {
                 policy = parsed;
             }
@@ -78,15 +96,4 @@ public static class Referrers
     }
 
     private static bool IsLocalScheme(StarlingUrl url) => url.Scheme is "about" or "blob" or "data";
-
-    private static string Strip(StarlingUrl url, bool originOnly)
-    {
-        var stripped = url with { Username = null, Password = null, Fragment = null };
-        if (originOnly)
-        {
-            stripped = stripped with { Path = "/", Query = null };
-        }
-
-        return stripped.ToString();
-    }
 }

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Starling.Common.Text;
 
 namespace Starling.Dom;
 
@@ -25,11 +27,11 @@ public static partial class HtmlInputTypes
     private const double MsPerDay = 86_400_000;
     private const double MsPerMinute = 60_000;
 
-    private static readonly HashSet<string> Keywords = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> Keywords = new[]
     {
         "hidden", "text", "search", "tel", "url", "email", "password", "date", "month", "week", "time",
         "datetime-local", "number", "range", "color", "checkbox", "radio", "file", "submit", "image", "reset", "button",
-    };
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The type state keyword. A missing or unknown type attribute is the Text state.</summary>
     public static string TypeOf(Element input) => TypeKeyword(input.GetAttribute("type"));
@@ -37,13 +39,22 @@ public static partial class HtmlInputTypes
     /// <summary>The type state keyword of a type attribute value.</summary>
     public static string TypeKeyword(string? raw)
     {
-        if (raw is null)
+        if (raw is null || raw.Length > "datetime-local".Length)
         {
             return "text";
         }
 
-        var lowered = raw.ToLowerInvariant();
-        return Keywords.Contains(lowered) ? lowered : "text";
+        if (Ascii.IsValid(raw))
+        {
+            return Keywords.TryGetValue(raw, out var keyword) ? keyword : "text";
+        }
+
+        // Invariant lowercasing can map a non-ASCII character to ASCII.
+        Span<char> lower = stackalloc char["datetime-local".Length];
+        var length = raw.AsSpan().ToLowerInvariant(lower);
+        return length >= 0 && Keywords.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(lower[..length], out var match)
+            ? match
+            : "text";
     }
 
     public static InputValueMode ValueMode(string type) => type switch
@@ -201,79 +212,7 @@ public static partial class HtmlInputTypes
 
     /// <summary>HTML §2.3.4.3: the best representation of a number as a floating-point number,
     /// which is the ECMAScript Number::toString form.</summary>
-    public static string FormatFloat(double value)
-    {
-        if (value == 0)
-        {
-            return "0";
-        }
-
-        var negative = value < 0;
-        var r = Math.Abs(value).ToString("R", CultureInfo.InvariantCulture);
-        string digits;
-        int n;
-        var e = r.IndexOf('E');
-        if (e >= 0)
-        {
-            var mantissa = r[..e].Replace(".", "", StringComparison.Ordinal);
-            digits = mantissa;
-            n = int.Parse(r.AsSpan(e + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture) + 1;
-        }
-        else
-        {
-            var dot = r.IndexOf('.');
-            var intPart = dot >= 0 ? r[..dot] : r;
-            var fracPart = dot >= 0 ? r[(dot + 1)..] : "";
-            var all = intPart + fracPart;
-            var leading = 0;
-            while (leading < all.Length - 1 && all[leading] == '0')
-            {
-                leading++;
-            }
-
-            digits = all[leading..];
-            n = intPart.Length - leading;
-        }
-
-        digits = digits.TrimEnd('0');
-        if (digits.Length == 0)
-        {
-            return "0";
-        }
-
-        var k = digits.Length;
-        var sb = new StringBuilder();
-        if (negative)
-        {
-            sb.Append('-');
-        }
-
-        if (k <= n && n <= 21)
-        {
-            sb.Append(digits).Append('0', n - k);
-        }
-        else if (0 < n && n <= 21)
-        {
-            sb.Append(digits, 0, n).Append('.').Append(digits, n, k - n);
-        }
-        else if (-6 < n && n <= 0)
-        {
-            sb.Append("0.").Append('0', -n).Append(digits);
-        }
-        else
-        {
-            var exponent = n - 1;
-            sb.Append(digits[0]);
-            if (k > 1)
-            {
-                sb.Append('.').Append(digits, 1, k - 1);
-            }
-
-            sb.Append('e').Append(exponent < 0 ? '-' : '+').Append(Math.Abs(exponent).ToString(CultureInfo.InvariantCulture));
-        }
-
-        return sb.ToString();
-    }
+    public static string FormatFloat(double value) => EcmaNumber.ToString(value);
 
     // ---- dates and times (HTML §2.3.5) -------------------------------------------------
 

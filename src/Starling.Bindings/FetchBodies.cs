@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using Starling.Bindings.Streams;
 using Starling.Js.Intrinsics;
@@ -169,13 +170,33 @@ internal static class FetchBodies
     /// <summary>The <c>bodyUsed</c> getter.</summary>
     public static bool Used(object message) => Of(message) is { Disturbed: true };
 
+    /// <summary>A completed read. A body from bytes yields one private copy through
+    /// its stream. Script can take that copy, while clones retain the source.</summary>
+    internal readonly ref struct ConsumedBytes(ReadOnlyMemory<byte> bytes, JsTypedArray? privateChunk)
+    {
+        public ReadOnlySpan<byte> Span => bytes.Span;
+
+        public JsArrayBuffer ToBuffer(JsRealm realm) => privateChunk?.Buffer ?? ArrayBufferCtor.FromBytes(realm, Span);
+
+        public JsTypedArray ToUint8Array(JsRealm realm) => privateChunk ?? TypedArrayCtors.CreateUint8Array(realm, Span);
+
+        public ReadOnlyMemory<byte> Retain() => privateChunk is null ? bytes.ToArray() : bytes;
+    }
+
     /// <summary>"Consume body": reads every byte, then converts them. The
     /// promise rejects with a TypeError when the body is unusable or a chunk is
     /// not a <c>Uint8Array</c>, and with what <paramref name="convert"/> throws.</summary>
-    public static JsPromise Consume(JsRealm realm, object message, Func<byte[], JsValue> convert)
+    public static JsPromise Consume(JsRealm realm, object message, Func<ConsumedBytes, JsValue> convert)
     {
         var promise = StreamPromises.New(realm);
-        void Finish(byte[] bytes)
+        IMemoryOwner<byte>? owner = null;
+        void Release()
+        {
+            owner?.Dispose();
+            owner = null;
+        }
+
+        void Finish(ConsumedBytes bytes)
         {
             try
             {
@@ -185,12 +206,22 @@ internal static class FetchBodies
             {
                 StreamPromises.Reject(realm, promise, ex.Value);
             }
+            finally
+            {
+                Release();
+            }
+        }
+
+        void Reject(JsValue reason)
+        {
+            Release();
+            StreamPromises.Reject(realm, promise, reason);
         }
 
         var body = Of(message);
         if (body is null)
         {
-            Finish([]);
+            Finish(default);
             return promise;
         }
 
@@ -201,25 +232,47 @@ internal static class FetchBodies
         }
 
         var reader = ReadableStreamOps.AcquireReadableStreamDefaultReader(body.Stream(realm));
-        var bytes = new MemoryStream();
+        var source = body.Source;
+        int count = 0;
+        JsTypedArray? privateChunk = null;
         ReadRequest? request = null;
+        Action next = () => ReadableStreamOps.ReadableStreamDefaultReaderRead(reader, request!);
         request = new ReadRequest(chunk =>
         {
             if (chunk.IsObject && chunk.AsObject is JsTypedArray { Kind: JsTypedArrayKind.Uint8 } array)
             {
-                bytes.Write(array.IsOutOfBounds ? [] : array.Buffer.GetSpan(array.ByteOffset, array.ByteLength));
+                if (source.HasValue)
+                {
+                    privateChunk = array;
+                }
+                else if (!array.IsOutOfBounds && array.ByteLength is > 0 and var length)
+                {
+                    // The producer can reuse its view before the next read.
+                    var buffer = owner?.Memory ?? default;
+                    if (length > buffer.Length - count)
+                    {
+                        var larger = MemoryPool<byte>.Shared.Rent(checked(count + length));
+                        buffer.Span[..count].CopyTo(larger.Memory.Span);
+                        owner?.Dispose();
+                        owner = larger;
+                        buffer = owner.Memory;
+                    }
+
+                    array.Buffer.GetSpan(array.ByteOffset, length).CopyTo(buffer.Span[count..]);
+                    count += length;
+                }
 
                 // The Streams Standard warns that reading the next chunk from
                 // these steps recurses once per queued chunk.
-                realm.Microtasks.Enqueue(() => ReadableStreamOps.ReadableStreamDefaultReaderRead(reader, request!));
+                realm.Microtasks.Enqueue(next);
                 return;
             }
 
             var error = realm.NewTypeError("A body chunk is not a Uint8Array.");
             StreamPromises.MarkAsHandled(ReadableStreamOps.ReadableStreamReaderGenericCancel(reader, error));
-            StreamPromises.Reject(realm, promise, error);
-        }, () => Finish(bytes.ToArray()), reason => StreamPromises.Reject(realm, promise, reason));
-        ReadableStreamOps.ReadableStreamDefaultReaderRead(reader, request);
+            Reject(error);
+        }, () => Finish(new ConsumedBytes(source ?? owner?.Memory[..count] ?? default, privateChunk)), Reject);
+        next();
         return promise;
     }
 
@@ -251,7 +304,6 @@ internal static class FetchBodies
         private readonly ReadableStream _stream;
         private readonly CancellationTokenSource _cancel = new();
         private readonly CancellationTokenRegistration _shutdown;
-        private readonly byte[] _readBuffer = new byte[ReadSize];
 
         // Shared by the network reader and the script thread.
         private readonly Lock _lock = new();
@@ -308,19 +360,21 @@ internal static class FetchBodies
         private async Task ReadFromNetworkAsync(CancellationToken token)
         {
             var end = NetworkEnd.Failed;
+            using var owner = MemoryPool<byte>.Shared.Rent(ReadSize);
+            var readBuffer = owner.Memory[..ReadSize];
             try
             {
                 while (true)
                 {
                     await WhenBelowLimitAsync(token).ConfigureAwait(false);
-                    var read = await _source.ReadAsync(_readBuffer, token).ConfigureAwait(false);
+                    var read = await _source.ReadAsync(readBuffer, token).ConfigureAwait(false);
                     if (read == 0)
                     {
                         end = NetworkEnd.Done;
                         break;
                     }
 
-                    Append(_readBuffer.AsSpan(0, read));
+                    Append(readBuffer.Span[..read]);
                 }
             }
             catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException or ObjectDisposedException)
@@ -359,7 +413,10 @@ internal static class FetchBodies
             {
                 if (_buffered.Length - _bufferedLength < bytes.Length)
                 {
-                    Array.Resize(ref _buffered, Math.Max(_bufferedLength + bytes.Length, Math.Min(_buffered.Length * 2, BufferLimit + ReadSize)));
+                    int capacity = Math.Max(_bufferedLength + bytes.Length, Math.Min(_buffered.Length * 2, BufferLimit + ReadSize));
+                    var larger = GC.AllocateUninitializedArray<byte>(capacity);
+                    _buffered.AsSpan(0, _bufferedLength).CopyTo(larger);
+                    _buffered = larger;
                 }
 
                 bytes.CopyTo(_buffered.AsSpan(_bufferedLength));
@@ -411,7 +468,16 @@ internal static class FetchBodies
             {
                 if (_bufferedLength > 0)
                 {
-                    bytes = _buffered.AsSpan(0, _bufferedLength).ToArray();
+                    if (_bufferedLength == _buffered.Length)
+                    {
+                        bytes = _buffered;
+                        _buffered = [];
+                    }
+                    else
+                    {
+                        bytes = _buffered.AsSpan(0, _bufferedLength).ToArray();
+                    }
+
                     _bufferedLength = 0;
                     resume = _resume;
                     _resume = null;
@@ -427,7 +493,7 @@ internal static class FetchBodies
             {
                 if (bytes is not null)
                 {
-                    var chunk = JsArrayBuffer.Wrap(realm.ArrayBufferPrototype, bytes);
+                    var chunk = ArrayBufferCtor.FromOwnedBytes(realm, bytes);
                     ReadableStreamOps.ReadableByteStreamControllerEnqueue(controller, ByteStreamSupport.CreateUint8Array(realm, chunk, 0, bytes.Length));
                 }
 

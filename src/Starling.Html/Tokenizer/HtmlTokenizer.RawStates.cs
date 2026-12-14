@@ -53,12 +53,12 @@ public sealed partial class HtmlTokenizer
         {
             case TokenizerState.RcdataLessThanSign:
             case TokenizerState.RawtextLessThanSign:
-                _emitted.Enqueue(new CharacterToken('<'));
+                EmitCharacter('<');
                 break;
             case TokenizerState.RcdataEndTagOpen:
             case TokenizerState.RawtextEndTagOpen:
-                _emitted.Enqueue(new CharacterToken('<'));
-                _emitted.Enqueue(new CharacterToken('/'));
+                EmitCharacter('<');
+                EmitCharacter('/');
                 break;
             case TokenizerState.RcdataEndTagName:
             case TokenizerState.RawtextEndTagName:
@@ -72,11 +72,11 @@ public sealed partial class HtmlTokenizer
 
     private void FlushEndTagAttemptAsCharacters()
     {
-        _emitted.Enqueue(new CharacterToken('<'));
-        _emitted.Enqueue(new CharacterToken('/'));
+        EmitCharacter('<');
+        EmitCharacter('/');
         for (var i = 0; i < _tempBuffer.Length; i++)
         {
-            _emitted.Enqueue(new CharacterToken(_tempBuffer[i]));
+            EmitCharacter(_tempBuffer[i]);
         }
 
         _tempBuffer.Clear();
@@ -87,7 +87,7 @@ public sealed partial class HtmlTokenizer
     private bool IsAppropriateEndTag()
         => _lastStartTagName is not null
            && _tagName.Length == _lastStartTagName.Length
-           && _tagName.ToString() == _lastStartTagName;
+           && _tagName.Equals(_lastStartTagName.AsSpan());
 
     // -----------------------------------------------------------------------
     // 13.2.5.2 RCDATA state
@@ -107,10 +107,10 @@ public sealed partial class HtmlTokenizer
                 break;
             case 0:
                 _errors.Report(HtmlParseError.UnexpectedNullCharacter, _line, _column);
-                _emitted.Enqueue(new CharacterToken(0xFFFD));
+                EmitCharacter(0xFFFD);
                 break;
             default:
-                _emitted.Enqueue(new CharacterToken(c));
+                EmitCharacter(c);
                 break;
         }
     }
@@ -124,7 +124,7 @@ public sealed partial class HtmlTokenizer
             _state = TokenizerState.RcdataEndTagOpen;
             return;
         }
-        _emitted.Enqueue(new CharacterToken('<'));
+        EmitCharacter('<');
         Reconsume(c, TokenizerState.Rcdata);
     }
 
@@ -137,8 +137,8 @@ public sealed partial class HtmlTokenizer
             Reconsume(c, TokenizerState.RcdataEndTagName);
             return;
         }
-        _emitted.Enqueue(new CharacterToken('<'));
-        _emitted.Enqueue(new CharacterToken('/'));
+        EmitCharacter('<');
+        EmitCharacter('/');
         Reconsume(c, TokenizerState.Rcdata);
     }
 
@@ -158,10 +158,10 @@ public sealed partial class HtmlTokenizer
                 break;
             case 0:
                 _errors.Report(HtmlParseError.UnexpectedNullCharacter, _line, _column);
-                _emitted.Enqueue(new CharacterToken(0xFFFD));
+                EmitCharacter(0xFFFD);
                 break;
             default:
-                _emitted.Enqueue(new CharacterToken(c));
+                EmitCharacter(c);
                 break;
         }
     }
@@ -175,7 +175,7 @@ public sealed partial class HtmlTokenizer
             _state = TokenizerState.RawtextEndTagOpen;
             return;
         }
-        _emitted.Enqueue(new CharacterToken('<'));
+        EmitCharacter('<');
         Reconsume(c, TokenizerState.Rawtext);
     }
 
@@ -188,8 +188,8 @@ public sealed partial class HtmlTokenizer
             Reconsume(c, TokenizerState.RawtextEndTagName);
             return;
         }
-        _emitted.Enqueue(new CharacterToken('<'));
-        _emitted.Enqueue(new CharacterToken('/'));
+        EmitCharacter('<');
+        EmitCharacter('/');
         Reconsume(c, TokenizerState.Rawtext);
     }
 
@@ -205,10 +205,10 @@ public sealed partial class HtmlTokenizer
         if (c == 0)
         {
             _errors.Report(HtmlParseError.UnexpectedNullCharacter, _line, _column);
-            _emitted.Enqueue(new CharacterToken(0xFFFD));
+            EmitCharacter(0xFFFD);
             return;
         }
-        _emitted.Enqueue(new CharacterToken(c));
+        EmitCharacter(c);
     }
 
     // -----------------------------------------------------------------------

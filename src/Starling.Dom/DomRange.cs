@@ -87,13 +87,17 @@ public sealed class DomRange : IAbstractRange
     private void Register(Document doc)
     {
         _registeredDocument = doc;
-        var list = LiveRanges.GetValue(doc, _ => new List<WeakReference<DomRange>>());
+        var list = LiveRanges.GetValue(doc, static _ => []);
         lock (list)
         {
-            if (!list.Exists(w => w.TryGetTarget(out var r) && ReferenceEquals(r, this)))
+            foreach (var weak in list)
             {
-                list.Add(new WeakReference<DomRange>(this));
+                if (weak.TryGetTarget(out var range) && range == this)
+                {
+                    return;
+                }
             }
+            list.Add(new WeakReference<DomRange>(this));
         }
     }
 
@@ -115,15 +119,11 @@ public sealed class DomRange : IAbstractRange
             return;
         }
 
-        List<WeakReference<DomRange>> snapshot;
+        // Registration can take a second document's lock. Release this one first.
+        WeakReference<DomRange>[] snapshot;
         lock (list)
         {
-            if (list.Count == 0)
-            {
-                return;
-            }
-
-            snapshot = new List<WeakReference<DomRange>>(list);
+            snapshot = [.. list];
         }
 
         foreach (var wr in snapshot)
@@ -149,30 +149,33 @@ public sealed class DomRange : IAbstractRange
             return;
         }
 
-        List<WeakReference<DomRange>>? snapshot;
+        UpdateRanges(list, (node, offset, count, insertedLength), static (range, edit) =>
+            range.ShiftForCharacterDataReplace(edit.node, edit.offset, edit.count, edit.insertedLength));
+    }
+
+    // Boundary adjustments only write fields on the ranges. They cannot
+    // register another range or call user code while the list is locked.
+    private static void UpdateRanges<T>(List<WeakReference<DomRange>> list, T state, Action<DomRange, T> update)
+    {
         lock (list)
         {
-            if (list.Count == 0)
+            var hasDeadEntries = false;
+            foreach (var weak in list)
             {
-                return;
+                if (weak.TryGetTarget(out var range))
+                {
+                    update(range, state);
+                }
+                else
+                {
+                    hasDeadEntries = true;
+                }
             }
 
-            snapshot = new List<WeakReference<DomRange>>(list);
-        }
-
-        foreach (var wr in snapshot)
-        {
-            if (!wr.TryGetTarget(out var range))
+            if (hasDeadEntries)
             {
-                continue;
+                list.RemoveAll(static weak => !weak.TryGetTarget(out _));
             }
-
-            range.ShiftForCharacterDataReplace(node, offset, count, insertedLength);
-        }
-        // Compact dead refs occasionally.
-        lock (list)
-        {
-            list.RemoveAll(w => !w.TryGetTarget(out _));
         }
     }
 
@@ -190,21 +193,11 @@ public sealed class DomRange : IAbstractRange
             return;
         }
 
-        List<WeakReference<DomRange>> snapshot;
-        lock (list)
-        {
-            snapshot = new List<WeakReference<DomRange>>(list);
-        }
-        // Text.SplitText links newText into the tree before calling here, so
-        // its index is original's index + 1.
         var parent = original.ParentNode;
         var newTextIndex = parent is null ? -1 : IndexOf(newText);
-        foreach (var wr in snapshot)
+        UpdateRanges(list, (original, newText, offset, parent, newTextIndex), static (range, edit) =>
         {
-            if (!wr.TryGetTarget(out var range))
-            {
-                continue;
-            }
+            var (original, newText, offset, parent, newTextIndex) = edit;
             // Boundary on original past offset → move to newText with shifted offset.
             if (ReferenceEquals(range.StartContainer, original) && range.StartOffset > offset)
             {
@@ -232,7 +225,7 @@ public sealed class DomRange : IAbstractRange
                     range.EndOffset++;
                 }
             }
-        }
+        });
     }
 
     /// <summary>DOM §4.4 normalize step 6: <paramref name="merged"/> is about
@@ -247,21 +240,9 @@ public sealed class DomRange : IAbstractRange
             return;
         }
 
-        List<WeakReference<DomRange>> snapshot;
-        lock (list)
+        UpdateRanges(list, (merged, target, offset, merged.ParentNode, IndexOf(merged)), static (range, edit) =>
         {
-            snapshot = new List<WeakReference<DomRange>>(list);
-        }
-
-        var parent = merged.ParentNode;
-        var index = IndexOf(merged);
-        foreach (var wr in snapshot)
-        {
-            if (!wr.TryGetTarget(out var range))
-            {
-                continue;
-            }
-
+            var (merged, target, offset, parent, index) = edit;
             if (ReferenceEquals(range.StartContainer, merged))
             {
                 range.StartContainer = target;
@@ -283,7 +264,7 @@ public sealed class DomRange : IAbstractRange
                 range.EndContainer = target;
                 range.EndOffset = offset;
             }
-        }
+        });
     }
 
     // Tree mutations report the node, not its index: finding an index walks
@@ -337,18 +318,9 @@ public sealed class DomRange : IAbstractRange
             return;
         }
 
-        List<WeakReference<DomRange>> snapshot;
-        lock (list)
+        UpdateRanges(list, (parent, index, count), static (range, edit) =>
         {
-            snapshot = new List<WeakReference<DomRange>>(list);
-        }
-
-        foreach (var wr in snapshot)
-        {
-            if (!wr.TryGetTarget(out var range))
-            {
-                continue;
-            }
+            var (parent, index, count) = edit;
             // §5.3.4 insert: "For each live range whose start node is parent and
             // start offset is greater than index, increase its start offset by
             // count." Same for end.
@@ -361,11 +333,7 @@ public sealed class DomRange : IAbstractRange
             {
                 range.EndOffset += count;
             }
-        }
-        lock (list)
-        {
-            list.RemoveAll(w => !w.TryGetTarget(out _));
-        }
+        });
     }
 
     /// <summary>DOM §5.3.4 — when <paramref name="node"/> is being removed
@@ -380,25 +348,8 @@ public sealed class DomRange : IAbstractRange
             return;
         }
 
-        List<WeakReference<DomRange>> snapshot;
-        lock (list)
-        {
-            snapshot = new List<WeakReference<DomRange>>(list);
-        }
-
-        foreach (var wr in snapshot)
-        {
-            if (!wr.TryGetTarget(out var range))
-            {
-                continue;
-            }
-
-            range.ShiftForNodeRemoval(node, oldParent, oldIndex);
-        }
-        lock (list)
-        {
-            list.RemoveAll(w => !w.TryGetTarget(out _));
-        }
+        UpdateRanges(list, (node, oldParent, oldIndex), static (range, edit) =>
+            range.ShiftForNodeRemoval(edit.node, edit.oldParent, edit.oldIndex));
     }
 
     private void ShiftForCharacterDataReplace(CharacterData node, int offset, int count, int insertedLength)

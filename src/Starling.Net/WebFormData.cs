@@ -43,9 +43,40 @@ public sealed class WebFormData
         Append(entry);
     }
 
-    public void Delete(string name) => _entries.RemoveAll(e => e.Name == name);
-    public bool Has(string name) => _entries.Exists(e => e.Name == name);
-    public Entry? Get(string name) => _entries.Find(e => e.Name == name);
+    public void Delete(string name)
+    {
+        var write = 0;
+        for (var i = 0; i < _entries.Count; i++)
+        {
+            var entry = _entries[i];
+            if (entry.Name != name)
+            {
+                if (write != i)
+                {
+                    _entries[write] = entry;
+                }
+
+                write++;
+            }
+        }
+
+        _entries.RemoveRange(write, _entries.Count - write);
+    }
+
+    public bool Has(string name) => Get(name) is not null;
+
+    public Entry? Get(string name)
+    {
+        foreach (var entry in _entries)
+        {
+            if (entry.Name == name)
+            {
+                return entry;
+            }
+        }
+
+        return null;
+    }
 
     public IEnumerable<Entry> GetAll(string name)
     {
@@ -71,41 +102,98 @@ public sealed class WebFormData
 
     public byte[] SerializeMultipart(out string contentType)
     {
-        var boundary = "----starling-formdata-" + Guid.NewGuid().ToString("N");
-        contentType = "multipart/form-data; boundary=" + boundary;
-        using var stream = new MemoryStream();
+        const string Prefix = "multipart/form-data; boundary=";
+        contentType = $"{Prefix}----starling-formdata-{Guid.NewGuid():N}";
+        var boundary = contentType.AsSpan(Prefix.Length);
+        var size = WriteMultipart(default, boundary);
+        var body = GC.AllocateUninitializedArray<byte>(size);
+        if (WriteMultipart(body, boundary) != size)
+        {
+            throw new InvalidOperationException("The form changed during serialization.");
+        }
+
+        return body;
+    }
+
+    private int WriteMultipart(Span<byte> destination, ReadOnlySpan<char> boundary)
+    {
+        var writer = new MultipartWriter(destination);
         foreach (var entry in _entries)
         {
-            WriteAscii("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + Escape(entry.Name) + "\"");
+            writer.Write("--"u8);
+            writer.Write(boundary, Encoding.ASCII);
+            writer.Write("\r\nContent-Disposition: form-data; name=\""u8);
+            writer.WriteEscaped(entry.Name);
             switch (entry)
             {
                 case Entry.Binary file:
-                    WriteAscii("; filename=\"" + Escape(file.FileName) + "\"\r\n");
+                    writer.Write("\"; filename=\""u8);
+                    writer.WriteEscaped(file.FileName);
+                    writer.Write("\"\r\n"u8);
                     if (file.Value.Type.Length > 0)
                     {
-                        WriteAscii("Content-Type: " + file.Value.Type + "\r\n");
+                        writer.Write("Content-Type: "u8);
+                        writer.Write(file.Value.Type, Encoding.ASCII);
+                        writer.Write("\r\n"u8);
                     }
 
-                    WriteAscii("\r\n");
-                    stream.Write(file.Value.Bytes.Span);
+                    writer.Write("\r\n"u8);
+                    writer.Write(file.Value.Bytes.Span);
                     break;
                 case Entry.Text text:
-                    WriteAscii("\r\n\r\n");
-                    stream.Write(Encoding.UTF8.GetBytes(text.Value));
+                    writer.Write("\"\r\n\r\n"u8);
+                    writer.Write(text.Value, Encoding.UTF8);
                     break;
             }
 
-            WriteAscii("\r\n");
+            writer.Write("\r\n"u8);
         }
 
-        WriteAscii("--" + boundary + "--\r\n");
-        return stream.ToArray();
+        writer.Write("--"u8);
+        writer.Write(boundary, Encoding.ASCII);
+        writer.Write("--\r\n"u8);
+        return writer.Length;
+    }
 
-        void WriteAscii(string text) => stream.Write(Encoding.ASCII.GetBytes(text));
-        // HTML "multipart/form-data encoding algorithm": names and filenames escape LF, CR and quote.
-        static string Escape(string text) => text
-            .Replace("\n", "%0A", StringComparison.Ordinal)
-            .Replace("\r", "%0D", StringComparison.Ordinal)
-            .Replace("\"", "%22", StringComparison.Ordinal);
+    // The sizing pass and the write pass share the exact same field encoding.
+    private ref struct MultipartWriter(Span<byte> destination)
+    {
+        private readonly Span<byte> _destination = destination;
+
+        public int Length { get; private set; }
+
+        public void Write(ReadOnlySpan<byte> value)
+        {
+            if (!_destination.IsEmpty)
+            {
+                value.CopyTo(_destination[Length..]);
+            }
+
+            Length = checked(Length + value.Length);
+        }
+
+        public void Write(ReadOnlySpan<char> value, Encoding encoding)
+        {
+            var bytes = _destination.IsEmpty ? encoding.GetByteCount(value) : encoding.GetBytes(value, _destination[Length..]);
+            Length = checked(Length + bytes);
+        }
+
+        // HTML multipart names and filenames escape LF, CR and quote.
+        public void WriteEscaped(ReadOnlySpan<char> value)
+        {
+            while (true)
+            {
+                var index = value.IndexOfAny('\n', '\r', '"');
+                if (index < 0)
+                {
+                    Write(value, Encoding.ASCII);
+                    return;
+                }
+
+                Write(value[..index], Encoding.ASCII);
+                Write(value[index] switch { '\n' => "%0A"u8, '\r' => "%0D"u8, _ => "%22"u8 });
+                value = value[(index + 1)..];
+            }
+        }
     }
 }

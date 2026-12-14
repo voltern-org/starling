@@ -1,4 +1,4 @@
-using System.Text;
+using System.Buffers.Text;
 
 namespace Starling.Url;
 
@@ -31,150 +31,79 @@ public static class DataUrl
             throw new ArgumentOutOfRangeException(nameof(maxBytes));
         }
 
-        if (!url.IsData)
+        payload = default;
+        if (!url.IsData || string.IsNullOrEmpty(url.Path))
         {
-            payload = default;
             return false;
         }
 
-        // UrlParser stores everything after `data:` in Path as the opaque
-        // path. We re-attach Query/Fragment because base64 strings can
-        // legitimately contain `?`/`#` only after percent-encoding — the
-        // parser already handled escaping — but for simplicity the typical
-        // image data URL never carries either component.
+        // The parser separates '?' and '#' from the opaque path. They are
+        // literal payload characters here, even when the component is empty.
         var raw = url.Path;
-        if (string.IsNullOrEmpty(raw))
-        {
-            payload = default;
-            return false;
-        }
-        if (url.Query is not null)
-        {
-            raw = raw + "?" + url.Query;
-        }
-
-        if (url.Fragment is not null)
-        {
-            raw = raw + "#" + url.Fragment;
-        }
-
+        var query = url.Query;
+        var fragment = url.Fragment;
         var comma = raw.IndexOf(',');
+        if (comma < 0 && (query is not null || fragment is not null))
+        {
+            // Only a delimiter outside the path can split the metadata.
+            raw = string.Concat(raw, query is null ? null : "?", query, fragment is null ? null : "#", fragment);
+            comma = raw.IndexOf(',');
+            query = fragment = null;
+        }
         if (comma < 0)
         {
-            payload = default;
             return false;
         }
 
-        var meta = raw[..comma];
-        var body = raw[(comma + 1)..];
-
-        var isBase64 = false;
-        string mediaType;
+        var meta = raw.AsSpan(0, comma);
+        var body = raw.AsSpan(comma + 1);
+        byte[] bytes;
         if (meta.EndsWith(";base64", StringComparison.OrdinalIgnoreCase))
         {
-            isBase64 = true;
-            mediaType = meta[..^";base64".Length];
+            meta = meta[..^";base64".Length];
+            body = body.Trim();
+            if (query is not null || fragment is not null
+                || ((long)body.Length + 3) / 4 * 3 > maxBytes || !Base64.IsValid(body, out var length))
+            {
+                return false;
+            }
+
+            bytes = GC.AllocateUninitializedArray<byte>(length);
+            if (!Convert.TryFromBase64Chars(body, bytes, out var written) || written != length)
+            {
+                return false;
+            }
         }
         else
         {
-            mediaType = meta;
-        }
-        if (string.IsNullOrEmpty(mediaType))
-        {
-            mediaType = "text/plain;charset=US-ASCII";
+            if ((long)body.Length + (query?.Length ?? 0) + (fragment?.Length ?? 0) > 3L * maxBytes)
+            {
+                return false;
+            }
+
+            var length = Percent.DecodedLength(body)
+                + (query is null ? 0 : 1 + Percent.DecodedLength(query))
+                + (fragment is null ? 0 : 1 + Percent.DecodedLength(fragment));
+            if (length > maxBytes)
+            {
+                return false;
+            }
+
+            bytes = GC.AllocateUninitializedArray<byte>((int)length);
+            var offset = Percent.DecodeInto(body, bytes);
+            if (query is not null)
+            {
+                bytes[offset++] = (byte)'?';
+                offset += Percent.DecodeInto(query, bytes.AsSpan(offset));
+            }
+            if (fragment is not null)
+            {
+                bytes[offset++] = (byte)'#';
+                Percent.DecodeInto(fragment, bytes.AsSpan(offset));
+            }
         }
 
-        try
-        {
-            byte[] bytes;
-            if (isBase64)
-            {
-                // Base64 payloads in data URLs are passed through OpaquePath
-                // unchanged (alphanumerics, +, /, = are all safe). Strip any
-                // whitespace that may have been embedded.
-                var clean = body.AsSpan().Trim();
-                if (EstimateBase64DecodedUpperBound(clean.Length) > maxBytes)
-                {
-                    payload = default;
-                    return false;
-                }
-                bytes = Convert.FromBase64String(new string(clean));
-                if (bytes.Length > maxBytes)
-                {
-                    payload = default;
-                    return false;
-                }
-            }
-            else
-            {
-                // Percent-decode the body to bytes.
-                if (!TryPercentDecode(body, maxBytes, out bytes))
-                {
-                    payload = default;
-                    return false;
-                }
-            }
-            payload = new Payload(mediaType, bytes);
-            return true;
-        }
-        catch (FormatException)
-        {
-            payload = default;
-            return false;
-        }
-    }
-
-    private static long EstimateBase64DecodedUpperBound(int encodedLength)
-        => ((long)encodedLength + 3) / 4 * 3;
-
-    private static bool TryPercentDecode(string input, int maxBytes, out byte[] bytes)
-    {
-        var output = new List<byte>(input.Length);
-        for (var i = 0; i < input.Length; i++)
-        {
-            var c = input[i];
-            if (c == '%' && i + 2 < input.Length
-                && IsHex(input[i + 1]) && IsHex(input[i + 2]))
-            {
-                output.Add((byte)((FromHex(input[i + 1]) << 4) | FromHex(input[i + 2])));
-                if (output.Count > maxBytes)
-                {
-                    bytes = [];
-                    return false;
-                }
-                i += 2;
-            }
-            else
-            {
-                // Non-ASCII characters get UTF-8 encoded.
-                if (c < 0x80)
-                {
-                    output.Add((byte)c);
-                    if (output.Count > maxBytes)
-                    {
-                        bytes = [];
-                        return false;
-                    }
-                }
-                else
-                {
-                    var enc = Encoding.UTF8.GetBytes(new[] { c });
-                    output.AddRange(enc);
-                    if (output.Count > maxBytes)
-                    {
-                        bytes = [];
-                        return false;
-                    }
-                }
-            }
-        }
-        bytes = output.ToArray();
+        payload = new Payload(meta.IsEmpty ? "text/plain;charset=US-ASCII" : meta.ToString(), bytes);
         return true;
     }
-
-    private static bool IsHex(char c)
-        => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-
-    private static int FromHex(char c)
-        => c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10;
 }

@@ -19,7 +19,7 @@ public sealed class IndexedDatabase(string name)
     // Unfinished transactions, oldest first.
     internal List<IdbTransaction> LiveTransactions { get; } = [];
 
-    internal IdbObjectStore? FindStore(string storeName) => Stores.Find(s => s.Name == storeName);
+    internal IdbObjectStore? FindStore(string storeName) => IdbObjectStore.FindByName(Stores, storeName);
 
     /// <summary>IndexedDB §2.7.2: starts each waiting transaction whose scope no
     /// older unfinished transaction blocks. Called under the storage's gate.</summary>
@@ -49,9 +49,19 @@ public sealed class IndexedDatabase(string name)
     }
 }
 
-internal readonly record struct StoreRecord(IdbKey Key, SerializedValue Value);
+internal interface IKeyedRecord
+{
+    IdbKey Key { get; }
 
-internal readonly record struct IndexRecord(IdbKey Key, IdbKey PrimaryKey);
+    IdbKey PrimaryKey { get; }
+}
+
+internal readonly record struct StoreRecord(IdbKey Key, SerializedValue Value) : IKeyedRecord
+{
+    public IdbKey PrimaryKey => Key;
+}
+
+internal readonly record struct IndexRecord(IdbKey Key, IdbKey PrimaryKey) : IKeyedRecord;
 
 /// <summary>An object store (IndexedDB §2.2). Records stay sorted by key.</summary>
 public sealed class IdbObjectStore
@@ -81,9 +91,34 @@ public sealed class IdbObjectStore
 
     internal List<IdbIndex> Indexes { get; set; } = [];
 
-    internal IdbIndex? FindIndex(string indexName) => Indexes.Find(i => i.Name == indexName);
+    internal static IdbObjectStore? FindByName(List<IdbObjectStore> stores, string name)
+    {
+        for (int i = 0; i < stores.Count; i++)
+        {
+            if (stores[i].Name == name)
+            {
+                return stores[i];
+            }
+        }
 
-    internal int Find(IdbKey key) => Search.Find(Records.Count, i => Records[i].Key.CompareTo(key));
+        return null;
+    }
+
+    internal static DomStringList Names(List<IdbObjectStore> stores)
+    {
+        var names = new string[stores.Count];
+        for (int i = 0; i < names.Length; i++)
+        {
+            names[i] = stores[i].Name;
+        }
+
+        names.AsSpan().Sort(StringComparer.Ordinal);
+        return new DomStringList(names);
+    }
+
+    internal IdbIndex? FindIndex(string indexName) => IdbIndex.FindByName(Indexes, indexName);
+
+    internal int Find(IdbKey key) => Search.Find(Records, key);
 
     internal SerializedValue? ValueOf(IdbKey key)
     {
@@ -93,7 +128,7 @@ public sealed class IdbObjectStore
 
     /// <summary>Indices of the records in <paramref name="range"/>: [start, end).</summary>
     internal (int Start, int End) Span(IdbKeyRange range) =>
-        Search.Span(Records.Count, i => Records[i].Key, range);
+        Search.Span(Records, range);
 
     /// <summary>IndexedDB §6.1 "store a record into an object store". Throws a
     /// <c>ConstraintError</c> and changes nothing when a constraint fails.</summary>
@@ -137,7 +172,7 @@ public sealed class IdbObjectStore
             throw DomException.Create("ConstraintError", "A record with this key already exists.");
         }
 
-        var indexKeys = new List<IdbKey>[Indexes.Count];
+        List<IdbKey>[] indexKeys = Indexes.Count == 0 ? [] : new List<IdbKey>[Indexes.Count];
         for (var i = 0; i < Indexes.Count; i++)
         {
             indexKeys[i] = Indexes[i].KeysFor(value);
@@ -203,8 +238,16 @@ public sealed class IdbObjectStore
         }
     }
 
-    internal StoreSnapshot Snapshot() => new(this, [.. Records], GeneratorCurrent,
-        Indexes.Select(i => (i, i.Records.ToList())).ToList());
+    internal StoreSnapshot Snapshot()
+    {
+        var indexes = new List<(IdbIndex, List<IndexRecord>)>(Indexes.Count);
+        foreach (var index in Indexes)
+        {
+            indexes.Add((index, [.. index.Records]));
+        }
+
+        return new StoreSnapshot(this, [.. Records], GeneratorCurrent, indexes);
+    }
 
     internal sealed class StoreSnapshot(IdbObjectStore store, List<StoreRecord> records, double? generator, List<(IdbIndex Index, List<IndexRecord> Records)> indexes)
     {
@@ -247,7 +290,7 @@ public sealed class IdbIndex
     internal List<IndexRecord> Records { get; set; } = [];
 
     internal (int Start, int End) Span(IdbKeyRange range) =>
-        Search.Span(Records.Count, i => Records[i].Key, range);
+        Search.Span(Records, range);
 
     /// <summary>The index keys of a stored value; empty when the key path does not
     /// yield a valid key.</summary>
@@ -261,12 +304,25 @@ public sealed class IdbIndex
         return MultiEntry && found.Key is IdbKey.Array array ? [.. array.Subkeys] : [found.Key];
     }
 
+    internal static IdbIndex? FindByName(List<IdbIndex> indexes, string name)
+    {
+        foreach (var index in indexes)
+        {
+            if (index.Name == name)
+            {
+                return index;
+            }
+        }
+
+        return null;
+    }
+
     internal bool Conflicts(List<IdbKey> keys, IdbKey primaryKey)
     {
         foreach (var key in keys)
         {
-            var (start, end) = Span(IdbKeyRange.Only(key));
-            for (var i = start; i < end; i++)
+            var start = Search.Bound(Records, key, afterEqual: false);
+            for (var i = start; i < Records.Count && Records[i].Key.Equals(key); i++)
             {
                 if (!Records[i].PrimaryKey.Equals(primaryKey))
                 {
@@ -280,17 +336,11 @@ public sealed class IdbIndex
 
     internal void Insert(IndexRecord record)
     {
-        var at = Search.Find(Records.Count, i => Compare(Records[i], record.Key, record.PrimaryKey));
+        var at = Search.Find(Records, record.Key, record.PrimaryKey);
         if (at < 0)
         {
             Records.Insert(~at, record);
         }
-    }
-
-    internal static int Compare(IndexRecord record, IdbKey key, IdbKey primaryKey)
-    {
-        var c = record.Key.CompareTo(key);
-        return c != 0 ? c : record.PrimaryKey.CompareTo(primaryKey);
     }
 
     /// <summary>Fills a new index from the records of its store. Throws a
@@ -315,58 +365,55 @@ public sealed class IdbIndex
 
 internal static class Search
 {
-    /// <summary>Binary search over sorted positions. Returns the position whose
-    /// comparison is zero, or the complement of the insertion point.</summary>
-    public static int Find(int count, Func<int, int> compareAt)
+    private enum Match
     {
-        int low = 0, high = count - 1;
-        while (low <= high)
+        Exact,
+        FirstEqual,
+        AfterEqual,
+    }
+
+    // Store keys are unique. Index keys can repeat, ordered by primary key.
+    public static int Find<T>(List<T> records, IdbKey key, IdbKey? primaryKey = null) where T : struct, IKeyedRecord =>
+        Locate(records, key, primaryKey, Match.Exact);
+
+    public static int Bound<T>(List<T> records, IdbKey key, bool afterEqual, IdbKey? primaryKey = null) where T : struct, IKeyedRecord =>
+        Locate(records, key, primaryKey, afterEqual ? Match.AfterEqual : Match.FirstEqual);
+
+    private static int Locate<T>(List<T> records, IdbKey key, IdbKey? primaryKey, Match match) where T : struct, IKeyedRecord
+    {
+        int low = 0, high = records.Count;
+        while (low < high)
         {
-            var mid = low + ((high - low) >> 1);
-            var c = compareAt(mid);
-            if (c == 0)
+            int mid = low + ((high - low) >> 1);
+            var record = records[mid];
+            int order = record.Key.CompareTo(key);
+            if (order == 0 && primaryKey is not null)
+            {
+                order = record.PrimaryKey.CompareTo(primaryKey);
+            }
+
+            if (order == 0 && match == Match.Exact)
             {
                 return mid;
             }
 
-            if (c < 0)
+            if (order < 0 || (order == 0 && match == Match.AfterEqual))
             {
                 low = mid + 1;
             }
             else
-            {
-                high = mid - 1;
-            }
-        }
-
-        return ~low;
-    }
-
-    /// <summary>The first position where <paramref name="holds"/> is true, for a
-    /// predicate that is false and then true across the positions.</summary>
-    public static int First(int count, Func<int, bool> holds)
-    {
-        int low = 0, high = count;
-        while (low < high)
-        {
-            var mid = low + ((high - low) >> 1);
-            if (holds(mid))
             {
                 high = mid;
             }
-            else
-            {
-                low = mid + 1;
-            }
         }
 
-        return low;
+        return match == Match.Exact ? ~low : low;
     }
 
-    public static (int Start, int End) Span(int count, Func<int, IdbKey> keyAt, IdbKeyRange range)
+    public static (int Start, int End) Span<T>(List<T> records, IdbKeyRange range) where T : struct, IKeyedRecord
     {
-        var start = range.LowerBound is null ? 0 : First(count, i => !range.IsBelow(keyAt(i)));
-        var end = range.UpperBound is null ? count : First(count, i => range.IsAbove(keyAt(i)));
+        var start = range.LowerBound is { } lower ? Bound(records, lower, range.LowerOpen) : 0;
+        var end = range.UpperBound is { } upper ? Bound(records, upper, !range.UpperOpen) : records.Count;
         return (start, Math.Max(start, end));
     }
 }

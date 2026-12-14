@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
 using System.Text;
 using System.Text.Unicode;
 using Starling.Common.Encoding;
@@ -24,6 +25,10 @@ public sealed class TextEncoder
 
 public sealed class TextDecoder
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(true, true);
+    private static readonly UnicodeEncoding StrictUtf16Le = new(false, true, true);
+    private static readonly UnicodeEncoding StrictUtf16Be = new(true, true, true);
+
     private readonly System.Text.Encoding _codec;
     private Decoder? _decoder;
     private bool _bomSeen;
@@ -43,14 +48,20 @@ public sealed class TextDecoder
             throw new ArgumentOutOfRangeException(nameof(label), "Unsupported TextDecoder encoding");
         }
 
-        Encoding = canonical.ToLowerInvariant();
+        Encoding = canonical switch
+        {
+            WhatwgEncodingLabels.Canonical.Utf8 => "utf-8",
+            WhatwgEncodingLabels.Canonical.Utf16Le => "utf-16le",
+            WhatwgEncodingLabels.Canonical.Utf16Be => "utf-16be",
+            _ => canonical.ToLowerInvariant(),
+        };
         try
         {
             _codec = Encoding switch
             {
-                "utf-16le" => new UnicodeEncoding(false, false, fatal),
-                "utf-16be" => new UnicodeEncoding(true, false, fatal),
-                "utf-8" => new UTF8Encoding(false, fatal),
+                "utf-16le" => fatal ? StrictUtf16Le : System.Text.Encoding.Unicode,
+                "utf-16be" => fatal ? StrictUtf16Be : System.Text.Encoding.BigEndianUnicode,
+                "utf-8" => fatal ? StrictUtf8 : System.Text.Encoding.UTF8,
                 _ => System.Text.Encoding.GetEncoding(
                     canonical,
                     EncoderFallback.ReplacementFallback,
@@ -83,6 +94,12 @@ public sealed class TextDecoder
     {
         if (_decoder is null)
         {
+            if (!options.Stream && _codec is UTF8Encoding or UnicodeEncoding)
+            {
+                var bom = _codec.Preamble;
+                return _codec.GetString(!IgnoreBOM && bytes.StartsWith(bom) ? bytes[bom.Length..] : bytes);
+            }
+
             _decoder = _codec.GetDecoder();
             _bomSeen = false;
         }
@@ -93,10 +110,22 @@ public sealed class TextDecoder
             _decoder = null;
         }
 
-        var chars = new char[_codec.GetMaxCharCount(bytes.Length)];
-        int count = decoder.GetChars(bytes, chars, flush: !options.Stream);
-        int start = !IgnoreBOM && !_bomSeen && count > 0 && chars[0] == '\uFEFF' ? 1 : 0;
-        _bomSeen |= count > 0;
-        return new string(chars, start, count - start);
+        int capacity = _codec.GetMaxCharCount(bytes.Length);
+        char[]? rented = null;
+        Span<char> chars = capacity <= 256 ? stackalloc char[capacity] : (rented = ArrayPool<char>.Shared.Rent(capacity));
+        try
+        {
+            int count = decoder.GetChars(bytes, chars, flush: !options.Stream);
+            int start = !IgnoreBOM && !_bomSeen && count > 0 && chars[0] == '\uFEFF' ? 1 : 0;
+            _bomSeen |= count > 0;
+            return new string(chars[start..count]);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<char>.Shared.Return(rented);
+            }
+        }
     }
 }

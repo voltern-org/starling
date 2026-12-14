@@ -184,8 +184,18 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
         var metrics = measured.GetGlyphMetrics().Span;
 
         var glyphs = new ShapedGlyph[metrics.Length];
-        var paintGlyphs = new List<PaintGlyph>(metrics.Length);
-        var faces = new List<Font>(1) { font };
+        var inkCount = 0;
+        foreach (ref readonly var metric in metrics)
+        {
+            if (metric.Bounds.Width > 0 && metric.Bounds.Height > 0)
+            {
+                inkCount++;
+            }
+        }
+
+        var paintGlyphs = inkCount == 0 ? [] : new PaintGlyph[inkCount];
+        var next = 0;
+        List<Font>? faces = null;
         var origins = new float[metrics.Length];
         var pen = 0f;
         var inSourceOrder = true;
@@ -199,22 +209,27 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             origins[i] = gm.Bounds.X - offset.X;
 
             // A glyph with no ink box (a space, a joiner) draws nothing.
-            if (gm.Bounds.Width <= 0 || gm.Bounds.Height <= 0)
+            if (!(gm.Bounds.Width > 0 && gm.Bounds.Height > 0))
             {
                 continue;
             }
 
-            var face = faces.IndexOf(gm.Font);
-            if (face < 0)
+            var face = 0;
+            if (!font.Equals(gm.Font))
             {
-                face = faces.Count;
-                faces.Add(gm.Font);
+                faces ??= [font];
+                face = faces.IndexOf(gm.Font);
+                if (face < 0)
+                {
+                    face = faces.Count;
+                    faces.Add(gm.Font);
+                }
             }
 
-            paintGlyphs.Add(new PaintGlyph(i, gm.GlyphId, face, gm.Bounds.X - offset.X, gm.Bounds.Y - offset.Y));
+            paintGlyphs[next++] = new PaintGlyph(i, gm.GlyphId, face, origins[i], gm.Bounds.Y - offset.Y);
         }
 
-        return new ImageSharpShapedRun(text, font, glyphs, measured.Advance.Width, [.. faces], [.. paintGlyphs], origins, disableKerning, letterSpacing)
+        return new ImageSharpShapedRun(text, font, glyphs, measured.Advance.Width, faces?.ToArray() ?? [font], paintGlyphs, origins, disableKerning, letterSpacing)
         {
             GlyphsInSourceOrder = inSourceOrder,
         };
@@ -484,41 +499,56 @@ internal sealed class ImageSharpShapedRun : ShapedRun
     /// so a non-1:1 run can never read out of range — best-effort text, never a crash.
     /// </summary>
     public override ShapedRun Slice(int startGlyph, int endGlyph)
+        => Slice(startGlyph, endGlyph, null);
+
+    internal override ShapedRun Slice(int startGlyph, int endGlyph, string? sliceText)
     {
         var (glyphs, advance) = SliceGlyphs(Glyphs, Advance, startGlyph, endGlyph);
-        var start = Math.Clamp(startGlyph, 0, Text.Length);
-        var length = Math.Clamp(endGlyph - startGlyph, 0, Text.Length - start);
-        var sliceText = Text.Substring(start, length);
+        if (sliceText is null)
+        {
+            var start = Math.Min(startGlyph, Text.Length);
+            var length = Math.Min(endGlyph - startGlyph, Text.Length - start);
+            sliceText = Text.Substring(start, length);
+        }
 
-        // A slice draws as its own text would: kerning against the glyph before it is dropped.
+        // A slice draws as its own text would, without kerning against the previous glyph.
         var startX = startGlyph < Origins.Length ? Origins[startGlyph] : 0f;
-        var origins = Origins.Length == 0
-            ? []
-            : Origins.AsSpan(Math.Clamp(startGlyph, 0, Origins.Length), Math.Clamp(endGlyph, 0, Origins.Length) - Math.Clamp(startGlyph, 0, Origins.Length)).ToArray();
+        var sourceOrigins = Origins.AsSpan()[Math.Min(startGlyph, Origins.Length)..Math.Min(endGlyph, Origins.Length)];
+        var origins = sourceOrigins.IsEmpty ? [] : new float[sourceOrigins.Length];
         for (var i = 0; i < origins.Length; i++)
         {
-            origins[i] -= startX;
+            origins[i] = sourceOrigins[i] - startX;
         }
 
-        var count = 0;
-        foreach (var glyph in PaintGlyphs)
+        var first = FirstInkAtOrAfter(startGlyph);
+        var last = FirstInkAtOrAfter(endGlyph);
+        var paintGlyphs = first == last ? [] : new PaintGlyph[last - first];
+        for (var i = 0; i < paintGlyphs.Length; i++)
         {
-            if (glyph.GlyphIndex >= startGlyph && glyph.GlyphIndex < endGlyph)
-            {
-                count++;
-            }
-        }
-
-        var paintGlyphs = count == 0 ? [] : new PaintGlyph[count];
-        var next = 0;
-        foreach (var glyph in PaintGlyphs)
-        {
-            if (glyph.GlyphIndex >= startGlyph && glyph.GlyphIndex < endGlyph)
-            {
-                paintGlyphs[next++] = glyph with { GlyphIndex = glyph.GlyphIndex - startGlyph, X = glyph.X - startX };
-            }
+            var glyph = PaintGlyphs[first + i];
+            paintGlyphs[i] = glyph with { GlyphIndex = glyph.GlyphIndex - startGlyph, X = glyph.X - startX };
         }
 
         return new ImageSharpShapedRun(sliceText, Font, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning, LetterSpacing);
+    }
+
+    // ShapeRun emits ink in increasing glyph-index order, omitting spaces and joiners.
+    private int FirstInkAtOrAfter(int glyphIndex)
+    {
+        var low = 0;
+        var high = Math.Min(glyphIndex, PaintGlyphs.Length);
+        while (low < high)
+        {
+            var mid = low + ((high - low) >> 1);
+            if (PaintGlyphs[mid].GlyphIndex < glyphIndex)
+            {
+                low = mid + 1;
+            }
+            else
+            {
+                high = mid;
+            }
+        }
+        return low;
     }
 }

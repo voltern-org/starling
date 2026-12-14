@@ -159,86 +159,78 @@ internal static class HostParser
     }
 
     // §4.5 "ends in a number checker".
-    private static bool EndsInANumber(string input)
+    private static bool EndsInANumber(ReadOnlySpan<char> input)
     {
-        var parts = input.Split('.');
-        var last = parts[^1];
-        if (last.Length == 0)
+        // The checker ignores exactly one empty trailing label.
+        if (input.EndsWith('.'))
         {
-            if (parts.Length == 1)
-            {
-                return false;
-            }
-
-            last = parts[^2];
+            input = input[..^1];
         }
 
-        if (last.Length > 0 && last.All(char.IsAsciiDigit))
+        var last = input[(input.LastIndexOf('.') + 1)..];
+        if (!last.IsEmpty && !last.ContainsAnyExceptInRange('0', '9'))
         {
             return true;
         }
 
-        return last.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && last[2..].All(char.IsAsciiHexDigit);
+        if (!last.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        foreach (char c in last[2..])
+        {
+            if (!char.IsAsciiHexDigit(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
-    // -----------------------------------------------------------------------
-    // §4.6 IPv4 parser — simplified. Spec accepts up to 4 dot-separated
-    // "numbers" each of which may be decimal/octal/hex. Returns the
-    // dotted-quad string on success.
-    // -----------------------------------------------------------------------
-    private static bool TryParseIPv4(string input, out string canonical)
+    // §4.6 IPv4 parser. Each non-final component fills one byte. The last
+    // component fills all remaining bytes, so 127.1 is 127.0.0.1.
+    private static bool TryParseIPv4(ReadOnlySpan<char> input, out string canonical)
     {
         canonical = "";
-        var parts = input.TrimEnd('.').Split('.');
-        if (parts.Length is < 1 or > 4)
+        input = input.TrimEnd('.');
+        long addr = 0;
+        int shift = 24;
+        foreach (var range in input.Split('.'))
         {
-            return false;
-        }
-        // Every part must be a valid number per the IPv4 number grammar.
-        // First quick check: at least the last part is purely digits.
-        var numbers = new long[parts.Length];
-        for (var i = 0; i < parts.Length; i++)
-        {
-            if (!TryParseIPv4Number(parts[i], out numbers[i]))
+            if (!TryParseIPv4Number(input[range], out long part))
             {
                 return false;
             }
-        }
-        // Spec: if any part > 255 (except the last, which may be > 255 only
-        // when there are fewer than 4 parts), it's an error.
-        for (var i = 0; i < parts.Length - 1; i++)
-        {
-            if (numbers[i] > 255)
+
+            if (range.End.Value == input.Length)
             {
-                return false;
+                if (part >= 1L << (shift + 8))
+                {
+                    return false;
+                }
+
+                addr |= part;
             }
-        }
-        var maxLast = parts.Length switch
-        {
-            1 => 0xFFFFFFFFL,
-            2 => 0xFFFFFFL,
-            3 => 0xFFFFL,
-            _ => 255L,
-        };
-        if (numbers[^1] > maxLast)
-        {
-            return false;
+            else
+            {
+                if (shift == 0 || part > 255)
+                {
+                    return false;
+                }
+
+                addr |= part << shift;
+                shift -= 8;
+            }
         }
 
-        long addr;
-        switch (parts.Length)
-        {
-            case 1: addr = numbers[0]; break;
-            case 2: addr = (numbers[0] << 24) | numbers[1]; break;
-            case 3: addr = (numbers[0] << 24) | (numbers[1] << 16) | numbers[2]; break;
-            default: addr = (numbers[0] << 24) | (numbers[1] << 16) | (numbers[2] << 8) | numbers[3]; break;
-        }
         canonical =
             $"{(addr >> 24) & 0xFF}.{(addr >> 16) & 0xFF}.{(addr >> 8) & 0xFF}.{addr & 0xFF}";
         return true;
     }
 
-    private static bool TryParseIPv4Number(string s, out long value)
+    private static bool TryParseIPv4Number(ReadOnlySpan<char> s, out long value)
     {
         value = 0;
         if (s.Length == 0)
@@ -246,8 +238,15 @@ internal static class HostParser
             return false;
         }
 
+        // Most domains start with a non-numeric label. Reject it without
+        // allocating a string or throwing a conversion exception.
+        if (!char.IsAsciiDigit(s[0]) && s[0] is not ('+' or '-'))
+        {
+            return false;
+        }
+
         int radix = 10;
-        if (s.Length >= 2 && (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)))
+        if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
         {
             radix = 16;
             s = s[2..];
@@ -262,9 +261,15 @@ internal static class HostParser
             return true; // "0" or "0x" → 0
         }
 
+        if (radix == 10 && char.IsAsciiDigit(s[0]))
+        {
+            return long.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+        }
+
+        // Preserve Convert's handling of prefixed and signed numbers.
         try
         {
-            value = Convert.ToInt64(s, radix);
+            value = Convert.ToInt64(s.ToString(), radix);
             return true;
         }
         catch

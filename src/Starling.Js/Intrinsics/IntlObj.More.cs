@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
@@ -38,8 +39,8 @@ public static partial class IntlObj
 
     private static ListPatterns ListPatternsFor(string locale, string type, string style)
     {
-        var lang = locale.Split('-')[0];
-        if (type == "unit" && UnitListPatternsByLocale.TryGetValue(lang + "|" + style, out var unitPatterns))
+        var lang = LanguageOf(locale);
+        if (type == "unit" && UnitListPatternsByLocale.TryGetValue((lang, style), out var unitPatterns))
         {
             return unitPatterns;
         }
@@ -217,7 +218,7 @@ public static partial class IntlObj
         public IntlPluralRulesState State { get; } = state;
     }
 
-    private static readonly Dictionary<string, string[]> PluralCategoriesByLanguage = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, string[]> PluralCategoriesByLanguage = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         ["ar"] = ["zero", "one", "two", "few", "many", "other"],
         ["en"] = ["one", "other"],
@@ -231,7 +232,7 @@ public static partial class IntlObj
         ["pl"] = ["one", "few", "many", "other"],
         ["ru"] = ["one", "few", "many", "other"],
         ["sl"] = ["one", "two", "few", "other"],
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static void InstallPluralRules(JsRealm realm, JsObject intl)
     {
@@ -538,48 +539,50 @@ public static partial class IntlObj
         ["year", "quarter", "month", "week", "day", "hour", "minute", "second"];
 
     // (one, few, many) unit nouns per style for pl; (one, other) for en.
-    private static readonly Dictionary<string, (string One, string Few, string Many, string Other)[]> PlRtfUnits = new(StringComparer.Ordinal)
-    {
-        // year, quarter, month, week, day, hour, minute, second — long, short, narrow.
-        ["long"] =
-        [
-            ("rok", "lata", "lat", "roku"), ("kwartał", "kwartały", "kwartałów", "kwartału"),
-            ("miesiąc", "miesiące", "miesięcy", "miesiąca"), ("tydzień", "tygodnie", "tygodni", "tygodnia"),
-            ("dzień", "dni", "dni", "dnia"), ("godzinę", "godziny", "godzin", "godziny"),
-            ("minutę", "minuty", "minut", "minuty"), ("sekundę", "sekundy", "sekund", "sekundy"),
-        ],
-        ["short"] =
-        [
-            ("rok", "lata", "lat", "roku"), ("kw.", "kw.", "kw.", "kw."), ("mies.", "mies.", "mies.", "mies."),
-            ("tydz.", "tyg.", "tyg.", "tyg."), ("dzień", "dni", "dni", "dnia"), ("godz.", "godz.", "godz.", "godz."),
-            ("min", "min", "min", "min"), ("sek.", "sek.", "sek.", "sek."),
-        ],
-        ["narrow"] =
-        [
-            ("rok", "lata", "lat", "roku"), ("kw.", "kw.", "kw.", "kw."), ("mies.", "mies.", "mies.", "mies."),
-            ("tydz.", "tyg.", "tyg.", "tyg."), ("dzień", "dni", "dni", "dnia"), ("g.", "g.", "g.", "g."),
-            ("min", "min", "min", "min"), ("s", "s", "s", "s"),
-        ],
-    };
+    private static readonly FrozenDictionary<string, (string One, string Few, string Many, string Other)[]> PlRtfUnits =
+        new Dictionary<string, (string One, string Few, string Many, string Other)[]>(StringComparer.Ordinal)
+        {
+            // year, quarter, month, week, day, hour, minute, second — long, short, narrow.
+            ["long"] =
+            [
+                ("rok", "lata", "lat", "roku"), ("kwartał", "kwartały", "kwartałów", "kwartału"),
+                ("miesiąc", "miesiące", "miesięcy", "miesiąca"), ("tydzień", "tygodnie", "tygodni", "tygodnia"),
+                ("dzień", "dni", "dni", "dnia"), ("godzinę", "godziny", "godzin", "godziny"),
+                ("minutę", "minuty", "minut", "minuty"), ("sekundę", "sekundy", "sekund", "sekundy"),
+            ],
+            ["short"] =
+            [
+                ("rok", "lata", "lat", "roku"), ("kw.", "kw.", "kw.", "kw."), ("mies.", "mies.", "mies.", "mies."),
+                ("tydz.", "tyg.", "tyg.", "tyg."), ("dzień", "dni", "dni", "dnia"), ("godz.", "godz.", "godz.", "godz."),
+                ("min", "min", "min", "min"), ("sek.", "sek.", "sek.", "sek."),
+            ],
+            ["narrow"] =
+            [
+                ("rok", "lata", "lat", "roku"), ("kw.", "kw.", "kw.", "kw."), ("mies.", "mies.", "mies.", "mies."),
+                ("tydz.", "tyg.", "tyg.", "tyg."), ("dzień", "dni", "dni", "dnia"), ("g.", "g.", "g.", "g."),
+                ("min", "min", "min", "min"), ("s", "s", "s", "s"),
+            ],
+        }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static readonly Dictionary<string, (string One, string Other)[]> EnRtfUnits = new(StringComparer.Ordinal)
-    {
-        ["long"] =
-        [
-            ("year", "years"), ("quarter", "quarters"), ("month", "months"), ("week", "weeks"),
-            ("day", "days"), ("hour", "hours"), ("minute", "minutes"), ("second", "seconds"),
-        ],
-        ["short"] =
-        [
-            ("yr.", "yr."), ("qtr.", "qtrs."), ("mo.", "mo."), ("wk.", "wk."),
-            ("day", "days"), ("hr.", "hr."), ("min.", "min."), ("sec.", "sec."),
-        ],
-        ["narrow"] =
-        [
-            ("yr.", "yr."), ("qtr.", "qtrs."), ("mo.", "mo."), ("wk.", "wk."),
-            ("day", "days"), ("hr.", "hr."), ("min.", "min."), ("sec.", "sec."),
-        ],
-    };
+    private static readonly FrozenDictionary<string, (string One, string Other)[]> EnRtfUnits =
+        new Dictionary<string, (string One, string Other)[]>(StringComparer.Ordinal)
+        {
+            ["long"] =
+            [
+                ("year", "years"), ("quarter", "quarters"), ("month", "months"), ("week", "weeks"),
+                ("day", "days"), ("hour", "hours"), ("minute", "minutes"), ("second", "seconds"),
+            ],
+            ["short"] =
+            [
+                ("yr.", "yr."), ("qtr.", "qtrs."), ("mo.", "mo."), ("wk.", "wk."),
+                ("day", "days"), ("hr.", "hr."), ("min.", "min."), ("sec.", "sec."),
+            ],
+            ["narrow"] =
+            [
+                ("yr.", "yr."), ("qtr.", "qtrs."), ("mo.", "mo."), ("wk.", "wk."),
+                ("day", "days"), ("hr.", "hr."), ("min.", "min."), ("sec.", "sec."),
+            ],
+        }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static void InstallRelativeTimeFormat(JsRealm realm, JsObject intl)
     {
@@ -768,7 +771,7 @@ public static partial class IntlObj
         // group separator while 10000 does.
         var grouping = rtf.Locale.StartsWith("pl", StringComparison.Ordinal) ? "min2" : "auto";
         return new NumberFormatState(
-            rtf.Locale, rtf.Culture, rtf.NumberingSystem, "decimal", null, "symbol", "standard", null, "short",
+            rtf.Locale, ResolveNumberSymbols(rtf.Locale, rtf.Culture, grouping), rtf.NumberingSystem, "decimal", null, "symbol", "standard", null, "short",
             1, 0, 3, 0, 0, "fractionDigits", "standard", "short", grouping, "auto", 1, "halfExpand", "auto");
     }
 
@@ -784,14 +787,7 @@ public static partial class IntlObj
             realm,
             args.Length > 0 ? args[0] : JsValue.Undefined,
             args.Length > 1 ? args[1] : JsValue.Undefined);
-        var parts = PartitionNumberPattern(state, DecimalNum.FromBigInteger(value));
-        var sb = new System.Text.StringBuilder(16);
-        for (var i = 0; i < parts.Count; i++)
-        {
-            sb.Append(parts[i].Value);
-        }
-
-        return sb.ToString();
+        return FormatNumberText(state, DecimalNum.FromBigInteger(value));
     }
 
     private static void WireIntlCtor(

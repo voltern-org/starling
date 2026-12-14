@@ -1,26 +1,33 @@
+using System.Buffers;
 using System.Collections;
+using System.Runtime.InteropServices;
 
 namespace Starling.Dom;
 
 public sealed class DomTokenList : IReadOnlyList<string>
 {
-    // Returns null when the associated attribute is absent.
-    private readonly Func<string?> _getValue;
-    private readonly Action<string> _setValue;
+    private static readonly SearchValues<char> AsciiWhitespace = SearchValues.Create(" \t\n\f\r");
+    private static readonly TokenSnapshot EmptyTokens = new(0);
 
-    // Parse cache. Selector matching calls Contains for every class selector ×
-    // element × ancestor walk, and reparsing the attribute on each access was a
-    // measured allocation hotspot (~40% of a github.com load's churn). Key the
-    // cache on the raw attribute string: as long as the cached list is the
-    // parse of _cachedRaw and is never mutated afterwards, returning it when
-    // _getValue() matches is always correct — no invalidation hooks needed.
-    private string? _cachedRaw;
-    private List<string>? _cachedTokens;
-
-    internal DomTokenList(Func<string?> getValue, Action<string> setValue)
+    private sealed class TokenSnapshot(int capacity) : List<string>(capacity)
     {
-        _getValue = getValue;
-        _setValue = setValue;
+        public string Raw { get; set; } = string.Empty;
+    }
+
+    [ThreadStatic]
+    private static HashSet<string>? s_tokenIndex;
+
+    private readonly Element _element;
+    private readonly string _attributeName;
+
+    // Published lists are never mutated. Iterators can keep their original
+    // snapshot when the reflected attribute changes.
+    private volatile TokenSnapshot? _cachedTokens;
+
+    internal DomTokenList(Element element, string attributeName)
+    {
+        _element = element;
+        _attributeName = attributeName;
     }
 
     /// <summary>The attribute's supported tokens in ASCII lowercase, or null
@@ -40,9 +47,15 @@ public sealed class DomTokenList : IReadOnlyList<string>
 
     public string Value
     {
-        get => _getValue() ?? string.Empty; set => _setValue(value);
+        get => _element.GetAttribute(_attributeName) ?? string.Empty;
+        set => _element.SetAttribute(_attributeName, value);
     }
-    public string? ItemAt(int index) => (uint)index < (uint)Count ? this[index] : null;
+    public string? ItemAt(int index)
+    {
+        var tokens = Tokens;
+        return (uint)index < (uint)tokens.Count ? tokens[index] : null;
+    }
+
     public bool HasToken(string token) => IndexOfOrdinal(Tokens, token) >= 0;
 
     /// <summary>DOM §7.1 toggle: removes a present token unless
@@ -151,17 +164,17 @@ public sealed class DomTokenList : IReadOnlyList<string>
             return false;
         }
 
-        // Re-dedupe in case newToken was already present elsewhere.
-        var updated = new List<string>(tokens.Count);
-        for (var i = 0; i < tokens.Count; i++)
+        var updated = new TokenSnapshot(tokens.Count);
+        updated.AddRange(tokens);
+        var existing = IndexOfOrdinal(tokens, newToken);
+        if (existing >= 0 && existing != idx)
         {
-            var t = i == idx ? newToken : tokens[i];
-            if (IndexOfOrdinal(updated, t) < 0)
-            {
-                updated.Add(t);
-            }
+            // Only the replacement can create a duplicate. Keep the first position.
+            updated.RemoveAt(Math.Max(existing, idx));
+            idx = Math.Min(existing, idx);
         }
 
+        updated[idx] = newToken;
         Write(updated);
         return true;
     }
@@ -178,37 +191,100 @@ public sealed class DomTokenList : IReadOnlyList<string>
     // whitespace-split tokens with duplicates removed (first occurrence wins),
     // so classList of class="a a b" has length 2. `value` still returns the raw
     // attribute; only the indexed/iterated token set is deduplicated.
-    private List<string> Tokens
+    private TokenSnapshot Tokens
     {
         get
         {
-            var raw = _getValue() ?? string.Empty;
-            if (_cachedTokens is not null && string.Equals(raw, _cachedRaw, StringComparison.Ordinal))
+            var raw = Value;
+            var cached = _cachedTokens;
+            if (cached is not null && string.Equals(raw, cached.Raw, StringComparison.Ordinal))
             {
-                return _cachedTokens;
+                return cached;
             }
 
-            var split = raw.Split(AsciiWhitespace, StringSplitOptions.RemoveEmptyEntries);
-            var tokens = new List<string>(split.Length);
-            foreach (var t in split)
-            {
-                if (IndexOfOrdinal(tokens, t) < 0)
-                {
-                    tokens.Add(t);
-                }
-            }
-
-            _cachedRaw = raw;
-            _cachedTokens = tokens;
-            return tokens;
+            return _cachedTokens = ParseTokens(raw);
         }
     }
 
-    private static readonly char[] AsciiWhitespace = [' ', '\t', '\n', '\f', '\r'];
-
-    private static List<string> With(List<string> tokens, string[] added)
+    private static TokenSnapshot ParseTokens(string raw)
     {
-        var updated = new List<string>(tokens.Count + added.Length);
+        if (raw.Length == 0)
+        {
+            return EmptyTokens;
+        }
+
+        var text = raw.AsSpan();
+        if (!text.ContainsAny(AsciiWhitespace))
+        {
+            var single = new TokenSnapshot(1) { Raw = raw };
+            single.Add(raw);
+            return single;
+        }
+
+        var tokens = new TokenSnapshot(0) { Raw = raw };
+        HashSet<string>? index = null;
+        foreach (var range in text.SplitAny(AsciiWhitespace))
+        {
+            var token = text[range];
+            if (token.IsEmpty)
+            {
+                continue;
+            }
+
+            if (index is null)
+            {
+                if (ContainsToken(tokens, token))
+                {
+                    continue;
+                }
+
+                // Avoid sizing a list for whitespace and repeated tokens.
+                if (tokens.Count == 4)
+                {
+                    tokens.EnsureCapacity(Math.Min(64, text.Count(' ') + 1));
+                }
+                else if (tokens.Count == 48)
+                {
+                    // Index long lists once instead of scanning for each token.
+                    index = s_tokenIndex ?? new HashSet<string>(StringComparer.Ordinal);
+                    s_tokenIndex = null;
+                    index.UnionWith(tokens);
+                }
+            }
+            else if (index.GetAlternateLookup<ReadOnlySpan<char>>().Contains(token))
+            {
+                continue;
+            }
+
+            var value = token.ToString();
+            index?.Add(value);
+            tokens.Add(value);
+        }
+
+        if (index is { Capacity: <= 2048 })
+        {
+            index.Clear();
+            s_tokenIndex = index;
+        }
+
+        return tokens;
+    }
+
+    private static bool ContainsToken(List<string> tokens, ReadOnlySpan<char> token)
+    {
+        foreach (var candidate in tokens)
+        {
+            if (token.SequenceEqual(candidate))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static TokenSnapshot With(List<string> tokens, ReadOnlySpan<string> added)
+    {
+        var updated = new TokenSnapshot(tokens.Count + added.Length);
         updated.AddRange(tokens);
         foreach (var token in added)
         {
@@ -221,12 +297,12 @@ public sealed class DomTokenList : IReadOnlyList<string>
         return updated;
     }
 
-    private static List<string> Without(List<string> tokens, string[] removed)
+    private static TokenSnapshot Without(List<string> tokens, ReadOnlySpan<string> removed)
     {
-        var updated = new List<string>(tokens.Count);
+        var updated = new TokenSnapshot(tokens.Count);
         foreach (var token in tokens)
         {
-            if (Array.IndexOf(removed, token) < 0)
+            if (!removed.Contains(token))
             {
                 updated.Add(token);
             }
@@ -237,9 +313,9 @@ public sealed class DomTokenList : IReadOnlyList<string>
 
     /// <summary>DOM §7.1 update steps: an absent attribute stays absent while
     /// the token set is empty; otherwise the set is serialized into it.</summary>
-    private void RunUpdateSteps(List<string> tokens)
+    private void RunUpdateSteps(TokenSnapshot tokens)
     {
-        if (tokens.Count == 0 && _getValue() is null)
+        if (tokens.Count == 0 && !_element.HasAttribute(_attributeName))
         {
             return;
         }
@@ -250,13 +326,13 @@ public sealed class DomTokenList : IReadOnlyList<string>
     /// <summary>Serializes <paramref name="tokens"/> into the attribute and
     /// caches the pair. <paramref name="tokens"/> must be a fresh, deduplicated
     /// list (never the cached one) because the cached list must stay immutable.
-    /// If a _setValue hook rewrites the attribute, the raw-string key simply
+    /// If a hook rewrites the attribute, the raw-string key simply
     /// stops matching and the next access reparses.</summary>
-    private void Write(List<string> tokens)
+    private void Write(TokenSnapshot tokens)
     {
-        var raw = string.Join(' ', tokens);
-        _setValue(raw);
-        _cachedRaw = raw;
+        var raw = string.Join(' ', CollectionsMarshal.AsSpan(tokens));
+        Value = raw;
+        tokens.Raw = raw;
         _cachedTokens = tokens;
     }
 
@@ -292,7 +368,7 @@ public sealed class DomTokenList : IReadOnlyList<string>
         {
             throw DomException.Create("SyntaxError", "The token must not be empty.");
         }
-        if (token.AsSpan().ContainsAny(" \t\r\n\f"))
+        if (token.AsSpan().ContainsAny(AsciiWhitespace))
         {
             throw DomException.Create("InvalidCharacterError", "The token contains HTML space characters.");
         }

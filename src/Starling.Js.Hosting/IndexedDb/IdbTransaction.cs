@@ -30,7 +30,7 @@ internal enum IdbTransactionState
 public sealed class IdbTransaction : EventTarget
 {
     private readonly List<IdbObjectStore>? _scope;
-    private readonly List<PendingRequest> _requests = [];
+    private readonly Queue<PendingRequest> _requests = new();
     private readonly Dictionary<IdbObjectStore, IdbObjectStore.StoreSnapshot> _snapshots = [];
     private readonly Dictionary<IdbObjectStore, IdbObjectStoreHandle> _handles = [];
     private readonly UpgradeState? _upgrade;
@@ -103,17 +103,30 @@ public sealed class IdbTransaction : EventTarget
 
     internal bool Finished => State == IdbTransactionState.Finished;
 
-    internal IReadOnlyList<IdbObjectStore> Scope => _scope ?? Db.StoreSet;
+    private List<IdbObjectStore> Scope => _scope ?? Db.StoreSet;
 
     /// <summary>Runs when the transaction has finished and its complete or abort
     /// event has been dispatched.</summary>
     internal Action<bool>? OnFinished { get; set; }
 
-    public DomStringList ObjectStoreNames => new(Scope.Select(s => s.Name).Order(StringComparer.Ordinal).ToArray());
+    public DomStringList ObjectStoreNames => IdbObjectStore.Names(Scope);
 
     protected override EventTarget? GetTheParent() => Db;
 
-    internal bool Overlaps(IdbTransaction other) => Scope.Any(store => other.Scope.Contains(store));
+    internal bool Overlaps(IdbTransaction other)
+    {
+        var scope = Scope;
+        var otherScope = other.Scope;
+        for (int i = 0; i < scope.Count; i++)
+        {
+            if (otherScope.Contains(scope[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     internal void RequireActive()
     {
@@ -139,7 +152,7 @@ public sealed class IdbTransaction : EventTarget
             throw DomException.Create("InvalidStateError", "The transaction has finished.");
         }
 
-        var store = Scope.FirstOrDefault(s => s.Name == name)
+        var store = IdbObjectStore.FindByName(Scope, name)
             ?? throw DomException.Create("NotFoundError", $"No object store named '{name}' is in the scope of this transaction.");
         return HandleFor(store);
     }
@@ -211,7 +224,7 @@ public sealed class IdbTransaction : EventTarget
     /// is an internal operation, such as filling a new index.</summary>
     internal void Enqueue(IdbRequest? request, Func<IdbResult> operation)
     {
-        _requests.Add(new PendingRequest(request, operation));
+        _requests.Enqueue(new PendingRequest(request, operation));
         QueueProcessing();
     }
 
@@ -249,12 +262,11 @@ public sealed class IdbTransaction : EventTarget
     private void ProcessNext()
     {
         _processQueued = false;
-        if (Finished || _requests.Count == 0)
+        if (Finished || !_requests.TryPeek(out var pending))
         {
             return;
         }
 
-        var pending = _requests[0];
         IdbResult? result = null;
         IdbError? error = null;
         try
@@ -272,7 +284,7 @@ public sealed class IdbTransaction : EventTarget
             return;
         }
 
-        _requests.RemoveAt(0);
+        _requests.Dequeue();
         if (pending.Request is { } request)
         {
             if (error is null)
@@ -534,12 +546,7 @@ public sealed class IdbTransaction : EventTarget
         }
     }
 
-    private sealed class PendingRequest(IdbRequest? request, Func<IdbResult> operation)
-    {
-        public IdbRequest? Request { get; } = request;
-
-        public Func<IdbResult> Operation { get; } = operation;
-    }
+    private readonly record struct PendingRequest(IdbRequest? Request, Func<IdbResult> Operation);
 
     private sealed record StoreSchema(IdbObjectStore Store, string Name, List<(IdbIndex Index, string Name)> Indexes);
 

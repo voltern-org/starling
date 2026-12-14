@@ -49,76 +49,87 @@ public sealed class MutationObserver(Action<MutationObserver> notify)
     private readonly List<MutationRecord> _pending = [];
     // DOM §4.3: a node's registered observer list holds its observers strongly, so an observer that script
     // no longer references keeps observing until it disconnects. A document holds the observers of its nodes.
-    private static readonly ConditionalWeakTable<Document, List<MutationObserver>> DocStates = new();
-
-    // The documents whose observer lists hold this observer.
+    private static readonly ConditionalWeakTable<Document, Registrations> DocStates = new();
     private readonly List<Document> _documents = [];
 
-    private static void RegisterState(Document doc, MutationObserver state)
+    // Registrations change far less often than the DOM. Publish a new snapshot
+    // on registration changes so a notification can safely reenter or disconnect.
+    private sealed class Registrations
     {
-        var list = DocStates.GetValue(doc, static _ => []);
-        lock (list)
+        private volatile MutationObserver[] _observers = [];
+
+        public void Add(Document doc, MutationObserver observer)
         {
-            if (list.Count == 0)
+            lock (this)
             {
-                doc.AttributeMutated = (target, name, old) => OnAttributeChanged(doc, target, name, old);
-                doc.ChildListMutated = (target, added, removed, prev, next) => OnChildListChanged(doc, target, added, removed, prev, next);
-                doc.CharacterDataMutated = (target, old) => OnCharacterDataChanged(doc, target, old);
-            }
+                if (Array.IndexOf(_observers, observer) >= 0)
+                {
+                    return;
+                }
 
-            if (list.Contains(state))
-            {
-                return;
-            }
+                if (_observers.Length == 0)
+                {
+                    doc.AttributeMutated = OnAttributeChanged;
+                    doc.ChildListMutated = OnChildListChanged;
+                    doc.CharacterDataMutated = OnCharacterDataChanged;
+                }
 
-            list.Add(state);
-            state._documents.Add(doc);
-        }
-    }
-
-    /// <summary>A snapshot of the observers registered for a document, or null when there are none.</summary>
-    private static MutationObserver[]? LiveStates(Document doc)
-    {
-        if (!DocStates.TryGetValue(doc, out var list))
-        {
-            return null;
-        }
-
-        lock (list)
-        {
-            return list.Count == 0 ? null : [.. list];
-        }
-    }
-
-    private static void OnAttributeChanged(Document doc, Element el, string attrName, string? oldValue)
-    {
-        if (LiveStates(doc) is { } states)
-        {
-            foreach (var s in states)
-            {
-                s.MaybeQueueAttribute(el, attrName, oldValue);
+                _observers = [.. _observers, observer];
+                observer._documents.Add(doc);
             }
         }
-    }
 
-    private static void OnChildListChanged(Document doc, Node target, IReadOnlyList<Node>? added, IReadOnlyList<Node>? removed, Node? prev, Node? next)
-    {
-        if (LiveStates(doc) is { } states)
+        public void Remove(Document doc, MutationObserver observer)
         {
-            foreach (var s in states)
+            lock (this)
             {
-                s.MaybeQueueChildList(target, added, removed, prev, next);
+                var observers = _observers;
+                var index = Array.IndexOf(observers, observer);
+                if (index < 0)
+                {
+                    return;
+                }
+
+                _observers = [.. observers.AsSpan(0, index), .. observers.AsSpan(index + 1)];
+                if (_observers.Length == 0)
+                {
+                    if (doc.AttributeMutated?.Target == this)
+                    {
+                        doc.AttributeMutated = null;
+                    }
+                    if (doc.ChildListMutated?.Target == this)
+                    {
+                        doc.ChildListMutated = null;
+                    }
+                    if (doc.CharacterDataMutated?.Target == this)
+                    {
+                        doc.CharacterDataMutated = null;
+                    }
+                }
             }
         }
-    }
 
-    private static void OnCharacterDataChanged(Document doc, Node target, Func<string> oldValue)
-    {
-        if (LiveStates(doc) is { } states)
+        private void OnAttributeChanged(Element el, string attrName, string? oldValue)
         {
-            foreach (var s in states)
+            foreach (var observer in _observers)
             {
-                s.MaybeQueueCharacterData(target, oldValue);
+                observer.MaybeQueueAttribute(el, attrName, oldValue);
+            }
+        }
+
+        private void OnChildListChanged(Node target, IReadOnlyList<Node>? added, IReadOnlyList<Node>? removed, Node? prev, Node? next)
+        {
+            foreach (var observer in _observers)
+            {
+                observer.MaybeQueueChildList(target, added, removed, prev, next);
+            }
+        }
+
+        private void OnCharacterDataChanged(Node target, CharacterData.PreviousData oldValue)
+        {
+            foreach (var observer in _observers)
+            {
+                observer.MaybeQueueCharacterData(target, ref oldValue);
             }
         }
     }
@@ -128,7 +139,7 @@ public sealed class MutationObserver(Action<MutationObserver> notify)
     {
         if ((target as Document ?? target.OwnerDocument) is { } doc)
         {
-            RegisterState(doc, this);
+            DocStates.GetValue(doc, static _ => new Registrations()).Add(doc, this);
         }
         for (var i = 0; i < _observations.Count; i++)
         {
@@ -147,12 +158,9 @@ public sealed class MutationObserver(Action<MutationObserver> notify)
         _pending.Clear();
         foreach (var doc in _documents)
         {
-            if (DocStates.TryGetValue(doc, out var list))
+            if (DocStates.TryGetValue(doc, out var registrations))
             {
-                lock (list)
-                {
-                    list.Remove(this);
-                }
+                registrations.Remove(doc, this);
             }
         }
 
@@ -198,13 +206,13 @@ public sealed class MutationObserver(Action<MutationObserver> notify)
         }
     }
 
-    private void MaybeQueueCharacterData(Node target, Func<string> oldValue)
+    private void MaybeQueueCharacterData(Node target, ref CharacterData.PreviousData oldValue)
     {
         foreach (var observation in _observations)
         {
             if (observation.Options.CharacterData != ObservedValue.Ignore && Matches(observation.Target, target, observation.Options.Subtree))
             {
-                Enqueue(new MutationRecord.Data(target, observation.Options.CharacterData == ObservedValue.ChangesWithOldValue ? oldValue() : null));
+                Enqueue(new MutationRecord.Data(target, observation.Options.CharacterData == ObservedValue.ChangesWithOldValue ? oldValue.GetValue() : null));
                 return;
             }
         }

@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Pipelines;
 using System.Net;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -270,26 +272,89 @@ public sealed partial class StarlingHttpClient : IDisposable
             return await content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         }
 
-        if (content.Headers.ContentLength > maxBodyBytes)
+        var length = content.Headers.ContentLength;
+        if (length > maxBodyBytes)
         {
             return null;
         }
 
         await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[16 * 1024];
-        int read;
-        while ((read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
-        {
-            if (buffer.Length + read > maxBodyBytes)
-            {
-                return null;
-            }
+        return await ReadBodyAsync(stream, length, maxBodyBytes, ct).ConfigureAwait(false);
+    }
 
-            buffer.Write(chunk, 0, read);
+    private static readonly StreamPipeReaderOptions BodyReaderOptions = new(bufferSize: 16 * 1024, leaveOpen: true);
+
+    private static async ValueTask<byte[]?> ReadBodyAsync(Stream stream, long? length, int maxBodyBytes, CancellationToken ct)
+    {
+        // Do not reserve a large array on the strength of a header alone.
+        if (length is not (> 0 and <= 1024 * 1024))
+        {
+            return await ReadRemainingAsync(stream, maxBodyBytes, ct).ConfigureAwait(false);
         }
 
-        return buffer.ToArray();
+        var bytes = GC.AllocateUninitializedArray<byte>((int)length);
+        var count = await stream.ReadAtLeastAsync(bytes, bytes.Length, throwOnEndOfStream: false, ct).ConfigureAwait(false);
+        if (count < bytes.Length)
+        {
+            return bytes.AsSpan(0, count).ToArray();
+        }
+
+        // A custom transport can supply more bytes than it declared.
+        var probe = ArrayPool<byte>.Shared.Rent(1);
+        try
+        {
+            if (await stream.ReadAsync(probe.AsMemory(0, 1), ct).ConfigureAwait(false) == 0)
+            {
+                return bytes;
+            }
+
+            return count == maxBodyBytes ? null
+                : await ReadRemainingAsync(stream, maxBodyBytes, ct, bytes, probe[0]).ConfigureAwait(false);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(probe);
+        }
+    }
+
+    private static async ValueTask<byte[]?> ReadRemainingAsync(Stream stream, int maxBodyBytes, CancellationToken ct,
+        byte[]? prefix = null, byte extra = 0)
+    {
+        var offset = prefix is null ? 0 : prefix.Length + 1;
+        var reader = PipeReader.Create(stream, BodyReaderOptions);
+        try
+        {
+            while (true)
+            {
+                var read = await reader.ReadAsync(ct).ConfigureAwait(false);
+                var buffer = read.Buffer;
+                if (buffer.Length > maxBodyBytes - offset)
+                {
+                    return null;
+                }
+
+                if (read.IsCompleted)
+                {
+                    if (prefix is null)
+                    {
+                        return buffer.ToArray();
+                    }
+
+                    var result = GC.AllocateUninitializedArray<byte>(offset + (int)buffer.Length);
+                    prefix.CopyTo(result, 0);
+                    result[offset - 1] = extra;
+                    buffer.CopyTo(result.AsSpan(offset));
+                    return result;
+                }
+
+                // Retain the pooled segments until EOF to copy only once.
+                reader.AdvanceTo(buffer.Start, buffer.End);
+            }
+        }
+        finally
+        {
+            await reader.CompleteAsync().ConfigureAwait(false);
+        }
     }
 
     private HttpRequestMessage BuildRequestMessage(HttpRequest request)
@@ -307,7 +372,7 @@ public sealed partial class StarlingHttpClient : IDisposable
             message.Content = new ReadOnlyMemoryContent(request.Body);
         }
 
-        foreach (var header in request.Headers)
+        foreach (var header in request.Headers.Fields)
         {
             // Content-* headers belong on the content object; everything else on
             // the request. TryAddWithoutValidation keeps values verbatim.
@@ -396,13 +461,17 @@ public sealed partial class StarlingHttpClient : IDisposable
         // Set-Cookie), which the fetch/XHR bindings depend on.
         foreach (var header in message.Headers.NonValidated)
         {
-            IEnumerable<string> values = header.Value;
             if (header.Key.Equals("Connection", StringComparison.OrdinalIgnoreCase))
             {
-                values = Http10PersistenceStream.ServerConnectionOptions(values);
+                foreach (var option in Http10PersistenceStream.ServerConnectionOptions(header.Value))
+                {
+                    headers.Add(header.Key, option);
+                }
+
+                continue;
             }
 
-            foreach (var value in values)
+            foreach (var value in header.Value)
             {
                 headers.Add(header.Key, value);
             }

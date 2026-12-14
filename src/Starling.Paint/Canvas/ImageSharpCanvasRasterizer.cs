@@ -91,11 +91,8 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
         {
             case CanvasImageFormat.Jpeg:
                 // JPEG has no alpha: canvas serialization composites onto opaque black.
-                using (var opaque = bitmap.Clone(context => context.BackgroundColor(Color.Black)))
-                {
-                    opaque.SaveAsJpeg(output, new JpegEncoder { Quality = level ?? 92 });
-                }
-
+                bitmap.Mutate(static context => context.BackgroundColor(Color.Black));
+                bitmap.SaveAsJpeg(output, new JpegEncoder { Quality = level ?? 92 });
                 break;
             case CanvasImageFormat.Webp:
                 bitmap.SaveAsWebp(output, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, Quality = level ?? 80 });

@@ -57,6 +57,8 @@ public sealed class StyleEngine
     // structural reconciler handles by re-cascading that subtree.)
     private bool _structuralRebuildSensitive;
     private bool _hasStyleQueries;
+    private bool _usesAttr;
+    private bool _hasMediaKeyframes;
 
     /// <summary>Whether a child insert/remove can change the cascade outside the
     /// changed parent's own subtree (because some selector uses <c>:has()</c> or
@@ -110,7 +112,7 @@ public sealed class StyleEngine
         var reach = Dependencies.AttributeChangeReach(element, name, oldValue);
         if (reach == StyleChangeReach.None
             && (IsPresentationAttribute(element, name)
-                || _sheetIndexes.Values.Any(index => index.UsesAttr)
+                || _usesAttr
                 || element.GetAttribute("style")?.Contains("attr(", StringComparison.OrdinalIgnoreCase) == true))
         {
             return StyleChangeReach.Subtree;
@@ -600,7 +602,7 @@ public sealed class StyleEngine
                 _mediaMatches = new(ReferenceEqualityComparer.Instance);
                 _counterStyles = null;
                 _registeredProperties = null;
-                if (_sheetIndexes.Values.Any(static index => index.HasMediaKeyframes))
+                if (_hasMediaKeyframes)
                 {
                     RebuildKeyframes();
                 }
@@ -690,9 +692,7 @@ public sealed class StyleEngine
 
         _sheetIndexes[sheet] = index;
         _dependencies = null;
-        _structuralRebuildSensitive |= index.UsesHasOrEmpty;
-        _hasStyleQueries |= index.HasStyleQueries;
-        HasSizeQueries |= index.HasSizeQueries;
+        IncludeSheetFlags(index);
         _referencedAttributes.UnionWith(index.ReferencedAttributes);
         if (index.Keyframes.Count > 0)
         {
@@ -700,6 +700,24 @@ public sealed class StyleEngine
         }
         _counterStyles = null;
         _registeredProperties = null;
+    }
+
+    private void IncludeSheetFlags(SheetIndex index)
+    {
+        _structuralRebuildSensitive |= index.UsesHasOrEmpty;
+        _hasStyleQueries |= index.HasStyleQueries;
+        HasSizeQueries |= index.HasSizeQueries;
+        _usesAttr |= index.UsesAttr;
+        _hasMediaKeyframes |= index.HasMediaKeyframes;
+    }
+
+    private void ClearSheetFlags()
+    {
+        _structuralRebuildSensitive = false;
+        _hasStyleQueries = false;
+        HasSizeQueries = false;
+        _usesAttr = false;
+        _hasMediaKeyframes = false;
     }
 
     public void RemoveStyleSheet(StyleSheet sheet)
@@ -733,9 +751,11 @@ public sealed class StyleEngine
             }
         }
         _dependencies = null;
-        _structuralRebuildSensitive = _sheetIndexes.Values.Any(index => index.UsesHasOrEmpty);
-        _hasStyleQueries = _sheetIndexes.Values.Any(static index => index.HasStyleQueries);
-        HasSizeQueries = _sheetIndexes.Values.Any(static index => index.HasSizeQueries);
+        ClearSheetFlags();
+        foreach (var remaining in _sheetIndexes.Values)
+        {
+            IncludeSheetFlags(remaining);
+        }
         RebuildKeyframes();
         _counterStyles = null;
         _registeredProperties = null;
@@ -752,9 +772,7 @@ public sealed class StyleEngine
         _shadowScopes.Clear();
         _sheetIndexes.Clear();
         _dependencies = null;
-        _structuralRebuildSensitive = false;
-        _hasStyleQueries = false;
-        HasSizeQueries = false;
+        ClearSheetFlags();
         foreach (var origin in Enum.GetValues<StyleOrigin>())
         {
             _layerOrders[origin] = new LayerOrder();
@@ -989,6 +1007,23 @@ public sealed class StyleEngine
     {
         public SelectorIndex<IndexedStyleRule> Selectors { get; } = new();
 
+        // A selector's sequence is its position in the index, even when it
+        // shares buckets or a declaration block with other selectors.
+        private readonly List<Specificity> _specificities = [];
+
+        public void AddSelectors(SelectorList list, IndexedStyleRule rule)
+        {
+            var selectors = list.Selectors;
+            for (var i = 0; i < selectors.Count; i++)
+            {
+                var selector = selectors[i];
+                Selectors.Add(selector, rule);
+                _specificities.Add(selector.Specificity);
+            }
+        }
+
+        public Specificity SpecificityOf(SelectorIndexEntry<IndexedStyleRule> entry) => _specificities[entry.Sequence];
+
         /// <summary>The entries of <see cref="Selectors"/> whose rule declares
         /// <c>content</c>, which decides whether a pseudo-element generates a box.</summary>
         public SelectorIndex<IndexedStyleRule> ContentSelectors { get; } = new();
@@ -1222,7 +1257,7 @@ public sealed class StyleEngine
                             sourceOrder++,
                             currentLayerPath,
                             scope);
-                        index.Selectors.Add(parsed, indexedRule);
+                        index.AddSelectors(parsed, indexedRule);
                         if (RuleDeclaresContent(styleRule))
                         {
                             index.ContentSelectors.Add(parsed, indexedRule);
@@ -1556,48 +1591,41 @@ public sealed class StyleEngine
         // level 0. An element inherits from its flat tree parent, which is one
         // level up. The walk also reads every slot assignment on this thread,
         // before the levels run in parallel.
-        var levels = new List<List<Element>> { new() { root } };
-        FillLevels(root, depth: 1, levels);
+        var elements = new List<Element> { root };
+        var ends = new List<int>();
+        for (var start = 0; start < elements.Count;)
+        {
+            var end = elements.Count;
+            ends.Add(end);
+            for (; start < end; start++)
+            {
+                foreach (var child in FlatTree.Children(elements[start]))
+                {
+                    if (child is Element element)
+                    {
+                        elements.Add(element);
+                    }
+                }
+            }
+        }
 
         var pass = (context ?? SelectorMatchContext.Default).ForPass();
-        foreach (var level in levels)
+        var first = 0;
+        foreach (var end in ends)
         {
-            if (level.Count < 12)
+            if (end - first < 12)
             {
-                foreach (var el in level)
+                for (var i = first; i < end; i++)
                 {
-                    ComputeInPass(el, pass, cache);
+                    ComputeInPass(elements[i], pass, cache);
                 }
             }
             else
             {
-                Parallel.ForEach(level, el => ComputeInPass(el, pass, cache));
+                Parallel.For(first, end, i => ComputeInPass(elements[i], pass, cache));
             }
-        }
-    }
 
-    private static void FillLevels(Element parent, int depth, List<List<Element>> levels)
-    {
-        while (levels.Count <= depth)
-        {
-            levels.Add(new List<Element>());
-        }
-
-        var bucket = levels[depth];
-        foreach (var child in FlatTree.Children(parent))
-        {
-            if (child is Element el)
-            {
-                bucket.Add(el);
-            }
-        }
-
-        foreach (var child in FlatTree.Children(parent))
-        {
-            if (child is Element el)
-            {
-                FillLevels(el, depth + 1, levels);
-            }
+            first = end;
         }
     }
 
@@ -1734,7 +1762,7 @@ public sealed class StyleEngine
 
     private StyleInvalidator NewInvalidator(CascadeCache cache) => new(Dependencies, cache, _work)
     {
-        UsesAttr = _sheetIndexes.Values.Any(index => index.UsesAttr),
+        UsesAttr = _usesAttr,
         ReadsStyleAttribute = _referencedAttributes.Contains("style"),
     };
 
@@ -3096,7 +3124,7 @@ public sealed class StyleEngine
             matched.Add(
                 indexedRule.Rule.Declarations,
                 origin,
-                entry.Selector.Specificity,
+                sheetIndex.SpecificityOf(entry),
                 currentLayerIndex,
                 indexedRule.LayerPath,
                 contextRank,
@@ -3210,7 +3238,7 @@ public sealed class StyleEngine
                 matched.Add(
                     rule.Rule.Declarations,
                     sheet.Origin,
-                    entry.Selector.Specificity,
+                    sheetIndex.SpecificityOf(entry),
                     layerOrder.GetIndex(rule.LayerPath),
                     rule.LayerPath,
                     contextRank,

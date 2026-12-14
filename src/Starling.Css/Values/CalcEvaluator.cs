@@ -26,31 +26,52 @@ public static class CalcEvaluator
     public static CssValue ParseFunction(string name, IReadOnlyList<CssComponentValue> values)
     {
         var node = ParseFunctionNode(name, values);
-        return ToCssValue(node);
+        return FromReducedNode(node);
     }
 
     public static CalcNode ParseFunctionNode(string name, IReadOnlyList<CssComponentValue> values)
     {
         var lower = name.ToLowerInvariant();
-        var args = SplitArguments(values).Select(arg => ParseExpression(arg)).ToList();
+        var input = new ComponentValues(values);
+        int position = 0;
+        string strategy = "nearest";
+        if (lower == "round" && input.Length > 0 && input[0] is CssTokenValue { Token.Type: CssTokenType.Ident } token
+            && token.Token.Value is "nearest" or "up" or "down" or "to-zero")
+        {
+            strategy = token.Token.Value;
+            input.ReadArgument(ref position);
+        }
+
+        int count = input.ArgumentCount(position);
+        if (lower == "calc" && count == 1)
+        {
+            return ParseExpression(input);
+        }
+
+        var args = new CalcNode[count];
+        for (int i = 0; i < args.Length; i++)
+        {
+            args[i] = ParseExpression(input.ReadArgument(ref position));
+        }
+
         return lower switch
         {
-            "calc" => args.Count == 1 ? Reduce(args[0]) : new CalcFunction("calc", args, args[0].Type),
             "min" or "max" => MinMax(lower, args),
             "clamp" => ClampNode(args),
-            "round" => RoundNode(values),
+            "round" => RoundNode(strategy, args),
             "mod" or "rem" => ModRem(lower, args),
             "abs" or "sign" => UnaryFunc(lower, args),
             "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2"
                 or "sqrt" or "exp" or "log" or "pow" or "hypot" => MathFunc(lower, args),
-            _ => new CalcFunction(lower, args, args.Count > 0 ? args[0].Type : NumericType.Unknown),
+            _ => new CalcFunction(lower, args, args.Length > 0 ? args[0].Type : NumericType.Unknown),
         };
     }
 
     /// <summary>Convert a calc tree into the most specific CssValue we can.</summary>
-    public static CssValue ToCssValue(CalcNode node)
+    public static CssValue ToCssValue(CalcNode node) => FromReducedNode(Reduce(node));
+
+    private static CssValue FromReducedNode(CalcNode reduced)
     {
-        var reduced = Reduce(node);
         return reduced switch
         {
             CalcNumber n => new CssNumber(n.Value),
@@ -64,26 +85,35 @@ public static class CalcEvaluator
         };
     }
 
-    private static CalcNode MinMax(string name, List<CalcNode> args)
+    private static CalcNode MinMax(string name, CalcNode[] args)
     {
-        if (args.Count == 0)
+        if (args.Length == 0)
         {
             throw new FormatException($"{name}() requires at least one argument");
         }
 
         if (CanFold(args))
         {
-            var values = args.Select(GetAbsoluteValue).ToArray();
-            var unit = GetPreferredUnit(args);
-            var result = name == "min" ? values.Min() : values.Max();
-            return MakeLiteral(result, unit, args[0].Type);
+            bool minimum = name == "min";
+            double result = GetAbsoluteValue(args[0]);
+            for (int i = 1; i < args.Length; i++)
+            {
+                double next = GetAbsoluteValue(args[i]);
+                int order = next.CompareTo(result);
+                if (minimum ? order < 0 : order > 0)
+                {
+                    result = next;
+                }
+            }
+
+            return MakeLiteral(result, GetPreferredUnit(args), args[0].Type);
         }
         return new CalcFunction(name, args, args[0].Type);
     }
 
-    private static CalcNode ClampNode(List<CalcNode> args)
+    private static CalcNode ClampNode(CalcNode[] args)
     {
-        if (args.Count != 3)
+        if (args.Length != 3)
         {
             throw new FormatException("clamp() requires 3 arguments");
         }
@@ -99,21 +129,9 @@ public static class CalcEvaluator
         return new CalcFunction("clamp", args, args[1].Type);
     }
 
-    private static CalcNode RoundNode(IReadOnlyList<CssComponentValue> values)
+    private static CalcNode RoundNode(string strategy, CalcNode[] args)
     {
-        // round() may take an optional first ident argument for strategy.
-        var rawArgs = SplitArguments(values).ToList();
-        var strategy = "nearest";
-        if (rawArgs.Count > 0 && rawArgs[0].Count > 0 &&
-            rawArgs[0][0] is CssTokenValue tv && tv.Token.Type == CssTokenType.Ident &&
-            tv.Token.Value is "nearest" or "up" or "down" or "to-zero")
-        {
-            strategy = tv.Token.Value;
-            rawArgs.RemoveAt(0);
-        }
-
-        var args = rawArgs.Select(arg => ParseExpression(arg)).ToList();
-        if (args.Count != 2)
+        if (args.Length != 2)
         {
             throw new FormatException("round() requires 2 numeric arguments");
         }
@@ -140,9 +158,9 @@ public static class CalcEvaluator
         return new CalcFunction("round-" + strategy, args, args[0].Type);
     }
 
-    private static CalcNode ModRem(string name, List<CalcNode> args)
+    private static CalcNode ModRem(string name, CalcNode[] args)
     {
-        if (args.Count != 2)
+        if (args.Length != 2)
         {
             throw new FormatException(name + "() requires 2 arguments");
         }
@@ -170,9 +188,9 @@ public static class CalcEvaluator
         return new CalcFunction(name, args, args[0].Type);
     }
 
-    private static CalcNode UnaryFunc(string name, List<CalcNode> args)
+    private static CalcNode UnaryFunc(string name, CalcNode[] args)
     {
-        if (args.Count != 1)
+        if (args.Length != 1)
         {
             throw new FormatException(name + "() requires 1 argument");
         }
@@ -195,25 +213,26 @@ public static class CalcEvaluator
         return new CalcFunction(name, args, args[0].Type);
     }
 
-    private static CalcNode MathFunc(string name, List<CalcNode> args)
+    private static CalcNode MathFunc(string name, CalcNode[] args)
     {
-        if (args.All(a => a is CalcNumber))
+        if (Array.TrueForAll(args, static a => a is CalcNumber))
         {
-            var nums = args.Select(a => ((CalcNumber)a).Value).ToArray();
+            double first = ((CalcNumber)args[0]).Value;
+            double Second() => ((CalcNumber)args[1]).Value;
             double v = name switch
             {
-                "sin" => Math.Sin(nums[0]),
-                "cos" => Math.Cos(nums[0]),
-                "tan" => Math.Tan(nums[0]),
-                "asin" => Math.Asin(nums[0]),
-                "acos" => Math.Acos(nums[0]),
-                "atan" => Math.Atan(nums[0]),
-                "atan2" => Math.Atan2(nums[0], nums[1]),
-                "sqrt" => Math.Sqrt(nums[0]),
-                "exp" => Math.Exp(nums[0]),
-                "log" => nums.Length > 1 ? Math.Log(nums[0]) / Math.Log(nums[1]) : Math.Log(nums[0]),
-                "pow" => Math.Pow(nums[0], nums[1]),
-                "hypot" => Math.Sqrt(nums.Select(n => n * n).Sum()),
+                "sin" => Math.Sin(first),
+                "cos" => Math.Cos(first),
+                "tan" => Math.Tan(first),
+                "asin" => Math.Asin(first),
+                "acos" => Math.Acos(first),
+                "atan" => Math.Atan(first),
+                "atan2" => Math.Atan2(first, Second()),
+                "sqrt" => Math.Sqrt(first),
+                "exp" => Math.Exp(first),
+                "log" => args.Length > 1 ? Math.Log(first) / Math.Log(Second()) : Math.Log(first),
+                "pow" => Math.Pow(first, Second()),
+                "hypot" => Hypot(args),
                 _ => double.NaN,
             };
             // asin/acos/atan/atan2 produce angles in radians per spec.
@@ -225,13 +244,25 @@ public static class CalcEvaluator
             return new CalcNumber(v);
         }
         // sin/cos/tan accept angles too — fold if all-angle.
-        if (name is "sin" or "cos" or "tan" && args.Count == 1 && args[0] is CalcAngle ang)
+        if (name is "sin" or "cos" or "tan" && args.Length == 1 && args[0] is CalcAngle ang)
         {
             var rad = ang.Value * Math.PI / 180.0 * UnitScale(ang.Unit);
             double v = name switch { "sin" => Math.Sin(rad), "cos" => Math.Cos(rad), _ => Math.Tan(rad) };
             return new CalcNumber(v);
         }
         return new CalcFunction(name, args, NumericType.Number);
+    }
+
+    private static double Hypot(ReadOnlySpan<CalcNode> args)
+    {
+        double sum = 0;
+        foreach (var arg in args)
+        {
+            double x = ((CalcNumber)arg).Value;
+            sum += x * x;
+        }
+
+        return Math.Sqrt(sum);
     }
 
     private static double UnitScale(CssAngleUnit unit) => unit switch
@@ -246,46 +277,44 @@ public static class CalcEvaluator
     // ----------- Expression parsing -----------
 
     /// <summary>Parse a single expression (additive chain) from a component value list.</summary>
-    public static CalcNode ParseExpression(IReadOnlyList<CssComponentValue> values)
+    public static CalcNode ParseExpression(IReadOnlyList<CssComponentValue> values) => ParseExpression(new ComponentValues(values));
+
+    private static CalcNode ParseExpression(ComponentValues values)
     {
         var stream = new Stream(values);
-        var node = ParseAdditive(stream);
-        return Reduce(node);
+        return Reduce(ParseAdditive(ref stream));
     }
 
-    private sealed class Stream
+    private ref struct Stream(ComponentValues items)
     {
-        private readonly IReadOnlyList<CssComponentValue> _items;
+        private readonly ComponentValues _items = items;
         private int _pos;
-        public Stream(IReadOnlyList<CssComponentValue> items) { _items = items; }
+
         public CssComponentValue? Peek()
         {
-            SkipWs();
-            return _pos < _items.Count ? _items[_pos] : null;
-        }
-        public CssComponentValue? Read()
-        {
-            SkipWs();
-            return _pos < _items.Count ? _items[_pos++] : null;
-        }
-        public bool HasMore { get { SkipWs(); return _pos < _items.Count; } }
-        public bool PeekWhitespaceBefore()
-            => _pos > 0 && _items[_pos - 1] is CssTokenValue { Token.Type: CssTokenType.Whitespace };
-        public bool HasWhitespaceAt(int offset)
-            => _pos + offset >= 0 && _pos + offset < _items.Count
-               && _items[_pos + offset] is CssTokenValue { Token.Type: CssTokenType.Whitespace };
-        private void SkipWs()
-        {
-            while (_pos < _items.Count && _items[_pos] is CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            while (_pos < _items.Length && _items[_pos] is CssTokenValue { Token.Type: CssTokenType.Whitespace })
             {
                 _pos++;
             }
+
+            return _pos < _items.Length ? _items[_pos] : null;
+        }
+
+        public CssComponentValue? Read()
+        {
+            var item = Peek();
+            if (item is not null)
+            {
+                _pos++;
+            }
+
+            return item;
         }
     }
 
-    private static CalcNode ParseAdditive(Stream s)
+    private static CalcNode ParseAdditive(ref Stream s)
     {
-        var left = ParseMultiplicative(s);
+        var left = ParseMultiplicative(ref s);
         while (true)
         {
             var peek = s.Peek();
@@ -300,7 +329,7 @@ public static class CalcEvaluator
             }
             // Spec requires whitespace around + / - in calc.
             s.Read();
-            var right = ParseMultiplicative(s);
+            var right = ParseMultiplicative(ref s);
             var op = tv.Token.Delimiter == '+' ? CalcOperator.Add : CalcOperator.Subtract;
             var resultType = CombineAdditiveType(left.Type, right.Type, op);
             left = new CalcBinary(op, left, right, resultType);
@@ -308,9 +337,9 @@ public static class CalcEvaluator
         return left;
     }
 
-    private static CalcNode ParseMultiplicative(Stream s)
+    private static CalcNode ParseMultiplicative(ref Stream s)
     {
-        var left = ParseUnary(s);
+        var left = ParseUnary(ref s);
         while (true)
         {
             var peek = s.Peek();
@@ -325,7 +354,7 @@ public static class CalcEvaluator
             }
 
             s.Read();
-            var right = ParseUnary(s);
+            var right = ParseUnary(ref s);
             var op = tv.Token.Delimiter == '*' ? CalcOperator.Multiply : CalcOperator.Divide;
             var resultType = CombineMultiplicativeType(left.Type, right.Type, op);
             left = new CalcBinary(op, left, right, resultType);
@@ -335,7 +364,7 @@ public static class CalcEvaluator
 
     // A run of signs is read in a loop because its length comes from the page.
     // Two negations cancel, so the run reduces to at most one negate node.
-    private static CalcNode ParseUnary(Stream s)
+    private static CalcNode ParseUnary(ref Stream s)
     {
         bool negate = false;
         while (s.Peek() is CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '-' or '+' } sign })
@@ -344,11 +373,11 @@ public static class CalcEvaluator
             negate ^= sign.Delimiter == '-';
         }
 
-        var operand = ParsePrimary(s);
+        var operand = ParsePrimary(ref s);
         return negate ? new CalcNegate(operand) : operand;
     }
 
-    private static CalcNode ParsePrimary(Stream s)
+    private static CalcNode ParsePrimary(ref Stream s)
     {
         var item = s.Read();
         return item switch
@@ -594,9 +623,19 @@ public static class CalcEvaluator
 
     // A percentage has no basis at parse time, so it folds only with other
     // percentages, never with a length.
-    private static bool CanFold(List<CalcNode> args)
-        => args.All(IsAbsoluteLiteral)
-           && (!args.Any(a => a is CalcPercentage) || args.All(a => a is CalcPercentage));
+    private static bool CanFold(ReadOnlySpan<CalcNode> args)
+    {
+        bool percentages = args[0] is CalcPercentage;
+        foreach (var arg in args)
+        {
+            if (!IsAbsoluteLiteral(arg) || (arg is CalcPercentage) != percentages)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool IsAbsoluteLiteral(CalcNode n) => n switch
     {
@@ -628,7 +667,7 @@ public static class CalcEvaluator
         _ => 0,
     };
 
-    private static (string, CssLengthUnit?, CssAngleUnit?, CssTimeUnit?, CssFrequencyUnit?, CssResolutionUnit?) GetPreferredUnit(IReadOnlyList<CalcNode> args)
+    private static (string, CssLengthUnit?, CssAngleUnit?, CssTimeUnit?, CssFrequencyUnit?, CssResolutionUnit?) GetPreferredUnit(ReadOnlySpan<CalcNode> args)
     {
         foreach (var a in args)
         {
@@ -673,22 +712,6 @@ public static class CalcEvaluator
         CssLengthUnit.Q => px * 101.6d / 96d,
         _ => px,
     };
-
-    private static IEnumerable<IReadOnlyList<CssComponentValue>> SplitArguments(IReadOnlyList<CssComponentValue> values)
-    {
-        var current = new List<CssComponentValue>();
-        foreach (var v in values)
-        {
-            if (v is CssTokenValue { Token.Type: CssTokenType.Comma })
-            {
-                yield return current;
-                current = new List<CssComponentValue>();
-                continue;
-            }
-            current.Add(v);
-        }
-        yield return current;
-    }
 }
 
 internal static class CalcAngleExtensions

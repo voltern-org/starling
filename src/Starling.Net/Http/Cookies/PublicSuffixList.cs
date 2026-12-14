@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text;
 
 namespace Starling.Net.Http.Cookies;
@@ -26,15 +27,15 @@ namespace Starling.Net.Http.Cookies;
 /// </remarks>
 public sealed class PublicSuffixList
 {
-    private readonly HashSet<string> _exact;
-    private readonly HashSet<string> _wildcard;   // suffix portion (after "*.")
-    private readonly HashSet<string> _exception;  // matched verbatim (without leading "!")
+    private readonly FrozenSet<string> _exact;
+    private readonly FrozenSet<string> _wildcard;   // suffix portion (after "*.")
+    private readonly FrozenSet<string> _exception;  // matched verbatim (without leading "!")
 
     private PublicSuffixList(HashSet<string> exact, HashSet<string> wildcard, HashSet<string> exception)
     {
-        _exact = exact;
-        _wildcard = wildcard;
-        _exception = exception;
+        _exact = exact.ToFrozenSet(StringComparer.Ordinal);
+        _wildcard = wildcard.ToFrozenSet(StringComparer.Ordinal);
+        _exception = exception.ToFrozenSet(StringComparer.Ordinal);
     }
 
     /// <summary>Total rule count; useful for sanity-checking the bundle loaded.</summary>
@@ -55,62 +56,33 @@ public sealed class PublicSuffixList
             return false;
         }
 
-        var labels = Normalize(domain).Split('.');
-        if (labels.Length == 0)
+        return IsSuffix(Normalize(domain));
+    }
+
+    private bool IsSuffix(ReadOnlySpan<char> domain)
+    {
+        // Only a rule covering all labels can make the whole domain a suffix.
+        // A single label also matches the default "*" rule.
+        var dot = domain.IndexOf('.');
+        if (dot >= 0 && !_exact.GetAlternateLookup<ReadOnlySpan<char>>().Contains(domain)
+            && !_wildcard.GetAlternateLookup<ReadOnlySpan<char>>().Contains(domain[(dot + 1)..]))
         {
             return false;
         }
 
-        var prevailingLabels = 0;
-        var prevailingException = false;
-
-        for (var i = 0; i < labels.Length; i++)
+        var exceptions = _exception.GetAlternateLookup<ReadOnlySpan<char>>();
+        while (!exceptions.Contains(domain))
         {
-            var suffix = string.Join('.', labels, i, labels.Length - i);
-
-            if (_exception.Contains(suffix))
+            if (dot < 0)
             {
-                // Exception rules trump non-exception rules per algorithm step 3.
-                if (!prevailingException || labels.Length - i > prevailingLabels)
-                {
-                    prevailingLabels = labels.Length - i;
-                    prevailingException = true;
-                }
-                continue;
+                return true;
             }
 
-            if (prevailingException)
-            {
-                continue; // already locked into an exception
-            }
-
-            if (_exact.Contains(suffix) && labels.Length - i > prevailingLabels)
-            {
-                prevailingLabels = labels.Length - i;
-            }
-
-            // Wildcard "*.suffix": matches when our current label has a parent in _wildcard.
-            if (i + 1 < labels.Length)
-            {
-                var wcParent = string.Join('.', labels, i + 1, labels.Length - i - 1);
-                if (_wildcard.Contains(wcParent) && labels.Length - i > prevailingLabels)
-                {
-                    prevailingLabels = labels.Length - i;
-                }
-            }
+            domain = domain[(dot + 1)..];
+            dot = domain.IndexOf('.');
         }
 
-        if (prevailingLabels == 0)
-        {
-            prevailingLabels = 1; // default rule "*"
-        }
-
-        if (prevailingException)
-        {
-            prevailingLabels--; // strip leftmost label of the exception rule
-        }
-
-        return prevailingLabels == labels.Length;
+        return false;
     }
 
     /// <summary>
@@ -127,20 +99,24 @@ public sealed class PublicSuffixList
         }
 
         var normalized = Normalize(host);
-        var labels = normalized.Split('.');
-        string? registrable = null;
-        for (var i = labels.Length - 2; i >= 0; i--)
+        var dot = normalized.LastIndexOf('.');
+        if (dot < 0 || !IsSuffix(normalized[(dot + 1)..].Trim()))
         {
-            var suffix = string.Join('.', labels, i + 1, labels.Length - i - 1);
-            if (!IsPublicSuffix(suffix))
-            {
-                break;
-            }
-
-            registrable = string.Join('.', labels, i, labels.Length - i);
+            return null;
         }
 
-        return registrable is not null && !IsPublicSuffix(registrable) ? registrable : null;
+        do
+        {
+            dot = normalized[..dot].LastIndexOf('.');
+            var candidate = normalized[(dot + 1)..];
+            if (!IsSuffix(candidate.Trim()))
+            {
+                return candidate.Length == host.Length && candidate.SequenceEqual(host) ? host : candidate.ToString();
+            }
+        }
+        while (dot >= 0);
+
+        return null;
     }
 
     /// <summary>
@@ -155,9 +131,10 @@ public sealed class PublicSuffixList
         var wildcard = new HashSet<string>(StringComparer.Ordinal);
         var exception = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var raw in text.Split('\n'))
+        var data = text.AsSpan();
+        foreach (var range in data.Split('\n'))
         {
-            var line = raw.TrimEnd('\r').Trim();
+            var line = data[range].Trim();
             if (line.Length == 0)
             {
                 continue;
@@ -170,25 +147,23 @@ public sealed class PublicSuffixList
 
             // Many entries have inline whitespace separating extra commentary.
             // The rule is the first whitespace-separated token.
-            var space = line.IndexOf(' ', StringComparison.Ordinal);
+            var space = line.IndexOf(' ');
             if (space > 0)
             {
                 line = line[..space];
             }
 
-            line = line.ToLowerInvariant();
-
-            if (line.StartsWith('!'))
+            if (line[0] == '!')
             {
-                exception.Add(line[1..]);
+                exception.Add(line[1..].ToString().ToLowerInvariant());
             }
             else if (line.StartsWith("*.", StringComparison.Ordinal))
             {
-                wildcard.Add(line[2..]);
+                wildcard.Add(line[2..].ToString().ToLowerInvariant());
             }
             else
             {
-                exact.Add(line);
+                exact.Add(line.ToString().ToLowerInvariant());
             }
         }
 
@@ -207,6 +182,6 @@ public sealed class PublicSuffixList
         return Parse(reader.ReadToEnd());
     }
 
-    private static string Normalize(string domain) =>
-        domain.Trim().TrimEnd('.').ToLowerInvariant();
+    private static ReadOnlySpan<char> Normalize(string domain) =>
+        domain.ToLowerInvariant().AsSpan().Trim().TrimEnd('.');
 }

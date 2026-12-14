@@ -48,7 +48,7 @@ internal sealed partial class ImageFetcher
     {
         _live = new LiveImages(this, document, context, sheets, honorLazy, workQueued);
         HtmlImageElements.Attach(document, _live.Schedule);
-        foreach (var image in document.GetElementsByTagName("img"))
+        foreach (var image in document.ElementsByTagName("img"))
         {
             HtmlImageElements.RequestUpdate(image);
         }
@@ -74,7 +74,7 @@ internal sealed partial class ImageFetcher
         private readonly Action? _workQueued;
         private readonly List<(string Raw, Task<FetchedImage?> Fetch)> _cssInFlight = [];
         private readonly ImageEnvironment _environment;
-        private readonly List<Element> _scheduled = [];
+        private readonly Queue<Element> _scheduled = new();
         private readonly HashSet<Element> _scheduledSet = new(ReferenceEqualityComparer.Instance);
         private readonly List<(ImageRequest Request, Task<FetchedImage?> Fetch, double Density)> _inFlight = [];
         // Held weakly: an image removed before it nears the viewport never resumes, and must not keep its
@@ -110,7 +110,7 @@ internal sealed partial class ImageFetcher
         {
             if (!_detached && _scheduledSet.Add(image))
             {
-                _scheduled.Add(image);
+                _scheduled.Enqueue(image);
             }
         }
 
@@ -190,7 +190,7 @@ internal sealed partial class ImageFetcher
                 }
             }
 
-            foreach (var image in _document.GetElementsByTagName("img"))
+            foreach (var image in _document.ElementsByTagName("img"))
             {
                 if (HtmlImageElements.ReactToEnvironmentChange(image, _environment) is ImageUpdate.Fetch fetch)
                 {
@@ -258,8 +258,7 @@ internal sealed partial class ImageFetcher
                 _cssInFlight.RemoveAt(i);
                 if (fetch.IsCompletedSuccessfully && fetch.Result is { } fetched)
                 {
-                    _owner._byUrl[raw] = fetched.Image;
-                    _owner.Touch(fetched.Image, fromCss: true);
+                    _owner.Settle(raw, fetched.Image, fromCss: true);
                     Interlocked.Increment(ref _owner._version);
                     arrived = true;
                 }
@@ -275,12 +274,7 @@ internal sealed partial class ImageFetcher
             var bases = new Dictionary<string, StarlingUrl?>(StringComparer.Ordinal);
             foreach (var (sheet, sheetBase) in _sheets())
             {
-                var urls = new HashSet<string>(StringComparer.Ordinal);
-                CollectBackgroundUrls(sheet, urls, _context.DeviceScale);
-                foreach (var raw in urls)
-                {
-                    bases.TryAdd(raw, sheetBase);
-                }
+                CollectBackgroundUrls(sheet, bases, sheetBase, _context.DeviceScale);
             }
 
             return bases;
@@ -289,10 +283,8 @@ internal sealed partial class ImageFetcher
         private bool RunScheduled(Action<Element, string> fire)
         {
             var changed = false;
-            while (_scheduled.Count > 0)
+            while (_scheduled.TryDequeue(out var image))
             {
-                var image = _scheduled[0];
-                _scheduled.RemoveAt(0);
                 _scheduledSet.Remove(image);
                 // An image adopted into an inert document, such as template contents, does not load.
                 if (!ReferenceEquals(image.OwnerDocument, _document))
@@ -359,10 +351,23 @@ internal sealed partial class ImageFetcher
         /// <summary>Completes when the fetches in flight now have finished, whatever their outcome.</summary>
         public Task WhenFetchesSettle()
         {
-            var fetches = _inFlight.Select(static f => (Task)f.Fetch).Concat(_cssInFlight.Select(static f => (Task)f.Fetch))
-                .Append(_owner._frames?.WhenLoadsSettle() ?? Task.CompletedTask).ToArray();
-            return fetches.Length == 0 ? Task.CompletedTask : Task.WhenAll(fetches).ContinueWith(
-                static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            var pending = new PageLoop.PendingLoads();
+            foreach (var load in _inFlight)
+            {
+                pending.Add(load.Fetch);
+            }
+
+            foreach (var load in _cssInFlight)
+            {
+                pending.Add(load.Fetch);
+            }
+
+            if (_owner._frames is { } frames)
+            {
+                pending.Add(frames.WhenLoadsSettle());
+            }
+
+            return pending.WhenSettled();
         }
 
         /// <summary>Starts the style sheet, font and image loads of the frame documents shown now, and completes when

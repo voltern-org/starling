@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Buffers;
 using System.Buffers.Text;
 using System.Text;
 
@@ -84,16 +83,17 @@ internal sealed class Http10PersistenceStream : Stream
 
     private async ValueTask<int> ReadInspectingAsync(Memory<byte> destination, CancellationToken cancellationToken)
     {
+        destination = destination[..Math.Min(destination.Length, MaxHeadBytes)];
         while (true)
         {
-            var answer = Step(destination, out var target);
+            var answer = Step(destination.Span, out var target);
             if (answer >= 0)
             {
                 return answer;
             }
 
-            var read = await _inner.ReadAsync(target, cancellationToken).ConfigureAwait(false);
-            answer = Advance(destination, target, read);
+            var read = await _inner.ReadAsync(target.IsEmpty ? destination : target, cancellationToken).ConfigureAwait(false);
+            answer = Advance(destination.Span, !target.IsEmpty, read);
             if (answer >= 0)
             {
                 return answer;
@@ -101,38 +101,30 @@ internal sealed class Http10PersistenceStream : Stream
         }
     }
 
-    public override int Read(byte[] buffer, int offset, int count)
-    {
-        var destination = buffer.AsMemory(offset, count);
-        while (true)
-        {
-            var answer = Step(destination, out var target);
-            if (answer >= 0)
-            {
-                return answer;
-            }
-
-            var read = _inner.Read(target.Span);
-            answer = Advance(destination, target, read);
-            if (answer >= 0)
-            {
-                return answer;
-            }
-        }
-    }
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
 
     public override int Read(Span<byte> destination)
     {
-        var rented = ArrayPool<byte>.Shared.Rent(destination.Length);
-        try
+        if (Volatile.Read(ref _state) is PassThrough)
         {
-            var read = Read(rented, 0, destination.Length);
-            rented.AsSpan(0, read).CopyTo(destination);
-            return read;
+            return _inner.Read(destination);
         }
-        finally
+
+        destination = destination[..Math.Min(destination.Length, MaxHeadBytes)];
+        while (true)
         {
-            ArrayPool<byte>.Shared.Return(rented);
+            var answer = Step(destination, out var target);
+            if (answer >= 0)
+            {
+                return answer;
+            }
+
+            var read = _inner.Read(target.IsEmpty ? destination : target.Span);
+            answer = Advance(destination, !target.IsEmpty, read);
+            if (answer >= 0)
+            {
+                return answer;
+            }
         }
     }
 
@@ -186,17 +178,16 @@ internal sealed class Http10PersistenceStream : Stream
         }
     }
 
-    // Answers the read from buffered state when it can, with a count of 0 or
-    // more. Otherwise returns -1 and the memory the inner stream must fill.
-    private int Step(Memory<byte> destination, out Memory<byte> target)
+    // A missing target means the inner stream can fill the caller's buffer.
+    private int Step(Span<byte> destination, out Memory<byte> target)
     {
-        target = destination;
+        target = default;
         switch (Volatile.Read(ref _state))
         {
             case Draining draining:
-                return Drain(draining, destination.Span);
-            case ReadingHead head when !destination.IsEmpty:
-                var answer = Inspect(head, destination.Span);
+                return Drain(draining, destination);
+            case ReadingHead head when !destination.IsEmpty && !head.Bytes.IsEmpty:
+                var answer = Inspect(head, destination);
                 if (answer >= 0)
                 {
                     return answer;
@@ -204,7 +195,7 @@ internal sealed class Http10PersistenceStream : Stream
 
                 if (!head.TryReserve(MaxHeadBytes))
                 {
-                    return Release(head.Bytes, PassThrough.Instance, destination.Span);
+                    return Release(head.Bytes, PassThrough.Instance, destination);
                 }
 
                 target = head.Free;
@@ -214,12 +205,10 @@ internal sealed class Http10PersistenceStream : Stream
         }
     }
 
-    // Takes in what the inner stream read into the target. Returns the count
-    // for the reader, or -1 when the stream must read again.
-    private int Advance(Memory<byte> destination, Memory<byte> target, int read)
+    private int Advance(Span<byte> destination, bool buffered, int read)
     {
         // A zero-byte read only waits for data. Its 0 is not the end of the stream.
-        if (target.IsEmpty)
+        if (destination.IsEmpty)
         {
             return read;
         }
@@ -227,32 +216,26 @@ internal sealed class Http10PersistenceStream : Stream
         switch (Volatile.Read(ref _state))
         {
             case Idle:
-                // Data before any request is not a response this stream can
-                // place, unless a request write wins the race for the state.
+                // The pool can start a read before the request write.
                 if (read == 0 || Interlocked.CompareExchange(ref _state, PassThrough.Instance, Idle.Instance) is not ReadingHead raced)
                 {
                     return read;
                 }
 
-                raced.Append(destination.Span[..read]);
-                return Inspect(raced, destination.Span);
+                return StartHead(raced, destination[..read]);
             case ReadingHead head:
                 if (read == 0)
                 {
-                    return Release(head.Bytes, PassThrough.Instance, destination.Span);
+                    return Release(head.Bytes, PassThrough.Instance, destination);
                 }
 
-                // A read started before the request write filled the reader's memory.
-                if (target.Equals(destination))
+                if (!buffered)
                 {
-                    head.Append(destination.Span[..read]);
-                }
-                else
-                {
-                    head.Commit(read);
+                    return StartHead(head, destination[..read]);
                 }
 
-                return Inspect(head, destination.Span);
+                head.Commit(read);
+                return -1;
             case Body body:
                 body.Remaining -= read;
                 if (read == 0 || body.Remaining < 0)
@@ -270,18 +253,36 @@ internal sealed class Http10PersistenceStream : Stream
         }
     }
 
+    private int StartHead(ReadingHead head, ReadOnlySpan<byte> bytes)
+    {
+        // HTTP/1.1 can pass straight through on the first read.
+        if (!MatchesPrefix(bytes))
+        {
+            Volatile.Write(ref _state, PassThrough.Instance);
+            return bytes.Length;
+        }
+
+        head.Append(bytes);
+        return -1;
+    }
+
+    private static bool MatchesPrefix(ReadOnlySpan<byte> bytes)
+    {
+        var length = Math.Min(bytes.Length, Http10StatusPrefix.Length);
+        return bytes[..length].SequenceEqual(Http10StatusPrefix[..length]);
+    }
+
     // Returns the count handed to the reader once a head is complete, or -1
     // while the head is still arriving.
     private int Inspect(ReadingHead head, Span<byte> destination)
     {
-        var bytes = head.Bytes;
-        var prefixLength = Math.Min(bytes.Length, Http10StatusPrefix.Length);
-        if (!bytes[..prefixLength].SequenceEqual(Http10StatusPrefix[..prefixLength]))
+        var bytes = head.Bytes.Span;
+        if (!MatchesPrefix(bytes))
         {
-            return Release(bytes, PassThrough.Instance, destination);
+            return Release(head.Bytes, PassThrough.Instance, destination);
         }
 
-        var blankLine = BlankLineStart(bytes);
+        var blankLine = head.FindBlankLine();
         if (blankLine < 0)
         {
             return -1;
@@ -289,7 +290,7 @@ internal sealed class Http10PersistenceStream : Stream
 
         if (!TryStatusCode(bytes, out var status))
         {
-            return Release(bytes, PassThrough.Instance, destination);
+            return Release(head.Bytes, PassThrough.Instance, destination);
         }
 
         var headEnd = blankLine + (bytes[blankLine] == '\r' ? 2 : 1);
@@ -300,39 +301,31 @@ internal sealed class Http10PersistenceStream : Stream
         {
             var final = new ReadingHead(head.IsHeadRequest);
             final.Append(bytes[headEnd..]);
-            return Release(bytes[..headEnd], final, destination);
+            return Release(head.Bytes[..headEnd], final, destination);
         }
 
-        var fields = bytes[..blankLine];
-        var (keepAlive, close) = ConnectionOptions(fields);
+        var (keepAlive, close, length) = InspectFields(bytes[..blankLine]);
         if (close || status == 101)
         {
-            return Release(bytes, PassThrough.Instance, destination);
+            return Release(head.Bytes, PassThrough.Instance, destination);
         }
 
         if (keepAlive)
         {
-            return Release(bytes, AfterKeepAlive(fields, status, head.IsHeadRequest, bytes.Length - headEnd), destination);
+            var next = AfterKeepAlive(length, status, head.IsHeadRequest, bytes.Length - headEnd);
+            return Release(head.Bytes, next, destination);
         }
 
-        var rewritten = new byte[bytes.Length + ConnectionCloseLine.Length];
-        bytes[..blankLine].CopyTo(rewritten);
-        ConnectionCloseLine.CopyTo(rewritten.AsSpan(blankLine));
-        bytes[blankLine..].CopyTo(rewritten.AsSpan(blankLine + ConnectionCloseLine.Length));
-        return Release(rewritten, PassThrough.Instance, destination);
+        head.Insert(blankLine, ConnectionCloseLine);
+        return Release(head.Bytes, PassThrough.Instance, destination);
     }
 
     // The state after a persistent response's head: its body, then the next request.
-    private static State AfterKeepAlive(ReadOnlySpan<byte> fields, int status, bool isHeadRequest, int buffered)
+    private static State AfterKeepAlive(long length, int status, bool isHeadRequest, int buffered)
     {
-        long length;
         if (isHeadRequest || status is 204 or 304)
         {
             length = 0;
-        }
-        else if (!TryContentLength(fields, out length))
-        {
-            return PassThrough.Instance;
         }
 
         return (length - buffered) switch
@@ -343,11 +336,12 @@ internal sealed class Http10PersistenceStream : Stream
         };
     }
 
-    private int Release(ReadOnlySpan<byte> bytes, State next, Span<byte> destination)
+    private int Release(ReadOnlyMemory<byte> bytes, State next, Span<byte> destination)
     {
-        var draining = new Draining(bytes.ToArray(), next);
-        Volatile.Write(ref _state, draining);
-        return Drain(draining, destination);
+        var count = Math.Min(bytes.Length, destination.Length);
+        bytes.Span[..count].CopyTo(destination);
+        Volatile.Write(ref _state, count == bytes.Length ? next : new Draining(bytes[count..], next));
+        return count;
     }
 
     private int Drain(Draining draining, Span<byte> destination)
@@ -386,66 +380,52 @@ internal sealed class Http10PersistenceStream : Stream
     private static bool TryStatusCode(ReadOnlySpan<byte> head, out int status) =>
         Utf8Parser.TryParse(head[Http10StatusPrefix.Length..], out status, out var consumed) && consumed == 3;
 
-    private static (bool KeepAlive, bool Close) ConnectionOptions(ReadOnlySpan<byte> fields)
+    private static (bool KeepAlive, bool Close, long Length) InspectFields(ReadOnlySpan<byte> fields)
     {
         var keepAlive = false;
         var close = false;
-        foreach (var value in FieldValues(fields, "Connection"u8))
-        {
-            var options = fields[value];
-            foreach (var optionRange in options.Split((byte)','))
-            {
-                var option = options[optionRange].Trim(" \t"u8);
-                keepAlive |= Ascii.EqualsIgnoreCase(option, "keep-alive"u8);
-                close |= Ascii.EqualsIgnoreCase(option, "close"u8);
-            }
-        }
-
-        return (keepAlive, close);
-    }
-
-    // A body that .NET frames by length alone: one valid Content-Length and no Transfer-Encoding.
-    private static bool TryContentLength(ReadOnlySpan<byte> fields, out long length)
-    {
-        length = -1;
-        if (FieldValues(fields, "Transfer-Encoding"u8).Count > 0)
-        {
-            return false;
-        }
-
-        var values = FieldValues(fields, "Content-Length"u8);
-        if (values.Count != 1)
-        {
-            return false;
-        }
-
-        var value = fields[values[0]].Trim(" \t"u8);
-        return Utf8Parser.TryParse(value, out length, out var consumed) && consumed == value.Length && length >= 0;
-    }
-
-    // The value ranges of every field named name, after the status line.
-    private static List<Range> FieldValues(ReadOnlySpan<byte> fields, ReadOnlySpan<byte> name)
-    {
-        var values = new List<Range>();
-        var firstLine = true;
+        var length = -1L;
+        var sawLength = false;
+        var transferEncoded = false;
+        fields = fields[(fields.IndexOf((byte)'\n') + 1)..];
         foreach (var lineRange in fields.Split((byte)'\n'))
         {
-            if (firstLine)
+            var line = fields[lineRange].TrimEnd((byte)'\r');
+            var colon = line.IndexOf((byte)':');
+            if (colon < 0)
             {
-                firstLine = false;
                 continue;
             }
 
-            var (lineStart, lineLength) = lineRange.GetOffsetAndLength(fields.Length);
-            var line = fields.Slice(lineStart, lineLength).TrimEnd((byte)'\r');
-            var colon = line.IndexOf((byte)':');
-            if (colon >= 0 && Ascii.EqualsIgnoreCase(line[..colon], name))
+            var name = line[..colon];
+            var value = line[(colon + 1)..];
+            if (Ascii.EqualsIgnoreCase(name, "Connection"u8))
             {
-                values.Add(new Range(lineStart + colon + 1, lineStart + line.Length));
+                foreach (var optionRange in value.Split((byte)','))
+                {
+                    var option = value[optionRange].Trim(" \t"u8);
+                    keepAlive |= Ascii.EqualsIgnoreCase(option, "keep-alive"u8);
+                    close |= Ascii.EqualsIgnoreCase(option, "close"u8);
+                }
+            }
+            else if (Ascii.EqualsIgnoreCase(name, "Transfer-Encoding"u8))
+            {
+                transferEncoded = true;
+            }
+            else if (Ascii.EqualsIgnoreCase(name, "Content-Length"u8))
+            {
+                value = value.Trim(" \t"u8);
+                if (sawLength || !Utf8Parser.TryParse(value, out length, out var consumed) || consumed != value.Length || length < 0)
+                {
+                    length = -1;
+                }
+
+                sawLength = true;
             }
         }
 
-        return values;
+        // Only a single valid Content-Length without Transfer-Encoding frames the body.
+        return (keepAlive, close, transferEncoded ? -1 : length);
     }
 
     private abstract class State;
@@ -467,10 +447,20 @@ internal sealed class Http10PersistenceStream : Stream
     {
         private byte[] _buffer = [];
         private int _length;
+        private int _examined;
 
         public bool IsHeadRequest { get; } = isHeadRequest;
 
-        public ReadOnlySpan<byte> Bytes => _buffer.AsSpan(0, _length);
+        public ReadOnlyMemory<byte> Bytes => _buffer.AsMemory(0, _length);
+
+        public int FindBlankLine()
+        {
+            // A CRLF split across reads can complete a blank line after a previous LF.
+            var start = Math.Max(0, _examined - 2);
+            var index = BlankLineStart(Bytes.Span[start..]);
+            _examined = _length;
+            return index < 0 ? -1 : start + index;
+        }
 
         public Memory<byte> Free => _buffer.AsMemory(_length);
 
@@ -492,20 +482,23 @@ internal sealed class Http10PersistenceStream : Stream
 
         public void Commit(int count) => _length += count;
 
-        public void Append(ReadOnlySpan<byte> bytes)
+        public void Append(ReadOnlySpan<byte> bytes) => Insert(_length, bytes);
+
+        public void Insert(int index, ReadOnlySpan<byte> bytes)
         {
             if (_buffer.Length < _length + bytes.Length)
             {
                 Array.Resize(ref _buffer, Math.Max(_length + bytes.Length, 4096));
             }
 
-            bytes.CopyTo(_buffer.AsSpan(_length));
+            _buffer.AsSpan(index, _length - index).CopyTo(_buffer.AsSpan(index + bytes.Length));
+            bytes.CopyTo(_buffer.AsSpan(index));
             _length += bytes.Length;
         }
     }
 
     /// <summary>Handing buffered bytes to the reader, then moving to <see cref="Next"/>.</summary>
-    private sealed class Draining(byte[] bytes, State next) : State
+    private sealed class Draining(ReadOnlyMemory<byte> bytes, State next) : State
     {
         private int _start;
 
@@ -516,7 +509,7 @@ internal sealed class Http10PersistenceStream : Stream
         public int Take(Span<byte> destination)
         {
             var count = Math.Min(destination.Length, bytes.Length - _start);
-            bytes.AsSpan(_start, count).CopyTo(destination);
+            bytes.Span.Slice(_start, count).CopyTo(destination);
             _start += count;
             return count;
         }

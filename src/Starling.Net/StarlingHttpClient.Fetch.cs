@@ -69,7 +69,7 @@ public sealed partial class StarlingHttpClient
         }
 
         await using var response = fetched.Value;
-        var body = await BufferBodyAsync(response, maxBodyBytes, ct).ConfigureAwait(false);
+        var body = await BufferBodyAsync(response, run.BufferedBody, maxBodyBytes, ct).ConfigureAwait(false);
         return body.IsErr
             ? Result<SubresourceResponse, FetchFailure>.Err(body.Error)
             : Result<SubresourceResponse, FetchFailure>.Ok(
@@ -104,7 +104,7 @@ public sealed partial class StarlingHttpClient
         }
 
         await using var response = fetched.Value;
-        var body = await BufferBodyAsync(response, maxBodyBytes, ct).ConfigureAwait(false);
+        var body = await BufferBodyAsync(response, run.BufferedBody, maxBodyBytes, ct).ConfigureAwait(false);
         return body.IsErr
             ? Result<DocumentResponse, FetchFailure>.Err(body.Error)
             : Result<DocumentResponse, FetchFailure>.Ok(new DocumentResponse(response.Status, response.Headers, body.Value, run.InternalUrl)
@@ -116,38 +116,36 @@ public sealed partial class StarlingHttpClient
             });
     }
 
-    private async Task<Result<byte[], FetchFailure>> BufferBodyAsync(NetworkResponse response, int maxBodyBytes, CancellationToken ct)
+    private async ValueTask<Result<byte[], FetchFailure>> BufferBodyAsync(NetworkResponse response, byte[]? buffered,
+        int maxBodyBytes, CancellationToken ct)
     {
+        long? declared = long.TryParse(response.Headers.GetFirst("Content-Length"), NumberStyles.None,
+            CultureInfo.InvariantCulture, out var length) ? length : null;
         if (response.Body is not { } stream)
         {
-            return Result<byte[], FetchFailure>.Ok([]);
+            if (buffered is null)
+            {
+                return Result<byte[], FetchFailure>.Ok([]);
+            }
+
+            ct.ThrowIfCancellationRequested();
+            return buffered.Length > maxBodyBytes || declared > maxBodyBytes
+                ? TooLarge(maxBodyBytes) : Result<byte[], FetchFailure>.Ok(buffered);
         }
 
-        var tooLarge = new FetchFailure(FetchFailureKind.Blocked, $"The response body is larger than {maxBodyBytes} bytes.");
-        if (long.TryParse(response.Headers.GetFirst("Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture, out var declared)
-            && declared > maxBodyBytes)
+        if (declared > maxBodyBytes)
         {
-            return Result<byte[], FetchFailure>.Err(tooLarge);
+            return TooLarge(maxBodyBytes);
         }
 
         // The request timeout also bounds the body, so a server that stalls
         // after its headers cannot hold the fetch open.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(_options.RequestTimeout);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[16 * 1024];
-        int read;
         try
         {
-            while ((read = await stream.ReadAsync(chunk, deadline.Token).ConfigureAwait(false)) > 0)
-            {
-                if (buffer.Length + read > maxBodyBytes)
-                {
-                    return Result<byte[], FetchFailure>.Err(tooLarge);
-                }
-
-                buffer.Write(chunk, 0, read);
-            }
+            var body = await ReadBodyAsync(stream, declared, maxBodyBytes, deadline.Token).ConfigureAwait(false);
+            return body is null ? TooLarge(maxBodyBytes) : Result<byte[], FetchFailure>.Ok(body);
         }
         catch (OperationCanceledException ex)
         {
@@ -162,7 +160,8 @@ public sealed partial class StarlingHttpClient
                 new FetchFailure(FetchFailureKind.Transport, $"The response body did not arrive within {_options.RequestTimeout}."));
         }
 
-        return Result<byte[], FetchFailure>.Ok(buffer.ToArray());
+        static Result<byte[], FetchFailure> TooLarge(int maxBytes) => Result<byte[], FetchFailure>.Err(
+            new FetchFailure(FetchFailureKind.Blocked, $"The response body is larger than {maxBytes} bytes."));
     }
 
     private sealed class FetchRun(StarlingHttpClient client, NetworkRequest request, bool keepOpaqueBody, bool navigation)
@@ -210,6 +209,21 @@ public sealed partial class StarlingHttpClient
         // but the element still resolves the body's relative URLs against it.
         public StarlingUrl InternalUrl => Current;
 
+        // Only FetchAsync exposes a stream. The other entry points take ownership
+        // of the array directly for file, blob, data and integrity-checked responses.
+        public byte[]? BufferedBody { get; private set; }
+
+        private MemoryStream? OpenBufferedBody(byte[] bytes)
+        {
+            if (keepOpaqueBody || navigation)
+            {
+                BufferedBody = bytes;
+                return null;
+            }
+
+            return new MemoryStream(bytes, writable: false);
+        }
+
         // [Fetch] "serializing a request origin": the Origin header and the CORS
         // check use it, so `Access-Control-Allow-Origin: null` admits any opaque origin.
         private string SerializedOrigin => _taintedOrigin ? "null" : request.Origin.Serialize();
@@ -256,7 +270,8 @@ public sealed partial class StarlingHttpClient
                     return Current.IsData ? DataResponse() : BlobResponse();
                 }
 
-                if (_tainting == Tainting.Cors && NeedsPreflight() && await PreflightAsync(ct).ConfigureAwait(false) is { } preflightFailure)
+                if (_tainting == Tainting.Cors && NeedsPreflight(out var unsafeNames)
+                    && await PreflightAsync(unsafeNames, ct).ConfigureAwait(false) is { } preflightFailure)
                 {
                     return Result<NetworkResponse, FetchFailure>.Err(preflightFailure);
                 }
@@ -276,7 +291,7 @@ public sealed partial class StarlingHttpClient
                 }
 
                 if (!FetchHeaderRules.IsRedirectStatus(response.StatusCode)
-                    || response.Headers.GetAll("Location") is not [var location])
+                    || response.Headers.GetSingle("Location") is not { } location)
                 {
                     return await FinalAsync(response, ResponseTypeFor(_tainting), ct).ConfigureAwait(false);
                 }
@@ -501,14 +516,15 @@ public sealed partial class StarlingHttpClient
             };
         }
 
-        private bool NeedsPreflight()
+        private bool NeedsPreflight(out IReadOnlyList<string> unsafeNames)
         {
             if (!request.UnsafeRequest)
             {
+                unsafeNames = [];
                 return false;
             }
 
-            var unsafeNames = FetchHeaderRules.CorsUnsafeRequestHeaderNames(_headers);
+            unsafeNames = FetchHeaderRules.CorsUnsafeRequestHeaderNames(_headers);
             if (FetchHeaderRules.IsCorsSafelistedMethod(_method) && unsafeNames.Count == 0)
             {
                 return false;
@@ -540,9 +556,8 @@ public sealed partial class StarlingHttpClient
 
         /// <summary>"CORS-preflight fetch" (§4.9). Returns the network error, or
         /// null when the actual request may go ahead.</summary>
-        private async Task<FetchFailure?> PreflightAsync(CancellationToken ct)
+        private async Task<FetchFailure?> PreflightAsync(IReadOnlyList<string> unsafeNames, CancellationToken ct)
         {
-            var unsafeNames = FetchHeaderRules.CorsUnsafeRequestHeaderNames(_headers);
             var headers = new HttpHeaders();
             headers.Set("Accept", "*/*");
             headers.Set("Access-Control-Request-Method", _method);
@@ -594,13 +609,13 @@ public sealed partial class StarlingHttpClient
 
             foreach (var name in unsafeNames)
             {
-                if (!headerNames.Exists(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)) && (credentials || !headerNames.Contains("*")))
+                if (!headerNames.Contains(name, StringComparer.OrdinalIgnoreCase) && (credentials || !headerNames.Contains("*")))
                 {
                     return BlockedFailure($"Request header '{name}' is not allowed by Access-Control-Allow-Headers.");
                 }
             }
 
-            var maxAge = response.Headers.GetAll("Access-Control-Max-Age") is [var value]
+            var maxAge = response.Headers.GetSingle("Access-Control-Max-Age") is { } value
                 && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
                 ? seconds
                 : DefaultPreflightMaxAgeSeconds;
@@ -709,15 +724,16 @@ public sealed partial class StarlingHttpClient
             {
                 owner = null;
                 byte[] bytes = [];
-                if (body is not null)
+                await using (response.ConfigureAwait(false))
                 {
-                    using var buffer = new MemoryStream();
-                    await body.CopyToAsync(buffer, ct).ConfigureAwait(false);
-                    bytes = buffer.ToArray();
-                    body = new MemoryStream(bytes, writable: false);
+                    if (body is not null)
+                    {
+                        bytes = await ReadRemainingAsync(body, Array.MaxLength, ct).ConfigureAwait(false)
+                            ?? throw new IOException("The response body exceeds the maximum array length.");
+                        body = OpenBufferedBody(bytes);
+                    }
                 }
 
-                await response.DisposeAsync().ConfigureAwait(false);
                 if (request.Integrity.Length > 0 && !Integrity.Matches(bytes, request.Integrity))
                 {
                     return Blocked("The response does not match the request's integrity metadata.");
@@ -751,7 +767,7 @@ public sealed partial class StarlingHttpClient
                 return Blocked(mimeBlocked);
             }
 
-            Stream? body = _method == "HEAD" ? null : new MemoryStream(payload.Bytes, writable: false);
+            Stream? body = _method == "HEAD" ? null : OpenBufferedBody(payload.Bytes);
             if (request.Integrity.Length > 0 && !Integrity.Matches(payload.Bytes, request.Integrity))
             {
                 return Blocked("The response does not match the request's integrity metadata.");
@@ -782,7 +798,7 @@ public sealed partial class StarlingHttpClient
                 headers.Set("Content-Type", contentType);
             }
 
-            Stream? body = _method == "HEAD" ? null : new MemoryStream(file.Value, writable: false);
+            Stream? body = _method == "HEAD" ? null : OpenBufferedBody(file.Value);
             return Result<NetworkResponse, FetchFailure>.Ok(
                 new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], body, owner: null));
         }
@@ -806,13 +822,13 @@ public sealed partial class StarlingHttpClient
             headers.Set("Content-Length", bytes.Length.ToString(CultureInfo.InvariantCulture));
             headers.Set("Content-Type", entry.Blob.Type);
             return Result<NetworkResponse, FetchFailure>.Ok(
-                new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], new MemoryStream(bytes, writable: false), owner: null));
+                new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], OpenBufferedBody(bytes), owner: null));
         }
 
         private static HttpHeaders BasicHeaders(HttpHeaders headers)
         {
             var filtered = new HttpHeaders();
-            foreach (var (name, value) in headers)
+            foreach (var (name, value) in headers.Fields)
             {
                 if (!FetchHeaderRules.IsForbiddenResponseHeaderName(name))
                 {
@@ -828,7 +844,7 @@ public sealed partial class StarlingHttpClient
             var exposed = FetchHeaderRules.ExtractListValues(headers, "Access-Control-Expose-Headers");
             var exposeAll = request.Credentials != RequestCredentials.Include && exposed.Contains("*");
             var filtered = new HttpHeaders();
-            foreach (var (name, value) in headers)
+            foreach (var (name, value) in headers.Fields)
             {
                 if (FetchHeaderRules.IsForbiddenResponseHeaderName(name))
                 {
@@ -869,9 +885,7 @@ public sealed partial class StarlingHttpClient
                 return $"A script cannot have the MIME type '{type.Essence}'.";
             }
 
-            var noSniff = FetchHeaderRules.ExtractListValues(headers, "X-Content-Type-Options") is [var first, ..]
-                && first.Equals("nosniff", StringComparison.OrdinalIgnoreCase);
-            if (!noSniff)
+            if (!FetchHeaderRules.HasNoSniff(headers))
             {
                 return null;
             }

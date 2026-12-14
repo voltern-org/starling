@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using Starling.Js.Runtime;
 
@@ -12,7 +13,7 @@ public static partial class IntlObj
 
     private sealed record NumberFormatState(
         string LocaleName,
-        CultureInfo Culture,
+        NumberSymbols Symbols,
         string NumberingSystem,
         string Style,
         string? Currency,
@@ -147,27 +148,53 @@ public static partial class IntlObj
             realm,
             args.Length > 0 ? args[0] : JsValue.Undefined,
             args.Length > 1 ? args[1] : JsValue.Undefined);
-        var parts = PartitionNumberPattern(state, DecimalNum.FromDouble(value));
-        var sb = new System.Text.StringBuilder();
-        for (var i = 0; i < parts.Count; i++)
-        {
-            sb.Append(parts[i].Value);
-        }
-
-        return sb.ToString();
+        return FormatNumberText(state, DecimalNum.FromDouble(value));
     }
 
     private static string FormatNumberValue(JsRealm realm, NumberFormatState st, JsValue value)
+        => FormatNumberText(st, ToIntlMathematicalValue(realm, value));
+
+    private static bool HasDigits(NumPart part) => part.Type is "integer" or "fraction" or "exponentInteger";
+
+    private static string FormatNumberText(NumberFormatState st, DecimalNum value)
     {
-        var x = ToIntlMathematicalValue(realm, value);
-        var parts = PartitionNumberPattern(st, x);
-        var sb = new System.Text.StringBuilder();
-        for (var i = 0; i < parts.Count; i++)
+        var parts = PartitionNumberPattern(st, value, toParts: false, out var separators);
+        string? digits = st.NumberingSystem == "latn" ? null : NumberingSystemDigits.GetValueOrDefault(st.NumberingSystem);
+        if (separators == 0 && parts.Count == 1 && (digits is null || !HasDigits(parts[0])))
         {
-            sb.Append(parts[i].Value);
+            return parts[0].Value;
         }
 
-        return sb.ToString();
+        // Keep the integer whole until we can write both grouping and digit substitutions into the result.
+        int length = checked(separators * st.Symbols.Separator.Length);
+        foreach (var part in parts)
+        {
+            length = checked(length + (digits is not null && HasDigits(part)
+                ? MappedLength(part.Value, digits) : part.Value.Length));
+        }
+        return string.Create(length, (parts, digits, separators, st), static (target, state) =>
+        {
+            foreach (var part in state.parts)
+            {
+                var text = part.Value.AsSpan();
+                var mapping = state.digits is not null && HasDigits(part) ? state.digits : null;
+                if (state.separators > 0 && part.Type == "integer")
+                {
+                    var symbols = state.st.Symbols;
+                    var width = symbols.FirstGroupSize(text.Length, state.separators);
+                    for (var i = 0; i < state.separators; i++)
+                    {
+                        target = target[WriteDigits(target, text[..width], mapping)..];
+                        symbols.Separator.AsSpan().CopyTo(target);
+                        target = target[symbols.Separator.Length..];
+                        text = text[width..];
+                        width = symbols.Secondary;
+                    }
+                }
+
+                target = target[WriteDigits(target, text, mapping)..];
+            }
+        });
     }
 
     // =====================================================================
@@ -359,7 +386,7 @@ public static partial class IntlObj
         var signDisplay = GetOptionEnum(realm, options, "signDisplay", ["auto", "never", "always", "exceptZero", "negative"], "auto")!;
 
         return new NumberFormatState(
-            localeName, culture, nu, style, currency, currencyDisplay, currencySign, unit, unitDisplay,
+            localeName, ResolveNumberSymbols(localeName, culture, useGrouping), nu, style, currency, currencyDisplay, currencySign, unit, unitDisplay,
             mnid, mnfd, mxfd, mnsd, mxsd, roundingType, notation, compactDisplay, useGrouping, signDisplay,
             roundingIncrement, roundingMode, trailingZeroDisplay);
     }
@@ -447,8 +474,10 @@ public static partial class IntlObj
             return false;
         }
 
-        foreach (var seg in value.Split('-'))
+        var text = value.AsSpan();
+        foreach (var range in text.Split('-'))
         {
+            var seg = text[range];
             if (seg.Length is < 3 or > 8 || !IsAsciiAlnum(seg))
             {
                 return false;
@@ -461,15 +490,15 @@ public static partial class IntlObj
     private static bool IsWellFormedCurrencyCode(string value)
         => value.Length == 3 && IsAsciiLetters(value);
 
-    private static readonly HashSet<string> SanctionedUnits = new(StringComparer.Ordinal)
-    {
+    private static readonly FrozenSet<string> SanctionedUnits = FrozenSet.ToFrozenSet(
+    [
         "acre", "bit", "byte", "celsius", "centimeter", "day", "degree", "fahrenheit", "fluid-ounce",
         "foot", "gallon", "gigabit", "gigabyte", "gram", "hectare", "hour", "inch", "kilobit",
         "kilobyte", "kilogram", "kilometer", "liter", "megabit", "megabyte", "meter", "microsecond",
         "mile", "mile-scandinavian", "milliliter", "millimeter", "millisecond", "minute", "month",
         "nanosecond", "ounce", "percent", "petabyte", "pound", "second", "stone", "terabit",
         "terabyte", "week", "yard", "year",
-    };
+    ], StringComparer.Ordinal);
 
     private static bool IsWellFormedUnitIdentifier(string value)
     {
@@ -484,9 +513,8 @@ public static partial class IntlObj
             return false;
         }
 
-        var numerator = value[..idx];
-        var denominator = value[(idx + 5)..];
-        return SanctionedUnits.Contains(numerator) && SanctionedUnits.Contains(denominator);
+        var units = SanctionedUnits.GetAlternateLookup<ReadOnlySpan<char>>();
+        return units.Contains(value.AsSpan(0, idx)) && units.Contains(value.AsSpan(idx + 5));
     }
 
     private static int CurrencyDigits(string code) => code switch
@@ -497,7 +525,7 @@ public static partial class IntlObj
         _ => 2,
     };
 
-    private static bool IsAsciiAlnum(string value)
+    private static bool IsAsciiAlnum(ReadOnlySpan<char> value)
     {
         for (var i = 0; i < value.Length; i++)
         {

@@ -1,3 +1,4 @@
+using Starling.Common.Text;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Runtime;
@@ -172,11 +173,7 @@ internal static class IdlMarshal
     }
 
     public static string ToUsvString(JsRealm realm, JsValue value)
-    {
-        var text = ToDomString(realm, value);
-        return text.AsSpan().ContainsAnyInRange('\ud800', '\udfff')
-            ? System.Text.Encoding.UTF8.GetString(System.Text.Encoding.UTF8.GetBytes(text)) : text;
-    }
+        => Utf16.ToWellFormed(ToDomString(realm, value));
 
     /// <summary>Web IDL §3.2.4.7 <c>unsigned long</c>. The result holds the 32
     /// bits in an <see cref="int"/>, so a value above 2^31 − 1 is negative.</summary>

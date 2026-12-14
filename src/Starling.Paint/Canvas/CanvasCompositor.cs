@@ -36,17 +36,35 @@ internal sealed class CoverageLayer(CanvasCoverage coverage, CanvasSampler sampl
     public ReadOnlySpan<byte> RowCoverage(int x, int y, int width) =>
         coverage.Alpha.AsSpan((y - Area.Y) * Area.Width + x - Area.X, width);
 
-    /// <summary>The source alpha as a byte, for the shadow of the layer.</summary>
-    public byte Alpha(int x, int y)
+    /// <summary>Writes one row of the source alpha for the layer's shadow.</summary>
+    public void CopyAlpha(int x, int y, Span<byte> output)
     {
-        var cover = coverage.Alpha[(y - Area.Y) * Area.Width + x - Area.X];
-        if (cover == 0)
+        var coverage = RowCoverage(x, y, output.Length);
+        var constant = sampler.IsConstantAcrossRow;
+        var alpha = 0f;
+        if (constant)
         {
-            return 0;
+            sampler.Sample(x + 0.5, y + 0.5, out _, out _, out _, out alpha);
+            if (alpha == 1f)
+            {
+                coverage.CopyTo(output);
+                return;
+            }
         }
 
-        sampler.Sample(x + 0.5, y + 0.5, out _, out _, out _, out var a);
-        return (byte)MathF.Round(Math.Clamp(a * cover / 255f, 0f, 1f) * 255f);
+        for (var i = 0; i < output.Length; i++)
+        {
+            if (coverage[i] == 0)
+            {
+                output[i] = 0;
+                continue;
+            }
+            if (!constant)
+            {
+                sampler.Sample(x + i + 0.5, y + 0.5, out _, out _, out _, out alpha);
+            }
+            output[i] = (byte)MathF.Round(Math.Clamp(alpha * coverage[i] / 255f, 0f, 1f) * 255f);
+        }
     }
 
     public override void Sample(int x, int y, out float r, out float g, out float b, out float a)
@@ -68,13 +86,13 @@ internal sealed class CoverageLayer(CanvasCoverage coverage, CanvasSampler sampl
 }
 
 /// <summary>One color shown through a byte alpha mask.</summary>
-internal sealed class MaskLayer(Rectangle area, byte[] alpha, CanvasColor color) : CanvasLayer(area)
+internal sealed class MaskLayer(Rectangle area, ReadOnlyMemory<byte> alpha, CanvasColor color) : CanvasLayer(area)
 {
     private readonly float _a = (float)color.Alpha;
 
     public override void Sample(int x, int y, out float r, out float g, out float b, out float a)
     {
-        var k = alpha[(y - Area.Y) * Area.Width + x - Area.X] / 255f * _a;
+        var k = alpha.Span[(y - Area.Y) * Area.Width + x - Area.X] / 255f * _a;
         r = color.R / 255f * k;
         g = color.G / 255f * k;
         b = color.B / 255f * k;

@@ -42,7 +42,7 @@ public sealed class IdbConnection : EventTarget
     /// <summary>True once the close is pending and every transaction of the connection has finished.</summary>
     internal bool Closed { get; private set; }
 
-    public DomStringList ObjectStoreNames => new(StoreSet.Select(s => s.Name).Order(StringComparer.Ordinal).ToArray());
+    public DomStringList ObjectStoreNames => IdbObjectStore.Names(StoreSet);
 
     /// <summary>IDBDatabase.transaction(). A mode other than "readonly" or
     /// "readwrite" is an <see cref="IndexedDbTypeError"/>.</summary>
@@ -58,13 +58,7 @@ public sealed class IdbConnection : EventTarget
             throw DomException.Create("InvalidStateError", "The connection is closing.");
         }
 
-        var scope = new List<IdbObjectStore>();
-        foreach (var name in storeNames.Distinct(StringComparer.Ordinal))
-        {
-            scope.Add(StoreSet.Find(s => s.Name == name)
-                ?? throw DomException.Create("NotFoundError", $"No object store named '{name}' exists."));
-        }
-
+        var scope = TransactionScope(storeNames);
         if (scope.Count == 0)
         {
             throw DomException.Create("InvalidAccessError", "The scope of a transaction cannot be empty.");
@@ -76,6 +70,67 @@ public sealed class IdbConnection : EventTarget
         }
 
         return IdbTransaction.Create(this, mode, durability, scope);
+    }
+
+    private List<IdbObjectStore> TransactionScope(IReadOnlyList<string> names)
+    {
+        int count = names.Count;
+        if (count > 8)
+        {
+            // The scope is a set. Resolve all requested names in one pass
+            // over the stores. ObjectStoreNames separately sorts the result.
+            var previous = names[0];
+            var missing = new HashSet<string>(StringComparer.Ordinal) { previous };
+            for (var i = 1; i < count; i++)
+            {
+                var name = names[i];
+                if (!string.Equals(name, previous, StringComparison.Ordinal))
+                {
+                    missing.Add(name);
+                    previous = name;
+                }
+            }
+
+            var matches = new List<IdbObjectStore>(Math.Min(missing.Count, StoreSet.Count));
+            foreach (var store in StoreSet)
+            {
+                if (missing.Remove(store.Name))
+                {
+                    matches.Add(store);
+                    if (missing.Count == 0)
+                    {
+                        return matches;
+                    }
+                }
+            }
+
+            // Preserve the first missing name in request order.
+            for (var i = 0; i < count; i++)
+            {
+                var name = names[i];
+                if (missing.Contains(name))
+                {
+                    throw MissingStore(name);
+                }
+            }
+            return matches;
+        }
+
+        var scope = new List<IdbObjectStore>(Math.Min(count, StoreSet.Count));
+        for (var i = 0; i < count; i++)
+        {
+            var name = names[i];
+            var store = IdbObjectStore.FindByName(StoreSet, name) ?? throw MissingStore(name);
+            if (!scope.Contains(store))
+            {
+                scope.Add(store);
+            }
+        }
+
+        return scope;
+
+        static DomException MissingStore(string name) =>
+            DomException.Create("NotFoundError", $"No object store named '{name}' exists.");
     }
 
     /// <summary>IDBDatabase.close(): the connection closes once its transactions finish.</summary>

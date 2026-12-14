@@ -69,18 +69,13 @@ internal sealed class LiveFontLoads : IDisposable
     /// <summary>Completes when the fetches in flight now have finished.</summary>
     public Task WhenFetchesSettle()
     {
-        if (_inFlight.Count == 0)
+        var pending = new PageLoop.PendingLoads();
+        foreach (var load in _inFlight)
         {
-            return Task.CompletedTask;
+            pending.Add(load.Data);
         }
 
-        var fetches = new Task[_inFlight.Count];
-        for (var i = 0; i < fetches.Length; i++)
-        {
-            fetches[i] = _inFlight[i].Data;
-        }
-
-        return Task.WhenAll(fetches).ContinueWith(static _ => { }, TaskScheduler.Default);
+        return pending.WhenSettled();
     }
 
     private bool Settle()

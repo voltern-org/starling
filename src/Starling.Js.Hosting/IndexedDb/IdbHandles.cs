@@ -39,7 +39,20 @@ public sealed class IdbObjectStoreHandle
 
     public bool AutoIncrement => Store.AutoIncrement;
 
-    public DomStringList IndexNames => new(_indexSet.Select(i => i.Name).Order(StringComparer.Ordinal).ToArray());
+    public DomStringList IndexNames
+    {
+        get
+        {
+            var names = new string[_indexSet.Count];
+            for (int i = 0; i < names.Length; i++)
+            {
+                names[i] = _indexSet[i].Name;
+            }
+
+            names.AsSpan().Sort(StringComparer.Ordinal);
+            return new DomStringList(names);
+        }
+    }
 
     /// <summary>The setter renames the store; it requires an active upgrade transaction.</summary>
     public string Name
@@ -238,7 +251,7 @@ public sealed class IdbObjectStoreHandle
             throw DomException.Create("InvalidStateError", "The transaction has finished.");
         }
 
-        var index = _indexSet.Find(i => i.Name == name)
+        var index = IdbIndex.FindByName(_indexSet, name)
             ?? throw DomException.Create("NotFoundError", $"No index named '{name}' exists in this object store.");
         return HandleFor(index);
     }

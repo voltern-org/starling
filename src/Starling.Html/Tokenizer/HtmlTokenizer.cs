@@ -30,6 +30,22 @@ namespace Starling.Html.Tokenizer;
 /// </remarks>
 public sealed partial class HtmlTokenizer(IParseErrorSink? errorSink = null)
 {
+    // Character tokens carry no position or mutable state.
+    private static readonly CharacterToken[] AsciiTokens = CreateAsciiTokens();
+
+    private static CharacterToken[] CreateAsciiTokens()
+    {
+        var tokens = new CharacterToken[128];
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            tokens[i] = new CharacterToken(i);
+        }
+        return tokens;
+    }
+
+    private void EmitCharacter(int codePoint)
+        => _emitted.Enqueue((uint)codePoint < (uint)AsciiTokens.Length ? AsciiTokens[codePoint] : new CharacterToken(codePoint));
+
     private readonly PreprocessedStream _stream = new();
     private readonly Queue<HtmlToken> _emitted = new();
     private readonly IParseErrorSink _errors = errorSink ?? IParseErrorSink.Null;
@@ -474,11 +490,11 @@ public sealed partial class HtmlTokenizer(IParseErrorSink? errorSink = null)
                 // current input character as a character token."
                 _errors.Report(
                     HtmlParseError.UnexpectedNullCharacter, _line, _column);
-                _emitted.Enqueue(new CharacterToken(0));
+                EmitCharacter(0);
                 break;
 
             default:
-                _emitted.Enqueue(new CharacterToken(c));
+                EmitCharacter(c);
                 break;
         }
     }

@@ -255,13 +255,12 @@ public sealed class ScriptWebSocket
 
     private async Task<WebSocketEvent> ReceiveAsync(ClientWebSocket socket, Task writer)
     {
-        var buffer = new byte[16 * 1024];
-        var message = new ArrayBufferWriter<byte>();
+        var message = new ArrayBufferWriter<byte>(16 * 1024);
         try
         {
             while (true)
             {
-                var result = await socket.ReceiveAsync(buffer.AsMemory(), CancellationToken.None).ConfigureAwait(false);
+                var result = await socket.ReceiveAsync(message.GetMemory(), CancellationToken.None).ConfigureAwait(false);
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
                     var status = socket.CloseStatus ?? WebSocketCloseStatus.Empty;
@@ -275,7 +274,6 @@ public sealed class ScriptWebSocket
                     return new WebSocketEvent.Closed(WasClean: true, code, reason);
                 }
 
-                buffer.AsSpan(0, result.Count).CopyTo(message.GetSpan(result.Count));
                 message.Advance(result.Count);
                 if (!result.EndOfMessage)
                 {
