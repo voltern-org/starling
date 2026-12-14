@@ -173,6 +173,7 @@ internal sealed partial class InlineLayout
         var savedLineCount = 0;
         var savedFragmentCount = 0;
         var savedEdgeCount = 0;
+        var savedTextCount = 0;
 
         void RecordInlineEdge(InlineBox box)
         {
@@ -197,6 +198,7 @@ internal sealed partial class InlineLayout
                     savedLineCount = lines.Count;
                     savedFragmentCount = fragments.Count;
                     savedEdgeCount = endEdges.Count;
+                    savedTextCount = line.Texts.Count;
                 }
 
                 if (oof.Begin && outOfFlowDepth == 1)
@@ -231,6 +233,7 @@ internal sealed partial class InlineLayout
                     // either side still belong to the same in-flow line.
                     fragments.RemoveRange(savedFragmentCount, fragments.Count - savedFragmentCount);
                     endEdges.RemoveRange(savedEdgeCount, endEdges.Count - savedEdgeCount);
+                    line.Texts.RemoveRange(savedTextCount, line.Texts.Count - savedTextCount);
                 }
 
                 continue;
@@ -274,6 +277,7 @@ internal sealed partial class InlineLayout
 
                     edge.Box.EmptyAnchor = null;
                     openBoxes.Push((fragments.Count, cursorX, cursorY));
+                    OpenInlineBounds(line, edge.Box);
                 }
                 else if (edge.Box.Metrics is { } metrics)
                 {
@@ -285,6 +289,8 @@ internal sealed partial class InlineLayout
                         var anchorX = sameLine ? before.X : cursorX;
                         PlaceEmptyAnchor(edge.Box, fragments, anchorX, cursorX - anchorX, cursorY, currentLineHeight);
                     }
+
+                    line.CloseInlineBox();
 
                     var end = metrics.Padding.Right + metrics.Border.Right + edge.Box.Margin.Right;
                     if (outOfFlowDepth == 0)
@@ -375,7 +381,7 @@ internal sealed partial class InlineLayout
         lines.Add(new LineSpan(cursorY, finalLineHeight, line.Left, line.Right, ForcedBreak: !editableValue));
         line.PlacePendingFloats(cursorY + line.UsedHeight(finalLineHeight));
         _lineStates.Pop();
-        var growth = AlignLinesVertically(lines, aligned, fragments, staticBoxes, strutBaseline);
+        var growth = AlignLinesVertically(lines, aligned, line.Texts, fragments, staticBoxes, lineHeight, strutBaseline);
         TrimLineEndSpaces(lines, fragments, placedImages, placedAtomics, line.Floats.Axes);
 
         // A line holding only out-of-flow content is zero-height.
@@ -473,6 +479,7 @@ internal sealed partial class InlineLayout
         var wrapping = LineBreakRules.CharacterWrappingFor(effectiveStyle);
 
         var segments = SegmentTokens(run, effectiveStyle, ws, tabSize, localFontSize, localSpec, wrapping);
+        var firstFragment = run.Owner.Fragments.Count;
         for (var s = 0; s < segments.Length; s++)
         {
             if (s > 0)
@@ -499,6 +506,8 @@ internal sealed partial class InlineLayout
                     fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine, ref pendingStartEdge, ref openWords, indent);
             }
         }
+
+        _lineStates.Peek().AddText(run.Owner, firstFragment, localBaseline, localLineHeight);
     }
 
     /// <summary>
@@ -2125,7 +2134,8 @@ internal sealed partial class InlineLayout
         var fontSize = ResolveFontSize(box.Style);
         var spec = ResolveFontSpec(box.Style);
         var ascent = _measurer.Baseline(fontSize, spec);
-        var baseline = _measurer.Baseline(fontSize, spec, ResolveLineHeight(box.Style, fontSize, spec));
+        var boxLineHeight = ResolveLineHeight(box.Style, fontSize, spec);
+        var baseline = _measurer.Baseline(fontSize, spec, boxLineHeight);
         var anchor = new TextBox(string.Empty, box.Style)
         {
             ContentAreaAscent = ascent,
@@ -2133,6 +2143,20 @@ internal sealed partial class InlineLayout
         };
         box.EmptyAnchor = anchor;
         AddFragment(anchor, fragments, new TextFragment(string.Empty, x, y, width, lineHeight, baseline));
+        _lineStates.Peek().AddText(anchor, 0, baseline, boxLineHeight);
+    }
+
+    /// <summary>
+    /// Opens the layout bounds of <paramref name="box"/> (CSS 2.1 §10.8.1):
+    /// its line-height around its own baseline.
+    /// </summary>
+    private void OpenInlineBounds(LineState line, InlineBox box)
+    {
+        var fontSize = ResolveFontSize(box.Style);
+        var spec = ResolveFontSpec(box.Style);
+        var lineHeight = ResolveLineHeight(box.Style, fontSize, spec);
+        var onBaseline = box.Style?.Get(PropertyId.VerticalAlign) is null or CssKeyword { Name: "baseline" };
+        line.OpenInlineBox(onBaseline, _measurer.Baseline(fontSize, spec, lineHeight), lineHeight);
     }
 
     private static void AddFragment(TextBox owner, List<(TextBox Owner, int Index)> fragments, TextFragment fragment)
@@ -2448,6 +2472,15 @@ internal sealed partial class InlineLayout
             : 0;
     }
 
+    /// <summary>
+    /// The fragments [<paramref name="Start"/>, <paramref name="End"/>) of
+    /// <paramref name="Owner"/>: the layout bounds of their inline boxes span
+    /// <paramref name="Height"/> from <paramref name="Top"/>, and their
+    /// baseline is <paramref name="BaselineShift"/>, both relative to the
+    /// root inline box's baseline.
+    /// </summary>
+    private readonly record struct InlineText(TextBox Owner, int Start, int End, double Top, double Height, double BaselineShift);
+
     /// <summary>A line box: its top in the container's content space, its
     /// height, and its left and right edges between the floats beside it.</summary>
     private readonly record struct LineSpan(double Top, double Height, double Left, double Right, double ReservedGrowth = 0, bool ForcedBreak = false);
@@ -2472,6 +2505,52 @@ internal sealed partial class InlineLayout
     {
         private readonly double _strutHeight = lineHeight;
         private double _bandHeight = lineHeight;
+
+        // The union of the layout bounds of the root inline box and the open
+        // inline boxes, relative to the root baseline. Null inside a box whose
+        // vertical-align is not baseline.
+        private readonly Stack<(double Top, double Bottom)?> _openBounds = new([(-baseline, lineHeight - baseline)]);
+
+        /// <summary>Text whose placement differs from the strut's.</summary>
+        public List<InlineText> Texts { get; } = [];
+
+        public void OpenInlineBox(bool onBaseline, double boxBaseline, double boxLineHeight)
+            => _openBounds.Push(onBaseline && _openBounds.Peek() is { } outer
+                ? (Math.Min(outer.Top, -boxBaseline), Math.Max(outer.Bottom, boxLineHeight - boxBaseline))
+                : null);
+
+        public void CloseInlineBox() => _openBounds.Pop();
+
+        /// <summary>
+        /// Records the fragments of <paramref name="owner"/> from
+        /// <paramref name="start"/> on, whose own baseline is
+        /// <paramref name="textBaseline"/> below the top of a
+        /// <paramref name="textLineHeight"/> line.
+        /// </summary>
+        public void AddText(TextBox owner, int start, double textBaseline, double textLineHeight)
+        {
+            var end = owner.Fragments.Count;
+            if (VerticalLines || start == end)
+            {
+                return;
+            }
+
+            if (_openBounds.Peek() is { } outer)
+            {
+                var top = Math.Min(outer.Top, -textBaseline);
+                var bottom = Math.Max(outer.Bottom, textLineHeight - textBaseline);
+                if (textBaseline != baseline || top != -baseline || bottom != _strutHeight - baseline)
+                {
+                    Texts.Add(new InlineText(owner, start, end, top, bottom - top, 0));
+                }
+            }
+            else if (textLineHeight > _strutHeight)
+            {
+                // Text in a box with another vertical-align keeps its own
+                // baseline below the strut's top.
+                Texts.Add(new InlineText(owner, start, end, -baseline, textLineHeight, textBaseline - baseline));
+            }
+        }
 
         public List<LineSpan> Lines { get; } = lines;
 
@@ -2928,17 +3007,34 @@ internal sealed partial class InlineLayout
     private static double AlignLinesVertically(
         List<LineSpan> lines,
         List<AlignedItem> items,
+        List<InlineText> texts,
         List<(TextBox Owner, int Index)> fragments,
         List<Box.Box> staticBoxes,
+        double strutHeight,
         double baseline)
     {
-        if (items.Count == 0)
+        if (items.Count == 0 && texts.Count == 0)
         {
             return 0;
         }
 
         var oldLines = lines.ToArray();
         var shifts = new double[lines.Count];
+
+        // A line with text off the strut's baseline or bounds spans the strut
+        // and the layout bounds of each inline box on it, not the tallest
+        // line-height met while it filled.
+        var textExtents = texts.Count == 0 ? null : new LineVerticalExtent?[lines.Count];
+        foreach (var text in texts)
+        {
+            for (var f = text.Start; f < text.End; f++)
+            {
+                var i = LineAt(oldLines, text.Owner.Fragments[f].Y);
+                var extent = textExtents![i] ?? new LineVerticalExtent(strutHeight);
+                extent.Include(LineAnchor.Baseline, text.Top, text.Height, baseline);
+                textExtents[i] = extent;
+            }
+        }
         double growth = 0;
         var next = 0;
         for (var i = 0; i < lines.Count; i++)
@@ -2951,7 +3047,8 @@ internal sealed partial class InlineLayout
                 next++;
             }
 
-            if (first == next)
+            var textExtent = textExtents?[i];
+            if (first == next && textExtent is null)
             {
                 lines[i] = old with { Top = top };
                 continue;
@@ -2959,7 +3056,7 @@ internal sealed partial class InlineLayout
 
             // The root inline box and the text span [0, old.Height] with the
             // baseline at `baseline`; baseline-relative items extend that span.
-            var extent = new LineVerticalExtent(old.Height);
+            var extent = textExtent ?? new LineVerticalExtent(old.Height);
             for (var j = first; j < next; j++)
             {
                 extent.Include(items[j], baseline);
@@ -2984,12 +3081,28 @@ internal sealed partial class InlineLayout
         }
 
         // Paint draws a text fragment from its top, so the text moves down
-        // with its baseline rather than keeping the line top.
+        // with its baseline rather than keeping the line top. Where text
+        // aligns, fragments keep the line top and span the line so that the
+        // fragments of a line still share one Y.
         foreach (var (owner, index) in fragments)
         {
             var fragment = owner.Fragments[index];
             var i = LineAt(oldLines, fragment.Y);
-            owner.Fragments[index] = fragment with { Y = fragment.Y - oldLines[i].Top + lines[i].Top + shifts[i] };
+            var y = fragment.Y - oldLines[i].Top + lines[i].Top;
+            owner.Fragments[index] = textExtents?[i] is null
+                ? fragment with { Y = y + shifts[i] }
+                : fragment with { Y = y, Height = lines[i].Top + lines[i].Height - y, Baseline = fragment.Baseline + shifts[i] };
+        }
+
+        foreach (var text in texts)
+        {
+            for (var f = text.Start; f < text.End; f++)
+            {
+                var fragment = text.Owner.Fragments[f];
+                var i = LineAt(lines, fragment.Y);
+                var lineBaseline = lines[i].Top + shifts[i] + baseline;
+                text.Owner.Fragments[f] = fragment with { Baseline = lineBaseline + text.BaselineShift - fragment.Y };
+            }
         }
 
         foreach (var box in staticBoxes)
@@ -3010,19 +3123,21 @@ internal sealed partial class InlineLayout
 
         public void IncludeStrut(double height) => _maxBottom = Math.Max(_maxBottom, height);
 
-        public void Include(AlignedItem item, double baseline)
+        public void Include(AlignedItem item, double baseline) => Include(item.Anchor, item.Offset, item.Height, baseline);
+
+        public void Include(LineAnchor anchor, double offset, double height, double baseline)
         {
-            switch (item.Anchor)
+            switch (anchor)
             {
                 case LineAnchor.Top:
-                    _topAligned = Math.Max(_topAligned, item.Height);
+                    _topAligned = Math.Max(_topAligned, height);
                     break;
                 case LineAnchor.Bottom:
-                    _bottomAligned = Math.Max(_bottomAligned, item.Height);
+                    _bottomAligned = Math.Max(_bottomAligned, height);
                     break;
                 default:
-                    _minTop = Math.Min(_minTop, baseline + item.Offset);
-                    _maxBottom = Math.Max(_maxBottom, baseline + item.Offset + item.Height);
+                    _minTop = Math.Min(_minTop, baseline + offset);
+                    _maxBottom = Math.Max(_maxBottom, baseline + offset + height);
                     break;
             }
         }
