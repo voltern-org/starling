@@ -16,7 +16,15 @@ The app does not have the plugin sidebar, the Model Context Protocol panel or th
 
 ## Show pages on a rotating cube
 
-Start the app with `--cube` to show a rotating cube with one live page on each side, in place of the browser. URLs after `--cube` go to the six sides in turn and repeat. Without URLs, the cube shows six default pages. Drag to turn the camera. The pages do not receive touches.
+Start the app with `--cube` to show a rotating cube with one live page on each side, in place of the browser. URLs after `--cube` go to the six sides in turn and repeat. Without URLs, the cube shows six default pages.
+
+| Touch | Result |
+| --- | --- |
+| Drag | Turns the cube. A thrown cube slows to its own slow rotation. |
+| Tap a side | Stops the cube with that side facing you |
+| Drag on the held side | Scrolls its page, which coasts after the finger lifts |
+| Tap on the held side | A mouse move, press and release at the point |
+| Tap or drag outside the held side | Releases the cube |
 
 ```bash
 STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> tools/run-ios-browser.sh --cube https://example.com/ https://www.iana.org/

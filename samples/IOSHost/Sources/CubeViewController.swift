@@ -13,9 +13,40 @@ final class CubeViewController: UIViewController {
         "https://news.ycombinator.com/",
         "https://www.rfc-editor.org/rfc/rfc9110.html",
     ]
-    private static let secondsPerTurn = 24.0
+    /// Radians per second about a world axis. Unequal parts bring all six sides to the front.
+    private static let idleSpin = simd_float3(0.13, 0.26, 0)
+    // The share of its extra speed a thrown cube keeps each second.
+    private static let spinKept = 0.3
+    private static let freeDistance: Float = 2.6
+    private static let holdDuration = 0.3
+    // As PageView coasts a scroll.
+    private static let coastRate = 0.998
+    private static let coastStopSpeed = 20.0
+    /// The turn that brings each side of an `SCNBox` to the front with its page upright, in material order.
+    private static let frontTurns: [simd_quatf] = [
+        simd_quatf(angle: 0, axis: [0, 1, 0]),
+        simd_quatf(angle: -.pi / 2, axis: [0, 1, 0]),
+        simd_quatf(angle: .pi, axis: [0, 1, 0]),
+        simd_quatf(angle: .pi / 2, axis: [0, 1, 0]),
+        simd_quatf(angle: .pi / 2, axis: [1, 0, 0]),
+        simd_quatf(angle: -.pi / 2, axis: [1, 0, 0]),
+    ]
+
+    private enum Motion {
+        /// Radians per second about a world axis.
+        case free(velocity: simd_float3)
+        case dragging
+        /// One side faces the viewer and takes touches. The scroll coasts at `coast` CSS pixels per second.
+        case held(face: Int, coast: CGPoint, at: CGPoint)
+    }
 
     private let faces: [CubeFace]
+    private let cube = SCNNode()
+    private let camera = SCNNode()
+    private var motion = Motion.free(velocity: CubeViewController.idleSpin)
+    private var link: CADisplayLink?
+
+    private var sceneView: SCNView { view as! SCNView }
 
     /// The sides take `urls` in turn and repeat them. An empty list selects six default pages.
     init(urls: [String]) throws {
@@ -32,14 +63,10 @@ final class CubeViewController: UIViewController {
     override func loadView() {
         let box = SCNBox(width: 1, height: 1, length: 1, chamferRadius: 0)
         box.materials = faces.map(\.material)
-        let cube = SCNNode(geometry: box)
-        // Unequal turns about two axes bring all six sides to the front.
-        cube.runAction(.repeatForever(.rotateBy(
-            x: 2 * .pi, y: 4 * .pi, z: 0, duration: 2 * CubeViewController.secondsPerTurn)))
+        cube.geometry = box
 
-        let camera = SCNNode()
         camera.camera = SCNCamera()
-        camera.position = SCNVector3(0, 0, 2.6)
+        camera.simdPosition = [0, 0, CubeViewController.freeDistance]
 
         let scene = SCNScene()
         scene.rootNode.addChildNode(cube)
@@ -48,8 +75,9 @@ final class CubeViewController: UIViewController {
         let sceneView = SCNView()
         sceneView.scene = scene
         sceneView.backgroundColor = .black
-        sceneView.allowsCameraControl = true
         sceneView.antialiasingMode = .multisampling4X
+        sceneView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        sceneView.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(panned)))
         view = sceneView
     }
 
@@ -59,20 +87,171 @@ final class CubeViewController: UIViewController {
             face.start()
         }
     }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let seconds = link.targetTimestamp - link.timestamp
+        switch motion {
+        case .free(let velocity):
+            turn(by: velocity * Float(seconds))
+            let extra = velocity - CubeViewController.idleSpin
+            motion = .free(velocity:
+                CubeViewController.idleSpin + extra * Float(pow(CubeViewController.spinKept, seconds)))
+        case .dragging:
+            break
+        case .held(let face, let coast, let point):
+            guard hypot(coast.x, coast.y) >= CubeViewController.coastStopSpeed else {
+                break
+            }
+            faces[face].send(.scroll(at: point, deltaX: coast.x * seconds, deltaY: coast.y * seconds))
+            let kept = pow(CubeViewController.coastRate, seconds * 1000)
+            motion = .held(face: face, coast: CGPoint(x: coast.x * kept, y: coast.y * kept), at: point)
+        }
+    }
+
+    /// Turns the cube about a world axis. The vector's length is the angle in radians.
+    private func turn(by rotation: simd_float3) {
+        let angle = simd_length(rotation)
+        if angle > 0 {
+            cube.simdOrientation = simd_normalize(simd_quatf(angle: angle, axis: rotation / angle) * cube.simdOrientation)
+        }
+    }
+
+    /// The turn that a finger movement of `points` gives: a drag across the view's width is half a turn.
+    private func rotation(for points: CGPoint) -> simd_float3 {
+        // A drag right turns the cube about the up axis, a drag down about the axis that points right.
+        simd_float3(Float(points.y), Float(points.x), 0) * (.pi / Float(view.bounds.width))
+    }
+
+    // MARK: Hold
+
+    private func hold(_ face: Int) {
+        motion = .held(face: face, coast: .zero, at: .zero)
+        // The held side fills the narrower dimension of the view, with a small margin.
+        let halfHeight = tan(Float(camera.camera!.fieldOfView) * .pi / 360)
+        let aspect = Float(min(view.bounds.width / view.bounds.height, 1))
+        animate {
+            self.cube.simdOrientation = CubeViewController.frontTurns[face]
+            self.camera.simdPosition.z = 0.5 + 0.52 / (halfHeight * aspect)
+        }
+    }
+
+    private func release(to motion: Motion) {
+        self.motion = motion
+        animate {
+            self.camera.simdPosition.z = CubeViewController.freeDistance
+        }
+    }
+
+    private func animate(_ change: () -> Void) {
+        SCNTransaction.begin()
+        SCNTransaction.animationDuration = CubeViewController.holdDuration
+        change()
+        SCNTransaction.commit()
+    }
+
+    /// The held side's place in the view, in points.
+    private var heldRect: CGRect {
+        let topLeft = sceneView.projectPoint(SCNVector3(-0.5, 0.5, 0.5))
+        let bottomRight = sceneView.projectPoint(SCNVector3(0.5, -0.5, 0.5))
+        return CGRect(
+            x: CGFloat(topLeft.x), y: CGFloat(topLeft.y),
+            width: CGFloat(bottomRight.x - topLeft.x), height: CGFloat(bottomRight.y - topLeft.y))
+    }
+
+    /// CSS pixels of the held page per point of the view.
+    private var pageScale: CGFloat {
+        CGFloat(CubeFace.edge) / heldRect.width
+    }
+
+    /// The point of the held page under a point of the view. Nil outside the page.
+    private func pagePoint(at point: CGPoint) -> CGPoint? {
+        let rect = heldRect
+        guard rect.contains(point) else {
+            return nil
+        }
+        let scale = CGFloat(CubeFace.edge) / rect.width
+        return CGPoint(x: (point.x - rect.minX) * scale, y: (point.y - rect.minY) * scale)
+    }
+
+    // MARK: Touch
+
+    @objc private func tapped(_ tap: UITapGestureRecognizer) {
+        let point = tap.location(in: view)
+        if case .held(let face, _, _) = motion {
+            if let pagePoint = pagePoint(at: point) {
+                motion = .held(face: face, coast: .zero, at: pagePoint)
+                // The engine takes mouse input, so a tap is a move, a press and a release at one point.
+                faces[face].send(.pointerMove(pagePoint))
+                faces[face].send(.pointerDown(pagePoint, .primary, []))
+                faces[face].send(.pointerUp(pagePoint, .primary, []))
+            } else {
+                release(to: .free(velocity: CubeViewController.idleSpin))
+            }
+        } else if let hit = sceneView.hitTest(point).first(where: { $0.node === cube }) {
+            hold(hit.geometryIndex)
+        }
+    }
+
+    @objc private func panned(_ pan: UIPanGestureRecognizer) {
+        let point = pan.location(in: view)
+        let moved = pan.translation(in: view)
+        pan.setTranslation(.zero, in: view)
+        switch (pan.state, motion) {
+        case (.began, .held(let face, _, _)):
+            if let pagePoint = pagePoint(at: point) {
+                motion = .held(face: face, coast: .zero, at: pagePoint)
+            } else {
+                release(to: .dragging)
+            }
+        case (.began, .free):
+            motion = .dragging
+        case (.changed, .held(let face, _, let pagePoint)):
+            // The content follows the finger. DOM deltas say how far the scroll offset moves.
+            let scale = pageScale
+            faces[face].send(.scroll(at: pagePoint, deltaX: -moved.x * scale, deltaY: -moved.y * scale))
+        case (.changed, .dragging):
+            turn(by: rotation(for: moved))
+        case (.ended, .held(let face, _, let pagePoint)):
+            let velocity = pan.velocity(in: view)
+            let scale = pageScale
+            motion = .held(
+                face: face, coast: CGPoint(x: -velocity.x * scale, y: -velocity.y * scale), at: pagePoint)
+        case (.ended, .dragging):
+            motion = .free(velocity: rotation(for: pan.velocity(in: view)))
+        case (.cancelled, .dragging), (.failed, .dragging):
+            motion = .free(velocity: CubeViewController.idleSpin)
+        default:
+            break
+        }
+    }
 }
 
 /// One side of the cube: a page and the material that shows its latest frame.
 @MainActor
 private final class CubeFace {
     /// CSS pixels on each edge of the square page.
-    private static let edge = 400
+    static let edge = 400
     private static let deviceScale = 2.0
-    private static let frameInterval = Duration.milliseconds(66)
+    private static let frameInterval = Duration.milliseconds(33)
 
     let material = SCNMaterial()
     private let session: EngineSession
     private let url: String
     private var stepping = false
+    private var pending: [Input] = []
     private var tasks: [Task<Void, Never>] = []
 
     init(url: String) throws {
@@ -88,6 +267,20 @@ private final class CubeFace {
         for task in tasks {
             task.cancel()
         }
+    }
+
+    /// Queues an input for the page's next step. A scroll joins a scroll that still waits.
+    func send(_ input: Input) {
+        if case .scroll(_, let oldX, let oldY) = pending.last, case .scroll(let point, let deltaX, let deltaY) = input {
+            pending[pending.count - 1] = .scroll(at: point, deltaX: oldX + deltaX, deltaY: oldY + deltaY)
+        } else {
+            pending.append(input)
+        }
+    }
+
+    private func takePending() -> [Input] {
+        defer { pending.removeAll() }
+        return pending
     }
 
     func start() {
@@ -108,10 +301,10 @@ private final class CubeFace {
             while !Task.isCancelled {
                 self?.stepping = true
                 let result = await session.step(inputs)
-                inputs = []
                 guard let self else {
                     return
                 }
+                inputs = takePending()
                 stepping = false
                 if case .failed(let message) = result.load {
                     show(failure: message)
