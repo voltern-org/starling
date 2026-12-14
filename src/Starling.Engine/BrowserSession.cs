@@ -41,7 +41,7 @@ public sealed class BrowserSession : IDisposable
             LoggerFactory = _loggerFactory,
         };
         _http = new StarlingHttpClient(httpOptions);
-        _engine = new StarlingEngine(_loggerFactory, painter: null, httpOptions);
+        _engine = new StarlingEngine(_loggerFactory, new Starling.Paint.PageLayout(null, _loggerFactory, null), httpOptions);
     }
 
     public SessionHistory History { get; private set; } = new(SessionHistory.DefaultMaxEntries);

@@ -37,7 +37,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly PageSessionDiagnostics _diagnostics;
     private readonly StarlingEngine _engine;
-    private readonly Painter _painter;
+    private readonly PageLayout _layout;
     private readonly StarlingHttpClient _http;
     private readonly Starling.Net.Fetch.KeepaliveFetches _keepalive;
     private SessionHistory _history = new(SessionHistory.DefaultMaxEntries);
@@ -183,12 +183,8 @@ public sealed partial class PageSession : IAsyncDisposable
         _http = new StarlingHttpClient(httpOptions);
         _keepalive = new Starling.Net.Fetch.KeepaliveFetches(_http);
         _options = _options with { Keepalive = _keepalive };
-        _painter = _options.Rendering is { } services
-            ? new Painter(loggerFactory: _diagnostics) { Services = services }
-            : new Painter(loggerFactory: _diagnostics);
-        BitmapOutput = CreateBitmapOutput(static (_, _) => ValueTask.FromResult(true));
-        _capture = new FrameOutput<BitmapView>(this, _painter.CreateBitmapDevice(), static (_, _) => ValueTask.FromResult(true));
-        _engine = new StarlingEngine(_diagnostics, _painter, httpOptions);
+        _layout = new PageLayout(null, _diagnostics, _options.Rendering);
+        _engine = new StarlingEngine(_diagnostics, _layout, httpOptions);
         _input = new PageInput(RequirePage, HitTarget, PaintStyle, () =>
         {
             RelayoutIfNeeded();
@@ -479,7 +475,8 @@ public sealed partial class PageSession : IAsyncDisposable
     /// <summary>Exports the current viewport without advancing time or accepting a presentation.</summary>
     public async Task<RenderedBitmap> CaptureAsync(CancellationToken ct = default)
     {
-        using var lease = await _capture.AcquireAsync(ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        using var lease = await BitmapSlot(ref _capture).AcquireAsync(ct).ConfigureAwait(false);
         return await lease.ExportAsync(ct).ConfigureAwait(false);
     }
 
@@ -870,7 +867,7 @@ public sealed partial class PageSession : IAsyncDisposable
         }
 
         _animationTree = false;
-        _displayList.Clear();
+        _displayList = null;
         _hitIndex.Clear();
         ForgetScene();
         _animatedInk.Clear();
@@ -1000,7 +997,7 @@ public sealed partial class PageSession : IAsyncDisposable
         // A relayout that keeps the box tree keeps the paint order recorded from it; the frame marks what changed.
         if (!ReferenceEquals(root, old.Root))
         {
-            _displayList.Clear();
+            _displayList?.Clear();
         }
 
         AdoptScriptLayout();

@@ -26,7 +26,7 @@ public sealed partial class PageSession
     private RetainedFrame? _retainedFrame;
 
     // The last animation frame's display list.
-    private readonly Paint.DisplayList.RetainedDisplayList _displayList = new();
+    private Paint.DisplayList.RetainedDisplayList? _displayList;
 
     // The text controls whose value layout changed in place since the last frame.
     private readonly HashSet<Element> _repaintControls = new(ReferenceEqualityComparer.Instance);
@@ -94,11 +94,12 @@ public sealed partial class PageSession
         var pickerBounds = picker is null ? (Starling.Layout.Rect?)null
             : new Starling.Layout.Rect(picker.Bounds.X + viewport.X, picker.Bounds.Y + viewport.Y, picker.Bounds.Width, picker.Bounds.Height);
         var overlay = picker?.Paint(viewport.X, viewport.Y);
+        var displayList = _displayList ??= new();
         RenderPlan plan;
         var damageBase = _retainedFrame?.Revision == slotRevision ? slotVersion : null;
         if (_animationTree && editing is null && overlay is null)
         {
-            _displayList.ForgetPaintOrder();
+            displayList.ForgetPaintOrder();
             // A frame whose animations change only transforms, opacities, filters, clip paths and
             // masks repaints where those elements painted and now paint. Its display list patches the
             // last frame's when only transforms, opacities and filters change.
@@ -106,15 +107,15 @@ public sealed partial class PageSession
             var damaged = changing ?? page.Style.Compositor.ElementsChangingOnly(InkBounded);
             var builtFrom = (page.DisplayListVersion, inputs with { Layout = inputs.Layout with { AnimationTimeMs = null } }, viewport);
             var region = AnimationDamage(page, inputs, damaged);
-            plan = _painter.PlanViewport(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
+            plan = _layout.Renderer.PlanViewport(displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
                 page.WebFonts, page.ScrollState, page.FrameStyleLookup, ScrollbarMode.Overlay, region, damageBase);
         }
         else
         {
             _animatedInk.Clear();
             var region = _retainedFrame is { } retained ? ChangedRegion(retained) : null;
-            plan = _painter.PlanViewport(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing, _displayList, overlay, ScrollbarMode.Overlay, region, damageBase);
+            plan = _layout.Renderer.PlanViewport(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
+                paintStyle, editing, displayList, overlay, ScrollbarMode.Overlay, region, damageBase);
         }
 
         ForgetScene();
@@ -136,7 +137,7 @@ public sealed partial class PageSession
                 return null;
             }
 
-            KeepPaintOrder(retained, inputs, damage);
+            KeepPaintOrder(displayList, retained, inputs, damage);
             if (regions.Count == 0)
             {
                 return new Starling.Layout.Rect(0, 0, 0, 0);
@@ -158,18 +159,19 @@ public sealed partial class PageSession
 
     // Marks in the paint order each box that took a new style since the retained frame, and drops the
     // order when a scroll moved the boxes it recorded or a control's text changed.
-    private void KeepPaintOrder(RetainedFrame retained, FrameInputs inputs, IReadOnlyList<Starling.Layout.Incremental.PaintDamage> damage)
+    private void KeepPaintOrder(Paint.DisplayList.RetainedDisplayList displayList, RetainedFrame retained,
+        FrameInputs inputs, IReadOnlyList<Starling.Layout.Incremental.PaintDamage> damage)
     {
         // A control's text changes without a restyle.
         if (inputs.ScrollVersion != retained.Inputs.ScrollVersion || inputs.Editing != retained.Inputs.Editing || _repaintControls.Count > 0)
         {
-            _displayList.ForgetPaintOrder();
+            displayList.ForgetPaintOrder();
             return;
         }
 
         foreach (var (box, before) in damage)
         {
-            _displayList.Restyled(box, before);
+            displayList.Restyled(box, before);
         }
     }
 

@@ -42,15 +42,29 @@ public interface IFrameOutput<TView> : IPageOutput
 
 public sealed partial class PageSession
 {
-    private readonly FrameOutput<BitmapView> _capture;
+    private readonly Lock _bitmapLock = new();
+    private IFrameOutput<BitmapView>? _capture;
+    private IFrameOutput<BitmapView>? _bitmapOutput;
 
-    public IFrameOutput<BitmapView> BitmapOutput { get; }
+    public IFrameOutput<BitmapView> BitmapOutput => BitmapSlot(ref _bitmapOutput);
+
+    private IFrameOutput<BitmapView> BitmapSlot(ref IFrameOutput<BitmapView>? slot)
+    {
+        lock (_bitmapLock)
+        {
+            return slot ??= CreateBitmapOutput(static (_, _) => ValueTask.FromResult(true));
+        }
+    }
 
     public IFrameOutput<BitmapView> CreateBitmapOutput(Func<IFrameLease<BitmapView>, CancellationToken, ValueTask<bool>> present)
-        => CreateOutput(_painter.CreateBitmapDevice(), present);
+    {
+        ArgumentNullException.ThrowIfNull(present);
+        ObjectDisposedException.ThrowIf(_lifetime.IsCancellationRequested, this);
+        return CreateOutput(_layout.Services.CreateBitmapDevice(), present);
+    }
 
     internal IFrameOutput<BitmapView> CreateBrowserOutput(bool transparent)
-        => CreateOutput(transparent ? _painter.CreateTransparentBitmapDevice() : _painter.CreateBitmapDevice(),
+        => CreateOutput(transparent ? _layout.Renderer.CreateTransparentBitmapDevice() : _layout.Services.CreateBitmapDevice(),
             static (_, _) => ValueTask.FromResult(true));
 
     /// <summary>Presentation makes the completed texture available to AcquireAsync.</summary>
@@ -71,7 +85,7 @@ public sealed partial class PageSession
 
     private void CheckServices(RenderServices services, string parameterName)
     {
-        if (!ReferenceEquals(services, _painter.Services))
+        if (!ReferenceEquals(services, _layout.Services))
         {
             throw new ArgumentException("Set RenderOptions.Rendering to the output's Services before creating the page.", parameterName);
         }

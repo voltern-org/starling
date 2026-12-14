@@ -24,37 +24,27 @@ namespace Starling.Paint;
 /// Paint façade for the full pipeline: parse → style → layout → display list →
 /// raster. CPU paint uses managed ImageSharp.Drawing.
 /// </summary>
-public sealed class Painter
+public sealed class Painter : PageLayout
 {
     private readonly FontResolver _fonts;
 
     // Each paint makes a new backend; the tile and shadow rasters outlive it
     // so repeat frames of unchanged content reuse them.
-    private readonly PaintCaches _caches = new();
+    private readonly Lazy<PaintCaches> _caches = new(static () => new());
 
     // A page can time its own paint, so the rasters keyed by value, such as
     // box shadows and gradient tiles, are kept per page: each page has its own
     // font registry. Glyph masks are per page already, as they are keyed by
     // the Font objects of the page's registry. The pages share the budgets.
-    private readonly ConditionalWeakTable<FontFaceRegistry, PaintCaches> _pageCaches = new();
-    private readonly ILoggerFactory _loggerFactory;
+    private readonly Lazy<ConditionalWeakTable<FontFaceRegistry, PaintCaches>> _pageCaches = new();
     private readonly ILogger _log;
 
     public Painter(FontResolver? fonts = null, ILoggerFactory? loggerFactory = null)
+        : base(fonts, loggerFactory, null)
     {
         _fonts = fonts ?? FontResolver.Default;
-        _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<Painter>();
-        Services = RenderServices.Default(_fonts, CachesFor);
     }
-
-    public RenderServices Services { get; init; }
-
-    /// <summary>The persistent <see cref="AnimationTimeline"/> for
-    /// <paramref name="document"/>, shared with its script realm and kept
-    /// across the per-layout <see cref="StyleEngine"/> rebuilds, so playback
-    /// survives relayouts.</summary>
-    public AnimationTimeline GetAnimationTimeline(Document document) => AnimationTimeline.For(document);
 
     /// <summary>
     /// Run the full pipeline: build a box tree, lay it out, build a paint
@@ -138,7 +128,7 @@ public sealed class Painter
     public IRenderDevice<BitmapView> CreateTransparentBitmapDevice()
         => new BitmapRenderDevice(_fonts, CachesFor, useWebGpu: false) { Transparent = true };
 
-    private RenderedBitmap Raster(PaintList list, LayoutSize size, LayoutRect? clip, FontFaceRegistry? webFonts, float scale)
+    internal RenderedBitmap Raster(PaintList list, LayoutSize size, LayoutRect? clip, FontFaceRegistry? webFonts, float scale)
     {
         var viewport = clip ?? new LayoutRect(0, 0, size.Width, size.Height);
         using var plan = RenderPlan.Create(list, viewport, scale, webFonts, null, null);
@@ -231,25 +221,26 @@ public sealed class Painter
         return RenderPlan.Create(list, viewport, scale, webFonts, damage, damageBase);
     }
 
-    private PaintCaches CachesFor(FontFaceRegistry? webFonts)
+    internal PaintCaches CachesFor(FontFaceRegistry? webFonts)
     {
         if (webFonts is null)
         {
-            return _caches;
+            return _caches.Value;
         }
 
-        return _pageCaches.TryGetValue(webFonts, out var page)
+        var pages = _pageCaches.Value;
+        return pages.TryGetValue(webFonts, out var page)
             ? page
-            : _pageCaches.GetValue(webFonts, _ => new PaintCaches
+            : pages.GetValue(webFonts, _ => new PaintCaches
             {
-                BackgroundTiles = _caches.BackgroundTiles,
-                BoxShadows = _caches.BoxShadows,
-                Glyphs = _caches.Glyphs,
+                BackgroundTiles = _caches.Value.BackgroundTiles,
+                BoxShadows = _caches.Value.BoxShadows,
+                Glyphs = _caches.Value.Glyphs,
                 Partition = new object(),
             });
     }
 
-    internal int BoxShadowRastersForTest => _caches.BoxShadows.Count;
+    internal int BoxShadowRastersForTest => _caches.Value.BoxShadows.Count;
 
     private static Starling.Layout.Scroll.ScrollStateStore? OverlayScrollbarState(ScrollbarMode scrollbars, Starling.Layout.Scroll.ScrollStateStore? scrollState)
         => scrollbars is ScrollbarMode.Overlay ? scrollState : null;
@@ -329,6 +320,28 @@ public sealed class Painter
     /// </summary>
     public RenderedBitmap PaintDisplayList(PaintList displayList, LayoutSize size, float scale)
         => Raster(displayList, size, null, null, scale);
+}
+
+/// <summary>Style and layout share the page's text and canvas services before it needs a frame.</summary>
+public class PageLayout
+{
+    private protected readonly ILoggerFactory _loggerFactory;
+    private readonly Lazy<Painter> _renderer;
+
+    public PageLayout(FontResolver? fonts, ILoggerFactory? loggerFactory, RenderServices? services)
+    {
+        _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
+        Services = services ?? RenderServices.Default(fonts ?? FontResolver.Default, registry => Renderer.CachesFor(registry));
+        _renderer = this is Painter painter
+            ? new(painter)
+            : new(() => new Painter(fonts, _loggerFactory) { Services = Services });
+    }
+
+    public RenderServices Services { get; init; }
+    public Painter Renderer => _renderer.Value;
+
+    /// <summary>The persistent animation timeline survives style rebuilds.</summary>
+    public AnimationTimeline GetAnimationTimeline(Document document) => AnimationTimeline.For(document);
 
     /// <summary>
     /// Run cascade + layout without rasterizing. Returns the laid-out box tree
@@ -520,7 +533,7 @@ public sealed class Painter
     /// <paramref name="nowMs"/>. Used by the frame loop so the
     /// <see cref="StyleEngine.AnimationEngine"/> / <see cref="StyleEngine.TransitionEngine"/>
     /// state seeded on a retained engine survives across paints (the
-    /// fresh-engine path of <see cref="RenderDocument(Document, LayoutSize, float?, IImageResolver?, Func{Element, StyleSheet?}?, FontFaceRegistry?, double?, ColorScheme, double, LayoutRect?)"/>
+    /// fresh-engine path of <c>Painter.RenderDocument</c>
     /// would reseed every call, restarting animations on each frame).
     /// Callers tick the engines before invoking this.
     /// </summary>
@@ -561,7 +574,7 @@ public sealed class Painter
                     stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
             }
 
-            return Raster(displayList, viewport, clipViewport, webFonts, 1f);
+            return Renderer.Raster(displayList, viewport, clipViewport, webFonts, 1f);
         }
         finally
         {

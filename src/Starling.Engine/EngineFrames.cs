@@ -418,13 +418,13 @@ public sealed partial class StarlingEngine
             }
 
             private Starling.Css.Cascade.StyleEngine BuildCascade()
-                => _owner._engine._painter.BuildStyleEngine(Document, _owner._options.FontSize, _stylesheets.Resolve, Media());
+                => _owner._engine._layout.BuildStyleEngine(Document, _owner._options.FontSize, _stylesheets.Resolve, Media());
 
             private (Starling.Layout.Box.BlockBox Root, Starling.Css.Cascade.StyleEngine Style) LayOut()
             {
                 using var span = StarlingTelemetry.Span("engine", "layout_frame");
                 var (width, height) = Viewport();
-                (var root, var style, _layoutSession) = _owner._engine._painter.LayoutDocumentForScript(
+                (var root, var style, _layoutSession) = _owner._engine._layout.LayoutDocumentForScript(
                     _layoutSession, Document, new LayoutSize(width, height), _owner._options.FontSize, _images, _stylesheets.Resolve, _webFonts,
                     Media(), _scrollState, CancellationToken.None);
                 return (root, style);
@@ -504,7 +504,7 @@ public sealed partial class StarlingEngine
                 {
                     _layout.EnsureLaidOut();
                     var scroll = _scrollState.Root;
-                    var painter = _owner._engine._painter;
+                    var painter = _owner._engine._layout.Renderer;
                     var plan = painter.PlanViewport(
                         _layout.Materialized.Root, new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, width, height), _owner._rasterScale,
                         _images, _webFonts, _scrollState, null, null, null, null, scrollbars, null, null);

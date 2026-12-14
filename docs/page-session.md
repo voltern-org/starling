@@ -25,6 +25,8 @@ using var frame = await page.BitmapOutput.AcquireAsync();
 ReadOnlyMemory<byte> rgba = frame.View.Rgba;
 ```
 
+DOM queries and JavaScript need no viewport output. Set `RenderOptions.Rendering` before session creation so layout and script canvas use the selected services. The session creates separate bitmap devices on first access to `BitmapOutput` and first use of `CaptureAsync`.
+
 `BitmapOutput.AcquireAsync` replaces `PageSession.RenderAsync`. It accepts a frame and borrows its top-down, straight-alpha RGBA8 pixels. Each row has `frame.View.Width * 4` bytes. Keep the lease until the last read. Call `frame.Retain()` before handing a frame to another reader. Each reader disposes its lease. Navigation and session disposal leave live leases valid.
 
 Use `await frame.ExportAsync(cancellationToken)` for an independent, writable `RenderedBitmap` of that version. Use `await page.CaptureAsync()` for the current viewport without accepting a frame or advancing the clock. Capture uses separate bitmap storage. The default device uses ImageSharp CPU. [Rendering contracts](rendering.md) describes other devices and the limits of texture support.

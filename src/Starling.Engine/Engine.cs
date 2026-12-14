@@ -36,7 +36,7 @@ public sealed partial class StarlingEngine
 {
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
-    private readonly Painter _painter;
+    private readonly PageLayout _layout;
     private readonly Func<StarlingHttpClient> _httpFactory;
     private readonly StarlingHttpClientOptions? _pageHttpOptions;
     private readonly WebStorage _localStorage = new();
@@ -143,12 +143,17 @@ public sealed partial class StarlingEngine
     /// <param name="httpFactory">Creates the HTTP clients that pages fetch with.</param>
     public StarlingEngine(ILoggerFactory? loggerFactory = null, Painter? painter = null,
         Func<StarlingHttpClient>? httpFactory = null)
+        : this(loggerFactory, painter ?? new PageLayout(null, loggerFactory, null), httpFactory)
+    {
+    }
+
+    private StarlingEngine(ILoggerFactory? loggerFactory, PageLayout layout, Func<StarlingHttpClient>? httpFactory)
     {
         _scripting = new StarlingScriptEngineFactory(ParsedSourceCache.Shared);
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<StarlingEngine>();
         _jsConsoleLog = _loggerFactory.CreateLogger("Starling.engine.js");
-        _painter = painter ?? new Painter(loggerFactory: _loggerFactory);
+        _layout = layout;
         if (httpFactory is not null)
         {
             _httpFactory = httpFactory;
@@ -165,8 +170,8 @@ public sealed partial class StarlingEngine
         }
     }
 
-    internal StarlingEngine(ILoggerFactory loggerFactory, Painter? painter, StarlingHttpClientOptions pageHttpOptions)
-        : this(loggerFactory, painter, () => new StarlingHttpClient(pageHttpOptions))
+    internal StarlingEngine(ILoggerFactory loggerFactory, PageLayout layout, StarlingHttpClientOptions pageHttpOptions)
+        : this(loggerFactory, layout, () => new StarlingHttpClient(pageHttpOptions))
     {
         _pageHttpOptions = pageHttpOptions;
     }
@@ -320,7 +325,7 @@ public sealed partial class StarlingEngine
         // the headless path. No shell ever writes offsets here.
         var scrollState = new Starling.Layout.Scroll.ScrollStateStore();
         // The realm ends before paint, which reads the bitmaps of the document's canvases.
-        var canvasHost = EngineCanvasHost.Create(_painter.Services, images, webFonts, doc, client) with { PixelsEndWithRealm = false };
+        var canvasHost = EngineCanvasHost.Create(_layout.Services, images, webFonts, doc, client) with { PixelsEndWithRealm = false };
         using var canvasPixels = new EndsAtDispose(canvasHost.Pixels);
         {
             // The script downloads were kicked off above and have been running
@@ -370,7 +375,7 @@ public sealed partial class StarlingEngine
                             StarlingEngineLog.PrelayoutTrigger(_log, trigger);
                         }
                         var sw = System.Diagnostics.Stopwatch.StartNew();
-                        (var root, var style, scriptLayout) = _painter.LayoutDocumentForScript(
+                        (var root, var style, scriptLayout) = _layout.LayoutDocumentForScript(
                             scriptLayout, doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
                             options.MediaFor(viewport), scrollState, ct);
                         sw.Stop();
@@ -386,7 +391,7 @@ public sealed partial class StarlingEngine
                 // Avoids the full ~400 ms layout when google.com's startup
                 // script touches `.visibility` before any geometry is read.
                 Starling.Css.Cascade.StyleEngine BuildCascadeOnly()
-                    => _painter.BuildStyleEngine(
+                    => _layout.BuildStyleEngine(
                         doc, options.FontSize, stylesheets.Resolve, options.MediaFor(viewport));
                 jsLayoutHost = new BoxLayoutHost(doc, Relayout, BuildCascadeOnly, scrollState, images.Frames);
 
@@ -498,11 +503,11 @@ public sealed partial class StarlingEngine
             {
                 StarlingTelemetry.Counter("engine.render.reused_prelayout", 1);
                 var (reuseRoot, _) = jsLayoutHost!.Materialized;
-                bitmap = _painter.PaintLaidOut(reuseRoot, renderViewport, scrollState: null, images, webFonts);
+                bitmap = _layout.Renderer.PaintLaidOut(reuseRoot, renderViewport, scrollState: null, images, webFonts);
             }
             else
             {
-                bitmap = _painter.RenderDocument(
+                bitmap = _layout.Renderer.RenderDocument(
                     doc,
                     renderViewport,
                     options.FontSize,
@@ -928,7 +933,7 @@ public sealed partial class StarlingEngine
                                 StarlingEngineLog.PrelayoutTrigger(_log, trigger);
                             }
                             var sw = System.Diagnostics.Stopwatch.StartNew();
-                            (var root, var style, scriptLayout) = _painter.LayoutDocumentForScript(
+                            (var root, var style, scriptLayout) = _layout.LayoutDocumentForScript(
                                 scriptLayout, doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
                                 options.MediaFor(viewport), scrollState, ct);
                             sw.Stop();
@@ -943,7 +948,7 @@ public sealed partial class StarlingEngine
                     // Cheap cascade-only path for getComputedStyle reads on
                     // purely-cascaded properties — see RenderAsync.
                     Starling.Css.Cascade.StyleEngine BuildCascadeOnly()
-                        => _painter.BuildStyleEngine(
+                        => _layout.BuildStyleEngine(
                             doc, options.FontSize, stylesheets.Resolve, options.MediaFor(viewport));
 
                     // Re-fetch resources a script run injected (new <img> / <link>),
@@ -991,21 +996,21 @@ public sealed partial class StarlingEngine
                             {
                                 // Finish the snapshot with the layout that served script geometry reads.
                                 // This pass checks late fonts, images, sheet changes and DOM mutations.
-                                (root, style, _) = _painter.LayoutDocumentForScript(
+                                (root, style, _) = _layout.LayoutDocumentForScript(
                                     scriptLayout, doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
                                     options.MediaFor(viewport), scrollState, ct);
                                 scriptLayout = null;
                             }
                             else
                             {
-                                (root, style) = _painter.LayoutDocumentWithStyle(
+                                (root, style) = _layout.LayoutDocumentWithStyle(
                                     doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts, nowMs: null,
                                     options.MediaFor(viewport), ct, scrollState);
                             }
                             staticLayoutInputs = LayoutInputs.Current(doc, images, webFonts, style);
                         }
                         return new LaidOutPage(
-                            _painter.Services, root, doc, style, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
+                            _layout.Services, root, doc, style, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
                             options.FontSize, staticLayoutInputs, fetched.Status,
                             localStorage: windowState.LocalStorageArea, sessionStorage: windowState.SessionStorageArea,
                             security, ownsHttp ? http : null, scrollState: scrollState, canvasPixels: canvasPixels);
@@ -1017,7 +1022,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
-                        var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(_painter.Services, images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: true), loopClock, options.WorkQueued, ct);
+                        var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(_layout.Services, images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: true), loopClock, options.WorkQueued, ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         var loadStop = stop!;
@@ -1182,7 +1187,7 @@ public sealed partial class StarlingEngine
                             // Reflow into a successor. Relayout transfers page1's shared
                             // resources to it and marks page1 inert, so the caller can
                             // dispose page1 safely.
-                            var (root2, style2) = _painter.LayoutDocumentWithStyle(
+                            var (root2, style2) = _layout.LayoutDocumentWithStyle(
                                 doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts, nowMs: null,
                                 options.MediaFor(viewport), ct, scrollState);
                             return Result<LaidOutPage, RenderError>.Ok(HandOff(page1.Relayout(root2, style2, viewport)));
@@ -1238,7 +1243,7 @@ public sealed partial class StarlingEngine
                     if (hasScripts)
                     {
                         var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
-                        var canvasHost = EngineCanvasHost.Create(_painter.Services, images, webFonts, doc, client) with { PixelsEndWithRealm = false };
+                        var canvasHost = EngineCanvasHost.Create(_layout.Services, images, webFonts, doc, client) with { PixelsEndWithRealm = false };
                         canvasPixels = canvasHost.Pixels;
                         await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, canvasHost, AttachImages(images, stylesheets, doc, options, honorLazy: false), ct).ConfigureAwait(false);
                         DisposeScripts();
@@ -1338,7 +1343,7 @@ public sealed partial class StarlingEngine
         // Live frames sample transitions and track selector changes without a DOM mutation.
         var incRoot = page.Scripting is not null
             ? LayoutWithPageStyle(page, viewport, page.Style.AnimationEngine.NowMs)
-            : _painter.LayoutDocumentIncremental(page.GetOrCreateLayoutSession(_loggerFactory), page.Document, viewport, page.WebFonts);
+            : _layout.LayoutDocumentIncremental(page.GetOrCreateLayoutSession(_loggerFactory), page.Document, viewport, page.WebFonts);
         var successor = page.Relayout(incRoot, page.Style, viewport);
         if (mediaChanged)
         {
@@ -1360,7 +1365,7 @@ public sealed partial class StarlingEngine
         var session = page.GetOrCreateLayoutSession(_loggerFactory);
         var version = session.Version;
         var viewport = new LayoutSize(page.Viewport.Width, page.Viewport.Height);
-        var root = _painter.LayoutDocumentIncremental(session, page.Document, viewport, page.WebFonts, nowMs);
+        var root = _layout.LayoutDocumentIncremental(session, page.Document, viewport, page.WebFonts, nowMs);
         return ReferenceEquals(root, page.Root) && version == session.Version ? page : page.Relayout(root, page.Style, viewport);
     }
 
@@ -1449,7 +1454,7 @@ public sealed partial class StarlingEngine
             session = page.GetOrCreateLayoutSession(_loggerFactory);
         }
 
-        return _painter.LayoutDocumentFrame(session, page.Document, viewport, page.WebFonts, nowMs);
+        return _layout.LayoutDocumentFrame(session, page.Document, viewport, page.WebFonts, nowMs);
     }
 
     /// <summary>
@@ -1473,11 +1478,11 @@ public sealed partial class StarlingEngine
         var viewport = new LayoutSize(page.Viewport.Width, page.Viewport.Height);
         if (CanPaintExistingTree(page, nowMs))
         {
-            return _painter.PaintLaidOut(page.Root, viewport, page.ScrollState, page.Images, page.WebFonts);
+            return _layout.Renderer.PaintLaidOut(page.Root, viewport, page.ScrollState, page.Images, page.WebFonts);
         }
 
         var root = LayoutWithPageStyle(page, viewport, nowMs);
-        return _painter.PaintLaidOut(root, viewport, page.ScrollState, page.Images, page.WebFonts, styleOverride: page.FrameStyleLookup);
+        return _layout.Renderer.PaintLaidOut(root, viewport, page.ScrollState, page.Images, page.WebFonts, styleOverride: page.FrameStyleLookup);
     }
 
     /// <summary>
@@ -1501,7 +1506,7 @@ public sealed partial class StarlingEngine
         LaidOutPage page, float scale, ViewportEditing? editing, ScrollbarMode scrollbars)
     {
         using var plan = PlanViewport(page, scale, editing, scrollbars);
-        return _painter.CreateBitmapDevice().SubmitAsync(plan, null, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+        return _layout.Services.CreateBitmapDevice().SubmitAsync(plan, null, CancellationToken.None).AsTask().GetAwaiter().GetResult();
     }
 
     public RenderPlan PlanViewport(LaidOutPage page, float scale, ViewportEditing? editing, ScrollbarMode scrollbars)
@@ -1513,7 +1518,7 @@ public sealed partial class StarlingEngine
         }
 
         var scroll = page.ScrollState.Root;
-        return _painter.PlanViewport(
+        return _layout.Renderer.PlanViewport(
             page.Root,
             new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height),
             scale,
@@ -1578,7 +1583,7 @@ public sealed partial class StarlingEngine
     {
         if (page.StyleSheetVersion != page.Document.StyleSheetVersion)
         {
-            _painter.RefreshAuthorStylesheets(page.Document, page.Style, page.Stylesheets.Resolve);
+            _layout.RefreshAuthorStylesheets(page.Document, page.Style, page.Stylesheets.Resolve);
             page.StyleSheetVersion = page.Document.StyleSheetVersion;
         }
     }
@@ -1695,8 +1700,8 @@ public sealed partial class StarlingEngine
         // capture therefore never paints the page's own tree, which was laid
         // out with the store at the window viewport.
         using var bitmap = !fullPage && CanPaintExistingTree(page, nowMs)
-            ? _painter.PaintLaidOut(page.Root, viewport, page.ScrollState, page.Images, page.WebFonts)
-            : _painter.RenderWithStyle(
+            ? _layout.Renderer.PaintLaidOut(page.Root, viewport, page.ScrollState, page.Images, page.WebFonts)
+            : _layout.RenderWithStyle(
                 page.Document, page.Style, viewport, page.Images, page.WebFonts, nowMs: (double)nowMs,
                 scrollState: fullPage ? null : page.ScrollState);
 
@@ -1792,7 +1797,7 @@ public sealed partial class StarlingEngine
         var fetcher = new ScriptFetcher(_loggerFactory, http, client, _scripting.ForWindow(windowState), CancellationToken.None);
         var session = BeginScripts(document, baseUrl, fetcher, stylesheets, layoutHost,
             new LayoutSize(environment.ViewportWidth, environment.ViewportHeight), environment.DevicePixelRatio, windowState,
-            EngineCanvasHost.Create(_painter.Services, images, webFonts, document, client), liveImages, environment.FrameMs, clock, workQueued, CancellationToken.None);
+            EngineCanvasHost.Create(_layout.Services, images, webFonts, document, client), liveImages, environment.FrameMs, clock, workQueued, CancellationToken.None);
         session.Links.AdoptLoadedDocument(document);
         return new ScriptRealm(session.Session, session.Http, fetcher, session.Links);
     }
@@ -2616,7 +2621,7 @@ public sealed partial class StarlingEngine
         () =>
         {
             using var _ = StarlingTelemetry.Span("engine", "font_uses");
-            var style = _painter.BuildStyleEngine(
+            var style = _layout.BuildStyleEngine(
                 doc, options.FontSize, stylesheets.Resolve, options.MediaFor());
             return DocumentFontUses.Collect(doc, style);
         };
