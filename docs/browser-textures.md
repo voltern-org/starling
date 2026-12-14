@@ -7,7 +7,7 @@ Choose the rendering path when you create the browser:
 | Page content | Factory | What the adapter uploads |
 |---|---|---|
 | General pages, including gradients, rounded corners and layers | `CreateBrowserTexture` | A full CPU bitmap for each new frame version |
-| Text, raster images and solid rectangles only | `CreateGpuBrowserTexture` or Godot’s `CreateGpuBrowserTextureAsync` | New glyph masks and decoded images |
+| Text, raster images and solid rectangles only | `CreateGpuBrowserTexture` or Godot’s `CreateGpuBrowserTextureAsync` | New glyph masks, decoded images and one white pixel for solid fills |
 
 ## Check whether the GPU path fits your page
 
@@ -15,9 +15,11 @@ The GPU path draws directly into the texture your game samples. Use integer devi
 
 For unsupported drawing operations, `UpdateAsync` throws `NotSupportedException` before drawing. You can keep displaying the previous frame. To switch to CPU rendering, create a new browser.
 
-The CPU shapes text, rasterizes individual glyphs and decodes images. The adapter reuses each source texture while it remains visible. A score change can require just one new glyph upload.
+The CPU shapes text, rasterizes individual glyphs and decodes images. Starling reuses each source texture while it remains visible. A score change can require just one new glyph upload.
 
-The adapters use each framework’s graphics commands. For native Vulkan or Metal texture sharing, see the [Vello examples](rendering.md).
+Starling’s `BrowserGpuRenderer` converts all three kinds of content to textured quads. It sets their order, geometry, texture coordinates and tint. It uploads a four-byte white texture once for solid fills. Adapters bind the framework’s resources, submit the quads and synchronize access to the target. The GPU path never uploads a CPU-rendered page.
+
+For native Vulkan or Metal texture sharing, see the [Vello examples](rendering.md).
 
 ## Install one adapter
 

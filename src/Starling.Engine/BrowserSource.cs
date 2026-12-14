@@ -7,6 +7,14 @@ namespace Starling.Engine;
 /// <summary>Immutable straight RGBA8 source. Repeated references identify the same upload, independent of tint and position.</summary>
 public sealed class BrowserSource
 {
+    internal static BrowserSource White { get; } = new();
+
+    private BrowserSource()
+    {
+        Width = Height = 1;
+        Rgba = new byte[] { 255, 255, 255, 255 };
+    }
+
     internal BrowserSource(DecodedImage image)
     {
         Version = image.Version;

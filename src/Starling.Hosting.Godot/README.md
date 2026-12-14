@@ -68,7 +68,7 @@ The material uses premultiplied alpha to match the GPU texture.
 Use integer pixel edges for rectangles, images and rectangular clips. Limit transforms to translations.
 For unsupported content, `UpdateAsync` throws `NotSupportedException` before drawing. Use `CreateBrowserTexture` for those pages.
 
-The adapter uploads new glyph masks and decoded images. Godot samples the same texture it draws into.
+Starling uploads new glyph masks, decoded images and one white pixel for solid fills. Godot samples the texture Starling draws into.
 `UpdateAsync` waits for [the render thread](https://docs.godotengine.org/en/4.8/classes/class_renderingserver.html#class-renderingserver-method-call-on-render-thread) to record commands.
 Godot’s global [RenderingDevice](https://docs.godotengine.org/en/4.8/classes/class_renderingdevice.html#class-renderingdevice-method-barrier) submits them and manages synchronization.
 

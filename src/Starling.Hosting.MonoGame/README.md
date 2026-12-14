@@ -72,7 +72,7 @@ browser.Page.PressKeyAsync("a").GetAwaiter().GetResult();
 Use integer pixel edges for rectangles, images and rectangular clips. Limit transforms to translations.
 For unsupported content, `UpdateAsync` throws `NotSupportedException` before drawing. Use `CreateBrowserTexture` for those pages.
 
-MonoGame draws into the same target that `SpriteBatch` samples. `SetData` uploads only new glyph masks and decoded images.
+Starling draws into the same target that `SpriteBatch` samples. `SetData` uploads new glyph masks, decoded images and one white pixel for solid fills.
 DesktopGL calls `glFinish` for each new upload. The browser reuses source textures while they remain visible.
 
 ## Protect the game’s render targets

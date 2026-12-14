@@ -18,18 +18,9 @@ public static class GraphicsDeviceExtensions
     {
         Validate(graphicsDevice, width, height);
         int graphicsThread = Environment.CurrentManagedThreadId;
-        var vertices = new VertexPositionColorTexture[4];
-        var sources = new BrowserSourceCache<Texture2D>(static source => source.Dispose());
-        Func<BrowserSource, Texture2D> upload = UploadSource;
-        BasicEffect? effect = null;
+        var pass = new TexturePass(graphicsDevice);
+        var renderer = new BrowserGpuRenderer<Texture2D>(pass);
         RenderTarget2D? texture = null;
-        var sourceOver = new BlendState
-        {
-            ColorSourceBlend = Blend.SourceAlpha,
-            AlphaSourceBlend = Blend.One,
-            ColorDestinationBlend = Blend.InverseSourceAlpha,
-            AlphaDestinationBlend = Blend.InverseSourceAlpha,
-        };
         try
         {
             texture = new RenderTarget2D(graphicsDevice, width, height, false, SurfaceFormat.Color,
@@ -38,33 +29,10 @@ public static class GraphicsDeviceExtensions
         }
         catch
         {
-            sources.Dispose();
-            sourceOver.Dispose();
+            renderer.Dispose();
+            pass.Dispose();
             texture?.Dispose();
             throw;
-        }
-
-        Texture2D UploadSource(BrowserSource source)
-        {
-            var image = new Texture2D(graphicsDevice, source.Width, source.Height);
-            try
-            {
-                if (MemoryMarshal.TryGetArray(source.Rgba, out var bytes))
-                {
-                    image.SetData(bytes.Array!, bytes.Offset, bytes.Count);
-                }
-                else
-                {
-                    image.SetData(source.Rgba.ToArray());
-                }
-
-                return image;
-            }
-            catch
-            {
-                image.Dispose();
-                throw;
-            }
         }
 
         ValueTask Draw(Texture2D target, ReadOnlyMemory<BrowserFill> fills)
@@ -81,8 +49,6 @@ public static class GraphicsDeviceExtensions
                 }
             }
 
-            var commands = fills.Span;
-            sources.Prepare(commands, upload);
             var hostTexture = graphicsDevice.Textures[0];
             var sampler = graphicsDevice.SamplerStates[0];
             var viewport = graphicsDevice.Viewport;
@@ -99,34 +65,7 @@ public static class GraphicsDeviceExtensions
                 graphicsDevice.SetRenderTarget((RenderTarget2D)target);
                 graphicsDevice.DepthStencilState = DepthStencilState.None;
                 graphicsDevice.RasterizerState = RasterizerState.CullNone;
-                effect ??= new BasicEffect(graphicsDevice)
-                {
-                    VertexColorEnabled = true,
-                    Projection = Matrix.CreateOrthographicOffCenter(0, width, height, 0, 0, 1),
-                };
-
-                // Clear would inherit the host shader's draw-buffer mask until the first draw.
-                for (int i = 0; i < commands.Length; i++)
-                {
-                    graphicsDevice.BlendState = i == 0 ? BlendState.Opaque : sourceOver;
-                    ref readonly var fill = ref commands[i];
-                    if (i == 0 || !ReferenceEquals(fill.Source, commands[i - 1].Source))
-                    {
-                        effect.TextureEnabled = fill.Source is not null;
-                        effect.Texture = fill.Source is { } source ? sources[source] : null;
-                        effect.CurrentTechnique.Passes[0].Apply();
-                        graphicsDevice.SamplerStates[0] = SamplerState.LinearClamp;
-                    }
-
-                    var color = new Color(fill.R, fill.G, fill.B, fill.A);
-                    int right = fill.X + fill.Width;
-                    int bottom = fill.Y + fill.Height;
-                    vertices[0] = new(new Vector3(fill.X, fill.Y, 0), color, new Vector2(fill.U0, fill.V0));
-                    vertices[1] = new(new Vector3(right, fill.Y, 0), color, new Vector2(fill.U1, fill.V0));
-                    vertices[2] = new(new Vector3(fill.X, bottom, 0), color, new Vector2(fill.U0, fill.V1));
-                    vertices[3] = new(new Vector3(right, bottom, 0), color, new Vector2(fill.U1, fill.V1));
-                    graphicsDevice.DrawUserPrimitives(PrimitiveType.TriangleStrip, vertices, 0, 2);
-                }
+                renderer.Render(fills.Span, linear: false);
             }
             finally
             {
@@ -156,11 +95,97 @@ public static class GraphicsDeviceExtensions
         ValueTask Release(Texture2D target)
         {
             EnsureGraphicsThread(graphicsThread);
-            effect?.Dispose();
-            sources.Dispose();
-            sourceOver.Dispose();
+            pass.Dispose();
+            renderer.Dispose();
             target.Dispose();
             return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class TexturePass(GraphicsDevice device) : IBrowserGpuPass<Texture2D>, IDisposable
+    {
+        private readonly VertexPositionColorTexture[] _vertices = new VertexPositionColorTexture[4];
+        private readonly BlendState _sourceOver = new()
+        {
+            ColorSourceBlend = Blend.SourceAlpha,
+            AlphaSourceBlend = Blend.One,
+            ColorDestinationBlend = Blend.InverseSourceAlpha,
+            AlphaDestinationBlend = Blend.InverseSourceAlpha,
+        };
+        private BasicEffect? _effect;
+
+        public Texture2D Upload(BrowserSource source)
+        {
+            var image = new Texture2D(device, source.Width, source.Height);
+            try
+            {
+                if (MemoryMarshal.TryGetArray(source.Rgba, out var bytes))
+                {
+                    image.SetData(bytes.Array!, bytes.Offset, bytes.Count);
+                }
+                else
+                {
+                    image.SetData(source.Rgba.ToArray());
+                }
+
+                return image;
+            }
+            catch
+            {
+                image.Dispose();
+                throw;
+            }
+        }
+
+        public void Begin(in BrowserQuad clear)
+        {
+            _effect ??= new BasicEffect(device)
+            {
+                VertexColorEnabled = true,
+                Projection = Matrix.CreateOrthographicOffCenter(0, clear.Bounds.Z, clear.Bounds.W, 0, 0, 1),
+            };
+            // Clear would inherit the host shader's draw-buffer mask until the first draw.
+            device.BlendState = BlendState.Opaque;
+            _effect.TextureEnabled = false;
+            _effect.Texture = null;
+            _effect.CurrentTechnique.Passes[0].Apply();
+            Submit(clear);
+            device.BlendState = _sourceOver;
+        }
+
+        public void Draw(Texture2D source, in BrowserQuad quad)
+        {
+            if (_effect!.Texture != source)
+            {
+                _effect.TextureEnabled = true;
+                _effect.Texture = source;
+                _effect.CurrentTechnique.Passes[0].Apply();
+                device.SamplerStates[0] = SamplerState.LinearClamp;
+            }
+
+            Submit(quad);
+        }
+
+        private void Submit(in BrowserQuad quad)
+        {
+            var tint = quad.Tint;
+            var color = new Color(tint.X, tint.Y, tint.Z, tint.W);
+            for (int i = 0; i < _vertices.Length; i++)
+            {
+                var vertex = quad.Vertex(i);
+                _vertices[i] = new(new Vector3(vertex.X, vertex.Y, 0), color, new Vector2(vertex.Z, vertex.W));
+            }
+
+            device.DrawUserPrimitives(PrimitiveType.TriangleStrip, _vertices, 0, 2);
+        }
+
+        public void End() { }
+        public void Release(Texture2D source) => source.Dispose();
+
+        public void Dispose()
+        {
+            _effect?.Dispose();
+            _sourceOver.Dispose();
         }
     }
 

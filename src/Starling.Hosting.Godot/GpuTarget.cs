@@ -6,22 +6,23 @@ using static Godot.RenderingDevice;
 
 namespace Starling.Hosting.Godot;
 
-internal sealed class GpuTarget(RenderingDevice device)
+internal sealed class GpuTarget(RenderingDevice device) : IBrowserGpuPass<GpuTarget.SourceBinding>
 {
-    private sealed record SourceBinding(Rid Texture, Rid UniformSet);
+    internal sealed record SourceBinding(Rid Texture, Rid UniformSet);
 
-    private readonly BrowserSourceCache<SourceBinding> _sources = new(binding =>
+    private BrowserGpuRenderer<SourceBinding>? _renderer;
+    private long _list = -1;
+
+    public void Release(SourceBinding binding)
     {
         device.FreeRid(binding.UniformSet);
         device.FreeRid(binding.Texture);
-    });
+    }
 
     private Rid _attachment;
     private Rid _framebuffer;
     private Rid _shader;
     private Rid _pipeline;
-    private Rid _sampleShader;
-    private Rid _samplePipeline;
     private Rid _sampler;
 
     internal static ValueTask OnRenderThreadAsync(Action action)
@@ -71,24 +72,8 @@ internal sealed class GpuTarget(RenderingDevice device)
         {
             _attachment = Require(device.TextureCreate(description, view), "texture");
             _framebuffer = Require(device.FramebufferCreate([_attachment]), "framebuffer");
-            _shader = Require(CreateShader("""
-                #version 450
-                layout(push_constant, std430) uniform Fill { vec4 color; } fill;
-                layout(location = 0) out vec4 result;
-                void main() { result = fill.color; }
-                """), "shader");
+            _shader = Require(CreateShader(), "shader");
             _pipeline = Require(CreatePipeline(_shader), "pipeline");
-            _sampleShader = Require(CreateShader("""
-                #version 450
-                layout(set = 0, binding = 0) uniform sampler2D source;
-                layout(push_constant, std430) uniform Fill { vec4 color; vec4 rect; vec4 uv; } fill;
-                layout(location = 0) out vec4 result;
-                void main() {
-                    vec2 point = (gl_FragCoord.xy - fill.rect.xy) / fill.rect.zw;
-                    result = fill.color * texture(source, mix(fill.uv.xy, fill.uv.zw, point));
-                }
-                """), "sample shader");
-            _samplePipeline = Require(CreatePipeline(_sampleShader), "sample pipeline");
             using var sampler = new RDSamplerState
             {
                 MinFilter = SamplerFilter.Linear,
@@ -111,7 +96,7 @@ internal sealed class GpuTarget(RenderingDevice device)
     private static Rid Require(Rid rid, string resource) => rid.IsValid
         ? rid : throw new InvalidOperationException($"Godot could not create the browser {resource}.");
 
-    private SourceBinding CreateSource(BrowserSource source)
+    public SourceBinding Upload(BrowserSource source)
     {
         using var format = new RDTextureFormat
         {
@@ -132,7 +117,7 @@ internal sealed class GpuTarget(RenderingDevice device)
             using var uniform = new RDUniform { UniformType = UniformType.SamplerWithTexture, Binding = 0 };
             uniform.AddId(_sampler);
             uniform.AddId(texture);
-            var set = Require(device.UniformSetCreate([uniform], _sampleShader, 0), "source uniform set");
+            var set = Require(device.UniformSetCreate([uniform], _shader, 0), "source uniform set");
             return new SourceBinding(texture, set);
         }
         catch
@@ -142,19 +127,12 @@ internal sealed class GpuTarget(RenderingDevice device)
         }
     }
 
-    private Rid CreateShader(string fragment)
+    private Rid CreateShader()
     {
-        // A single triangle covers the attachment. The scissor selects each integer rectangle.
         using var source = new RDShaderSource
         {
-            SourceVertex = """
-                #version 450
-                void main() {
-                    vec2 corners[3] = vec2[](vec2(-1,-1), vec2(3,-1), vec2(-1,3));
-                    gl_Position = vec4(corners[gl_VertexIndex], 0, 1);
-                }
-                """,
-            SourceFragment = fragment,
+            SourceVertex = BrowserQuad.VertexShader,
+            SourceFragment = BrowserQuad.FragmentShader,
         };
         using var code = device.ShaderCompileSpirVFromSource(source);
         if (code.CompileErrorVertex.Length != 0 || code.CompileErrorFragment.Length != 0)
@@ -184,53 +162,38 @@ internal sealed class GpuTarget(RenderingDevice device)
     }
 
     internal ValueTask DrawAsync(Texture2Drd texture, ReadOnlyMemory<BrowserFill> fills) =>
-        OnRenderThreadAsync(() => Draw(fills.Span));
+        OnRenderThreadAsync(() => (_renderer ??= new(this)).Render(fills.Span, linear: false));
 
-    private void Draw(ReadOnlySpan<BrowserFill> fills)
+    public void Begin(in BrowserQuad clear)
     {
-        // RenderingDevice forbids texture updates while recording a draw list.
-        _sources.Prepare(fills, CreateSource);
-        ReadOnlySpan<Color> clear = [ToColor(fills[0])];
-        long list = device.DrawListBegin(_framebuffer, DrawFlags.ClearColor0, clear, 1, 0, null, 0);
-        if (list < 0)
+        var tint = clear.Tint;
+        ReadOnlySpan<Color> colors = [new(tint.X, tint.Y, tint.Z, tint.W)];
+        _list = device.DrawListBegin(_framebuffer, DrawFlags.ClearColor0, colors, 1, 0, null, 0);
+        if (_list < 0)
         {
             throw new InvalidOperationException("Godot could not begin the browser draw list.");
         }
 
-        try
-        {
-            Rid pipeline = default;
-            Span<Vector4> constants = stackalloc Vector4[3];
-            foreach (ref readonly var fill in fills[1..])
-            {
-                var next = fill.Source is null ? _pipeline : _samplePipeline;
-                if (pipeline != next)
-                {
-                    device.DrawListBindRenderPipeline(list, next);
-                    pipeline = next;
-                }
+        device.DrawListBindRenderPipeline(_list, _pipeline);
+    }
 
-                device.DrawListEnableScissor(list, new Rect2(fill.X, fill.Y, fill.Width, fill.Height));
-                var color = ToColor(fill);
-                constants[0] = new Vector4(color.R, color.G, color.B, color.A);
-                if (fill.Source is { } source)
-                {
-                    device.DrawListBindUniformSet(list, _sources[source].UniformSet, 0);
-                    constants[1] = new Vector4(fill.X, fill.Y, fill.Width, fill.Height);
-                    constants[2] = new Vector4(fill.U0, fill.V0, fill.U1, fill.V1);
-                }
+    public void Draw(SourceBinding source, in BrowserQuad quad)
+    {
+        var rect = quad.Bounds;
+        device.DrawListEnableScissor(_list, new Rect2(rect.X, rect.Y, rect.Z, rect.W));
+        device.DrawListBindUniformSet(_list, source.UniformSet, 0);
+        var bytes = MemoryMarshal.AsBytes(new ReadOnlySpan<BrowserQuad>(in quad));
+        device.DrawListSetPushConstant(_list, bytes, (uint)bytes.Length);
+        device.DrawListDraw(_list, false, 1, 3);
+    }
 
-                var bytes = MemoryMarshal.AsBytes(fill.Source is null ? constants[..1] : constants);
-                device.DrawListSetPushConstant(list, bytes, (uint)bytes.Length);
-                device.DrawListDraw(list, false, 1, 3);
-            }
-        }
-        finally
+    public void End()
+    {
+        if (_list >= 0)
         {
             device.DrawListEnd();
+            _list = -1;
         }
-
-        static Color ToColor(BrowserFill fill) => Color.Color8(fill.R, fill.G, fill.B, fill.A);
     }
 
     internal ValueTask ReleaseAsync(Texture2Drd texture)
@@ -243,10 +206,8 @@ internal sealed class GpuTarget(RenderingDevice device)
 
     private void FreeResources()
     {
-        _sources.Dispose();
+        _renderer?.Dispose();
         Free(_sampler);
-        Free(_samplePipeline);
-        Free(_sampleShader);
         Free(_pipeline);
         Free(_shader);
         Free(_framebuffer);

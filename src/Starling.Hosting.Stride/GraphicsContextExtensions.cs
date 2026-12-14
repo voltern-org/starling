@@ -40,13 +40,13 @@ public static class GraphicsContextExtensions
         }
     }
 
-    private sealed class TextureHost(GraphicsContext graphics)
+    private sealed class TextureHost(GraphicsContext graphics) : IBrowserGpuPass<Texture>
     {
         public const TextureFlags TargetFlags = TextureFlags.ShaderResource | TextureFlags.RenderTarget;
         private readonly int _graphicsThread = Environment.CurrentManagedThreadId;
-        private Texture? _white;
+        private Texture _target = null!;
         private PrimitiveQuad? _quad;
-        private BrowserSourceCache<Texture>? _sources;
+        private BrowserGpuRenderer<Texture>? _renderer;
 
         public Texture Create(int width, int height, TextureFlags flags)
         {
@@ -78,8 +78,7 @@ public static class GraphicsContextExtensions
         {
             Release(target);
             _quad?.Dispose();
-            _sources?.Dispose();
-            _white?.Dispose();
+            _renderer?.Dispose();
             return ValueTask.CompletedTask;
         }
 
@@ -111,7 +110,7 @@ public static class GraphicsContextExtensions
             commands.ResourceBarrierTransition(target, BarrierLayout.ShaderResource);
         }
 
-        private Texture CreateSource(BrowserSource source)
+        public Texture Upload(BrowserSource source)
         {
             var texture = Create(source.Width, source.Height, TextureFlags.ShaderResource);
             try
@@ -128,64 +127,46 @@ public static class GraphicsContextExtensions
 
         public ValueTask Draw(Texture target, ReadOnlyMemory<BrowserFill> fills)
         {
-            var commands = CommandsFor(target);
-            // Stride defers native Vulkan and D3D12 destruction until the frame fence completes.
-            _sources ??= new BrowserSourceCache<Texture>(static texture => texture.Dispose());
-            _sources.Prepare(fills.Span, CreateSource);
-
-            // Avoid Stride's CPU-initialized shared texture. Repeat the clear even on a retry.
-            _white ??= Texture.New2D(target.GraphicsDevice, 1, 1, PixelFormat.R8G8B8A8_UNorm, TargetFlags);
-            commands.Clear(_white, Color4.White);
-            commands.ResourceBarrierTransition(_white, BarrierLayout.ShaderResource);
-
-            try
-            {
-                commands.Clear(target, fills.Span[0].A == 0 ? default : Color4.White);
-                commands.SetRenderTargetAndViewport(null, target);
-                foreach (ref readonly var fill in fills.Span[1..])
-                {
-                    var color = new Color4(fill.R / 255f, fill.G / 255f, fill.B / 255f, fill.A / 255f);
-                    if (target.Format == PixelFormat.R8G8B8A8_UNorm_SRgb)
-                    {
-                        color = color.ToLinear();
-                    }
-
-                    commands.SetViewport(new Viewport(fill.X, fill.Y, fill.Width, fill.Height));
-                    if (fill.Source is { } source)
-                    {
-                        DrawSource(_sources[source], fill, color);
-                    }
-                    else
-                    {
-                        graphics.DrawTexture(_white, Color4.PremultiplyAlpha(color), BlendStates.AlphaBlend);
-                    }
-                }
-            }
-            finally
-            {
-                if (!commands.IsDisposed && !target.IsDisposed && !commands.GraphicsDevice.IsDisposed)
-                {
-                    // ResetTargets leaves RenderTargetCount stale in Stride 4.4.3.
-                    commands.SetRenderTarget(null, null);
-                    commands.ResourceBarrierTransition(target, BarrierLayout.ShaderResource);
-                }
-            }
-
+            CommandsFor(target);
+            _target = target;
+            _renderer ??= new(this);
+            _renderer.Render(fills.Span, target.Format == PixelFormat.R8G8B8A8_UNorm_SRgb);
             return ValueTask.CompletedTask;
         }
 
-        private void DrawSource(Texture texture, in BrowserFill fill, Color4 tint)
+        public void Begin(in BrowserQuad clear)
         {
-            // Map the requested UV subrectangle to the viewport in clip space (Y points up).
+            var color = clear.Tint;
+            graphics.CommandList.Clear(_target, new Color4(color.X, color.Y, color.Z, color.W));
+            graphics.CommandList.SetRenderTargetAndViewport(null, _target);
+        }
+
+        public void End()
+        {
+            var commands = graphics.CommandList;
+            if (!commands.IsDisposed && !_target.IsDisposed && !commands.GraphicsDevice.IsDisposed)
+            {
+                // ResetTargets leaves RenderTargetCount stale in Stride 4.4.3.
+                commands.SetRenderTarget(null, null);
+                commands.ResourceBarrierTransition(_target, BarrierLayout.ShaderResource);
+            }
+        }
+
+        public void Draw(Texture texture, in BrowserQuad quad)
+        {
+            var rect = quad.Bounds;
+            graphics.CommandList.SetViewport(new Viewport(rect.X, rect.Y, rect.Z, rect.W));
             _quad ??= new PrimitiveQuad(texture.GraphicsDevice);
+            var clip = quad.ClipTransform;
             var transform = Matrix.Identity;
-            transform.M11 = 1f / (fill.U1 - fill.U0);
-            transform.M22 = 1f / (fill.V1 - fill.V0);
-            transform.M41 = (1f - fill.U0 - fill.U1) * transform.M11;
-            transform.M42 = (fill.V0 + fill.V1 - 1f) * transform.M22;
+            transform.M11 = clip.X;
+            transform.M22 = clip.Y;
+            transform.M41 = clip.Z;
+            transform.M42 = clip.W;
             _quad.Parameters.Set(SpriteBaseKeys.MatrixTransform, transform);
 
-            // Multiply RGB by sampled alpha × tint alpha, but do not square the alpha channel.
+            var color = quad.Tint;
+            var tint = new Color4(color.X, color.Y, color.Z, color.W);
             var blend = BlendStates.NonPremultiplied;
             blend.RenderTargets[0].AlphaSourceBlend = Blend.One;
             _quad.Draw(graphics, texture, texture.GraphicsDevice.SamplerStates.LinearClamp, tint, blend);

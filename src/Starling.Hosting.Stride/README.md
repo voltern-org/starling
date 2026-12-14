@@ -76,7 +76,7 @@ commands.SetRenderTargetAndViewport(null, output);
 graphics.DrawTexture(browser.Texture, BlendStates.AlphaBlend);
 ```
 
-Starling uploads new glyph masks and decoded images. It draws directly into the texture and prepares it for sampling.
+Starling uploads new glyph masks, decoded images and one white pixel for solid fills. It draws directly into the texture and prepares it for sampling.
 Keep the device color space fixed. Linear rendering uses an sRGB texture and premultiplies in linear RGB.
 Gamma rendering uses UNorm.
 
