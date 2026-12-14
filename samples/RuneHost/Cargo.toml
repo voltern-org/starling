@@ -1,0 +1,16 @@
+[package]
+name = "rune-host"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "b9594e49ceae24ce0a22c316cb82fa349e9205ef", default-features = false, features = ["accessibility", "embedded-fonts", "metal-backend", "png"] }
+
+# Cargo applies Rune's patches only when the application selects them too.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "b9594e49ceae24ce0a22c316cb82fa349e9205ef" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "b9594e49ceae24ce0a22c316cb82fa349e9205ef" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "b9594e49ceae24ce0a22c316cb82fa349e9205ef" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "b9594e49ceae24ce0a22c316cb82fa349e9205ef" }

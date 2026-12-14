@@ -10,7 +10,7 @@ dotnet build -c Debug
 dotnet format --verify-no-changes
 ```
 
-The public solution builds without private access. Maintainers run tests, benchmarks and conformance checks separately.
+The public solution builds without private access. Maintainers with access to the private suite can run `git submodule update --init verification`. Follow the instructions in `verification/README.md` with `..` as the engine checkout. The setup script uses the engine's committed revision. Keep test code, inputs and results in the private submodule.
 
 Release builds validate the Six Labors license in [sixlabors.lic](../sixlabors.lic). Debug builds skip the check.
 

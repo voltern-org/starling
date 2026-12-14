@@ -3,4 +3,8 @@
     <IsPackable>false</IsPackable>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Page bindings link imports and preserve the identity of live WebAssembly objects. -->
+    <InternalsVisibleTo Include="Starling.Bindings" />
+  </ItemGroup>
 </Project>

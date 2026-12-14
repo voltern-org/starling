@@ -45,6 +45,7 @@ internal sealed unsafe class WasmRealmState
     {
         _store = new Lazy<WasmStore>(() => new WasmStore(engine.Value));
         Realm = realm;
+        GlobalPrototype = new JsObject(realm.ObjectPrototype);
         TagPrototype = tagPrototype;
         ExceptionPrototype = exceptionPrototype;
         RuntimeErrorPrototype = runtimeErrorPrototype;
@@ -53,6 +54,10 @@ internal sealed unsafe class WasmRealmState
     public WasmStore Store => _store.Value;
 
     public JsRealm Realm { get; }
+
+    public JsObject GlobalPrototype { get; }
+
+    public Dictionary<(ulong, uint, uint, uint), WasmGlobalObject> Globals { get; } = [];
 
     public JsObject TagPrototype { get; }
 
@@ -574,7 +579,7 @@ internal static unsafe class WasmPayloadMarshal
         return builder.MoveToImmutable();
     }
 
-    private static WasmPayloadValue FromField(IntPtr context, WasmtimeVal field)
+    internal static WasmPayloadValue FromField(IntPtr context, WasmtimeVal field)
     {
         switch (field.Kind)
         {

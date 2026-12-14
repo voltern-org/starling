@@ -76,9 +76,9 @@ internal static class ImageSharpFontLookup
                 return new SystemFontFallback(null, [.. SystemFonts.Families]);
             }
 
-            if (OperatingSystem.IsMacCatalyst())
+            if (OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst())
             {
-                return new SystemFontFallback(null, MacCatalystFonts.LoadFallbackFamilies());
+                return new SystemFontFallback(null, UIKitFonts.LoadFallbackFamilies());
             }
 
             return new SystemFontFallback(SystemFonts.FallbackResolver, [.. SystemFonts.Families]);

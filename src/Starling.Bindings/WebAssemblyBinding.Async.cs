@@ -9,7 +9,7 @@ namespace Starling.Bindings;
 
 /// <summary>
 /// The asynchronous compile and instantiate steps of the WebAssembly JavaScript Interface.
-/// Wasmtime compiles a module off the script thread. Every JavaScript object, the store and
+/// The selected backend compiles a module off the script thread. Every JavaScript object, the store and
 /// every instance stay on the script thread.
 /// </summary>
 public static partial class WebAssemblyBinding
@@ -28,11 +28,12 @@ public static partial class WebAssemblyBinding
     /// counts as pending fetch work of <paramref name="runtime"/>. When the runtime's page or
     /// worker shuts down first, the result is dropped and the module is released.
     /// <paramref name="stableBytes"/> must be a copy of the bytes that no script can reach.</summary>
-    private static JsPromise CompileAsync(
+    private static JsPromise CompileAsync<TModule>(
         JsRuntime runtime,
         JsObject moduleProto,
         JsObject compileErrorProto,
-        byte[] stableBytes)
+        byte[] stableBytes,
+        Func<byte[], WasmCompileOutcome<TModule>> compile) where TModule : class
     {
         var realm = runtime.Realm;
         var promise = StreamPromises.New(realm);
@@ -44,7 +45,7 @@ public static partial class WebAssemblyBinding
         {
             try
             {
-                var outcome = refused ? new WasmCompileOutcome.Failed(RefusedCompileMessage) : CompileNative(stableBytes);
+                var outcome = refused ? new WasmCompileOutcome<TModule>.Failed(RefusedCompileMessage) : compile(stableBytes);
 
                 // Shutdown runs on the script thread, as the posted task does, so the two never race.
                 var registration = lifetime.Register(outcome.Release);
@@ -66,10 +67,10 @@ public static partial class WebAssemblyBinding
 
                         switch (outcome)
                         {
-                            case WasmCompileOutcome.Compiled compiled:
-                                StreamPromises.Resolve(realm, promise, JsValue.Object(new WasmModuleObject(moduleProto, compiled.Module)));
+                            case WasmCompileOutcome<TModule>.Compiled compiled:
+                                StreamPromises.Resolve(realm, promise, JsValue.Object(new WasmModuleObject<TModule>(moduleProto, compiled.Module)));
                                 break;
-                            case WasmCompileOutcome.Failed failed:
+                            case WasmCompileOutcome<TModule>.Failed failed:
                                 StreamPromises.Reject(realm, promise, NewWasmError(compileErrorProto, failed.Message));
                                 break;
                         }
@@ -89,7 +90,7 @@ public static partial class WebAssemblyBinding
     }
 
     // Any thread. The engine is shared between threads and lives for the process.
-    private static unsafe WasmCompileOutcome CompileNative(byte[] bytes)
+    private static unsafe WasmCompileOutcome<WasmtimeModuleHandle> CompileNative(byte[] bytes)
     {
         IntPtr module;
         IntPtr error;
@@ -100,21 +101,21 @@ public static partial class WebAssemblyBinding
         }
 
         return error != IntPtr.Zero
-            ? new WasmCompileOutcome.Failed(WasmtimeNative.TakeErrorMessage(error))
-            : new WasmCompileOutcome.Compiled(new WasmtimeModuleHandle(module));
+            ? new WasmCompileOutcome<WasmtimeModuleHandle>.Failed(WasmtimeNative.TakeErrorMessage(error))
+            : new WasmCompileOutcome<WasmtimeModuleHandle>.Compiled(new WasmtimeModuleHandle(module, bytes));
     }
 
     /// <summary>[WASM-JS-API] "asynchronously instantiate a WebAssembly module".
     /// <paramref name="readImports"/> runs now. <paramref name="instantiate"/> runs in a queued
     /// task and gets the linker that <paramref name="readImports"/> returned.</summary>
-    private static JsPromise InstantiateAsync(
+    private static JsPromise InstantiateAsync<TImports>(
         JsRuntime runtime,
-        Func<WasmtimeLinkerHandle> readImports,
-        Func<WasmtimeLinkerHandle, WasmInstanceObject> instantiate)
+        Func<TImports> readImports,
+        Func<TImports, WasmInstanceObject> instantiate) where TImports : class
     {
         var realm = runtime.Realm;
         var promise = StreamPromises.New(realm);
-        WasmtimeLinkerHandle linker;
+        TImports linker;
         try
         {
             linker = readImports();
@@ -127,11 +128,12 @@ public static partial class WebAssemblyBinding
 
         var lifetime = WebSocketBinding.Lifetime(runtime);
         var owner = OwnerHold.Take(realm, lifetime);
-        var registration = lifetime.Register(linker.Dispose);
+        var resource = linker as IDisposable;
+        var registration = resource is null ? default : lifetime.Register(resource.Dispose);
         WindowEventLoop.Post(realm, () => runtime.WithActiveVm(() =>
         {
             registration.Dispose();
-            using (linker)
+            using (resource)
             {
                 try
                 {
@@ -154,15 +156,15 @@ public static partial class WebAssemblyBinding
     }
 
     /// <summary>[WASM-JS-API] "instantiate a promise of a module".</summary>
-    private static JsPromise InstantiatePromiseOfModule(
+    private static JsPromise InstantiatePromiseOfModule<TModule>(
         JsRealm realm,
         JsPromise promiseOfModule,
-        Func<WasmModuleObject, JsPromise> instantiate)
+        Func<WasmModuleObject<TModule>, JsPromise> instantiate) where TModule : class
     {
         var promise = StreamPromises.New(realm);
         StreamPromises.Upon(realm, promiseOfModule, value =>
         {
-            var module = (WasmModuleObject)value.AsObject;
+            var module = (WasmModuleObject<TModule>)value.AsObject;
             StreamPromises.Upon(realm, instantiate(module),
                 instance => StreamPromises.Resolve(realm, promise,
                     JsValue.Object(BuildInstantiateResult(realm, module, (WasmInstanceObject)instance.AsObject))),
@@ -206,29 +208,6 @@ public static partial class WebAssemblyBinding
             {
                 _shutdown.Unregister();
                 hold.Dispose();
-            }
-        }
-    }
-
-    /// <summary>The result of compiling bytes off the script thread.</summary>
-    private abstract record WasmCompileOutcome
-    {
-        private WasmCompileOutcome()
-        {
-        }
-
-        /// <summary>Releases a compiled module that no script object took.</summary>
-        public abstract void Release();
-
-        public sealed record Compiled(WasmtimeModuleHandle Module) : WasmCompileOutcome
-        {
-            public override void Release() => Module.Dispose();
-        }
-
-        public sealed record Failed(string Message) : WasmCompileOutcome
-        {
-            public override void Release()
-            {
             }
         }
     }

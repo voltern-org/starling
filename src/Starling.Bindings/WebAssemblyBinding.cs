@@ -12,17 +12,17 @@ using WasmEngine = Wasmtime.Engine;
 namespace Starling.Bindings;
 
 /// <summary>
-/// The WebAssembly JavaScript API, backed by the Wasmtime C API with exception handling
-/// on. A module imports and exports functions, memories, tables and tags. It cannot
-/// import or export a global. Exceptions cross between wasm and script in both
-/// directions. A function whose type has a value that script cannot take still links;
+/// The WebAssembly JavaScript API uses Starling.Wasm on iOS and Wasmtime by default
+/// on desktop. Both backends support exception handling.
+/// A module imports and exports functions, memories, tables, globals and tags.
+/// Exceptions cross between wasm and script in both directions. A function whose type has a value that script cannot take still links;
 /// calling it is a TypeError.
 /// </summary>
 public static unsafe partial class WebAssemblyBinding
 {
     private static readonly Lazy<WasmEngine> SharedEngine = new(static () => new WasmEngine(CreateEngineConfig()));
     private static readonly ConditionalWeakTable<JsObject, WasmFunctionReference> WasmFunctionReferences = new();
-    private const string TableFunctionName = "wasm table function";
+    internal const string TableFunctionName = "wasm table function";
 
     private static WasmConfig CreateEngineConfig()
     {
@@ -53,49 +53,60 @@ public static unsafe partial class WebAssemblyBinding
             return;
         }
 
+        if ((OperatingSystem.IsIOS() && !OperatingSystem.IsMacCatalyst()) ||
+            string.Equals(Environment.GetEnvironmentVariable("STARLING_WASM_BACKEND"), "managed", StringComparison.OrdinalIgnoreCase))
+        {
+            Install(runtime, new ManagedWasmState(runtime));
+            return;
+        }
+
+        Install(runtime, new WasmtimeBackend(new WasmRealmState(
+            SharedEngine, realm, new JsObject(realm.ObjectPrototype), new JsObject(realm.ObjectPrototype),
+            new JsObject(realm.ErrorPrototype))));
+    }
+
+    private static void Install<TModule, TImports>(JsRuntime runtime, IWasmBackend<TModule, TImports> state)
+        where TModule : class
+        where TImports : class
+    {
+        var realm = runtime.Realm;
         var moduleProto = new JsObject(realm.ObjectPrototype);
         var instanceProto = new JsObject(realm.ObjectPrototype);
         var memoryProto = new JsObject(realm.ObjectPrototype);
         var tableProto = new JsObject(realm.ObjectPrototype);
         var compileErrorProto = new JsObject(realm.ErrorPrototype);
         var linkErrorProto = new JsObject(realm.ErrorPrototype);
-        var runtimeErrorProto = new JsObject(realm.ErrorPrototype);
-        var state = new WasmRealmState(
-            SharedEngine,
-            realm,
-            new JsObject(realm.ObjectPrototype),
-            new JsObject(realm.ObjectPrototype),
-            runtimeErrorProto);
+        var runtimeErrorProto = state.RuntimeErrorPrototype;
 
         var moduleCtor = new JsNativeFunction(realm, "Module", 1, (newTarget, args) =>
         {
             IdlInterfaces.RequireNew(realm, newTarget, "WebAssembly.Module");
-            var module = DecodeModule(realm, compileErrorProto, Arg(args, 0));
+            EnsureMayCompile(realm, compileErrorProto);
+            var module = state.Compile(CoreWebApiBinding.BytesFromBufferSource(realm, Arg(args, 0))) switch
+            {
+                WasmCompileOutcome<TModule>.Compiled compiled => compiled.Module,
+                WasmCompileOutcome<TModule>.Failed failed => throw new JsThrow(NewWasmError(compileErrorProto, failed.Message)),
+                _ => throw new InvalidOperationException(),
+            };
             var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "WebAssembly.Module", moduleProto);
-            return JsValue.Object(new WasmModuleObject(prototype, module));
+            return JsValue.Object(new WasmModuleObject<TModule>(prototype, module));
         }, isConstructor: true);
         WireConstructor(moduleCtor, moduleProto, "Module");
         EventTargetBinding.DefineMethod(realm, moduleCtor, "imports", (_, args) =>
-            JsValue.Object(DescribeImports(realm, RequireModule(realm, Arg(args, 0)))), length: 1);
+            JsValue.Object(state.DescribeImports(RequireModule<TModule>(realm, Arg(args, 0)))), length: 1);
         EventTargetBinding.DefineMethod(realm, moduleCtor, "exports", (_, args) =>
-            JsValue.Object(DescribeExports(realm, RequireModule(realm, Arg(args, 0)))), length: 1);
+            JsValue.Object(state.DescribeExports(RequireModule<TModule>(realm, Arg(args, 0)))), length: 1);
         IdlInterfaces.DefineClassString(moduleProto, "WebAssembly.Module");
 
         var instanceCtor = new JsNativeFunction(realm, "Instance", 1, (newTarget, args) =>
         {
             IdlInterfaces.RequireNew(realm, newTarget, "WebAssembly.Instance");
-            var module = RequireModule(realm, Arg(args, 0));
+            var module = RequireModule<TModule>(realm, Arg(args, 0));
             var importObject = args.Length > 1 ? args[1] : JsValue.Undefined;
-            return JsValue.Object(BuildInstanceObject(
-                state,
-                realm,
-                IdlInterfaces.NewTargetPrototype(realm, newTarget, "WebAssembly.Instance", instanceProto),
-                memoryProto,
-                tableProto,
-                linkErrorProto,
-                runtimeErrorProto,
-                module,
-                importObject));
+            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "WebAssembly.Instance", instanceProto);
+            var imports = state.ReadImports(module, importObject, linkErrorProto);
+            using var resource = imports as IDisposable;
+            return JsValue.Object(state.Instantiate(module, imports, prototype, memoryProto, tableProto, linkErrorProto));
         }, isConstructor: true);
         WireConstructor(instanceCtor, instanceProto, "Instance");
         IdlInterfaces.DefineClassString(instanceProto, "WebAssembly.Instance");
@@ -112,23 +123,16 @@ public static unsafe partial class WebAssemblyBinding
             var obj = descriptor.AsObject;
             var initial = ToNonNegativeInt(realm, obj.Get("initial"), "initial");
             var maximum = obj.Get("maximum");
-            var memory = NewMemory(
-                state, (ulong)initial, maximum.IsUndefined ? null : (ulong)ToNonNegativeInt(realm, maximum, "maximum"));
+            ulong? limit = maximum.IsUndefined ? null : (ulong)ToNonNegativeInt(realm, maximum, "maximum");
             var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "WebAssembly.Memory", memoryProto);
-            return JsValue.Object(state.MemoryObject(memory, () => new WasmMemoryObject(prototype, state, memory)));
+            return JsValue.Object(state.CreateMemory(prototype, (ulong)initial, limit));
         }, isConstructor: true);
         WireConstructor(memoryCtor, memoryProto, "Memory");
         IdlInterfaces.DefineClassString(memoryProto, "WebAssembly.Memory");
         EventTargetBinding.DefineAccessor(realm, memoryProto, "buffer", (thisV, _) =>
-        {
-            var memory = RequireMemory(realm, thisV);
-            return JsValue.Object(memory.Buffer);
-        });
+            JsValue.Object(state.MemoryBuffer(thisV)));
         EventTargetBinding.DefineMethod(realm, memoryProto, "grow", (thisV, args) =>
-        {
-            var memoryObject = RequireMemory(realm, thisV);
-            return JsValue.Number(memoryObject.Grow((ulong)ToNonNegativeInt(realm, Arg(args, 0), "delta")));
-        }, length: 1);
+            JsValue.Number(state.GrowMemory(thisV, (ulong)ToNonNegativeInt(realm, Arg(args, 0), "delta"))), length: 1);
 
         var tableCtor = new JsNativeFunction(realm, "Table", 1, (newTarget, args) =>
         {
@@ -153,34 +157,22 @@ public static unsafe partial class WebAssemblyBinding
             var maximumElements = maximum.IsUndefined
                 ? uint.MaxValue
                 : (uint)ToNonNegativeInt(realm, maximum, "maximum", "WebAssembly.Table descriptor");
-            var table = NewFuncRefTable(state, initial, maximumElements);
             var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "WebAssembly.Table", tableProto);
-            return JsValue.Object(new WasmTableObject(prototype, state, table));
+            return JsValue.Object(state.CreateTable(prototype, initial, maximumElements));
         }, isConstructor: true);
         WireConstructor(tableCtor, tableProto, "Table");
         IdlInterfaces.DefineClassString(tableProto, "WebAssembly.Table");
         EventTargetBinding.DefineAccessor(realm, tableProto, "length", (thisV, _) =>
-            JsValue.Number(RequireTable(realm, thisV).Size));
+            JsValue.Number(state.TableLength(thisV)));
         EventTargetBinding.DefineMethod(realm, tableProto, "get", (thisV, args) =>
-        {
-            var table = RequireFuncRefTable(realm, thisV);
-            var index = ToTableIndex(realm, Arg(args, 0), table.Size);
-            return FromTableValue(realm, table, table.Get(index));
-        }, length: 1);
+            state.TableGet(thisV, Arg(args, 0)), length: 1);
         EventTargetBinding.DefineMethod(realm, tableProto, "set", (thisV, args) =>
         {
-            var table = RequireFuncRefTable(realm, thisV);
-            var index = ToTableIndex(realm, Arg(args, 0), table.Size);
-            table.Set(index, ToTableValue(realm, table, Arg(args, 1), defaultToNull: false));
+            state.TableSet(thisV, Arg(args, 0), Arg(args, 1));
             return JsValue.Undefined;
         }, length: 2);
         EventTargetBinding.DefineMethod(realm, tableProto, "grow", (thisV, args) =>
-        {
-            var table = RequireFuncRefTable(realm, thisV);
-            var delta = (uint)ToNonNegativeInt(realm, Arg(args, 0), "delta", "WebAssembly.Table grow");
-            var initial = ToTableValue(realm, table, Arg(args, 1), defaultToNull: true);
-            return JsValue.Number(table.Grow(delta, initial));
-        }, length: 1);
+            JsValue.Number(state.TableGrow(thisV, Arg(args, 0), Arg(args, 1))), length: 1);
 
         var wasm = new JsObject(realm.ObjectPrototype);
         IdlInterfaces.DefineClassString(wasm, "WebAssembly");
@@ -196,15 +188,16 @@ public static unsafe partial class WebAssemblyBinding
         InstallWasmErrorConstructor(realm, wasm, "CompileError", compileErrorProto);
         InstallWasmErrorConstructor(realm, wasm, "LinkError", linkErrorProto);
         InstallWasmErrorConstructor(realm, wasm, "RuntimeError", runtimeErrorProto);
+        InstallGlobal(realm, wasm, state);
         WebAssemblyExceptionBinding.Install(realm, wasm, state);
 
-        JsPromise Compile(byte[] stableBytes) => CompileAsync(runtime, moduleProto, compileErrorProto, stableBytes);
+        JsPromise Compile(byte[] stableBytes) =>
+            CompileAsync(runtime, moduleProto, compileErrorProto, stableBytes, state.Compile);
 
-        JsPromise InstantiateModule(WasmModuleObject moduleObject, JsValue importObject) => InstantiateAsync(
+        JsPromise InstantiateModule(WasmModuleObject<TModule> moduleObject, JsValue importObject) => InstantiateAsync(
             runtime,
-            () => ReadImports(state, realm, moduleObject.Module, importObject, linkErrorProto),
-            linker => InstantiateCore(
-                state, realm, instanceProto, memoryProto, tableProto, linkErrorProto, runtimeErrorProto, moduleObject.Module, linker));
+            () => state.ReadImports(moduleObject.Module, importObject, linkErrorProto),
+            imports => state.Instantiate(moduleObject.Module, imports, instanceProto, memoryProto, tableProto, linkErrorProto));
 
         EventTargetBinding.DefineMethod(realm, wasm, "compile", (_, args) =>
         {
@@ -223,7 +216,7 @@ public static unsafe partial class WebAssemblyBinding
             try
             {
                 var bytes = CoreWebApiBinding.BytesFromBufferSource(realm, Arg(args, 0));
-                return JsValue.Boolean(IsValidModule(bytes));
+                return JsValue.Boolean(state.Validate(bytes));
             }
             catch
             {
@@ -234,7 +227,7 @@ public static unsafe partial class WebAssemblyBinding
         EventTargetBinding.DefineMethod(realm, wasm, "instantiate", (_, args) =>
         {
             var importObject = args.Length > 1 ? args[1] : JsValue.Undefined;
-            if (Arg(args, 0).IsObject && Arg(args, 0).AsObject is WasmModuleObject moduleObject)
+            if (Arg(args, 0).IsObject && Arg(args, 0).AsObject is WasmModuleObject<TModule> moduleObject)
             {
                 return JsValue.Object(InstantiateModule(moduleObject, importObject));
             }
@@ -242,7 +235,7 @@ public static unsafe partial class WebAssemblyBinding
             try
             {
                 var promiseOfModule = Compile(CoreWebApiBinding.BytesFromBufferSource(realm, Arg(args, 0)));
-                return JsValue.Object(InstantiatePromiseOfModule(
+                return JsValue.Object(InstantiatePromiseOfModule<TModule>(
                     realm, promiseOfModule, module => InstantiateModule(module, importObject)));
             }
             catch (JsThrow ex)
@@ -259,7 +252,7 @@ public static unsafe partial class WebAssemblyBinding
             var importObject = args.Length > 1 ? args[1] : JsValue.Undefined;
             var promiseOfModule = StreamPromises.ResolvedWith(
                 realm, StreamBytes(realm, Arg(args, 0), bytes => JsValue.Object(Compile(bytes))));
-            return JsValue.Object(InstantiatePromiseOfModule(
+            return JsValue.Object(InstantiatePromiseOfModule<TModule>(
                 realm, promiseOfModule, module => InstantiateModule(module, importObject)));
         }, length: 1);
 
@@ -268,7 +261,8 @@ public static unsafe partial class WebAssemblyBinding
     }
 
     // Wrappers that Table.get creates count, as do export wrappers.
-    internal static bool IsExportedFunction(JsObject value) => WasmFunctionReferences.TryGetValue(value, out _);
+    internal static bool IsExportedFunction(JsObject value) =>
+        WasmFunctionReferences.TryGetValue(value, out _) || ManagedWasmState.IsExportedFunction(value);
 
     private static JsValue Arg(JsValue[] args, int index)
         => index < args.Length ? args[index] : JsValue.Undefined;
@@ -339,26 +333,13 @@ public static unsafe partial class WebAssemblyBinding
         }
     }
 
-    private static JsValue NewWasmError(JsObject prototype, string message)
+    internal static JsValue NewWasmError(JsObject prototype, string message)
     {
         var error = new JsObject(prototype);
         error.DefineOwnProperty("message",
             PropertyDescriptor.Data(JsValue.String(message), writable: true, enumerable: false, configurable: true));
         return JsValue.Object(error);
     }
-
-    private static WasmtimeModuleHandle DecodeModule(JsRealm realm, JsObject compileErrorProto, JsValue value)
-    {
-        EnsureMayCompile(realm, compileErrorProto);
-        return CompileModule(compileErrorProto, CoreWebApiBinding.BytesFromBufferSource(realm, value));
-    }
-
-    private static WasmtimeModuleHandle CompileModule(JsObject compileErrorProto, byte[] bytes) => CompileNative(bytes) switch
-    {
-        WasmCompileOutcome.Compiled compiled => compiled.Module,
-        WasmCompileOutcome.Failed failed => throw new JsThrow(NewWasmError(compileErrorProto, failed.Message)),
-        var outcome => throw new InvalidOperationException($"Unknown compile outcome {outcome}."),
-    };
 
     private static bool IsValidModule(byte[] bytes)
     {
@@ -421,9 +402,9 @@ public static unsafe partial class WebAssemblyBinding
         }
     }
 
-    private static WasmtimeModuleHandle RequireModule(JsRealm realm, JsValue value)
+    private static TModule RequireModule<TModule>(JsRealm realm, JsValue value) where TModule : class
     {
-        if (value.IsObject && value.AsObject is WasmModuleObject module)
+        if (value.IsObject && value.AsObject is WasmModuleObject<TModule> module)
         {
             return module.Module;
         }
@@ -464,22 +445,6 @@ public static unsafe partial class WebAssemblyBinding
         return table;
     }
 
-    private static WasmInstanceObject BuildInstanceObject(
-        WasmRealmState state,
-        JsRealm realm,
-        JsObject instanceProto,
-        JsObject memoryProto,
-        JsObject tableProto,
-        JsObject linkErrorProto,
-        JsObject runtimeErrorProto,
-        WasmtimeModuleHandle module,
-        JsValue importObject)
-    {
-        using var linker = ReadImports(state, realm, module, importObject, linkErrorProto);
-        return InstantiateCore(
-            state, realm, instanceProto, memoryProto, tableProto, linkErrorProto, runtimeErrorProto, module, linker);
-    }
-
     // [WASM-JS-API] "read the imports", into a linker the caller disposes.
     private static WasmtimeLinkerHandle ReadImports(
         WasmRealmState state,
@@ -516,7 +481,7 @@ public static unsafe partial class WebAssemblyBinding
     {
         var instance = WasmExecutionStack.Run(realm, () =>
             Instantiate(state, linker, module, linkErrorProto, runtimeErrorProto));
-        var exports = BuildExports(state, realm, memoryProto, tableProto, module, instance);
+        var exports = BuildExports(state, realm, memoryProto, tableProto, module, instance, linker.ImportedFunctions);
         return new WasmInstanceObject(instanceProto, exports);
     }
 
@@ -632,7 +597,7 @@ public static unsafe partial class WebAssemblyBinding
         return new JsArray(realm, [.. descriptors]);
     }
 
-    private static void DefineDescriptorMember(JsObject descriptor, string name, string value) =>
+    internal static void DefineDescriptorMember(JsObject descriptor, string name, string value) =>
         descriptor.DefineOwnProperty(name,
             PropertyDescriptor.Data(JsValue.String(value), writable: true, enumerable: true, configurable: true));
 
@@ -666,7 +631,7 @@ public static unsafe partial class WebAssemblyBinding
                 var moduleName = WasmtimeNative.ReadName(WasmtimeNative.wasm_importtype_module(importType));
                 var name = WasmtimeNative.ReadName(WasmtimeNative.wasm_importtype_name(importType));
                 var externType = WasmtimeNative.wasm_importtype_type(importType);
-                var value = ResolveImport(importObject, moduleName, name, linkErrorProto);
+                var value = ResolveImport(realm, importObject, moduleName, name, linkErrorProto);
                 RegisterImport(state, realm, linker, moduleName, name, externType, value, linkErrorProto);
             }
         }
@@ -696,8 +661,21 @@ public static unsafe partial class WebAssemblyBinding
                         linkErrorProto, $"WebAssembly import {moduleName}.{name} must be a function"));
                 }
 
+                // Link directly so Wasmtime checks the function signature before the start function runs.
+                if (WasmFunctionReferences.TryGetValue(value.AsObject, out var reference) && reference.Owner == state)
+                {
+                    linker.ImportedFunctions.Add(value.AsObject);
+                    state.Define(linker, moduleName, name,
+                        new WasmtimeExtern { Kind = WasmtimeNative.ExternKindFunc, Func = reference.Function });
+                    break;
+                }
+
+                linker.ImportedFunctions.Add(null);
                 WasmHostImport.Define(
                     linker, state, moduleName, name, WasmtimeNative.wasm_externtype_as_functype_const(externType), value);
+                break;
+            case WasmtimeNative.ExternTypeGlobal:
+                RegisterGlobal(state, linker, moduleName, name, externType, value, linkErrorProto);
                 break;
             case WasmtimeNative.ExternTypeMemory:
                 var memory = RequireImportedMemory(state, moduleName, name, externType, value, linkErrorProto);
@@ -705,7 +683,11 @@ public static unsafe partial class WebAssemblyBinding
                     new WasmtimeExtern { Kind = WasmtimeNative.ExternKindMemory, Memory = memory.Native });
                 break;
             case WasmtimeNative.ExternTypeTable:
-                var table = RequireTable(realm, value);
+                if (!value.IsObject || value.AsObject is not WasmTableObject table)
+                {
+                    throw new JsThrow(NewWasmError(linkErrorProto, $"WebAssembly import {moduleName}.{name} must be a WebAssembly.Table"));
+                }
+
                 if (!ReferenceEquals(table.Owner, state))
                 {
                     throw new JsThrow(NewWasmError(
@@ -738,26 +720,20 @@ public static unsafe partial class WebAssemblyBinding
         }
     }
 
-    private static JsValue ResolveImport(JsValue importObject, string moduleName, string name, JsObject linkErrorProto)
+    internal static JsValue ResolveImport(JsRealm realm, JsValue importObject, string moduleName, string name, JsObject linkErrorProto)
     {
         if (!importObject.IsObject)
         {
             throw MissingImport(moduleName, name, linkErrorProto);
         }
 
-        var moduleValue = importObject.AsObject.Get(moduleName);
+        var moduleValue = AbstractOperations.Get(realm.ActiveVm, importObject.AsObject, moduleName);
         if (!moduleValue.IsObject)
         {
             throw MissingImport(moduleName, name, linkErrorProto);
         }
 
-        var value = moduleValue.AsObject.Get(name);
-        if (value.IsUndefined)
-        {
-            throw MissingImport(moduleName, name, linkErrorProto);
-        }
-
-        return value;
+        return AbstractOperations.Get(realm.ActiveVm, moduleValue.AsObject, name);
     }
 
     private static JsThrow MissingImport(string moduleName, string name, JsObject linkErrorProto) =>
@@ -793,14 +769,15 @@ public static unsafe partial class WebAssemblyBinding
         return memoryObject;
     }
 
-    // [WASM-JS-API] "create an exports object", in the module's export order. Globals stay out.
+    // [WASM-JS-API] "create an exports object", in the module's export order.
     private static JsObject BuildExports(
         WasmRealmState state,
         JsRealm realm,
         JsObject memoryProto,
         JsObject tableProto,
         WasmtimeModuleHandle module,
-        WasmtimeInstance instance)
+        WasmtimeInstance instance,
+        List<JsObject?> importedFunctions)
     {
         var exports = new JsObject(realm.ObjectPrototype);
         WasmPointerVec exportTypes;
@@ -811,8 +788,10 @@ public static unsafe partial class WebAssemblyBinding
             {
                 var exportType = exportTypes.Data[i];
                 var name = WasmtimeNative.ReadName(WasmtimeNative.wasm_exporttype_name(exportType));
+                var index = module.ExportFunctions.Length == 0 ? -1 : module.ExportFunctions[i];
+                var imported = (uint)index < (uint)importedFunctions.Count ? importedFunctions[index] : null;
                 var value = ExportValue(
-                    state, memoryProto, tableProto, instance, name, WasmtimeNative.wasm_exporttype_type(exportType));
+                    state, memoryProto, tableProto, instance, name, WasmtimeNative.wasm_exporttype_type(exportType), imported);
                 if (value is { } exported)
                 {
                     exports.DefineOwnProperty(name,
@@ -835,7 +814,8 @@ public static unsafe partial class WebAssemblyBinding
         JsObject tableProto,
         WasmtimeInstance instance,
         string name,
-        IntPtr externType)
+        IntPtr externType,
+        JsObject? imported)
     {
         var nameBytes = Encoding.UTF8.GetBytes(name);
         WasmtimeExtern item;
@@ -856,7 +836,10 @@ public static unsafe partial class WebAssemblyBinding
             case WasmtimeNative.ExternKindFunc:
                 var signature = WasmtimeNative.ReadSignature(WasmtimeNative.wasm_externtype_as_functype_const(externType));
                 var function = item.Func;
-                return JsValue.Object(state.FunctionObject(function, () => NewExportedFunction(state, function, name, signature)));
+                // A re-export can have a fresh VMFuncRef. Cache its alias for subsequent Table.get calls.
+                return JsValue.Object(state.FunctionObject(function, () => imported ?? NewExportedFunction(state, function, name, signature)));
+            case WasmtimeNative.ExternKindGlobal:
+                return JsValue.Object(ExportGlobal(state, item.Global, externType));
             case WasmtimeNative.ExternKindMemory:
                 var memory = item.Memory;
                 return JsValue.Object(state.MemoryObject(memory, () => new WasmMemoryObject(memoryProto, state, memory)));
@@ -871,7 +854,7 @@ public static unsafe partial class WebAssemblyBinding
 
     private static JsObject BuildInstantiateResult(
         JsRealm realm,
-        WasmModuleObject moduleWrapper,
+        JsObject moduleWrapper,
         WasmInstanceObject instanceWrapper)
     {
         var result = new JsObject(realm.ObjectPrototype);
@@ -1021,8 +1004,11 @@ public static unsafe partial class WebAssemblyBinding
             return JsValue.Null;
         }
 
-        var owner = table.Owner;
-        var function = value.FuncRef;
+        return FromFunctionReference(table.Owner, value.FuncRef);
+    }
+
+    private static JsValue FromFunctionReference(WasmRealmState owner, WasmtimeFunc function)
+    {
         return JsValue.Object(owner.FunctionObject(function, () =>
             NewExportedFunction(owner, function, TableFunctionName, ReadFunctionSignature(owner, function))));
     }
@@ -1061,7 +1047,7 @@ public static unsafe partial class WebAssemblyBinding
         return new WasmtimeVal { Kind = WasmtimeVal.KindFuncRef, FuncRef = reference.Function };
     }
 
-    private static int ToNonNegativeInt(
+    internal static int ToNonNegativeInt(
         JsRealm realm,
         JsValue value,
         string name,
@@ -1076,7 +1062,7 @@ public static unsafe partial class WebAssemblyBinding
         return (int)number;
     }
 
-    private static uint ToTableIndex(JsRealm realm, JsValue value, ulong length)
+    internal static uint ToTableIndex(JsRealm realm, JsValue value, ulong length)
     {
         var number = JsValue.ToNumber(value);
         if (double.IsNaN(number) ||
@@ -1148,12 +1134,9 @@ public static unsafe partial class WebAssemblyBinding
     }
 }
 
-internal sealed class WasmModuleObject : JsObject
+internal sealed class WasmModuleObject<TModule>(JsObject? prototype, TModule module) : JsObject(prototype) where TModule : class
 {
-    public WasmModuleObject(JsObject? prototype, WasmtimeModuleHandle module) : base(prototype)
-        => Module = module;
-
-    public WasmtimeModuleHandle Module { get; }
+    public TModule Module { get; } = module;
 }
 
 internal sealed class WasmInstanceObject : JsObject
@@ -1353,8 +1336,12 @@ internal sealed unsafe class WasmTableObject : JsObject
         ulong previous;
         fixed (WasmtimeTable* table = &_native)
         {
-            WasmtimeNative.ThrowIfError(
-                WasmtimeNative.wasmtime_table_grow(Owner.Context, table, delta, &initial, &previous), "Growing a table");
+            var error = WasmtimeNative.wasmtime_table_grow(Owner.Context, table, delta, &initial, &previous);
+            if (error != IntPtr.Zero)
+            {
+                throw new JsThrow(Owner.Realm.NewRangeError(
+                    $"WebAssembly.Table could not grow: {WasmtimeNative.TakeErrorMessage(error)}"));
+            }
         }
 
         return previous;

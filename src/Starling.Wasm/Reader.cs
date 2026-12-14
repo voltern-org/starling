@@ -10,9 +10,13 @@ sealed class Reader
     int pos;
     int limit;
 
-    public Reader(ReadOnlyMemory<byte> binary)
+    public Reader(ReadOnlyMemory<byte> binary) : this(binary.ToArray())
     {
-        data = binary.ToArray();
+    }
+
+    internal Reader(byte[] stableBytes)
+    {
+        data = stableBytes;
         limit = data.Length;
     }
 
@@ -225,6 +229,16 @@ sealed class Reader
         var bytes = data.AsSpan(pos, (int)count).ToArray();
         pos += (int)count;
         return bytes;
+    }
+
+    public void Skip(uint count)
+    {
+        if (count > Remaining)
+        {
+            throw new MalformedException("unexpected end");
+        }
+
+        pos += (int)count;
     }
 
     public void SkipRest() => pos = limit;

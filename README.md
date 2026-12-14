@@ -37,6 +37,7 @@ The repo includes the Six Labors license key that Release builds need. See [buil
 
 - [MAUI browser sample](samples/MauiBrowser/README.md)
 - [Uno Platform browser sample](samples/UnoBrowser/README.md)
+- [Rune host for iOS and macOS](samples/RuneHost/README.md)
 - [Goo browser sample](samples/GooBrowser/README.md)
 - [Kotlin host for Android](samples/AndroidHost/README.md)
 - [Avalonia browser sample](samples/AvaloniaBrowser/README.md)

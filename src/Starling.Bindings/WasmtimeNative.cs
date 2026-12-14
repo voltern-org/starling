@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using Starling.Js.Runtime;
 using WasmEngine = Wasmtime.Engine;
 using WasmStore = Wasmtime.Store;
 
@@ -12,7 +13,7 @@ namespace Starling.Bindings;
 
 /// <summary>
 /// The libwasmtime C API that Starling calls for modules, linking, instances, functions,
-/// tables, memories, tags and exceptions. Wasmtime.Dotnet supplies the engine, the store
+/// tables, memories, globals, tags and exceptions. Wasmtime.Dotnet supplies the engine, the store
 /// and one parameterless host function: its module, instance and function types read value types through
 /// <c>wasm_valtype_kind</c>, which aborts the process for exnref and the GC reference
 /// types that a page's module may use. The declarations and layouts follow the C
@@ -426,9 +427,33 @@ internal static unsafe partial class WasmtimeNative
         IntPtr context, WasmtimeFunc* function, WasmtimeVal* args, nuint argCount,
         WasmtimeVal* results, nuint resultCount, IntPtr* trap);
 
-    /// <summary>The function's <c>VMFuncRef</c>: one address per function for the store's life.</summary>
+    /// <summary>A <c>VMFuncRef</c> address. An imported function can have more than one address.</summary>
     [LibraryImport(Library)]
     public static partial IntPtr wasmtime_func_to_raw(IntPtr context, WasmtimeFunc* function);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasm_externtype_as_globaltype_const(IntPtr externType);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasm_globaltype_content(IntPtr type);
+
+    [LibraryImport(Library)]
+    public static partial byte wasm_globaltype_mutability(IntPtr type);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasm_globaltype_new(IntPtr content, byte mutability);
+
+    [LibraryImport(Library)]
+    public static partial void wasm_globaltype_delete(IntPtr type);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_global_new(IntPtr context, IntPtr type, WasmtimeVal* value, WasmtimeGlobal* global);
+
+    [LibraryImport(Library)]
+    public static partial void wasmtime_global_get(IntPtr context, WasmtimeGlobal* global, WasmtimeVal* value);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_global_set(IntPtr context, WasmtimeGlobal* global, WasmtimeVal* value);
 
     [LibraryImport(Library)]
     public static partial IntPtr wasmtime_table_new(
@@ -577,7 +602,7 @@ internal struct WasmtimeVal
     public WasmtimeFunc FuncRef;
 }
 
-/// <summary><c>wasmtime_extern_t</c>, without the global and shared memory cases.</summary>
+/// <summary><c>wasmtime_extern_t</c>, without the shared memory case.</summary>
 [StructLayout(LayoutKind.Explicit, Size = 32)]
 internal struct WasmtimeExtern
 {
@@ -586,6 +611,9 @@ internal struct WasmtimeExtern
 
     [FieldOffset(8)]
     public WasmtimeFunc Func;
+
+    [FieldOffset(8)]
+    public WasmtimeGlobal Global;
 
     [FieldOffset(8)]
     public WasmtimeTable Table;
@@ -606,6 +634,18 @@ internal struct WasmtimeFunc
 {
     public ulong StoreId;
     private IntPtr _private;
+}
+
+/// <summary><c>wasmtime_global_t</c>. Compare the fields, excluding trailing padding.</summary>
+[StructLayout(LayoutKind.Sequential, Size = 24)]
+internal struct WasmtimeGlobal
+{
+    private ulong _store;
+    private uint _private1;
+    private uint _private2;
+    private uint _private3;
+
+    public readonly (ulong, uint, uint, uint) Identity => (_store, _private1, _private2, _private3);
 }
 
 /// <summary><c>wasmtime_table_t</c>.</summary>
@@ -665,8 +705,56 @@ internal unsafe struct WasmPointerVec
 /// <summary>Owns a <c>wasmtime_module_t*</c>. Modules are reference counted, so any thread may release one.</summary>
 internal sealed class WasmtimeModuleHandle : SafeHandle
 {
-    public WasmtimeModuleHandle(IntPtr module)
-        : base(IntPtr.Zero, ownsHandle: true) => SetHandle(module);
+    public WasmtimeModuleHandle(IntPtr module, byte[] bytes)
+        : base(IntPtr.Zero, ownsHandle: true)
+    {
+        SetHandle(module);
+        ExportFunctions = ReadExportFunctions(bytes);
+    }
+
+    public int[] ExportFunctions { get; }
+
+    // The C API describes exports in declaration order but omits their function indices.
+    // Read just the export section after validation. Never retain the module byte array.
+    private static int[] ReadExportFunctions(byte[] bytes)
+    {
+        var reader = new Starling.Wasm.Reader(bytes);
+        reader.Skip(8);
+        var hasImports = false;
+        while (!reader.Eof)
+        {
+            var section = reader.ReadByte();
+            var length = reader.ReadU32();
+            if (section == 2)
+            {
+                hasImports = true;
+            }
+
+            if (section != 7)
+            {
+                reader.Skip(length);
+                continue;
+            }
+
+            if (!hasImports)
+            {
+                return [];
+            }
+
+            var indices = new int[reader.ReadCount()];
+            for (var i = 0; i < indices.Length; i++)
+            {
+                reader.Skip(reader.ReadU32());
+                var kind = reader.ReadByte();
+                var index = reader.ReadU32();
+                indices[i] = kind == WasmtimeNative.ExternTypeFunc ? checked((int)index) : -1;
+            }
+
+            return indices;
+        }
+
+        return [];
+    }
 
     public override bool IsInvalid => handle == IntPtr.Zero;
 
@@ -680,6 +768,9 @@ internal sealed class WasmtimeModuleHandle : SafeHandle
 /// <summary>Owns a <c>wasmtime_linker_t*</c>.</summary>
 internal sealed class WasmtimeLinkerHandle : SafeHandle
 {
+    // Function indices count only function imports, including plain script callbacks.
+    public List<JsObject?> ImportedFunctions { get; } = [];
+
     public WasmtimeLinkerHandle(IntPtr linker)
         : base(IntPtr.Zero, ownsHandle: true) => SetHandle(linker);
 

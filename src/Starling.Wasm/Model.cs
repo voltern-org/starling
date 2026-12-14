@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+
 namespace Starling.Wasm;
 
 public enum WasmEdition { Core10, Core20, Core30 }
@@ -90,7 +92,11 @@ public sealed class MalformedException(string message) : WasmRuntimeException(me
 public sealed class InvalidException(string message) : WasmRuntimeException(message);
 public sealed class UnlinkableException(string message) : WasmRuntimeException(message);
 public sealed class ExhaustionException() : WasmRuntimeException("call stack exhausted");
-public sealed class UncaughtException(string message = "uncaught exception") : WasmRuntimeException(message);
+public sealed class UncaughtException(string message = "uncaught exception") : WasmRuntimeException(message)
+{
+    internal UncaughtException(ExnObj exn) : this() => Exn = exn;
+    internal ExnObj? Exn { get; }
+}
 
 public sealed class TrapException(TrapCode code, bool duringInit = false) : WasmRuntimeException(code.ToString())
 {
@@ -532,11 +538,16 @@ static class WasmTypes
         return false;
     }
 
-    static bool Iso(IReadOnlyList<CompType> aTypes, int a, IReadOnlyList<CompType> bTypes, int b, HashSet<(int, int, int, int)> seen)
+    static bool Iso(IReadOnlyList<CompType> aTypes, int a, IReadOnlyList<CompType> bTypes, int b, HashSet<(int, int)> seen)
     {
         if (!InRange(aTypes, a) || !InRange(bTypes, b))
         {
             return false;
+        }
+
+        if (ReferenceEquals(aTypes, bTypes) && a == b)
+        {
+            return true;
         }
 
         var left = aTypes[a];
@@ -546,17 +557,20 @@ static class WasmTypes
             return false;
         }
 
-        var id = (left.RecStart, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(aTypes),
-            right.RecStart, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(bTypes));
-        if (seen.Contains(id))
+        // All comparisons in one traversal use the same two type lists in the same order.
+        if (!seen.Add((left.RecStart, right.RecStart)))
         {
             return true;
         }
 
-        var next = new HashSet<(int, int, int, int)>(seen) { id };
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw new InvalidException("type nesting too deep");
+        }
+
         for (int i = 0; i < left.RecCount; i++)
         {
-            if (!SameBody(aTypes, left.RecStart + i, bTypes, right.RecStart + i, left.RecStart, right.RecStart, next))
+            if (!SameBody(aTypes, left.RecStart + i, bTypes, right.RecStart + i, left.RecStart, right.RecStart, seen))
             {
                 return false;
             }
@@ -565,7 +579,7 @@ static class WasmTypes
         return true;
     }
 
-    static bool SameBody(IReadOnlyList<CompType> aTypes, int a, IReadOnlyList<CompType> bTypes, int b, int aStart, int bStart, HashSet<(int, int, int, int)> seen)
+    static bool SameBody(IReadOnlyList<CompType> aTypes, int a, IReadOnlyList<CompType> bTypes, int b, int aStart, int bStart, HashSet<(int, int)> seen)
     {
         var left = aTypes[a];
         var right = bTypes[b];
@@ -606,7 +620,7 @@ static class WasmTypes
         return true;
     }
 
-    static bool SameSig(IReadOnlyList<CompType> aTypes, FuncType left, int aStart, int count, IReadOnlyList<CompType> bTypes, FuncType right, int bStart, HashSet<(int, int, int, int)> seen)
+    static bool SameSig(IReadOnlyList<CompType> aTypes, FuncType left, int aStart, int count, IReadOnlyList<CompType> bTypes, FuncType right, int bStart, HashSet<(int, int)> seen)
     {
         if (left.Params.Length != right.Params.Length || left.Results.Length != right.Results.Length)
         {
@@ -632,7 +646,7 @@ static class WasmTypes
         return true;
     }
 
-    static bool SameVal(IReadOnlyList<CompType> aTypes, VTy left, int aStart, int count, IReadOnlyList<CompType> bTypes, VTy right, int bStart, HashSet<(int, int, int, int)> seen)
+    static bool SameVal(IReadOnlyList<CompType> aTypes, VTy left, int aStart, int count, IReadOnlyList<CompType> bTypes, VTy right, int bStart, HashSet<(int, int)> seen)
     {
         if (!left.IsRef || !right.IsRef)
         {
@@ -654,7 +668,7 @@ static class WasmTypes
         return SameIndex(aTypes, a.Index, aStart, count, bTypes, b.Index, bStart, seen);
     }
 
-    static bool SameIndex(IReadOnlyList<CompType> aTypes, int aIndex, int aStart, int count, IReadOnlyList<CompType> bTypes, int bIndex, int bStart, HashSet<(int, int, int, int)> seen)
+    static bool SameIndex(IReadOnlyList<CompType> aTypes, int aIndex, int aStart, int count, IReadOnlyList<CompType> bTypes, int bIndex, int bStart, HashSet<(int, int)> seen)
     {
         if (aIndex < 0 || bIndex < 0)
         {

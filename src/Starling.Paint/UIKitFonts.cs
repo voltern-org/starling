@@ -3,9 +3,9 @@ using SixLabors.Fonts;
 
 namespace Starling.Paint;
 
-internal static class MacCatalystFonts
+internal static class UIKitFonts
 {
-    // SixLabors.Fonts has no native system font matcher on Mac Catalyst.
+    // Use the system font files when the platform matcher cannot resolve fallback glyphs.
     // Adding files by path reads their names. Glyph data loads on first use.
     public static FontFamily[] LoadFallbackFamilies()
     {

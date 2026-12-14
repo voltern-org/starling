@@ -3,17 +3,17 @@
 using System.Collections.Immutable;
 using System.Numerics;
 using Starling.Js.Runtime;
+using Starling.Wasm;
 
 namespace Starling.Bindings;
 
 /// <summary>
 /// <c>WebAssembly.Tag</c>, <c>WebAssembly.Exception</c> and <c>WebAssembly.JSTag</c>
-/// from the WebAssembly JavaScript Interface. Each tag lives in the realm's Wasmtime
-/// store, so modules can import and export it.
+/// from the WebAssembly JavaScript Interface. The realm's runtime owns each tag.
 /// </summary>
 internal static class WebAssemblyExceptionBinding
 {
-    public static void Install(JsRealm realm, JsObject wasm, WasmRealmState state)
+    public static void Install(JsRealm realm, JsObject wasm, IWasmTags state)
     {
         var tagProto = state.TagPrototype;
         var exceptionProto = state.ExceptionPrototype;
@@ -102,7 +102,7 @@ internal static class WebAssemblyExceptionBinding
         return [.. IdlMarshal.ToSequence(realm, parameters, item => ToValueType(realm, IdlMarshal.ToDomString(realm, item)))];
     }
 
-    private static WasmValueType ToValueType(JsRealm realm, string name) => name switch
+    internal static WasmValueType ToValueType(JsRealm realm, string name) => name switch
     {
         "i32" => WasmValueType.I32,
         "i64" => WasmValueType.I64,
@@ -141,7 +141,7 @@ internal static class WebAssemblyExceptionBinding
         return builder.MoveToImmutable();
     }
 
-    private static WasmPayloadValue ToWebAssemblyValue(JsRealm realm, JsValue value, WasmValueType type) => type switch
+    internal static WasmPayloadValue ToWebAssemblyValue(JsRealm realm, JsValue value, WasmValueType type) => type switch
     {
         WasmValueType.I32 => new WasmPayloadValue.I32(WebAssemblyBinding.ToWasmI32(realm, value)),
         WasmValueType.I64 => new WasmPayloadValue.I64(WebAssemblyBinding.ToWasmI64(realm, value)),
@@ -182,46 +182,79 @@ internal enum WasmValueType
     Other,
 }
 
-/// <summary>A tag object. Its identity is the tag's identity: the Tag object cache
-/// gives each tag in the store one object.</summary>
-internal abstract class WasmTagObject(
-    JsObject prototype,
-    WasmRealmState owner,
-    WasmtimeTag native,
-    ImmutableArray<WasmValueType> parameters) : JsObject(prototype)
+/// <summary>Each runtime gives a tag one script object in its realm.</summary>
+internal abstract class WasmTagObject : JsObject
 {
-    /// <summary>The realm whose store holds the tag.</summary>
-    public WasmRealmState Owner { get; } = owner;
+    private readonly WasmtimeTag? _native;
 
-    /// <summary>The tag in <see cref="Owner"/>'s store. Only that store may use it.</summary>
-    public WasmtimeTag Native { get; } = native;
+    protected WasmTagObject(
+        JsObject prototype, WasmRealmState owner, WasmtimeTag native, ImmutableArray<WasmValueType> parameters)
+        : base(prototype)
+    {
+        Owner = owner;
+        _native = native;
+        Parameters = parameters;
+    }
 
-    public ImmutableArray<WasmValueType> Parameters { get; } = parameters;
+    protected WasmTagObject(
+        JsObject prototype, ManagedWasmState owner, TagObj tag, ImmutableArray<WasmValueType> parameters)
+        : base(prototype)
+    {
+        ManagedOwner = owner;
+        ManagedTag = tag;
+        Parameters = parameters;
+    }
+
+    public WasmRealmState? Owner { get; }
+    public WasmtimeTag Native => _native ?? throw new InvalidOperationException("This tag has no Wasmtime handle.");
+    public ManagedWasmState? ManagedOwner { get; }
+    public TagObj? ManagedTag { get; }
+
+    public ImmutableArray<WasmValueType> Parameters { get; }
 }
 
 /// <summary>Any tag but <c>WebAssembly.JSTag</c>: made by <c>new WebAssembly.Tag</c> or defined by a module.</summary>
-internal sealed class WasmUserTagObject(
-    JsObject prototype,
-    WasmRealmState owner,
-    WasmtimeTag native,
-    ImmutableArray<WasmValueType> parameters) : WasmTagObject(prototype, owner, native, parameters);
+internal sealed class WasmUserTagObject : WasmTagObject
+{
+    public WasmUserTagObject(
+        JsObject prototype, WasmRealmState owner, WasmtimeTag native, ImmutableArray<WasmValueType> parameters)
+        : base(prototype, owner, native, parameters)
+    {
+    }
+
+    public WasmUserTagObject(
+        JsObject prototype, ManagedWasmState owner, TagObj tag, ImmutableArray<WasmValueType> parameters)
+        : base(prototype, owner, tag, parameters)
+    {
+    }
+}
 
 /// <summary><c>WebAssembly.JSTag</c>: the tag of a JavaScript value thrown through wasm.
 /// Script cannot build an exception with it.</summary>
-internal sealed class WasmJsTagObject(JsObject prototype, WasmRealmState owner, WasmtimeTag native)
-    : WasmTagObject(prototype, owner, native, [WasmValueType.ExternRef]);
+internal sealed class WasmJsTagObject : WasmTagObject
+{
+    public WasmJsTagObject(JsObject prototype, WasmRealmState owner, WasmtimeTag native)
+        : base(prototype, owner, native, [WasmValueType.ExternRef])
+    {
+    }
+
+    public WasmJsTagObject(JsObject prototype, ManagedWasmState owner, TagObj tag)
+        : base(prototype, owner, tag, [WasmValueType.ExternRef])
+    {
+    }
+}
 
 internal sealed class WasmExceptionObject : JsObject
 {
     private WasmExceptionNative _native;
 
-    /// <summary>An exception that script made. Its Wasmtime exception is made when it first enters wasm.</summary>
+    /// <summary>An exception from script or the managed runtime.</summary>
     public WasmExceptionObject(JsObject prototype, WasmUserTagObject tag, ImmutableArray<WasmPayloadValue> payload)
         : this(prototype, tag, payload, WasmExceptionNative.NotInWasm.Instance)
     {
     }
 
-    /// <summary>An exception that left wasm.</summary>
+    /// <summary>An exception that left Wasmtime.</summary>
     public WasmExceptionObject(
         JsObject prototype, WasmUserTagObject tag, ImmutableArray<WasmPayloadValue> payload, WasmExnRoot native)
         : this(prototype, tag, payload, new WasmExceptionNative.InWasm(native))
@@ -265,14 +298,14 @@ internal sealed class WasmExceptionObject : JsObject
     }
 }
 
-/// <summary>Whether an Exception object has a Wasmtime exception yet.</summary>
+/// <summary>Whether an Exception object has a Wasmtime exception.</summary>
 internal abstract record WasmExceptionNative
 {
     private WasmExceptionNative()
     {
     }
 
-    /// <summary>Script made the exception and it has not entered wasm.</summary>
+    /// <summary>No Wasmtime handle exists for the exception.</summary>
     public sealed record NotInWasm : WasmExceptionNative
     {
         public static readonly NotInWasm Instance = new();
@@ -327,7 +360,7 @@ internal abstract record WasmPayloadValue
     }
 
     /// <summary>A value from wasm that has no script form in Starling: a v128, an exnref,
-    /// or a non-null funcref. Its Wasmtime exception still carries it.</summary>
+    /// or a non-null funcref. The runtime preserves the value on rethrow.</summary>
     public sealed record Opaque : WasmPayloadValue
     {
         public override JsValue ToJsValue(JsRealm realm) =>

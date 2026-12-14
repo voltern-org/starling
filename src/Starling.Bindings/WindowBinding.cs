@@ -340,7 +340,7 @@ public static class WindowBinding
         // 14) CSS Font Loading 3: document.fonts (FontFaceSet) + FontFace ctor.
         FontFaceBinding.Install(runtime, document, options.HttpClient);
 
-        // 15) Small WebAssembly JS API spike backed by Wasmtime.NET.
+        // 15) WebAssembly JavaScript API.
         WebAssemblyBinding.Install(runtime);
 
         // 16) Members that Web IDL describes in full: constants, event handler

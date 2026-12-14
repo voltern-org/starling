@@ -14,6 +14,7 @@
     <ProjectReference Include="..\Starling.Js.Hosting\Starling.Js.Hosting.csproj" />
     <ProjectReference Include="..\Starling.Net\Starling.Net.csproj" />
     <ProjectReference Include="..\Starling.Url\Starling.Url.csproj" />
+    <ProjectReference Include="..\Starling.Wasm\Starling.Wasm.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Wasmtime" />

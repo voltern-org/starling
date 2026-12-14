@@ -2,6 +2,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace Starling.Wasm;
 
@@ -68,8 +69,34 @@ public sealed class WasmStore : IDisposable
     public WasmInstance Instantiate(ReadOnlyMemory<byte> binary, WasmEdition edition = WasmEdition.Core10) =>
         Define(binary, edition).Instantiate();
 
-    internal WasmInstance Link(ModuleImage image)
+    object Resolve(ImportDesc import)
     {
+        if (!modules.TryGetValue(import.Module, out var source) ||
+            !source.Exports.TryGetValue(import.Name, out var export) || export.Kind != import.Kind)
+        {
+            throw new UnlinkableException("unknown import");
+        }
+
+        return export.Kind switch
+        {
+            ExternalKind.Func => source.Funcs[export.Index],
+            ExternalKind.Table => source.Tables[export.Index],
+            ExternalKind.Memory => source.Memories[export.Index],
+            ExternalKind.Global => source.Globals[export.Index],
+            ExternalKind.Tag => source.Tags[export.Index],
+            _ => throw new UnlinkableException("unknown import"),
+        };
+    }
+
+    // Script resolves imports in declaration order, including duplicate names with distinct getters.
+    internal WasmInstance Link(ModuleImage image, object[]? imports = null, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (imports is not null && imports.Length != image.Imports.Length)
+        {
+            throw new UnlinkableException("wrong number of imports");
+        }
+
         var funcs = new FuncObj[image.FuncTypes.Length];
         var globals = new GlobalInst[image.Globals.Length];
         var tables = new TableInst[image.TableTypes.Length];
@@ -77,19 +104,13 @@ public sealed class WasmStore : IDisposable
         var tags = new TagObj[image.TagTypes.Length];
         int func = 0, tableIndex = 0, memoryIndex = 0, global = 0, tag = 0;
 
-        foreach (var import in image.Imports)
+        for (int i = 0; i < image.Imports.Length; i++)
         {
-            if (!modules.TryGetValue(import.Module, out var source) ||
-                !source.Exports.TryGetValue(import.Name, out var export) ||
-                export.Kind != import.Kind)
-            {
-                throw new UnlinkableException("unknown import");
-            }
-
+            var import = image.Imports[i];
+            var value = imports is null ? Resolve(import) : imports[i];
             switch (import.Kind)
             {
-                case ExternalKind.Func:
-                    var imported = source.Funcs[export.Index];
+                case ExternalKind.Func when value is FuncObj imported:
                     bool funcMatch = image.Edition >= WasmEdition.Core30
                         ? WasmTypes.Canonical(imported.Instance.Module.Types, imported.TypeIndex, image.Types, import.TypeIndex)
                         : image.FuncTypes[func].Equals(imported.Type);
@@ -100,14 +121,8 @@ public sealed class WasmStore : IDisposable
 
                     funcs[func++] = imported;
                     break;
-                case ExternalKind.Table:
-                    if (export.Index >= source.Tables.Length)
-                    {
-                        throw new UnlinkableException("unknown import");
-                    }
-
-                    var importedTable = source.Tables[export.Index];
-                    if (!WasmTypes.Equivalent(source.Module.Types, importedTable.ElemValue, image.Types, import.ElemValue) ||
+                case ExternalKind.Table when value is TableInst importedTable:
+                    if (!WasmTypes.Equivalent(importedTable.Types, importedTable.ElemValue, image.Types, import.ElemValue) ||
                         importedTable.Index64 != import.Limits.Index64 ||
                         !Compatible(importedTable.Min, importedTable.Max, import.Limits))
                     {
@@ -116,13 +131,7 @@ public sealed class WasmStore : IDisposable
 
                     tables[tableIndex++] = importedTable;
                     break;
-                case ExternalKind.Memory:
-                    if (export.Index >= source.Memories.Length)
-                    {
-                        throw new UnlinkableException("unknown import");
-                    }
-
-                    var importedMemory = source.Memories[export.Index];
+                case ExternalKind.Memory when value is MemoryInst importedMemory:
                     if (importedMemory.Index64 != import.Limits.Index64 ||
                         !Compatible(importedMemory.Min, importedMemory.Max, import.Limits))
                     {
@@ -131,29 +140,18 @@ public sealed class WasmStore : IDisposable
 
                     memories[memoryIndex++] = importedMemory;
                     break;
-                case ExternalKind.Global:
-                    var importedGlobal = source.Globals[export.Index];
+                case ExternalKind.Global when value is GlobalInst importedGlobal:
                     if (importedGlobal.Mutable != import.Global.Mutable ||
                         !(importedGlobal.Mutable
-                            ? WasmTypes.Equivalent(source.Module.Types, importedGlobal.ValueType, image.Types, import.Global.Value)
-                            : WasmTypes.Assignable(source.Module.Types, importedGlobal.ValueType, image.Types, import.Global.Value)))
+                            ? WasmTypes.Equivalent(importedGlobal.Types, importedGlobal.ValueType, image.Types, import.Global.Value)
+                            : WasmTypes.Assignable(importedGlobal.Types, importedGlobal.ValueType, image.Types, import.Global.Value)))
                     {
                         throw new UnlinkableException("incompatible import type");
                     }
 
                     globals[global++] = importedGlobal;
                     break;
-                case ExternalKind.Tag:
-                    if (export.Index >= source.Tags.Length)
-                    {
-                        throw new UnlinkableException("unknown import");
-                    }
-
-                    var importedTag = source.Tags[export.Index];
-                    var expect = import.TypeIndex >= 0 && import.TypeIndex < image.Types.Length &&
-                        image.Types[import.TypeIndex].Kind == CompKind.Func
-                        ? image.Types[import.TypeIndex].Func
-                        : new FuncType();
+                case ExternalKind.Tag when value is TagObj importedTag:
                     if (!WasmTypes.Canonical(importedTag.Types, importedTag.TypeIndex, image.Types, import.TypeIndex))
                     {
                         throw new UnlinkableException("incompatible import type");
@@ -161,6 +159,8 @@ public sealed class WasmStore : IDisposable
 
                     tags[tag++] = importedTag;
                     break;
+                default:
+                    throw new UnlinkableException("incompatible import type");
             }
         }
 
@@ -179,39 +179,26 @@ public sealed class WasmStore : IDisposable
 
         for (int i = 0; i < image.DefinedTables.Length; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var tableLimits = image.DefinedTables[i];
-            if (tableLimits.Min > (ulong)Array.MaxLength)
+            var elems = TableInst.Allocate(tableLimits.Min);
+            var bottom = WasmTypes.NullBottom(image.Types, image.DefinedTableValues[i]);
+            Array.Fill(elems, new Slot { NullHeap = bottom });
+            tables[tableIndex++] = new TableInst
             {
-                throw new UnlinkableException("out of memory");
-            }
-
-            try
-            {
-                var elems = new Slot[(int)tableLimits.Min];
-                var bottom = WasmTypes.NullBottom(image.Types, image.DefinedTableValues[i]);
-                for (int n = 0; n < elems.Length; n++)
-                {
-                    elems[n].NullHeap = bottom;
-                }
-
-                tables[tableIndex++] = new TableInst
-                {
-                    Elems = elems,
-                    ElemType = image.DefinedTableTypes[i],
-                    ElemValue = image.DefinedTableValues[i],
-                    Min = tableLimits.Min,
-                    Max = tableLimits.Max,
-                    Index64 = tableLimits.Index64,
-                };
-            }
-            catch (OutOfMemoryException)
-            {
-                throw new UnlinkableException("out of memory");
-            }
+                Types = image.Types,
+                Elems = elems,
+                ElemType = image.DefinedTableTypes[i],
+                ElemValue = image.DefinedTableValues[i],
+                Min = tableLimits.Min,
+                Max = tableLimits.Max,
+                Index64 = tableLimits.Index64,
+            };
         }
 
         for (int i = 0; i < image.DefinedMemories.Length; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var memoryLimits = image.DefinedMemories[i];
             memories[memoryIndex++] = new MemoryInst
             {
@@ -239,10 +226,11 @@ public sealed class WasmStore : IDisposable
             var init = image.DefinedGlobals[i];
             globals[image.GlobalImports + i] = new GlobalInst
             {
+                Types = image.Types,
                 Type = init.Type.Type,
                 Mutable = init.Type.Mutable,
                 ValueType = init.Type.Value,
-                Value = Eval(instance, init.Expr),
+                Value = Eval(instance, init.Expr, cancellationToken),
             };
         }
 
@@ -253,12 +241,8 @@ public sealed class WasmStore : IDisposable
                 continue;
             }
 
-            var fill = Eval(instance, init);
-            var items = tables[image.TableImports + i].Elems;
-            for (int n = 0; n < items.Length; n++)
-            {
-                items[n] = fill;
-            }
+            var fill = Eval(instance, init, cancellationToken);
+            Array.Fill(tables[image.TableImports + i].Elems, fill);
         }
 
         var elemSlots = new Slot[image.Elements.Length][];
@@ -272,10 +256,10 @@ public sealed class WasmStore : IDisposable
                 elemSlots[i] = [];
                 continue;
             }
-            elemSlots[i] = ResolveElems(instance, funcs, segment);
+            elemSlots[i] = ResolveElems(instance, funcs, segment, cancellationToken);
             if (segment.Mode == 0)
             {
-                elemAt[i] = Eval(instance, segment.Offset).Lo;
+                elemAt[i] = Eval(instance, segment.Offset, cancellationToken).Lo;
             }
         }
         var dataAt = new ulong[image.Data.Length];
@@ -283,7 +267,7 @@ public sealed class WasmStore : IDisposable
         {
             if (image.Data[i].Mode == 0)
             {
-                dataAt[i] = Eval(instance, image.Data[i].Offset).Lo;
+                dataAt[i] = Eval(instance, image.Data[i].Offset, cancellationToken).Lo;
             }
         }
 
@@ -380,7 +364,8 @@ public sealed class WasmStore : IDisposable
 
         if (image.Start is int start)
         {
-            var exec = new Exec(instance) { Initializing = true };
+            cancellationToken.ThrowIfCancellationRequested();
+            var exec = new Exec(instance, cancellationToken, script: imports is not null) { Initializing = true };
             exec.Call(funcs[start]);
             exec.Run();
         }
@@ -456,14 +441,14 @@ public sealed class WasmStore : IDisposable
         throw new UnlinkableException(memory ? "data segment does not fit" : "elements segment does not fit");
     }
 
-    static Slot[] ResolveElems(WasmInstance instance, FuncObj[] funcs, ElementSegment segment)
+    static Slot[] ResolveElems(WasmInstance instance, FuncObj[] funcs, ElementSegment segment, CancellationToken cancellationToken)
     {
         if (segment.Exprs.Length > 0)
         {
             var slots = new Slot[segment.Exprs.Length];
             for (int i = 0; i < slots.Length; i++)
             {
-                slots[i] = Eval(instance, segment.Exprs[i]);
+                slots[i] = Eval(instance, segment.Exprs[i], cancellationToken);
             }
 
             return slots;
@@ -477,9 +462,9 @@ public sealed class WasmStore : IDisposable
         return indexed;
     }
 
-    internal static Slot Eval(WasmInstance instance, Compiled code)
+    internal static Slot Eval(WasmInstance instance, Compiled code, CancellationToken cancellationToken = default)
     {
-        var exec = new Exec(instance);
+        var exec = new Exec(instance, cancellationToken);
         exec.Enter(instance, code);
         exec.Run();
         return exec.PopSlot();
@@ -562,15 +547,29 @@ public sealed class WasmInstance
             ? new WasmMemory(Memories[export.Index])
             : null;
 
-    internal WasmValue[] Invoke(FuncObj func, ReadOnlySpan<WasmValue> args)
+    internal static FuncObj HostFunction(ModuleImage image, int typeIndex, WasmHostCallback callback)
     {
+        var signature = new ModuleImage { Types = image.Types, Edition = image.Edition };
+        return new HostFunc
+        {
+            Instance = new WasmInstance(signature, [], [], [], [], []),
+            Type = image.Types[typeIndex].Func,
+            TypeIndex = typeIndex,
+            Callback = callback,
+            CatchWasmExceptions = true,
+        };
+    }
+
+    internal WasmValue[] Invoke(FuncObj func, ReadOnlySpan<WasmValue> args, CancellationToken cancellationToken = default, bool script = false)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         var type = func.Type;
         if (args.Length != type.Params.Length)
         {
             throw new InvalidOperationException("argument count");
         }
 
-        var exec = new Exec(this);
+        var exec = new Exec(this, cancellationToken, script);
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i].Type != WasmTypes.Concrete(type.Params[i]))
@@ -700,6 +699,8 @@ sealed class GuestFunc : FuncObj
 sealed class HostFunc : FuncObj
 {
     public required WasmHostCallback Callback;
+    // Public plugin callbacks propagate exceptions to their caller, including nested wasm calls.
+    public bool CatchWasmExceptions;
 }
 
 sealed class TagObj
@@ -717,6 +718,7 @@ sealed class ExnObj(TagObj tag, Slot[] args)
 
 sealed class GlobalInst
 {
+    public CompType[] Types = [];
     public ValType Type;
     public bool Mutable;
     public VTy ValueType;
@@ -725,12 +727,62 @@ sealed class GlobalInst
 
 sealed class TableInst
 {
+    public CompType[] Types = [];
     public required Slot[] Elems;
     public ValType ElemType;
     public VTy ElemValue;
     public ulong Min;
     public ulong? Max;
     public bool Index64;
+
+    public static Slot[] Allocate(ulong size)
+    {
+        // Use the same byte limit as linear memory. Each element holds a complete slot.
+        if (size > (ulong)(Array.MaxLength / Unsafe.SizeOf<Slot>()))
+        {
+            throw new UnlinkableException("out of memory");
+        }
+
+        try
+        {
+            return new Slot[(int)size];
+        }
+        catch (OutOfMemoryException)
+        {
+            throw new UnlinkableException("out of memory");
+        }
+    }
+
+    public bool TryGrow(ulong delta, Slot value, out ulong previous)
+    {
+        previous = (ulong)Elems.Length;
+        if (delta == 0)
+        {
+            return true;
+        }
+
+        ulong size = previous + delta;
+        if (size < previous || Max is ulong max && size > max)
+        {
+            return false;
+        }
+
+        Slot[] grown;
+        try
+        {
+            grown = Allocate(size);
+        }
+        catch (UnlinkableException)
+        {
+            return false;
+        }
+
+        Elems.CopyTo(grown, 0);
+        grown.AsSpan(Elems.Length).Fill(value);
+        Elems = grown;
+        Min = size;
+        return true;
+    }
 }
 
 sealed class MemoryInst
@@ -740,13 +792,51 @@ sealed class MemoryInst
     public ulong? Max;
     public bool Index64;
     public ulong Pages => (ulong)Data.Length / 65536;
+    public Action? Grew { get; set; }
+
+    public bool TryGrow(ulong delta, out ulong previous)
+    {
+        previous = Pages;
+        if (delta != 0)
+        {
+            ulong pages = previous + delta;
+            ulong cap = Index64 ? 1UL << 48 : 65536;
+            if (pages < previous || pages > cap || Max is ulong max && pages > max)
+            {
+                return false;
+            }
+
+            byte[] next;
+            try
+            {
+                next = WasmStore.Allocate(pages);
+            }
+            catch (UnlinkableException)
+            {
+                return false;
+            }
+
+            Data.CopyTo(next, 0);
+            Data = next;
+            Min = pages;
+        }
+
+        // JavaScript also detaches the old buffer after a successful grow by zero.
+        Grew?.Invoke();
+        return true;
+    }
 }
 
-sealed partial class Exec(WasmInstance entry)
+sealed partial class Exec(WasmInstance entry, CancellationToken cancellationToken = default, bool script = false)
 {
     // A frame costs 32 units plus 8 for each local. Frames live on the heap, so this
     // bounds the memory that guest recursion can take, not the CLR stack.
-    const int CallBudget = 512 * 1024;
+    // Script can re-enter a different realm. Charge every suspended caller to the same
+    // thread until its callback returns. Standalone plugin calls keep their own limit.
+    [ThreadStatic]
+    static int suspendedCost;
+
+    readonly int callBudget = script ? 4 * 1024 * 1024 - suspendedCost : 512 * 1024;
     const ulong CanonF32 = 0x7FC0_0000;
     const ulong CanonF64 = 0x7FF8_0000_0000_0000;
 
@@ -791,8 +881,14 @@ sealed partial class Exec(WasmInstance entry)
     }
 
     // Runs a host function in place: it takes its arguments from the stack and leaves its results there.
-    void CallHost(HostFunc func)
+    void CallHost(HostFunc func, bool tail = false)
     {
+        // A callback can re-enter the interpreter on the same native stack.
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw new ExhaustionException();
+        }
+
         var type = func.Type;
         var arguments = new WasmValue[type.Params.Length];
         for (int i = arguments.Length - 1; i >= 0; i--)
@@ -801,7 +897,34 @@ sealed partial class Exec(WasmInstance entry)
         }
 
         var results = new WasmValue[type.Results.Length];
-        func.Callback(fp >= 0 ? frames[fp].Inst : entry, arguments, results);
+        var caller = fp >= 0 ? frames[fp].Inst : entry;
+        if (tail)
+        {
+            // A tail call also removes the caller's exception handlers.
+            Return(frames[fp], 0);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        int previousCost = suspendedCost;
+        try
+        {
+            if (func.CatchWasmExceptions)
+            {
+                suspendedCost += used;
+            }
+
+            func.Callback(caller, arguments, results);
+        }
+        catch (UncaughtException ex) when (func.CatchWasmExceptions && ex.Exn is not null)
+        {
+            Raise(ex.Exn);
+            return;
+        }
+        finally
+        {
+            suspendedCost = previousCost;
+        }
+
         for (int i = 0; i < results.Length; i++)
         {
             if (results[i].Type != WasmTypes.Concrete(type.Results[i]))
@@ -826,7 +949,7 @@ sealed partial class Exec(WasmInstance entry)
         var module = func.Instance.Module;
         var body = module.Bodies[guest.Index - module.FuncImports];
         int cost = body.Locals * 8 + 32;
-        if (used + cost > CallBudget)
+        if (cost > callBudget - used)
         {
             throw new ExhaustionException();
         }
@@ -867,6 +990,7 @@ sealed partial class Exec(WasmInstance entry)
     {
         while (fp >= 0)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var frame = frames[fp];
             var ins = frame.Code[pc];
             pc++;
@@ -1138,8 +1262,7 @@ sealed partial class Exec(WasmInstance entry)
     {
         if (func is HostFunc host)
         {
-            CallHost(host);
-            Return(frame, host.Type.Results.Length);
+            CallHost(host, tail: true);
             return;
         }
 
@@ -1148,7 +1271,7 @@ sealed partial class Exec(WasmInstance entry)
         var body = module.Bodies[guest.Index - module.FuncImports];
         int cost = body.Locals * 8 + 32;
         used -= frame.Cost;
-        if (used + cost > CallBudget)
+        if (cost > callBudget - used)
         {
             throw new ExhaustionException();
         }
@@ -1245,7 +1368,7 @@ sealed partial class Exec(WasmInstance entry)
 
                         if (clause.Kind is 1 or 3)
                         {
-                            PushSlot(new Slot { Ref = new ExnObj(exn.Tag, exn.Args) });
+                            PushSlot(new Slot { Ref = exn });
                         }
                     }
                     pc = branch.Pc;
@@ -1261,7 +1384,7 @@ sealed partial class Exec(WasmInstance entry)
                 pc = back;
             }
         }
-        throw new UncaughtException();
+        throw new UncaughtException(exn);
     }
 
     void Branch(Frame frame, int target, int arity, int height)
@@ -1374,40 +1497,8 @@ sealed partial class Exec(WasmInstance entry)
     void Grow(MemoryInst memory)
     {
         ulong delta = memory.Index64 ? Pop() : PopU32();
-        ulong old = memory.Pages;
-        ulong fail = memory.Index64 ? ulong.MaxValue : 0xFFFF_FFFF;
-        if (delta == 0)
-        {
-            Push(old);
-            return;
-        }
-        if (old + delta < old)
-        {
-            Push(fail);
-            return;
-        }
-        ulong pages = old + delta;
-        ulong cap = memory.Index64 ? 1UL << 48 : 65536;
-        if (pages > cap || memory.Max is ulong max && pages > max)
-        {
-            Push(fail);
-            return;
-        }
-        byte[] next;
-        try { next = WasmStore.Allocate(pages); }
-        catch (UnlinkableException)
-        {
-            Push(fail);
-            return;
-        }
-        if (memory.Data.Length > 0)
-        {
-            Buffer.BlockCopy(memory.Data, 0, next, 0, memory.Data.Length);
-        }
-
-        memory.Data = next;
-        memory.Min = pages;
-        Push(old);
+        ulong fail = memory.Index64 ? ulong.MaxValue : uint.MaxValue;
+        Push(memory.TryGrow(delta, out ulong previous) ? previous : fail);
     }
 
     void Numeric(byte op)
@@ -2020,36 +2111,8 @@ sealed partial class Exec(WasmInstance entry)
     {
         var table = frame.Inst.Tables[index];
         ulong delta = table.Index64 ? Pop() : PopU32();
-        var fill = PopSlot();
-        ulong old = (ulong)table.Elems.Length;
-        ulong fail = table.Index64 ? ulong.MaxValue : 0xFFFF_FFFF;
-        if (delta == 0)
-        {
-            Push(old);
-            return;
-        }
-        if (old + delta < old || table.Max is ulong max && old + delta > max || old + delta > (ulong)Array.MaxLength)
-        {
-            Push(fail);
-            return;
-        }
-        try
-        {
-            var grown = new Slot[old + delta];
-            Array.Copy(table.Elems, grown, table.Elems.Length);
-            for (ulong n = old; n < old + delta; n++)
-            {
-                grown[n] = fill;
-            }
-
-            table.Elems = grown;
-            table.Min = old + delta;
-            Push(old);
-        }
-        catch (OutOfMemoryException)
-        {
-            Push(fail);
-        }
+        ulong fail = table.Index64 ? ulong.MaxValue : uint.MaxValue;
+        Push(table.TryGrow(delta, PopSlot(), out ulong previous) ? previous : fail);
     }
 
     void TableFill(Frame frame, int index)
