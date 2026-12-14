@@ -16,6 +16,8 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
     private const double MaxShadowOffset = 3e7;
 
     private readonly ImageSharpCanvasRasterizer _rasterizer;
+    private Queue<FillMask>? _masks;
+    private int _maskBytes;
     private byte[] _pixels;
     private readonly bool _opaque;
     private ImageVersion _version = ImageVersion.Create();
@@ -53,7 +55,41 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
         }
 
         var intersection = rule == CanvasFillRule.Evenodd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero;
-        Draw(shape.Bounds, area => CanvasCoverage.Fill(area, shape, intersection), CanvasSampler.Create(paint, state.Transform, state.ImageFilter), state);
+        Draw(shape.Bounds, area => FillCoverage(area, path, shape, intersection), CanvasSampler.Create(paint, state.Transform, state.ImageFilter), state);
+    }
+
+    private sealed record FillMask(CanvasPath Path, IntersectionRule Rule, CanvasCoverage Coverage, int Bytes);
+
+    private CanvasCoverage FillCoverage(Rectangle area, CanvasPath path, IPath shape, IntersectionRule rule)
+    {
+        // Device paths already include the transform. A mask depends on geometry, not paint or clip.
+        var budget = Math.Min(2L * _pixels.Length, 4 * 1024 * 1024);
+        var pixels = (long)area.Width * area.Height;
+        var bytes = pixels + path.Points.Count * sizeof(double) + path.Verbs.Count * sizeof(int);
+        if (!OperatingSystem.IsBrowser() || bytes > budget || pixels < 4096)
+        {
+            return CanvasCoverage.Fill(area, shape, rule);
+        }
+
+        _masks ??= new();
+        foreach (var mask in _masks)
+        {
+            if (mask.Coverage.Area == area && mask.Rule == rule && mask.Path.Verbs.SequenceEqual(path.Verbs)
+                && mask.Path.Points.SequenceEqual(path.Points))
+            {
+                return mask.Coverage;
+            }
+        }
+
+        var coverage = CanvasCoverage.Fill(area, shape, rule);
+        while (_maskBytes + bytes > budget || _masks.Count >= 32)
+        {
+            _maskBytes -= _masks.Dequeue().Bytes;
+        }
+
+        _masks.Enqueue(new FillMask(path.Copy(), rule, coverage, (int)bytes));
+        _maskBytes += (int)bytes;
+        return coverage;
     }
 
     public void Stroke(CanvasPath path, CanvasStrokeStyle style, CanvasPaint paint, CanvasDrawState state)

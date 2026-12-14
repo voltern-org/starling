@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
 using Starling.Common.Canvas;
 using Starling.Paint.Compositing;
 using Starling.Paint.DisplayList;
@@ -29,6 +31,11 @@ internal abstract class CanvasLayer(Rectangle area)
 /// <summary>A paint sampled where a shape covers the pixels.</summary>
 internal sealed class CoverageLayer(CanvasCoverage coverage, CanvasSampler sampler) : CanvasLayer(coverage.Area)
 {
+    public bool IsPaintConstantAcrossRow => sampler.IsConstantAcrossRow;
+
+    public ReadOnlySpan<byte> RowCoverage(int x, int y, int width) =>
+        coverage.Alpha.AsSpan((y - Area.Y) * Area.Width + x - Area.X, width);
+
     /// <summary>The source alpha as a byte, for the shadow of the layer.</summary>
     public byte Alpha(int x, int y)
     {
@@ -99,10 +106,20 @@ internal static class CanvasCompositor
         var ga = (float)globalAlpha;
         var clipCoverage = clip is null ? default : clip.Coverage.Span;
         var la = layer.Area;
+        var rows = op == CanvasCompositeOperation.SourceOver && ga == 1 && clip is null
+            && layer is CoverageLayer { IsPaintConstantAcrossRow: true } coverage ? coverage : null;
         for (var y = area.Top; y < area.Bottom; y++)
         {
+            var row = rows is null ? default : rows.RowCoverage(area.Left, y, area.Width);
             for (var x = area.Left; x < area.Right; x++)
             {
+                var d = (y * width + x) * 4;
+                // Store still clears hidden RGB on transparent destinations written by putImageData.
+                if (!row.IsEmpty && row[x - area.Left] == 0 && target[d + 3] != 0)
+                {
+                    continue;
+                }
+
                 var keep = clip is null ? 1f : clipCoverage[y * width + x] / 255f;
                 if (keep <= 0)
                 {
@@ -119,7 +136,18 @@ internal static class CanvasCompositor
                     sa *= ga;
                 }
 
-                var d = (y * width + x) * 4;
+                // Only full coverage can replace the destination. Blend antialiased edges normally.
+                if (!row.IsEmpty && sa == 1 && row[x - area.Left] == byte.MaxValue)
+                {
+                    var remaining = row[(x - area.Left)..];
+                    var end = remaining.IndexOfAnyExcept(byte.MaxValue);
+                    var count = end < 0 ? remaining.Length : end;
+                    var color = new Rgba32(ToByte(sr), ToByte(sg), ToByte(sb), byte.MaxValue);
+                    MemoryMarshal.Cast<byte, Rgba32>(target.AsSpan(d, count * 4)).Fill(color);
+                    x += count - 1;
+                    continue;
+                }
+
                 var da = target[d + 3] / 255f;
                 var dr = target[d] / 255f * da;
                 var dg = target[d + 1] / 255f * da;

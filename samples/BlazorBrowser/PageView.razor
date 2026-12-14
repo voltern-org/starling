@@ -1,5 +1,7 @@
 @using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
 @using Starling.Blazor
+@inject IJSRuntime JS
 
 <nav aria-label="Page controls">
     <strong>Landscape.html</strong>
@@ -8,7 +10,7 @@
 </nav>
 <section>
     <div hidden="@source">
-        <StarlingView @key="revision" Html="@Document" Width="@Width" Height="@Height"
+        <StarlingView Revision="@revision" Html="@Document" Width="@Width" Height="@Height"
                       Label="Next landscape" FrameChanged="next => frame = next" />
     </div>
     @if (source)
@@ -21,11 +23,30 @@
     <span>@Width × @Height px</span>
     @if (frame is not null)
     {
-        <a download="Landscape.png" href="@frame.PngDataUrl">Save PNG ↓</a>
+        @if (OperatingSystem.IsBrowser())
+        {
+            <button @onclick="SaveAsync">Save PNG ↓</button>
+        }
+        else
+        {
+            <a download="Landscape.png" href="@frame.PngDataUrl">Save PNG ↓</a>
+        }
     }
 </footer>
 
 @code {
+    private async Task SaveAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("saveLandscape", frame!.PngDataUrl);
+        }
+        catch (JSDisconnectedException)
+        {
+            // The document closed before the download started.
+        }
+    }
+
     private const int Width = 960;
     private const int Height = 480;
     private static readonly string Document = ReadDocument();

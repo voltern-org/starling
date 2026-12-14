@@ -225,6 +225,33 @@ internal sealed partial class ImageSharpBackend : IDisposable
     }
 
 
+    // A native-size opaque image at the start of a replay replaces every background pixel.
+    private static bool TryCopyBackground(Image<Rgba32> target, DisplayItem item)
+    {
+        if (!BitConverter.IsLittleEndian || item is not DrawImage { SourceRect: null, Bounds.X: 0, Bounds.Y: 0 } image
+            || image.Bounds.Width != target.Width || image.Bounds.Height != target.Height
+            || image.Source.Width != target.Width || image.Source.Height != target.Height)
+        {
+            return false;
+        }
+
+        using var source = image.Source.BorrowPixels();
+        if (MemoryMarshal.Cast<byte, uint>(source.Pixels.Span).ContainsAnyExceptInRange(0xff000000u, uint.MaxValue))
+        {
+            return false;
+        }
+
+        target.ProcessPixelRows(rows =>
+        {
+            var pixels = MemoryMarshal.Cast<byte, Rgba32>(source.Pixels.Span);
+            for (var y = 0; y < rows.Height; y++)
+            {
+                pixels.Slice(y * rows.Width, rows.Width).CopyTo(rows.GetRowSpan(y));
+            }
+        });
+        return true;
+    }
+
     /// <summary>
     /// Applies item at <paramref name="idx"/> to <paramref name="canvas"/> and
     /// returns the next index to process. For most items this is idx+1; for

@@ -2,6 +2,24 @@
 namespace Starling.Blazor;
 
 /// <summary>A snapshot that remains valid after the page session closes.</summary>
-/// <param name="Title">The document title, or null if the page has no title.</param>
-/// <param name="PngDataUrl">A PNG data URL suitable for an image or download link.</param>
-public sealed record StarlingFrame(string? Title, string PngDataUrl);
+public sealed record StarlingFrame(string? Title, string PngDataUrl)
+{
+    private readonly Lazy<string> png = new(() => PngDataUrl);
+
+    internal StarlingFrame(string? title, Func<string> encode) : this(title, string.Empty)
+    {
+        png = new(encode);
+    }
+
+    /// <summary>Encodes the snapshot on first access.</summary>
+    public string PngDataUrl
+    {
+        get => png.Value;
+        init => png = new(() => value);
+    }
+
+    public bool Equals(StarlingFrame? other) => ReferenceEquals(this, other) ||
+        (other is not null && Title == other.Title && PngDataUrl == other.PngDataUrl);
+
+    public override int GetHashCode() => HashCode.Combine(Title, PngDataUrl);
+}

@@ -138,6 +138,11 @@ internal sealed partial class ImageSharpBackend
     private void PaintSurface(Image<Rgba32> image, IReadOnlyList<DisplayItem> items, int start, int end, Matrix2D origin,
         LayoutRect target, float scale, DisposableBag pendingImageSources)
     {
+        if (start < end && origin.IsIdentity && scale == 1 && TryCopyBackground(image, items[start]))
+        {
+            start++;
+        }
+
         var transforms = new Stack<Matrix2D>();
         transforms.Push(origin);
         var flushBefore = pendingImageSources.Backdrops?.FlushBefore;

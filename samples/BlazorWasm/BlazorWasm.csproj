@@ -5,6 +5,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" />
     <ProjectReference Include="../../src/Starling.Blazor/Starling.Blazor.csproj" AdditionalProperties="StarlingCpuOnly=true" />
+    <!-- The component's private engine reference does not reach the browser linker. -->
+    <ProjectReference Include="../../src/Starling.Engine/Starling.Engine.csproj" AdditionalProperties="StarlingCpuOnly=true" />
     <Content Include="../BlazorBrowser/PageView.razor" Link="PageView.razor" />
     <EmbeddedResource Include="../BlazorBrowser/Landscape.html" Link="Landscape.html" />
     <Content Include="../BlazorBrowser/wwwroot/app.css" Link="wwwroot/app.css" />

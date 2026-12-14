@@ -49,7 +49,40 @@ internal sealed class CanvasCoverage
     }
 
     public static CanvasCoverage Fill(Rectangle area, IPath path, IntersectionRule rule) =>
-        Rasterize(area, Matrix4x4.Identity, rule, canvas => canvas.Fill(Brushes.Solid(Color.White), path));
+        Rasterize(area, Matrix4x4.Identity, rule, canvas => canvas.Fill(CoverageBrush.Instance, path));
+
+    // Each path paints once onto an empty L8 mask. Its scanline already contains
+    // the result of blending white over black, including antialiased edges.
+    private sealed class CoverageBrush : Brush
+    {
+        public static readonly CoverageBrush Instance = new();
+
+        public override Brush Transform(Matrix4x4 matrix, Rectangle sourceInterest, Rectangle preparedInterest) => this;
+
+        public override BrushRenderer<TPixel> CreateRenderer<TPixel>(Configuration configuration, GraphicsOptions options, int canvasWidth, RectangleF region)
+            => new Renderer<TPixel>(configuration, options, canvasWidth);
+
+        public override bool Equals(Brush? other) => ReferenceEquals(this, other);
+
+        public override int GetHashCode() => typeof(CoverageBrush).GetHashCode();
+
+        private sealed class Renderer<TPixel>(Configuration configuration, GraphicsOptions options, int canvasWidth)
+            : BrushRenderer<TPixel>(configuration, options, canvasWidth) where TPixel : unmanaged, IPixel<TPixel>
+        {
+            public override void Apply(Span<TPixel> destinationRow, ReadOnlySpan<float> scanline, int x, int y, BrushWorkspace<TPixel> workspace)
+            {
+                var white = TPixel.FromRgba32(new Rgba32(255, 255, 255));
+                for (var i = 0; i < scanline.Length; i++)
+                {
+                    var value = scanline[i];
+                    if (value > 0)
+                    {
+                        destinationRow[i] = value >= 1 ? white : TPixel.FromScaledVector4(new Vector4(value, value, value, 1));
+                    }
+                }
+            }
+        }
+    }
 
     /// <summary>The device pixels that <paramref name="bounds"/> touches, as a
     /// whole-pixel rectangle inside <paramref name="limit"/>.</summary>

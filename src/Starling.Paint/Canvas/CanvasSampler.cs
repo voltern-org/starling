@@ -35,6 +35,8 @@ internal abstract class CanvasSampler
 
     public abstract void Sample(double x, double y, out float r, out float g, out float b, out float a);
 
+    public virtual bool IsConstantAcrossRow => false;
+
     private static void Premultiply(CanvasColor c, out float r, out float g, out float b, out float a)
     {
         a = (float)Math.Clamp(c.Alpha, 0, 1);
@@ -48,6 +50,8 @@ internal abstract class CanvasSampler
         private readonly float _r, _g, _b, _a;
 
         public SolidSampler(CanvasColor color) => Premultiply(color, out _r, out _g, out _b, out _a);
+
+        public override bool IsConstantAcrossRow => true;
 
         public override void Sample(double x, double y, out float r, out float g, out float b, out float a)
         {
@@ -109,6 +113,8 @@ internal abstract class CanvasSampler
         private readonly double _dx = paint.X1 - paint.X0;
         private readonly double _dy = paint.Y1 - paint.Y0;
         private readonly double _lengthSquared = (paint.X1 - paint.X0) * (paint.X1 - paint.X0) + (paint.Y1 - paint.Y0) * (paint.Y1 - paint.Y0);
+
+        public override bool IsConstantAcrossRow => _dx == 0 && ToUser == CanvasMatrix.Identity;
 
         public override void Sample(double x, double y, out float r, out float g, out float b, out float a)
         {

@@ -14,6 +14,14 @@
         <header><img src="logo.svg" alt="" width="34" />Starling <span>Blazor WebAssembly</span></header>
         <div id="app">Loading WebAssembly…</div>
     </main>
+    <script>
+        function saveLandscape(url) {
+            const link = document.createElement('a');
+            link.download = 'Landscape.png';
+            link.href = url;
+            link.click();
+        }
+    </script>
     <script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>
 </body>
 </html>
