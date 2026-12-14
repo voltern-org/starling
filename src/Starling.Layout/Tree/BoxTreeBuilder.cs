@@ -967,6 +967,7 @@ internal sealed class BoxTreeBuilder
         if (box.Element is { } e)
         {
             _elementMap.Remove(e);
+            _counterUsers?.Remove(e);
         }
 
         if (box is TextBox text)
