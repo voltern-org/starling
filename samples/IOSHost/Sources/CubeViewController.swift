@@ -287,7 +287,7 @@ final class CubeViewController: UIViewController {
 
 /// One side of the cube: a page and the material that shows its latest frame.
 @MainActor
-private final class CubeFace {
+final class CubeFace {
     /// CSS pixels on each edge of the square page.
     static let edge = 400
     private static let deviceScale = 2.0

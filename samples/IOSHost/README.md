@@ -36,6 +36,18 @@ Both shapes have three effects. The solid bends like jelly when its rate of turn
 
 Each side is a separate engine session, 400 CSS pixels square. SceneKit draws the cube with each page's latest frame as a texture.
 
+## Fly through hyperbolic space
+
+Start the app with `--hyperbolic` to fly through hyperbolic 3-space. The space is filled with right-angled dodecahedra, eight at each corner, which Euclidean space cannot hold. Each cell has the six live pages on its twelve walls, and orange lines mark its edges. URLs after `--hyperbolic` replace the default pages, as for `--cube`.
+
+| Touch | Result |
+| --- | --- |
+| Drag | Turns the camera |
+| Spread or close two fingers | Flies forward or back |
+| Tap | Stops or resumes the slow forward drift |
+
+The pages do not receive touches. The app draws the Klein model of the space, where hyperbolic lines are straight, from a camera at its centre. When the camera leaves a cell, a reflection makes the next cell the central one, so the flight has no end.
+
 ## Requirements
 
 - Xcode with the iOS platform, and [XcodeGen](https://github.com/yonaskolb/XcodeGen)

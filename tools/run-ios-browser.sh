@@ -2,14 +2,15 @@
 # tools/run-ios-browser.sh — run the Swift UIKit sample on an iPhone or iPad.
 # Publishes the engine library when it is missing or older than its sources, then builds, installs and starts the app.
 #
-# Usage: STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> tools/run-ios-browser.sh [url | --cube [url ...] | --sphere [url ...]]
+# Usage: STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> tools/run-ios-browser.sh [url | --cube [url ...] | --sphere [url ...] | --hyperbolic [url ...]]
 #   --cube shows a rotating cube with a page on each side, in place of the browser. --sphere shows a sphere.
+#   --hyperbolic flies through hyperbolic space with the pages on the walls of its cells.
 #   Engine library (Native AOT)  artifacts/ios-browser/lib
 #   App (Xcode release build)    artifacts/ios-browser/build/Build/Products/Release-iphoneos/Starling.app
 set -euo pipefail
 
-if [[ "${1:-}" != --cube && "${1:-}" != --sphere ]] && { (( $# > 1 )) || [[ "${1:-}" == -* ]]; }; then
-    echo "Usage: STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> $0 [url | --cube [url ...] | --sphere [url ...]]" >&2
+if [[ "${1:-}" != --cube && "${1:-}" != --sphere && "${1:-}" != --hyperbolic ]] && { (( $# > 1 )) || [[ "${1:-}" == -* ]]; }; then
+    echo "Usage: STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> $0 [url | --cube [url ...] | --sphere [url ...] | --hyperbolic [url ...]]" >&2
     exit 2
 fi
 : "${STARLING_IOS_TEAM:?Set STARLING_IOS_TEAM to an Apple developer team ID.}"

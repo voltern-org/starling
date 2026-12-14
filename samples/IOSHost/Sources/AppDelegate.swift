@@ -31,6 +31,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             case "--sphere": .sphere
             default: nil
             }
+            if arguments.first == "--hyperbolic" {
+                window.rootViewController = try HyperbolicViewController(urls: Array(arguments.dropFirst()))
+                window.makeKeyAndVisible()
+                return
+            }
             if let shape {
                 window.rootViewController = try CubeViewController(shape: shape, urls: Array(arguments.dropFirst()))
                 window.makeKeyAndVisible()
