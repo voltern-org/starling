@@ -30,6 +30,8 @@ Start the app with `--cube` to show a rotating cube with one live page on each s
 STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> tools/run-ios-browser.sh --cube https://example.com/ https://www.iana.org/
 ```
 
+Start the app with `--sphere` in place of `--cube` to show the six pages on a sphere. Each page covers one sixth of the sphere, and the touches are the same.
+
 Each side is a separate engine session, 400 CSS pixels square. SceneKit draws the cube with each page's latest frame as a texture.
 
 ## Requirements

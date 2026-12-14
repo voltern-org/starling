@@ -2,9 +2,15 @@
 import SceneKit
 import UIKit
 
-/// A rotating cube with one live page on each side.
+/// A rotating solid with one live page on each of six sides.
 @MainActor
 final class CubeViewController: UIViewController {
+    enum Shape {
+        case cube
+        /// A sphere cut into six equal patches, one for each side of the cube it replaces.
+        case sphere
+    }
+
     private static let defaultURLs = [
         "https://example.com/",
         "https://en.wikipedia.org/wiki/Starling",
@@ -37,6 +43,7 @@ final class CubeViewController: UIViewController {
         case held(face: Int, at: CGPoint)
     }
 
+    private let shape: Shape
     private let faces: [CubeFace]
     private let cube = SCNNode()
     private let camera = SCNNode()
@@ -46,7 +53,8 @@ final class CubeViewController: UIViewController {
     private var sceneView: SCNView { view as! SCNView }
 
     /// The sides take `urls` in turn and repeat them. An empty list selects six default pages.
-    init(urls: [String]) throws {
+    init(shape: Shape, urls: [String]) throws {
+        self.shape = shape
         let urls = urls.isEmpty ? CubeViewController.defaultURLs : urls
         faces = try (0..<6).map { try CubeFace(url: urls[$0 % urls.count]) }
         super.init(nibName: nil, bundle: nil)
@@ -58,9 +66,12 @@ final class CubeViewController: UIViewController {
     }
 
     override func loadView() {
-        let box = SCNBox(width: 1, height: 1, length: 1, chamferRadius: 0)
-        box.materials = faces.map(\.material)
-        cube.geometry = box
+        let geometry = switch shape {
+        case .cube: SCNBox(width: 1, height: 1, length: 1, chamferRadius: 0)
+        case .sphere: CubeViewController.sphere()
+        }
+        geometry.materials = faces.map(\.material)
+        cube.geometry = geometry
 
         camera.camera = SCNCamera()
         camera.simdPosition = [0, 0, CubeViewController.freeDistance]
@@ -179,12 +190,78 @@ final class CubeViewController: UIViewController {
 
     /// The point of the held page under a point of the view. Nil outside the page.
     private func pagePoint(at point: CGPoint) -> CGPoint? {
+        if case .sphere = shape {
+            // The patch is curved, so its texture gives the page point.
+            guard case .held(let face, _) = motion,
+                let hit = sceneView.hitTest(point).first(where: { $0.node === cube }), hit.geometryIndex == face
+            else {
+                return nil
+            }
+            let texture = hit.textureCoordinates(withMappingChannel: 0)
+            return CGPoint(x: texture.x * CGFloat(CubeFace.edge), y: texture.y * CGFloat(CubeFace.edge))
+        }
         let rect = heldRect
         guard rect.contains(point) else {
             return nil
         }
         let scale = CGFloat(CubeFace.edge) / rect.width
         return CGPoint(x: (point.x - rect.minX) * scale, y: (point.y - rect.minY) * scale)
+    }
+
+    // MARK: Sphere
+
+    /// A sphere whose six elements take the materials of an `SCNBox` in order, each with its page upright.
+    /// Its radius puts the middle of each patch edge where the cube has the middle of a face edge,
+    /// so a held patch has the cube face's width in the view.
+    private static func sphere() -> SCNGeometry {
+        let steps = 24
+        let radius = Float(0.5).squareRoot()
+        // Each side: the outward normal, then the directions of the page's right and up.
+        let sides: [(normal: simd_float3, right: simd_float3, up: simd_float3)] = [
+            ([0, 0, 1], [1, 0, 0], [0, 1, 0]),
+            ([1, 0, 0], [0, 0, -1], [0, 1, 0]),
+            ([0, 0, -1], [-1, 0, 0], [0, 1, 0]),
+            ([-1, 0, 0], [0, 0, 1], [0, 1, 0]),
+            ([0, 1, 0], [1, 0, 0], [0, 0, -1]),
+            ([0, -1, 0], [1, 0, 0], [0, 0, 1]),
+        ]
+        var positions: [SCNVector3] = []
+        var normals: [SCNVector3] = []
+        var texture: [CGPoint] = []
+        var elements: [SCNGeometryElement] = []
+        for side in sides {
+            let first = Int32(positions.count)
+            for row in 0...steps {
+                for column in 0...steps {
+                    let u = Float(column) / Float(steps)
+                    let v = Float(row) / Float(steps)
+                    // Equal steps of angle, not of distance on the cube face, keep the page's scale even.
+                    let across = tan((u - 0.5) * .pi / 2)
+                    let down = tan((v - 0.5) * .pi / 2)
+                    let direction = simd_normalize(side.normal + side.right * across - side.up * down)
+                    positions.append(SCNVector3(direction * radius))
+                    normals.append(SCNVector3(direction))
+                    texture.append(CGPoint(x: CGFloat(u), y: CGFloat(v)))
+                }
+            }
+            var indices: [Int32] = []
+            let stride = Int32(steps + 1)
+            for row in 0..<Int32(steps) {
+                for column in 0..<Int32(steps) {
+                    let topLeft = first + row * stride + column
+                    let bottomLeft = topLeft + stride
+                    indices += [topLeft, bottomLeft, topLeft + 1, topLeft + 1, bottomLeft, bottomLeft + 1]
+                }
+            }
+            elements.append(SCNGeometryElement(indices: indices, primitiveType: .triangles))
+        }
+        return SCNGeometry(
+            sources: [
+                SCNGeometrySource(vertices: positions),
+                SCNGeometrySource(normals: normals),
+                SCNGeometrySource(textureCoordinates: texture),
+            ],
+            elements: elements)
     }
 
     // MARK: Touch

@@ -26,8 +26,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         do {
             // The page view sends the real viewport and device scale before the first load.
             let arguments = CommandLine.arguments.dropFirst()
-            if arguments.first == "--cube" {
-                window.rootViewController = try CubeViewController(urls: Array(arguments.dropFirst()))
+            let shape: CubeViewController.Shape? = switch arguments.first {
+            case "--cube": .cube
+            case "--sphere": .sphere
+            default: nil
+            }
+            if let shape {
+                window.rootViewController = try CubeViewController(shape: shape, urls: Array(arguments.dropFirst()))
                 window.makeKeyAndVisible()
                 return
             }
