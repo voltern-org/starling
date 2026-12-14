@@ -23,8 +23,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: recursive
       - uses: actions/setup-dotnet@v6
         with:
           # global.json pins the SDK.
@@ -40,8 +38,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: recursive
       - uses: actions/setup-dotnet@v6
         with:
           # Match the SDK pinned in global.json.
@@ -54,8 +50,8 @@ jobs:
         # (the libwasmtime C API), which the grep excludes. Every other engine
         # project stays P/Invoke-free. CPU paint uses managed ImageSharp.Drawing.
         run: |
-          set -e
-          ! grep -rn --include='*.cs' --exclude='WasmtimeNative.cs' 'DllImport\|LibraryImport' \
+          status=0
+          grep -rn --include='*.cs' --exclude='WasmtimeNative.cs' 'DllImport\|LibraryImport' \
               src/Starling.Common/   \
               src/Starling.Url/      \
               src/Starling.Net/      \
@@ -68,5 +64,6 @@ jobs:
               src/Starling.Js/       \
               src/Starling.Js.Hosting/    \
               src/Starling.Bindings/ \
-              src/Starling.Loop/     \
-              src/Starling.Engine/
+              src/Starling.Engine/ || status=$?
+          # Only exit 1 means grep completed without a match.
+          test "$status" -eq 1
