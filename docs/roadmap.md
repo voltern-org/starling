@@ -15,8 +15,6 @@ The engine is experimental. It is not a sandbox or an HTML sanitizer. Embedding 
 
 ## Next work
 
-The [rendering proposal](rendering.md) and [migration plan](rendering-migration.md) cover CPU and GPU rendering across the engine and its hosts.
-
 | Order | Outcome | Acceptance |
 |---|---|---|
 | 1. MCP and CLI | Start the browser tools from the CLI, add matching CLI actions and implement the existing CLI stubs. | Exercise each tool and command against pages served by Aspire `sites`. |
