@@ -163,17 +163,9 @@ internal sealed partial class InlineLayout
         // text of its own gets an anchor.
         var openBoxes = new Stack<(int Fragments, double X, double Y)>();
 
-        // Line state saved while an out-of-flow box lays out its content.
-        var outOfFlowDepth = 0;
         var hasInFlow = false;
         var afterTrailingBreak = false;
         var lastDecoratedLine = -1;
-        (double X, double Y, double LineHeight, bool FirstLine, double PendingStartEdge, UnbreakableWords? OpenWords) savedLine = default;
-        LineVerticalExtent savedVerticalExtent = default;
-        var savedLineCount = 0;
-        var savedFragmentCount = 0;
-        var savedEdgeCount = 0;
-        var savedTextCount = 0;
 
         void RecordInlineEdge(InlineBox box)
         {
@@ -191,17 +183,7 @@ internal sealed partial class InlineLayout
             var run = runs[runIndex];
             if (run is OutOfFlowRun oof)
             {
-                if (oof.Begin && outOfFlowDepth++ == 0)
-                {
-                    savedLine = (cursorX, cursorY, currentLineHeight, firstLine, pendingStartEdge, openWords);
-                    savedVerticalExtent = line.VerticalExtent;
-                    savedLineCount = lines.Count;
-                    savedFragmentCount = fragments.Count;
-                    savedEdgeCount = endEdges.Count;
-                    savedTextCount = line.Texts.Count;
-                }
-
-                if (oof.Begin && outOfFlowDepth == 1)
+                if (oof.Begin)
                 {
                     // CSS 2.1 §10.3.7 / §10.6.4: the static position is where
                     // the box would sit in this line. Plain inline ancestors
@@ -223,28 +205,13 @@ internal sealed partial class InlineLayout
                     }
                     staticBoxes.Add(oof.Box);
                 }
-                else if (!oof.Begin && --outOfFlowDepth == 0)
-                {
-                    (cursorX, cursorY, currentLineHeight, firstLine, pendingStartEdge, openWords) = savedLine;
-                    lines.RemoveRange(savedLineCount, lines.Count - savedLineCount);
-                    line.VerticalExtent = savedVerticalExtent;
-
-                    // The positioned box keeps its own fragments. Words on
-                    // either side still belong to the same in-flow line.
-                    fragments.RemoveRange(savedFragmentCount, fragments.Count - savedFragmentCount);
-                    endEdges.RemoveRange(savedEdgeCount, endEdges.Count - savedEdgeCount);
-                    line.Texts.RemoveRange(savedTextCount, line.Texts.Count - savedTextCount);
-                }
 
                 continue;
             }
 
             if (run is FloatRun floated)
             {
-                if (outOfFlowDepth == 0)
-                {
-                    PlaceFloat(floated.Box, ref cursorX, cursorY, currentLineHeight, fragments, runs, runIndex + 1, openWords is not null);
-                }
+                PlaceFloat(floated.Box, ref cursorX, cursorY, currentLineHeight, fragments, runs, runIndex + 1, openWords is not null);
 
                 continue;
             }
@@ -263,14 +230,14 @@ internal sealed partial class InlineLayout
 
                     var metrics = ResolveInlineBoxMetrics(edge.Box, availableWidth);
                     var start = edge.Box.Margin.Left + metrics.Padding.Left + metrics.Border.Left;
-                    if (outOfFlowDepth == 0 && (edge.Box.Margin.Left != 0 || metrics.Padding.Left != 0 || metrics.Border.Left != 0))
+                    if (edge.Box.Margin.Left != 0 || metrics.Padding.Left != 0 || metrics.Border.Left != 0)
                     {
                         RecordInlineEdge(edge.Box);
                     }
 
                     cursorX += start;
                     pendingStartEdge += start;
-                    if (outOfFlowDepth == 0 && InlineBoxFragments.Clones(edge.Box))
+                    if (InlineBoxFragments.Clones(edge.Box))
                     {
                         line.OpenClone(start, metrics.Padding.Right + metrics.Border.Right + edge.Box.Margin.Right);
                     }
@@ -281,7 +248,7 @@ internal sealed partial class InlineLayout
                 }
                 else if (edge.Box.Metrics is { } metrics)
                 {
-                    if (openBoxes.TryPop(out var before) && before.Fragments == fragments.Count && outOfFlowDepth == 0)
+                    if (openBoxes.TryPop(out var before) && before.Fragments == fragments.Count)
                     {
                         // Content on one line, such as an image, spans the
                         // anchor; content that wrapped leaves it at the end.
@@ -293,17 +260,14 @@ internal sealed partial class InlineLayout
                     line.CloseInlineBox();
 
                     var end = metrics.Padding.Right + metrics.Border.Right + edge.Box.Margin.Right;
-                    if (outOfFlowDepth == 0)
+                    if (edge.Box.Margin.Right != 0 || metrics.Padding.Right != 0 || metrics.Border.Right != 0)
                     {
-                        if (edge.Box.Margin.Right != 0 || metrics.Padding.Right != 0 || metrics.Border.Right != 0)
-                        {
-                            RecordInlineEdge(edge.Box);
-                        }
+                        RecordInlineEdge(edge.Box);
+                    }
 
-                        if (InlineBoxFragments.Clones(edge.Box))
-                        {
-                            line.CloseClone(edge.Box.Margin.Left + metrics.Padding.Left + metrics.Border.Left, end);
-                        }
+                    if (InlineBoxFragments.Clones(edge.Box))
+                    {
+                        line.CloseClone(edge.Box.Margin.Left + metrics.Padding.Left + metrics.Border.Left, end);
                     }
 
                     cursorX += end;
@@ -316,7 +280,7 @@ internal sealed partial class InlineLayout
 
             // CSS 2.1 §9.4.2: collapsible white space alone leaves the line
             // empty, so it stays zero-height.
-            if (outOfFlowDepth == 0 && (run is not TextRun textRun || HasLineContent(textRun, container.Style)))
+            if (run is not TextRun textRun || HasLineContent(textRun, container.Style))
             {
                 hasInFlow = true;
                 afterTrailingBreak = run is LineBreakRun
@@ -338,10 +302,7 @@ internal sealed partial class InlineLayout
                 case ImageRun image:
                     LayoutImage(image.Box, availableWidth, lineHeight, verticalLines,
                         placedImages, ref cursorX, ref cursorY, ref currentLineHeight);
-                    if (outOfFlowDepth == 0)
-                    {
-                        line.AddAlignedItem(AlignReplaced(image.Box, line));
-                    }
+                    line.AddAlignedItem(AlignReplaced(image.Box, line));
 
                     pendingStartEdge = 0;
                     _lineStates.Peek().PlaceContent();
@@ -349,10 +310,7 @@ internal sealed partial class InlineLayout
                 case AtomicRun atomic:
                     LayoutAtomic(atomic.Box, availableWidth, lineHeight,
                         placedAtomics, ref cursorX, ref cursorY, ref currentLineHeight);
-                    if (outOfFlowDepth == 0)
-                    {
-                        line.AddAlignedItem(AlignAtomic(atomic.Box, line));
-                    }
+                    line.AddAlignedItem(AlignAtomic(atomic.Box, line));
 
                     pendingStartEdge = 0;
                     _lineStates.Peek().PlaceContent();
@@ -3868,9 +3826,9 @@ internal sealed partial class InlineLayout
         public static readonly LineBreakRun Instance = new();
     }
 
-    /// <summary>Brackets the runs of an absolutely positioned box. Its
-    /// content still lays out here, at its static position, but it adds
-    /// nothing to the line (CSS 2.1 §9.4.2).</summary>
+    /// <summary>Marks where an absolutely positioned box sits in the line.
+    /// It adds nothing to the line (CSS 2.1 §9.4.2), and positioned layout
+    /// lays out its content.</summary>
     private sealed record OutOfFlowRun(Box.Box Box, bool Begin) : InlineRun;
 
     /// <summary>The start or end edge of a <c>display:inline</c> box, where its
@@ -3900,9 +3858,13 @@ internal sealed partial class InlineLayout
                 continue;
             }
 
+            // Positioned layout lays out the content. Text placed here would
+            // leave stale fragments on boxes that a later layout reuses.
             if (outOfFlow)
             {
                 runs.Add(new OutOfFlowRun(child, Begin: true));
+                runs.Add(new OutOfFlowRun(child, Begin: false));
+                continue;
             }
 
             switch (child)
@@ -3921,7 +3883,7 @@ internal sealed partial class InlineLayout
                 case InlineBox ib when IsAtomicInline(ib):
                     runs.Add(new AtomicRun(ib));
                     break;
-                case InlineBox ib when !outOfFlow && ib.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }:
+                case InlineBox ib when ib.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }:
                     runs.Add(new InlineBoxEdgeRun(ib, Begin: true));
                     Flatten(ib, runs);
                     runs.Add(new InlineBoxEdgeRun(ib, Begin: false));
@@ -3933,11 +3895,6 @@ internal sealed partial class InlineLayout
                     // Block-in-inline would land here; in v1 we just walk it as a sub-tree.
                     Flatten(child, runs);
                     break;
-            }
-
-            if (outOfFlow)
-            {
-                runs.Add(new OutOfFlowRun(child, Begin: false));
             }
         }
     }
