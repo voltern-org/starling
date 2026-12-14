@@ -25,13 +25,19 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
         do {
             // The page view sends the real viewport and device scale before the first load.
+            let arguments = CommandLine.arguments.dropFirst()
+            if arguments.first == "--cube" {
+                window.rootViewController = try CubeViewController(urls: Array(arguments.dropFirst()))
+                window.makeKeyAndVisible()
+                return
+            }
             let bounds = window.bounds
             let engine = try EngineSession(width: Int(bounds.width), height: Int(bounds.height))
             let browser = BrowserViewController(session: engine)
             window.rootViewController = browser
             window.makeKeyAndVisible()
-            if CommandLine.arguments.count > 1 {
-                browser.open(CommandLine.arguments[1])
+            if let url = arguments.first {
+                browser.open(url)
             } else {
                 browser.editAddress()
             }

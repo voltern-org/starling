@@ -2,13 +2,14 @@
 # tools/run-ios-browser.sh — run the Swift UIKit sample on an iPhone or iPad.
 # Publishes the engine library when it is missing or older than its sources, then builds, installs and starts the app.
 #
-# Usage: STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> tools/run-ios-browser.sh [url]
+# Usage: STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> tools/run-ios-browser.sh [url | --cube [url ...]]
+#   --cube shows a rotating cube with a page on each side, in place of the browser.
 #   Engine library (Native AOT)  artifacts/ios-browser/lib
 #   App (Xcode release build)    artifacts/ios-browser/build/Build/Products/Release-iphoneos/Starling.app
 set -euo pipefail
 
-if (( $# > 1 )) || [[ "${1:-}" == -* ]]; then
-    echo "Usage: STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> $0 [url]" >&2
+if [[ "${1:-}" != --cube ]] && { (( $# > 1 )) || [[ "${1:-}" == -* ]]; }; then
+    echo "Usage: STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> $0 [url | --cube [url ...]]" >&2
     exit 2
 fi
 : "${STARLING_IOS_TEAM:?Set STARLING_IOS_TEAM to an Apple developer team ID.}"
@@ -46,4 +47,4 @@ xcodebuild -project "$sample/IOSHost.xcodeproj" -scheme IOSHost -configuration R
 
 xcrun devicectl device install app --device "$STARLING_IOS_DEVICE" "$app"
 xcrun devicectl device process launch --device "$STARLING_IOS_DEVICE" --terminate-existing \
-    "$bundle_id" ${1:+"$1"}
+    "$bundle_id" "$@"

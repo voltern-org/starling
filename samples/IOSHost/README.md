@@ -14,6 +14,16 @@ The engine does not report when a text field takes focus, so the keyboard does n
 
 The app does not have the plugin sidebar, the Model Context Protocol panel or the clipboard commands of the Swift host. A page cannot use `WebAssembly`, because Wasmtime ships no iOS library.
 
+## Show pages on a rotating cube
+
+Start the app with `--cube` to show a rotating cube with one live page on each side, in place of the browser. URLs after `--cube` go to the six sides in turn and repeat. Without URLs, the cube shows six default pages. Drag to turn the camera. The pages do not receive touches.
+
+```bash
+STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> tools/run-ios-browser.sh --cube https://example.com/ https://www.iana.org/
+```
+
+Each side is a separate engine session, 400 CSS pixels square. SceneKit draws the cube with each page's latest frame as a texture.
+
 ## Requirements
 
 - Xcode with the iOS platform, and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
