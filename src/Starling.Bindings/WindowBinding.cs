@@ -219,7 +219,7 @@ public static class WindowBinding
         var navigator = new Hosting.WindowNavigator(
             options.UserAgent ?? options.HttpClient?.UserAgent ?? StarlingHttpClientOptions.DefaultUserAgent, options.HttpClient?.Languages ?? StarlingHttpClientOptions.DefaultLanguages,
             new Hosting.UserActivation(clock), state.Clipboard,
-            new Hosting.LockManager(state.Locks, state.StorageKey), new Hosting.StorageManager(state.StorageKey));
+            new Hosting.LockManager(state.Locks, state.StorageKey), new Hosting.StorageManager(state.StorageKey), new Hosting.CredentialsContainer(state.WebAuthn));
         var trustedTypes = new Hosting.TrustedTypePolicyFactory(() => EnvironmentPolicies.Of(realm, document), violations => CspReporting.Queue(document, null, violations));
         var host = new Hosting.WindowHost(state, navigator, trustedTypes);
         RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport));

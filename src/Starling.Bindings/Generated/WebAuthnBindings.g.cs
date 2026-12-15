@@ -23,14 +23,42 @@ internal static partial class WebAuthnBindings
         {
             InstallPublicKeyCredential(realm);
         }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallAuthenticatorResponse(realm);
+        }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallAuthenticatorAttestationResponse(realm);
+        }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallAuthenticatorAssertionResponse(realm);
+        }
     }
 
     private static void InstallPublicKeyCredential(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<PublicKeyCredential>(realm, "PublicKeyCredential", "Credential");
+        IdlInterfaces.Getter(realm, prototype, "rawId", IdlInterfaces.SameObject(thisValue =>
+            JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, IdlMarshal.Receiver<PublicKeyCredential>(realm, thisValue, "PublicKeyCredential", "rawId").RawId.Span))));
+        IdlInterfaces.Getter(realm, prototype, "response", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<PublicKeyCredential>(realm, thisValue, "PublicKeyCredential", "response").Response)));
+        IdlInterfaces.Getter(realm, prototype, "authenticatorAttachment", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<PublicKeyCredential>(realm, thisValue, "PublicKeyCredential", "authenticatorAttachment").AuthenticatorAttachmentKeyword));
+        IdlInterfaces.Operation(realm, prototype, "getClientExtensionResults", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<PublicKeyCredential>(realm, thisValue, "PublicKeyCredential", "getClientExtensionResults");
+            return PublicKeyCredentialGetClientExtensionResults(realm, self, thisValue.AsObject);
+        });
         IdlInterfaces.RejectingOperation(realm, IdlInterfaces.InterfaceObject(realm, "PublicKeyCredential"), "isConditionalMediationAvailable", 0, (thisValue, args) =>
         {
             return PublicKeyCredentialStaticIsConditionalMediationAvailable(realm);
+        });
+        IdlInterfaces.Operation(realm, prototype, "toJSON", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<PublicKeyCredential>(realm, thisValue, "PublicKeyCredential", "toJSON");
+            return PublicKeyCredentialToJSON(realm, self, thisValue.AsObject);
         });
         IdlInterfaces.RejectingOperation(realm, IdlInterfaces.InterfaceObject(realm, "PublicKeyCredential"), "isUserVerifyingPlatformAuthenticatorAvailable", 0, (thisValue, args) =>
         {
@@ -50,9 +78,93 @@ internal static partial class WebAuthnBindings
             IdlMarshal.RequireArguments(realm, args, 1, "PublicKeyCredential", "parseRequestOptionsFromJSON");
             return PublicKeyCredentialStaticParseRequestOptionsFromJSON(realm, args);
         });
+        IdlInterfaces.RejectingOperation(realm, IdlInterfaces.InterfaceObject(realm, "PublicKeyCredential"), "signalUnknownCredential", 1, (thisValue, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "PublicKeyCredential", "signalUnknownCredential");
+            var arg0 = ToUnknownCredentialOptions(realm, IdlMarshal.Argument(args, 0));
+            return PublicKeyCredentialStaticSignalUnknownCredential(realm, arg0);
+        });
+        IdlInterfaces.RejectingOperation(realm, IdlInterfaces.InterfaceObject(realm, "PublicKeyCredential"), "signalAllAcceptedCredentials", 1, (thisValue, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "PublicKeyCredential", "signalAllAcceptedCredentials");
+            return PublicKeyCredentialStaticSignalAllAcceptedCredentials(realm, args);
+        });
+        IdlInterfaces.RejectingOperation(realm, IdlInterfaces.InterfaceObject(realm, "PublicKeyCredential"), "signalCurrentUserDetails", 1, (thisValue, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "PublicKeyCredential", "signalCurrentUserDetails");
+            var arg0 = ToCurrentUserDetailsOptions(realm, IdlMarshal.Argument(args, 0));
+            return PublicKeyCredentialStaticSignalCurrentUserDetails(realm, arg0);
+        });
     }
 
+    private static void InstallAuthenticatorResponse(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<AuthenticatorResponse>(realm, "AuthenticatorResponse", null);
+        IdlInterfaces.Getter(realm, prototype, "clientDataJSON", IdlInterfaces.SameObject(thisValue =>
+            JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, IdlMarshal.Receiver<AuthenticatorResponse>(realm, thisValue, "AuthenticatorResponse", "clientDataJSON").ClientDataJSON.Span))));
+    }
+
+    private static void InstallAuthenticatorAttestationResponse(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<AuthenticatorAttestationResponse>(realm, "AuthenticatorAttestationResponse", "AuthenticatorResponse");
+        IdlInterfaces.Getter(realm, prototype, "attestationObject", IdlInterfaces.SameObject(thisValue =>
+            JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, IdlMarshal.Receiver<AuthenticatorAttestationResponse>(realm, thisValue, "AuthenticatorAttestationResponse", "attestationObject").AttestationObject.Span))));
+        IdlInterfaces.Operation(realm, prototype, "getTransports", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<AuthenticatorAttestationResponse>(realm, thisValue, "AuthenticatorAttestationResponse", "getTransports");
+            return IdlMarshal.WrapStringArray(realm, self.GetTransports());
+        });
+        IdlInterfaces.Operation(realm, prototype, "getAuthenticatorData", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<AuthenticatorAttestationResponse>(realm, thisValue, "AuthenticatorAttestationResponse", "getAuthenticatorData");
+            return JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, self.GetAuthenticatorData().Span));
+        });
+        IdlInterfaces.Operation(realm, prototype, "getPublicKey", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<AuthenticatorAttestationResponse>(realm, thisValue, "AuthenticatorAttestationResponse", "getPublicKey");
+            return AuthenticatorAttestationResponseGetPublicKey(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getPublicKeyAlgorithm", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<AuthenticatorAttestationResponse>(realm, thisValue, "AuthenticatorAttestationResponse", "getPublicKeyAlgorithm");
+            return JsValue.Number(self.GetPublicKeyAlgorithm());
+        });
+    }
+
+    private static void InstallAuthenticatorAssertionResponse(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<AuthenticatorAssertionResponse>(realm, "AuthenticatorAssertionResponse", "AuthenticatorResponse");
+        IdlInterfaces.Getter(realm, prototype, "authenticatorData", IdlInterfaces.SameObject(thisValue =>
+            JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, IdlMarshal.Receiver<AuthenticatorAssertionResponse>(realm, thisValue, "AuthenticatorAssertionResponse", "authenticatorData").AuthenticatorData.Span))));
+        IdlInterfaces.Getter(realm, prototype, "signature", IdlInterfaces.SameObject(thisValue =>
+            JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, IdlMarshal.Receiver<AuthenticatorAssertionResponse>(realm, thisValue, "AuthenticatorAssertionResponse", "signature").Signature.Span))));
+        IdlInterfaces.Getter(realm, prototype, "userHandle", IdlInterfaces.SameObject(thisValue =>
+            (IdlMarshal.Receiver<AuthenticatorAssertionResponse>(realm, thisValue, "AuthenticatorAssertionResponse", "userHandle").UserHandle is { } bytes ? JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, bytes.Span)) : JsValue.Null)));
+    }
+
+    private static CurrentUserDetailsOptions ToCurrentUserDetailsOptions(JsRealm realm, JsValue value)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, value, "CurrentUserDetailsOptions");
+        var displayName = IdlMarshal.ToDomString(realm, IdlMarshal.RequiredMember(realm, dictionary, "CurrentUserDetailsOptions", "displayName"));
+        var name = IdlMarshal.ToDomString(realm, IdlMarshal.RequiredMember(realm, dictionary, "CurrentUserDetailsOptions", "name"));
+        var rpId = IdlMarshal.ToDomString(realm, IdlMarshal.RequiredMember(realm, dictionary, "CurrentUserDetailsOptions", "rpId"));
+        var userId = IdlMarshal.ToDomString(realm, IdlMarshal.RequiredMember(realm, dictionary, "CurrentUserDetailsOptions", "userId"));
+        return new CurrentUserDetailsOptions(DisplayName: displayName, Name: name, RpId: rpId, UserId: userId);
+    }
+
+    private static UnknownCredentialOptions ToUnknownCredentialOptions(JsRealm realm, JsValue value)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, value, "UnknownCredentialOptions");
+        var credentialId = IdlMarshal.ToDomString(realm, IdlMarshal.RequiredMember(realm, dictionary, "UnknownCredentialOptions", "credentialId"));
+        var rpId = IdlMarshal.ToDomString(realm, IdlMarshal.RequiredMember(realm, dictionary, "UnknownCredentialOptions", "rpId"));
+        return new UnknownCredentialOptions(CredentialId: credentialId, RpId: rpId);
+    }
+
+    private static partial JsValue PublicKeyCredentialGetClientExtensionResults(JsRealm realm, PublicKeyCredential self, JsObject wrapper);
+
     private static partial JsValue PublicKeyCredentialStaticIsConditionalMediationAvailable(JsRealm realm);
+
+    private static partial JsValue PublicKeyCredentialToJSON(JsRealm realm, PublicKeyCredential self, JsObject wrapper);
 
     private static partial JsValue PublicKeyCredentialStaticIsUserVerifyingPlatformAuthenticatorAvailable(JsRealm realm);
 
@@ -61,4 +173,12 @@ internal static partial class WebAuthnBindings
     private static partial JsValue PublicKeyCredentialStaticParseCreationOptionsFromJSON(JsRealm realm, JsValue[] args);
 
     private static partial JsValue PublicKeyCredentialStaticParseRequestOptionsFromJSON(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue PublicKeyCredentialStaticSignalUnknownCredential(JsRealm realm, UnknownCredentialOptions @options);
+
+    private static partial JsValue PublicKeyCredentialStaticSignalAllAcceptedCredentials(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue PublicKeyCredentialStaticSignalCurrentUserDetails(JsRealm realm, CurrentUserDetailsOptions @options);
+
+    private static partial JsValue AuthenticatorAttestationResponseGetPublicKey(JsRealm realm, AuthenticatorAttestationResponse self, JsObject wrapper);
 }

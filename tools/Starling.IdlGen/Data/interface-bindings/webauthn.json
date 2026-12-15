@@ -1,20 +1,28 @@
 {
   "name": "WebAuthn",
   "interfaces": [
-    { "name": "PublicKeyCredential", "implementation": "PublicKeyCredential" }
+    { "name": "PublicKeyCredential", "implementation": "PublicKeyCredential" },
+    { "name": "AuthenticatorResponse", "implementation": "AuthenticatorResponse" },
+    { "name": "AuthenticatorAttestationResponse", "implementation": "AuthenticatorAttestationResponse" },
+    { "name": "AuthenticatorAssertionResponse", "implementation": "AuthenticatorAssertionResponse" }
   ],
   "extensions": [],
   "associatedDocumentConstructors": [],
+  "implementedAs": {
+    "PublicKeyCredential.authenticatorAttachment": "AuthenticatorAttachmentKeyword"
+  },
   "escapeHatches": [
+    "PublicKeyCredential.getClientExtensionResults",
+    "PublicKeyCredential.toJSON",
+    "AuthenticatorAttestationResponse.getPublicKey",
     "PublicKeyCredential.static.isConditionalMediationAvailable",
     "PublicKeyCredential.static.isUserVerifyingPlatformAuthenticatorAvailable",
     "PublicKeyCredential.static.getClientCapabilities",
     "PublicKeyCredential.static.parseCreationOptionsFromJSON",
-    "PublicKeyCredential.static.parseRequestOptionsFromJSON"
+    "PublicKeyCredential.static.parseRequestOptionsFromJSON",
+    "PublicKeyCredential.static.signalUnknownCredential",
+    "PublicKeyCredential.static.signalAllAcceptedCredentials",
+    "PublicKeyCredential.static.signalCurrentUserDetails"
   ],
-  "notImplemented": [
-    "PublicKeyCredential.rawId", "PublicKeyCredential.response", "PublicKeyCredential.authenticatorAttachment",
-    "PublicKeyCredential.getClientExtensionResults", "PublicKeyCredential.toJSON",
-    "PublicKeyCredential.static.signalUnknownCredential", "PublicKeyCredential.static.signalAllAcceptedCredentials", "PublicKeyCredential.static.signalCurrentUserDetails"
-  ]
+  "notImplemented": []
 }

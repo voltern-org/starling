@@ -80,6 +80,141 @@ internal static partial class WebAuthnBindings
         return JsValue.Object(result);
     }
 
+    // WebAuthn §5.1 getClientExtensionResults(): an output only for each
+    // extension the ceremony processed (§9.4).
+    private static partial JsValue PublicKeyCredentialGetClientExtensionResults(JsRealm realm, PublicKeyCredential self, JsObject wrapper) =>
+        JsValue.Object(ExtensionOutputs(realm, self));
+
+    private static JsObject ExtensionOutputs(JsRealm realm, PublicKeyCredential self)
+    {
+        var outputs = realm.NewOrdinaryObject();
+        if (self.CredentialProperties is { } properties)
+        {
+            var credProps = realm.NewOrdinaryObject();
+            if (properties.ResidentKey is { } residentKey)
+            {
+                Data(credProps, "rk", JsValue.Boolean(residentKey));
+            }
+
+            Data(outputs, "credProps", JsValue.Object(credProps));
+        }
+
+        return outputs;
+    }
+
+    // WebAuthn §5.2.1.1 getPublicKey(): null for an algorithm the client does not parse.
+    private static partial JsValue AuthenticatorAttestationResponseGetPublicKey(JsRealm realm, AuthenticatorAttestationResponse self, JsObject wrapper) =>
+        self.PublicKey is { } key ? JsValue.Object(ArrayBufferCtor.FromBytes(realm, key.Span)) : JsValue.Null;
+
+    // WebAuthn §5.1 toJSON(): RegistrationResponseJSON or AuthenticationResponseJSON,
+    // members in Web IDL order.
+    private static partial JsValue PublicKeyCredentialToJSON(JsRealm realm, PublicKeyCredential self, JsObject wrapper)
+    {
+        var json = realm.NewOrdinaryObject();
+        if (self.AuthenticatorAttachmentKeyword is { } attachment)
+        {
+            Data(json, "authenticatorAttachment", JsValue.String(attachment));
+        }
+
+        Data(json, "clientExtensionResults", JsValue.Object(ExtensionOutputs(realm, self)));
+        Data(json, "id", JsValue.String(self.Id));
+        Data(json, "rawId", JsValue.String(Base64Url.EncodeToString(self.RawId.Span)));
+        var response = realm.NewOrdinaryObject();
+        if (self.Response is AuthenticatorAttestationResponse attestation)
+        {
+            Data(response, "attestationObject", JsValue.String(Base64Url.EncodeToString(attestation.AttestationObject.Span)));
+            Data(response, "authenticatorData", JsValue.String(Base64Url.EncodeToString(attestation.AuthenticatorData.Span)));
+            Data(response, "clientDataJSON", JsValue.String(Base64Url.EncodeToString(attestation.ClientDataJSON.Span)));
+            if (attestation.PublicKey is { } key)
+            {
+                Data(response, "publicKey", JsValue.String(Base64Url.EncodeToString(key.Span)));
+            }
+
+            Data(response, "publicKeyAlgorithm", JsValue.Number(attestation.PublicKeyAlgorithm));
+            Data(response, "transports", IdlMarshal.WrapStringArray(realm, attestation.GetTransports()));
+        }
+        else if (self.Response is AuthenticatorAssertionResponse assertion)
+        {
+            Data(response, "authenticatorData", JsValue.String(Base64Url.EncodeToString(assertion.AuthenticatorData.Span)));
+            Data(response, "clientDataJSON", JsValue.String(Base64Url.EncodeToString(assertion.ClientDataJSON.Span)));
+            Data(response, "signature", JsValue.String(Base64Url.EncodeToString(assertion.Signature.Span)));
+            if (assertion.UserHandle is { } userHandle)
+            {
+                Data(response, "userHandle", JsValue.String(Base64Url.EncodeToString(userHandle.Span)));
+            }
+        }
+
+        Data(json, "response", JsValue.Object(response));
+        Data(json, "type", JsValue.String(self.Type));
+        return JsValue.Object(json);
+    }
+
+    // WebAuthn §5.1.10.2 signalUnknownCredential().
+    private static partial JsValue PublicKeyCredentialStaticSignalUnknownCredential(JsRealm realm, UnknownCredentialOptions options)
+    {
+        var credentialId = SignalId(realm, options.CredentialId, "credentialId");
+        WebAuthnCeremonies.ValidateSignalRpId(realm, options.RpId);
+        return Signal(realm, new WebAuthnSignal.UnknownCredential(options.RpId, credentialId));
+    }
+
+    // WebAuthn §5.1.10.3 signalAllAcceptedCredentials(). The generator does not
+    // convert a sequence member, so the dictionary converts here, members in
+    // lexicographic order.
+    private static partial JsValue PublicKeyCredentialStaticSignalAllAcceptedCredentials(JsRealm realm, JsValue[] args)
+    {
+        const string TypeName = "AllAcceptedCredentialsOptions";
+        var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), TypeName);
+        var accepted = IdlMarshal.ToSequence(realm, IdlMarshal.RequiredMember(realm, options, TypeName, "allAcceptedCredentialIds"),
+            item => IdlMarshal.ToDomString(realm, item));
+        var rpId = IdlMarshal.ToDomString(realm, IdlMarshal.RequiredMember(realm, options, TypeName, "rpId"));
+        var userIdText = IdlMarshal.ToDomString(realm, IdlMarshal.RequiredMember(realm, options, TypeName, "userId"));
+        var userId = SignalId(realm, userIdText, "userId");
+        List<ReadOnlyMemory<byte>> acceptedIds = [];
+        foreach (var credentialId in accepted)
+        {
+            acceptedIds.Add(SignalId(realm, credentialId, "allAcceptedCredentialIds"));
+        }
+
+        WebAuthnCeremonies.ValidateSignalRpId(realm, rpId);
+        return Signal(realm, new WebAuthnSignal.AllAcceptedCredentials(rpId, userId, acceptedIds));
+    }
+
+    // WebAuthn §5.1.10.4 signalCurrentUserDetails().
+    private static partial JsValue PublicKeyCredentialStaticSignalCurrentUserDetails(JsRealm realm, CurrentUserDetailsOptions options)
+    {
+        var userId = SignalId(realm, options.UserId, "userId");
+        WebAuthnCeremonies.ValidateSignalRpId(realm, options.RpId);
+        return Signal(realm, new WebAuthnSignal.CurrentUserDetails(options.RpId, userId, options.Name, options.DisplayName));
+    }
+
+    // A signal method's base64url decoding step: an error rejects with TypeError.
+    private static byte[] SignalId(JsRealm realm, string text, string member) =>
+        DecodeBase64Url(text) ?? throw new JsThrow(realm.NewTypeError($"The '{member}' member is not a base64url string."));
+
+    // The promise resolves once the RP ID is valid. Then every authenticator
+    // available, which is the host's if there is one, receives the signal.
+    private static JsValue Signal(JsRealm realm, WebAuthnSignal signal)
+    {
+        var container = Container(realm);
+        if (container.Host is { } host)
+        {
+            Task sent;
+            try
+            {
+                sent = host.SignalAsync(signal, container.Lifetime) ?? Task.CompletedTask;
+            }
+            catch (Exception exception)
+            {
+                sent = Task.FromException(exception);
+            }
+
+            // The page never sees the outcome; observe a fault so it is not unobserved.
+            sent.ContinueWith(static task => _ = task.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        }
+
+        return FetchBinding.ResolvedPromise(realm, JsValue.Undefined);
+    }
+
     private static CredentialsContainer Container(JsRealm realm) =>
         WindowBinding.NavigatorFor(realm)?.Credentials
             ?? throw new InvalidOperationException("PublicKeyCredential is exposed only on Window.");
@@ -356,3 +491,9 @@ internal static partial class WebAuthnBindings
         }
     }
 }
+
+/// <summary>WebAuthn §5.1.10 <c>UnknownCredentialOptions</c>, as Web IDL converts it.</summary>
+internal sealed record UnknownCredentialOptions(string CredentialId, string RpId);
+
+/// <summary>WebAuthn §5.1.10 <c>CurrentUserDetailsOptions</c>, as Web IDL converts it.</summary>
+internal sealed record CurrentUserDetailsOptions(string DisplayName, string Name, string RpId, string UserId);

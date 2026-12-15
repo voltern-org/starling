@@ -1886,6 +1886,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         WebSocketBinding.Shutdown(_runtime);
         BroadcastChannelBinding.Shutdown(_runtime);
         MediaCaptureBinding.Shutdown(_runtime.Realm, _document);
+        CredentialManagementBindings.Shutdown(_runtime.Realm);
         CanvasBindings.EndRealm(_runtime.Realm);
         WindowBinding.ReleaseLocks(_runtime);
         IFrameBinding.EndFrames(_document);

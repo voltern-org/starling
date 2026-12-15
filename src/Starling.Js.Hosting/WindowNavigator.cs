@@ -54,7 +54,7 @@ internal sealed record NavigatorIdentity(NavigatorCompatibility Compatibility, s
 }
 
 public sealed class WindowNavigator(string userAgent, IReadOnlyList<string> languages, UserActivation userActivation, SessionClipboard clipboard,
-    LockManager locks, StorageManager storage)
+    LockManager locks, StorageManager storage, CredentialsContainer credentials)
 {
     private readonly NavigatorIdentity _identity = NavigatorIdentity.Parse(userAgent);
 
@@ -122,7 +122,7 @@ public sealed class WindowNavigator(string userAgent, IReadOnlyList<string> lang
 
     public Gpu Gpu { get; } = new();
 
-    public CredentialsContainer Credentials { get; } = new();
+    public CredentialsContainer Credentials { get; } = credentials;
 
     public MediaCapabilities MediaCapabilities { get; } = new();
 

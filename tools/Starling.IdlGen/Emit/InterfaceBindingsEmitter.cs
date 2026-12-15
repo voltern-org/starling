@@ -1130,6 +1130,10 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             {
                 return $"({expression} is {{ }} number ? {Wrap(type with { Nullable = false }, "number")} : JsValue.Null)";
             }
+            if (type.Name is "ArrayBuffer")
+            {
+                return $"({expression} is {{ }} bytes ? {Wrap(type with { Nullable = false }, "bytes")} : JsValue.Null)";
+            }
             return null;
         }
 

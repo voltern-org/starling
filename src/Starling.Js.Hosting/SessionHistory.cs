@@ -357,6 +357,10 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     /// offers none. Frame windows never get them.</summary>
     public Common.Media.MediaCaptureHost? MediaCapture { get; init; }
 
+    /// <summary>The authenticator the host offers WebAuthn ceremonies. Null, the default, offers none.
+    /// Frame windows share it; Permissions Policy decides whether a frame may use it.</summary>
+    public WebAuthnHost? WebAuthn { get; init; }
+
     /// <summary>The document's fetch group for keepalive requests, which outlive the document. Null when no
     /// browsing session hosts the window, so keepalive requests end with the document.</summary>
     public KeepaliveGroup? Keepalive { get; init; }
@@ -413,6 +417,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
                 TopLevel = TopLevel,
                 RequestNavigation = requestNavigation,
                 Keepalive = keepalive,
+                WebAuthn = WebAuthn,
             };
         }
 
@@ -426,8 +431,9 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
                 TopLevel = TopLevel,
                 RequestNavigation = requestNavigation,
                 Keepalive = keepalive,
+                WebAuthn = WebAuthn,
             }
-            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Caches, Clipboard, timing, ServiceWorkers) { IsNested = true, TopLevel = TopLevel, RequestNavigation = requestNavigation, Keepalive = keepalive };
+            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Caches, Clipboard, timing, ServiceWorkers) { IsNested = true, TopLevel = TopLevel, RequestNavigation = requestNavigation, Keepalive = keepalive, WebAuthn = WebAuthn };
     }
 
     public static WindowState Create(string url)

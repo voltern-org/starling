@@ -97,6 +97,7 @@ public sealed partial class StarlingEngine
             Keepalive = options.Keepalive?.NewGroup(),
             Creator = fetched.Creator,
             MediaCapture = options.MediaCapture,
+            WebAuthn = options.WebAuthn,
         };
     }
 
@@ -2833,6 +2834,10 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// <summary>The cameras the top-level page may ask for, with the consent prompt that guards them. Null, the
     /// default, offers no device: <c>enumerateDevices()</c> lists nothing and <c>getUserMedia()</c> rejects.</summary>
     public Starling.Common.Media.MediaCaptureHost? MediaCapture { get; init; }
+
+    /// <summary>The authenticator and consent prompt that WebAuthn ceremonies of the page and its permitted
+    /// frames may use. Null, the default, offers none: <c>create()</c> and <c>get()</c> wait for their timer.</summary>
+    public Starling.Js.Hosting.WebAuthnHost? WebAuthn { get; init; }
 
     /// <summary>Receives user requests for another tab on the engine thread. Queue the request without
     /// calling back into the session. Null leaves new tabs disabled.</summary>

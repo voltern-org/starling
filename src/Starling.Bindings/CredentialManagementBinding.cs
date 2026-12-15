@@ -47,7 +47,13 @@ internal static partial class CredentialManagementBindings
 
         BeginOperation(realm, self);
         var ceremony = new Ceremony(realm, self);
-        ceremony.Run(signal, () => WebAuthnCeremonies.Create(realm, publicKey, mediation, sameOriginWithAncestors, signal));
+        if (ceremony.Run(signal, () => WebAuthnCeremonies.Create(realm, publicKey, mediation, sameOriginWithAncestors, signal)) is { } rpId
+            && self.Host is { } host)
+        {
+            var (consent, request) = WebAuthnCeremonies.Registration(realm, publicKey, rpId, TopOrigin(realm, sameOriginWithAncestors));
+            ceremony.Register(host, consent, request, publicKey.AnonymizeAttestation, publicKey.CredProps);
+        }
+
         return ceremony.Promise;
     }
 
@@ -65,6 +71,7 @@ internal static partial class CredentialManagementBindings
             : null;
         RequireFullyActive(realm);
         WebAuthnCeremonies.ThrowIfAborted(signal);
+        var sameOriginWithAncestors = SameOriginWithAncestors(realm);
         if (publicKey is null)
         {
             throw DomExceptionBinding.Throw(realm, "NotSupportedError", "The options name no supported credential type.");
@@ -96,9 +103,10 @@ internal static partial class CredentialManagementBindings
         {
             WindowEventLoop.Post(realm, () => ceremony.Resolve(JsValue.Null));
         }
-        else
+        else if (ceremony.Run(signal, () => WebAuthnCeremonies.Discover(realm, publicKey, signal)) is { } rpId && self.Host is { } host)
         {
-            ceremony.Run(signal, () => WebAuthnCeremonies.Discover(realm, publicKey, signal));
+            var (consent, request) = WebAuthnCeremonies.Authentication(realm, publicKey, rpId, TopOrigin(realm, sameOriginWithAncestors));
+            ceremony.Authenticate(host, consent, request);
         }
 
         return ceremony.Promise;
@@ -146,6 +154,26 @@ internal static partial class CredentialManagementBindings
         return true;
     }
 
+    /// <summary>HTML "unloading document cleanup steps" for the realm's window:
+    /// cancels the host work of its pending ceremonies.</summary>
+    internal static void Shutdown(JsRealm realm) => WindowBinding.NavigatorFor(realm)?.Credentials.Close();
+
+    // WebAuthn §5.8.1 topOrigin: set only for a caller that is not same origin
+    // with its ancestors.
+    private static string? TopOrigin(JsRealm realm, bool sameOriginWithAncestors) =>
+        sameOriginWithAncestors ? null : WindowProxies.OriginOf(TopLevelWindow(realm)).Serialize();
+
+    private static JsRealm TopLevelWindow(JsRealm realm)
+    {
+        var visited = new HashSet<JsRealm>(ReferenceEqualityComparer.Instance) { realm };
+        while (IFrameBinding.ParentWindow(realm) is { } parent && visited.Add(parent))
+        {
+            realm = parent;
+        }
+
+        return realm;
+    }
+
     private static CredentialMediation ToMediation(JsRealm realm, JsValue value)
     {
         if (value.IsUndefined)
@@ -175,35 +203,103 @@ internal static partial class CredentialManagementBindings
             : throw new JsThrow(realm.NewTypeError("The signal member is not an AbortSignal."));
     }
 
-    // A pending WebAuthn operation. Starling has no authenticator, so only
-    // the lifetime timer or the abort signal ends a ceremony. Settling it
-    // removes "public-key" from the active credential types.
+    // A pending WebAuthn operation. The lifetime timer, the abort signal or a
+    // host authenticator ends it. Settling it removes "public-key" from the
+    // active credential types and cancels the host's work, as does the
+    // document's teardown.
     private sealed class Ceremony(JsRealm realm, CredentialsContainer container)
     {
         private readonly JsPromise _promise = new(realm.PromisePrototype);
+        private readonly CancellationTokenSource _cancel = CancellationTokenSource.CreateLinkedTokenSource(container.Lifetime);
         private AbortAlgorithm? _abort;
         private bool _settled;
 
         public JsValue Promise => JsValue.Object(_promise);
 
         // Steps that throw run in parallel in the specification, so their
-        // exception rejects the promise in a queued task.
-        public void Run(AbortSignalObject? signal, Func<int> start)
+        // exception rejects the promise in a queued task. Returns the
+        // effective RP ID, or null when a step threw.
+        public string? Run(AbortSignalObject? signal, Func<(int Timeout, string RpId)> start)
         {
-            int timeout;
+            (int Timeout, string RpId) started;
             try
             {
-                timeout = start();
+                started = start();
             }
             catch (JsThrow thrown)
             {
                 WindowEventLoop.Post(realm, () => Reject(thrown.Value));
-                return;
+                return null;
             }
 
             _abort = signal?.Add(reason => WindowEventLoop.Post(realm, () => Reject(reason)));
-            AbortBinding.RunAfter(realm, () => Reject(DomExceptionBinding.Make(realm, "NotAllowedError", "The operation timed out.")), timeout);
+            AbortBinding.RunAfter(realm, () => Reject(DomExceptionBinding.Make(realm, "NotAllowedError", "The operation timed out.")), started.Timeout);
+            return started.RpId;
         }
+
+        // WebAuthn §5.1.3 step 22 with one host authenticator.
+        public void Register(WebAuthnHost host, WebAuthnConsentRequest consent, WebAuthnMakeCredentialRequest request, bool anonymize, bool credProps) =>
+            AfterConsent(host, consent, token => host.MakeCredentialAsync(request, token), result =>
+            {
+                switch (result)
+                {
+                    case WebAuthnMakeCredentialResult.Created created
+                        when PublicKeyCredential.FromRegistration(request.ClientDataJson, created, anonymize, credProps) is { } credential:
+                        Resolve(IdlInterfaces.Wrap(realm, credential));
+                        break;
+                    case WebAuthnMakeCredentialResult.Excluded:
+                        Reject(DomExceptionBinding.Make(realm, "InvalidStateError", "The authenticator holds an excluded credential."));
+                        break;
+                    case WebAuthnMakeCredentialResult.Failed:
+                        RejectCanceled();
+                        break;
+                }
+            });
+
+        // WebAuthn §5.1.4.1 step 20 and §5.1.4.2 with one host authenticator.
+        public void Authenticate(WebAuthnHost host, WebAuthnConsentRequest consent, WebAuthnGetAssertionRequest request) =>
+            AfterConsent(host, consent, token => host.GetAssertionAsync(request, token), result =>
+            {
+                switch (result)
+                {
+                    case WebAuthnGetAssertionResult.Asserted asserted
+                        when PublicKeyCredential.FromAssertion(request.ClientDataJson, request.AllowCredentials, asserted) is { } credential:
+                        Resolve(IdlInterfaces.Wrap(realm, credential));
+                        break;
+                    case WebAuthnGetAssertionResult.Failed:
+                        RejectCanceled();
+                        break;
+                }
+            });
+
+        // The host asks for consent before the authenticator runs. A user who
+        // denies consent ends the ceremony with NotAllowedError. An
+        // authenticator that fails, or whose result the finish steps do not
+        // accept, only leaves the ceremony, which then ends when its timer
+        // expires or its signal aborts.
+        private void AfterConsent<T>(WebAuthnHost host, WebAuthnConsentRequest consent, Func<CancellationToken, Task<T>> operate, Action<T> finish)
+        {
+            var token = _cancel.Token;
+            OnSettledTask(HostCall(() => host.RequestConsentAsync(consent, token)), granted =>
+            {
+                if (granted is not { Status: TaskStatus.RanToCompletion, Result: true })
+                {
+                    Reject(DomExceptionBinding.Make(realm, "NotAllowedError", "The user denied the request."));
+                    return;
+                }
+
+                OnSettledTask(HostCall(() => operate(token)), done =>
+                {
+                    if (done.Status == TaskStatus.RanToCompletion)
+                    {
+                        finish(done.Result);
+                    }
+                });
+            });
+        }
+
+        private void RejectCanceled() =>
+            Reject(DomExceptionBinding.Make(realm, "NotAllowedError", "The operation either timed out or was not allowed."));
 
         public void Resolve(JsValue value)
         {
@@ -231,7 +327,36 @@ internal static partial class CredentialManagementBindings
             _settled = true;
             _abort?.Remove();
             container.EndOperation(PublicKey);
+            _cancel.Cancel();
             return true;
+        }
+
+        // Runs a host task's result on the event loop while the ceremony is pending.
+        private void OnSettledTask<T>(Task<T> task, Action<Task<T>> steps) =>
+            task.ContinueWith(
+                done => WindowEventLoop.Post(realm, () =>
+                {
+                    // A settled ceremony or a discarded document takes no result.
+                    if (!_cancel.IsCancellationRequested)
+                    {
+                        steps(done);
+                    }
+                }),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+
+        // A host delegate that throws counts as a faulted task.
+        private static Task<T> HostCall<T>(Func<Task<T>> call)
+        {
+            try
+            {
+                return call() ?? Task.FromException<T>(new InvalidOperationException("The host returned no task."));
+            }
+            catch (Exception exception)
+            {
+                return Task.FromException<T>(exception);
+            }
         }
     }
 }

@@ -228,6 +228,7 @@ public static partial class IFrameBinding
         BroadcastChannelBinding.Shutdown(runtime);
         WindowBinding.ReleaseLocks(runtime);
         MediaCaptureBinding.Shutdown(runtime.Realm, WindowBinding.AssociatedDocument(runtime.Realm));
+        CredentialManagementBindings.Shutdown(runtime.Realm);
         CanvasBindings.EndRealm(runtime.Realm);
         Backend.StarlingScriptSession.EndFrameWindow(runtime.Realm);
     }
