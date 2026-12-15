@@ -621,7 +621,17 @@ public sealed partial class PageSession : IAsyncDisposable
             return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError(plan.Error)));
         }
 
-        return LoadAsync(plan.Value.Pending, plan.Value.Content, plan.Value.UserActivation, ct);
+        // Refused before the load starts, so the page gets no beforeunload and its own load and frames go on.
+        var pending = plan.Value.Pending;
+        if (_options.TopLevelSite is { } site && plan.Value.Content is DocumentContent.Fetched
+            && Url.UrlParser.Parse(pending.Reload()) is { IsOk: true } target && (target.Value.IsHttp || target.Value.IsHttps)
+            && !site.Contains(target.Value))
+        {
+            _page?.Scripting?.NavigationFailed();
+            return Task.FromResult(Result<PageState, RenderError>.Err(StarlingEngine.OutsideSite(target.Value, pending.CurrentEntry.Request, site)));
+        }
+
+        return LoadAsync(pending, plan.Value.Content, plan.Value.UserActivation, ct);
     }
 
     // HTML "create navigation params by fetching" with the pending entry's document state: a new entry, a reload
@@ -1123,6 +1133,10 @@ public sealed partial class PageSession : IAsyncDisposable
             if (result.IsErr)
             {
                 _diagnostics.AddConsole(LogLevel.Warning, $"Page navigation not loaded: {result.Error.Message}");
+                if (result.Error.OutsideSite is { Handoff: { } handoff })
+                {
+                    _lastNavigation = new NavigationResult.CrossSite(handoff);
+                }
             }
         }
 

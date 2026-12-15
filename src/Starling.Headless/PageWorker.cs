@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Starling.Common;
 using Starling.Common.Image;
 using Starling.Engine;
 using Starling.Ipc;
+using Starling.Net;
 using Starling.Net.WebRtc;
+using Starling.Url;
 
 namespace Starling.Headless;
 
@@ -56,10 +59,22 @@ internal static class PageWorker
         }
 
         var options = start.ReadPayload<PageStartRequest>();
+        Site? site = null;
+        if (options.SiteUrl is { } siteUrl)
+        {
+            site = UrlParser.Parse(siteUrl) is { IsOk: true } parsed ? Site.Of(Origin.Of(parsed.Value)) : null;
+            if (site is null)
+            {
+                await ErrorAsync(output, start, PageWorkerErrorCode.Failed, $"'{siteUrl}' has no site.");
+                return 1;
+            }
+        }
+
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var renderOptions = new RenderOptions(new ViewportSize(options.Width, options.Height), options.FontSize)
         {
             WebRtc = options.AllowWebRtc is true ? WebRtcNetworkAccess.Allowed : WebRtcNetworkAccess.Denied,
+            TopLevelSite = site,
         };
         await using var session = new PageSession(renderOptions, loggerFactory);
         using var frames = session.CreateBitmapOutput(static (_, _) => ValueTask.FromResult(true));
@@ -266,7 +281,14 @@ internal static class PageWorker
     private static Task NavigatedAsync(Stream output, IpcEnvelope request, Result<PageState, RenderError> result) =>
         result.IsOk
             ? StateAsync(output, request, result.Value)
-            : ErrorAsync(output, request, PageWorkerErrorCode.NavigationFailed, result.Error.Message);
+            : result.Error.OutsideSite is { } refusal
+                ? WriteAsync(output, IpcFraming.CreateEnvelope(request.MessageId, null, IpcMessageKind.Error, new IpcError(
+                    PageWorkerErrorCode.CrossSite,
+                    result.Error.Message,
+                    refusal.Handoff is { } handoff
+                        ? JsonSerializer.Serialize(new PageCrossSiteNavigation(handoff.Url, handoff.Method), IpcJsonContext.Default.PageCrossSiteNavigation)
+                        : null)))
+                : ErrorAsync(output, request, PageWorkerErrorCode.NavigationFailed, result.Error.Message);
 
     private static Task StateAsync(Stream output, IpcEnvelope request, PageState state) =>
         WriteAsync(output, IpcFraming.CreateEnvelope(request.MessageId, null, PageWorkerKind.State, new IsolatedPageState
@@ -281,6 +303,9 @@ internal static class PageWorker
             CanGoForward = state.CanGoForward,
             HttpStatus = state.HttpStatus,
             Loading = state.Loading,
+            CrossSite = state.Navigation is NavigationResult.CrossSite { Navigation: var handoff }
+                ? new PageCrossSiteNavigation(handoff.Url, handoff.Method)
+                : null,
         }));
 
     private static Task ErrorAsync(Stream output, IpcEnvelope request, string code, string message) =>

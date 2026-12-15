@@ -48,6 +48,11 @@ public static class PageWorkerErrorCode
     /// <summary>A navigation, or a click or release that navigated, failed to load. The page stays usable.</summary>
     public const string NavigationFailed = "navigationFailed";
 
+    /// <summary>A host navigation, back or forward reached a URL or redirect location outside the worker's
+    /// <see cref="PageStartRequest.SiteUrl"/> site. The worker made no request there, and the page stays.
+    /// <see cref="IsolatedPageException.CrossSite"/> holds the navigation to load in another worker, if any.</summary>
+    public const string CrossSite = "crossSite";
+
     /// <summary>The request threw in the worker. The page stays usable.</summary>
     public const string Failed = "failed";
 
@@ -92,6 +97,16 @@ public sealed record PageStartRequest
     /// member, leaves WebRTC off: the interfaces do not exist.
     /// </summary>
     public bool? AllowWebRtc { get; init; }
+
+    /// <summary>
+    /// A URL whose site binds the worker, such as <c>https://example.com/</c>, or null for no binding. A bound worker
+    /// loads a top-level document only from that site: a host navigation, back or forward that reaches another site,
+    /// first or through a redirect, fails with <see cref="PageWorkerErrorCode.CrossSite"/>. A navigation that the
+    /// page starts there, such as a link click, fails in the page, the page stays, and the request's state reports it
+    /// in <see cref="IsolatedPageState.CrossSite"/>. The URL must have an origin
+    /// with a host, such as an HTTP(S) URL; otherwise the start fails.
+    /// </summary>
+    public string? SiteUrl { get; init; }
 }
 
 /// <summary>The payload of a request or answer that carries no data.</summary>
@@ -160,7 +175,19 @@ public sealed record IsolatedPageState
 
     /// <summary>True until the shown document fires <c>load</c> or its load ends.</summary>
     public required bool Loading { get; init; }
+
+    /// <summary>A navigation the page started during this request that reached another site, which the worker
+    /// refused before any request there. Null when the request started none, and from a worker that predates this
+    /// member.</summary>
+    public PageCrossSiteNavigation? CrossSite { get; init; }
 }
+
+/// <summary>A top-level navigation outside a worker's <see cref="PageStartRequest.SiteUrl"/> site, for the host to
+/// load in a worker bound to the URL's site. It holds only the URL and method: no body, referrer or initiator.</summary>
+/// <param name="Url">The HTTP(S) URL the navigation reached: its first URL or a redirect location.</param>
+/// <param name="Method"><c>GET</c> or <c>POST</c>. The POST body is not sent to the host, so a host cannot repeat a
+/// POST. Loading its URL with <see cref="IsolatedPageSession.NavigateAsync"/> would send a GET instead.</param>
+public sealed record PageCrossSiteNavigation(string Url, string Method);
 
 /// <summary>Precedes <paramref name="ByteCount"/> bytes of RGBA pixels, row by row from the top left.</summary>
 /// <param name="Width">The frame width in device pixels.</param>

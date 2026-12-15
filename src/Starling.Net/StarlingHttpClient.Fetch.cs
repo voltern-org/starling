@@ -334,6 +334,15 @@ public sealed partial class StarlingHttpClient
             {
                 _hopStart = Stopwatch.GetTimestamp();
 
+                if (request.TopLevelSite is { } site && !site.Contains(Current))
+                {
+                    return Result<NetworkResponse, FetchFailure>.Err(client.Fail(Current,
+                        new FetchFailure(FetchFailureKind.OutsideSite, $"'{Current}' is outside the site {site}.")
+                        {
+                            Handoff = Current.IsHttp || Current.IsHttps ? new CrossSiteNavigation(Current.ToString(), _method) : null,
+                        }));
+                }
+
                 // [Fetch] main fetch step 7 runs the CSP request check for the first URL and after each redirect.
                 if (request.Csp.BlocksRequest(request, Current, _urlList.Count - 1))
                 {
@@ -1111,7 +1120,7 @@ public sealed partial class StarlingHttpClient
 
     private FetchFailure Fail(StarlingUrl url, FetchFailure failure)
     {
-        if (failure.Kind == FetchFailureKind.Blocked)
+        if (failure.Kind is FetchFailureKind.Blocked or FetchFailureKind.OutsideSite)
         {
             StarlingTelemetry.Counter("net.fetch.blocked", 1);
             StarlingHttpClientLog.RequestBlocked(_log, url.ToString(), failure.Message);

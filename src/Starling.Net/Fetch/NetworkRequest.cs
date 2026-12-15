@@ -40,6 +40,11 @@ public sealed record NetworkRequest
 
     public EmbedderPolicy EmbedderPolicy { get; init; }
 
+    /// <summary>The only site a top-level navigation may reach, or null for any site. A first URL or redirect
+    /// location of another site fails with <see cref="FetchFailureKind.OutsideSite"/> before any request to
+    /// it.</summary>
+    public Site? TopLevelSite { get; init; }
+
     /// <summary>What started the request, which the Fetch Metadata headers report.</summary>
     public required RequestTrigger Trigger { get; init; }
 
@@ -109,10 +114,26 @@ public enum FetchFailureKind
     /// already logged a refusal, and the reason is not repeated, because a
     /// read error names the file's real path. Trying again gives the same result.</summary>
     LocalFile,
+
+    /// <summary>The URL or a redirect location is outside the request's
+    /// <see cref="NetworkRequest.TopLevelSite"/>.</summary>
+    OutsideSite,
 }
 
 /// <summary>A network error and the reason a user agent would log for it.</summary>
-public sealed record FetchFailure(FetchFailureKind Kind, string Message);
+public sealed record FetchFailure(FetchFailureKind Kind, string Message)
+{
+    /// <summary>For <see cref="FetchFailureKind.OutsideSite"/> at an HTTP(S) URL, the navigation that another
+    /// process bound to that URL's site could make instead. Null otherwise.</summary>
+    public CrossSiteNavigation? Handoff { get; init; }
+}
+
+/// <summary>A top-level navigation refused at another site, for the host to start elsewhere. It holds no body,
+/// referrer or initiator, so it carries nothing of the page or frame that started it beyond the URL it chose.</summary>
+/// <param name="Url">The HTTP(S) URL the navigation reached: its first URL or a redirect location.</param>
+/// <param name="Method">The method at that URL, <c>GET</c> or <c>POST</c>. A POST's body is not kept, so loading the URL
+/// with GET would be another request.</param>
+public sealed record CrossSiteNavigation(string Url, string Method);
 
 /// <summary>The internal body of an opaque response, which script never reads.</summary>
 public abstract record OpaqueBody

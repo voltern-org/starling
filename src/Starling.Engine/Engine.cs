@@ -271,7 +271,7 @@ public sealed partial class StarlingEngine
             Result<NavigationResponse, RenderError> loaded;
             using (StarlingTelemetry.Span("engine", "fetch_html"))
             {
-                loaded = await FetchTopLevelDocumentAsync(u, new DocumentRequest.Host(), userActivation: true, http, ct).ConfigureAwait(false);
+                loaded = await FetchTopLevelDocumentAsync(u, new DocumentRequest.Host(), userActivation: true, options.TopLevelSite, http, ct).ConfigureAwait(false);
             }
 
             if (loaded.IsErr)
@@ -788,7 +788,7 @@ public sealed partial class StarlingEngine
         {
             fetched = content is DocumentContent.JavaScriptResult javaScriptResult
                 ? Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(JavaScriptResultDocument(parsed.Value, javaScriptResult, request)))
-                : await FetchTopLevelDocumentAsync(parsed.Value, request, userActivation, http, ct).ConfigureAwait(false);
+                : await FetchTopLevelDocumentAsync(parsed.Value, request, userActivation, options.TopLevelSite, http, ct).ConfigureAwait(false);
         }
         catch (IOException ex)
         {
@@ -2921,6 +2921,14 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     public Net.WebRtc.WebRtcNetworkAccess WebRtc { get; init; }
 
     /// <summary>
+    /// The only site the top-level document may come from, or null for any site. A top-level navigation from the
+    /// host or a page fails with <see cref="RenderError.OutsideSite"/> when its URL or a redirect location is of
+    /// another site, before any request to it. <c>about:blank</c> stays allowed. A URL with an opaque origin, such
+    /// as <c>data:</c> or <c>file:</c>, is outside every site. Frames, subresources and new tabs are not limited.
+    /// </summary>
+    public Net.Site? TopLevelSite { get; init; }
+
+    /// <summary>
     /// Roz safety budgets for render-time, memory, and DOM growth limits.
     /// </summary>
     public RenderRozOptions Roz { get; init; } = RenderRozOptions.Default;
@@ -2988,6 +2996,18 @@ public sealed record RenderError(string Message)
     /// <summary>The <see cref="RenderRozOptions"/> budget the render went over, or null when it failed for another
     /// reason.</summary>
     public RenderLimitExceeded? LimitExceeded { get; init; }
+
+    /// <summary>Set when the navigation reached a URL outside <see cref="RenderOptions.TopLevelSite"/>, or null when
+    /// it failed for another reason. The navigation made no request there.</summary>
+    public SiteRefusal? OutsideSite { get; init; }
+}
+
+/// <summary>A top-level navigation that <see cref="RenderOptions.TopLevelSite"/> refused.</summary>
+public sealed record SiteRefusal
+{
+    /// <summary>The HTTP(S) navigation a session bound to the URL's site may load instead, or null when the URL has
+    /// no site another process could load, such as a <c>data:</c>, <c>file:</c> or <c>blob:</c> URL.</summary>
+    public required Net.Fetch.CrossSiteNavigation? Handoff { get; init; }
 }
 
 internal static partial class StarlingEngineLog

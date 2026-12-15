@@ -24,6 +24,10 @@ public sealed class IsolatedPageException(string code, string message) : Excepti
 {
     /// <summary>A <see cref="PageWorkerErrorCode"/> value.</summary>
     public string Code { get; } = code;
+
+    /// <summary>With <see cref="PageWorkerErrorCode.CrossSite"/>, the navigation to load in a worker bound to its
+    /// site. Null for other codes, and for a URL no other worker could load, such as a <c>data:</c> URL.</summary>
+    public PageCrossSiteNavigation? CrossSite { get; init; }
 }
 #pragma warning restore RCS1194
 
@@ -122,7 +126,8 @@ public sealed class IsolatedPageSession : IAsyncDisposable
 
     /// <summary>Loads <paramref name="url"/> and returns once its document commits at its first frame.</summary>
     /// <exception cref="IsolatedPageException">With <see cref="PageWorkerErrorCode.NavigationFailed"/> when the page
-    /// did not load. The previous page stays.</exception>
+    /// did not load, or <see cref="PageWorkerErrorCode.CrossSite"/> when it is outside the worker's
+    /// <see cref="PageStartRequest.SiteUrl"/> site. The previous page stays.</exception>
     public Task<IsolatedPageState> NavigateAsync(string url, CancellationToken ct) =>
         StateAsync(PageWorkerKind.Navigate, new PageNavigateRequest(url), ct);
 
@@ -315,7 +320,13 @@ public sealed class IsolatedPageSession : IAsyncDisposable
         if (answer.Envelope.Kind == IpcMessageKind.Error)
         {
             var error = answer.Envelope.ReadPayload<IpcError>();
-            throw new IsolatedPageException(error.Code, error.Message);
+            throw new IsolatedPageException(error.Code, error.Message)
+            {
+                // A cross-site error's detail is the handoff as JSON.
+                CrossSite = error is { Code: PageWorkerErrorCode.CrossSite, Detail: { } detail }
+                    ? JsonSerializer.Deserialize(detail, IpcJsonContext.Default.PageCrossSiteNavigation)
+                    : null,
+            };
         }
 
         return answer;

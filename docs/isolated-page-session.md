@@ -25,6 +25,32 @@ WebRTC is off unless the host sets `AllowWebRtc = true` in `PageStartRequest`. I
 
 For a framework-dependent build, start the worker as `dotnet starling.dll page-worker`. `HeapHardLimitBytes` sets the worker's `DOTNET_GCHeapHardLimit`. An allocation over the limit fails in the worker.
 
+## Bind a worker to one site
+
+Set `SiteUrl` in `PageStartRequest` to keep the worker's top-level documents on the site of that URL, such as `https://example.com/` for `https://www.example.com` and `https://shop.example.com:8443`. A site is a scheme and a registrable domain. Without `SiteUrl`, the worker loads every site.
+
+| Navigation to another site | Result in a bound worker |
+|---|---|
+| `NavigateAsync`, `BackAsync`, `ForwardAsync`, first URL or a redirect location | Throws `IsolatedPageException` with `crossSite`. Its `CrossSite` holds the handoff. The worker makes no request there, and the page stays. |
+| A navigation the page starts, such as a link click, a form submission or a `location` change | Fails in the page and logs a console warning. The call returns the unchanged page with the handoff in `IsolatedPageState.CrossSite`. |
+| `data:`, `file:` and other URLs with an opaque origin | Outside every site, with no handoff. `about:blank` stays allowed. |
+
+A handoff, `PageCrossSiteNavigation`, holds only the HTTP(S) URL the navigation reached and its method there, `GET` or `POST`. It holds no POST body, referrer or initiator, so a frame that navigates the top-level document reveals only the URL it chose. To follow a `GET` handoff, start a worker bound to its URL and call `NavigateAsync`:
+
+```csharp
+catch (IsolatedPageException ex) when (ex.CrossSite is { Method: "GET", Url: var url })
+{
+    await using var next = await IsolatedPageSession.StartAsync(worker, start with { SiteUrl = url }, ct);
+    await next.NavigateAsync(url, ct);
+}
+```
+
+Do not load a `POST` handoff with `NavigateAsync`: that sends a GET, a different request. The worker cannot repeat the POST. A `307` or `308` redirect keeps a POST, and other redirects turn it into a GET, so the method is the one at the handed-off URL. `NavigateAsync` sends no referrer, so the new site sees none.
+
+A page-started navigation is refused before it starts, so the page gets no `beforeunload` and its load goes on. A refusal at a redirect comes after the navigation started: the page got `beforeunload`, and its own load stops if it is still in progress, as for any failed navigation. A `SiteUrl` without a host, such as a `data:` URL, fails the start.
+
+The binding covers only top-level documents. Frames, images, scripts, `fetch`, workers and sockets can still reach other sites, so a cross-site frame runs in the same process as its parent. A worker reports only the last handoff of one request.
+
 ## Run, draw and send input
 
 | Call | Result |
@@ -46,7 +72,7 @@ Call `await page.ReadAudioAsync(samples, 48000, 2, ct)` for 48 kHz stereo. Suppl
 
 ## Handle failures and cancellation
 
-- A failed request throws `IsolatedPageException`. Its `Code` is a `PageWorkerErrorCode`: `navigationFailed` or `failed`. The page stays usable, and a failed navigation keeps the previous page.
+- A failed request throws `IsolatedPageException`. Its `Code` is a `PageWorkerErrorCode`: `navigationFailed`, `crossSite` or `failed`. The page stays usable, and a failed navigation keeps the previous page.
 - When the worker exits, every pending and later call throws `IsolatedPageException` with `workerExited`. Dispose the session and start a new one.
 - The worker runs requests one at a time in call order. Canceling a call's token throws `OperationCanceledException` at once and asks the worker to cancel that request. A page script loop stops.
 - One long native call, such as a large string `replace`, ignores cancellation. It delays the calls after it until it ends.

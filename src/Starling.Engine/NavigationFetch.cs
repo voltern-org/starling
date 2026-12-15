@@ -24,9 +24,10 @@ public sealed partial class StarlingEngine
     /// <summary>Fetches the document of a top-level navigation: a <c>file:</c> URL reads the
     /// file as HTML, and an HTTP(S) URL is a navigation request. The request names who requested the
     /// document, with the referrer, policy and POST resource to send. userActivation is true when the
-    /// user started this navigation, through the host or a page.</summary>
+    /// user started this navigation, through the host or a page. A non-null site refuses a URL or redirect
+    /// location of another site.</summary>
     private async Task<Result<NavigationResponse, RenderError>> FetchTopLevelDocumentAsync(
-        StarlingUrl url, DocumentRequest request, bool userActivation, StarlingHttpClient http, CancellationToken ct)
+        StarlingUrl url, DocumentRequest request, bool userActivation, Site? site, StarlingHttpClient http, CancellationToken ct)
     {
         if (request is DocumentRequest.Page { Post: not null } && !url.IsHttp && !url.IsHttps)
         {
@@ -56,10 +57,16 @@ public sealed partial class StarlingEngine
             return Result<NavigationResponse, RenderError>.Err(new RenderError($"A page of another origin cannot navigate to '{url}'."));
         }
 
+        // After the page rules above, so a page's data: or foreign blob: navigation keeps its own reason and no handoff.
+        if (site is not null && !site.Contains(url))
+        {
+            return Result<NavigationResponse, RenderError>.Err(OutsideSite(url, request, site));
+        }
+
         if (url.IsHttp || url.IsHttps || url.IsData || url.IsBlob)
         {
             var clientId = Guid.NewGuid().ToString();
-            var fetch = FetchNavigationAsync(url, request, userActivation, http,
+            var fetch = FetchNavigationAsync(url, request, userActivation, site, http,
                 Bindings.ServiceWorkerFetch.ForNavigation(_serviceWorkers, clientId), clientId, ct);
             if ((url.IsHttp || url.IsHttps) && !fetch.IsCompleted)
             {
@@ -103,6 +110,17 @@ public sealed partial class StarlingEngine
                 Creator = null,
             }));
     }
+
+    internal static RenderError OutsideSite(StarlingUrl url, DocumentRequest request, Site site) =>
+        new($"Cannot navigate to {url}: it is outside the site {site}.")
+        {
+            OutsideSite = new SiteRefusal
+            {
+                Handoff = url.IsHttp || url.IsHttps
+                    ? new CrossSiteNavigation(url.ToString(), request is DocumentRequest.Page { Post: not null } ? "POST" : "GET")
+                    : null,
+            },
+        };
 
     /// <summary>HTML "matches about:blank": the about scheme, the path <c>blank</c> and no authority. A query or
     /// fragment may follow.</summary>
@@ -162,8 +180,8 @@ public sealed partial class StarlingEngine
     /// or a download. Only a network error, a blocked request or a refused redirect fails.
     /// </summary>
     private static async Task<Result<NavigationResponse, RenderError>> FetchNavigationAsync(
-        StarlingUrl url, DocumentRequest documentRequest, bool userActivation, StarlingHttpClient http, ServiceWorkerFetchHandler serviceWorker,
-        string clientId, CancellationToken ct)
+        StarlingUrl url, DocumentRequest documentRequest, bool userActivation, Site? site, StarlingHttpClient http,
+        ServiceWorkerFetchHandler serviceWorker, string clientId, CancellationToken ct)
     {
         var page = documentRequest as DocumentRequest.Page;
         var post = page?.Post;
@@ -204,11 +222,14 @@ public sealed partial class StarlingEngine
             Csp = new CspList(CspSelfOrigin.Of(origin, url), []),
             LocalFiles = NoNavigationFiles,
             ServiceWorker = serviceWorker,
+            TopLevelSite = site,
         };
         var fetched = await http.FetchDocumentAsync(request, GuardedFetch.MaxResponseBytes, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
-            return Result<NavigationResponse, RenderError>.Err(new RenderError($"Network error fetching {url}: {fetched.Error.Message}"));
+            return Result<NavigationResponse, RenderError>.Err(fetched.Error.Kind == FetchFailureKind.OutsideSite
+                ? new RenderError($"Cannot navigate to {url}: {fetched.Error.Message}") { OutsideSite = new SiteRefusal { Handoff = fetched.Error.Handoff } }
+                : new RenderError($"Network error fetching {url}: {fetched.Error.Message}"));
         }
 
         // HTML "create navigation params by fetching": a redirect that turns the POST into a GET drops the POST resource.

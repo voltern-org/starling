@@ -54,6 +54,7 @@ namespace Starling.Ipc;
 [JsonSerializable(typeof(IsolatedPageState))]
 [JsonSerializable(typeof(PageFrame))]
 [JsonSerializable(typeof(PageAudioBlock))]
+[JsonSerializable(typeof(PageCrossSiteNavigation))]
 public partial class IpcJsonContext : JsonSerializerContext;
 
 public static class IpcJson
