@@ -30,7 +30,7 @@ public sealed partial class PageSession
         => StateAsync(() =>
         {
             ArgumentNullException.ThrowIfNull(text);
-            var document = RequirePage().Document;
+            var document = HtmlFocus.FocusedDocument(RequirePage().Document);
             var missing = text.Length == 0 ? NoTextControl(document, document.FocusedElement) : null;
             for (var index = 0; index < text.Length;)
             {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
 using Starling.Dom.Events;
+using Starling.Js.Hosting;
 
 namespace Starling.Engine;
 
@@ -28,7 +29,7 @@ public sealed partial class PageInput
     {
         Leave();
         var document = _page().Document;
-        if (OutsideInert(document, _hitTest(pointer.X, pointer.Y)) is not { } target)
+        if (OutsideInert(InPageDocument(_hitTest(pointer.X, pointer.Y))) is not { } target)
         {
             return;
         }
@@ -44,7 +45,7 @@ public sealed partial class PageInput
             target.SetPointerCapture(PointerEvent.MousePointerId);
         }
 
-        Dispatch(target, PointerOf(pointer, "pointerdown", 0, 1, BoundaryInit, null, 0, NoMovement));
+        Dispatch(target, PointerOf(target, pointer, "pointerdown", 0, 1, BoundaryInit, null, 0, NoMovement));
         if (DispatchTouch(target, pointer, "touchstart"))
         {
             contact.Gesture = Gesture.Prevented;
@@ -64,7 +65,7 @@ public sealed partial class PageInput
         if (contact.Gesture != Gesture.Panning)
         {
             ProcessPendingPointerCapture();
-            var target = _page().Document.PointerCapture.CaptureTarget ?? _hitTest(pointer.X, pointer.Y);
+            var target = _page().Document.PointerCapture.CaptureTarget ?? InPageDocument(_hitTest(pointer.X, pointer.Y));
             if (target is not null)
             {
                 DispatchPointerMove(target, pointer, -1, movement, mouse: false);
@@ -105,12 +106,12 @@ public sealed partial class PageInput
         var document = _page().Document;
         var capture = document.PointerCapture;
         ProcessPendingPointerCapture();
-        var target = capture.CaptureTarget ?? _hitTest(pointer.X, pointer.Y) ?? contact.Target;
+        var target = capture.CaptureTarget ?? InPageDocument(_hitTest(pointer.X, pointer.Y)) ?? contact.Target;
         _heldButtons = 0;
         ActiveElement = null;
         var up = cancelled
-            ? PointerOf(pointer, "pointercancel", -1, 0, new EventInit(Bubbles: true, Composed: true), null, 0, NoMovement)
-            : PointerOf(pointer, "pointerup", 0, 0, BoundaryInit, null, 0, NoMovement);
+            ? PointerOf(target, pointer, "pointercancel", -1, 0, new EventInit(Bubbles: true, Composed: true), null, 0, NoMovement)
+            : PointerOf(target, pointer, "pointerup", 0, 0, BoundaryInit, null, 0, NoMovement);
         Dispatch(target, up);
         capture.SetButtonsActive(false);
         capture.ReleaseImplicitly();
@@ -127,12 +128,25 @@ public sealed partial class PageInput
         if (!cancelled && !prevented && contact.Gesture == Gesture.Tap && target is { IsConnected: true } && !target.HasAttribute("disabled"))
         {
             HtmlFocus.FocusFromPointer(_page().Document, target, Dispatch);
-            click = PointerOf(pointer, "click", 0, 0, BoundaryInit, null, 1, NoMovement);
+            click = PointerOf(target, pointer, "click", 0, 0, BoundaryInit, null, 1, NoMovement);
             Dispatch(target, click);
         }
 
         _contact = null;
         return click;
+    }
+
+    /// <summary>The element of the page's document that holds <paramref name="element"/>: the element itself, or the
+    /// frame element whose document holds it. Touch input stays in the page's document, which pans.</summary>
+    internal Element? InPageDocument(Element? element)
+    {
+        var document = _page().Document;
+        for (var depth = 0; element is not null && !ReferenceEquals(element.OwnerDocument, document); depth++)
+        {
+            element = depth < MaxFrameDepth && element.OwnerDocument is { } owner ? FrameContext.FrameOf(owner) : null;
+        }
+
+        return element;
     }
 
     private bool DispatchTouch(Element target, PointerInput pointer, string type)

@@ -1538,6 +1538,13 @@ internal sealed class StarlingScriptSession : IScriptSession
             return false;
         }
 
+        // Input that the host hit-tested into a frame's document runs in the frame's window, which takes the
+        // user activation, as do its ancestors.
+        if (FrameSessionOf(target) is { } frame)
+        {
+            return frame.DispatchEvent(target, evt);
+        }
+
         var before = _document.MutationVersion;
         _runtime.WithActiveVm(() =>
         {
@@ -1545,6 +1552,27 @@ internal sealed class StarlingScriptSession : IScriptSession
             target.DispatchEvent(evt);
         });
         return _document.MutationVersion != before;
+    }
+
+    // The session of a frame window below this one whose active document holds target, or null.
+    private StarlingScriptSession? FrameSessionOf(EventTarget target)
+    {
+        if (target is not Node { OwnerDocument: { } document } || ReferenceEquals(document, _document)
+            || WindowBinding.ActiveRealm(document) is not { } realm || ForRealm(realm) is not { _disposed: false } session
+            || !ReferenceEquals(session._document, document))
+        {
+            return null;
+        }
+
+        for (var ancestor = session._parent; ancestor is not null; ancestor = ancestor._parent)
+        {
+            if (ReferenceEquals(ancestor, this))
+            {
+                return session;
+            }
+        }
+
+        return null;
     }
 
     public void Resize(int width, int height)

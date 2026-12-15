@@ -22,11 +22,15 @@ public sealed partial class PageInput
     private const long MultiClickIntervalMs = 500;
     private const double MultiClickSlop = 4;
 
+    // Bounds walks up the frames that hold a document, as a frame inserted into its own document makes a cycle.
+    private const int MaxFrameDepth = 64;
+
     private static readonly EventInit BoundaryInit = new(Bubbles: true, Cancelable: true, Composed: true);
     private static readonly (double X, double Y) NoMovement = (0, 0);
 
     private readonly Func<LaidOutPage> _page;
     private readonly Func<double, double, Element?> _hitTest;
+    private readonly Func<Document, double, double, (double X, double Y)> _documentPoint;
     private readonly Func<Box, ComputedStyle?> _paintStyle;
     private readonly Func<LaidOutPage> _laidOut;
     private readonly Func<long> _pageTimeMs;
@@ -35,6 +39,12 @@ public sealed partial class PageInput
     private readonly SessionClipboard _clipboard;
     private readonly Dictionary<MouseButton, Element> _pressTargets = [];
     private ushort _heldButtons;
+
+    // [Pointer Events] The document whose pointer capture state the held mouse uses: the document of the first
+    // press, such as a frame's, until the last button is released. Null uses the page's document.
+    private Document? _captureDocument;
+
+    private Document CaptureDocument() => _captureDocument ?? _page().Document;
 
     // [Pointer Events] the PREVENT MOUSE EVENT flag: a cancelled pointerdown
     // suppresses mousedown, mousemove and mouseup until the last button is released.
@@ -50,7 +60,11 @@ public sealed partial class PageInput
 
     /// <summary>Creates the input of the page that <paramref name="page"/> returns.</summary>
     /// <param name="page">The page as it is laid out now.</param>
-    /// <param name="hitTest">The element under a viewport point, or null.</param>
+    /// <param name="hitTest">The element under a viewport point, or null. Inside a frame that shows a document, it
+    /// can be an element of that document.</param>
+    /// <param name="documentPoint">A page viewport point in the viewport of a document that
+    /// <paramref name="hitTest"/> returns elements of, through the transforms of the frames on the way. The point
+    /// itself for the page's document.</param>
     /// <param name="paintStyle">The style each box paints with now, which places the overlay scrollbars that a
     /// primary press drags or pages instead of reaching the page.</param>
     /// <param name="laidOut">The page laid out again to match its document, for hit tests after listeners ran and
@@ -61,13 +75,14 @@ public sealed partial class PageInput
     /// <param name="controlScrollX">How far the last frame scrolled a text control's value to the left, in CSS
     /// pixels.</param>
     /// <param name="clipboard">The clipboard that copy, cut and paste keys use.</param>
-    public PageInput(Func<LaidOutPage> page, Func<double, double, Element?> hitTest,
+    public PageInput(Func<LaidOutPage> page, Func<double, double, Element?> hitTest, Func<Document, double, double, (double X, double Y)> documentPoint,
         Func<Box, ComputedStyle?> paintStyle, Func<LaidOutPage> laidOut,
         Func<long> pageTimeMs, Action<Element?> hoverChanged, Func<Element, double> controlScrollX,
         SessionClipboard clipboard)
     {
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(hitTest);
+        ArgumentNullException.ThrowIfNull(documentPoint);
         ArgumentNullException.ThrowIfNull(paintStyle);
         ArgumentNullException.ThrowIfNull(laidOut);
         ArgumentNullException.ThrowIfNull(pageTimeMs);
@@ -78,6 +93,7 @@ public sealed partial class PageInput
 
         // The picker covers the page under it.
         _hitTest = (x, y) => Picker() is { } picker && picker.Contains(x, y) ? null : hitTest(x, y);
+        _documentPoint = documentPoint;
         _paintStyle = paintStyle;
         _laidOut = laidOut;
         _pageTimeMs = pageTimeMs;
@@ -120,6 +136,7 @@ public sealed partial class PageInput
     public void Reset()
     {
         _pressTargets.Clear();
+        _captureDocument = null;
         _contact = null;
         _pointerPosition = null;
         _clickRun = null;
@@ -167,7 +184,7 @@ public sealed partial class PageInput
         _pointerPosition = (pointer.X, pointer.Y);
         ProcessPendingPointerCapture();
         Rehover(pointer.X, pointer.Y);
-        if ((_page().Document.PointerCapture.CaptureTarget ?? Hovered) is { } target)
+        if ((CaptureDocument().PointerCapture.CaptureTarget ?? Hovered) is { } target)
         {
             var movement = previous is { } from ? (pointer.X - from.X, pointer.Y - from.Y) : (0d, 0d);
             DispatchPointerMove(target, pointer, button: -1, movement, mouse: true);
@@ -239,41 +256,41 @@ public sealed partial class PageInput
         entered.Reverse();
         if (!removed && previous is not null)
         {
-            Dispatch(previous, PointerOf(pointer, "pointerout", -1, _heldButtons, BoundaryInit, target, 0, NoMovement));
+            Dispatch(previous, PointerOf(previous, pointer, "pointerout", -1, _heldButtons, BoundaryInit, target, 0, NoMovement));
         }
 
         foreach (var element in left)
         {
-            Dispatch(element, PointerOf(pointer, "pointerleave", -1, _heldButtons, default, target, 0, NoMovement));
+            Dispatch(element, PointerOf(element, pointer, "pointerleave", -1, _heldButtons, default, target, 0, NoMovement));
         }
 
         if (_contact is null)
         {
             if (!removed && previous is not null)
             {
-                Dispatch(previous, MouseOf(pointer, "mouseout", 0, _heldButtons, BoundaryInit, target, 0, NoMovement));
+                Dispatch(previous, MouseOf(previous, pointer, "mouseout", 0, _heldButtons, BoundaryInit, target, 0, NoMovement));
             }
 
             foreach (var element in left)
             {
-                Dispatch(element, MouseOf(pointer, "mouseleave", 0, _heldButtons, default, target, 0, NoMovement));
+                Dispatch(element, MouseOf(element, pointer, "mouseleave", 0, _heldButtons, default, target, 0, NoMovement));
             }
         }
 
         if (target is not null)
         {
-            Dispatch(target, PointerOf(pointer, "pointerover", -1, _heldButtons, BoundaryInit, related, 0, NoMovement));
+            Dispatch(target, PointerOf(target, pointer, "pointerover", -1, _heldButtons, BoundaryInit, related, 0, NoMovement));
             foreach (var element in entered)
             {
-                Dispatch(element, PointerOf(pointer, "pointerenter", -1, _heldButtons, default, related, 0, NoMovement));
+                Dispatch(element, PointerOf(element, pointer, "pointerenter", -1, _heldButtons, default, related, 0, NoMovement));
             }
 
             if (_contact is null)
             {
-                Dispatch(target, MouseOf(pointer, "mouseover", 0, _heldButtons, BoundaryInit, related, 0, NoMovement));
+                Dispatch(target, MouseOf(target, pointer, "mouseover", 0, _heldButtons, BoundaryInit, related, 0, NoMovement));
                 foreach (var element in entered)
                 {
-                    Dispatch(element, MouseOf(pointer, "mouseenter", 0, _heldButtons, default, related, 0, NoMovement));
+                    Dispatch(element, MouseOf(element, pointer, "mouseenter", 0, _heldButtons, default, related, 0, NoMovement));
                 }
             }
         }
@@ -295,20 +312,21 @@ public sealed partial class PageInput
             return true;
         }
 
-        if (OutsideInert(_page().Document, _hitTest(pointer.X, pointer.Y)) is not { } target)
+        if (OutsideInert(_hitTest(pointer.X, pointer.Y)) is not { } target)
         {
             return false;
         }
 
+        var (x, y) = ClientPoint(target, pointer);
         var wheel = new WheelEvent("wheel", BoundaryInit)
         {
-            ClientX = pointer.X,
-            ClientY = pointer.Y,
+            ClientX = x,
+            ClientY = y,
             ScreenX = pointer.X,
             ScreenY = pointer.Y,
             Buttons = _heldButtons,
             Modifiers = pointer.Modifiers,
-            View = _page().Document.WindowTarget,
+            View = ViewOf(target),
             DeltaX = deltaX,
             DeltaY = deltaY,
         };
@@ -354,10 +372,16 @@ public sealed partial class PageInput
 
         var document = _page().Document;
         var rawHit = PressTarget(pointer.X, pointer.Y);
-        var hit = OutsideInert(document, rawHit);
+        var hit = OutsideInert(rawHit);
         var first = _heldButtons == 0;
+        if (first)
+        {
+            _captureDocument = hit?.OwnerDocument;
+        }
+
         _heldButtons |= ButtonMask(pointer.Button);
-        document.PointerCapture.SetButtonsActive(true);
+        var capture = CaptureDocument().PointerCapture;
+        capture.SetButtonsActive(true);
         ProcessPendingPointerCapture();
         var now = _pageTimeMs();
         var count = _clickRun is { } run && run.Button == pointer.Button && now - run.TimeMs <= MultiClickIntervalMs
@@ -365,13 +389,14 @@ public sealed partial class PageInput
             ? run.Count + 1
             : 1;
         _clickRun = new ClickRun(pointer.Button, pointer.X, pointer.Y, now, count);
-        if ((document.PointerCapture.CaptureTarget ?? hit) is not { } target)
+        if ((capture.CaptureTarget ?? hit) is not { } target)
         {
             return;
         }
 
         _pressTargets[pointer.Button] = target;
-        HtmlFocus.NotePointerInput(document);
+        var targetDocument = target.OwnerDocument ?? document;
+        HtmlFocus.NotePointerInput(targetDocument);
         if (pointer.Button == MouseButton.Primary)
         {
             ActiveElement = target;
@@ -379,7 +404,7 @@ public sealed partial class PageInput
 
         if (first)
         {
-            var down = PointerOf(pointer, "pointerdown", (short)pointer.Button, _heldButtons, BoundaryInit, null, 0, NoMovement);
+            var down = PointerOf(target, pointer, "pointerdown", (short)pointer.Button, _heldButtons, BoundaryInit, null, 0, NoMovement);
             Dispatch(target, down);
             _preventMouseEvents = down.DefaultPrevented;
             HtmlPopover.LightDismiss(document, target, pointerDown: true, Dispatch);
@@ -390,7 +415,7 @@ public sealed partial class PageInput
             DispatchPointerMove(target, pointer, (short)pointer.Button, NoMovement, mouse: false);
         }
 
-        var mouseDown = MouseOf(pointer, "mousedown", (short)pointer.Button, _heldButtons, BoundaryInit, null, count, NoMovement);
+        var mouseDown = MouseOf(target, pointer, "mousedown", (short)pointer.Button, _heldButtons, BoundaryInit, null, count, NoMovement);
         if (!_preventMouseEvents)
         {
             Dispatch(target, mouseDown);
@@ -398,8 +423,10 @@ public sealed partial class PageInput
 
         if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
         {
-            HtmlFocus.FocusFromPointer(document, target, Dispatch);
-            if (!PressSelect(target, pointer.Modifiers))
+            HtmlFocus.FocusFromPointer(targetDocument, target, Dispatch);
+
+            // Select pickers and caret placement read the page's layout, so they serve its document only.
+            if (ReferenceEquals(targetDocument, document) && !PressSelect(target, pointer.Modifiers))
             {
                 SelectFromPress(target, pointer.X, pointer.Y, count, (pointer.Modifiers & EventModifiers.Shift) != 0);
             }
@@ -408,7 +435,7 @@ public sealed partial class PageInput
         // The macOS and Linux order: contextmenu after the press.
         if (pointer.Button == MouseButton.Secondary)
         {
-            Dispatch(target, PointerOf(pointer, "contextmenu", (short)pointer.Button, _heldButtons, BoundaryInit, null, 0, NoMovement));
+            Dispatch(target, PointerOf(target, pointer, "contextmenu", (short)pointer.Button, _heldButtons, BoundaryInit, null, 0, NoMovement));
         }
     }
 
@@ -455,18 +482,18 @@ public sealed partial class PageInput
             return;
         }
 
-        var capture = _page().Document.PointerCapture;
+        var capture = CaptureDocument().PointerCapture;
         ProcessPendingPointerCapture();
         var target = capture.CaptureTarget ?? Hovered;
         if (target is not null && _pointerPosition is { } at)
         {
             var pointer = new PointerInput(at.X, at.Y, MouseButton.Primary, EventModifiers.None);
             var init = new EventInit(Bubbles: true, Composed: true);
-            Dispatch(target, PointerOf(pointer, "pointercancel", -1, 0, init, null, 0, NoMovement, pressure: 0.5f));
-            Dispatch(target, PointerOf(pointer, "pointerout", -1, 0, BoundaryInit, null, 0, NoMovement));
+            Dispatch(target, PointerOf(target, pointer, "pointercancel", -1, 0, init, null, 0, NoMovement, pressure: 0.5f));
+            Dispatch(target, PointerOf(target, pointer, "pointerout", -1, 0, BoundaryInit, null, 0, NoMovement));
             foreach (var element in ExclusiveAncestors(target, null))
             {
-                Dispatch(element, PointerOf(pointer, "pointerleave", -1, 0, default, null, 0, NoMovement));
+                Dispatch(element, PointerOf(element, pointer, "pointerleave", -1, 0, default, null, 0, NoMovement));
             }
         }
 
@@ -479,6 +506,7 @@ public sealed partial class PageInput
         capture.SetButtonsActive(false);
         capture.ReleaseImplicitly();
         ProcessPendingPointerCapture();
+        _captureDocument = null;
         _pointerPosition = null;
         Hovered = null;
         _hoveredAncestors.Clear();
@@ -489,7 +517,7 @@ public sealed partial class PageInput
     {
         var document = _page().Document;
         var rawHit = PressTarget(pointer.X, pointer.Y);
-        var hit = OutsideInert(document, rawHit);
+        var hit = OutsideInert(rawHit);
         _heldButtons &= (ushort)~ButtonMask(pointer.Button);
         var last = _heldButtons == 0;
         _pressTargets.Remove(pointer.Button, out var pressed);
@@ -502,14 +530,15 @@ public sealed partial class PageInput
         }
 
         var count = _clickRun is { } run && run.Button == pointer.Button ? run.Count : 1;
+        var capture = CaptureDocument().PointerCapture;
         ProcessPendingPointerCapture();
-        var captured = document.PointerCapture.CaptureTarget;
+        var captured = capture.CaptureTarget;
         Element? clickTarget = null;
         if ((captured ?? hit) is { } target)
         {
             if (last)
             {
-                Dispatch(target, PointerOf(pointer, "pointerup", (short)pointer.Button, 0, BoundaryInit, null, 0, NoMovement));
+                Dispatch(target, PointerOf(target, pointer, "pointerup", (short)pointer.Button, 0, BoundaryInit, null, 0, NoMovement));
                 HtmlPopover.LightDismiss(document, target, pointerDown: false, Dispatch);
                 HtmlDialog.LightDismiss(document, DialogPressTarget(rawHit, pointer), pointerDown: false, Dispatch);
             }
@@ -520,18 +549,22 @@ public sealed partial class PageInput
 
             if (!_preventMouseEvents)
             {
-                Dispatch(target, MouseOf(pointer, "mouseup", (short)pointer.Button, _heldButtons, BoundaryInit, null, count, NoMovement));
+                Dispatch(target, MouseOf(target, pointer, "mouseup", (short)pointer.Button, _heldButtons, BoundaryInit, null, count, NoMovement));
             }
 
-            clickTarget = captured ?? (pressed is { IsConnectedToDocument: true } ? CommonAncestor(pressed, target) : null);
+            // A press and release in different documents, such as a frame's and the page's, make no click.
+            clickTarget = captured ?? (pressed is { IsConnectedToDocument: true } && SameDocument(pressed, target) is not null
+                ? CommonAncestor(pressed, target)
+                : null);
         }
 
         if (last)
         {
             // [Pointer Events] implicit release of pointer capture after pointerup.
-            document.PointerCapture.SetButtonsActive(false);
-            document.PointerCapture.ReleaseImplicitly();
+            capture.SetButtonsActive(false);
+            capture.ReleaseImplicitly();
             ProcessPendingPointerCapture();
+            _captureDocument = null;
             _preventMouseEvents = false;
         }
 
@@ -546,12 +579,12 @@ public sealed partial class PageInput
         }
 
         var type = pointer.Button == MouseButton.Primary ? "click" : "auxclick";
-        var click = PointerOf(pointer, type, (short)pointer.Button, _heldButtons, BoundaryInit, null, count, NoMovement);
+        var click = PointerOf(clickTarget, pointer, type, (short)pointer.Button, _heldButtons, BoundaryInit, null, count, NoMovement);
         // auxclick has no DOM activation target. Remember the link before listeners can move the hit node.
         var link = pointer.Button == MouseButton.Auxiliary ? clickTarget : null;
         while (link is not null && !(link.LocalName is "a" or "area" && link.HasAttribute("href")))
         {
-            link = FlatParent(link) as Element;
+            link = FlatParent(link) is Element parent && ReferenceEquals(parent.OwnerDocument, clickTarget.OwnerDocument) ? parent : null;
         }
 
         Dispatch(clickTarget, click);
@@ -563,7 +596,7 @@ public sealed partial class PageInput
         // [UI Events] dblclick follows the second click of a primary-button run.
         if (pointer.Button == MouseButton.Primary && count == 2 && clickTarget.IsConnectedToDocument)
         {
-            Dispatch(clickTarget, MouseOf(pointer, "dblclick", (short)pointer.Button, _heldButtons, BoundaryInit, null, count, NoMovement));
+            Dispatch(clickTarget, MouseOf(clickTarget, pointer, "dblclick", (short)pointer.Button, _heldButtons, BoundaryInit, null, count, NoMovement));
         }
 
         return click;
@@ -577,7 +610,12 @@ public sealed partial class PageInput
     public Element? PressKey(string key, EventModifiers modifiers)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
-        var document = _page().Document;
+
+        // Keys go to the focused document, which is a frame's while its frame element has focus. Pickers and caret
+        // moves by line read the page's layout, so they serve the page's document only. A key the frame does not use
+        // scrolls from the focused frame element, since frame viewports do not scroll by key.
+        var document = HtmlFocus.FocusedDocument(_page().Document);
+        var inPage = ReferenceEquals(document, _page().Document);
 
         // Any key that types nothing ends a type-ahead run.
         if (!KeyboardKeys.IsCharacter(key))
@@ -585,7 +623,7 @@ public sealed partial class PageInput
             _typeAhead = null;
         }
 
-        if (PickerKey(key, modifiers))
+        if (inPage && PickerKey(key, modifiers))
         {
             return document.FocusedElement;
         }
@@ -594,15 +632,15 @@ public sealed partial class PageInput
         var downTarget = HtmlKeyboard.KeyTarget(document);
         Dispatch(downTarget, down);
         var receiver = document.FocusedElement;
-        var caret = TextControlCaretState(document);
+        var caret = inPage ? TextControlCaretState(document) : null;
         if (!down.DefaultPrevented && ClipboardShortcut(down) is { } clipboard)
         {
             EditingClipboard.Run(document, clipboard, _clipboard, EditOrigin.User, Dispatch);
         }
         else
         {
-            var used = HtmlKeyboard.KeyDown(document, downTarget, down, CaretLayout, Dispatch);
-            if (!down.DefaultPrevented)
+            var used = HtmlKeyboard.KeyDown(document, downTarget, down, () => inPage ? CaretLayout() : null, Dispatch);
+            if (!down.DefaultPrevented && inPage)
             {
                 TypeAheadClosed(document.FocusedElement, key, modifiers);
             }
@@ -679,8 +717,10 @@ public sealed partial class PageInput
         return x >= box.X && x < box.X + box.Width && y >= box.Y && y < box.Y + box.Height ? hit : null;
     }
 
-    private static Element? OutsideInert(Document document, Element? hit) =>
-        hit is not null && HtmlDialog.IsInert(hit) ? HtmlDialog.BlockingDialog(document) : hit;
+    // The hit test does not enter an inert frame, so an inert hit in a frame document is inert by a dialog of that
+    // document.
+    private static Element? OutsideInert(Element? hit) =>
+        hit is { OwnerDocument: { } document } && HtmlDialog.IsInert(hit) ? HtmlDialog.BlockingDialog(document) : hit;
 
     // [UI Events] A click whose press and release targets differ goes to their nearest common inclusive ancestor in
     // the flat tree, as in Chrome and Firefox.
@@ -697,8 +737,16 @@ public sealed partial class PageInput
         return null;
     }
 
-    private static Node? FlatParent(Node node)
-        => (Node?)ShadowIncluding.AssignedSlot(node) ?? (node.ParentNode is ShadowRoot root ? root.Host : node.ParentNode);
+    // A frame document's root element sits in the frame element, so the pointer that enters a frame's content has
+    // not left the frame or the elements around it.
+    private static Node? FlatParent(Node node) => (Node?)ShadowIncluding.AssignedSlot(node) ?? node.ParentNode switch
+    {
+        ShadowRoot root => root.Host,
+        Document document => FrameContext.FrameOf(document) is { IsConnected: true } frame && !ReferenceEquals(frame.OwnerDocument, document)
+            ? frame
+            : null,
+        var parent => parent,
+    };
 
     private static bool IsFlatInclusiveAncestor(Element ancestor, Node node)
     {
@@ -716,20 +764,20 @@ public sealed partial class PageInput
     // A trusted pointermove carries itself as its one coalesced event.
     private void DispatchPointerMove(Element target, PointerInput pointer, short button, (double X, double Y) movement, bool mouse)
     {
-        var coalesced = PointerOf(pointer, "pointermove", button, _heldButtons, BoundaryInit, null, 0, movement);
+        var coalesced = PointerOf(target, pointer, "pointermove", button, _heldButtons, BoundaryInit, null, 0, movement);
         coalesced.IsTrusted = true;
         coalesced.Target = target;
-        Dispatch(target, PointerOf(pointer, "pointermove", button, _heldButtons, BoundaryInit, null, 0, movement, [coalesced]));
+        Dispatch(target, PointerOf(target, pointer, "pointermove", button, _heldButtons, BoundaryInit, null, 0, movement, [coalesced]));
         if (mouse && !_preventMouseEvents)
         {
-            Dispatch(target, MouseOf(pointer, "mousemove", 0, _heldButtons, BoundaryInit, null, 0, movement));
+            Dispatch(target, MouseOf(target, pointer, "mousemove", 0, _heldButtons, BoundaryInit, null, 0, movement));
         }
     }
 
     // [Pointer Events] "process pending pointer capture" for the mouse.
     private void ProcessPendingPointerCapture()
     {
-        var document = _page().Document;
+        var document = CaptureDocument();
         foreach (var (target, type) in document.PointerCapture.ProcessPending(document))
         {
             Dispatch(target, new PointerEvent(type, new EventInit(Bubbles: true, Composed: true))
@@ -743,11 +791,14 @@ public sealed partial class PageInput
         }
     }
 
-    private MouseEvent MouseOf(PointerInput pointer, string type, short button, int buttons, EventInit init,
-        EventTarget? related, int detail, (double X, double Y) movement) => new(type, init)
+    private MouseEvent MouseOf(Element target, PointerInput pointer, string type, short button, int buttons, EventInit init,
+        Element? related, int detail, (double X, double Y) movement)
+    {
+        var (x, y) = ClientPoint(target, pointer);
+        return new(type, init)
         {
-            ClientX = pointer.X,
-            ClientY = pointer.Y,
+            ClientX = x,
+            ClientY = y,
             ScreenX = pointer.X,
             ScreenY = pointer.Y,
             MovementX = movement.X,
@@ -755,19 +806,22 @@ public sealed partial class PageInput
             Button = button,
             Buttons = (ushort)buttons,
             Modifiers = pointer.Modifiers,
-            RelatedTarget = related,
+            RelatedTarget = SameDocument(related, target),
             Detail = detail,
-            View = _page().Document.WindowTarget,
+            View = ViewOf(target),
         };
+    }
 
     // [Pointer Events] the mouse is pointer 1. Without pressure hardware, pressure
     // is 0.5 while a button is held.
-    private PointerEvent PointerOf(PointerInput pointer, string type, short button, int buttons, EventInit init,
-        EventTarget? related, int detail, (double X, double Y) movement, IReadOnlyList<PointerEvent>? coalesced = null, float? pressure = null)
-        => new(type, init)
+    private PointerEvent PointerOf(Element target, PointerInput pointer, string type, short button, int buttons, EventInit init,
+        Element? related, int detail, (double X, double Y) movement, IReadOnlyList<PointerEvent>? coalesced = null, float? pressure = null)
+    {
+        var (x, y) = ClientPoint(target, pointer);
+        return new(type, init)
         {
-            ClientX = pointer.X,
-            ClientY = pointer.Y,
+            ClientX = x,
+            ClientY = y,
             ScreenX = pointer.X,
             ScreenY = pointer.Y,
             MovementX = movement.X,
@@ -775,15 +829,35 @@ public sealed partial class PageInput
             Button = button,
             Buttons = (ushort)buttons,
             Modifiers = pointer.Modifiers,
-            RelatedTarget = related,
+            RelatedTarget = SameDocument(related, target),
             Detail = detail,
-            View = _page().Document.WindowTarget,
+            View = ViewOf(target),
             PointerId = PointerEvent.MousePointerId,
             PointerType = _contact is null ? "mouse" : "touch",
             IsPrimary = true,
             Pressure = pressure ?? (buttons == 0 ? 0 : 0.5f),
             CoalescedEvents = coalesced ?? [],
         };
+    }
+
+    // [CSSOM View] clientX and clientY are relative to the viewport of the target's document, which a frame's
+    // content box places in the page. Screen coordinates stay the page's.
+    private (double X, double Y) ClientPoint(Element target, PointerInput pointer)
+    {
+        if (target.OwnerDocument is not { } document || ReferenceEquals(document, _page().Document))
+        {
+            return (pointer.X, pointer.Y);
+        }
+
+        return _documentPoint(document, pointer.X, pointer.Y);
+    }
+
+    private EventTarget? ViewOf(Element target) => (target.OwnerDocument ?? _page().Document).WindowTarget;
+
+    // [UI Events] a relatedTarget in another document, such as a frame's, is never exposed: the pointer
+    // crossed a frame boundary.
+    private static Element? SameDocument(Element? related, Element target) =>
+        related is not null && ReferenceEquals(related.OwnerDocument, target.OwnerDocument) ? related : null;
 
     // The element and its flat-tree ancestors up to, not including, the first one that contains other, so enter
     // and leave reach the slots and hosts the pointer crossed, as in Chrome and Firefox.

@@ -693,7 +693,7 @@ public sealed partial class PageSession
             Document = page.Document,
             DomVersion = page.Document.LayoutInvalidationVersion,
             Focused = page.Document.FocusedElement,
-            Active = _input.ActiveElement,
+            Active = _input.InPageDocument(_input.ActiveElement),
             Hovered = _hoverStyleTarget,
             Viewport = _options.Viewport,
             FontVersion = page.WebFonts.Version,

@@ -557,9 +557,11 @@ public static class HtmlFocus
         ContentDocuments.AddOrUpdate(container, new WeakReference<Document>(document));
     }
 
-    // The deepest document whose frame element has focus, starting from top.
-    private static Document FocusedDocument(Document top)
+    /// <summary>[HTML] The focused document under <paramref name="top"/>: the deepest document reached by
+    /// following focused frame elements, or <paramref name="top"/> when no frame has focus. Keys go to it.</summary>
+    public static Document FocusedDocument(Document top)
     {
+        ArgumentNullException.ThrowIfNull(top);
         var current = top;
         while (current.FocusedElement is { } focused && ContentDocument(focused) is { } content
             && Containers.TryGetValue(content, out var container) && ReferenceEquals(container, focused))
