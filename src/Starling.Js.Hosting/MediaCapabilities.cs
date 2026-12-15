@@ -195,8 +195,7 @@ public sealed class MediaCapabilities
             scalabilityMode: configuration.Type == MediaEncodingType.Webrtc, spatialScalability: false);
 
     /// <summary>§2.3.2 "create a MediaCapabilitiesDecodingInfo" for a valid configuration.
-    /// Starling supports no Key System, so a configuration with a key system configuration
-    /// is unsupported and its <c>keySystemAccess</c> is null.</summary>
+    /// The binding must resolve key system access before querying the clear decoder.</summary>
     public MediaCapabilitiesInfo DecodingInfo(MediaDecodingConfiguration configuration)
     {
         if (configuration.KeySystemConfiguration is not null)

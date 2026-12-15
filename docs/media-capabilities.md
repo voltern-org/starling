@@ -16,7 +16,7 @@
 | `type: "media-source"` with types that `MediaSource.isTypeSupported()` accepts | Supported. See [Media Source Extensions](media-source.md). |
 | `type: "webrtc"` | Unsupported. [WebRTC](webrtc.md) supports data channels only. |
 | A `colorGamut` or `transferFunction` other than `"srgb"`, or any `hdrMetadataType` | Unsupported. CPU paint composites in sRGB and maps no HDR metadata. |
-| A `keySystemConfiguration` | This query returns unsupported with `keySystemAccess` null. Use [Encrypted Media Extensions](encrypted-media.md) to request Clear Key directly. In a worker the query rejects with `InvalidStateError`, and in a non-secure page with `SecurityError`. |
+| A `keySystemConfiguration` | Supported [Clear Key](encrypted-media.md) MP4 file configurations return `keySystemAccess`. Unsupported configurations return null access. In a worker the query rejects with `InvalidStateError`, and in a non-secure page with `SecurityError`. |
 
 A supported audio-only configuration is `smooth` and `powerEfficient`. A supported configuration with video is neither, because no measurement shows that the CPU decoder keeps up with the given size and frame rate.
 

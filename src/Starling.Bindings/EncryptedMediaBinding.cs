@@ -67,6 +67,25 @@ internal static partial class EncryptedMediaBindings
         throw DomExceptionBinding.Throw(realm, "NotSupportedError", $"Unsupported keySystem or supportedConfigurations: '{keySystem}'.");
     }
 
+    // Media Capabilities §2.3.5 uses the same capability selection as a direct EME request.
+    internal static JsValue DecodingAccess(JsRealm realm, MediaDecodingConfiguration media)
+    {
+        if (media.Type != MediaDecodingType.File || media.KeySystemConfiguration is not { KeySystem: ClearKey } key
+            || key.DistinctiveIdentifier == MediaKeysRequirement.Required || key.PersistentState == MediaKeysRequirement.Required
+            || key.InitDataType is not ("" or "keyids" or "cenc") || key.SessionTypes is { Count: 0 }
+            || key.SessionTypes?.Any(static type => type != "temporary") == true
+            || !DocumentPermissionsPolicies.IsAllowedToUse(WindowBinding.AssociatedDocument(realm), PolicyControlledFeature.EncryptedMedia))
+        {
+            return JsValue.Null;
+        }
+
+        List<Capability> audio = media.Audio is { } a ? [new(a.ContentType, key.Audio?.EncryptionScheme, key.Audio?.Robustness ?? "")] : [];
+        List<Capability> video = media.Video is { } v ? [new(v.ContentType, key.Video?.EncryptionScheme, key.Video?.Robustness ?? "")] : [];
+        return Filter(audio, "audio/mp4") && Filter(video, "video/mp4")
+            ? IdlInterfaces.Wrap(realm, new Configuration("", key.InitDataType.Length == 0 ? [] : [key.InitDataType], audio, video))
+            : JsValue.Null;
+    }
+
     // Web IDL §3.2.17: MediaKeySystemConfiguration members in lexicographic order.
     private static Configuration? ConvertConfiguration(JsRealm realm, JsValue value)
     {

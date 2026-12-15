@@ -25,6 +25,7 @@ internal static partial class MediaCapabilitiesBindings
             throw new JsThrow(realm.NewTypeError("Failed to execute 'decodingInfo' on 'MediaCapabilities': The configuration is not a valid MediaDecodingConfiguration."));
         }
 
+        var access = JsValue.Null;
         if (configuration.KeySystemConfiguration is not null)
         {
             if (IdlInterfaces.IsWorker(realm))
@@ -36,12 +37,14 @@ internal static partial class MediaCapabilitiesBindings
             {
                 throw DomExceptionBinding.Throw(realm, "SecurityError", "Encrypted media queries need a secure context.");
             }
+
+            access = EncryptedMediaBindings.DecodingAccess(realm, configuration);
         }
 
-        var info = self.DecodingInfo(configuration);
+        var info = self.DecodingInfo(access.IsNullish ? configuration : configuration with { KeySystemConfiguration = null });
         var result = Info(realm, info);
         Set(result, "configuration", JsValue.Object(FromDecodingConfiguration(realm, configuration)));
-        Set(result, "keySystemAccess", JsValue.Null);
+        Set(result, "keySystemAccess", info.Supported ? access : JsValue.Null);
         return JsValue.Object(result);
     }
 

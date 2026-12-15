@@ -35,7 +35,7 @@ An HTTP or HTTPS Motion JPEG AVI file without an audio stream plays before its f
 
 ## Presentation
 
-- Starling holds the compressed file and decodes a frame when it first shows. It keeps one decoded frame per element.
+- For Motion JPEG, Starling holds the compressed file and decodes each frame when it first shows. It keeps one decoded frame per element.
 - Once metadata loads, the element's natural size is the video size, so a `<video>` without a CSS size or `width`/`height` attributes is the video size, not 300x150.
 - WHATWG HTML §4.8.9 decides what shows. Paused at the start with the show poster flag set, the element shows its poster, or the first frame without a poster. After `play()` or a seek, it shows the frame at the current position. After the end, the last frame stays.
 - `object-fit` and `object-position` place the frame as they place an image. The UA style sheet sets `object-fit: contain`.
@@ -51,7 +51,7 @@ An HTTP or HTTPS Motion JPEG AVI file without an audio stream plays before its f
 - `change` fires at the list when a track becomes selected, or when the selected track is unselected with no replacement. It is queued before any `resize`.
 - Frames come only from the selected track. With no track selected, the element shows its poster or nothing, canvas reads draw nothing and no video frame callbacks run. Selecting the track again shows the frame at the current position.
 - For a stream, `videoWidth` and `videoHeight` follow the selected track's newest frame. Selecting a track with another size fires `resize`. Unselecting keeps the last size.
-- The load algorithm empties the list without `removetrack`. `VideoTrack.sourceBuffer` is null, because Media Source Extensions source buffers create no video tracks.
+- The load algorithm empties the list without `removetrack`. `VideoTrack.sourceBuffer` is null even for Media Source Extensions.
 
 ## Canvas reads the current frame
 

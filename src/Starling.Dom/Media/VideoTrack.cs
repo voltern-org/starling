@@ -58,8 +58,7 @@ public sealed class VideoTrack
         }
     }
 
-    /// <summary>Media Source Extensions §9.2 <c>VideoTrack.sourceBuffer</c>: null, because source buffers create
-    /// no video tracks.</summary>
+    /// <summary>Media Source Extensions §9.2: the video track has no source buffer association yet.</summary>
     public SourceBuffer? SourceBuffer => null;
 
     internal void Unselect() => _selected = false;
