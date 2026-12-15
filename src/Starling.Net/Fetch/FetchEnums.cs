@@ -21,8 +21,7 @@ public enum RequestCredentials
     Include,
 }
 
-/// <summary>A request's cache mode. Starling has no HTTP cache, so only the
-/// request headers that a mode adds reach the network.</summary>
+/// <summary>A request's HTTP cache mode (Fetch Standard §2.2.5).</summary>
 public enum RequestCache
 {
     Default,

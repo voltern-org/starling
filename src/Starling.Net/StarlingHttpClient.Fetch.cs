@@ -404,14 +404,29 @@ public sealed partial class StarlingHttpClient
                     return Result<NetworkResponse, FetchFailure>.Err(preflightFailure);
                 }
 
-                var sent = await client.OpenStreamAsync(new HttpRequest(_method, Current, HopHeaders(), _body ?? default), CredentialsIncluded, ct)
-                    .ConfigureAwait(false);
-                if (sent.IsErr)
+                ct.ThrowIfCancellationRequested();
+                var hop = new HttpRequest(_method, Current, HopHeaders(), _body ?? default);
+                client.PrepareHeaders(hop, CredentialsIncluded);
+                var cache = client._responses.Value;
+                var partition = request.TopLevelSite ?? Site.Of(navigation ? Origin.Of(Current) : request.Origin);
+                var lookup = cache.Lookup(hop, partition, request.Cache);
+                var response = lookup.Hit;
+                if (response is null)
                 {
-                    return Transport(sent.Error);
+                    if (request.Cache == RequestCache.OnlyIfCached)
+                    {
+                        return Blocked("No matching HTTP cache entry.");
+                    }
+
+                    var sent = await client.SendStreamAsync(hop, CredentialsIncluded, ct).ConfigureAwait(false);
+                    if (sent.IsErr)
+                    {
+                        return Transport(sent.Error);
+                    }
+
+                    response = await cache.ReceiveAsync(lookup, hop, sent.Value).ConfigureAwait(false);
                 }
 
-                var response = sent.Value;
                 if (_tainting == Tainting.Cors && !CorsCheck.Passes(response.Headers, SerializedOrigin, CredentialsIncluded))
                 {
                     await response.DisposeAsync().ConfigureAwait(false);

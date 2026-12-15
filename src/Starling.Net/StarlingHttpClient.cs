@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common;
 using Starling.Common.Diagnostics;
+using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Net.Http.Cookies;
 using StarlingUrl = global::Starling.Url.Url;
@@ -43,6 +44,7 @@ public sealed partial class StarlingHttpClient : IDisposable
     private readonly CancellationTokenSource? _scope;
     private readonly CancellationToken _scopeLifetime;
     private readonly ILogger _log;
+    private readonly Lazy<HttpResponseCache> _responses;
     private volatile bool _disposed;
 
     public StarlingHttpClient() : this(new StarlingHttpClientOptions()) { }
@@ -50,6 +52,7 @@ public sealed partial class StarlingHttpClient : IDisposable
     public StarlingHttpClient(StarlingHttpClientOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        _responses = new(() => new HttpResponseCache(options.TimeProvider));
         AcceptLanguage = AcceptLanguageValue(options.Languages);
         var loggerFactory = options.LoggerFactory ?? NullLoggerFactory.Instance;
         _log = loggerFactory.CreateLogger<StarlingHttpClient>();
@@ -92,6 +95,7 @@ public sealed partial class StarlingHttpClient : IDisposable
     private StarlingHttpClient(StarlingHttpClient document)
     {
         _options = document._options;
+        _responses = document._responses;
         _log = document._log;
         _connector = document._connector;
         _handler = document._handler;
@@ -581,6 +585,10 @@ public sealed partial class StarlingHttpClient : IDisposable
         _http.Dispose();
         _scope?.Cancel();
         _scope?.Dispose();
+        if (_scope is null && _responses.IsValueCreated)
+        {
+            _responses.Value.Dispose();
+        }
     }
 }
 

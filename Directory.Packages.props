@@ -48,6 +48,7 @@
 
     <!-- Managed MPEG audio decoder for HTML media (Starling.Codecs). MIT, no native code. -->
     <PackageVersion Include="NLayer" Version="3.0.1" />
+    <PackageVersion Include="ZiggyCreatures.FusionCache" Version="2.10.0" />
 
     <!-- Aspire orchestration (Starling.AppHost). -->
     <!-- YARP hosting integration: serves the repo-root sites/ directory at stable

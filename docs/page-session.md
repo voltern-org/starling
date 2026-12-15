@@ -6,6 +6,16 @@ Each `Starling.Engine.PageSession` owns one live page. Create a separate session
 
 On multicore .NET hosts with just-in-time compilation, Starling prepares shared CSS tables while it parses the first document. For the default renderer, it also initializes text shaping while the first page with body text loads. Custom rendering services keep control of their own font initialization. Cancelling a navigation does not cancel shared initialization.
 
+## Reuse HTTP responses across navigations
+
+Each session shares a private in-memory HTTP cache with its Fetch request scopes. FusionCache tracks up to 32 MiB of estimated entry sizes. It retains up to eight variants per URL and accepts bodies up to 4 MiB. Closing the session discards the cache. Script-controlled [Cache Storage](cache-storage.md) is separate.
+
+Starling caches complete `200` responses to `GET` with explicit freshness or validators. It matches the URL without its fragment, the site and `Vary` headers. Navigations use the destination site. Other requests use the requesting origin's site when no top-level site is supplied. Nested frames do not always supply the top-level site.
+
+`max-age`, `Expires`, `Date` and `Age` determine freshness. Stale entries can supply `ETag` and `Last-Modified` validators. A matching `304` refreshes the headers and reuses the body. Successful unsafe requests invalidate the target URL. See [RFC 9111 §§3–5](https://www.rfc-editor.org/rfc/rfc9111#section-3) and [Fetch §4.6](https://fetch.spec.whatwg.org/#http-network-or-cache-fetch).
+
+Requests with cookies, authorization, ranges or caller-supplied conditions bypass the cache. Starling skips `no-store`, `Vary: *` and responses that set cookies. It does not infer freshness from modification times. Low-level transport calls bypass this cache.
+
 ## Load, inspect and draw a page
 
 Install the `Starling.Engine` NuGet package, or reference `src/Starling.Engine/Starling.Engine.csproj` from a source checkout.

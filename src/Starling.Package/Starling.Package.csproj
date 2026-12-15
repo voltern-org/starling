@@ -30,6 +30,7 @@
          here. Keep this list in step with the modules' own references. -->
     <PackageReference Include="Wasmtime" />
     <PackageReference Include="NLayer" />
+    <PackageReference Include="ZiggyCreatures.FusionCache" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\docs\packages\Starling.Engine.md" Pack="true" PackagePath="README.md" Visible="false" />

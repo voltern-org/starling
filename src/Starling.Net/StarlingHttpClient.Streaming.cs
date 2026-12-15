@@ -131,11 +131,25 @@ public sealed partial class StarlingHttpClient
     /// </summary>
     /// <remarks>When <paramref name="includeCredentials"/> is false the jar
     /// neither supplies cookies nor stores the response's cookies.</remarks>
-    public async Task<Result<HttpStreamResponse, NetworkError>> OpenStreamAsync(HttpRequest request, bool includeCredentials, CancellationToken ct)
+    public Task<Result<HttpStreamResponse, NetworkError>> OpenStreamAsync(HttpRequest request, bool includeCredentials, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        PrepareHeaders(request, includeCredentials);
+        return SendStreamAsync(request, includeCredentials, ct);
+    }
 
+    private void PrepareHeaders(HttpRequest request, bool includeCredentials)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        AddUserAgentHeaders(request);
+        if (includeCredentials && (request.Url.IsHttp || request.Url.IsHttps))
+        {
+            ApplyRequestCookies(request, request.Url);
+        }
+    }
+
+    private async Task<Result<HttpStreamResponse, NetworkError>> SendStreamAsync(HttpRequest request, bool includeCredentials, CancellationToken ct)
+    {
         var url = request.Url;
         if (!url.IsHttp && !url.IsHttps)
         {
@@ -145,12 +159,6 @@ public sealed partial class StarlingHttpClient
         if (string.IsNullOrEmpty(url.Host))
         {
             return Result<HttpStreamResponse, NetworkError>.Err(NetworkError.BadUrl);
-        }
-
-        AddUserAgentHeaders(request);
-        if (includeCredentials)
-        {
-            ApplyRequestCookies(request, url);
         }
 
         var port = url.Port ?? url.DefaultPort ?? (url.IsHttps ? 443 : 80);
@@ -307,21 +315,26 @@ public sealed class WebSocketConnection : IDisposable
 /// <summary>A response whose body is still being received.</summary>
 public sealed class HttpStreamResponse : IAsyncDisposable
 {
-    private readonly HttpResponseMessage _response;
+    private readonly HttpResponseMessage? _response;
     private readonly CancellationTokenRegistration _closeOnUnload;
-    private readonly HttpRequestMessage _request;
-    private readonly CancellationTokenSource _lifetime;
+    private readonly HttpRequestMessage? _request;
+    private readonly CancellationTokenSource? _lifetime;
 
     internal HttpStreamResponse(int statusCode, string reasonPhrase, HttpHeaders headers, Stream body, HttpResponseMessage response, HttpRequestMessage request, CancellationTokenSource lifetime, CancellationToken scopeLifetime = default)
+        : this(statusCode, reasonPhrase, headers, body)
+    {
+        _response = response;
+        _closeOnUnload = scopeLifetime.UnsafeRegister(static body => ((HttpResponseMessage)body!).Dispose(), response);
+        _request = request;
+        _lifetime = lifetime;
+    }
+
+    internal HttpStreamResponse(int statusCode, string reasonPhrase, HttpHeaders headers, Stream body)
     {
         StatusCode = statusCode;
         ReasonPhrase = reasonPhrase;
         Headers = headers;
         Body = body;
-        _response = response;
-        _closeOnUnload = scopeLifetime.UnsafeRegister(static body => ((HttpResponseMessage)body!).Dispose(), response);
-        _request = request;
-        _lifetime = lifetime;
     }
 
     public int StatusCode { get; }
@@ -332,7 +345,7 @@ public sealed class HttpStreamResponse : IAsyncDisposable
     public HttpHeaders Headers { get; }
 
     /// <summary>The body as it arrives. Reads end at the end of the response.</summary>
-    public Stream Body { get; }
+    public Stream Body { get; internal set; }
 
     /// <summary>When the request went out on its connection, as a <see cref="Stopwatch.GetTimestamp"/> value.</summary>
     public required long RequestStart { get; init; }
@@ -348,10 +361,13 @@ public sealed class HttpStreamResponse : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _closeOnUnload.Dispose();
-        await _lifetime.CancelAsync().ConfigureAwait(false);
+        if (_lifetime is not null)
+        {
+            await _lifetime.CancelAsync().ConfigureAwait(false);
+        }
         await Body.DisposeAsync().ConfigureAwait(false);
-        _response.Dispose();
-        _request.Dispose();
-        _lifetime.Dispose();
+        _response?.Dispose();
+        _request?.Dispose();
+        _lifetime?.Dispose();
     }
 }

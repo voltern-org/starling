@@ -198,7 +198,7 @@ public static class WorkerScriptFetch
         return Fail($"Too many redirects for {url}");
     }
 
-    // [Fetch] HTTP-network-or-cache fetch: Starling has no HTTP cache, so a cache mode reaches the network only as headers.
+    // Worker script downloads use the transport directly, outside the page's Fetch cache.
     internal static void SetCacheMode(HttpHeaders headers, RequestCache cache)
     {
         if (cache == RequestCache.NoCache)
