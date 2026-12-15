@@ -39,6 +39,8 @@ internal static partial class MediaCaptureBindings
         {
             InstallInputDeviceInfo(realm);
         }
+        InstallDeviceChangeEvent(realm);
+        InstallMediaStreamTrackEvent(realm);
         InstallHTMLCanvasElement(realm);
         InstallNavigator(realm);
     }
@@ -221,6 +223,20 @@ internal static partial class MediaCaptureBindings
         });
     }
 
+    private static void InstallDeviceChangeEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<DeviceChangeEvent>(realm, "DeviceChangeEvent", "Event", 1, args => ConstructDeviceChangeEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "devices", IdlInterfaces.SameObject(thisValue =>
+            DeviceChangeEventDevices(realm, IdlMarshal.Receiver<DeviceChangeEvent>(realm, thisValue, "DeviceChangeEvent", "devices"), thisValue.AsObject)));
+    }
+
+    private static void InstallMediaStreamTrackEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<MediaStreamTrackEvent>(realm, "MediaStreamTrackEvent", "Event", 2, args => ConstructMediaStreamTrackEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "track", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<MediaStreamTrackEvent>(realm, thisValue, "MediaStreamTrackEvent", "track").Track)));
+    }
+
     private static void InstallHTMLCanvasElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLCanvasElement");
@@ -270,6 +286,12 @@ internal static partial class MediaCaptureBindings
     private static partial JsValue MediaDeviceInfoToJSON(JsRealm realm, MediaDeviceInfo self, JsObject wrapper);
 
     private static partial JsValue InputDeviceInfoGetCapabilities(JsRealm realm, InputDeviceInfo self, JsObject wrapper);
+
+    private static partial JsValue DeviceChangeEventDevices(JsRealm realm, DeviceChangeEvent self, JsObject wrapper);
+
+    private static partial Func<DeviceChangeEvent> ConstructDeviceChangeEvent(JsRealm realm, JsValue[] args);
+
+    private static partial Func<MediaStreamTrackEvent> ConstructMediaStreamTrackEvent(JsRealm realm, JsValue[] args);
 
     private static partial JsValue HTMLCanvasElementCaptureStream(JsRealm realm, Element self, JsObject wrapper, double? @frameRequestRate);
 

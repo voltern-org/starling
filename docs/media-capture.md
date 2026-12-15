@@ -1,6 +1,6 @@
 # Media capture
 
-Page script can capture a `<canvas>` or a host camera as a video track and read its frames back. Starling follows [Media Capture and Streams](https://w3c.github.io/mediacapture-main/), [Media Capture from DOM Elements](https://w3c.github.io/mediacapture-fromelement/) and [MediaStream Image Capture](https://w3c.github.io/mediacapture-image/) for the members below. A host offers cameras only by opt-in. There is no microphone, screen or audio source, and no media element plays a stream.
+Page script can capture a `<canvas>` or a host camera as a video track, or a host microphone as an audio track. Starling follows [Media Capture and Streams](https://w3c.github.io/mediacapture-main/), [Media Capture from DOM Elements](https://w3c.github.io/mediacapture-fromelement/) and [MediaStream Image Capture](https://w3c.github.io/mediacapture-image/) for the members below. A host offers cameras and microphones only by opt-in. Media elements can play streams through `srcObject`. There is no screen source.
 
 ## Capture a canvas
 
@@ -18,14 +18,17 @@ Page script can capture a `<canvas>` or a host camera as a video track and read 
 - **Context kinds:** frames come from the context's bitmap snapshot. Only the 2D context reports an origin-clean flag. Other contexts count as clean.
 - **Pixel budget:** the newest frame of each track is charged to the page's pixel budget. A frame that does not fit is dropped.
 
-## Offer cameras from a host
+## Offer cameras and microphones from a host
 
-A page sees no device by default. To offer cameras to the top-level page, set `RenderOptions.MediaCapture` to a `MediaCaptureHost`:
+A page sees no device by default. To offer devices to the top-level page, set `RenderOptions.MediaCapture` to a `MediaCaptureHost`:
 
 - `VideoInputs` lists the cameras, each a `VideoInputDevice` with a host id, a label and a `VideoCaptureSource`.
-- `RequestConsentAsync` asks the user. It receives the page's serialized origin and the device. A false, faulted or canceled task denies the request.
+- `AudioInputs` lists the microphones, each an `AudioInputDevice` whose `AudioCaptureSource` has a fixed sample rate, channel count and capacity in frames.
+- `RequestConsentAsync` asks the user once per `getUserMedia()` call. Its request holds the page's serialized origin, and the `Camera` and `Microphone` the call asked for; at least one is set. A false, faulted or canceled task denies the whole request.
 - Call `VideoCaptureSource.PushFrame` from any thread with straight RGBA8 pixels. Starling keeps the image while a page shows it, so do not change or dispose it. Each rendering update gives each live track the newest frame.
-- `VideoCaptureSource.InUse` is true while a live track captures the source. `InUseChanged` runs on the script thread, so the host can start and stop the camera.
+- Call `AudioCaptureSource.PushSamples` from any thread with whole frames of interleaved 32-bit floats from -1 to 1. The source keeps the newest frames up to its capacity.
+- The host calls `End()` on a source, from any thread, when its device is gone for good. At the next rendering update, each live track of the source ends and fires a trusted `ended` event. A source never restarts, so a device that returns needs a new source.
+- `InUse` on either source is true while a live track captures it. `InUseChanged` runs on the script thread, so the host can start and stop the camera.
 
 Frame windows get no cameras. `navigator.mediaDevices` exists only in a secure context.
 
@@ -38,16 +41,43 @@ A frame window that goes away ends its canvas tracks the same way. `InUse` stays
 
 | Page call | Result |
 | --- | --- |
-| `enumerateDevices()` before consent | One `videoinput` with empty `deviceId`, `label` and `groupId` when the host offers a camera, otherwise none |
-| `enumerateDevices()` after consent | Every camera, with its label. Ids are keyed hashes of the origin and the host id. The key is random for each `MediaCaptureHost` instance, so neither two origins nor two separate hosts give the same ids. One host instance gives stable ids across navigations. |
+| `enumerateDevices()` before consent | Microphones, then cameras. For each kind the host offers, one entry with empty `deviceId`, `label` and `groupId` |
+| `enumerateDevices()` after consent for a kind | Every device of that kind, with its label. Ids are keyed hashes of the origin and the host id. The key is random for each `MediaCaptureHost` instance, so neither two origins nor two separate hosts give the same ids. One host instance gives stable ids across navigations. |
 | `getUserMedia()` with neither `audio` nor `video` | `TypeError` |
-| `getUserMedia({ audio })` | `NotFoundError`: there is no microphone |
+| `getUserMedia({ audio })` with no microphone | `NotFoundError` |
 | `getUserMedia({ video })` with no camera | `NotFoundError` |
-| `getUserMedia({ video: { deviceId: { exact } } })` with no match | A `DOMException` named `OverconstrainedError` |
+| Required constraints that no device of a kind meets | `OverconstrainedError`, whose `constraint` names a required constraint that every device failed |
 | Consent denied | `NotAllowedError` |
-| Consent granted | A stream with one live video track of the camera. Another `deviceId` value, or `ideal`, prefers the camera and falls back to the first one. |
+| Consent granted | A stream with a live audio track, then a live video track, for each requested kind. Each kind gets the device that [constraints](#constraints) select. |
 
-[Permissions Policy](permissions-policy.md) gates both calls. A blocked `camera` hides cameras and makes `getUserMedia` reject with `NotAllowedError` before the host is asked. The `microphone` policy applies to audio requests.
+[Permissions Policy](permissions-policy.md) gates both calls. A blocked `camera` or `microphone` hides that kind and makes a `getUserMedia` call that asks for it reject with `NotAllowedError` before the host is asked.
+
+`enumerateDevices()` and device selection for `getUserMedia()` wait until the document is visible. After consent, Starling waits for the host view to have system focus before opening the devices.
+
+## Device changes
+
+The host calls `MediaCaptureHost.NotifyDevicesChanged()` from any thread after `VideoInputs` or `AudioInputs` changes. Starling then runs the §9.2 device change notification steps in a task on each page's event loop:
+
+- The page's list before and after the change is built as `enumerateDevices()` builds it now. When both lists are equal, nothing fires. So a change the page may not see fires nothing: a second camera before consent, or a kind that Permissions Policy blocks. Consent alone fires nothing too.
+- Otherwise `navigator.mediaDevices` fires a trusted `DeviceChangeEvent` named `devicechange`. Its `devices` is the new list, as a frozen array that is the same object each time.
+- `ondevicechange` and `new DeviceChangeEvent(type, { devices })` work as specified. `userInsertedDevices` is absent.
+- A hidden page compares the current list with the last list when it becomes visible again. A page that went away gets no event.
+
+## Constraints
+
+Starling applies the Media Capture and Streams §3 constrainable pattern (Editor's Draft) to `deviceId`, `groupId`, `width`, `height`, `aspectRatio`, `frameRate`, `sampleRate`, `sampleSize` and `channelCount`. `getSupportedConstraints()` lists these. Other members are ignored, as the spec requires for unsupported properties, even when they are required.
+
+- Each source has one settings dictionary. A camera's settings come from `VideoInputDevice.Format` (width, height and frame rate) when the host sets it, and otherwise from the size of the newest frame. A microphone's settings are its sample rate, its channel count and a sample size of 32. `deviceId` and `groupId` are the exposed ids.
+- `getUserMedia` selects, for each kind, the first device with the smallest fitness distance. A device fails when a `min`, `max` or `exact` member does not hold, or when the setting is missing. Each `advanced` set that some remaining device meets narrows the choice, and bare values in it are exact. In the basic set, bare values are ideal.
+- A constraint of the other kind, such as `frameRate` for audio, adds no distance unless it is required. A required one fails every device.
+- `getSettings()` reports the settings, with `aspectRatio` rounded to ten decimal places. `getCapabilities()` reports each camera or microphone setting as a range of one value. A canvas track reports none. `InputDeviceInfo.getCapabilities()` reports the same after consent.
+- `getConstraints()` returns the constraints the track started with or last applied, with only the supported members. A bare sequence of one string is returned as that string.
+- `applyConstraints()` settles in a task. It resolves when the source meets the constraints, and the constraints then replace the current ones. The settings never change. Otherwise it rejects with `OverconstrainedError` and keeps the current constraints. On an ended track, it resolves and changes nothing.
+- `new OverconstrainedError(constraint, message)` creates the error. It inherits from `DOMException` and exists only in windows.
+
+## Read microphone samples
+
+A host consumer, such as an audio mixer, finds the tracks with `MediaStreamTrack.TracksOf(document)`. It reads a `MicrophoneMediaStreamTrack` with `Read(Span<float>)`, which copies whole frames captured since the last read. `SampleRate` and `Channels` give the format. Each track, and each clone, reads from its own position, starting with the samples pushed after it started. A disabled track reads silence, and an ended track reads nothing. `getSettings()` reports the [constraint](#constraints) settings.
 
 ## Read frames
 
@@ -57,12 +87,13 @@ An engine host reads frames from `Starling.Html.MediaCapture.MediaStreamTrack`. 
 
 ## Streams and tracks
 
-- `MediaStream` takes no argument, another stream or a sequence of tracks. `addTrack`, `removeTrack`, `getTrackById`, `getTracks`, `getVideoTracks`, `getAudioTracks`, `clone` and `active` follow §4.2. `addTrack` and `removeTrack` fire no event.
-- `MediaStreamTrack.stop()` ends the track without an `ended` event. `clone()` gives a new track of the same canvas.
-- `getSettings()` reports `width` and `height` of the bitmap and `frameRate` when a rate was given for a canvas track. For a camera track, it reports `deviceId` and the size of the newest frame. `getCapabilities()` and `getConstraints()` return empty objects. `applyConstraints()` resolves without a change.
+- `MediaStream` takes no argument, another stream or a sequence of tracks. `addTrack`, `removeTrack`, `getTrackById`, `getTracks`, `getVideoTracks`, `getAudioTracks`, `clone` and `active` follow §4.2. `onaddtrack` and `onremovetrack` receive `MediaStreamTrackEvent` objects. Script calls to `addTrack` and `removeTrack` fire no event.
+- `MediaStreamTrack.stop()` ends the track without an `ended` event. A track whose source ends fires `ended`. `onended`, `onmute` and `onunmute` work. `clone()` gives a new track of the same canvas.
+- A canvas track's settings are the size of the bitmap, and `frameRate` when a rate was given. [Constraints](#constraints) describes the other members.
 
 ## Next work
 
-- Microphones, `devicechange`, `MediaStreamTrackEvent` and the `OverconstrainedError` interface.
-- Constraints other than `deviceId`.
+- `DeviceChangeEvent.userInsertedDevices`.
+- Script access to microphone samples, which needs Web Audio.
+- Constraints on `facingMode`, `resizeMode`, `echoCancellation`, `autoGainControl`, `noiseSuppression` and `latency`, and sources with more than one settings dictionary.
 - `HTMLMediaElement.captureStream()` and `srcObject` wait for media playback.

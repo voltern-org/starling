@@ -3,6 +3,11 @@ using Starling.Dom.Events;
 
 namespace Starling.Html.MediaCapture;
 
+public sealed class MediaStreamTrackEvent(string type, MediaStreamTrack track, EventInit init) : Event(type, init)
+{
+    public MediaStreamTrack Track { get; } = track ?? throw new ArgumentNullException(nameof(track));
+}
+
 /// <summary>Media Capture and Streams §4.2 <c>MediaStream</c>: a set of
 /// tracks in the order they were added.</summary>
 public sealed class MediaStream : EventTarget

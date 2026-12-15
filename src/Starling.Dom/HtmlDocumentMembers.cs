@@ -54,6 +54,11 @@ public static class HtmlDocumentMembers
             }
 
             SetVisibility(document, state);
+            if (state == DocumentVisibilityState.Visible)
+            {
+                document.NotifyViewActivated();
+            }
+
             document.DispatchEvent(new Events.Event("visibilitychange", new Events.EventInit(Bubbles: true)) { IsTrusted = true });
         }
 

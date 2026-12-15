@@ -2,7 +2,6 @@
 using System.Runtime.CompilerServices;
 using Starling.Common.Media;
 using Starling.Dom;
-using Starling.Html.Canvas;
 using Starling.Html.MediaCapture;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
@@ -17,6 +16,12 @@ internal static class MediaCaptureBinding
 {
     private static readonly ConditionalWeakTable<JsRealm, StrongBox<MediaCaptureHost?>> Hosts = new();
     private static readonly ConditionalWeakTable<JsRealm, MediaDevices> Devices = new();
+    private static readonly ConditionalWeakTable<JsObject, StrongBox<JsValue>> DeviceArrays = [];
+
+    // Media Capture and Streams §9.4: [SameObject] devices.
+    internal static JsValue DevicesArray(JsRealm realm, DeviceChangeEvent ev, JsObject wrapper) =>
+        DeviceArrays.GetValue(wrapper, _ => new StrongBox<JsValue>(
+            IdlMarshal.FrozenArray(realm, ev.Devices.Select(device => IdlInterfaces.Wrap(realm, device)).ToArray()))).Value;
 
     /// <summary>Defines the interfaces in a window realm. Runs after the
     /// canvas bindings, which define <c>HTMLCanvasElement</c>.
@@ -25,9 +30,27 @@ internal static class MediaCaptureBinding
     {
         Hosts.AddOrUpdate(realm, new StrongBox<MediaCaptureHost?>(host));
         MediaCaptureBindings.Install(realm);
+        MediaConstraintsBinding.Install(realm);
         RegisterEventTarget<MediaStream>(realm);
         RegisterEventTarget<MediaStreamTrack>(realm);
         RegisterEventTarget<MediaDevices>(realm);
+
+        // The generator leaves event handler attributes to code. MediaDevices
+        // exists only in a secure context.
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            EventTargetBinding.DefineEventHandlerAccessor(realm, IdlInterfaces.ExistingPrototype(realm, "MediaDevices"), "devicechange", reflectWindow: false);
+        }
+
+        var stream = IdlInterfaces.ExistingPrototype(realm, "MediaStream");
+        EventTargetBinding.DefineEventHandlerAccessor(realm, stream, "addtrack", reflectWindow: false);
+        EventTargetBinding.DefineEventHandlerAccessor(realm, stream, "removetrack", reflectWindow: false);
+
+        var track = IdlInterfaces.ExistingPrototype(realm, "MediaStreamTrack");
+        foreach (var type in (ReadOnlySpan<string>)["mute", "unmute", "ended"])
+        {
+            EventTargetBinding.DefineEventHandlerAccessor(realm, track, type, reflectWindow: false);
+        }
     }
 
     /// <summary>The <c>MediaDevices</c> of the realm's window, one per realm.</summary>
@@ -36,7 +59,8 @@ internal static class MediaCaptureBinding
         var document = WindowBinding.AssociatedDocument(realm);
         var host = Hosts.TryGetValue(realm, out var box) ? box.Value : null;
         return new MediaDevices(host, document, WindowProxies.OriginOf(realm).Serialize(),
-            feature => DocumentPermissionsPolicies.IsAllowedToUse(document, PolicyControlledFeatures.FromToken(feature)));
+            feature => DocumentPermissionsPolicies.IsAllowedToUse(document, PolicyControlledFeatures.FromToken(feature)),
+            task => WindowEventLoop.Post(realm, task));
     });
 
     /// <summary>HTML "unloading document cleanup steps" for the realm's window:
@@ -85,6 +109,16 @@ internal static partial class MediaCaptureBindings
         return () => new MediaStream(tracks);
     }
 
+    private static partial Func<MediaStreamTrackEvent> ConstructMediaStreamTrackEvent(JsRealm realm, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 2, "MediaStreamTrackEvent", "constructor");
+        var type = IdlMarshal.ToDomString(realm, args[0]);
+        var init = IdlMarshal.ToDictionary(realm, args[1], "MediaStreamTrackEventInit");
+        var eventInit = EventTargetBinding.ReadInit(init is null ? JsValue.Undefined : JsValue.Object(init));
+        var track = IdlMarshal.ToInterface<MediaStreamTrack>(realm, IdlMarshal.DictionaryMember(realm, init, "track"), "MediaStreamTrack");
+        return () => new MediaStreamTrackEvent(type, track, eventInit);
+    }
+
     private static partial JsValue MediaStreamGetAudioTracks(JsRealm realm, MediaStream self, JsObject wrapper) => Tracks(realm, self, "audio");
 
     private static partial JsValue MediaStreamGetVideoTracks(JsRealm realm, MediaStream self, JsObject wrapper) => Tracks(realm, self, "video");
@@ -105,48 +139,47 @@ internal static partial class MediaCaptureBindings
         return NodeBindings.MakeArray(realm, items);
     }
 
-    // A canvas source has no constrainable property with a range to report.
+    // Media Capture and Streams §4.3.8: a device source has one settings
+    // dictionary, so each capability is that setting. A canvas source reports
+    // none, since its size follows the page.
     private static partial JsValue MediaStreamTrackGetCapabilities(JsRealm realm, MediaStreamTrack self, JsObject wrapper) =>
-        JsValue.Object(new JsObject(realm.ObjectPrototype));
+        self is CanvasCaptureMediaStreamTrack
+            ? JsValue.Object(new JsObject(realm.ObjectPrototype))
+            : MediaConstraintsBinding.FromCapabilities(realm, self.Settings);
 
     private static partial JsValue MediaStreamTrackGetConstraints(JsRealm realm, MediaStreamTrack self, JsObject wrapper) =>
-        JsValue.Object(new JsObject(realm.ObjectPrototype));
+        MediaConstraintsBinding.FromConstraints(realm, self.Constraints);
 
-    // Media Capture and Streams §4.3.8: the current value of each setting the
-    // source supports. A canvas track reports the bitmap size, and the frame
-    // rate when captureStream named one.
-    private static partial JsValue MediaStreamTrackGetSettings(JsRealm realm, MediaStreamTrack self, JsObject wrapper)
+    private static partial JsValue MediaStreamTrackGetSettings(JsRealm realm, MediaStreamTrack self, JsObject wrapper) =>
+        MediaConstraintsBinding.FromSettings(realm, self.Settings);
+
+    // Media Capture and Streams §4.3.1 applyConstraints(): the promise settles
+    // in a task. A failed constraint rejects with OverconstrainedError and
+    // keeps the current constraints.
+    private static partial JsValue MediaStreamTrackApplyConstraints(JsRealm realm, MediaStreamTrack self, JsValue[] args)
     {
-        var settings = new JsObject(realm.ObjectPrototype);
-        if (self is CanvasCaptureMediaStreamTrack capture)
+        MediaTrackConstraints constraints;
+        try
         {
-            var (width, height) = CanvasElements.ContextOf(capture.Canvas) is CanvasContext2D context
-                ? (context.BitmapWidth, context.BitmapHeight)
-                : CanvasRenderingContext2D.SizeOf(capture.Canvas);
-            settings.Set("width", JsValue.Number(width));
-            settings.Set("height", JsValue.Number(height));
-            if (capture.FrameRequestRate is { } rate)
-            {
-                settings.Set("frameRate", JsValue.Number(rate));
-            }
+            constraints = MediaConstraintsBinding.ToConstraints(realm, IdlMarshal.Argument(args, 0));
         }
-        else if (self is CameraMediaStreamTrack camera)
+        catch (JsThrow thrown)
         {
-            settings.Set("deviceId", JsValue.String(camera.ExposedDeviceId));
-            if (camera.Device.Source.Frame is { } frame)
-            {
-                settings.Set("width", JsValue.Number(frame.Image.Width));
-                settings.Set("height", JsValue.Number(frame.Image.Height));
-            }
+            return FetchBinding.RejectedPromise(realm, thrown.Value);
         }
 
-        return JsValue.Object(settings);
+        return FetchBinding.MakePromise(realm, (resolve, reject) => WindowEventLoop.Post(realm, () =>
+        {
+            if (self.ApplyConstraints(constraints) is { } failed)
+            {
+                AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined,
+                    [MediaConstraintsBinding.MakeError(realm, failed, "applyConstraints: the source cannot satisfy the constraints.")]);
+                return;
+            }
+
+            AbstractOperations.Call(realm.ActiveVm, resolve, JsValue.Undefined, [JsValue.Undefined]);
+        }));
     }
-
-    // No source of these tracks has a constrainable property, so every
-    // constraint set is satisfied by the current settings.
-    private static partial JsValue MediaStreamTrackApplyConstraints(JsRealm realm, MediaStreamTrack self, JsValue[] args) =>
-        FetchBinding.ResolvedPromise(realm, JsValue.Undefined);
 
     // MediaStream Image Capture §3.2: the promise settles at the track's next
     // frame when it has none yet, which a paint delivers on this realm's thread.
@@ -167,21 +200,27 @@ internal static partial class MediaCaptureBindings
 
     private static partial JsValue MediaDevicesEnumerateDevices(JsRealm realm, MediaDevices self, JsObject wrapper)
     {
-        var items = new List<JsValue>();
-        foreach (var device in self.EnumerateDevices())
+        return FetchBinding.MakePromise(realm, (resolve, _) => self.WhenVisible(() =>
         {
-            items.Add(IdlInterfaces.Wrap(realm, device));
-        }
+            var items = new List<JsValue>();
+            foreach (var device in self.EnumerateDevices())
+            {
+                items.Add(IdlInterfaces.Wrap(realm, device));
+            }
 
-        return FetchBinding.ResolvedPromise(realm, NodeBindings.MakeArray(realm, items));
+            AbstractOperations.Call(realm.ActiveVm, resolve, JsValue.Undefined, [NodeBindings.MakeArray(realm, items)]);
+        }));
     }
 
-    // Media Capture and Streams §9.3: the only constraint these sources
-    // recognize is deviceId.
+    // Media Capture and Streams §9.3: the constrainable properties Starling applies.
     private static partial JsValue MediaDevicesGetSupportedConstraints(JsRealm realm, MediaDevices self, JsObject wrapper)
     {
         var supported = new JsObject(realm.ObjectPrototype);
-        supported.Set("deviceId", JsValue.True);
+        foreach (var name in MediaConstraintSelection.SupportedNames)
+        {
+            supported.Set(name, JsValue.True);
+        }
+
         return JsValue.Object(supported);
     }
 
@@ -192,7 +231,9 @@ internal static partial class MediaCaptureBindings
     {
         var constraints = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "MediaStreamConstraints");
         var audio = IdlMarshal.DictionaryMember(realm, constraints, "audio");
+        var audioConstraints = audio.IsObject ? MediaConstraintsBinding.ToConstraints(realm, audio) : MediaTrackConstraints.None;
         var video = IdlMarshal.DictionaryMember(realm, constraints, "video");
+        var videoConstraints = video.IsObject ? MediaConstraintsBinding.ToConstraints(realm, video) : MediaTrackConstraints.None;
         var audioRequested = audio.IsObject || JsValue.ToBoolean(audio);
         var videoRequested = video.IsObject || JsValue.ToBoolean(video);
         if (!audioRequested && !videoRequested)
@@ -207,20 +248,41 @@ internal static partial class MediaCaptureBindings
             return Reject(realm, "NotAllowedError", "getUserMedia: the document is not allowed to use the device.");
         }
 
-        var (deviceId, exact) = DeviceIdConstraint(realm, video);
-        var camera = videoRequested ? self.SelectCamera(deviceId, exact) : null;
-        if (audioRequested || camera is null)
+        if (document.Hidden)
         {
-            return exact && deviceId is not null && !audioRequested
-                ? Reject(realm, "OverconstrainedError", "getUserMedia: no camera has the requested deviceId.")
-                : Reject(realm, "NotFoundError", "getUserMedia: the host offers no such device.");
+            return FetchBinding.MakePromise(realm, (resolve, _) => self.WhenVisible(() =>
+                AbstractOperations.Call(realm.ActiveVm, resolve, JsValue.Undefined,
+                    [SelectDevices(realm, self, audioRequested ? audioConstraints : null, videoRequested ? videoConstraints : null)])));
         }
 
+        return SelectDevices(realm, self, audioRequested ? audioConstraints : null, videoRequested ? videoConstraints : null);
+    }
+
+    private static JsValue SelectDevices(JsRealm realm, MediaDevices self, MediaTrackConstraints? audioConstraints, MediaTrackConstraints? videoConstraints)
+    {
+        // Each requested kind needs a device. Devices that all fail a required
+        // constraint make the request overconstrained.
+        var microphoneSelection = audioConstraints is null ? null : self.SelectMicrophone(audioConstraints);
+        var cameraSelection = videoConstraints is null ? null : self.SelectCamera(videoConstraints);
+        if (microphoneSelection is DeviceSelection<AudioInputDevice>.NoDevice || cameraSelection is DeviceSelection<VideoInputDevice>.NoDevice)
+        {
+            return Reject(realm, "NotFoundError", "getUserMedia: the host offers no such device.");
+        }
+
+        if (((microphoneSelection as DeviceSelection<AudioInputDevice>.Overconstrained)?.Constraint
+            ?? (cameraSelection as DeviceSelection<VideoInputDevice>.Overconstrained)?.Constraint) is { } failed)
+        {
+            return FetchBinding.RejectedPromise(realm,
+                MediaConstraintsBinding.MakeError(realm, failed, "getUserMedia: no device satisfies the constraints."));
+        }
+
+        var microphone = (microphoneSelection as DeviceSelection<AudioInputDevice>.Found)?.Device;
+        var camera = (cameraSelection as DeviceSelection<VideoInputDevice>.Found)?.Device;
         var pixels = CanvasBindings.PixelsForRealm(realm);
         return FetchBinding.MakePromise(realm, (resolve, reject) =>
         {
             // Closing the devices when the document goes away cancels the prompt.
-            var consent = self.RequestConsentAsync(camera, CancellationToken.None);
+            var consent = self.RequestConsentAsync(camera, microphone, CancellationToken.None);
             consent.ContinueWith(task => WindowEventLoop.Post(realm, () =>
             {
                 // A document that went away settles nothing.
@@ -229,46 +291,40 @@ internal static partial class MediaCaptureBindings
                     return;
                 }
 
-                if (!task.Result || self.OpenCamera(camera, pixels) is not { } stream)
+                if (!task.Result)
                 {
                     AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, [DomExceptionBinding.Make(realm, "NotAllowedError", "getUserMedia: permission denied.")]);
                     return;
                 }
 
-                AbstractOperations.Call(realm.ActiveVm, resolve, JsValue.Undefined, [IdlInterfaces.Wrap(realm, stream)]);
+                self.WhenFocused(() =>
+                {
+                    var cameraRequest = camera is null ? null : new DeviceRequest<VideoInputDevice>(camera, videoConstraints!);
+                    var microphoneRequest = microphone is null ? null : new DeviceRequest<AudioInputDevice>(microphone, audioConstraints!);
+                    if (self.Open(cameraRequest, microphoneRequest, pixels) is { } stream)
+                    {
+                        AbstractOperations.Call(realm.ActiveVm, resolve, JsValue.Undefined, [IdlInterfaces.Wrap(realm, stream)]);
+                    }
+                });
             }), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         });
     }
 
-    // The deviceId member of a MediaTrackConstraints: a string, or a
-    // dictionary with exact or ideal. Only a string value is read.
-    private static (string? DeviceId, bool Exact) DeviceIdConstraint(JsRealm realm, JsValue video)
+    private static partial Func<DeviceChangeEvent> ConstructDeviceChangeEvent(JsRealm realm, JsValue[] args)
     {
-        if (!video.IsObject)
-        {
-            return (null, false);
-        }
-
-        var member = IdlMarshal.DictionaryMember(realm, video.AsObject, "deviceId");
-        if (member.IsString)
-        {
-            return (member.AsString, false);
-        }
-
-        if (!member.IsObject)
-        {
-            return (null, false);
-        }
-
-        var exact = IdlMarshal.DictionaryMember(realm, member.AsObject, "exact");
-        if (exact.IsString)
-        {
-            return (exact.AsString, true);
-        }
-
-        var ideal = IdlMarshal.DictionaryMember(realm, member.AsObject, "ideal");
-        return ideal.IsString ? (ideal.AsString, false) : (null, false);
+        IdlMarshal.RequireArguments(realm, args, 1, "DeviceChangeEvent", "constructor");
+        var type = IdlMarshal.ToDomString(realm, args[0]);
+        var init = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), "DeviceChangeEventInit");
+        var eventInit = EventTargetBinding.ReadInit(init is null ? JsValue.Undefined : JsValue.Object(init));
+        var list = IdlMarshal.DictionaryMember(realm, init, "devices");
+        IReadOnlyList<MediaDeviceInfo> devices = list.IsUndefined
+            ? []
+            : IdlMarshal.ToSequence(realm, list, item => IdlMarshal.ToInterface<MediaDeviceInfo>(realm, item, "MediaDeviceInfo"));
+        return () => new DeviceChangeEvent(type, devices, eventInit);
     }
+
+    private static partial JsValue DeviceChangeEventDevices(JsRealm realm, DeviceChangeEvent self, JsObject wrapper) =>
+        MediaCaptureBinding.DevicesArray(realm, self, wrapper);
 
     private static JsValue Reject(JsRealm realm, string name, string message) =>
         FetchBinding.RejectedPromise(realm, DomExceptionBinding.Make(realm, name, message));
@@ -290,16 +346,9 @@ internal static partial class MediaCaptureBindings
     }
 
     // Media Capture and Streams §9.2.2: empty before consent, otherwise the
-    // ids, since no camera reports a range.
-    private static partial JsValue InputDeviceInfoGetCapabilities(JsRealm realm, InputDeviceInfo self, JsObject wrapper)
-    {
-        var capabilities = new JsObject(realm.ObjectPrototype);
-        if (self.DeviceId.Length > 0)
-        {
-            capabilities.Set("deviceId", JsValue.String(self.DeviceId));
-            capabilities.Set("groupId", JsValue.String(self.GroupId));
-        }
-
-        return JsValue.Object(capabilities);
-    }
+    // device's capabilities.
+    private static partial JsValue InputDeviceInfoGetCapabilities(JsRealm realm, InputDeviceInfo self, JsObject wrapper) =>
+        self.Settings is { } settings
+            ? MediaConstraintsBinding.FromCapabilities(realm, settings)
+            : JsValue.Object(new JsObject(realm.ObjectPrototype));
 }

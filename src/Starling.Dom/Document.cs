@@ -709,6 +709,11 @@ public sealed class Document : Node
 
     internal Action<Element>? FrameElementRemovedHandlers => FrameElementRemoved;
 
+    /// <summary>Host state changed so operations waiting for visibility or system focus can retry.</summary>
+    public event Action? ViewActivated;
+
+    internal void NotifyViewActivated() => ViewActivated?.Invoke();
+
     /// <summary>The custom element registry and reaction queues of this
     /// document's realm. Null for a document without a browsing context.</summary>
     internal ICustomElementHost? CustomElementHost { get; set; }

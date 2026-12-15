@@ -443,6 +443,7 @@ public static class HtmlFocus
         var chain = Chain(FocusedDocument(document));
         if (focused)
         {
+            document.NotifyViewActivated();
             for (var i = chain.Count - 1; i >= 0; i--)
             {
                 Enter(chain[i], chain[i].FocusedElement, dispatch);

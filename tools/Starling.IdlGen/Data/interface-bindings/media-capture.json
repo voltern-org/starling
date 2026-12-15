@@ -37,6 +37,14 @@
     {
       "name": "InputDeviceInfo",
       "implementation": "InputDeviceInfo"
+    },
+    {
+      "name": "DeviceChangeEvent",
+      "implementation": "DeviceChangeEvent"
+    },
+    {
+      "name": "MediaStreamTrackEvent",
+      "implementation": "MediaStreamTrackEvent"
     }
   ],
   "extensions": [
@@ -57,6 +65,7 @@
   "escapeHatches": [
     "HTMLCanvasElement.captureStream",
     "MediaStream.constructor",
+    "MediaStreamTrackEvent.constructor",
     "MediaStream.getAudioTracks",
     "MediaStream.getVideoTracks",
     "MediaStream.getTracks",
@@ -70,6 +79,8 @@
     "MediaDevices.getUserMedia",
     "MediaDevices.getSupportedConstraints",
     "InputDeviceInfo.getCapabilities",
+    "DeviceChangeEvent.constructor",
+    "DeviceChangeEvent.devices",
     "MediaDeviceInfo.toJSON"
   ],
   "notImplemented": [
@@ -81,6 +92,7 @@
     "ImageCapture.takePhoto",
     "ImageCapture.getPhotoCapabilities",
     "ImageCapture.getPhotoSettings",
-    "MediaDevices.ondevicechange"
+    "MediaDevices.ondevicechange",
+    "DeviceChangeEvent.userInsertedDevices"
   ]
 }

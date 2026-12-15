@@ -15,12 +15,14 @@ public sealed class CameraMediaStreamTrack : MediaStreamTrack
     /// <summary>A track of <paramref name="device"/> for a page of
     /// <paramref name="document"/>. The source counts a <paramref name="live"/>
     /// track as a user until it ends.</summary>
-    internal CameraMediaStreamTrack(VideoInputDevice device, string exposedDeviceId, Document document, PixelScope pixels, bool live)
+    internal CameraMediaStreamTrack(VideoInputDevice device, string exposedDeviceId, string exposedGroupId, Document document, PixelScope pixels, bool live)
         : base("video", device.Label, document, pixels)
     {
         ArgumentNullException.ThrowIfNull(exposedDeviceId);
+        ArgumentNullException.ThrowIfNull(exposedGroupId);
         Device = device;
         ExposedDeviceId = exposedDeviceId;
+        ExposedGroupId = exposedGroupId;
         _document = document;
         _pixels = pixels;
         if (live)
@@ -35,13 +37,42 @@ public sealed class CameraMediaStreamTrack : MediaStreamTrack
     /// <summary>The <c>deviceId</c> the page sees for <see cref="Device"/>.</summary>
     public string ExposedDeviceId { get; }
 
+    /// <summary>The <c>groupId</c> the page sees for <see cref="Device"/>.</summary>
+    public string ExposedGroupId { get; }
+
+    public override MediaTrackSettings Settings => SettingsOf(Device, ExposedDeviceId, ExposedGroupId);
+
+    /// <summary>The settings of <paramref name="device"/>: its declared format,
+    /// or else the size of its newest frame.</summary>
+    internal static MediaTrackSettings SettingsOf(VideoInputDevice device, string deviceId, string groupId)
+    {
+        var (width, height) = device.Format is { } format ? (format.Width, format.Height)
+            : device.Source.Frame is { } frame ? (frame.Image.Width, frame.Image.Height)
+            : ((int?)null, (int?)null);
+        return new MediaTrackSettings
+        {
+            Kind = "video",
+            DeviceId = deviceId,
+            GroupId = groupId,
+            Width = width,
+            Height = height,
+            FrameRate = device.Format?.FrameRate,
+        };
+    }
+
     private protected override MediaStreamTrack CloneFromSource(bool live) =>
-        new CameraMediaStreamTrack(Device, ExposedDeviceId, _document, _pixels, live);
+        new CameraMediaStreamTrack(Device, ExposedDeviceId, ExposedGroupId, _document, _pixels, live);
 
     private protected override void SourceStopped() => Device.Source.RemoveUser();
 
     private protected override void Paint(double nowMs)
     {
+        if (Device.Source.Ended)
+        {
+            EndBySource();
+            return;
+        }
+
         if (Device.Source.Frame is { } frame && frame.Sequence != _capturedSequence)
         {
             _capturedSequence = frame.Sequence;

@@ -30,6 +30,17 @@ public sealed class CanvasCaptureMediaStreamTrack : MediaStreamTrack
     /// after a change.</summary>
     public double? FrameRequestRate => _frameRequestRate;
 
+    /// <summary>The size of the canvas bitmap, and the frame rate when
+    /// <c>captureStream</c> named one.</summary>
+    public override MediaTrackSettings Settings
+    {
+        get
+        {
+            var (width, height) = CanvasRenderingContext2D.BitmapSizeOf(Canvas);
+            return new MediaTrackSettings { Kind = "video", Width = width, Height = height, FrameRate = _frameRequestRate };
+        }
+    }
+
     /// <summary>
     /// §4 <c>captureStream()</c>: a stream with one live track of
     /// <paramref name="canvas"/>. <paramref name="frameRequestRate"/> is the

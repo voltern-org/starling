@@ -61,6 +61,37 @@ public abstract class MediaStreamTrack : EventTarget
 
     public MediaStreamTrackState ReadyState { get; private set; }
 
+    /// <summary>§4.3.8 the current settings of the track's source.</summary>
+    public abstract MediaTrackSettings Settings { get; }
+
+    /// <summary>§4.3.8 <c>getConstraints()</c>: the constraints last applied.</summary>
+    public MediaTrackConstraints Constraints { get; private set; } = MediaTrackConstraints.None;
+
+    /// <summary>
+    /// §4.3.1 <c>applyConstraints()</c> by the ApplyConstraints algorithm.
+    /// The source has one settings dictionary, so the settings stay and the
+    /// constraints replace the current ones when it satisfies them. Returns
+    /// null then, and for an ended track, which keeps its constraints.
+    /// Otherwise returns the failed constraint, possibly empty, and keeps the
+    /// current constraints.
+    /// </summary>
+    public string? ApplyConstraints(MediaTrackConstraints constraints)
+    {
+        ArgumentNullException.ThrowIfNull(constraints);
+        if (ReadyState == MediaStreamTrackState.Ended)
+        {
+            return null;
+        }
+
+        if (MediaConstraintSelection.Select([Settings], constraints) is MediaSettingsSelection.Overconstrained failed)
+        {
+            return failed.Constraint;
+        }
+
+        Constraints = constraints;
+        return null;
+    }
+
     /// <summary>The newest frame, or null before the first frame, after the
     /// track ends, and once the realm that owns its pixels is gone.</summary>
     public VideoTrackFrame? Frame => _frame?.Pixels is { } image ? new VideoTrackFrame(image, _frameTimestampMs) : null;
@@ -82,6 +113,30 @@ public abstract class MediaStreamTrack : EventTarget
         End();
         SourceStopped();
         SourceEnded?.Invoke();
+    }
+
+    /// <summary>§4.3.1.2 "track ended by the User Agent": the source can no
+    /// longer give media. Ends the track and fires a trusted <c>ended</c>
+    /// event. Does nothing to an ended track.</summary>
+    private protected void EndBySource()
+    {
+        if (ReadyState == MediaStreamTrackState.Ended)
+        {
+            return;
+        }
+
+        End();
+        SourceStopped();
+        SourceEnded?.Invoke();
+        DispatchEvent(new Event("ended") { IsTrusted = true });
+    }
+
+    /// <summary>The live tracks of <paramref name="document"/>, in the order
+    /// they started, so a host can find the tracks whose media it consumes.</summary>
+    public static IReadOnlyList<MediaStreamTrack> TracksOf(Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        return LiveTracks.TryGetValue(document, out var tracks) ? tracks.ToArray() : [];
     }
 
     /// <summary>
@@ -137,6 +192,7 @@ public abstract class MediaStreamTrack : EventTarget
         var live = ReadyState == MediaStreamTrackState.Live;
         var clone = CloneFromSource(live);
         clone.Enabled = Enabled;
+        clone.Constraints = Constraints;
         clone.Muted = Muted;
         if (!live)
         {
@@ -149,6 +205,10 @@ public abstract class MediaStreamTrack : EventTarget
 
         return clone;
     }
+
+    /// <summary>§9.3: a track that <c>getUserMedia</c> opens starts with the
+    /// constraints of its kind.</summary>
+    internal void StartWith(MediaTrackConstraints constraints) => Constraints = constraints;
 
     /// <summary>A new track of this track's source. A track that is not
     /// <paramref name="live"/> ends at once and never uses the source.</summary>
