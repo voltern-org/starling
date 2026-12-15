@@ -165,6 +165,11 @@ public static partial class HtmlMediaElements
         }
 
         trackState.Generation++;
+        if (trackState.ReadyState == TrackLoading)
+        {
+            trackState.ReadyState = TrackNone;
+        }
+
         track.MediaElement = null;
         foreach (var cue in track.CuesInOrder)
         {

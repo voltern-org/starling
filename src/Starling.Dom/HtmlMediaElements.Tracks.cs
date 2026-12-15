@@ -203,7 +203,6 @@ public static partial class HtmlMediaElements
         QueueTrackTask(element, StateOf(element), () => list.DispatchEvent(new Event("change") { IsTrusted = true }));
     }
 
-    // A media element task. The load algorithm keeps queued steps, so a step of an earlier load does nothing.
     private static void QueueTrackTask(Element element, MediaState state, Action fire)
     {
         if (HostOf(element) is not { } host)

@@ -148,7 +148,10 @@ public static partial class HtmlMediaElements
     }
 
     // One task of the media element event task source: an event, a step, or both.
-    private sealed record MediaTask(Element Target, string? EventType, Action? Step);
+    private record MediaTask(Element Target, string? EventType, Action? Step);
+
+    private sealed record PlayTask(Element Target, string? EventType, Action<string?>[] Promises, string? Error)
+        : MediaTask(Target, EventType, null);
 
     private sealed class MediaState(Element element)
     {
@@ -374,6 +377,11 @@ public static partial class HtmlMediaElements
                 if (task.EventType is { } type)
                 {
                     fire(task.Target, type);
+                }
+
+                if (task is PlayTask play)
+                {
+                    Settle(play.Promises, play.Error);
                 }
             }
         }
@@ -909,14 +917,27 @@ public static partial class HtmlMediaElements
         state.SelectionScheduled = false;
         state.WaitingForSource = false;
         state.CurrentSource = null;
-        // Steps 3 and 4: drop this element's queued events. Queued promise settlements still run.
-        if (host.Tasks.Count > 0)
+        // HTML §4.8.11.5: discard this element's tasks but settle their promises immediately in queue order.
+        List<PlayTask>? settlements = null;
+        var count = host.Tasks.Count;
+        for (var i = 0; i < count; i++)
         {
-            var kept = host.Tasks.Where(t => !ReferenceEquals(t.Target, element) || t.EventType is null).ToArray();
-            host.Tasks.Clear();
-            foreach (var task in kept)
+            var task = host.Tasks.Dequeue();
+            if (!ReferenceEquals(task.Target, element))
             {
                 host.Tasks.Enqueue(task);
+            }
+            else if (task is PlayTask play)
+            {
+                (settlements ??= []).Add(play);
+            }
+        }
+
+        if (settlements is not null)
+        {
+            foreach (var play in settlements)
+            {
+                Settle(play.Promises, play.Error);
             }
         }
 
@@ -935,7 +956,7 @@ public static partial class HtmlMediaElements
             if (!state.Paused)
             {
                 state.Paused = true;
-                RejectPendingPlay(state, host, element, "AbortError");
+                Settle(TakePendingPlay(state), "AbortError");
             }
 
             state.Seeking = false;
@@ -1313,11 +1334,34 @@ public static partial class HtmlMediaElements
         host.Playing.Remove(element);
         var promises = TakePendingPlay(state);
         host.Tasks.Enqueue(new MediaTask(element, "timeupdate", null));
-        host.Tasks.Enqueue(new MediaTask(element, "pause", () => Settle(promises, "AbortError")));
+        host.Tasks.Enqueue(new PlayTask(element, "pause", promises, "AbortError"));
         host.Signal?.Invoke();
     }
 
-    // HTML §4.8.11.9 the seek algorithm. The resource is buffered, so the seek completes in the next task.
+    // HTML §4.8.11.9: in a gap, break ties toward the current playback position.
+    private static double SeekTarget(IReadOnlyList<(double Start, double End)> ranges, double seconds, double current)
+    {
+        var previous = ranges[0].Start;
+        foreach (var (start, end) in ranges)
+        {
+            if (seconds < start)
+            {
+                var left = seconds - previous;
+                var right = start - seconds;
+                return left < right || (left == right && current <= seconds) ? previous : start;
+            }
+
+            if (seconds <= end)
+            {
+                return seconds;
+            }
+
+            previous = end;
+        }
+
+        return previous;
+    }
+
     private static void Seek(Element element, MediaState state, DocumentMedia host, double seconds)
     {
         if (state.ReadyState == HaveNothing || state.Media is not { } media)
@@ -1326,9 +1370,16 @@ public static partial class HtmlMediaElements
         }
 
         state.ShowPoster = false;
-        state.Seeking = true;
         var seekable = media.SeekableRanges;
-        var target = Math.Clamp(seconds, 0, seekable.Count > 0 ? seekable[^1].End : 0);
+        if (seekable.Count == 0)
+        {
+            state.Seeking = false;
+            state.SeekPending = false;
+            return;
+        }
+
+        state.Seeking = true;
+        var target = SeekTarget(seekable, seconds, state.Position);
         Queue(host, element, "seeking");
         state.Position = target;
         state.Clock = state.Clock is null ? null : (host.NowMs, target);
@@ -1362,6 +1413,10 @@ public static partial class HtmlMediaElements
             }
         }));
         Queue(host, element, "seeked");
+        if (state.PlaybackRate >= 0 && state.Media is { IsComplete: true } media && state.Position >= media.Duration)
+        {
+            ReachEnd(element, state, host);
+        }
     }
 
     // HTML "reaches the end of the media resource when the direction of playback is forwards".
@@ -1369,8 +1424,13 @@ public static partial class HtmlMediaElements
     {
         if (element.HasAttribute("loop"))
         {
-            Seek(element, state, host, 0);
-            state.Clock = (host.NowMs, 0);
+            // A zero-length window has nowhere to restart.
+            if (state.Media?.SeekableRanges is [var first, ..] && first.Start < state.Position)
+            {
+                Seek(element, state, host, first.Start);
+                state.Clock = (host.NowMs, state.Position);
+            }
+
             return;
         }
 
@@ -1381,7 +1441,7 @@ public static partial class HtmlMediaElements
         {
             state.Paused = true;
             var promises = TakePendingPlay(state);
-            host.Tasks.Enqueue(new MediaTask(element, "pause", () => Settle(promises, "AbortError")));
+            host.Tasks.Enqueue(new PlayTask(element, "pause", promises, "AbortError"));
         }
 
         Queue(host, element, "ended");
@@ -1391,14 +1451,14 @@ public static partial class HtmlMediaElements
     private static void NotifyPlaying(Element element, MediaState state, DocumentMedia host)
     {
         var promises = TakePendingPlay(state);
-        host.Tasks.Enqueue(new MediaTask(element, "playing", () => Settle(promises, null)));
+        host.Tasks.Enqueue(new PlayTask(element, "playing", promises, null));
         host.Signal?.Invoke();
     }
 
     private static void ResolvePendingPlay(MediaState state, DocumentMedia host, Element element)
     {
         var promises = TakePendingPlay(state);
-        host.Tasks.Enqueue(new MediaTask(element, null, () => Settle(promises, null)));
+        host.Tasks.Enqueue(new PlayTask(element, null, promises, null));
         host.Signal?.Invoke();
     }
 
@@ -1407,7 +1467,7 @@ public static partial class HtmlMediaElements
         var promises = TakePendingPlay(state);
         if (promises.Length > 0)
         {
-            host.Tasks.Enqueue(new MediaTask(element, null, () => Settle(promises, error)));
+            host.Tasks.Enqueue(new PlayTask(element, null, promises, error));
             host.Signal?.Invoke();
         }
     }

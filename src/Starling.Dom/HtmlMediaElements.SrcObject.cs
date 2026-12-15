@@ -159,7 +159,7 @@ public static partial class HtmlMediaElements
         {
             state.Paused = true;
             var promises = TakePendingPlay(state);
-            host.Tasks.Enqueue(new MediaTask(element, "pause", () => Settle(promises, "AbortError")));
+            host.Tasks.Enqueue(new PlayTask(element, "pause", promises, "AbortError"));
         }
 
         Queue(host, element, "ended");
