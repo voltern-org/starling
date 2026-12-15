@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common.Image;
 using Starling.Dom;
+using Starling.Dom.Media;
 
 namespace Starling.Html.MediaCapture;
 
@@ -58,6 +59,7 @@ public static class MediaStreamElements
     {
         private readonly Element _element;
         private readonly List<MediaStreamTrack> _watched = [];
+        private readonly List<MicrophoneMediaStreamTrack> _audio = [];
         private (int Width, int Height) _lastSize;
 
         public Provider(Element element, MediaStream stream)
@@ -74,12 +76,22 @@ public static class MediaStreamElements
 
         public bool HasVideoTrack => MediaStreamElements.HasVideoTrack(Stream);
 
+        public bool HasLiveAudioTrack => _audio.Exists(static track => track.ReadyState == MediaStreamTrackState.Live);
+
         // The last frame keeps its size after its track ends, as videoWidth
         // describes the frame last shown.
         public (int Width, int Height) VideoSize
             => _lastSize = CurrentVideoFrame(Stream) is { } frame ? (frame.Width, frame.Height) : _lastSize;
 
         public DecodedImage? CurrentFrame() => CurrentVideoFrame(Stream);
+
+        public int AudioTrackCount => _audio.Count;
+
+        public (string TrackId, string Label, StreamAudioInput? Input) AudioTrackAt(int index)
+        {
+            var track = _audio[index];
+            return (track.Id, track.Label, track.Input);
+        }
 
         public void Dispose()
         {
@@ -102,6 +114,7 @@ public static class MediaStreamElements
             }
 
             _watched.Clear();
+            _audio.Clear();
         }
 
         private void Watch()
@@ -112,6 +125,10 @@ public static class MediaStreamElements
                 track.FrameAdded += OnFrame;
                 track.SourceEnded += OnEnded;
                 _watched.Add(track);
+                if (track is MicrophoneMediaStreamTrack microphone)
+                {
+                    _audio.Add(microphone);
+                }
             }
         }
 

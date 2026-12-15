@@ -20,7 +20,7 @@
   "notImplemented": [
     "MediaSource.canConstructInDedicatedWorker",
     "MediaSource.onsourceopen", "MediaSource.onsourceended", "MediaSource.onsourceclose",
-    "SourceBuffer.audioTracks", "SourceBuffer.videoTracks", "SourceBuffer.textTracks",
+    "SourceBuffer.videoTracks", "SourceBuffer.textTracks",
     "SourceBuffer.onupdatestart", "SourceBuffer.onupdate", "SourceBuffer.onupdateend", "SourceBuffer.onerror", "SourceBuffer.onabort",
     "SourceBufferList.onaddsourcebuffer", "SourceBufferList.onremovesourcebuffer"
   ]

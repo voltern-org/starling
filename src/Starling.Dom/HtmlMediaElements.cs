@@ -133,8 +133,10 @@ public static partial class HtmlMediaElements
 
         public double NowMs { get; set; }
 
-        // Read by audio threads, so it is replaced, never changed.
+        // Read by audio threads, so they are replaced, never changed.
         public volatile AudioVoice[] Voices = [];
+
+        public volatile StreamAudioVoice[] StreamVoices = [];
     }
 
     // One task of the media element event task source: an event, a step, or both.
@@ -401,6 +403,14 @@ public static partial class HtmlMediaElements
         return Hosts.TryGetValue(document, out var host) ? host.Voices : [];
     }
 
+    /// <summary>The voices of <paramref name="document"/> that play a <c>srcObject</c> stream's live audio, as of
+    /// its last frame or media task run. Safe to call from any thread.</summary>
+    public static IReadOnlyList<StreamAudioVoice> StreamAudioVoices(Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        return Hosts.TryGetValue(document, out var host) ? host.StreamVoices : [];
+    }
+
     // A stalled, paused, muted or reversed element is silent, so only forward playing elements with audio and
     // volume are voices.
     private static void PublishVoices(DocumentMedia host)
@@ -412,20 +422,49 @@ public static partial class HtmlMediaElements
                 host.Voices = [];
             }
 
+            if (host.StreamVoices.Length > 0)
+            {
+                host.StreamVoices = [];
+            }
+
             return;
         }
 
         var voices = new List<AudioVoice>(host.Playing.Count);
+        var streamVoices = new List<StreamAudioVoice>();
         foreach (var element in host.Playing)
         {
-            if (States.TryGetValue(element, out var state) && IsPotentiallyPlaying(state) && state.PlaybackRate > 0
-                && !state.Muted && state.Volume > 0 && state.Media is { } media && media.AudioSpans is { Count: > 0 } spans)
+            if (!States.TryGetValue(element, out var state) || !IsPotentiallyPlaying(state) || state.PlaybackRate <= 0
+                || state.Muted || state.Volume <= 0)
+            {
+                continue;
+            }
+
+            if (state.Media is MediaStreamResource { Provider: { AudioTrackCount: > 0 } provider })
+            {
+                var tracks = AudioTracks(element);
+                List<StreamAudioInput>? inputs = null;
+                for (var i = 0; i < provider.AudioTrackCount; i++)
+                {
+                    if (tracks.Item(i) is { Enabled: true } && provider.AudioTrackAt(i).Input is { } input)
+                    {
+                        (inputs ??= []).Add(input);
+                    }
+                }
+
+                if (inputs is not null)
+                {
+                    streamVoices.Add(new StreamAudioVoice(element, inputs, state.Volume));
+                }
+            }
+            else if (state.Media is { AudioSpans: { Count: > 0 } spans } && PlaysAudio(element))
             {
                 voices.Add(new AudioVoice(element, spans, state.Position, state.PlaybackRate, state.Volume));
             }
         }
 
         host.Voices = [.. voices];
+        host.StreamVoices = [.. streamVoices];
     }
 
     /// <summary>Completes the fetch for <paramref name="fetch"/>. A fetch of an earlier load does nothing.</summary>
@@ -559,6 +598,8 @@ public static partial class HtmlMediaElements
             {
                 return;
             }
+
+            AddResourceTracks(element, state, media);
 
             // "Once enough of the media data has been fetched to determine the duration".
             state.ReadyState = HaveMetadata;
@@ -788,6 +829,7 @@ public static partial class HtmlMediaElements
         {
             Queue(host, element, "emptied");
             SetMedia(element, state, null);
+            ForgetTracks(element);
             state.ReadyState = HaveNothing;
             if (!state.Paused)
             {
@@ -1106,7 +1148,11 @@ public static partial class HtmlMediaElements
             StartSelection(element, state, host);
         }
 
-        if (HasEndedPlayback(element, state) && state.PlaybackRate >= 0 && !HasStream(state))
+        if (state.Media is MediaStreamResource { Live: true } stream)
+        {
+            stream.Ended = false;
+        }
+        else if (HasEndedPlayback(element, state) && state.PlaybackRate >= 0 && !HasStream(state))
         {
             Seek(element, state, host, 0);
         }
@@ -1383,6 +1429,8 @@ public static class HtmlMediaElementMembers
     extension(Element element)
     {
         public MediaError? MediaElementError => HtmlMediaElements.ErrorOf(element);
+
+        public AudioTrackList MediaAudioTracks => HtmlMediaElements.AudioTracks(element);
 
         public string MediaCurrentSrc => HtmlMediaElements.CurrentSrc(element);
 

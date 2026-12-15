@@ -32,7 +32,7 @@ internal static class CustomElementsBinding
         ElementInternalsBindings.Install(realm);
         PopoverBindings.Install(realm);
         DialogBindings.Install(realm);
-        MediaBindings.Install(realm);
+        MediaBindings.InstallWithEventTargets(realm);
         EncryptedMediaBindings.Install(realm);
         CommandBindings.Install(realm);
         FormDataEventBindings.Install(realm);

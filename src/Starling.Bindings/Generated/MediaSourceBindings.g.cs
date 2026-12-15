@@ -100,6 +100,11 @@ internal static partial class MediaSourceBindings
         IdlInterfaces.Accessor(realm, prototype, "timestampOffset", thisValue =>
             GetSourceBufferTimestampOffset(realm, IdlMarshal.Receiver<SourceBuffer>(realm, thisValue, "SourceBuffer", "timestampOffset"), thisValue.AsObject), (thisValue, value) =>
             SetSourceBufferTimestampOffset(realm, IdlMarshal.Receiver<SourceBuffer>(realm, thisValue, "SourceBuffer", "timestampOffset"), thisValue.AsObject, value));
+        if (!IdlInterfaces.IsWorker(realm))
+        {
+            IdlInterfaces.Getter(realm, prototype, "audioTracks", thisValue =>
+                IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SourceBuffer>(realm, thisValue, "SourceBuffer", "audioTracks").AudioTracks));
+        }
         IdlInterfaces.Accessor(realm, prototype, "appendWindowStart", thisValue =>
             GetSourceBufferAppendWindowStart(realm, IdlMarshal.Receiver<SourceBuffer>(realm, thisValue, "SourceBuffer", "appendWindowStart"), thisValue.AsObject), (thisValue, value) =>
             SetSourceBufferAppendWindowStart(realm, IdlMarshal.Receiver<SourceBuffer>(realm, thisValue, "SourceBuffer", "appendWindowStart"), thisValue.AsObject, value));

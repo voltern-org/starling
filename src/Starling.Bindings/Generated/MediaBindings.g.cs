@@ -4,6 +4,7 @@
 using Starling.Css.Selectors;
 using Starling.Dom;
 using Starling.Dom.Events;
+using Starling.Dom.Media;
 using Starling.Html;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
@@ -21,8 +22,12 @@ internal static partial class MediaBindings
 
         InstallMediaError(realm);
         InstallTimeRanges(realm);
+        InstallAudioTrack(realm);
+        InstallAudioTrackList(realm);
+        InstallTrackEvent(realm);
         InstallHTMLMediaElement(realm);
         InstallHTMLVideoElement(realm);
+        IdlInterfaces.RegisterWrapper<AudioTrackList>(realm, (proto, self) => AudioTrackListProperties.Wrap(realm, proto, self));
     }
 
     private static void InstallMediaError(JsRealm realm)
@@ -55,11 +60,52 @@ internal static partial class MediaBindings
         });
     }
 
+    private static void InstallAudioTrack(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<AudioTrack>(realm, "AudioTrack", null);
+        IdlInterfaces.Getter(realm, prototype, "id", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<AudioTrack>(realm, thisValue, "AudioTrack", "id").AudioTrackId));
+        IdlInterfaces.Getter(realm, prototype, "kind", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<AudioTrack>(realm, thisValue, "AudioTrack", "kind").Kind));
+        IdlInterfaces.Getter(realm, prototype, "label", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<AudioTrack>(realm, thisValue, "AudioTrack", "label").Label));
+        IdlInterfaces.Getter(realm, prototype, "language", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<AudioTrack>(realm, thisValue, "AudioTrack", "language").Language));
+        IdlInterfaces.Accessor(realm, prototype, "enabled", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<AudioTrack>(realm, thisValue, "AudioTrack", "enabled").Enabled), (thisValue, value) => IdlMarshal.Receiver<AudioTrack>(realm, thisValue, "AudioTrack", "enabled").Enabled = JsValue.ToBoolean(value));
+        IdlInterfaces.Getter(realm, prototype, "sourceBuffer", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<AudioTrack>(realm, thisValue, "AudioTrack", "sourceBuffer").SourceBuffer));
+    }
+
+    private static void InstallAudioTrackList(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<AudioTrackList>(realm, "AudioTrackList", IdlInterfaces.OptionalParent(realm, "EventTarget"));
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<AudioTrackList>(realm, thisValue, "AudioTrackList", "length").Length)));
+        IdlInterfaces.Operation(realm, prototype, "getTrackById", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<AudioTrackList>(realm, thisValue, "AudioTrackList", "getTrackById");
+            IdlMarshal.RequireArguments(realm, args, 1, "AudioTrackList", "getTrackById");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.GetTrackById(arg0));
+        });
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallTrackEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<TrackEvent>(realm, "TrackEvent", "Event", 1, args => ConstructTrackEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "track", thisValue =>
+            TrackEventTrack(realm, IdlMarshal.Receiver<TrackEvent>(realm, thisValue, "TrackEvent", "track"), thisValue.AsObject));
+    }
+
     private static void InstallHTMLMediaElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLMediaElement");
         IdlInterfaces.Getter(realm, prototype, "error", thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "error").MediaElementError));
+        IdlInterfaces.Getter(realm, prototype, "audioTracks", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "audioTracks").MediaAudioTracks)));
         IdlInterfaces.Getter(realm, prototype, "currentSrc", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "currentSrc").MediaCurrentSrc));
         IdlInterfaces.Getter(realm, prototype, "networkState", thisValue =>
@@ -147,6 +193,13 @@ internal static partial class MediaBindings
             return HTMLVideoElementCancelVideoFrameCallback(realm, self, thisValue.AsObject, arg0);
         });
     }
+
+    internal static readonly IdlLegacyObject<AudioTrackList>.Indexed AudioTrackListProperties = new(
+        self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.Item(index)) : JsValue.Null, null);
+
+    private static partial JsValue TrackEventTrack(JsRealm realm, TrackEvent self, JsObject wrapper);
+
+    private static partial Func<TrackEvent> ConstructTrackEvent(JsRealm realm, JsValue[] args);
 
     private static partial JsValue HTMLMediaElementCanPlayType(JsRealm realm, Element self, JsObject wrapper, string @type);
 

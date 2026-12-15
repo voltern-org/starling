@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Globalization;
 using Starling.Common.Media;
 using Starling.Dom.Events;
 
@@ -33,6 +34,8 @@ public sealed class MediaSource : EventTarget
     public const string MpegAudioType = "audio/mpeg";
 
     private readonly Func<MpegAudioFrameDecoder> _createDecoder;
+    private static long s_lastAudioTrackId;
+
     private readonly Action<Action> _queueTask;
     private double _duration = double.NaN;
     private (double Start, double End)? _liveSeekableRange;
@@ -173,6 +176,7 @@ public sealed class MediaSource : EventTarget
         }
 
         buffer.AbortForRemoval();
+        RemoveAudioTrack(buffer);
         if (ActiveSourceBuffers.Remove(buffer))
         {
             Queue(ActiveSourceBuffers, "removesourcebuffer");
@@ -398,6 +402,72 @@ public sealed class MediaSource : EventTarget
 
         ElementChanged();
     }
+
+    /// <summary>§5.5.7 steps 3.2 and 7 for the one audio track of an MPEG audio stream. A window buffer lists
+    /// the element's track too. A worker's buffer lists none, and the element's track is created in its window.</summary>
+    internal void AudioTrackReceived(SourceBuffer buffer)
+    {
+        var track = new AudioTrack(Interlocked.Increment(ref s_lastAudioTrackId).ToString(CultureInfo.InvariantCulture), "main", "")
+        {
+            Enabled = true,
+        };
+        buffer.ElementTrack = track;
+        if (!InWorker)
+        {
+            track.SourceBuffer = buffer;
+            buffer.AudioTracks.Add(track);
+            QueueTrackEvent(buffer.AudioTracks, "addtrack", track);
+        }
+
+        NotifyElement(element => HtmlMediaElements.AddAudioTrack(element, track));
+    }
+
+    /// <summary>§3.8 removeSourceBuffer() steps for the buffer's audio track.</summary>
+    private void RemoveAudioTrack(SourceBuffer buffer)
+    {
+        if (buffer.ElementTrack is not { } track)
+        {
+            return;
+        }
+
+        buffer.ElementTrack = null;
+        if (!InWorker)
+        {
+            track.SourceBuffer = null;
+            if (buffer.AudioTracks.Remove(track))
+            {
+                QueueTrackEvent(buffer.AudioTracks, "removetrack", track);
+                if (track.Enabled)
+                {
+                    Queue(buffer.AudioTracks, "change");
+                }
+            }
+        }
+
+        NotifyElement(element => HtmlMediaElements.RemoveAudioTrack(element, track));
+    }
+
+    /// <summary>A track of <paramref name="buffer"/>'s list was enabled or disabled: fire <c>change</c> at the
+    /// list, and §3.15.5 changes to enabled track state update <see cref="ActiveSourceBuffers"/>.</summary>
+    internal void AudioTrackToggled(SourceBuffer buffer)
+    {
+        Queue(buffer.AudioTracks, "change");
+        var enabled = buffer.AudioTracks.AnyEnabled;
+        if (!enabled && ActiveSourceBuffers.Remove(buffer))
+        {
+            Queue(ActiveSourceBuffers, "removesourcebuffer");
+            ElementChanged();
+        }
+        else if (enabled && SourceBuffers.Contains(buffer) && !ActiveSourceBuffers.Contains(buffer))
+        {
+            ActiveSourceBuffers.Add(buffer);
+            Queue(ActiveSourceBuffers, "addsourcebuffer");
+            ElementChanged();
+        }
+    }
+
+    private void QueueTrackEvent(AudioTrackList list, string type, AudioTrack track) =>
+        _queueTask(() => list.DispatchEvent(new TrackEvent(type, default, track) { IsTrusted = true }));
 
     /// <summary>§3.15.7 end of stream.</summary>
     internal void RunEndOfStream(EndOfStreamError? error)

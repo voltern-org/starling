@@ -13,8 +13,16 @@ public interface IMediaStreamProvider : IVideoFrameSource
     /// <summary>True while the stream has a video track that has not ended.</summary>
     bool HasVideoTrack { get; }
 
+    /// <summary>True while at least one audio track is live, even if disabled or muted.</summary>
+    bool HasLiveAudioTrack { get; }
+
     /// <summary>The size of the newest video frame in pixels, or (0, 0) before the first frame.</summary>
     (int Width, int Height) VideoSize { get; }
+
+    int AudioTrackCount { get; }
+
+    /// <summary>Read on the page thread. A disabled or ended track still has an identity but no audible source.</summary>
+    (string TrackId, string Label, StreamAudioInput? Input) AudioTrackAt(int index);
 }
 
 public static partial class HtmlMediaElements
@@ -69,6 +77,11 @@ public static partial class HtmlMediaElements
         }
 
         var hadMetadata = state.ReadyState >= HaveMetadata;
+        if (hadMetadata)
+        {
+            SyncStreamAudioTracks(element, state, resource.Provider);
+        }
+
         var size = resource.Provider.VideoSize;
         if (hadMetadata && size != resource.ReportedSize && size.Width > 0)
         {
@@ -81,9 +94,21 @@ public static partial class HtmlMediaElements
 
         resource.ReportedSize = size;
         UpdateReadiness(element, state, host);
-        if (hadMetadata && !resource.Ended && !resource.Provider.Active)
+        if (hadMetadata && !resource.Ended && !resource.Live)
         {
             EndStreamPlayback(element, state, host, resource);
+        }
+        else if (resource.Ended && resource.Live && (!state.Paused || element.HasAttribute("autoplay")))
+        {
+            resource.Ended = false;
+            if (state.Paused)
+            {
+                state.Paused = false;
+                Queue(host, element, "play");
+                NotifyPlaying(element, state, host);
+            }
+
+            StartClock(element, state, host);
         }
     }
 
@@ -102,7 +127,7 @@ public static partial class HtmlMediaElements
         // Media Capture: a stream plays at rate 1 and never completes, so it cannot hold the document's load event.
         state.PlaybackRate = 1;
         state.DelaysLoad = false;
-        var resource = new MediaStreamResource(stream) { ReportedSize = stream.VideoSize };
+        var resource = new MediaStreamResource(stream, element.LocalName == "audio") { ReportedSize = stream.VideoSize };
         Attach(element, state, host, resource);
         state.NetworkState = NetworkIdle;
         return true;
@@ -110,7 +135,7 @@ public static partial class HtmlMediaElements
 
     private static bool HasStream(MediaState state) => state.Media is MediaStreamResource;
 
-    // Media Capture: the element has ended playback once its stream is inactive.
+    // Media Capture §6: audio ends when the last live audio track ends, even if video continues.
     private static void EndStreamPlayback(Element element, MediaState state, DocumentMedia host, MediaStreamResource resource)
     {
         resource.Ended = true;
@@ -129,7 +154,7 @@ public static partial class HtmlMediaElements
 
     // A potentially infinite timeline, readable from 0 to the position. It is not seekable, and buffered stays
     // empty for script; the internal range only lets the ready state reach HAVE_ENOUGH_DATA.
-    private sealed class MediaStreamResource(IMediaStreamProvider provider) : MediaResource
+    private sealed class MediaStreamResource(IMediaStreamProvider provider, bool audioOnly) : MediaResource
     {
         private bool _hasMetadata;
 
@@ -139,8 +164,10 @@ public static partial class HtmlMediaElements
 
         public bool Ended { get; set; }
 
+        public bool Live => audioOnly ? provider.HasLiveAudioTrack : provider.Active;
+
         public override bool HasMetadata
-            => _hasMetadata |= provider.Active && (!provider.HasVideoTrack || provider.VideoSize.Width > 0);
+            => _hasMetadata |= Live && (audioOnly || !provider.HasVideoTrack || provider.VideoSize.Width > 0);
 
         public override double Duration => double.PositiveInfinity;
 

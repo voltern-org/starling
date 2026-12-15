@@ -41,6 +41,8 @@ internal sealed class StreamingMedia : MediaResource
 
     public override bool HasMetadata => true;
 
+    public override bool HasAudioTrack => true;
+
     // An unknown length is an unbounded stream until the fetch ends.
     public override double Duration => _complete ? Seconds(_frames)
         : _declaredFrames is { } declared ? Seconds(Math.Max(declared, _frames)) : double.PositiveInfinity;

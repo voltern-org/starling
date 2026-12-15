@@ -36,6 +36,9 @@ public abstract class MediaResource
     /// so it must not change after it is returned.</summary>
     public abstract IReadOnlyList<AudioSpan> AudioSpans { get; }
 
+    /// <summary>True when the resource has an audio track, which the media element lists once it has metadata.</summary>
+    public virtual bool HasAudioTrack => AudioSpans.Count > 0;
+
     /// <summary>The decoded video track, or null when the resource has none.</summary>
     public DecodedVideo? Video { get; init; }
 

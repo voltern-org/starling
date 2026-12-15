@@ -2,6 +2,7 @@
 using Starling.Common.Image;
 using Starling.Common.Media;
 using Starling.Dom;
+using Starling.Dom.Media;
 
 namespace Starling.Html.MediaCapture;
 
@@ -12,6 +13,7 @@ public sealed class MicrophoneMediaStreamTrack : MediaStreamTrack
     private readonly Document _document;
     private readonly PixelScope _pixels;
     private long _position;
+    private StreamAudioInput? _input;
 
     /// <summary>A track of <paramref name="device"/> for a page of
     /// <paramref name="document"/>. It reads from the samples pushed after it
@@ -84,6 +86,10 @@ public sealed class MicrophoneMediaStreamTrack : MediaStreamTrack
 
         return count;
     }
+
+    internal StreamAudioInput? Input => ReadyState == MediaStreamTrackState.Live && Enabled
+        ? _input ??= new StreamAudioInput(Device.Source)
+        : null;
 
     private protected override MediaStreamTrack CloneFromSource(bool live) =>
         new MicrophoneMediaStreamTrack(Device, ExposedDeviceId, ExposedGroupId, _document, _pixels, live);

@@ -93,7 +93,7 @@ An engine host reads frames from `Starling.Html.MediaCapture.MediaStreamTrack`. 
 - The stream's frames, added and removed tracks and ended tracks update the element on the script thread. A `<video>` shows the newest frame of the first live video track. `videoWidth` and `videoHeight` give that frame's size, and keep the last size after the track ends.
 - `MediaStreamElements.CurrentVideoFrame(stream)` gives the same frame to an engine host. `HasVideoTrack(stream)` tells whether a live video track exists.
 - A `Blob` loads directly from its bytes. `currentSrc` stays empty. An unsupported format fails without loading `src`.
-- A stream's audio is not played yet.
+- `PageSession.Audio` mixes live, enabled microphone tracks at the element's volume. Each enabled clone contributes the same samples. Paused or muted elements produce silence.
 
 ## Streams and tracks
 
@@ -107,4 +107,3 @@ An engine host reads frames from `Starling.Html.MediaCapture.MediaStreamTrack`. 
 - Script access to microphone samples, which needs Web Audio.
 - Constraints on `facingMode`, `resizeMode`, `echoCancellation`, `autoGainControl`, `noiseSuppression` and `latency`, and sources with more than one settings dictionary.
 - `HTMLMediaElement.captureStream()`.
-- Playing a stream's audio in the media element.

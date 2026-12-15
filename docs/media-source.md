@@ -62,6 +62,16 @@ worker.onmessage = (e) => { audio.srcObject = e.data; };
 - Bytes that are not a frame or metadata run the append error algorithm: `error` and `updateend` at the buffer, then end of stream with a decode error. The element gets `MEDIA_ERR_DECODE`, or `MEDIA_ERR_SRC_NOT_SUPPORTED` before metadata.
 - `timestampOffset`, `appendWindowStart`, `appendWindowEnd`, `abort()`, `remove()` and `changeType("audio/mpeg")` follow the MSE algorithms.
 
+## Audio tracks
+
+The buffer's first frame header is its first initialization segment. It creates one audio track, as Media Source Extensions §5.5.7 specifies:
+
+- The track has a unique numeric `id`, `kind` `"main"`, and is enabled. `addtrack` fires at the buffer's `audioTracks` and at the element's `audioTracks`. At the element's list it fires before `loadedmetadata`.
+- In a window, both lists hold the same `AudioTrack`, and its `sourceBuffer` is the buffer.
+- Disabling the track removes the buffer from `activeSourceBuffers` with `removesourcebuffer`, so the element's `buffered` becomes empty. Enabling it adds the buffer back with `addsourcebuffer`.
+- `removeSourceBuffer()` sets the track's `sourceBuffer` to null and removes it from both lists. Each list fires `removetrack`, then `change` when the track was enabled.
+- A worker's `SourceBuffer` has no `audioTracks`, as the IDL exposes it only in windows. The element's track is created in the window, with `sourceBuffer` null. Toggling it silences or restores the element's audio, but does not change the worker's `activeSourceBuffers`.
+
 ## Limits
 
 - A `MediaSource` holds one `SourceBuffer`. A second `addSourceBuffer()` throws `QuotaExceededError`.
@@ -69,4 +79,4 @@ worker.onmessage = (e) => { audio.srcObject = e.data; };
 - A LAME or ffmpeg Xing/Info frame plays as one frame of silence, and encoder delay and padding are not trimmed. A whole-file MP3 load trims them, so an MSE stream can be about 30 to 75 ms longer.
 - A handle sent through a `MessagePort` that reaches a service worker arrives as `messageerror`, because the port's receiver is unknown when the message is sent.
 - Shared and service workers have no `MediaSource`.
-- `SourceBuffer.audioTracks`, `videoTracks` and `textTracks`, `ManagedMediaSource` and `ManagedSourceBuffer` are absent.
+- `SourceBuffer.videoTracks` and `textTracks`, `ManagedMediaSource` and `ManagedSourceBuffer` are absent.

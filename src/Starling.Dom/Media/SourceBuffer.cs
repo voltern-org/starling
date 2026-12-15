@@ -69,7 +69,14 @@ public sealed class SourceBuffer : EventTarget
     {
         _source = source;
         _createDecoder = createDecoder;
+        AudioTracks = new AudioTrackList(_ => _source?.AudioTrackToggled(this));
     }
+
+    /// <summary>§5 <c>audioTracks</c>: the track this buffer created, in a window. A worker's buffer lists none.</summary>
+    public AudioTrackList AudioTracks { get; }
+
+    /// <summary>The track this buffer added to its media element's list, or null.</summary>
+    internal AudioTrack? ElementTrack { get; set; }
 
     public AppendMode Mode { get; private set; } = AppendMode.Sequence;
 
@@ -493,8 +500,14 @@ public sealed class SourceBuffer : EventTarget
             return first.Layer == header.Layer;
         }
 
+        var firstSegment = _firstHeader is null;
         _firstHeader = header;
         _pendingChangeType = false;
+        if (firstSegment)
+        {
+            source.AudioTrackReceived(this);
+        }
+
         source.FirstFrameReceived(this);
         return true;
     }

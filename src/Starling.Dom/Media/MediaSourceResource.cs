@@ -18,5 +18,8 @@ internal sealed class MediaSourceResource(MediaSource source) : MediaResource
 
     public override IReadOnlyList<AudioSpan> AudioSpans => source.View.AudioSpans;
 
+    // §5.5.7: the source buffer creates the element's audio track.
+    public override bool HasAudioTrack => false;
+
     public override void Detach() => source.DetachFromElement();
 }

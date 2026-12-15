@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.InteropServices;
+using Starling.Common.Media;
 using Starling.Dom;
 using Starling.Dom.Media;
 
@@ -14,6 +15,12 @@ namespace Starling.Engine;
 /// from where the last read stopped, so a host that reads at its device rate hears continuous audio. When that
 /// cursor is more than <see cref="ResyncSeconds"/> from the element's published position, as after a seek or a
 /// loop, the cursor jumps to the position. A playback rate other than 1 changes the pitch.
+/// <para>
+/// An element that plays a <c>srcObject</c> stream mixes the live audio of each enabled audio track. Its cursor
+/// starts at the newest captured sample at the first read after the element starts playing. When the host has not
+/// pushed enough samples, the rest of the read is silent and the cursor waits for the next samples. A cursor that
+/// falls behind the source's ring skips to its oldest sample.
+/// </para>
 /// </remarks>
 public sealed class PageAudio
 {
@@ -25,6 +32,10 @@ public sealed class PageAudio
     private readonly Lock _lock = new();
     private readonly Dictionary<Element, Cursor> _cursors = new(ReferenceEqualityComparer.Instance);
     private readonly List<Element> _stale = [];
+
+    private readonly Dictionary<(Element Element, StreamAudioInput Input), double> _streamCursors = [];
+    private readonly List<(Element Element, StreamAudioInput Input)> _staleStreams = [];
+    private float[] _captured = [];
 
     internal PageAudio(Func<Document?> document)
     {
@@ -49,7 +60,9 @@ public sealed class PageAudio
         }
 
         destination.Clear();
-        var voices = _document() is { } document ? HtmlMediaElements.AudioVoices(document) : [];
+        var document = _document();
+        var voices = document is null ? [] : HtmlMediaElements.AudioVoices(document);
+        var streamVoices = document is null ? [] : HtmlMediaElements.StreamAudioVoices(document);
         lock (_lock)
         {
             foreach (var voice in voices)
@@ -65,6 +78,7 @@ public sealed class PageAudio
             }
 
             Forget(voices);
+            MixStreams(destination, sampleRate, channels, streamVoices);
         }
 
         foreach (ref var sample in destination)
@@ -113,8 +127,14 @@ public sealed class PageAudio
         var first = (long)position;
         var next = Math.Min(first + 1, audio.FrameCount - 1);
         var weight = (float)(position - first);
-        var a = samples.Slice((int)(first * sourceChannels), sourceChannels);
-        var b = samples.Slice((int)(next * sourceChannels), sourceChannels);
+        AddFrame(output, samples.Slice((int)(first * sourceChannels), sourceChannels),
+            samples.Slice((int)(next * sourceChannels), sourceChannels), weight, volume);
+    }
+
+    // Adds the frame `weight` of the way from frame `a` to frame `b`, mixed to the output channels.
+    private static void AddFrame(Span<float> output, ReadOnlySpan<float> a, ReadOnlySpan<float> b, float weight, float volume)
+    {
+        var sourceChannels = a.Length;
         if (sourceChannels == 2 && output.Length == 1)
         {
             output[0] += volume * 0.5f * (Lerp(a[0], b[0], weight) + Lerp(a[1], b[1], weight));
@@ -129,6 +149,97 @@ public sealed class PageAudio
                 output[channel] += volume * Lerp(a[source], b[source], weight);
             }
         }
+    }
+
+    // Adds each stream voice's sources from their cursors, then drops the cursors of sources no voice plays.
+    // Clones of one track share its source and play the same samples, so a source is read once per voice and
+    // added once for each track that plays it.
+    private void MixStreams(Span<float> destination, int sampleRate, int channels, IReadOnlyList<StreamAudioVoice> voices)
+    {
+        foreach (var voice in voices)
+        {
+            for (var index = 0; index < voice.Inputs.Count; index++)
+            {
+                var input = voice.Inputs[index];
+                var source = input.Source;
+                ref var cursor = ref CollectionsMarshal.GetValueRefOrAddDefault(_streamCursors, (voice.Element, input), out var existed);
+                if (!existed)
+                {
+                    cursor = source.Position / source.Channels;
+                }
+
+                cursor = MixCaptured(destination, sampleRate, channels, source, cursor, (float)voice.Volume);
+            }
+        }
+
+        foreach (var key in _streamCursors.Keys)
+        {
+            if (!Plays(voices, key))
+            {
+                _staleStreams.Add(key);
+            }
+        }
+
+        foreach (var key in _staleStreams)
+        {
+            _streamCursors.Remove(key);
+        }
+
+        _staleStreams.Clear();
+    }
+
+    // Adds the captured frames from source frame `frame` on and returns the source frame after the last one added.
+    // Stops at the newest captured frame.
+    private double MixCaptured(Span<float> destination, int sampleRate, int channels, AudioCaptureSource source, double frame, float volume)
+    {
+        var sourceChannels = source.Channels;
+        var step = (double)source.SampleRate / sampleRate;
+        var frames = destination.Length / channels;
+        var first = (long)frame;
+        var needed = (int)((long)(frame + (step * (frames - 1))) - first + 2) * sourceChannels;
+        if (_captured.Length < needed)
+        {
+            _captured = new float[needed];
+        }
+
+        var position = first * sourceChannels;
+        var count = source.Read(ref position, _captured.AsSpan(0, needed)) / sourceChannels;
+        var start = (position / sourceChannels) - count;
+        if (start > first)
+        {
+            frame = start;
+        }
+
+        var captured = _captured.AsSpan(0, count * sourceChannels);
+        for (var index = 0; index < frames; index++, frame += step)
+        {
+            var offset = frame - start;
+            var at = (int)offset;
+            var weight = (float)(offset - at);
+            var next = weight > 0 ? at + 1 : at;
+            if (next >= count)
+            {
+                return frame;
+            }
+
+            AddFrame(destination.Slice(index * channels, channels), captured.Slice(at * sourceChannels, sourceChannels),
+                captured.Slice(next * sourceChannels, sourceChannels), weight, volume);
+        }
+
+        return frame;
+    }
+
+    private static bool Plays(IReadOnlyList<StreamAudioVoice> voices, (Element Element, StreamAudioInput Input) key)
+    {
+        foreach (var voice in voices)
+        {
+            if (ReferenceEquals(voice.Element, key.Element) && voice.Inputs.Contains(key.Input))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static float Lerp(float a, float b, float weight) => a + ((b - a) * weight);
