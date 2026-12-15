@@ -46,6 +46,20 @@ internal static partial class WindowServicesBindings
             IdlInterfaces.Getter(realm, prototype, "clipboard", IdlInterfaces.SameObject(thisValue =>
                 IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "clipboard").Clipboard)));
         }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            IdlInterfaces.Getter(realm, prototype, "credentials", IdlInterfaces.SameObject(thisValue =>
+                IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "credentials").Credentials)));
+        }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            IdlInterfaces.RejectingOperation(realm, prototype, "requestMediaKeySystemAccess", 2, (thisValue, args) =>
+            {
+                var self = IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "requestMediaKeySystemAccess");
+                IdlMarshal.RequireArguments(realm, args, 2, "Navigator", "requestMediaKeySystemAccess");
+                return NavigatorRequestMediaKeySystemAccess(realm, self, args);
+            });
+        }
         IdlInterfaces.Getter(realm, prototype, "userActivation", IdlInterfaces.SameObject(thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "userActivation").UserActivation)));
         IdlInterfaces.Getter(realm, prototype, "maxTouchPoints", thisValue =>
@@ -533,6 +547,8 @@ internal static partial class WindowServicesBindings
 
     internal static readonly IdlLegacyObject<Plugin>.Indexed PluginProperties = new(
         self => self.Length, (realm, self, index) => IdlInterfaces.Wrap(realm, self.Item(index)), new(self => self.SupportedNames, (realm, self, key) => IdlInterfaces.Wrap(realm, self.NamedItem(key)), Enumerable: false));
+
+    private static partial JsValue NavigatorRequestMediaKeySystemAccess(JsRealm realm, WindowNavigator self, JsValue[] args);
 
     private static partial JsValue NavigatorLanguages(JsRealm realm, WindowNavigator self, JsObject wrapper);
 

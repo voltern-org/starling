@@ -171,9 +171,10 @@ public static class StackingContextResolver
 
     /// <summary>
     /// True if <c>will-change</c> names a property whose non-initial value would
-    /// establish a stacking context (transform, opacity, filter, isolation) or
-    /// the special compositing keywords. Tolerant of both a single keyword and
-    /// a comma-separated list of keywords.
+    /// establish a stacking context (transform, opacity, filter, isolation,
+    /// masking, blending, backdrop filter) or the special compositing
+    /// keywords. Tolerant of both a single keyword and a comma-separated list
+    /// of keywords.
     /// </summary>
     private static bool WillChangePromotes(ComputedStyle style)
     {
@@ -189,5 +190,6 @@ public static class StackingContextResolver
     private static bool IsCompositingProperty(string name)
         => name.ToLowerInvariant() is "transform" or "opacity" or "filter"
             or "isolation" or "perspective" or "scroll-position" or "contents"
-            or "translate" or "scale" or "rotate" or "transform-style";
+            or "translate" or "scale" or "rotate" or "transform-style"
+            or "clip-path" or "mask" or "mask-image" or "mask-border" or "mix-blend-mode" or "backdrop-filter";
 }

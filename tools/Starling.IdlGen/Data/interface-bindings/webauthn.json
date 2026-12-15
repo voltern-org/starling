@@ -1,0 +1,20 @@
+{
+  "name": "WebAuthn",
+  "interfaces": [
+    { "name": "PublicKeyCredential", "implementation": "PublicKeyCredential" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "PublicKeyCredential.static.isConditionalMediationAvailable",
+    "PublicKeyCredential.static.isUserVerifyingPlatformAuthenticatorAvailable",
+    "PublicKeyCredential.static.getClientCapabilities",
+    "PublicKeyCredential.static.parseCreationOptionsFromJSON",
+    "PublicKeyCredential.static.parseRequestOptionsFromJSON"
+  ],
+  "notImplemented": [
+    "PublicKeyCredential.rawId", "PublicKeyCredential.response", "PublicKeyCredential.authenticatorAttachment",
+    "PublicKeyCredential.getClientExtensionResults", "PublicKeyCredential.toJSON",
+    "PublicKeyCredential.static.signalUnknownCredential", "PublicKeyCredential.static.signalAllAcceptedCredentials", "PublicKeyCredential.static.signalCurrentUserDetails"
+  ]
+}

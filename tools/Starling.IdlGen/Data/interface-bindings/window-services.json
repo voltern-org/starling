@@ -33,7 +33,7 @@
   },
   "associatedDocumentConstructors": [],
   "escapeHatches": [
-    "Navigator.languages", "Window.alert", "Window.isSecureContext",
+    "Navigator.languages", "Navigator.requestMediaKeySystemAccess", "Window.alert", "Window.isSecureContext",
     "MediaQueryList.addListener", "MediaQueryList.removeListener", "MediaQueryListEvent.constructor"
   ],
   "notImplemented": [

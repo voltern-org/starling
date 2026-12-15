@@ -1111,6 +1111,8 @@ internal static class DeclarativeMembersGenerated
             m.Bool("controls", "controls");
             m.Bool("defaultMuted", "muted");
             m.Enumerated("loading", "loading", ["lazy", "eager"], "eager", "eager", "eager");
+            m.Handler("encrypted", reflectWindow: false);
+            m.Handler("waitingforkey", reflectWindow: false);
         }
 
         if (m.Interface("HTMLMenuElement"))
@@ -1547,6 +1549,11 @@ internal static class DeclarativeMembersGenerated
             m.Constant("MEDIA_ERR_NETWORK", 2);
             m.Constant("MEDIA_ERR_DECODE", 3);
             m.Constant("MEDIA_ERR_SRC_NOT_SUPPORTED", 4);
+        }
+
+        if (m.Interface("MediaKeySession") && m.IsSecureContext)
+        {
+            m.Handler("keystatuseschange", reflectWindow: false);
         }
 
         if (m.Interface("MediaQueryList"))
@@ -2125,6 +2132,9 @@ internal static class DeclarativeMembersGenerated
         "Attr",
         "AudioTrack",
         "AudioTrackList",
+        "AuthenticatorAssertionResponse",
+        "AuthenticatorAttestationResponse",
+        "AuthenticatorResponse",
         "BarProp",
         "Baseline",
         "BeforeUnloadEvent",
@@ -2196,6 +2206,8 @@ internal static class DeclarativeMembersGenerated
         "Comment",
         "CompositionEvent",
         "ContentVisibilityAutoStateChangeEvent",
+        "Credential",
+        "CredentialsContainer",
         "CustomElementRegistry",
         "CustomStateSet",
         "DOMImplementation",
@@ -2214,6 +2226,7 @@ internal static class DeclarativeMembersGenerated
         "Element",
         "ElementInternals",
         "External",
+        "FederatedCredential",
         "FetchLaterResult",
         "FocusEvent",
         "Font",
@@ -2309,7 +2322,13 @@ internal static class DeclarativeMembersGenerated
         "Location",
         "MathMLAnchorElement",
         "MathMLElement",
+        "MediaEncryptedEvent",
         "MediaError",
+        "MediaKeyMessageEvent",
+        "MediaKeySession",
+        "MediaKeyStatusMap",
+        "MediaKeySystemAccess",
+        "MediaKeys",
         "MediaList",
         "MediaQueryList",
         "MediaQueryListEvent",
@@ -2339,6 +2358,7 @@ internal static class DeclarativeMembersGenerated
         "PageRevealEvent",
         "PageSwapEvent",
         "PageTransitionEvent",
+        "PasswordCredential",
         "PerformanceNavigation",
         "PerformanceNavigationTiming",
         "PerformanceTiming",
@@ -2350,6 +2370,7 @@ internal static class DeclarativeMembersGenerated
         "PreferenceManager",
         "PreferenceObject",
         "ProcessingInstruction",
+        "PublicKeyCredential",
         "RadioNodeList",
         "Range",
         "ResizeObserver",

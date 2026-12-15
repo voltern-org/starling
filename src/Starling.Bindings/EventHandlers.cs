@@ -38,6 +38,8 @@ internal static class EventHandlers
     private sealed class HandlerNames
     {
         public required HashSet<string> Html;
+        // EME §7.1 requires the encrypted media handlers as content attributes of media elements.
+        public required HashSet<string> Media;
         public required HashSet<string> WindowReflecting;
         public required HashSet<string> Svg;
         public required HashSet<string> MathMl;
@@ -54,6 +56,7 @@ internal static class EventHandlers
         var names = new HandlerNames
         {
             Html = HandlerTypes(realm, "HTMLElement"),
+            Media = HandlerTypes(realm, "HTMLMediaElement"),
             WindowReflecting = [.. WindowReflectingGlobalHandlers, .. HandlerTypes(realm, "HTMLBodyElement")],
             Svg = HandlerTypes(realm, "SVGElement"),
             MathMl = HandlerTypes(realm, "MathMLElement"),
@@ -78,6 +81,7 @@ internal static class EventHandlers
             return false;
         }
 
+        var type = localName[2..];
         var known = elementNamespace switch
         {
             Element.HtmlNamespace => names.Html,
@@ -85,7 +89,7 @@ internal static class EventHandlers
             "http://www.w3.org/1998/Math/MathML" => names.MathMl,
             _ => null,
         };
-        return known?.Contains(localName[2..]) == true;
+        return known?.Contains(type) == true || (elementNamespace == Element.HtmlNamespace && names.Media.Contains(type));
     }
 
     private static HashSet<string> HandlerTypes(JsRealm realm, string interfaceName)
@@ -129,7 +133,8 @@ internal static class EventHandlers
         };
         var onWindow = element is { Namespace: Element.HtmlNamespace, LocalName: "body" or "frameset" }
             && names.WindowReflecting.Contains(type);
-        if (!onWindow && known?.Contains(type) != true)
+        var media = element is { Namespace: Element.HtmlNamespace, LocalName: "audio" or "video" } && names.Media.Contains(type);
+        if (!onWindow && !media && known?.Contains(type) != true)
         {
             return;
         }

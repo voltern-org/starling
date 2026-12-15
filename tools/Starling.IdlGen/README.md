@@ -498,12 +498,14 @@ Each file in `Data/interface-bindings/` is one group:
 | `canvas.json` | `CanvasBindings` | The 2D context, `ImageData`, `Path2D`, `ImageBitmap` and `OffscreenCanvas` |
 | `collections.json` | `CollectionsBindings` | `NamedNodeMap`, `DOMTokenList`, and the exotic objects of `NodeList` and `HTMLCollection` |
 | `command.json` | `CommandBindings` | `command` and `type` on `HTMLButtonElement` |
+| `credential-management.json` | `CredentialManagementBindings` | `Credential` and `CredentialsContainer` |
 | `cssom.json` | `CssomBindings` | Style sheets, CSS rules and `CSSStyleDeclaration` |
 | `dialog.json` | `DialogBindings` | `HTMLDialogElement` members |
 | `dom-parsing.json` | `DomParsingBindings` | `DOMParser`, `XMLSerializer`, `document.write` and `getHTML` |
 | `dom-string-list.json` | `DomStringListBindings` | `DOMStringList` |
 | `dom-tree.json` | `DomTreeBindings` | Node, element, document and character data members |
 | `element-internals.json` | `ElementInternalsBindings` | `ElementInternals`, `CustomStateSet` and `attachInternals` |
+| `encrypted-media.json` | `EncryptedMediaBindings` | The Encrypted Media Extensions members of `HTMLMediaElement` |
 | `events.json` | `EventsBindings` | `Event` members, the UI, pointer, keyboard, touch, page and progress events, and `SecurityPolicyViolationEvent` |
 | `file-api.json` | `FileApiBindings` | `FileList`, `FileReader`, drag and drop, and the clipboard |
 | `fonts.json` | `FontFaceBindings` | `FontFace`, `FontFaceSet` and `document.fonts` |
@@ -542,6 +544,7 @@ Each file in `Data/interface-bindings/` is one group:
 | `web-sockets.json` | `WebSocketsBindings` | `WebSocket` and `CloseEvent` |
 | `web-url.json` | `WebUrlBindings` | `URL` |
 | `web-xhr.json` | `WebXhrBindings` | `XMLHttpRequest` and its upload target |
+| `webauthn.json` | `WebAuthnBindings` | The static members of `PublicKeyCredential`. See [Web Authentication](../../docs/web-authentication.md). |
 | `window-services.json` | `WindowServicesBindings` | `Navigator`, `Location`, `Screen`, `VisualViewport`, `MediaQueryList` and `Window` members |
 | `worker-scope.json` | `WorkerScopeBindings` | `WorkerLocation` and `WorkerNavigator` |
 | `workers.json` | `WorkersBindings` | `Worker` |

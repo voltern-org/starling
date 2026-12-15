@@ -16,13 +16,26 @@ starling browse https://example.com
 | Command | Result |
 |---|---|
 | `starling browse <url-or-file> [--allow-local-files] [--touch]` | Opens the page in the terminal. `--touch` sends presses and drags as one touch contact. |
-| `starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--frames N] [--frame-step 16ms] [--dump-layout] [--allow-local-files]` | Writes a PNG of the page. `--font-size` sets the default font size in CSS px. It is 16 when omitted. `--frames` writes that many frames, `--frame-step` apart. |
+| `starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--frames N] [--frame-step 16ms] [--dump-layout] [--allow-local-files] [--isolate [--timeout 30s] [--memory-limit 512M]]` | Writes a PNG of the page. `--font-size` sets the default font size in CSS px. It is 16 when omitted. `--frames` writes that many frames, `--frame-step` apart. `--isolate` renders in a [worker process](#render-in-a-worker-process). |
 | `starling tokenize <file>` | Prints the HTML tokens of a file. |
 | `starling completion <bash\|zsh\|fish\|powershell>` | Prints the tab-completion script for a shell. |
 
 Options can come before or after the URL. `starling <command> --help` lists a command's options, and `starling --version` prints the version. `starling` exits with 0 on success, 1 when the command fails, 2 on a usage error and 130 when canceled with Ctrl+C or SIGTERM.
 
 `--allow-local-files` lets a local page read the files in its own folder and below, from script and through `crossorigin` elements. A saved page that turns hostile could then read those files and send them out. Without the flag, the page's script reads no local file.
+
+## Render in a worker process
+
+`render --isolate` runs the render in a new `starling` process and waits for it. A crash, hang or exhausted heap ends that worker, and `render` reports the failure with exit code 1.
+
+- `--timeout` stops the worker after that time, start-up included. It takes milliseconds or an `ms` or `s` suffix.
+- `--memory-limit` sets the worker's managed heap limit through the .NET `DOTNET_GCHeapHardLimit` setting. `K`, `M` and `G` are powers of 1024. An allocation over the limit fails in the worker. A page script gets it as an uncaught error, and the page still renders.
+- Ctrl+C or SIGTERM stops the worker and exits with 130.
+- The worker writes into a hidden `.starling-render-*` folder beside the output. Its files replace the output files only when the render completes. A failed, timed-out or canceled render leaves the earlier output unchanged.
+- With telemetry export on, the worker reports as the `starling-render-worker` service, and its spans sit under the `render.isolated` span of the render that started it.
+- When its input closes, the worker cancels the render. It exits after 2 seconds if the render has not stopped, so it does not outlive a `render` process that was killed. A killed `render` process leaves its hidden folder behind.
+
+The worker is not a sandbox. It runs as the same user, with the same file and network access, so `--allow-local-files` has the same risk. Each render starts its own worker, which adds the start-up time of one process.
 
 ## Browse a page
 

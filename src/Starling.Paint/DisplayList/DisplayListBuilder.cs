@@ -1443,9 +1443,6 @@ public sealed partial class DisplayListBuilder
             SwitchClips(activeList, outside, inside);
         }
 
-        // Filter Effects 2 §3: an element with a backdrop filter is the
-        // backdrop root of its descendants. A mask group is already one.
-        var backdropRoot = maskGeometry is null && EffectiveStyle(box, styleOverride) is { } rootStyle && HasBackdropFilter(rootStyle);
         var decorationsStart = list.Items.Count;
         var rootStart = activeList.Items.Count;
         var escapedBefore = _escapedOpenClips;
@@ -1522,10 +1519,13 @@ public sealed partial class DisplayListBuilder
         // The bracket that lands in the list sits between the split chains.
         void FlushBrackets()
         {
-            // The group starts after the element's own filtered backdrop, so
-            // descendants do not read it. A group cannot hold a descendant
-            // that closed brackets opened outside it.
-            if (backdropRoot && _backdropFilters > ownBackdrops && !_escapedOpenClips && activeList.Items.Count > rootStart)
+            // Filter Effects 2 §3: a backdrop root group for descendants that
+            // read their backdrop. It starts after the element's own filtered
+            // backdrop, so descendants do not read it. A mask group is already
+            // a backdrop root. A group cannot hold a descendant that closed
+            // brackets opened outside it.
+            if (_backdropFilters > ownBackdrops && maskGeometry is null && !_escapedOpenClips && activeList.Items.Count > rootStart
+                && EffectiveStyle(box, styleOverride) is { } rootStyle && IsBackdropRoot(rootStyle))
             {
                 // A fragment's own backdrop after the first reads through the group.
                 var ownEnd = ReferenceEquals(activeList, list) ? decorationsEnd : rootStart;
@@ -3391,6 +3391,30 @@ public sealed partial class DisplayListBuilder
     // does not resolve to a filter chain.
     private static bool HasBackdropFilter(ComputedStyle style)
         => style.Get(PropertyId.BackdropFilter) is not (null or CssKeyword);
+
+    // Filter Effects 2 §3. Opacity below 1, a filter and a blend mode are left
+    // out, because the group Visit opens for each is already a backdrop root.
+    // A will-change hint for them opens no group, so it counts.
+    private static bool IsBackdropRoot(ComputedStyle style)
+        => HasBackdropFilter(style)
+            || style.Get(PropertyId.ClipPath) is CssClipPath { IsNone: false }
+            || style.Get(PropertyId.MaskImage) is { } mask && mask is not CssKeyword { Name: "none" }
+            || style.Get(PropertyId.WillChange) switch
+            {
+                CssKeyword k => IsBackdropRootProperty(k.Name),
+                CssValueList list => list.Values.Any(v => v is CssKeyword k && IsBackdropRootProperty(k.Name)),
+                _ => false,
+            };
+
+    private static bool IsBackdropRootProperty(string name)
+        => name.Equals("backdrop-filter", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("filter", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("opacity", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("mask", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("mask-image", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("mask-border", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("clip-path", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("mix-blend-mode", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Resolves a parsed `filter` / `backdrop-filter` value — a single

@@ -6,6 +6,7 @@ using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Bytecode;
 using Starling.Js.Hosting;
+using Starling.Js.Hosting.Caches;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Modules;
 using Starling.Js.Parse;
@@ -40,6 +41,10 @@ internal sealed record WorkerStart(StarlingUrl ScriptUrl, FetchClient Creator, s
 
     /// <summary>The cache of the window that creates the worker.</summary>
     public required ParsedSourceCache SourceCache { get; init; }
+
+    /// <summary>The Cache API map the worker shares with the window that creates it.
+    /// Null when the worker has no storage key: a <c>data:</c> worker, or a creator without one.</summary>
+    public required CacheNameMap? Caches { get; init; }
 }
 
 /// <summary>
@@ -297,6 +302,17 @@ internal sealed class DedicatedWorkerScope
         EventTargetBinding.BindWrapper(global, _host);
         WorkerScopeBindings.Install(realm);
         IdlInterfaces.Getter(realm, scopeProto, "trustedTypes", _ => IdlInterfaces.Wrap(realm, _trustedTypes));
+        CachesBindings.Install(realm);
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            var caches = IdlInterfaces.Wrap(realm, new CacheStorage(_start.Caches));
+            IdlInterfaces.Getter(realm, scopeProto, "caches", thisValue =>
+            {
+                RequireGlobal(thisValue, "caches");
+                return caches;
+            });
+        }
+
 
         // WorkerGlobalScope is not [Global], so its members are on its prototype.
         IdlInterfaces.Getter(realm, scopeProto, "self", thisValue => RequireGlobal(thisValue, "self"));

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using Starling.Bindings.Streams;
 using Starling.Js.Hosting.Caches;
 using Starling.Js.Runtime;
@@ -13,6 +14,23 @@ internal sealed record CachesWindow(CacheStorage Caches);
 /// Each method runs its storage steps at once and settles its promise from them.</summary>
 internal static partial class CachesBindings
 {
+    private static readonly ConditionalWeakTable<JsRealm, CacheStorage> WindowStorages = [];
+
+    /// <summary>Installs the interfaces and <c>window.caches</c> on a window realm.
+    /// <paramref name="map"/> is the map of the window's storage key; null when it has none.</summary>
+    internal static void InstallWindowCaches(JsRealm realm, JsObject global, CacheNameMap? map)
+    {
+        Install(realm);
+        var storage = new CacheStorage(map);
+        WindowStorages.AddOrUpdate(realm, storage);
+        InstallWindow(realm, global, new CachesWindow(storage));
+    }
+
+    /// <summary>The cache map of a window realm, which the window's dedicated workers
+    /// share. Null when the window has no storage key.</summary>
+    internal static CacheNameMap? WindowMap(JsRealm realm) =>
+        WindowStorages.TryGetValue(realm, out var storage) ? storage.Map : null;
+
     /// <summary>A converted <c>RequestInfo</c>: a <c>Request</c> object's request, or a URL string.</summary>
     private abstract record RequestInfo
     {

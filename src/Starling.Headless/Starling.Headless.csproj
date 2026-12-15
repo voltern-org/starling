@@ -44,6 +44,8 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Starling.Engine\Starling.Engine.csproj" />
+    <!-- Frames between the render command and its render worker process. -->
+    <ProjectReference Include="..\Starling.Ipc\Starling.Ipc.csproj" />
     <!-- Starling.Telemetry (OpenTelemetry → OTLP) instead of the heavier
          Aspire ServiceDefaults: the CLI doesn't use HostBuilder or
          ASP.NET, and OtelBootstrap.Initialize works on a plain Main. -->

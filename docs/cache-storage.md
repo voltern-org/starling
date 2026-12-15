@@ -1,6 +1,6 @@
 # Cache Storage
 
-A secure window has `caches`, `CacheStorage` and `Cache` from the [Service Workers specification](https://w3c.github.io/ServiceWorker/) §5.3 to §5.5. Script stores real `Request` and `Response` pairs and reads them back as new `Response` objects with their whole body. The store is in memory and belongs to the engine instance. Workers do not have `caches` yet.
+A secure window has `caches`, `CacheStorage` and `Cache` from the [Service Workers specification](https://w3c.github.io/ServiceWorker/) §5.3 to §5.5. Script stores real `Request` and `Response` pairs and reads them back as new `Response` objects with their whole body. The store is in memory and belongs to the engine instance. A secure dedicated worker shares its page's caches.
 
 ## Storage follows the storage key
 
@@ -8,6 +8,8 @@ A secure window has `caches`, `CacheStorage` and `Cache` from the [Service Worke
 - A window never sees the caches of another storage key. Another host, scheme or port is another key.
 - A secure window without a storage key, such as a top-level `about:blank` from the host, still has `caches`. Each `CacheStorage` method rejects with `SecurityError`.
 - A non-secure window, such as an `http:` page on a host other than `localhost` or a loopback address, has no `caches`, `Cache` or `CacheStorage`.
+- A dedicated worker uses the storage key of the page that creates it, so the page and its workers see the same caches. A `data:` worker has an opaque origin and no storage key, so its methods reject with `SecurityError`. A worker of a non-secure page has no `caches`.
+- A worker resolves a relative URL against its script URL. For a `blob:` worker, a relative request URL such as `/a` fails to parse and the method rejects with `TypeError`.
 - Nothing persists to disk. A new engine instance starts with no caches.
 
 ## Cache behavior

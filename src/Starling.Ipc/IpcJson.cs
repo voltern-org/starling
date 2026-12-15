@@ -35,6 +35,10 @@ namespace Starling.Ipc;
 [JsonSerializable(typeof(ShutdownRequest))]
 [JsonSerializable(typeof(ShutdownAck))]
 [JsonSerializable(typeof(Dictionary<string, string?>))]
+[JsonSerializable(typeof(RenderJobRequest))]
+[JsonSerializable(typeof(RenderedFile))]
+[JsonSerializable(typeof(RenderJobCompleted))]
+[JsonSerializable(typeof(RenderJobFailed))]
 public partial class IpcJsonContext : JsonSerializerContext;
 
 public static class IpcJson

@@ -9,10 +9,10 @@ using Starling.Engine;
 using Starling.Headless.Browse;
 using Starling.Headless.Browse.Terminal;
 using Starling.Html.Tokenizer;
+using Starling.Ipc;
 using Starling.Mcp;
 using Starling.Telemetry.Mcp;
 using Starling.Net;
-using Starling.Paint;
 using Starling.Telemetry;
 
 namespace Starling.Headless;
@@ -53,7 +53,9 @@ internal static class Program
 
         var mcpUrl = ResolveMcpUrl();
         var withInMemorySinks = mcpUrl is not null;
-        using var telemetry = OtelBootstrap.Initialize("starling-headless", withInMemorySinks);
+        // A dashboard shows each render worker as its own service, under the trace of the render that started it.
+        var serviceName = args is [RenderWorker.CommandName] ? RenderWorker.ServerName : "starling-headless";
+        using var telemetry = OtelBootstrap.Initialize(serviceName, withInMemorySinks);
         // The logger factory from Initialize already writes to stderr (console
         // provider) and, when OTEL_EXPORTER_OTLP_ENDPOINT is set, exports log
         // records over the OpenTelemetry Protocol. STARLING_DIAG_TRACE=1 lowers
@@ -126,6 +128,7 @@ internal static class Program
             BrowseCommand(),
             TokenizeCommand(),
             CompletionCommand(),
+            WorkerCommand(),
         };
 
         // A bare `starling` shows help, not a missing-command error.
@@ -185,28 +188,82 @@ internal static class Program
             Description = "Time between frames, in milliseconds or with an ms or s suffix.",
             HelpName = "time",
             DefaultValueFactory = _ => 16,
-            CustomParser = result => TryParseFrameStep(result.Tokens[0].Value, out var ms)
+            CustomParser = result => TryParseDuration(result.Tokens[0].Value, out var ms)
                 ? ms
                 : Invalid<long>(result, "use a time such as 16ms, 16 or 0.5s"),
         };
         var dumpLayout = new Option<bool>("--dump-layout") { Description = "Print the box tree to stderr." };
         var allowLocalFiles = AllowLocalFilesOption();
+        var isolate = new Option<bool>("--isolate")
+        {
+            Description = "Render in a separate worker process. A crash, hang or full heap ends only the worker.",
+        };
+        var timeout = new Option<long?>("--timeout")
+        {
+            Description = "With --isolate, stop the worker after this time, in milliseconds or with an ms or s suffix.",
+            HelpName = "time",
+            CustomParser = result => TryParseDuration(result.Tokens[0].Value, out var ms)
+                ? ms
+                : Invalid<long?>(result, "use a time such as 30s, 500ms or 2000"),
+        };
+        var memoryLimit = new Option<long?>("--memory-limit")
+        {
+            Description = "With --isolate, limit the worker's managed heap, in bytes or with a K, M or G suffix (powers of 1024).",
+            HelpName = "size",
+            CustomParser = result => TryParseByteSize(result.Tokens[0].Value, out var bytes)
+                ? bytes
+                : Invalid<long?>(result, "use a size such as 512M, 2G or 1048576"),
+        };
 
         var command = new Command("render", "Write a PNG of the page.")
         {
-            input, output, viewport, fontSize, frames, frameStep, dumpLayout, allowLocalFiles,
+            input, output, viewport, fontSize, frames, frameStep, dumpLayout, allowLocalFiles, isolate, timeout, memoryLimit,
         };
-        command.SetAction((parseResult, ct) => Render(
-            parseResult.GetRequiredValue(input),
-            parseResult.GetRequiredValue(output),
-            new RenderOptions(parseResult.GetValue(viewport) ?? new ViewportSize(800, 600), parseResult.GetValue(fontSize))
+        command.Validators.Add(result =>
+        {
+            if (result.GetValue(isolate))
             {
-                LocalFiles = LocalFiles(parseResult.GetValue(allowLocalFiles)),
-            },
-            parseResult.GetValue(frames),
-            parseResult.GetValue(frameStep),
-            parseResult.GetValue(dumpLayout),
-            ct));
+                return;
+            }
+
+            foreach (var limit in (ReadOnlySpan<Option>)[timeout, memoryLimit])
+            {
+                if (result.GetResult(limit) is { Implicit: false })
+                {
+                    result.AddError($"{limit.Name} requires --isolate.");
+                }
+            }
+        });
+        command.SetAction((parseResult, ct) =>
+        {
+            var size = parseResult.GetValue(viewport) ?? new ViewportSize(800, 600);
+            var job = new RenderJobRequest
+            {
+                // Allow bare paths in addition to file:// URLs.
+                Url = NormalizeUrlOrPath(parseResult.GetRequiredValue(input)),
+                OutputPath = parseResult.GetRequiredValue(output),
+                Width = size.Width,
+                Height = size.Height,
+                FontSize = parseResult.GetValue(fontSize),
+                Frames = parseResult.GetValue(frames),
+                FrameStepMs = parseResult.GetValue(frameStep),
+                AllowLocalFiles = parseResult.GetValue(allowLocalFiles),
+                DumpLayout = parseResult.GetValue(dumpLayout),
+            };
+            var isolation = parseResult.GetValue(isolate)
+                ? new RenderIsolation(
+                    parseResult.GetValue(timeout) is { } ms ? TimeSpan.FromMilliseconds(ms) : null,
+                    parseResult.GetValue(memoryLimit))
+                : null;
+            return Render(job, isolation, parseResult.GetRequiredValue(input), ct);
+        });
+        return command;
+    }
+
+    private static Command WorkerCommand()
+    {
+        var command = new Command(RenderWorker.CommandName, "Run one render job for a supervising starling process.") { Hidden = true };
+        command.SetAction((_, ct) => RenderWorker.RunAsync(s_loggerFactory, ct));
         return command;
     }
 
@@ -435,19 +492,15 @@ internal static class Program
         }
     }
 
-    private static async Task<int> Render(
-        string input, string output, RenderOptions options, int frames, long frameStepMs, bool dumpLayout, CancellationToken ct)
+    private static async Task<int> Render(RenderJobRequest job, RenderIsolation? isolation, string input, CancellationToken ct)
     {
-        // Allow bare paths in addition to file:// URLs — agent ergonomics.
-        var url = NormalizeUrlOrPath(input);
-
         ProgramStatus.Write(ProgramStatus.Working($"Rendering {input}"));
         try
         {
-            var engine = new StarlingEngine(loggerFactory: s_loggerFactory);
-            return frames > 1
-                ? await RenderFrameSequence(engine, url, options, output, frames, frameStepMs, ct)
-                : await RenderPage(engine, url, options, output, dumpLayout, ct);
+            var result = isolation is null
+                ? await RenderJob.RunAsync(new StarlingEngine(loggerFactory: s_loggerFactory), job, ct)
+                : await IsolatedRender.RunAsync(RenderWorkerCommand.ForThisProcess(), job, isolation, ct);
+            return result.Match(completed => Rendered(job, completed), failed => RenderFailed(failed.Message));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -461,44 +514,36 @@ internal static class Program
         }
     }
 
-    private static async Task<int> RenderPage(
-        StarlingEngine engine, string url, RenderOptions options, string output, bool dumpLayout, CancellationToken ct)
+    private static int Rendered(RenderJobRequest job, RenderJobCompleted completed)
     {
-        var result = await engine.LayoutPageAsync(url, options, ct);
-        return result.Match(
-            page =>
+        string done;
+        if (job.Frames > 1)
+        {
+            foreach (var file in completed.Files)
             {
-                using (page)
-                {
-                    if (dumpLayout)
-                    {
-                        DumpLayout(page.Root, 0);
-                    }
+                Console.WriteLine($"rendered {file.Path} ({file.Width}x{file.Height}) @ t={file.TimeMs}ms");
+            }
 
-                    try
-                    {
-                        var ok = engine.CaptureToPng(page, output, nowMs: 0, fullPage: false);
-                        Console.WriteLine($"rendered {ok.OutputPath} ({ok.Width}x{ok.Height})");
-                        if (ErrorStatusFailure(url, page.HttpStatus) is { } failure)
-                        {
-                            return failure;
-                        }
+            var last = completed.Files[^1];
+            Console.WriteLine($"wrote {completed.Files.Length} frames ({last.Width}x{last.Height}) step={job.FrameStepMs}ms.");
+            done = $"Rendered {completed.Files.Length} frames ({last.Width}x{last.Height})";
+        }
+        else
+        {
+            var file = completed.Files[0];
+            Console.WriteLine($"rendered {file.Path} ({file.Width}x{file.Height})");
+            done = $"Rendered {file.Path} ({file.Width}x{file.Height})";
+        }
 
-                        ProgramStatus.Write(ProgramStatus.Done($"Rendered {ok.OutputPath} ({ok.Width}x{ok.Height})"));
-                        return 0;
-                    }
-                    catch (Exception ex)
-                    {
-                        return RenderFailed($"render failed: {ex.Message}");
-                    }
-                }
-            },
-            err => RenderFailed(err.Message));
+        // The picture of an error page is still written, but scripts must see that the page was not found.
+        if (completed.HttpStatus is >= 400 and var status)
+        {
+            return RenderFailed($"{job.Url} returned HTTP {status}");
+        }
+
+        ProgramStatus.Write(ProgramStatus.Done(done));
+        return 0;
     }
-
-    // The picture of an error page is still written, but scripts must see that the page was not found.
-    private static int? ErrorStatusFailure(string url, int? httpStatus) =>
-        httpStatus is >= 400 and var status ? RenderFailed($"{url} returned HTTP {status}") : null;
 
     private static int RenderFailed(string message)
     {
@@ -507,75 +552,7 @@ internal static class Program
         return 1;
     }
 
-    private static async Task<int> RenderFrameSequence(
-        StarlingEngine engine, string url, RenderOptions options, string outputTemplate,
-        int frames, long frameStepMs, CancellationToken ct = default)
-    {
-        // Lay the page out once, then ask the engine to repaint at evenly
-        // spaced frame timestamps. The animation/transition engines on the
-        // retained LaidOutPage carry their state forward between calls so
-        // CSS animations sample correctly across the sequence.
-        var layoutTask = engine.LayoutPageAsync(url, options, ct);
-        var layoutResult = await layoutTask;
-        return layoutResult.Match(
-            page =>
-            {
-                using (page)
-                {
-                    var width = 0; var height = 0;
-                    var pad = frames.ToString(System.Globalization.CultureInfo.InvariantCulture).Length;
-                    var dir = Path.GetDirectoryName(outputTemplate);
-                    var stem = Path.GetFileNameWithoutExtension(outputTemplate);
-                    var ext = Path.GetExtension(outputTemplate);
-                    if (string.IsNullOrEmpty(ext))
-                    {
-                        ext = ".png";
-                    }
-
-                    try
-                    {
-                        for (var i = 0; i < frames; i++)
-                        {
-                            var nowMs = i * frameStepMs;
-                            var bitmap = engine.RenderFrame(page, nowMs);
-                            try
-                            {
-                                var name = $"{stem}{i.ToString("D" + pad, System.Globalization.CultureInfo.InvariantCulture)}{ext}";
-                                var path = string.IsNullOrEmpty(dir) ? name : Path.Combine(dir, name);
-                                if (!string.IsNullOrEmpty(dir))
-                                {
-                                    Directory.CreateDirectory(dir);
-                                }
-
-                                bitmap.SaveAsPng(path);
-                                width = bitmap.Width; height = bitmap.Height;
-                                Console.WriteLine($"rendered {path} ({bitmap.Width}x{bitmap.Height}) @ t={nowMs}ms");
-                            }
-                            finally
-                            {
-                                bitmap.Dispose();
-                            }
-                        }
-
-                        Console.WriteLine($"wrote {frames} frames ({width}x{height}) step={frameStepMs}ms.");
-                        if (ErrorStatusFailure(url, page.HttpStatus) is { } failure)
-                        {
-                            return failure;
-                        }
-
-                        ProgramStatus.Write(ProgramStatus.Done($"Rendered {frames} frames ({width}x{height})"));
-                        return 0;
-                    }
-                    catch (Exception ex)
-                    {
-                        return RenderFailed($"render failed: {ex.Message}");
-                    }
-                }
-            },
-            err => RenderFailed(err.Message));
-    }
-
-    private static bool TryParseFrameStep(string raw, out long ms)
+    private static bool TryParseDuration(string raw, out long ms)
     {
         ms = 0;
         if (string.IsNullOrWhiteSpace(raw))
@@ -606,45 +583,29 @@ internal static class Program
         return true;
     }
 
-    /// <summary>
-    /// Pretty-prints the laid-out box tree to stderr — one indented line per box
-    /// with its element tag/classes/id and computed <c>Frame</c> (x/y/w/h in the
-    /// page coordinate space). Text boxes also report their line-fragment count
-    /// and summed fragment width, which is the actual measured text extent
-    /// (a <see cref="Starling.Layout.Box.TextBox"/>'s own <c>Frame</c> stays
-    /// zero — its geometry lives on the fragments). Enabled by
-    /// <c>render --dump-layout</c>; invaluable for diagnosing layout/centering
-    /// bugs without a screenshot.
-    /// </summary>
-    private static void DumpLayout(Starling.Layout.Box.Box box, int depth)
+    private static bool TryParseByteSize(string raw, out long bytes)
     {
-        var el = box.Element;
-        var tag = el?.TagName ?? box.Kind.ToString();
-        var cls = el is null ? "" : string.Join(".", el.ClassList);
-        var label = string.IsNullOrEmpty(cls) ? tag : $"{tag}.{cls}";
-        if (!string.IsNullOrEmpty(el?.Id))
+        bytes = 0;
+        var s = raw.AsSpan().Trim();
+        var shift = s is [.., var unit] ? char.ToUpperInvariant(unit) switch
         {
-            label += $"#{el!.Id}";
+            'K' => 10,
+            'M' => 20,
+            'G' => 30,
+            _ => 0,
+        } : 0;
+        if (shift != 0)
+        {
+            s = s[..^1];
         }
 
-        var txt = "";
-        if (box is Starling.Layout.Box.TextBox t)
+        if (!long.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value <= 0 || value > long.MaxValue >> shift)
         {
-            var fw = 0d;
-            foreach (var fr in t.Fragments)
-            {
-                fw += fr.Width;
-            }
+            return false;
+        }
 
-            var preview = t.Text.Length > 30 ? t.Text[..30] : t.Text;
-            txt = $" \"{preview}\" frags={t.Fragments.Count} fw={fw:F0}";
-        }
-        var f = box.Frame;
-        Console.Error.WriteLine($"{new string(' ', depth * 2)}{label}{txt}  [x={f.X:F0} y={f.Y:F0} w={f.Width:F0} h={f.Height:F0}]");
-        foreach (var c in box.Children)
-        {
-            DumpLayout(c, depth + 1);
-        }
+        bytes = value << shift;
+        return true;
     }
 
     private static bool TryParseViewport(string s, out ViewportSize size)

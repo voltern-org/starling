@@ -39,7 +39,8 @@ for spec in html fetch xhr url uievents encoding FileAPI hr-time selection-api \
     resize-observer intersection-observer performance-timeline pointerevents pointerlock webidl \
     streams storage console requestidlecallback touch-events clipboard-apis fullscreen \
     navigation-timing resource-timing user-timing webcrypto SVG trusted-types web-locks notifications \
-    IndexedDB websockets mediaqueries-5 wai-aria mathml-core CSP input-events webgpu service-workers; do
+    IndexedDB websockets mediaqueries-5 wai-aria mathml-core CSP input-events webgpu service-workers \
+    encrypted-media webauthn credential-management; do
   cp ed/idl/$spec.idl $REPO/testdata/webref/idl/
 done
 cp ed/elements/html.json $REPO/testdata/webref/elements/

@@ -1,0 +1,8 @@
+{
+  "name": "EncryptedMedia",
+  "interfaces": [],
+  "extensions": [{ "interface": "HTMLMediaElement", "members": ["mediaKeys", "setMediaKeys"] }],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["HTMLMediaElement.mediaKeys", "HTMLMediaElement.setMediaKeys"],
+  "notImplemented": []
+}

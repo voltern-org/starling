@@ -237,6 +237,8 @@ public static class WorkerBinding
             ScriptBlob = parsed.Value.IsBlob ? FileApiBinding.ResolveSameOrigin(realm, parsed.Value) : null,
             IsSecureContext = EnvironmentOrigins.IsSecureContext(realm),
             SourceCache = realm.OwnerRuntime?.SourceCache ?? ParsedSourceCache.Shared.NewPartition(),
+            // [HTML] A data: worker has an opaque origin, so it has no storage key.
+            Caches = parsed.Value.IsData ? null : CachesBindings.WindowMap(realm),
         };
         return () =>
         {
