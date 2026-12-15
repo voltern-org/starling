@@ -25,7 +25,7 @@ public sealed class OesVertexArrayObject
     public void DeleteVertexArrayOES(WebGLVertexArrayObjectOES? arrayObject) => _context.DeleteVertexArray(arrayObject);
 
     public bool IsVertexArrayOES(WebGLVertexArrayObjectOES? arrayObject) =>
-        arrayObject is { Deleted: false, Bound: true } && ReferenceEquals(arrayObject.Context, _context);
+        arrayObject is { Deleted: false, Bound: true } && _context.IsCurrent(arrayObject);
 
     public void BindVertexArrayOES(WebGLVertexArrayObjectOES? arrayObject) => _context.BindVertexArray(arrayObject);
 }
@@ -166,6 +166,7 @@ public sealed partial class WebGLRenderingContext
         "WEBGL_compressed_texture_s3tc_srgb",
         "WEBGL_depth_texture",
         "WEBGL_draw_buffers",
+        "WEBGL_lose_context",
     ];
 
     private readonly HashSet<string> _shaderExtensions = new(StringComparer.Ordinal);
@@ -315,6 +316,11 @@ public sealed partial class WebGLRenderingContext
             return _parallelShaderCompile ??= new KhrParallelShaderCompile();
         }
 
+        if (name.Equals("WEBGL_lose_context", StringComparison.OrdinalIgnoreCase))
+        {
+            return _loseContext ??= new WebglLoseContext(this);
+        }
+
         if (name.Equals("WEBGL_draw_buffers", StringComparison.OrdinalIgnoreCase))
         {
             _shaderExtensions.Add("GL_EXT_draw_buffers");
@@ -326,6 +332,12 @@ public sealed partial class WebGLRenderingContext
 
     internal void BindVertexArray(WebGLVertexArrayObjectOES? arrayObject)
     {
+        // An extension function does nothing while the context is lost.
+        if (_lost)
+        {
+            return;
+        }
+
         if (!Live(arrayObject))
         {
             return;
@@ -338,6 +350,12 @@ public sealed partial class WebGLRenderingContext
     // Deleting the bound vertex array binds the default one.
     internal void DeleteVertexArray(WebGLVertexArrayObjectOES? arrayObject)
     {
+        // An extension function does nothing while the context is lost.
+        if (_lost)
+        {
+            return;
+        }
+
         if (!Owns(arrayObject) || arrayObject is null || arrayObject.Deleted)
         {
             return;
@@ -354,6 +372,12 @@ public sealed partial class WebGLRenderingContext
     // NONE; a framebuffer object takes COLOR_ATTACHMENTi or NONE at index i.
     internal void DrawBuffers(IReadOnlyList<int> buffers)
     {
+        // An extension function does nothing while the context is lost.
+        if (_lost)
+        {
+            return;
+        }
+
         if (_framebuffer is null)
         {
             if (buffers.Count != 1 || buffers[0] is not (GL.BACK or GL.NONE))
@@ -391,6 +415,12 @@ public sealed partial class WebGLRenderingContext
 
     internal void VertexAttribDivisor(int index, int divisor)
     {
+        // An extension function does nothing while the context is lost.
+        if (_lost)
+        {
+            return;
+        }
+
         if (CheckAttribute(index))
         {
             // A GLuint divisor past int range never advances within an int instance count.

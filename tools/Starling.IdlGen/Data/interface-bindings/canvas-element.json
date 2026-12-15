@@ -1,0 +1,14 @@
+{
+  "name": "CanvasElement",
+  "namespaces": ["Starling.Html.Canvas"],
+  "interfaces": [],
+  "extensions": [
+    { "interface": "HTMLCanvasElement", "members": ["getContext", "toDataURL", "toBlob"] },
+    { "interface": "Window", "members": ["createImageBitmap"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "HTMLCanvasElement.getContext", "HTMLCanvasElement.toDataURL", "HTMLCanvasElement.toBlob", "Window.createImageBitmap"
+  ],
+  "notImplemented": []
+}

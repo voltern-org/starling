@@ -728,6 +728,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                     body.Add($"            {statement}");
                 }
 
+                EmitContextLossGuard(body, ifaceName, operation, "            ");
                 _escapeHatchDeclarations.Add($"private static partial JsValue {method}({string.Join(", ", parameters)});");
                 body.Add($"            return {method}({string.Join(", ", arguments)});");
                 body.Add("        });");
@@ -751,6 +752,8 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                 {
                     body.Add($"            IdlMarshal.RequireArguments(realm, args, {required}, {ArityErrorInterface(ifaceName)}, \"{name}\");");
                 }
+                // Raw escape hatches must check WebGL context loss themselves,
+                // after converting arguments (Web IDL §3.7.7).
                 body.Add($"            return {method}(realm{receiver}, args);");
                 body.Add("        });");
             }
@@ -824,12 +827,43 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             body.Add(indent + statement);
         }
 
+        EmitContextLossGuard(body, ifaceName, operation, indent);
         if (undefined)
         {
             body.Add($"{indent}{call};");
         }
 
         body.Add($"{indent}return {result};");
+    }
+
+    // WebGL 1.0 §5.14: while the context is lost, an operation without
+    // [WebGLHandlesContextLoss] returns the default of its return type after
+    // the argument conversions: undefined, null, false or 0. An operation that
+    // returns a non-nullable object, such as createBuffer, still runs: the
+    // object it makes while the context is lost is invalid.
+    private void EmitContextLossGuard(List<string> body, string ifaceName, IdlOperation operation, string indent)
+    {
+        if (!(group.WebGLContextLossInterfaces ?? []).Contains(ifaceName) || operation.ExtendedAttributes.Any(static a => a.Name == "WebGLHandlesContextLoss"))
+        {
+            return;
+        }
+
+        var type = operation.ReturnType;
+        string? fallback = type.Name == "undefined" ? "JsValue.Undefined"
+            : type.Nullable || type.Name is "any" or "object" ? "JsValue.Null"
+            : type.Name is "boolean" or "GLboolean" ? "JsValue.False"
+            : type.Name is "GLenum" or "GLint" or "GLuint" or "GLsizei" or "GLintptr" or "GLsizeiptr" or "GLfloat" or "long" or "unsigned long" or "double" ? "JsValue.Number(0)"
+            : null;
+        if (fallback is null)
+        {
+            return;
+        }
+
+        body.Add($"{indent}if (self.IsContextLost())");
+        body.Add($"{indent}{{");
+        body.Add($"{indent}    return {fallback};");
+        body.Add($"{indent}}}");
+        body.Add("");
     }
 
     private sealed record ArgumentConversion(List<string> Statements, List<string> Names);

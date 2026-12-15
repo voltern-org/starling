@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Starling.Common.Image;
 using Starling.Dom;
+using Starling.Html.Canvas;
 using Starling.Html.WebGL;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
@@ -19,15 +20,20 @@ internal static partial class WebGLBindings
 {
     private static readonly ConditionalWeakTable<JsRealm, WebEventLoop> Loops = new();
 
-    /// <summary>Gives the WebGL contexts of the realm's canvas elements the
-    /// event loop that presents their drawing buffers.</summary>
+    /// <summary>Gives the realm's WebGL contexts the event loop that queues
+    /// their context loss tasks and presents canvas element drawing buffers.</summary>
     internal static void InstallPresentation(JsRealm realm, WebEventLoop loop) => Loops.AddOrUpdate(realm, loop);
 
     internal static WebGLRenderingContext? Attach(JsRealm realm, WebGLRenderingContext? context)
     {
-        if (context is { QueueRenderingStep: null } && Loops.TryGetValue(realm, out var loop))
+        if (context is { QueueTask: null } && Loops.TryGetValue(realm, out var loop))
         {
-            context.QueueRenderingStep = loop.QueueRenderingStep;
+            context.QueueTask = task => loop.SetTimeout(task, 0);
+            // OffscreenCanvas drawing buffers are never presented, so they keep their contents.
+            if (context.Element is not null)
+            {
+                context.QueueRenderingStep = loop.QueueRenderingStep;
+            }
         }
 
         return context;
@@ -110,15 +116,11 @@ internal static partial class WebGLBindings
         _ => WebGLArrayKind.Other,
     };
 
-    // A nullable [AllowShared] ArrayBufferView: its bytes and kind, or
-    // Unknown for null. Throws a TypeError for any other value.
+    private static (IdlMarshal.BufferSlice Bytes, WebGLArrayKind Kind) NullableView(JsRealm realm, JsValue value, string operation) =>
+        value.IsNullish ? (default, WebGLArrayKind.Unknown) : View(realm, value, operation);
+
     private static (IdlMarshal.BufferSlice Bytes, WebGLArrayKind Kind) View(JsRealm realm, JsValue value, string operation)
     {
-        if (value.IsNull)
-        {
-            return (default, WebGLArrayKind.Unknown);
-        }
-
         if (value.IsObject && value.AsObject is JsTypedArray or JsDataView)
         {
             return (IdlMarshal.ToSharedBufferSource(realm, value), KindOf(value.AsObject));
@@ -161,8 +163,23 @@ internal static partial class WebGLBindings
     private static partial JsValue WebGLRenderingContextCanvas(JsRealm realm, WebGLRenderingContext self, JsObject wrapper) =>
         self.Element is { } element ? IdlMarshal.Wrap<Element>(realm, element) : IdlInterfaces.Wrap(realm, self.Offscreen);
 
+    // WebGL 1.0 §5.15 WebGLContextEvent(type, eventInitDict).
+    private static partial Func<WebGLContextEvent> ConstructWebGLContextEvent(JsRealm realm, JsValue[] args)
+    {
+        var (type, init) = EventsBindings.Arguments(realm, args, "WebGLContextEvent", "WebGLContextEventInit");
+        var eventInit = init.EventInit();
+        var statusMessage = init.String("statusMessage");
+        return () => new WebGLContextEvent(type, eventInit) { StatusMessage = statusMessage };
+    }
+
+    // WebGL 1.0 §5.14.2: null while the context is lost.
     private static partial JsValue WebGLRenderingContextGetContextAttributes(JsRealm realm, WebGLRenderingContext self, JsObject wrapper)
     {
+        if (self.IsContextLost())
+        {
+            return JsValue.Null;
+        }
+
         var attributes = self.Attributes;
         var result = new JsObject(realm.ObjectPrototype);
         result.Set("alpha", JsValue.Boolean(attributes.Alpha));
@@ -185,7 +202,12 @@ internal static partial class WebGLBindings
 
     private static partial JsValue WebGLRenderingContextDrawElements(JsRealm realm, WebGLRenderingContext self, JsValue[] args)
     {
-        self.DrawElements(Enum(realm, args, 0), Int(realm, args, 1), Enum(realm, args, 2), LongLong(realm, args, 3));
+        var (mode, count, type, offset) = (Enum(realm, args, 0), Int(realm, args, 1), Enum(realm, args, 2), LongLong(realm, args, 3));
+        if (!self.IsContextLost())
+        {
+            self.DrawElements(mode, count, type, offset);
+        }
+
         return JsValue.Undefined;
     }
 
@@ -234,7 +256,12 @@ internal static partial class WebGLBindings
     private static JsValue VertexAttribVector(JsRealm realm, WebGLRenderingContext self, JsValue[] args, int size)
     {
         var index = IdlMarshal.ToUnsignedLong(realm, args[0]);
-        self.VertexAttribVector(index, size, Floats(realm, args[1]));
+        var values = Floats(realm, args[1]);
+        if (!self.IsContextLost())
+        {
+            self.VertexAttribVector(index, size, values);
+        }
+
         return JsValue.Undefined;
     }
 
@@ -248,7 +275,13 @@ internal static partial class WebGLBindings
 
     private static partial JsValue WebGLRenderingContextVertexAttribPointer(JsRealm realm, WebGLRenderingContext self, JsValue[] args)
     {
-        self.VertexAttribPointer(Enum(realm, args, 0), Int(realm, args, 1), Enum(realm, args, 2), JsValue.ToBoolean(args[3]), Int(realm, args, 4), LongLong(realm, args, 5));
+        var (index, size, type) = (Enum(realm, args, 0), Int(realm, args, 1), Enum(realm, args, 2));
+        var (normalized, stride, offset) = (JsValue.ToBoolean(args[3]), Int(realm, args, 4), LongLong(realm, args, 5));
+        if (!self.IsContextLost())
+        {
+            self.VertexAttribPointer(index, size, type, normalized, stride, offset);
+        }
+
         return JsValue.Undefined;
     }
 
@@ -257,18 +290,23 @@ internal static partial class WebGLBindings
     {
         var target = Enum(realm, args, 0);
         var data = args[1];
-        if (data.IsNull)
+        if (data.IsNull || data.IsObject)
         {
-            self.BufferData(target, [], isNull: true, Enum(realm, args, 2));
-        }
-        else if (data.IsObject)
-        {
-            var bytes = IdlMarshal.ToSharedBufferSource(realm, data);
-            self.BufferData(target, bytes.ReadBytes, isNull: false, Enum(realm, args, 2));
+            var bytes = data.IsNull ? default : IdlMarshal.ToSharedBufferSource(realm, data);
+            var usage = Enum(realm, args, 2);
+            if (!self.IsContextLost())
+            {
+                self.BufferData(target, bytes.ReadBytes, data.IsNull, usage);
+            }
         }
         else
         {
-            self.BufferData(target, LongLong(realm, args, 1), Enum(realm, args, 2));
+            var size = LongLong(realm, args, 1);
+            var usage = Enum(realm, args, 2);
+            if (!self.IsContextLost())
+            {
+                self.BufferData(target, size, usage);
+            }
         }
 
         return JsValue.Undefined;
@@ -279,31 +317,47 @@ internal static partial class WebGLBindings
         var target = Enum(realm, args, 0);
         var offset = LongLong(realm, args, 1);
         var bytes = IdlMarshal.ToSharedBufferSource(realm, args[2]);
-        self.BufferSubData(target, offset, bytes.ReadBytes);
+        if (!self.IsContextLost())
+        {
+            self.BufferSubData(target, offset, bytes.ReadBytes);
+        }
+
         return JsValue.Undefined;
     }
 
     private static partial JsValue WebGLRenderingContextCompressedTexImage2D(JsRealm realm, WebGLRenderingContext self, JsValue[] args)
     {
         var (target, level, format, width, height, border) = (Enum(realm, args, 0), Int(realm, args, 1), Enum(realm, args, 2), Int(realm, args, 3), Int(realm, args, 4), Int(realm, args, 5));
-        var (bytes, _) = View(realm, args[6] is { IsNull: true } ? JsValue.Undefined : args[6], "compressedTexImage2D");
-        self.CompressedTexImage2D(target, level, format, width, height, border, bytes.ReadBytes);
+        var (bytes, _) = View(realm, args[6], "compressedTexImage2D");
+        if (!self.IsContextLost())
+        {
+            self.CompressedTexImage2D(target, level, format, width, height, border, bytes.ReadBytes);
+        }
+
         return JsValue.Undefined;
     }
 
     private static partial JsValue WebGLRenderingContextCompressedTexSubImage2D(JsRealm realm, WebGLRenderingContext self, JsValue[] args)
     {
         var (target, level, x, y, width, height, format) = (Enum(realm, args, 0), Int(realm, args, 1), Int(realm, args, 2), Int(realm, args, 3), Int(realm, args, 4), Int(realm, args, 5), Enum(realm, args, 6));
-        var (bytes, _) = View(realm, args[7] is { IsNull: true } ? JsValue.Undefined : args[7], "compressedTexSubImage2D");
-        self.CompressedTexSubImage2D(target, level, x, y, width, height, format, bytes.ReadBytes);
+        var (bytes, _) = View(realm, args[7], "compressedTexSubImage2D");
+        if (!self.IsContextLost())
+        {
+            self.CompressedTexSubImage2D(target, level, x, y, width, height, format, bytes.ReadBytes);
+        }
+
         return JsValue.Undefined;
     }
 
     private static partial JsValue WebGLRenderingContextReadPixels(JsRealm realm, WebGLRenderingContext self, JsValue[] args)
     {
         var (x, y, width, height, format, type) = (Int(realm, args, 0), Int(realm, args, 1), Int(realm, args, 2), Int(realm, args, 3), Enum(realm, args, 4), Enum(realm, args, 5));
-        var (bytes, kind) = View(realm, args[6], "readPixels");
-        self.ReadPixels(x, y, width, height, format, type, kind == WebGLArrayKind.Unknown ? [] : bytes.Bytes, kind);
+        var (bytes, kind) = NullableView(realm, args[6], "readPixels");
+        if (!self.IsContextLost())
+        {
+            self.ReadPixels(x, y, width, height, format, type, bytes.Bytes, kind);
+        }
+
         return JsValue.Undefined;
     }
 
@@ -314,8 +368,12 @@ internal static partial class WebGLBindings
         if (args.Length >= 9)
         {
             var (width, height, border, format, type) = (Int(realm, args, 3), Int(realm, args, 4), Int(realm, args, 5), Enum(realm, args, 6), Enum(realm, args, 7));
-            var (bytes, kind) = View(realm, args[8], "texImage2D");
-            self.TexImage2D(target, level, internalformat, width, height, border, format, type, kind == WebGLArrayKind.Unknown ? [] : bytes.ReadBytes, kind);
+            var (bytes, kind) = NullableView(realm, args[8], "texImage2D");
+            if (!self.IsContextLost())
+            {
+                self.TexImage2D(target, level, internalformat, width, height, border, format, type, bytes.ReadBytes, kind);
+            }
+
             return JsValue.Undefined;
         }
 
@@ -325,8 +383,7 @@ internal static partial class WebGLBindings
         }
 
         var (sourceFormat, sourceType) = (Enum(realm, args, 3), Enum(realm, args, 4));
-        var image = CanvasBindings.ResolveTexImageSource(realm, args[5]);
-        Translate(realm, () => self.TexImage2D(target, level, internalformat, sourceFormat, sourceType, Pixels(image), image?.OriginClean ?? true));
+        Upload(realm, self, args[5], image => self.TexImage2D(target, level, internalformat, sourceFormat, sourceType, Pixels(image), image?.OriginClean ?? true));
         return JsValue.Undefined;
     }
 
@@ -336,8 +393,12 @@ internal static partial class WebGLBindings
         if (args.Length >= 9)
         {
             var (width, height, format, type) = (Int(realm, args, 4), Int(realm, args, 5), Enum(realm, args, 6), Enum(realm, args, 7));
-            var (bytes, kind) = View(realm, args[8], "texSubImage2D");
-            self.TexSubImage2D(target, level, x, y, width, height, format, type, kind == WebGLArrayKind.Unknown ? [] : bytes.ReadBytes, kind);
+            var (bytes, kind) = NullableView(realm, args[8], "texSubImage2D");
+            if (!self.IsContextLost())
+            {
+                self.TexSubImage2D(target, level, x, y, width, height, format, type, bytes.ReadBytes, kind);
+            }
+
             return JsValue.Undefined;
         }
 
@@ -347,8 +408,7 @@ internal static partial class WebGLBindings
         }
 
         var (sourceFormat, sourceType) = (Enum(realm, args, 4), Enum(realm, args, 5));
-        var image = CanvasBindings.ResolveTexImageSource(realm, args[6]);
-        Translate(realm, () => self.TexSubImage2D(target, level, x, y, sourceFormat, sourceType, Pixels(image), image?.OriginClean ?? true));
+        Upload(realm, self, args[6], image => self.TexSubImage2D(target, level, x, y, sourceFormat, sourceType, Pixels(image), image?.OriginClean ?? true));
         return JsValue.Undefined;
     }
 
@@ -359,11 +419,27 @@ internal static partial class WebGLBindings
         var vector => vector.PixelsAtConcreteSize(300, 150),
     };
 
-    private static void Translate(JsRealm realm, Action body)
+    private static void Upload(JsRealm realm, WebGLRenderingContext self, JsValue value, Action<CanvasImage?> upload)
     {
+        // Convert the TexImageSource even during loss, but do not read its pixels.
         try
         {
-            body();
+            if (IdlInterfaces.Unwrap<ImageData>(value) is { } data)
+            {
+                if (!self.IsContextLost())
+                {
+                    upload(ImageBitmap.FromImageData(data));
+                }
+
+                return;
+            }
+
+            var source = CanvasBindings.ToImageSource(realm, value);
+            if (!self.IsContextLost())
+            {
+                var host = CanvasBindings.HostForRealm(realm) ?? throw DomExceptionBinding.Throw(realm, "InvalidStateError", "This window has no canvases.");
+                upload(CanvasSources.Resolve(source, host));
+            }
         }
         catch (DomException exception)
         {
@@ -375,7 +451,11 @@ internal static partial class WebGLBindings
     {
         var location = Location(realm, args);
         var values = integer ? Ints(realm, args[1]) : Floats(realm, args[1]);
-        self.Uniform(location, integer, components, values, vector: true);
+        if (!self.IsContextLost())
+        {
+            self.Uniform(location, integer, components, values, vector: true);
+        }
+
         return JsValue.Undefined;
     }
 
@@ -399,7 +479,12 @@ internal static partial class WebGLBindings
     {
         var location = Location(realm, args);
         var transpose = JsValue.ToBoolean(args[1]);
-        self.UniformMatrix(location, transpose, size, Floats(realm, args[2]));
+        var values = Floats(realm, args[2]);
+        if (!self.IsContextLost())
+        {
+            self.UniformMatrix(location, transpose, size, values);
+        }
+
         return JsValue.Undefined;
     }
 

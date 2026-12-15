@@ -16,7 +16,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
     public const int MaxSize = 4096;
 
     private readonly CanvasHost _host;
-    private readonly WebGLVertexArrayObjectOES _defaultVertexArray;
+    private WebGLVertexArrayObjectOES _defaultVertexArray;
     private readonly float[][] _currentAttributes = new float[GlslLimits.MaxVertexAttribs][];
     private readonly WebGLTexture?[] _textures2D = new WebGLTexture?[GlslLimits.MaxCombinedTextureImageUnits];
     private readonly WebGLTexture?[] _texturesCube = new WebGLTexture?[GlslLimits.MaxCombinedTextureImageUnits];
@@ -65,7 +65,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
     /// <c>drawingBufferStorage</c>. A canvas resize keeps it.</summary>
     public int DrawingBufferFormat { get; private set; }
 
-    internal State Gl { get; } = new();
+    internal State Gl { get; private set; } = new();
 
     /// <summary>
     /// HTML §4.12.5 <c>getContext("webgl")</c>: the element's WebGL context,
@@ -97,9 +97,6 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
         var context = new WebGLRenderingContext(host, null, canvas, attributes);
         return context.AllocateDrawingBuffer(width, height, context.InitialDrawingBufferFormat) ? context : null;
     }
-
-    /// <summary>False: a CPU context is never lost.</summary>
-    public bool IsContextLost() => false;
 
     /// <summary>
     /// Queues a step of HTML "update the rendering" on the page's event loop.
@@ -246,14 +243,21 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
     /// The viewport and the other state stay.</summary>
     public void ResetToSizeAttributes()
     {
-        if (Element is { } element)
+        // A lost context has no drawing buffer; restoring it makes one.
+        if (Element is { } element && !_lost)
         {
             var (width, height) = CanvasRenderingContext2D.SizeOf(element);
             AllocateDrawingBuffer(width, height, DrawingBufferFormat);
         }
     }
 
-    internal void Resize(int width, int height) => AllocateDrawingBuffer(width, height, DrawingBufferFormat);
+    internal void Resize(int width, int height)
+    {
+        if (!_lost)
+        {
+            AllocateDrawingBuffer(width, height, DrawingBufferFormat);
+        }
+    }
 
     /// <summary>
     /// WebGL 1.0 §2.2 <c>drawingBufferStorage</c>: replaces the drawing
@@ -359,11 +363,15 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
         return error;
     }
 
-    /// <summary>WebGL 1.0 §5.14: an object from another context is an
-    /// INVALID_OPERATION error.</summary>
+    /// <summary>True for an object of this context that no context loss
+    /// invalidated, while the context is not lost.</summary>
+    internal bool IsCurrent(WebGLObject value) => !_lost && ReferenceEquals(value.Context, this) && value.ContextGeneration == ContextGeneration;
+
+    /// <summary>WebGL 1.0 §5.14: an object from another context, or one that a
+    /// context loss invalidated, is an INVALID_OPERATION error.</summary>
     private bool Owns(WebGLObject? value)
     {
-        if (value is null || ReferenceEquals(value.Context, this))
+        if (value is null || IsCurrent(value))
         {
             return true;
         }
@@ -461,6 +469,11 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
 
     public bool IsEnabled(int cap)
     {
+        if (_lost)
+        {
+            return false;
+        }
+
         if (!IsCapability(cap))
         {
             Error(GL.INVALID_ENUM);
@@ -891,7 +904,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
         }
     }
 
-    public bool IsBuffer(WebGLBuffer? buffer) => buffer is { Deleted: false, Target: not 0 } && ReferenceEquals(buffer.Context, this);
+    public bool IsBuffer(WebGLBuffer? buffer) => buffer is { Deleted: false, Target: not 0 } && IsCurrent(buffer);
 
     // Vertex attributes (WebGL 1.0 §5.14.10).
     private bool CheckAttribute(int index)
@@ -1026,6 +1039,11 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
 
     public long GetVertexAttribOffset(int index, int pname)
     {
+        if (_lost)
+        {
+            return 0;
+        }
+
         if (!CheckAttribute(index))
         {
             return 0;

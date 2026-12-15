@@ -31,12 +31,31 @@ internal static partial class CanvasBindings
     /// <c>getContext('2d')</c> returns null.</summary>
     internal static void Install(JsRealm realm, CanvasHost? host)
     {
+        InstallWorker(realm, host);
+        CanvasElementBindings.Install(realm);
+    }
+
+    /// <summary>The canvas interfaces that workers expose: those of
+    /// <see cref="Install(JsRealm, CanvasHost?)"/> without the canvas element
+    /// and window members.</summary>
+    internal static void InstallWorker(JsRealm realm, CanvasHost? host)
+    {
         if (host is not null)
         {
             Hosts.AddOrUpdate(realm, host);
         }
 
         Install(realm);
+        // HTML §4.12.5.3: an OffscreenCanvas is its own event target.
+        IdlInterfaces.RegisterWrapper<OffscreenCanvas>(realm, (prototype, canvas) =>
+        {
+            var wrapper = new IdlInterfaces.PlatformObject(realm, prototype, canvas);
+            EventTargetBinding.BindWrapper(wrapper, canvas);
+            return wrapper;
+        });
+        var offscreen = IdlInterfaces.ExistingPrototype(realm, "OffscreenCanvas");
+        EventTargetBinding.DefineEventHandlerAccessor(realm, offscreen, "contextlost", reflectWindow: false);
+        EventTargetBinding.DefineEventHandlerAccessor(realm, offscreen, "contextrestored", reflectWindow: false);
     }
 
     /// <summary>The host with the computed styles <paramref name="layout"/>
@@ -68,8 +87,8 @@ internal static partial class CanvasBindings
 
     internal static CanvasHost? HostForRealm(JsRealm realm) => Hosts.TryGetValue(realm, out var host) ? host : null;
 
-    /// <summary>The host for a frame of <paramref name="parent"/>: the parent's,
-    /// with a scope of its own on the same pixel budget.</summary>
+    /// <summary>The host for a frame or dedicated worker of <paramref name="parent"/>:
+    /// the parent's, with a scope of its own on the same pixel budget.</summary>
     internal static CanvasHost? HostForFrame(JsRealm parent) =>
         HostForRealm(parent) is { } host ? host with { Pixels = host.Pixels.CreateChild(), PixelsEndWithRealm = true } : null;
 
@@ -92,7 +111,7 @@ internal static partial class CanvasBindings
     internal static PixelScope PixelsForRealm(JsRealm realm) => HostForRealm(realm)?.Pixels
         ?? HostlessPixels.GetValue(realm, static _ => new PixelScope(new PixelBudget(HostlessPixelBytes)));
 
-    private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options)
+    internal static JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options)
     {
         RequireCanvas(realm, self, "getContext");
         if (HostForRealm(realm) is not { } host)
@@ -109,21 +128,7 @@ internal static partial class CanvasBindings
         return context is null ? JsValue.Null : IdlInterfaces.Wrap(realm, context);
     }
 
-    /// <summary>The pixels of a WebGL <c>TexImageSource</c>, or null for an
-    /// image that is not decoded yet. Throws a TypeError for another value.</summary>
-    internal static CanvasImage? ResolveTexImageSource(JsRealm realm, JsValue value)
-    {
-        if (IdlInterfaces.Unwrap<ImageData>(value) is { } data)
-        {
-            return ImageBitmap.FromImageData(data);
-        }
-
-        var source = ToImageSource(realm, value);
-        var host = HostForRealm(realm) ?? throw DomExceptionBinding.Throw(realm, "InvalidStateError", "This window has no canvases.");
-        return Translating(realm, () => CanvasSources.Resolve(source, host));
-    }
-
-    private static partial JsValue HTMLCanvasElementToDataURL(JsRealm realm, Element self, JsObject wrapper, string type, JsValue quality)
+    internal static JsValue HTMLCanvasElementToDataURL(JsRealm realm, Element self, JsObject wrapper, string type, JsValue quality)
     {
         RequireCanvas(realm, self, "toDataURL");
         if (HostForRealm(realm) is not { } host)
@@ -136,7 +141,7 @@ internal static partial class CanvasBindings
 
     // HTML §4.12.5 toBlob: the encoding happens now and the callback runs in a
     // later task, with null for a canvas without pixels.
-    private static partial JsValue HTMLCanvasElementToBlob(JsRealm realm, Element self, JsValue[] args)
+    internal static JsValue HTMLCanvasElementToBlob(JsRealm realm, Element self, JsValue[] args)
     {
         RequireCanvas(realm, self, "toBlob");
         IdlMarshal.RequireArguments(realm, args, 1, "HTMLCanvasElement", "toBlob");
@@ -587,7 +592,13 @@ internal static partial class CanvasBindings
         };
         var settings = contextId == OffscreenRenderingContextId.TwoD ? ToSettings(realm, IdlMarshal.Argument(args, 1)) : CanvasContextSettings.Default;
         var attributes = contextId == OffscreenRenderingContextId.Webgl ? WebGLBindings.ToAttributes(realm, IdlMarshal.Argument(args, 1)) : WebGLContextAttributes.Default;
-        return self.GetContext(contextId, settings, attributes) is { } context ? IdlInterfaces.Wrap(realm, context) : JsValue.Null;
+        var context = self.GetContext(contextId, settings, attributes);
+        if (context is WebGLRenderingContext webgl)
+        {
+            WebGLBindings.Attach(realm, webgl);
+        }
+
+        return context is not null ? IdlInterfaces.Wrap(realm, context) : JsValue.Null;
     }
 
     // HTML §4.12.5.3 convertToBlob. The encoding happens now, and the promise
@@ -629,7 +640,7 @@ internal static partial class CanvasBindings
         return (long)number;
     }
 
-    private static CanvasSource ToImageSource(JsRealm realm, JsValue value)
+    internal static CanvasSource ToImageSource(JsRealm realm, JsValue value)
     {
         if (DomWrappers.UnwrapAs<Element>(value) is { Namespace: Element.HtmlNamespace, LocalName: "img" or "canvas" or "video" } element)
         {
@@ -651,7 +662,7 @@ internal static partial class CanvasBindings
 
     // HTML §8.10 createImageBitmap. The work happens now, and the promise
     // settles with its outcome. Every failure rejects the promise.
-    private static partial JsValue WindowCreateImageBitmap(JsRealm realm, JsValue[] args)
+    internal static JsValue WindowCreateImageBitmap(JsRealm realm, JsValue[] args)
     {
         try
         {
@@ -983,4 +994,20 @@ internal static partial class CanvasBindings
     {
         public override Span<byte> Span => array.Buffer.IsDetached ? [] : array.Buffer.GetSpan(array.ByteOffset, array.ByteLength);
     }
+}
+
+// HTML §4.12.5: the canvas element and window members, which workers lack.
+internal static partial class CanvasElementBindings
+{
+    private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options) =>
+        CanvasBindings.HTMLCanvasElementGetContext(realm, self, wrapper, contextId, options);
+
+    private static partial JsValue HTMLCanvasElementToDataURL(JsRealm realm, Element self, JsObject wrapper, string type, JsValue quality) =>
+        CanvasBindings.HTMLCanvasElementToDataURL(realm, self, wrapper, type, quality);
+
+    private static partial JsValue HTMLCanvasElementToBlob(JsRealm realm, Element self, JsValue[] args) =>
+        CanvasBindings.HTMLCanvasElementToBlob(realm, self, args);
+
+    private static partial JsValue WindowCreateImageBitmap(JsRealm realm, JsValue[] args) =>
+        CanvasBindings.WindowCreateImageBitmap(realm, args);
 }

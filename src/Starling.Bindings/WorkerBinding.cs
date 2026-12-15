@@ -31,6 +31,7 @@ internal sealed class DedicatedWorkerHandle
         _page = pageRuntime.Realm;
         _pageLifetime = pageLifetime;
         Http = http;
+        CanvasHost = CanvasBindings.HostForFrame(_page);
         _thread = new WorkerThread(thread =>
         {
             var (scope, steps) = DedicatedWorkerScope.Create(thread, this, start);
@@ -40,6 +41,10 @@ internal sealed class DedicatedWorkerHandle
     }
 
     public StarlingHttpClient Http { get; }
+
+    /// <summary>The worker's canvas host: the page's, with a pixel scope of its
+    /// own that ends with the worker. Null when the page has no canvas host.</summary>
+    internal CanvasHost? CanvasHost { get; }
 
     /// <summary>True until the worker's thread has ended.</summary>
     public bool IsRunning => !_thread.Join(TimeSpan.Zero);

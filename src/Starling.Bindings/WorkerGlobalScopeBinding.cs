@@ -248,6 +248,7 @@ internal sealed class DedicatedWorkerScope
         ScriptFetchStops.CancelAll(_runtime);
         WebSocketBinding.Shutdown(_runtime);
         FileApiBinding.Shutdown(_runtime);
+        CanvasBindings.EndRealm(Realm);
     }
 
     /// <summary>A message from the page: fire <c>message</c> at the global.</summary>
@@ -279,6 +280,9 @@ internal sealed class DedicatedWorkerScope
             ForwardError = _owner.ForwardError,
             HoldOwner = _owner.HoldPage,
         });
+        CanvasBindings.InstallWorker(Realm, _owner.CanvasHost);
+        WebGLBindings.Install(Realm);
+        WebGLBindings.InstallPresentation(Realm, _thread.Loop);
         InstallGlobalScope();
         XhrBinding.Install(_runtime, _owner.Http, _clientDocument);
         WorkerRealms.RemoveWindowOnlyInterfaces(Realm);

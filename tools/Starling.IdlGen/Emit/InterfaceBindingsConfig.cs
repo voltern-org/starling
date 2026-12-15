@@ -98,6 +98,11 @@ public sealed record InterfaceBindingsGroup
 
     /// <summary>Members this group omits. Another installer can supply them.</summary>
     public required IReadOnlyList<string> NotImplemented { get; init; }
+
+    /// <summary>Interfaces whose implementation has <c>IsContextLost()</c>. While
+    /// it returns true, each operation without <c>[WebGLHandlesContextLoss]</c>
+    /// returns the default value of its return type (WebGL 1.0 §5.14).</summary>
+    public IReadOnlyList<string>? WebGLContextLossInterfaces { get; init; }
 }
 
 /// <summary>The shared data and every group. A group sees the interfaces of the

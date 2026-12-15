@@ -53,6 +53,8 @@ internal static partial class WebGLBindings
         InstallWEBGL_compressed_texture_s3tc(realm);
         InstallWEBGL_compressed_texture_s3tc_srgb(realm);
         InstallKHR_parallel_shader_compile(realm);
+        InstallWEBGL_lose_context(realm);
+        InstallWebGLContextEvent(realm);
     }
 
     private static void InstallWebGLObject(JsRealm realm)
@@ -143,6 +145,11 @@ internal static partial class WebGLBindings
         IdlInterfaces.Operation(realm, prototype, "getSupportedExtensions", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "getSupportedExtensions");
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return WebGLRenderingContextGetSupportedExtensions(realm, self, thisValue.AsObject);
         });
         IdlInterfaces.Operation(realm, prototype, "getExtension", 1, (thisValue, args) =>
@@ -150,6 +157,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "getExtension");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "getExtension");
             var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return WebGLRenderingContextGetExtension(realm, self, thisValue.AsObject, arg0);
         });
         IdlInterfaces.Operation(realm, prototype, "drawingBufferStorage", 3, (thisValue, args) =>
@@ -159,6 +171,11 @@ internal static partial class WebGLBindings
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
             var arg2 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 2));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.DrawingBufferStorage(arg0, arg1, arg2);
             return JsValue.Undefined;
         });
@@ -167,6 +184,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "activeTexture");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "activeTexture");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.ActiveTexture(arg0);
             return JsValue.Undefined;
         });
@@ -176,6 +198,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "attachShader");
             var arg0 = IdlMarshal.ToInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
             var arg1 = IdlMarshal.ToInterface<WebGLShader>(realm, IdlMarshal.Argument(args, 1), "WebGLShader");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.AttachShader(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -186,6 +213,11 @@ internal static partial class WebGLBindings
             var arg0 = IdlMarshal.ToInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
             var arg2 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 2));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.BindAttribLocation(arg0, arg1, arg2);
             return JsValue.Undefined;
         });
@@ -195,6 +227,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "bindBuffer");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToNullableInterface<WebGLBuffer>(realm, IdlMarshal.Argument(args, 1), "WebGLBuffer");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.BindBuffer(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -204,6 +241,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "bindFramebuffer");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToNullableInterface<WebGLFramebuffer>(realm, IdlMarshal.Argument(args, 1), "WebGLFramebuffer");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.BindFramebuffer(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -213,6 +255,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "bindRenderbuffer");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToNullableInterface<WebGLRenderbuffer>(realm, IdlMarshal.Argument(args, 1), "WebGLRenderbuffer");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.BindRenderbuffer(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -222,6 +269,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "bindTexture");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToNullableInterface<WebGLTexture>(realm, IdlMarshal.Argument(args, 1), "WebGLTexture");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.BindTexture(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -233,6 +285,11 @@ internal static partial class WebGLBindings
             var arg1 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 1));
             var arg2 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 2));
             var arg3 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 3));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.BlendColor(arg0, arg1, arg2, arg3);
             return JsValue.Undefined;
         });
@@ -241,6 +298,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "blendEquation");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "blendEquation");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.BlendEquation(arg0);
             return JsValue.Undefined;
         });
@@ -250,6 +312,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "blendEquationSeparate");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.BlendEquationSeparate(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -259,6 +326,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "blendFunc");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.BlendFunc(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -270,6 +342,11 @@ internal static partial class WebGLBindings
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
             var arg2 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 2));
             var arg3 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 3));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.BlendFuncSeparate(arg0, arg1, arg2, arg3);
             return JsValue.Undefined;
         });
@@ -285,6 +362,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "clear");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "clear");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Clear(arg0);
             return JsValue.Undefined;
         });
@@ -296,6 +378,11 @@ internal static partial class WebGLBindings
             var arg1 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 1));
             var arg2 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 2));
             var arg3 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 3));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.ClearColor(arg0, arg1, arg2, arg3);
             return JsValue.Undefined;
         });
@@ -304,6 +391,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "clearDepth");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "clearDepth");
             var arg0 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.ClearDepth(arg0);
             return JsValue.Undefined;
         });
@@ -312,6 +404,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "clearStencil");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "clearStencil");
             var arg0 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.ClearStencil(arg0);
             return JsValue.Undefined;
         });
@@ -323,6 +420,11 @@ internal static partial class WebGLBindings
             var arg1 = JsValue.ToBoolean(IdlMarshal.Argument(args, 1));
             var arg2 = JsValue.ToBoolean(IdlMarshal.Argument(args, 2));
             var arg3 = JsValue.ToBoolean(IdlMarshal.Argument(args, 3));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.ColorMask(arg0, arg1, arg2, arg3);
             return JsValue.Undefined;
         });
@@ -331,6 +433,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "compileShader");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "compileShader");
             var arg0 = IdlMarshal.ToInterface<WebGLShader>(realm, IdlMarshal.Argument(args, 0), "WebGLShader");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.CompileShader(arg0);
             return JsValue.Undefined;
         });
@@ -346,6 +453,11 @@ internal static partial class WebGLBindings
             var arg5 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 5));
             var arg6 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 6));
             var arg7 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 7));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.CopyTexImage2D(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7);
             return JsValue.Undefined;
         });
@@ -361,6 +473,11 @@ internal static partial class WebGLBindings
             var arg5 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 5));
             var arg6 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 6));
             var arg7 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 7));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.CopyTexSubImage2D(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7);
             return JsValue.Undefined;
         });
@@ -389,6 +506,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "createShader");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "createShader");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return IdlInterfaces.Wrap(realm, self.CreateShader(arg0));
         });
         IdlInterfaces.Operation(realm, prototype, "createTexture", 0, (thisValue, args) =>
@@ -401,6 +523,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "cullFace");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "cullFace");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.CullFace(arg0);
             return JsValue.Undefined;
         });
@@ -409,6 +536,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "deleteBuffer");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "deleteBuffer");
             var arg0 = IdlMarshal.ToNullableInterface<WebGLBuffer>(realm, IdlMarshal.Argument(args, 0), "WebGLBuffer");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.DeleteBuffer(arg0);
             return JsValue.Undefined;
         });
@@ -417,6 +549,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "deleteFramebuffer");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "deleteFramebuffer");
             var arg0 = IdlMarshal.ToNullableInterface<WebGLFramebuffer>(realm, IdlMarshal.Argument(args, 0), "WebGLFramebuffer");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.DeleteFramebuffer(arg0);
             return JsValue.Undefined;
         });
@@ -425,6 +562,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "deleteProgram");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "deleteProgram");
             var arg0 = IdlMarshal.ToNullableInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.DeleteProgram(arg0);
             return JsValue.Undefined;
         });
@@ -433,6 +575,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "deleteRenderbuffer");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "deleteRenderbuffer");
             var arg0 = IdlMarshal.ToNullableInterface<WebGLRenderbuffer>(realm, IdlMarshal.Argument(args, 0), "WebGLRenderbuffer");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.DeleteRenderbuffer(arg0);
             return JsValue.Undefined;
         });
@@ -441,6 +588,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "deleteShader");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "deleteShader");
             var arg0 = IdlMarshal.ToNullableInterface<WebGLShader>(realm, IdlMarshal.Argument(args, 0), "WebGLShader");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.DeleteShader(arg0);
             return JsValue.Undefined;
         });
@@ -449,6 +601,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "deleteTexture");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "deleteTexture");
             var arg0 = IdlMarshal.ToNullableInterface<WebGLTexture>(realm, IdlMarshal.Argument(args, 0), "WebGLTexture");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.DeleteTexture(arg0);
             return JsValue.Undefined;
         });
@@ -457,6 +614,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "depthFunc");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "depthFunc");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.DepthFunc(arg0);
             return JsValue.Undefined;
         });
@@ -465,6 +627,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "depthMask");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "depthMask");
             var arg0 = JsValue.ToBoolean(IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.DepthMask(arg0);
             return JsValue.Undefined;
         });
@@ -474,6 +641,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "depthRange");
             var arg0 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 0));
             var arg1 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.DepthRange(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -483,6 +655,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "detachShader");
             var arg0 = IdlMarshal.ToInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
             var arg1 = IdlMarshal.ToInterface<WebGLShader>(realm, IdlMarshal.Argument(args, 1), "WebGLShader");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.DetachShader(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -491,6 +668,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "disable");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "disable");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Disable(arg0);
             return JsValue.Undefined;
         });
@@ -499,6 +681,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "disableVertexAttribArray");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "disableVertexAttribArray");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.DisableVertexAttribArray(arg0);
             return JsValue.Undefined;
         });
@@ -509,6 +696,11 @@ internal static partial class WebGLBindings
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 1));
             var arg2 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 2));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.DrawArrays(arg0, arg1, arg2);
             return JsValue.Undefined;
         });
@@ -523,6 +715,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "enable");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "enable");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Enable(arg0);
             return JsValue.Undefined;
         });
@@ -531,18 +728,33 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "enableVertexAttribArray");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "enableVertexAttribArray");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.EnableVertexAttribArray(arg0);
             return JsValue.Undefined;
         });
         IdlInterfaces.Operation(realm, prototype, "finish", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "finish");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Finish();
             return JsValue.Undefined;
         });
         IdlInterfaces.Operation(realm, prototype, "flush", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "flush");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Flush();
             return JsValue.Undefined;
         });
@@ -554,6 +766,11 @@ internal static partial class WebGLBindings
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
             var arg2 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 2));
             var arg3 = IdlMarshal.ToNullableInterface<WebGLRenderbuffer>(realm, IdlMarshal.Argument(args, 3), "WebGLRenderbuffer");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.FramebufferRenderbuffer(arg0, arg1, arg2, arg3);
             return JsValue.Undefined;
         });
@@ -566,6 +783,11 @@ internal static partial class WebGLBindings
             var arg2 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 2));
             var arg3 = IdlMarshal.ToNullableInterface<WebGLTexture>(realm, IdlMarshal.Argument(args, 3), "WebGLTexture");
             var arg4 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 4));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.FramebufferTexture2D(arg0, arg1, arg2, arg3, arg4);
             return JsValue.Undefined;
         });
@@ -574,6 +796,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "frontFace");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "frontFace");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.FrontFace(arg0);
             return JsValue.Undefined;
         });
@@ -582,6 +809,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "generateMipmap");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "generateMipmap");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.GenerateMipmap(arg0);
             return JsValue.Undefined;
         });
@@ -591,6 +823,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "getActiveAttrib");
             var arg0 = IdlMarshal.ToInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return IdlInterfaces.Wrap(realm, self.GetActiveAttrib(arg0, arg1));
         });
         IdlInterfaces.Operation(realm, prototype, "getActiveUniform", 2, (thisValue, args) =>
@@ -599,6 +836,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "getActiveUniform");
             var arg0 = IdlMarshal.ToInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return IdlInterfaces.Wrap(realm, self.GetActiveUniform(arg0, arg1));
         });
         IdlInterfaces.Operation(realm, prototype, "getAttachedShaders", 1, (thisValue, args) =>
@@ -606,6 +848,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "getAttachedShaders");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "getAttachedShaders");
             var arg0 = IdlMarshal.ToInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return WebGLRenderingContextGetAttachedShaders(realm, self, thisValue.AsObject, arg0);
         });
         IdlInterfaces.Operation(realm, prototype, "getAttribLocation", 2, (thisValue, args) =>
@@ -622,6 +869,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "getBufferParameter");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return WebGLRenderingContextGetBufferParameter(realm, self, thisValue.AsObject, arg0, arg1);
         });
         IdlInterfaces.Operation(realm, prototype, "getParameter", 1, (thisValue, args) =>
@@ -629,6 +881,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "getParameter");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "getParameter");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return WebGLRenderingContextGetParameter(realm, self, thisValue.AsObject, arg0);
         });
         IdlInterfaces.Operation(realm, prototype, "getError", 0, (thisValue, args) =>
@@ -643,6 +900,11 @@ internal static partial class WebGLBindings
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
             var arg2 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 2));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return WebGLRenderingContextGetFramebufferAttachmentParameter(realm, self, thisValue.AsObject, arg0, arg1, arg2);
         });
         IdlInterfaces.Operation(realm, prototype, "getProgramParameter", 2, (thisValue, args) =>
@@ -651,6 +913,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "getProgramParameter");
             var arg0 = IdlMarshal.ToInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return WebGLRenderingContextGetProgramParameter(realm, self, thisValue.AsObject, arg0, arg1);
         });
         IdlInterfaces.Operation(realm, prototype, "getProgramInfoLog", 1, (thisValue, args) =>
@@ -658,6 +925,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "getProgramInfoLog");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "getProgramInfoLog");
             var arg0 = IdlMarshal.ToInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return IdlMarshal.WrapString(self.GetProgramInfoLog(arg0));
         });
         IdlInterfaces.Operation(realm, prototype, "getRenderbufferParameter", 2, (thisValue, args) =>
@@ -666,6 +938,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "getRenderbufferParameter");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return WebGLRenderingContextGetRenderbufferParameter(realm, self, thisValue.AsObject, arg0, arg1);
         });
         IdlInterfaces.Operation(realm, prototype, "getShaderParameter", 2, (thisValue, args) =>
@@ -674,6 +951,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "getShaderParameter");
             var arg0 = IdlMarshal.ToInterface<WebGLShader>(realm, IdlMarshal.Argument(args, 0), "WebGLShader");
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return WebGLRenderingContextGetShaderParameter(realm, self, thisValue.AsObject, arg0, arg1);
         });
         IdlInterfaces.Operation(realm, prototype, "getShaderPrecisionFormat", 2, (thisValue, args) =>
@@ -682,6 +964,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "getShaderPrecisionFormat");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return IdlInterfaces.Wrap(realm, self.GetShaderPrecisionFormat(arg0, arg1));
         });
         IdlInterfaces.Operation(realm, prototype, "getShaderInfoLog", 1, (thisValue, args) =>
@@ -689,6 +976,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "getShaderInfoLog");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "getShaderInfoLog");
             var arg0 = IdlMarshal.ToInterface<WebGLShader>(realm, IdlMarshal.Argument(args, 0), "WebGLShader");
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return IdlMarshal.WrapString(self.GetShaderInfoLog(arg0));
         });
         IdlInterfaces.Operation(realm, prototype, "getShaderSource", 1, (thisValue, args) =>
@@ -696,6 +988,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "getShaderSource");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "getShaderSource");
             var arg0 = IdlMarshal.ToInterface<WebGLShader>(realm, IdlMarshal.Argument(args, 0), "WebGLShader");
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return IdlMarshal.WrapString(self.GetShaderSource(arg0));
         });
         IdlInterfaces.Operation(realm, prototype, "getTexParameter", 2, (thisValue, args) =>
@@ -704,6 +1001,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "getTexParameter");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return WebGLRenderingContextGetTexParameter(realm, self, thisValue.AsObject, arg0, arg1);
         });
         IdlInterfaces.Operation(realm, prototype, "getUniform", 2, (thisValue, args) =>
@@ -712,6 +1014,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "getUniform");
             var arg0 = IdlMarshal.ToInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
             var arg1 = IdlMarshal.ToInterface<WebGLUniformLocation>(realm, IdlMarshal.Argument(args, 1), "WebGLUniformLocation");
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return WebGLRenderingContextGetUniform(realm, self, thisValue.AsObject, arg0, arg1);
         });
         IdlInterfaces.Operation(realm, prototype, "getUniformLocation", 2, (thisValue, args) =>
@@ -720,6 +1027,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "getUniformLocation");
             var arg0 = IdlMarshal.ToInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
             var arg1 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return IdlInterfaces.Wrap(realm, self.GetUniformLocation(arg0, arg1));
         });
         IdlInterfaces.Operation(realm, prototype, "getVertexAttrib", 2, (thisValue, args) =>
@@ -728,6 +1040,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "getVertexAttrib");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Null;
+            }
+
             return WebGLRenderingContextGetVertexAttrib(realm, self, thisValue.AsObject, arg0, arg1);
         });
         IdlInterfaces.Operation(realm, prototype, "getVertexAttribOffset", 2, (thisValue, args) =>
@@ -744,6 +1061,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "hint");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Hint(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -801,6 +1123,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "lineWidth");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "lineWidth");
             var arg0 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.LineWidth(arg0);
             return JsValue.Undefined;
         });
@@ -809,6 +1136,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "linkProgram");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "linkProgram");
             var arg0 = IdlMarshal.ToInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.LinkProgram(arg0);
             return JsValue.Undefined;
         });
@@ -818,6 +1150,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "pixelStorei");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.PixelStorei(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -827,6 +1164,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "polygonOffset");
             var arg0 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 0));
             var arg1 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.PolygonOffset(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -838,6 +1180,11 @@ internal static partial class WebGLBindings
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
             var arg2 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 2));
             var arg3 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 3));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.RenderbufferStorage(arg0, arg1, arg2, arg3);
             return JsValue.Undefined;
         });
@@ -847,6 +1194,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "sampleCoverage");
             var arg0 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 0));
             var arg1 = JsValue.ToBoolean(IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.SampleCoverage(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -858,6 +1210,11 @@ internal static partial class WebGLBindings
             var arg1 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 1));
             var arg2 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 2));
             var arg3 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 3));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Scissor(arg0, arg1, arg2, arg3);
             return JsValue.Undefined;
         });
@@ -867,6 +1224,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "shaderSource");
             var arg0 = IdlMarshal.ToInterface<WebGLShader>(realm, IdlMarshal.Argument(args, 0), "WebGLShader");
             var arg1 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.ShaderSource(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -877,6 +1239,11 @@ internal static partial class WebGLBindings
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 1));
             var arg2 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 2));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.StencilFunc(arg0, arg1, arg2);
             return JsValue.Undefined;
         });
@@ -888,6 +1255,11 @@ internal static partial class WebGLBindings
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
             var arg2 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 2));
             var arg3 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 3));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.StencilFuncSeparate(arg0, arg1, arg2, arg3);
             return JsValue.Undefined;
         });
@@ -896,6 +1268,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "stencilMask");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "stencilMask");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.StencilMask(arg0);
             return JsValue.Undefined;
         });
@@ -905,6 +1282,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "stencilMaskSeparate");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.StencilMaskSeparate(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -915,6 +1297,11 @@ internal static partial class WebGLBindings
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
             var arg2 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 2));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.StencilOp(arg0, arg1, arg2);
             return JsValue.Undefined;
         });
@@ -926,6 +1313,11 @@ internal static partial class WebGLBindings
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
             var arg2 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 2));
             var arg3 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 3));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.StencilOpSeparate(arg0, arg1, arg2, arg3);
             return JsValue.Undefined;
         });
@@ -936,6 +1328,11 @@ internal static partial class WebGLBindings
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
             var arg2 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 2));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.TexParameterf(arg0, arg1, arg2);
             return JsValue.Undefined;
         });
@@ -946,6 +1343,11 @@ internal static partial class WebGLBindings
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
             var arg2 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 2));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.TexParameteri(arg0, arg1, arg2);
             return JsValue.Undefined;
         });
@@ -955,6 +1357,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "uniform1f");
             var arg0 = IdlMarshal.ToNullableInterface<WebGLUniformLocation>(realm, IdlMarshal.Argument(args, 0), "WebGLUniformLocation");
             var arg1 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Uniform1f(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -965,6 +1372,11 @@ internal static partial class WebGLBindings
             var arg0 = IdlMarshal.ToNullableInterface<WebGLUniformLocation>(realm, IdlMarshal.Argument(args, 0), "WebGLUniformLocation");
             var arg1 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 1));
             var arg2 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 2));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Uniform2f(arg0, arg1, arg2);
             return JsValue.Undefined;
         });
@@ -976,6 +1388,11 @@ internal static partial class WebGLBindings
             var arg1 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 1));
             var arg2 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 2));
             var arg3 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 3));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Uniform3f(arg0, arg1, arg2, arg3);
             return JsValue.Undefined;
         });
@@ -988,6 +1405,11 @@ internal static partial class WebGLBindings
             var arg2 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 2));
             var arg3 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 3));
             var arg4 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 4));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Uniform4f(arg0, arg1, arg2, arg3, arg4);
             return JsValue.Undefined;
         });
@@ -997,6 +1419,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "uniform1i");
             var arg0 = IdlMarshal.ToNullableInterface<WebGLUniformLocation>(realm, IdlMarshal.Argument(args, 0), "WebGLUniformLocation");
             var arg1 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Uniform1i(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -1007,6 +1434,11 @@ internal static partial class WebGLBindings
             var arg0 = IdlMarshal.ToNullableInterface<WebGLUniformLocation>(realm, IdlMarshal.Argument(args, 0), "WebGLUniformLocation");
             var arg1 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 1));
             var arg2 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 2));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Uniform2i(arg0, arg1, arg2);
             return JsValue.Undefined;
         });
@@ -1018,6 +1450,11 @@ internal static partial class WebGLBindings
             var arg1 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 1));
             var arg2 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 2));
             var arg3 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 3));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Uniform3i(arg0, arg1, arg2, arg3);
             return JsValue.Undefined;
         });
@@ -1030,6 +1467,11 @@ internal static partial class WebGLBindings
             var arg2 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 2));
             var arg3 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 3));
             var arg4 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 4));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Uniform4i(arg0, arg1, arg2, arg3, arg4);
             return JsValue.Undefined;
         });
@@ -1038,6 +1480,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "useProgram");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "useProgram");
             var arg0 = IdlMarshal.ToNullableInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.UseProgram(arg0);
             return JsValue.Undefined;
         });
@@ -1046,6 +1493,11 @@ internal static partial class WebGLBindings
             var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "validateProgram");
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "validateProgram");
             var arg0 = IdlMarshal.ToInterface<WebGLProgram>(realm, IdlMarshal.Argument(args, 0), "WebGLProgram");
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.ValidateProgram(arg0);
             return JsValue.Undefined;
         });
@@ -1055,6 +1507,11 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 2, "WebGLRenderingContext", "vertexAttrib1f");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 1));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.VertexAttrib1f(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -1065,6 +1522,11 @@ internal static partial class WebGLBindings
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             var arg1 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 1));
             var arg2 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 2));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.VertexAttrib2f(arg0, arg1, arg2);
             return JsValue.Undefined;
         });
@@ -1076,6 +1538,11 @@ internal static partial class WebGLBindings
             var arg1 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 1));
             var arg2 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 2));
             var arg3 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 3));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.VertexAttrib3f(arg0, arg1, arg2, arg3);
             return JsValue.Undefined;
         });
@@ -1088,6 +1555,11 @@ internal static partial class WebGLBindings
             var arg2 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 2));
             var arg3 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 3));
             var arg4 = (float)AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, 4));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.VertexAttrib4f(arg0, arg1, arg2, arg3, arg4);
             return JsValue.Undefined;
         });
@@ -1129,6 +1601,11 @@ internal static partial class WebGLBindings
             var arg1 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 1));
             var arg2 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 2));
             var arg3 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 3));
+            if (self.IsContextLost())
+            {
+                return JsValue.Undefined;
+            }
+
             self.Viewport(arg0, arg1, arg2, arg3);
             return JsValue.Undefined;
         });
@@ -1412,6 +1889,30 @@ internal static partial class WebGLBindings
         IdlInterfaces.DefineWithoutInterfaceObject<KhrParallelShaderCompile>(realm, "KHR_parallel_shader_compile", null);
     }
 
+    private static void InstallWEBGL_lose_context(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineWithoutInterfaceObject<WebglLoseContext>(realm, "WEBGL_lose_context", null);
+        IdlInterfaces.Operation(realm, prototype, "loseContext", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WebglLoseContext>(realm, thisValue, "WEBGL_lose_context", "loseContext");
+            self.LoseContext();
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "restoreContext", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WebglLoseContext>(realm, thisValue, "WEBGL_lose_context", "restoreContext");
+            self.RestoreContext();
+            return JsValue.Undefined;
+        });
+    }
+
+    private static void InstallWebGLContextEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<WebGLContextEvent>(realm, "WebGLContextEvent", "Event", 1, args => ConstructWebGLContextEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "statusMessage", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WebGLContextEvent>(realm, thisValue, "WebGLContextEvent", "statusMessage").StatusMessage));
+    }
+
     private static partial JsValue WebGLRenderingContextCanvas(JsRealm realm, WebGLRenderingContext self, JsObject wrapper);
 
     private static partial JsValue WebGLRenderingContextGetContextAttributes(JsRealm realm, WebGLRenderingContext self, JsObject wrapper);
@@ -1491,4 +1992,6 @@ internal static partial class WebGLBindings
     private static partial JsValue ANGLE_instanced_arraysDrawElementsInstancedANGLE(JsRealm realm, AngleInstancedArrays self, JsValue[] args);
 
     private static partial JsValue WEBGL_draw_buffersDrawBuffersWEBGL(JsRealm realm, WebglDrawBuffers self, JsValue[] args);
+
+    private static partial Func<WebGLContextEvent> ConstructWebGLContextEvent(JsRealm realm, JsValue[] args);
 }

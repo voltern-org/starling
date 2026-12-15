@@ -7,11 +7,16 @@ public abstract class WebGLObject
     private protected WebGLObject(WebGLRenderingContext context)
     {
         Context = context;
+        ContextGeneration = context.ContextGeneration;
     }
 
     public string Label { get; set; } = "";
 
     internal WebGLRenderingContext Context { get; }
+
+    /// <summary>The context's generation when the object was made. A context
+    /// loss invalidates the objects of earlier generations (WebGL 1.0 §5.15.2).</summary>
+    internal int ContextGeneration { get; }
 
     /// <summary>True once script called the matching delete function.</summary>
     internal bool Deleted { get; set; }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common.Image;
 using Starling.Dom;
+using Starling.Dom.Events;
 using Starling.Html.WebGL;
 
 namespace Starling.Html.Canvas;
@@ -16,8 +17,9 @@ public enum OffscreenRenderingContextId
 }
 
 /// <summary>HTML §4.12.5.3 <c>OffscreenCanvas</c>: a canvas bitmap with no
-/// element.</summary>
-public sealed class OffscreenCanvas
+/// element. It is an event target, so a WebGL context fires its context
+/// events at it.</summary>
+public sealed class OffscreenCanvas : EventTarget
 {
     /// <summary>The largest width or height script can set: 2^53 - 1.</summary>
     public const long MaxDimension = (1L << 53) - 1;
@@ -86,6 +88,9 @@ public sealed class OffscreenCanvas
                 return null;
         }
     }
+
+    /// <summary>The bitmap size that the width and height give.</summary>
+    internal (int Width, int Height) Size => (BitmapSize(_width), BitmapSize(_height));
 
     private void Resize()
     {

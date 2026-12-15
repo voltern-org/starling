@@ -12,13 +12,9 @@
     { "name": "OffscreenCanvas", "implementation": "OffscreenCanvas", "parent": "EventTarget", "allowMissingParent": true },
     { "name": "OffscreenCanvasRenderingContext2D", "implementation": "OffscreenCanvasRenderingContext2D" }
   ],
-  "extensions": [
-    { "interface": "HTMLCanvasElement", "members": ["getContext", "toDataURL", "toBlob"] },
-    { "interface": "Window", "members": ["createImageBitmap"] }
-  ],
+  "extensions": [],
   "associatedDocumentConstructors": [],
   "escapeHatches": [
-    "HTMLCanvasElement.getContext", "HTMLCanvasElement.toDataURL", "HTMLCanvasElement.toBlob", "Window.createImageBitmap",
     "CanvasRenderingContext2D.getContextAttributes", "CanvasRenderingContext2D.setTransform",
     "CanvasRenderingContext2D.strokeStyle", "CanvasRenderingContext2D.fillStyle", "CanvasRenderingContext2D.createPattern",
     "CanvasRenderingContext2D.fill", "CanvasRenderingContext2D.stroke", "CanvasRenderingContext2D.clip",

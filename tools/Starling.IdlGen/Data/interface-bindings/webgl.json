@@ -135,11 +135,20 @@
     {
       "name": "KHR_parallel_shader_compile",
       "implementation": "KhrParallelShaderCompile"
+    },
+    {
+      "name": "WEBGL_lose_context",
+      "implementation": "WebglLoseContext"
+    },
+    {
+      "name": "WebGLContextEvent",
+      "implementation": "WebGLContextEvent"
     }
   ],
   "extensions": [],
   "associatedDocumentConstructors": [],
   "escapeHatches": [
+    "WebGLContextEvent.constructor",
     "WebGLRenderingContext.canvas",
     "WebGLRenderingContext.getContextAttributes",
     "WebGLRenderingContext.getSupportedExtensions",
@@ -181,6 +190,7 @@
     "ANGLE_instanced_arrays.drawElementsInstancedANGLE",
     "WEBGL_draw_buffers.drawBuffersWEBGL"
   ],
+  "webGLContextLossInterfaces": ["WebGLRenderingContext"],
   "notImplemented": [
     "WebGLRenderingContext.drawingBufferColorSpace",
     "WebGLRenderingContext.unpackColorSpace"

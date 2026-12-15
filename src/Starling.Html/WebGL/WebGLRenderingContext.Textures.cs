@@ -93,7 +93,7 @@ public sealed partial class WebGLRenderingContext
         }
     }
 
-    public bool IsTexture(WebGLTexture? texture) => texture is { Deleted: false, Target: not 0 } && ReferenceEquals(texture.Context, this);
+    public bool IsTexture(WebGLTexture? texture) => texture is { Deleted: false, Target: not 0 } && IsCurrent(texture);
 
     // The texture bound to the active unit for a TEXTURE_2D or cube map face target.
     private WebGLTexture? TextureFor(int target, out int face)
@@ -1149,7 +1149,7 @@ public sealed partial class WebGLRenderingContext
         renderbuffer.Image?.Lease?.Release();
     }
 
-    public bool IsRenderbuffer(WebGLRenderbuffer? renderbuffer) => renderbuffer is { Deleted: false, EverBound: true } && ReferenceEquals(renderbuffer.Context, this);
+    public bool IsRenderbuffer(WebGLRenderbuffer? renderbuffer) => renderbuffer is { Deleted: false, EverBound: true } && IsCurrent(renderbuffer);
 
     // Framebuffers (WebGL 1.0 §5.14.6).
     public WebGLFramebuffer CreateFramebuffer() => new(this);
@@ -1189,7 +1189,7 @@ public sealed partial class WebGLRenderingContext
         }
     }
 
-    public bool IsFramebuffer(WebGLFramebuffer? framebuffer) => framebuffer is { Deleted: false, EverBound: true } && ReferenceEquals(framebuffer.Context, this);
+    public bool IsFramebuffer(WebGLFramebuffer? framebuffer) => framebuffer is { Deleted: false, EverBound: true } && IsCurrent(framebuffer);
 
     // Deleting an object detaches it from the bound framebuffer.
     private void Detach(WebGLObject value)
@@ -1321,6 +1321,11 @@ public sealed partial class WebGLRenderingContext
 
     public int CheckFramebufferStatus(int target)
     {
+        if (_lost)
+        {
+            return GL.FRAMEBUFFER_UNSUPPORTED;
+        }
+
         if (target != GL.FRAMEBUFFER)
         {
             Error(GL.INVALID_ENUM);

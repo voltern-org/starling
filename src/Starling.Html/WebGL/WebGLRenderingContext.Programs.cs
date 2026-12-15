@@ -97,7 +97,7 @@ public sealed partial class WebGLRenderingContext
         }
     }
 
-    public bool IsShader(WebGLShader? shader) => shader is { Deleted: false } && ReferenceEquals(shader.Context, this);
+    public bool IsShader(WebGLShader? shader) => shader is { Deleted: false } && IsCurrent(shader);
 
     public WebGLProgram CreateProgram() => new(this);
 
@@ -191,7 +191,7 @@ public sealed partial class WebGLRenderingContext
         }
     }
 
-    public bool IsProgram(WebGLProgram? program) => program is { Deleted: false } && ReferenceEquals(program.Context, this);
+    public bool IsProgram(WebGLProgram? program) => program is { Deleted: false } && IsCurrent(program);
 
     public void UseProgram(WebGLProgram? program)
     {
@@ -285,7 +285,7 @@ public sealed partial class WebGLRenderingContext
 
     public int GetAttribLocation(WebGLProgram program, string name)
     {
-        if (!Live(program))
+        if (_lost || !Live(program))
         {
             return -1;
         }
@@ -603,7 +603,7 @@ public sealed partial class WebGLRenderingContext
             return false;
         }
 
-        if (!ReferenceEquals(location.Program.Context, this) || _program is null || location.Program != _program
+        if (!IsCurrent(location.Program) || _program is null || location.Program != _program
             || location.Generation != _program.Generation || _program.Linked is null)
         {
             Error(GL.INVALID_OPERATION);

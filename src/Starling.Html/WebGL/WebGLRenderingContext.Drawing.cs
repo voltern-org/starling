@@ -138,6 +138,12 @@ public sealed partial class WebGLRenderingContext
     // instance. A plain draw is instance 0 of one.
     internal void DrawArrays(int mode, int first, int count, int instances, bool instanced)
     {
+        // ANGLE_instanced_arrays calls this directly, without the binding's loss check.
+        if (_lost)
+        {
+            return;
+        }
+
         if (!IsMode(mode))
         {
             Error(GL.INVALID_ENUM);
@@ -179,6 +185,11 @@ public sealed partial class WebGLRenderingContext
 
     internal void DrawElements(int mode, int count, int type, long offset, int instances, bool instanced)
     {
+        if (_lost)
+        {
+            return;
+        }
+
         if (!IsMode(mode) || !(type is GL.UNSIGNED_BYTE or GL.UNSIGNED_SHORT || (type == GL.UNSIGNED_INT && _elementIndexUint is not null)))
         {
             Error(GL.INVALID_ENUM);

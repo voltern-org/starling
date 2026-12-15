@@ -31,8 +31,6 @@ internal static partial class CanvasBindings
         InstallImageBitmap(realm);
         InstallOffscreenCanvas(realm);
         InstallOffscreenCanvasRenderingContext2D(realm);
-        InstallHTMLCanvasElement(realm);
-        InstallWindow(realm);
     }
 
     private static void InstallCanvasRenderingContext2D(JsRealm realm)
@@ -1363,45 +1361,6 @@ internal static partial class CanvasBindings
         });
     }
 
-    private static void InstallHTMLCanvasElement(JsRealm realm)
-    {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLCanvasElement");
-        IdlInterfaces.Operation(realm, prototype, "getContext", 1, (thisValue, args) =>
-        {
-            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLCanvasElement", "getContext");
-            IdlMarshal.RequireArguments(realm, args, 1, "HTMLCanvasElement", "getContext");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            var value1 = IdlMarshal.Argument(args, 1);
-            var arg1 = value1.IsUndefined ? JsValue.Null : value1;
-            return HTMLCanvasElementGetContext(realm, self, thisValue.AsObject, arg0, arg1);
-        });
-        IdlInterfaces.Operation(realm, prototype, "toDataURL", 0, (thisValue, args) =>
-        {
-            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLCanvasElement", "toDataURL");
-            var value0 = IdlMarshal.Argument(args, 0);
-            var arg0 = value0.IsUndefined ? "image/png" : IdlMarshal.ToDomString(realm, value0);
-            var value1 = IdlMarshal.Argument(args, 1);
-            var arg1 = value1.IsUndefined ? JsValue.Undefined : value1;
-            return HTMLCanvasElementToDataURL(realm, self, thisValue.AsObject, arg0, arg1);
-        });
-        IdlInterfaces.Operation(realm, prototype, "toBlob", 1, (thisValue, args) =>
-        {
-            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLCanvasElement", "toBlob");
-            IdlMarshal.RequireArguments(realm, args, 1, "HTMLCanvasElement", "toBlob");
-            return HTMLCanvasElementToBlob(realm, self, args);
-        });
-    }
-
-    private static void InstallWindow(JsRealm realm)
-    {
-        var prototype = realm.GlobalObject;
-        IdlInterfaces.RejectingOperation(realm, prototype, "createImageBitmap", 1, (thisValue, args) =>
-        {
-            IdlMarshal.RequireArguments(realm, args, 1, "Window", "createImageBitmap");
-            return WindowCreateImageBitmap(realm, args);
-        });
-    }
-
     private static partial JsValue CanvasRenderingContext2DGetContextAttributes(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper);
 
     private static partial JsValue CanvasRenderingContext2DSetTransform(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args);
@@ -1507,12 +1466,4 @@ internal static partial class CanvasBindings
     private static partial JsValue OffscreenCanvasRenderingContext2DGetLineDash(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsObject wrapper);
 
     private static partial JsValue OffscreenCanvasRenderingContext2DRoundRect(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args);
-
-    private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string @contextId, JsValue @options);
-
-    private static partial JsValue HTMLCanvasElementToDataURL(JsRealm realm, Element self, JsObject wrapper, string @type, JsValue @quality);
-
-    private static partial JsValue HTMLCanvasElementToBlob(JsRealm realm, Element self, JsValue[] args);
-
-    private static partial JsValue WindowCreateImageBitmap(JsRealm realm, JsValue[] args);
 }
