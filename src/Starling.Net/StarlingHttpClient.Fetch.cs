@@ -361,6 +361,11 @@ public sealed partial class StarlingHttpClient
                     return Blocked(Csp.CspList.BlockedMessage);
                 }
 
+                if (request.HttpsOnly && !Current.IsHttps)
+                {
+                    return Blocked($"The request allows only https: URLs, not '{Current.Scheme}:'.");
+                }
+
                 // Only the first URL can be a file: a redirect to one is refused.
                 if (Current.IsFile && request.Mode != RequestMode.Navigate)
                 {

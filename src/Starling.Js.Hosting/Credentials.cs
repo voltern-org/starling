@@ -43,6 +43,14 @@ public sealed class PublicKeyCredential : Credential
     /// when the ceremony did not process the extension.</summary>
     public required CredentialPropertiesOutput? CredentialProperties { get; init; }
 
+    /// <summary>The <c>prf</c> client extension output (§10.1.4), or null when
+    /// the ceremony did not process the extension.</summary>
+    public required PrfOutputs? Prf { get; init; }
+
+    /// <summary>The <c>largeBlob</c> client extension output (§10.1.5), or null
+    /// when the ceremony did not process the extension.</summary>
+    public required LargeBlobOutputs? LargeBlob { get; init; }
+
     /// <summary>The <c>authenticatorAttachment</c> attribute: the attachment's keyword, or null.</summary>
     public string? AuthenticatorAttachmentKeyword => Attachment switch
     {
@@ -53,26 +61,40 @@ public sealed class PublicKeyCredential : Credential
 
     /// <summary>WebAuthn §5.1.3 constructCredentialAlg: the credential that an
     /// authenticator's attestation object describes. Null when the bytes are not
-    /// an attestation object with attested credential data.</summary>
-    /// <param name="clientDataJson">The serialized client data that the host's authenticator signed.</param>
+    /// an attestation object with attested credential data, or when a
+    /// <c>largeBlob</c> support of <c>"required"</c> got a credential that cannot
+    /// store large blobs.</summary>
+    /// <param name="request">The request the authenticator received.</param>
     /// <param name="created">The authenticator's result.</param>
     /// <param name="anonymize">True for attestation conveyance <c>"none"</c>.</param>
     /// <param name="credProps">True when the page requested the <c>credProps</c> extension.</param>
-    public static PublicKeyCredential? FromRegistration(ReadOnlyMemory<byte> clientDataJson, WebAuthnMakeCredentialResult.Created created, bool anonymize,
-        bool credProps)
+    /// <param name="largeBlob">The page's processed <c>largeBlob</c> support, or null.
+    /// The request holds it only for a host that stores large blobs.</param>
+    public static PublicKeyCredential? FromRegistration(WebAuthnMakeCredentialRequest request, WebAuthnMakeCredentialResult.Created created, bool anonymize,
+        bool credProps, LargeBlobSupport? largeBlob)
     {
+        ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(created);
         if (AttestationObject.Read(created.AttestationObject, anonymize) is not { } attestation)
         {
             return null;
         }
 
+        // §10.1.5: support "required" admits only authenticators that store large blobs.
+        var largeBlobSupported = request.LargeBlob is not null && created.LargeBlobSupported;
+        if (largeBlob == LargeBlobSupport.Required && !largeBlobSupported)
+        {
+            return null;
+        }
+
         string[] transports = [.. created.Transports.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
-        var response = new AuthenticatorAttestationResponse(clientDataJson.ToArray(), attestation, transports);
+        var response = new AuthenticatorAttestationResponse(request.ClientDataJson.ToArray(), attestation, transports);
         return new PublicKeyCredential(attestation.CredentialId.ToArray(), response)
         {
             Attachment = created.Attachment,
             CredentialProperties = credProps ? new CredentialPropertiesOutput { ResidentKey = created.ClientSideDiscoverable } : null,
+            Prf = request.Prf is { } prf ? new PrfOutputs { Enabled = created.PrfEnabled, Results = PrfOutputs.Check(prf.Salts, created.PrfResults) } : null,
+            LargeBlob = largeBlob is null ? null : new LargeBlobOutputs.Registration(largeBlobSupported),
         };
     }
 
@@ -80,14 +102,16 @@ public sealed class PublicKeyCredential : Credential
     /// authenticator's assertion describes. Null when the assertion names no
     /// credential, names one outside a non-empty allow list, or holds
     /// authenticator data shorter than its 37 fixed bytes.</summary>
-    /// <param name="clientDataJson">The serialized client data that the authenticator signed.</param>
-    /// <param name="allowCredentials">The allow list the authenticator received.</param>
+    /// <param name="request">The request the authenticator received.</param>
     /// <param name="asserted">The authenticator's result.</param>
-    public static PublicKeyCredential? FromAssertion(ReadOnlyMemory<byte> clientDataJson, IReadOnlyList<WebAuthnCredentialDescriptor> allowCredentials,
-        WebAuthnGetAssertionResult.Asserted asserted)
+    /// <param name="largeBlob">The page's processed <c>largeBlob</c> operation, or
+    /// null. The request holds it only for a host that stores large blobs.</param>
+    public static PublicKeyCredential? FromAssertion(WebAuthnGetAssertionRequest request, WebAuthnGetAssertionResult.Asserted asserted,
+        WebAuthnLargeBlobOperation? largeBlob)
     {
-        ArgumentNullException.ThrowIfNull(allowCredentials);
+        ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(asserted);
+        var allowCredentials = request.AllowCredentials;
         var credentialId = asserted.CredentialId ?? (allowCredentials is [var only] ? (ReadOnlyMemory<byte>?)only.CredentialId : null);
         if (credentialId is not { } id || asserted.AuthenticatorData.Length < 37)
         {
@@ -101,8 +125,14 @@ public sealed class PublicKeyCredential : Credential
 
         // An untyped null here would convert through T[] to an empty, non-null memory.
         ReadOnlyMemory<byte>? userHandle = asserted.UserHandle is { } handle ? handle.ToArray() : (ReadOnlyMemory<byte>?)null;
-        var response = new AuthenticatorAssertionResponse(clientDataJson.ToArray(), asserted.AuthenticatorData.ToArray(), asserted.Signature.ToArray(), userHandle);
-        return new PublicKeyCredential(id.ToArray(), response) { Attachment = asserted.Attachment, CredentialProperties = null };
+        var response = new AuthenticatorAssertionResponse(request.ClientDataJson.ToArray(), asserted.AuthenticatorData.ToArray(), asserted.Signature.ToArray(), userHandle);
+        return new PublicKeyCredential(id.ToArray(), response)
+        {
+            Attachment = asserted.Attachment,
+            CredentialProperties = null,
+            Prf = request.Prf is { } prf ? new PrfOutputs { Enabled = null, Results = PrfOutputs.Check(prf.SaltsFor(id.Span), asserted.PrfResults) } : null,
+            LargeBlob = LargeBlobOutputs.FromAssertion(largeBlob, request.LargeBlob is not null, asserted),
+        };
     }
 }
 
@@ -112,6 +142,69 @@ public sealed record CredentialPropertiesOutput
     /// <summary>The <c>rk</c> member: whether the credential is client-side
     /// discoverable. Null leaves the member out, which means unknown.</summary>
     public required bool? ResidentKey { get; init; }
+}
+
+/// <summary>WebAuthn §10.1.5 <c>AuthenticationExtensionsLargeBlobOutputs</c>,
+/// which holds one member for each kind of request.</summary>
+public abstract record LargeBlobOutputs
+{
+    private LargeBlobOutputs()
+    {
+    }
+
+    /// <summary>A registration's output: the <c>supported</c> member.</summary>
+    public sealed record Registration(bool Supported) : LargeBlobOutputs;
+
+    /// <summary>A read's output: the <c>blob</c> member, left out when null.</summary>
+    public sealed record Read(ReadOnlyMemory<byte>? Blob) : LargeBlobOutputs;
+
+    /// <summary>A write's output: the <c>written</c> member.</summary>
+    public sealed record Write(bool Written) : LargeBlobOutputs;
+
+    // §10.1.5 authentication steps 3 and 4. A host that does not store large
+    // blobs got no operation, so it read nothing and wrote nothing.
+    internal static LargeBlobOutputs? FromAssertion(WebAuthnLargeBlobOperation? operation, bool hostOperated, WebAuthnGetAssertionResult.Asserted asserted) =>
+        operation switch
+        {
+            WebAuthnLargeBlobOperation.Read => new Read(hostOperated && asserted.LargeBlob is { IsEmpty: false } blob ? blob.ToArray() : (ReadOnlyMemory<byte>?)null),
+            WebAuthnLargeBlobOperation.Write => new Write(hostOperated && asserted.LargeBlobWritten),
+            _ => null,
+        };
+}
+
+/// <summary>WebAuthn §10.1.4 <c>AuthenticationExtensionsPRFOutputs</c>.</summary>
+public sealed record PrfOutputs
+{
+    private const int OutputLength = 32;
+
+    /// <summary>The <c>enabled</c> member, reported only for registration. Null leaves it out.</summary>
+    public required bool? Enabled { get; init; }
+
+    /// <summary>The <c>results</c> member. Null leaves it out.</summary>
+    public required WebAuthnPrfValues? Results { get; init; }
+
+    // Results count only for salts that were sent: 32-byte values, and a
+    // second value only for a second salt. Other results are left out. An empty
+    // second value counts as absent, because a null byte[] converts to empty,
+    // non-null memory.
+    internal static WebAuthnPrfValues? Check(WebAuthnPrfValues? salts, WebAuthnPrfValues? results)
+    {
+        if (salts is null || results is null || results.First.Length != OutputLength)
+        {
+            return null;
+        }
+
+        var second = results.Second is { IsEmpty: false } value ? value : (ReadOnlyMemory<byte>?)null;
+        if (second is { } output && (salts.Second is null || output.Length != OutputLength))
+        {
+            return null;
+        }
+
+        return new WebAuthnPrfValues(results.First.ToArray())
+        {
+            Second = second is { } bytes ? bytes.ToArray() : (ReadOnlyMemory<byte>?)null,
+        };
+    }
 }
 
 /// <summary>WebAuthn §5.2 "AuthenticatorResponse".</summary>
@@ -186,11 +279,17 @@ public sealed class AuthenticatorAssertionResponse : AuthenticatorResponse
 /// <c>navigator.credentials</c>, and the WebAuthn client capabilities it
 /// reports. Without a host, every capability is unavailable.</summary>
 /// <param name="host">The authenticator the host offers, or null for none.</param>
-public sealed class CredentialsContainer(WebAuthnHost? host)
+/// <param name="canFetch">True when the window has an HTTP client, which the
+/// related origins validation procedure (WebAuthn §5.11.1) needs.</param>
+public sealed class CredentialsContainer(WebAuthnHost? host, bool canFetch)
 {
     /// <summary>The authenticator and consent prompt the host offers, or null
     /// when no ceremony can reach an authenticator.</summary>
     public WebAuthnHost? Host { get; } = host;
+
+    /// <summary>WebAuthn §5.11: true when the client supports related origin
+    /// requests, which needs a host authenticator and an HTTP client.</summary>
+    public bool RelatedOriginsSupported => Host is not null && canFetch;
 
     private readonly CancellationTokenSource _lifetime = new();
 
@@ -224,8 +323,9 @@ public sealed class CredentialsContainer(WebAuthnHost? host)
     public static int CeremonyTimeoutMilliseconds(uint? requested) =>
         requested is { } milliseconds ? (int)Math.Clamp(milliseconds, 300_000u, 600_000u) : 300_000;
 
-    /// <summary>WebAuthn §5.1 <c>isConditionalMediationAvailable()</c>.</summary>
-    public bool ConditionalMediationAvailable => false;
+    /// <summary>WebAuthn §5.1 <c>isConditionalMediationAvailable()</c>: true when
+    /// the host offers conditional mediation.</summary>
+    public bool ConditionalMediationAvailable => Host?.ConditionalMediation is not null;
 
     /// <summary>WebAuthn §5.1.6 <c>isUserVerifyingPlatformAuthenticatorAvailable()</c>:
     /// true when the host offers a user-verifying or passkey platform authenticator.</summary>
@@ -235,9 +335,11 @@ public sealed class CredentialsContainer(WebAuthnHost? host)
     /// <summary>WebAuthn §5.1.7 <c>getClientCapabilities()</c>: each §5.8.7
     /// ClientCapability value, then one <c>extension:</c> key for each extension
     /// the client processes, sorted in ascending lexicographical order. Starling
-    /// supports neither conditional mediation nor related origins, so those stay
-    /// false. The signal methods and extensions report true only with a host,
-    /// because only a host's authenticators act on them.</summary>
+    /// supports related origins with a host and an HTTP client. conditionalCreate
+    /// and conditionalGet follow the host's conditional mediation. The signal methods and extensions appear or report true only with
+    /// a host, because only a host's authenticators act on them. With a host,
+    /// Starling runs each extension's client steps, so their keys are true even
+    /// when no authenticator stores large blobs.</summary>
     public IReadOnlyList<(string Name, bool Supported)> ClientCapabilities
     {
         get
@@ -246,13 +348,13 @@ public sealed class CredentialsContainer(WebAuthnHost? host)
             var hybrid = Host?.Capabilities.HybridTransport ?? false;
             List<(string Name, bool Supported)> capabilities =
             [
-                ("conditionalCreate", false),
-                ("conditionalGet", false),
+                ("conditionalCreate", Host?.ConditionalCreation is not null),
+                ("conditionalGet", ConditionalMediationAvailable),
                 ("hybridTransport", hybrid),
 
                 // A passkey platform authenticator is reachable locally or through hybrid transport.
                 ("passkeyPlatformAuthenticator", platform == PlatformAuthenticator.Passkey || hybrid),
-                ("relatedOrigins", false),
+                ("relatedOrigins", RelatedOriginsSupported),
                 ("signalAllAcceptedCredentials", Host is not null),
                 ("signalCurrentUserDetails", Host is not null),
                 ("signalUnknownCredential", Host is not null),
@@ -261,6 +363,8 @@ public sealed class CredentialsContainer(WebAuthnHost? host)
             if (Host is not null)
             {
                 capabilities.Add(("extension:credProps", true));
+                capabilities.Add(("extension:largeBlob", true));
+                capabilities.Add(("extension:prf", true));
             }
 
             return [.. capabilities.OrderBy(c => c.Name, StringComparer.Ordinal)];

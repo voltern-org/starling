@@ -279,6 +279,7 @@ public static class GuardedFetch
             Cache = cache,
             Integrity = "",
             UnsafeRequest = false,
+            HttpsOnly = false,
             Keepalive = false,
             Metadata = metadata,
             Csp = client.Csp,

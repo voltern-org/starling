@@ -317,6 +317,7 @@ public sealed class ScriptEventSource
             Cache = RequestCache.NoStore,
             Integrity = "",
             UnsafeRequest = false,
+            HttpsOnly = false,
             Keepalive = false,
             Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
             Csp = csp,

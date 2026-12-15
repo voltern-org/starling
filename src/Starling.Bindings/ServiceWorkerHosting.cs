@@ -26,7 +26,7 @@ public static class ServiceWorkerHosting
             var shed = caches();
             var shelf = new StorageShelf(registration.StorageKey, shed.ForKey(registration.StorageKey));
             var page = new WindowNavigator(client.Value.UserAgent, client.Value.Languages, new UserActivation(static () => 0),
-                new SessionClipboard(), new LockManager(new LockRegistry(), registration.StorageKey), new StorageManager(shelf), new CredentialsContainer(null));
+                new SessionClipboard(), new LockManager(new LockRegistry(), registration.StorageKey), new StorageManager(shelf), new CredentialsContainer(null, canFetch: false));
             return new ServiceWorkerStart(client.Value, new WorkerNavigator(page, shelf), shed);
         }, time);
     }

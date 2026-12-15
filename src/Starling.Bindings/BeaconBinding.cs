@@ -84,6 +84,7 @@ internal static class BeaconBinding
             Integrity = "",
             // A Content-Type that is not CORS-safelisted needs a preflight, as browsers send for a beacon.
             UnsafeRequest = true,
+            HttpsOnly = false,
             Keepalive = true,
             Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
             Csp = EnvironmentPolicies.ForRequest(realm, document),

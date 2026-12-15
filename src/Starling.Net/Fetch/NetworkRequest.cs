@@ -61,6 +61,9 @@ public sealed record NetworkRequest
     /// <c>XMLHttpRequest</c>, which may need a CORS preflight.</summary>
     public required bool UnsafeRequest { get; init; }
 
+    /// <summary>Require HTTPS on the first request and every redirect.</summary>
+    public required bool HttpsOnly { get; init; }
+
     public required bool Keepalive { get; init; }
 
     /// <summary>The destination, nonce and parser metadata the Content Security Policy checks read.</summary>

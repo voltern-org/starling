@@ -56,6 +56,17 @@ internal static class WebAuthnCeremonies
         /// <summary>True when <c>extensions.credProps</c> requests the §10.1.3 extension.</summary>
         public required bool CredProps { get; init; }
 
+        /// <summary>The processed <c>prf</c> input (§10.1.4), or null.</summary>
+        public required WebAuthnPrfInput? Prf { get; init; }
+
+        /// <summary>The processed <c>largeBlob</c> support (§10.1.5), or null.</summary>
+        public required LargeBlobSupport? LargeBlob { get; init; }
+
+        public required IReadOnlyList<PublicKeyCredentialHint> Hints { get; init; }
+
+        /// <summary>The first client extension processing error, or null.</summary>
+        public required ExtensionError? ExtensionError { get; init; }
+
         public uint? Timeout { get; init; }
 
         /// <summary>§5.1.3 step 10: the supported public-key algorithms, or ES256
@@ -65,6 +76,10 @@ internal static class WebAuthnCeremonies
             : [.. Parameters.Where(p => p.Type == CredentialsContainer.PublicKeyType).Select(p => p.Algorithm)];
     }
 
+    /// <summary>The DOMException that a client extension processing algorithm
+    /// returned (WebAuthn §9.4).</summary>
+    internal sealed record ExtensionError(string Name, string Message);
+
     /// <summary>A converted <c>PublicKeyCredentialRequestOptions</c>. Buffer
     /// members hold copies of their bytes.</summary>
     internal sealed record RequestOptions
@@ -73,17 +88,48 @@ internal static class WebAuthnCeremonies
 
         public string? RpId { get; init; }
 
-        /// <summary>The <c>"public-key"</c> entries of <c>allowCredentials</c>.</summary>
+        /// <summary>The <c>"public-key"</c> entries of <c>allowCredentials</c>,
+        /// or empty for conditional mediation (§5.1.4.1 step 3).</summary>
         public required IReadOnlyList<WebAuthnCredentialDescriptor> AllowCredentials { get; init; }
 
+        /// <summary>credentialIdFilter: for conditional mediation, the
+        /// <c>"public-key"</c> entries of <c>allowCredentials</c>; else empty.</summary>
+        public required IReadOnlyList<WebAuthnCredentialDescriptor> CredentialIdFilter { get; init; }
+
         public required UserVerificationRequirement UserVerification { get; init; }
+
+        /// <summary>The processed <c>prf</c> input (§10.1.4), or null.</summary>
+        public required WebAuthnPrfInput? Prf { get; init; }
+
+        /// <summary>The processed <c>largeBlob</c> operation (§10.1.5), or null.</summary>
+        public required WebAuthnLargeBlobOperation? LargeBlob { get; init; }
+
+        public required IReadOnlyList<PublicKeyCredentialHint> Hints { get; init; }
+
+        /// <summary>The first client extension processing error, or null.</summary>
+        public required ExtensionError? ExtensionError { get; init; }
 
         public uint? Timeout { get; init; }
     }
 
-    /// <summary>WebAuthn §5.1.3 steps 1 to 21. Returns the lifetime timer in
-    /// milliseconds and the effective RP ID.</summary>
-    internal static (int Timeout, string RpId) Create(JsRealm realm, CreationOptions options, CredentialMediation mediation, bool sameOriginWithAncestors, AbortSignalObject? signal)
+    /// <summary>The result of the RP ID step of WebAuthn §5.1.3, §5.1.4.1 and §5.1.10.1.</summary>
+    internal abstract record RpIdCheck
+    {
+        private RpIdCheck()
+        {
+        }
+
+        /// <summary>The RP ID is the caller's effective domain or a registrable domain suffix of it.</summary>
+        internal sealed record Valid(string RpId) : RpIdCheck;
+
+        /// <summary>The RP ID is valid only if the related origins validation
+        /// procedure (§5.11.1) returns true.</summary>
+        internal sealed record Related(string RpIdRequested) : RpIdCheck;
+    }
+
+    /// <summary>WebAuthn §5.1.3 steps before the RP ID step. Returns the
+    /// lifetime timer in milliseconds.</summary>
+    internal static int CreateTimeout(JsRealm realm, CreationOptions options, CredentialMediation mediation, bool sameOriginWithAncestors)
     {
         if (!sameOriginWithAncestors)
         {
@@ -106,27 +152,35 @@ internal static class WebAuthnCeremonies
             throw new JsThrow(realm.NewTypeError("The user.id member must hold 1 to 64 bytes."));
         }
 
-        var rpId = ValidateRpId(realm, options.RpId);
+        return timeout;
+    }
+
+    /// <summary>WebAuthn §5.1.3 steps after the RP ID step, up to step 21.
+    /// <paramref name="conditionalSupported"/> is true when the host offers
+    /// conditional creation, which then checks consent after these steps.</summary>
+    internal static void CreateAfterRpId(JsRealm realm, CreationOptions options, CredentialMediation mediation, bool conditionalSupported, AbortSignalObject? signal)
+    {
         if (options.Algorithms.Count == 0)
         {
             throw DomExceptionBinding.Throw(realm, "NotSupportedError", "No pubKeyCredParams entry has a supported credential type.");
         }
 
         ThrowIfAborted(signal);
-        if (mediation == CredentialMediation.Conditional)
+        if (mediation == CredentialMediation.Conditional && !conditionalSupported)
         {
             throw DomExceptionBinding.Throw(realm, "NotAllowedError", "No recent authentication allows conditional creation.");
         }
-
-        return (timeout, rpId);
     }
 
     /// <summary>WebAuthn §5.1.3 steps 13 to 20 and 22: the consent prompt and
     /// the authenticatorMakeCredential inputs for a ceremony that passed
-    /// <see cref="Create"/>. <paramref name="topOrigin"/> is the serialized
+    /// <see cref="CreateAfterRpId"/>. <paramref name="topOrigin"/> is the serialized
     /// top-level origin when the caller is not same origin with its ancestors,
-    /// else null.</summary>
-    internal static (WebAuthnConsentRequest Consent, WebAuthnMakeCredentialRequest Request) Registration(JsRealm realm, CreationOptions options, string rpId, string? topOrigin)
+    /// else null. Only a host that <paramref name="storesLargeBlobs"/> receives
+    /// the <c>largeBlob</c> input. <paramref name="conditional"/> is the host's
+    /// conditional creation for a conditional request, else null.</summary>
+    internal static (WebAuthnConsentRequest Consent, WebAuthnMakeCredentialRequest Request) Registration(JsRealm realm, CreationOptions options, string rpId,
+        string? topOrigin, bool storesLargeBlobs, WebAuthnConditionalCreation? conditional)
     {
         var origin = WindowProxies.OriginOf(realm).Serialize();
         var clientData = WebAuthnClientData.Serialize("webauthn.create", options.Challenge, origin, topOrigin);
@@ -144,17 +198,27 @@ internal static class WebAuthnCeremonies
             ExcludeCredentials = options.ExcludeCredentials,
             Attachment = options.Attachment,
             ResidentKey = options.ResidentKey,
-            UserVerification = options.UserVerification,
+
+            // §5.1.3: a conditional request sets requireUserVerification false
+            // unless the host can collect it during the ceremony.
+            UserVerification = conditional is { UserVerification: false } && options.UserVerification != UserVerificationRequirement.Required
+                ? UserVerificationRequirement.Discouraged
+                : options.UserVerification,
             AttestationFormats = options.AttestationFormats,
+            RequireUserPresence = conditional is null,
+            Prf = options.Prf,
+            LargeBlob = storesLargeBlobs ? options.LargeBlob : null,
+            Hints = options.Hints,
         };
         return (consent, request);
     }
 
     /// <summary>WebAuthn §5.1.4.1 steps 1 to 15 and §5.1.4.2: the consent prompt
     /// and the authenticatorGetAssertion inputs for a request that passed
-    /// <see cref="Discover"/>. <paramref name="topOrigin"/> is as for
+    /// <see cref="CheckRpId"/>. <paramref name="topOrigin"/> is as for
     /// <see cref="Registration"/>.</summary>
-    internal static (WebAuthnConsentRequest Consent, WebAuthnGetAssertionRequest Request) Authentication(JsRealm realm, RequestOptions options, string rpId, string? topOrigin)
+    internal static (WebAuthnConsentRequest Consent, WebAuthnGetAssertionRequest Request) Authentication(JsRealm realm, RequestOptions options, string rpId,
+        string? topOrigin, bool storesLargeBlobs)
     {
         var origin = WindowProxies.OriginOf(realm).Serialize();
         var clientData = WebAuthnClientData.Serialize("webauthn.get", options.Challenge, origin, topOrigin);
@@ -166,19 +230,18 @@ internal static class WebAuthnCeremonies
             RpId = rpId,
             AllowCredentials = options.AllowCredentials,
             UserVerification = options.UserVerification,
+            Prf = options.Prf,
+            LargeBlob = storesLargeBlobs ? options.LargeBlob : null,
+            Hints = options.Hints,
         };
         return (consent, request);
     }
 
-    /// <summary>WebAuthn §5.1.4.1 steps 1 to 14 for a request without conditional
-    /// mediation. Returns the lifetime timer in milliseconds and the effective RP ID.</summary>
-    internal static (int Timeout, string RpId) Discover(JsRealm realm, RequestOptions options, AbortSignalObject? signal)
-    {
-        var timeout = CredentialsContainer.CeremonyTimeoutMilliseconds(options.Timeout);
-        var rpId = ValidateRpId(realm, options.RpId);
-        ThrowIfAborted(signal);
-        return (timeout, rpId);
-    }
+    /// <summary>WebAuthn §5.1.4.1 steps 1 to 14. Returns the lifetime timer in
+    /// milliseconds, null for an infinite one, and the effective RP ID.</summary>
+    internal static int? DiscoverTimeout(RequestOptions options, bool conditional) =>
+        // §5.1.4.1 step 3: a conditional request's lifetime timer is infinite.
+        conditional ? null : CredentialsContainer.CeremonyTimeoutMilliseconds(options.Timeout);
 
     internal static void ThrowIfAborted(AbortSignalObject? signal)
     {
@@ -188,27 +251,26 @@ internal static class WebAuthnCeremonies
         }
     }
 
-    /// <summary>WebAuthn §5.1.10.1 Asynchronous RP ID validation algorithm for a
-    /// client without related origin requests: throws SecurityError unless
-    /// <paramref name="rpId"/> is the caller's effective domain or a registrable
-    /// domain suffix of it. The binding turns the exception into a rejected promise.</summary>
-    internal static void ValidateSignalRpId(JsRealm realm, string rpId)
+    /// <summary>WebAuthn §5.1.10.1 Asynchronous RP ID validation algorithm up to
+    /// the related origins step: throws SecurityError when the effective domain
+    /// is not valid, or when <paramref name="rpId"/> is neither it nor a
+    /// registrable domain suffix of it and <paramref name="relatedOrigins"/> is
+    /// false. The binding turns the exception into a rejected promise.</summary>
+    internal static RpIdCheck CheckSignalRpId(JsRealm realm, string rpId, bool relatedOrigins)
     {
         if (RelyingPartyIds.EffectiveDomain(WindowProxies.OriginOf(realm)) is not { } effectiveDomain)
         {
             throw DomExceptionBinding.Throw(realm, "SecurityError", "The origin's effective domain is not a valid domain.");
         }
 
-        if (!RelyingPartyIds.IsRegistrableDomainSuffixOfOrEqualTo(rpId, effectiveDomain))
-        {
-            throw DomExceptionBinding.Throw(realm, "SecurityError", $"'{rpId}' is not a valid RP ID for this origin.");
-        }
+        return Suffix(realm, rpId, effectiveDomain, relatedOrigins);
     }
 
-    // The caller's RP ID must be its effective domain or a registrable domain
-    // suffix of it. Starling does not support related origin requests. An
-    // absent RP ID is the effective domain.
-    private static string ValidateRpId(JsRealm realm, string? rpId)
+    /// <summary>The RP ID step of §5.1.3 and §5.1.4.1. An absent RP ID is the
+    /// effective domain. Another RP ID needs the related origins validation
+    /// procedure when <paramref name="relatedOrigins"/> is true, and throws
+    /// SecurityError otherwise.</summary>
+    internal static RpIdCheck CheckRpId(JsRealm realm, string? rpId, bool relatedOrigins)
     {
         var origin = WindowProxies.OriginOf(realm);
         if (origin.IsOpaque)
@@ -221,12 +283,19 @@ internal static class WebAuthnCeremonies
             throw DomExceptionBinding.Throw(realm, "SecurityError", "The origin's effective domain is not a valid domain.");
         }
 
-        if (rpId is not null && !RelyingPartyIds.IsRegistrableDomainSuffixOfOrEqualTo(rpId, effectiveDomain))
+        return rpId is null ? new RpIdCheck.Valid(effectiveDomain) : Suffix(realm, rpId, effectiveDomain, relatedOrigins);
+    }
+
+    private static RpIdCheck Suffix(JsRealm realm, string rpId, string effectiveDomain, bool relatedOrigins)
+    {
+        if (RelyingPartyIds.IsRegistrableDomainSuffixOfOrEqualTo(rpId, effectiveDomain))
         {
-            throw DomExceptionBinding.Throw(realm, "SecurityError", $"'{rpId}' is not a valid RP ID for this origin.");
+            return new RpIdCheck.Valid(rpId);
         }
 
-        return rpId ?? effectiveDomain;
+        return relatedOrigins
+            ? new RpIdCheck.Related(rpId)
+            : throw DomExceptionBinding.Throw(realm, "SecurityError", $"'{rpId}' is not a valid RP ID for this origin.");
     }
 
     /// <summary>Web IDL conversion of <c>PublicKeyCredentialCreationOptions</c>,
@@ -241,7 +310,7 @@ internal static class WebAuthnCeremonies
         var challenge = IdlMarshal.ToBufferSource(realm, IdlMarshal.RequiredMember(realm, source, TypeName, "challenge"));
         var exclude = Descriptors(realm, IdlMarshal.DictionaryMember(realm, source, "excludeCredentials"));
         var extensions = Extensions(realm, IdlMarshal.DictionaryMember(realm, source, "extensions"));
-        OptionalStrings(realm, source, "hints");
+        var hints = ToHints(OptionalStrings(realm, source, "hints"));
         var parameters = IdlMarshal.ToSequence(realm, IdlMarshal.RequiredMember(realm, source, TypeName, "pubKeyCredParams"), item =>
         {
             const string ParametersType = "PublicKeyCredentialParameters";
@@ -267,7 +336,10 @@ internal static class WebAuthnCeremonies
         var anonymize = attestation is not ("indirect" or "direct" or "enterprise");
 
         // Buffers are copied after every member converted, so script that runs
-        // during conversion can still change their bytes.
+        // during conversion can still change their bytes. Extensions run in
+        // the lexicographic order of their identifiers.
+        var (largeBlob, largeBlobError) = RegistrationLargeBlob(extensions.LargeBlob);
+        var (prf, prfError) = RegistrationPrf(extensions.Prf);
         return new CreationOptions
         {
             Challenge = challenge.ReadBytes.ToArray(),
@@ -284,28 +356,43 @@ internal static class WebAuthnCeremonies
             AnonymizeAttestation = anonymize,
             AttestationFormats = anonymize ? ["none"] : formats ?? [],
             CredProps = extensions.CredProps,
+            Prf = prf,
+            LargeBlob = largeBlob,
+            Hints = hints,
+            ExtensionError = largeBlobError ?? prfError,
             Timeout = timeout,
         };
     }
 
-    /// <summary>Web IDL conversion of <c>PublicKeyCredentialRequestOptions</c>.</summary>
-    internal static RequestOptions ToRequestOptions(JsRealm realm, JsValue value)
+    /// <summary>Web IDL conversion of <c>PublicKeyCredentialRequestOptions</c>.
+    /// <paramref name="conditional"/> moves <c>allowCredentials</c> to the
+    /// credential ID filter before extensions run (§5.1.4.1 step 3).</summary>
+    internal static RequestOptions ToRequestOptions(JsRealm realm, JsValue value, bool conditional)
     {
         const string TypeName = "PublicKeyCredentialRequestOptions";
         var source = IdlMarshal.ToDictionary(realm, value, TypeName);
         var allow = Descriptors(realm, IdlMarshal.DictionaryMember(realm, source, "allowCredentials"));
         var challenge = IdlMarshal.ToBufferSource(realm, IdlMarshal.RequiredMember(realm, source, TypeName, "challenge"));
-        Extensions(realm, IdlMarshal.DictionaryMember(realm, source, "extensions"));
-        OptionalStrings(realm, source, "hints");
+        var extensions = Extensions(realm, IdlMarshal.DictionaryMember(realm, source, "extensions"));
+        var hints = ToHints(OptionalStrings(realm, source, "hints"));
         var rpId = OptionalString(realm, source, "rpId");
         var timeout = OptionalUnsignedLong(realm, source, "timeout");
         var userVerification = ToUserVerification(OptionalString(realm, source, "userVerification"));
+        List<WebAuthnCredentialDescriptor> descriptors = [.. allow.Select(d => new WebAuthnCredentialDescriptor(d.Id.ReadBytes.ToArray(), d.Transports))];
+        var allowCredentials = conditional ? [] : descriptors;
+        var (largeBlob, largeBlobError) = AuthenticationLargeBlob(extensions.LargeBlob, allowCredentials);
+        var (prf, prfError) = AuthenticationPrf(extensions.Prf, allowCredentials);
         return new RequestOptions
         {
             Challenge = challenge.ReadBytes.ToArray(),
             RpId = rpId,
-            AllowCredentials = [.. allow.Select(d => new WebAuthnCredentialDescriptor(d.Id.ReadBytes.ToArray(), d.Transports))],
+            AllowCredentials = allowCredentials,
+            CredentialIdFilter = conditional ? descriptors : [],
             UserVerification = userVerification,
+            Prf = prf,
+            LargeBlob = largeBlob,
+            Hints = hints,
+            ExtensionError = largeBlobError ?? prfError,
             Timeout = timeout,
         };
     }
@@ -319,17 +406,44 @@ internal static class WebAuthnCeremonies
         return value.IsUndefined ? null : IdlMarshal.ToSequence(realm, value, item => IdlMarshal.ToDomString(realm, item));
     }
 
-    private static uint? OptionalUnsignedLong(JsRealm realm, JsObject? dictionary, string member) =>
-        IdlMarshal.DictionaryMember(realm, dictionary, member) is { IsUndefined: false } value ? AbstractOperations.ToUint32(realm, value) : null;
-
-    private static void OptionalBufferSource(JsRealm realm, JsObject? dictionary, string member)
+    // §5.8.8: known hints in decreasing preference. Unknown values (§2.1.1) and
+    // later appearances of a hint are ignored.
+    private static List<PublicKeyCredentialHint> ToHints(List<string>? values)
     {
-        var value = IdlMarshal.DictionaryMember(realm, dictionary, member);
-        if (!value.IsUndefined)
+        List<PublicKeyCredentialHint> hints = [];
+        foreach (var value in values ?? [])
         {
-            IdlMarshal.ToBufferSource(realm, value);
+            var hint = value switch
+            {
+                "security-key" => PublicKeyCredentialHint.SecurityKey,
+                "client-device" => PublicKeyCredentialHint.ClientDevice,
+                "hybrid" => PublicKeyCredentialHint.Hybrid,
+                _ => PublicKeyCredentialHint.Unknown,
+            };
+            if (hint != PublicKeyCredentialHint.Unknown && !hints.Contains(hint))
+            {
+                hints.Add(hint);
+            }
+        }
+
+        return hints;
+    }
+
+    /// <summary>Throws the first client extension processing error. The
+    /// extensions steps of WebAuthn §5.1.3 and §5.1.4.1 continue past errors
+    /// only for authenticator extensions. largeBlob and prf are client extensions (§10.1),
+    /// whose errors end the ceremony. Starling raises them before the
+    /// authenticator runs, because the inputs alone decide them.</summary>
+    internal static void ThrowIfExtensionError(JsRealm realm, ExtensionError? error)
+    {
+        if (error is not null)
+        {
+            throw DomExceptionBinding.Throw(realm, error.Name, error.Message);
         }
     }
+
+    private static uint? OptionalUnsignedLong(JsRealm realm, JsObject? dictionary, string member) =>
+        IdlMarshal.DictionaryMember(realm, dictionary, member) is { IsUndefined: false } value ? AbstractOperations.ToUint32(realm, value) : null;
 
     private sealed record Selection(AuthenticatorAttachment? Attachment, ResidentKeyRequirement ResidentKey, UserVerificationRequirement UserVerification);
 
@@ -387,49 +501,166 @@ internal static class WebAuthnCeremonies
         return [.. entries.Where(e => e.type == CredentialsContainer.PublicKeyType).Select(e => new Descriptor(e.id, e.transports))];
     }
 
-    private sealed record ExtensionInputs(bool CredProps);
+    private sealed record ExtensionInputs(bool CredProps, PrfInputs? Prf, LargeBlobInputs? LargeBlob);
+
+    // The largeBlob input as converted. Null members are absent.
+    private sealed record LargeBlobInputs(bool? Read, string? Support, IdlMarshal.BufferSlice? Write);
+
+    private static ExtensionError NotSupported(string message) => new("NotSupportedError", message);
+
+    // §10.1.5 client extension processing (registration).
+    private static (LargeBlobSupport? Support, ExtensionError? Error) RegistrationLargeBlob(LargeBlobInputs? largeBlob)
+    {
+        if (largeBlob is null)
+        {
+            return (null, null);
+        }
+
+        if (largeBlob.Read is not null || largeBlob.Write is not null)
+        {
+            return (null, NotSupported("largeBlob read and write apply only to get()."));
+        }
+
+        return (largeBlob.Support == "required" ? LargeBlobSupport.Required : LargeBlobSupport.Preferred, null);
+    }
+
+    // §10.1.5 client extension processing (authentication). A read of false
+    // and no write request nothing, so there is no output.
+    private static (WebAuthnLargeBlobOperation? Operation, ExtensionError? Error) AuthenticationLargeBlob(LargeBlobInputs? largeBlob,
+        List<WebAuthnCredentialDescriptor> allowCredentials)
+    {
+        if (largeBlob is null)
+        {
+            return (null, null);
+        }
+
+        if (largeBlob.Support is not null)
+        {
+            return (null, NotSupported("largeBlob support applies only to create()."));
+        }
+
+        if (largeBlob.Read is not null && largeBlob.Write is not null)
+        {
+            return (null, NotSupported("largeBlob cannot read and write in one request."));
+        }
+
+        if (largeBlob.Read == true)
+        {
+            return (new WebAuthnLargeBlobOperation.Read(), null);
+        }
+
+        if (largeBlob.Write is not { } write)
+        {
+            return (null, null);
+        }
+
+        return allowCredentials.Count == 1
+            ? (new WebAuthnLargeBlobOperation.Write(write.ReadBytes.ToArray()), null)
+            : (null, NotSupported("A largeBlob write needs exactly one allowCredentials entry."));
+    }
+
+    private sealed record PrfPair(IdlMarshal.BufferSlice First, IdlMarshal.BufferSlice? Second);
+
+    // The prf input as converted. Buffers are read only after every member converted.
+    private sealed record PrfInputs(PrfPair? Eval, IReadOnlyList<(string Key, PrfPair Values)>? ByCredential);
+
+    // §10.1.4 client extension processing (registration).
+    private static (WebAuthnPrfInput? Input, ExtensionError? Error) RegistrationPrf(PrfInputs? prf)
+    {
+        if (prf is null)
+        {
+            return (null, null);
+        }
+
+        if (prf.ByCredential is not null)
+        {
+            return (null, NotSupported("prf evalByCredential applies only to get()."));
+        }
+
+        return (new WebAuthnPrfInput { Salts = prf.Eval is { } eval ? Salts(eval) : null, SaltsByCredential = [] }, null);
+    }
+
+    // §10.1.4 client extension processing (authentication) steps 1 and 2.
+    private static (WebAuthnPrfInput? Input, ExtensionError? Error) AuthenticationPrf(PrfInputs? prf, List<WebAuthnCredentialDescriptor> allowCredentials)
+    {
+        if (prf is null)
+        {
+            return (null, null);
+        }
+
+        var entries = prf.ByCredential ?? [];
+        if (entries.Count > 0 && allowCredentials.Count == 0)
+        {
+            return (null, NotSupported("prf evalByCredential needs a non-empty allowCredentials."));
+        }
+
+        List<WebAuthnPrfCredentialSalts> byCredential = [];
+        foreach (var (key, values) in entries)
+        {
+            if (key.Length == 0 || WebAuthnBindings.DecodeBase64Url(key) is not { } id
+                || !allowCredentials.Any(c => c.CredentialId.Span.SequenceEqual(id)))
+            {
+                return (null, new ExtensionError("SyntaxError", "A prf evalByCredential key is not the base64url ID of an allowCredentials entry."));
+            }
+
+            byCredential.Add(new WebAuthnPrfCredentialSalts(id, Salts(values)));
+        }
+
+        return (new WebAuthnPrfInput { Salts = prf.Eval is { } eval ? Salts(eval) : null, SaltsByCredential = byCredential }, null);
+    }
+
+    private static WebAuthnPrfValues Salts(PrfPair pair) =>
+        new(Salt(pair.First.ReadBytes)) { Second = pair.Second is { } second ? Salt(second.ReadBytes) : (ReadOnlyMemory<byte>?)null };
+
+    // §10.1.4: SHA-256(UTF8Encode("WebAuthn PRF") || 0x00 || input).
+    private static byte[] Salt(ReadOnlySpan<byte> input)
+    {
+        byte[] data = [.. "WebAuthn PRF"u8, 0, .. input];
+        return SHA256.HashData(data);
+    }
 
     // AuthenticationExtensionsClientInputs, with the members the WebAuthn IDL
-    // defines. Only credProps is processed.
+    // defines. Ceremonies process credProps, largeBlob and prf.
     private static ExtensionInputs Extensions(JsRealm realm, JsValue value)
     {
         if (value.IsUndefined)
         {
-            return new ExtensionInputs(CredProps: false);
+            return new ExtensionInputs(CredProps: false, Prf: null, LargeBlob: null);
         }
 
         var source = IdlMarshal.ToDictionary(realm, value, "AuthenticationExtensionsClientInputs");
         OptionalString(realm, source, "appid");
         OptionalString(realm, source, "appidExclude");
         var credProps = IdlMarshal.DictionaryMember(realm, source, "credProps") is { IsUndefined: false } requested && JsValue.ToBoolean(requested);
+        LargeBlobInputs? largeBlobInputs = null;
         if (IdlMarshal.DictionaryMember(realm, source, "largeBlob") is { IsUndefined: false } largeBlob)
         {
             var blob = IdlMarshal.ToDictionary(realm, largeBlob, "AuthenticationExtensionsLargeBlobInputs");
-            IdlMarshal.DictionaryMember(realm, blob, "read");
-            OptionalString(realm, blob, "support");
-            OptionalBufferSource(realm, blob, "write");
+            var read = IdlMarshal.DictionaryMember(realm, blob, "read") is { IsUndefined: false } readValue ? JsValue.ToBoolean(readValue) : (bool?)null;
+            var support = OptionalString(realm, blob, "support");
+            var write = IdlMarshal.DictionaryMember(realm, blob, "write") is { IsUndefined: false } writeValue
+                ? IdlMarshal.ToBufferSource(realm, writeValue)
+                : (IdlMarshal.BufferSlice?)null;
+            largeBlobInputs = new LargeBlobInputs(read, support, write);
         }
 
+        PrfInputs? prfInputs = null;
         if (IdlMarshal.DictionaryMember(realm, source, "prf") is { IsUndefined: false } prf)
         {
             var inputs = IdlMarshal.ToDictionary(realm, prf, "AuthenticationExtensionsPRFInputs");
-            if (IdlMarshal.DictionaryMember(realm, inputs, "eval") is { IsUndefined: false } eval)
-            {
-                PrfValues(realm, eval);
-            }
-
-            if (IdlMarshal.DictionaryMember(realm, inputs, "evalByCredential") is { IsUndefined: false } byCredential)
-            {
-                PrfRecord(realm, byCredential);
-            }
+            var eval = IdlMarshal.DictionaryMember(realm, inputs, "eval") is { IsUndefined: false } evalValue ? PrfValues(realm, evalValue) : null;
+            var byCredential = IdlMarshal.DictionaryMember(realm, inputs, "evalByCredential") is { IsUndefined: false } recordValue
+                ? PrfRecord(realm, recordValue)
+                : null;
+            prfInputs = new PrfInputs(eval, byCredential);
         }
 
         OptionalString(realm, source, "remoteClientDataJSON");
-        return new ExtensionInputs(credProps);
+        return new ExtensionInputs(credProps, prfInputs, largeBlobInputs);
     }
 
     // Web IDL §3.2.23 record<DOMString, AuthenticationExtensionsPRFValues>.
-    private static void PrfRecord(JsRealm realm, JsValue value)
+    private static List<(string Key, PrfPair Values)> PrfRecord(JsRealm realm, JsValue value)
     {
         if (!value.IsObject)
         {
@@ -437,20 +668,26 @@ internal static class WebAuthnCeremonies
         }
 
         var source = value.AsObject;
+        List<(string Key, PrfPair Values)> entries = [];
         foreach (var key in source.OwnPropertyKeys.ToList())
         {
             if (!key.IsSymbol && source.GetOwnPropertyDescriptor(key) is { Enumerable: true })
             {
-                PrfValues(realm, source.Get(key));
+                entries.Add((key.AsString, PrfValues(realm, source.Get(key))));
             }
         }
+
+        return entries;
     }
 
-    private static void PrfValues(JsRealm realm, JsValue value)
+    private static PrfPair PrfValues(JsRealm realm, JsValue value)
     {
         const string TypeName = "AuthenticationExtensionsPRFValues";
         var source = IdlMarshal.ToDictionary(realm, value, TypeName);
-        IdlMarshal.ToBufferSource(realm, IdlMarshal.RequiredMember(realm, source, TypeName, "first"));
-        OptionalBufferSource(realm, source, "second");
+        var first = IdlMarshal.ToBufferSource(realm, IdlMarshal.RequiredMember(realm, source, TypeName, "first"));
+        var second = IdlMarshal.DictionaryMember(realm, source, "second") is { IsUndefined: false } secondValue
+            ? IdlMarshal.ToBufferSource(realm, secondValue)
+            : (IdlMarshal.BufferSlice?)null;
+        return new PrfPair(first, second);
     }
 }

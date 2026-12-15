@@ -12,23 +12,18 @@ namespace Starling.Bindings;
 /// </summary>
 internal static class AbortBinding
 {
-    private static readonly ConditionalWeakTable<JsRealm, StrongBox<Func<Action, int, int>>> Timers = [];
+    private static readonly ConditionalWeakTable<JsRealm, Func<Action, int, Action>> Timers = [];
 
     /// <summary>Lets <c>AbortSignal.timeout</c> schedule on the realm's event
     /// loop. The function queues the action after the delay in milliseconds.</summary>
-    internal static void UseTimers(JsRealm realm, Func<Action, int, int> setTimeout) =>
-        Timers.AddOrUpdate(realm, new StrongBox<Func<Action, int, int>>(setTimeout));
+    internal static void UseTimers(JsRealm realm, Func<Action, int, Action> setTimeout) =>
+        Timers.AddOrUpdate(realm, setTimeout);
 
     /// <summary>Queues <paramref name="steps"/> on the timer task source of the
-    /// realm's event loop after <paramref name="delay"/> milliseconds. A realm
-    /// without an event loop never runs them.</summary>
-    internal static void RunAfter(JsRealm realm, Action steps, int delay)
-    {
-        if (Timers.TryGetValue(realm, out var timers) && timers.Value is { } setTimeout)
-        {
-            setTimeout(steps, delay);
-        }
-    }
+    /// realm's event loop after <paramref name="delay"/> milliseconds. Returns
+    /// the cancellation action, or null for a realm without a loop.</summary>
+    internal static Action? RunAfter(JsRealm realm, Action steps, int delay) =>
+        Timers.TryGetValue(realm, out var setTimeout) ? setTimeout(steps, delay) : null;
 
     public static void Install(JsRealm realm)
     {
@@ -53,11 +48,8 @@ internal static class AbortBinding
             IdlMarshal.RequireArguments(realm, args, 1, "AbortSignal", "timeout");
             var milliseconds = IdlMarshal.ToUnsignedLongLongEnforceRange(realm, args[0]);
             var signal = AbortSignalObject.Create(realm);
-            if (Timers.TryGetValue(realm, out var timers) && timers.Value is { } setTimeout)
-            {
-                var delay = milliseconds > int.MaxValue ? int.MaxValue : (int)milliseconds;
-                setTimeout(() => signal.SignalAbort(realm, DomExceptionBinding.Make(realm, "TimeoutError", "The operation timed out.")), delay);
-            }
+            var delay = milliseconds > int.MaxValue ? int.MaxValue : (int)milliseconds;
+            RunAfter(realm, () => signal.SignalAbort(realm, DomExceptionBinding.Make(realm, "TimeoutError", "The operation timed out.")), delay);
 
             return JsValue.Object(signal);
         });

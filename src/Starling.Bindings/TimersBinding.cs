@@ -101,7 +101,23 @@ public static class TimersBinding
 
         // AbortSignal.timeout runs on this loop's timer task source, not the
         // page's replaceable setTimeout, and checkpoints after its steps.
-        AbortBinding.UseTimers(realm, (steps, delay) => loop.SetTimeout(() => runtime.WithActiveVm(steps), delay));
+        AbortBinding.UseTimers(realm, (steps, delay) =>
+        {
+            Action? pending = steps;
+            var id = loop.SetTimeout(() =>
+            {
+                if (pending is { } task)
+                {
+                    runtime.WithActiveVm(task);
+                }
+            }, delay);
+            return () =>
+            {
+                // The loop can retain a cleared timer behind an earlier deadline.
+                pending = null;
+                loop.ClearTimeout(id);
+            };
+        });
         XhrBinding.UseLoop(realm, loop);
     }
 

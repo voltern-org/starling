@@ -83,9 +83,10 @@ internal static partial class WebAuthnBindings
     // WebAuthn §5.1 getClientExtensionResults(): an output only for each
     // extension the ceremony processed (§9.4).
     private static partial JsValue PublicKeyCredentialGetClientExtensionResults(JsRealm realm, PublicKeyCredential self, JsObject wrapper) =>
-        JsValue.Object(ExtensionOutputs(realm, self));
+        JsValue.Object(ExtensionOutputs(realm, self, json: false));
 
-    private static JsObject ExtensionOutputs(JsRealm realm, PublicKeyCredential self)
+    // AuthenticationExtensionsClientOutputs, or its JSON form with base64url buffers.
+    private static JsObject ExtensionOutputs(JsRealm realm, PublicKeyCredential self, bool json)
     {
         var outputs = realm.NewOrdinaryObject();
         if (self.CredentialProperties is { } properties)
@@ -97,6 +98,48 @@ internal static partial class WebAuthnBindings
             }
 
             Data(outputs, "credProps", JsValue.Object(credProps));
+        }
+
+        if (self.LargeBlob is { } largeBlob)
+        {
+            var largeBlobOutput = realm.NewOrdinaryObject();
+            switch (largeBlob)
+            {
+                case LargeBlobOutputs.Read { Blob: { } blob }:
+                    Data(largeBlobOutput, "blob", Buffer(realm, blob, json));
+                    break;
+                case LargeBlobOutputs.Registration registration:
+                    Data(largeBlobOutput, "supported", JsValue.Boolean(registration.Supported));
+                    break;
+                case LargeBlobOutputs.Write write:
+                    Data(largeBlobOutput, "written", JsValue.Boolean(write.Written));
+                    break;
+            }
+
+            Data(outputs, "largeBlob", JsValue.Object(largeBlobOutput));
+        }
+
+        if (self.Prf is { } prf)
+        {
+            var prfOutput = realm.NewOrdinaryObject();
+            if (prf.Enabled is { } enabled)
+            {
+                Data(prfOutput, "enabled", JsValue.Boolean(enabled));
+            }
+
+            if (prf.Results is { } results)
+            {
+                var values = realm.NewOrdinaryObject();
+                Data(values, "first", Buffer(realm, results.First, json));
+                if (results.Second is { } second)
+                {
+                    Data(values, "second", Buffer(realm, second, json));
+                }
+
+                Data(prfOutput, "results", JsValue.Object(values));
+            }
+
+            Data(outputs, "prf", JsValue.Object(prfOutput));
         }
 
         return outputs;
@@ -116,7 +159,7 @@ internal static partial class WebAuthnBindings
             Data(json, "authenticatorAttachment", JsValue.String(attachment));
         }
 
-        Data(json, "clientExtensionResults", JsValue.Object(ExtensionOutputs(realm, self)));
+        Data(json, "clientExtensionResults", JsValue.Object(ExtensionOutputs(realm, self, json: true)));
         Data(json, "id", JsValue.String(self.Id));
         Data(json, "rawId", JsValue.String(Base64Url.EncodeToString(self.RawId.Span)));
         var response = realm.NewOrdinaryObject();
@@ -153,8 +196,7 @@ internal static partial class WebAuthnBindings
     private static partial JsValue PublicKeyCredentialStaticSignalUnknownCredential(JsRealm realm, UnknownCredentialOptions options)
     {
         var credentialId = SignalId(realm, options.CredentialId, "credentialId");
-        WebAuthnCeremonies.ValidateSignalRpId(realm, options.RpId);
-        return Signal(realm, new WebAuthnSignal.UnknownCredential(options.RpId, credentialId));
+        return Signal(realm, options.RpId, new WebAuthnSignal.UnknownCredential(options.RpId, credentialId));
     }
 
     // WebAuthn §5.1.10.3 signalAllAcceptedCredentials(). The generator does not
@@ -175,45 +217,81 @@ internal static partial class WebAuthnBindings
             acceptedIds.Add(SignalId(realm, credentialId, "allAcceptedCredentialIds"));
         }
 
-        WebAuthnCeremonies.ValidateSignalRpId(realm, rpId);
-        return Signal(realm, new WebAuthnSignal.AllAcceptedCredentials(rpId, userId, acceptedIds));
+        return Signal(realm, rpId, new WebAuthnSignal.AllAcceptedCredentials(rpId, userId, acceptedIds));
     }
 
     // WebAuthn §5.1.10.4 signalCurrentUserDetails().
     private static partial JsValue PublicKeyCredentialStaticSignalCurrentUserDetails(JsRealm realm, CurrentUserDetailsOptions options)
     {
         var userId = SignalId(realm, options.UserId, "userId");
-        WebAuthnCeremonies.ValidateSignalRpId(realm, options.RpId);
-        return Signal(realm, new WebAuthnSignal.CurrentUserDetails(options.RpId, userId, options.Name, options.DisplayName));
+        return Signal(realm, options.RpId, new WebAuthnSignal.CurrentUserDetails(options.RpId, userId, options.Name, options.DisplayName));
     }
 
     // A signal method's base64url decoding step: an error rejects with TypeError.
     private static byte[] SignalId(JsRealm realm, string text, string member) =>
         DecodeBase64Url(text) ?? throw new JsThrow(realm.NewTypeError($"The '{member}' member is not a base64url string."));
 
-    // The promise resolves once the RP ID is valid. Then every authenticator
-    // available, which is the host's if there is one, receives the signal.
-    private static JsValue Signal(JsRealm realm, WebAuthnSignal signal)
+    // §5.1.10.1: the promise resolves once the RP ID is valid, which for a
+    // related RP ID waits for its well-known document (§5.11.1). Then every
+    // authenticator available, which is the host's if there is one, receives
+    // the signal.
+    private static JsValue Signal(JsRealm realm, string rpId, WebAuthnSignal signal)
     {
         var container = Container(realm);
-        if (container.Host is { } host)
+        if (WebAuthnCeremonies.CheckSignalRpId(realm, rpId, container.RelatedOriginsSupported) is WebAuthnCeremonies.RpIdCheck.Valid)
         {
-            Task sent;
-            try
-            {
-                sent = host.SignalAsync(signal, container.Lifetime) ?? Task.CompletedTask;
-            }
-            catch (Exception exception)
-            {
-                sent = Task.FromException(exception);
-            }
-
-            // The page never sees the outcome; observe a fault so it is not unobserved.
-            sent.ContinueWith(static task => _ = task.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            Send(container, signal);
+            return FetchBinding.ResolvedPromise(realm, JsValue.Undefined);
         }
 
-        return FetchBinding.ResolvedPromise(realm, JsValue.Undefined);
+        var promise = new JsPromise(realm.PromisePrototype);
+        WebAuthnRelatedOrigins.ValidateAsync(realm, rpId, container.Lifetime).ContinueWith(
+            validated => WindowEventLoop.Post(realm, () =>
+            {
+                if (container.Lifetime.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (validated is { Status: TaskStatus.RanToCompletion, Result: true })
+                {
+                    PromiseCtor.Resolve(realm, promise, JsValue.Undefined);
+                    Send(container, signal);
+                }
+                else
+                {
+                    PromiseCtor.Reject(realm, promise, DomExceptionBinding.Make(realm, "SecurityError", $"'{rpId}' does not list this origin as related."));
+                }
+            }),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return JsValue.Object(promise);
     }
+
+    private static void Send(CredentialsContainer container, WebAuthnSignal signal)
+    {
+        if (container.Host is not { } host)
+        {
+            return;
+        }
+
+        Task sent;
+        try
+        {
+            sent = host.SignalAsync(signal, container.Lifetime) ?? Task.CompletedTask;
+        }
+        catch (Exception exception)
+        {
+            sent = Task.FromException(exception);
+        }
+
+        // The page never sees the outcome; observe a fault so it is not unobserved.
+        sent.ContinueWith(static task => _ = task.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+    }
+
+    private static JsValue Buffer(JsRealm realm, ReadOnlyMemory<byte> bytes, bool json) =>
+        json ? JsValue.String(Base64Url.EncodeToString(bytes.Span)) : JsValue.Object(ArrayBufferCtor.FromBytes(realm, bytes.Span));
 
     private static CredentialsContainer Container(JsRealm realm) =>
         WindowBinding.NavigatorFor(realm)?.Credentials
@@ -224,7 +302,7 @@ internal static partial class WebAuthnBindings
 
     // WebAuthn §3 base64url: the URL-safe alphabet with no padding, whitespace
     // or other characters. Null when the text is not a valid encoding.
-    private static byte[]? DecodeBase64Url(string text)
+    internal static byte[]? DecodeBase64Url(string text)
     {
         if (text.Length % 4 == 1 || text.AsSpan().ContainsAnyExcept(Base64UrlAlphabet))
         {

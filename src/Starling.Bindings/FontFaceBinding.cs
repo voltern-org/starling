@@ -201,6 +201,7 @@ internal static class FontFaceBinding
                         Cache = Net.Fetch.RequestCache.Default,
                         Integrity = "",
                         UnsafeRequest = false,
+                        HttpsOnly = false,
                         Keepalive = false,
                         Metadata = metadata,
                         Csp = csp,

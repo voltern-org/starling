@@ -171,6 +171,7 @@ public static class FetchBinding
             Cache = request.Cache,
             Integrity = request.Integrity,
             UnsafeRequest = true,
+            HttpsOnly = false,
             Keepalive = request.Keepalive,
             Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
             Csp = EnvironmentPolicies.ForRequest(realm, document),

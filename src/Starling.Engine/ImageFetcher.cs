@@ -673,6 +673,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             Cache = RequestCache.Default,
             Integrity = "",
             UnsafeRequest = false,
+            HttpsOnly = false,
             Keepalive = false,
             Metadata = metadata,
             Csp = _client.Csp,

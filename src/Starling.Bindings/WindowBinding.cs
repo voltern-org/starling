@@ -237,7 +237,8 @@ public static class WindowBinding
         var navigator = new Hosting.WindowNavigator(
             options.UserAgent ?? options.HttpClient?.UserAgent ?? StarlingHttpClientOptions.DefaultUserAgent, options.HttpClient?.Languages ?? StarlingHttpClientOptions.DefaultLanguages,
             new Hosting.UserActivation(clock), state.Clipboard,
-            new Hosting.LockManager(state.Locks, state.StorageKey), new Hosting.StorageManager(Shelf(state)), new Hosting.CredentialsContainer(state.WebAuthn));
+            new Hosting.LockManager(state.Locks, state.StorageKey), new Hosting.StorageManager(Shelf(state)),
+            new Hosting.CredentialsContainer(state.WebAuthn, canFetch: options.HttpClient is not null));
         var trustedTypes = new Hosting.TrustedTypePolicyFactory(() => EnvironmentPolicies.Of(realm, document), violations => CspReporting.Queue(document, null, violations));
         var originKeyed = state.TopLevel.History.ObtainOriginKeyedAgentCluster(state.Origin, Hosting.DocumentOriginAgentClusters.IsRequested(document));
         var host = new Hosting.WindowHost(state, navigator, trustedTypes, originKeyed);
@@ -250,6 +251,7 @@ public static class WindowBinding
         CachesBindings.InstallWindowCaches(realm, global, navigator.Storage.Shelf?.Caches);
         CredentialManagementBindings.Install(realm);
         WebAuthnBindings.Install(realm);
+        WebAuthnRelatedOrigins.Install(realm, options.HttpClient);
         MediaCapabilitiesBindings.Install(realm);
         MediaSourceBindings.InstallWindow(realm);
         PermissionsPolicyBindings.Install(realm);

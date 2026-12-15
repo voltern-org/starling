@@ -217,6 +217,7 @@ public sealed partial class StarlingEngine
             Cache = RequestCache.Default,
             Integrity = "",
             UnsafeRequest = false,
+            HttpsOnly = false,
             Keepalive = false,
             Metadata = RequestMetadata.ScriptApi(RequestDestination.Document),
             // CSP governs no top-level document request.
