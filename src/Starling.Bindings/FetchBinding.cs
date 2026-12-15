@@ -154,6 +154,7 @@ public static class FetchBinding
             },
             // [Fetch] main fetch step 8: the empty policy means the client's policy.
             ReferrerPolicy = request.ReferrerPolicy == ReferrerPolicy.Unset ? Js.Hosting.DocumentReferrers.PolicyOf(document) : request.ReferrerPolicy,
+            EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(document),
             Mode = request.Mode,
             Trigger = RequestTrigger.Page,
             Credentials = request.Credentials,

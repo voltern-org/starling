@@ -705,6 +705,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             Origin = _client.Origin,
             Referrer = _client.Url is { IsHttp: true } or { IsHttps: true } ? _client.Url : null,
             ReferrerPolicy = referrerPolicy,
+            EmbedderPolicy = _client.EmbedderPolicy,
             // HTML §2.5.4 "create a potential-CORS request".
             Mode = cors == ImageCorsMode.NoCors ? RequestMode.NoCors : RequestMode.Cors,
             Trigger = RequestTrigger.Page,

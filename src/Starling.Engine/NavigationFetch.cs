@@ -214,6 +214,7 @@ public sealed partial class StarlingEngine
                 Security = response.Security,
                 Timing = response.Timing,
                 Policies = CspList.PoliciesOf(headers),
+                EmbedderPolicy = response.Url.IsPotentiallyTrustworthy ? EmbedderPolicies.FromResponse(headers) : EmbedderPolicy.UnsafeNone,
                 ReferrerPolicy = Referrers.ParseHeader(headers),
                 Referrer = response.Referrer,
                 Request = request,
@@ -279,6 +280,8 @@ internal sealed record FetchedDocument(NavigationContent Source, StarlingUrl Fin
 
     /// <summary>The Content Security Policies of the response headers.</summary>
     public required ImmutableArray<ContentSecurityPolicy> Policies { get; init; }
+
+    public EmbedderPolicy EmbedderPolicy { get; init; }
 
     /// <summary>The policy of the <c>Referrer-Policy</c> header, or <see cref="Net.Fetch.ReferrerPolicy.Unset"/>.</summary>
     public required ReferrerPolicy ReferrerPolicy { get; init; }

@@ -106,9 +106,13 @@ public sealed partial class StarlingEngine
         var guard = new LocalFileGuard(localFiles.ForTopLevel(url), ReportConsoleError);
         DocumentLocalFiles.Set(doc, guard);
         DocumentReferrers.Open(doc, fetched.ReferrerPolicy, fetched.Referrer);
+        DocumentEmbedderPolicies.Open(doc, fetched.EmbedderPolicy);
         doc.BaseUrlCheck = DocumentDirectives.AllowsBase;
         doc.SetUrl(url, aboutBaseUrl: fetched.Creator?.BaseUrl);
-        return new FetchClient(url, windowState.Origin, csp, guard, DocumentReferrers.LivePolicyOf(doc));
+        return new FetchClient(url, windowState.Origin, csp, guard, DocumentReferrers.LivePolicyOf(doc))
+        {
+            EmbedderPolicy = fetched.EmbedderPolicy,
+        };
     }
 
     // Logs to the page console from any thread, as console.error does.
@@ -1932,7 +1936,7 @@ public sealed partial class StarlingEngine
         var session = new ScriptSession
         {
             Session = inner,
-            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, new FetchClient(baseUrl, windowState.Origin, scriptFetcher.Client.Csp, scriptFetcher.Client.LocalFiles, scriptFetcher.Client.ReferrerPolicy), inner, workQueued, ct),
+            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, scriptFetcher.Client with { Url = baseUrl, Origin = windowState.Origin }, inner, workQueued, ct),
             Document = document,
             BaseUrl = baseUrl,
             Fetcher = scriptFetcher,

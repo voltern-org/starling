@@ -75,6 +75,7 @@ internal static class BeaconBinding
             Origin = EnvironmentOrigins.Of(realm, document),
             Referrer = WindowBinding.ReferrerSource(realm, document),
             ReferrerPolicy = Js.Hosting.DocumentReferrers.PolicyOf(document),
+            EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(document),
             Mode = mode,
             Trigger = RequestTrigger.Page,
             Credentials = RequestCredentials.Include,

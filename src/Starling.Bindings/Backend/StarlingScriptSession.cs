@@ -127,7 +127,8 @@ internal sealed class StarlingScriptSession : IScriptSession
             _livePrevElapsedMs = frameMs;
         }
 
-        _runtime = new JsRuntime { SourceCache = ScriptCachePartitions.For(sourceCache, options.WindowState) };
+        _runtime = parent?.AgentFor(options.WindowState.Origin)?.CreateRuntimeInSameAgent()
+            ?? new JsRuntime { SourceCache = ScriptCachePartitions.For(sourceCache, options.WindowState) };
         if (_clock == LoopClock.Stepped)
         {
             // A wall clock already counts the time script runs.
@@ -287,6 +288,25 @@ internal sealed class StarlingScriptSession : IScriptSession
         return options.LateStartFrameMs is { } frameMs
             ? now - (long)(Math.Max(0, frameMs) / 1000.0 * System.Diagnostics.Stopwatch.Frequency)
             : now;
+    }
+
+    private JsRuntime? AgentFor(Url.Origin origin)
+    {
+        if (_options.WindowState.Origin == origin)
+        {
+            return _runtime;
+        }
+
+        // A cross-origin parent may separate a frame from a same-origin ancestor or sibling.
+        foreach (var window in Root.Windows())
+        {
+            if (window._options.WindowState.Origin == origin)
+            {
+                return window._runtime;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>HTML "create a new browsing context and document" for a frame of this

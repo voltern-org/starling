@@ -227,11 +227,14 @@ public static class WorkerBinding
         var client = UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document));
         var clientUrl = client.IsOk ? client.Value : parsed.Value;
         var navigator = new WorkerNavigator(WindowBinding.NavigatorFor(realm) ?? throw new InvalidOperationException("Worker needs a window."));
-        var start = new WorkerStart(parsed.Value, clientUrl, EnvironmentOrigins.Of(realm, page.Document), name, isModule, navigator)
+        var creator = new FetchClient(clientUrl, EnvironmentOrigins.Of(realm, page.Document), EnvironmentPolicies.ForRequest(realm, page.Document),
+            EnvironmentLocalFiles.Of(realm, page.Document), Js.Hosting.DocumentReferrers.LivePolicyOf(page.Document))
+        {
+            EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(page.Document),
+        };
+        var start = new WorkerStart(parsed.Value, creator, name, isModule, navigator)
         {
             ScriptBlob = parsed.Value.IsBlob ? FileApiBinding.ResolveSameOrigin(realm, parsed.Value) : null,
-            CreatorPolicies = EnvironmentPolicies.ForRequest(realm, page.Document),
-            CreatorLocalFiles = EnvironmentLocalFiles.Of(realm, page.Document),
             IsSecureContext = EnvironmentOrigins.IsSecureContext(realm),
             SourceCache = realm.OwnerRuntime?.SourceCache ?? ParsedSourceCache.Shared.NewPartition(),
         };

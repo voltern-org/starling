@@ -373,7 +373,10 @@ public sealed partial class StarlingEngine
                 var url = documentUrl ?? UrlParser.Parse("about:blank").Value;
                 var client = new FetchClient(url, Origin.Of(url), EnvironmentPolicies.ForFrameDocument(document, documentUrl),
                     Js.Hosting.DocumentLocalFiles.For(document) ?? new LocalFileGuard(LocalFileReads.None.Instance, engine.ReportConsoleError),
-                    Js.Hosting.DocumentReferrers.LivePolicyOf(document));
+                    Js.Hosting.DocumentReferrers.LivePolicyOf(document))
+                {
+                    EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(document),
+                };
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
                     engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1, owner._pixels), owner._pixels);
                 _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client);

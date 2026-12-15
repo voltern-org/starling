@@ -15,7 +15,10 @@ namespace Starling.Net;
 /// <param name="Csp">The document's CSP list, which every fetch checks.</param>
 /// <param name="LocalFiles">Decides, and logs when it refuses, every read of a <c>file:</c> URL for the document.</param>
 /// <param name="ReferrerPolicy">The policy each request takes when it starts: the document's, or the initiating element's.</param>
-public sealed record FetchClient(StarlingUrl Url, Origin Origin, CspList Csp, LocalFileGuard LocalFiles, LiveReferrerPolicy ReferrerPolicy);
+public sealed record FetchClient(StarlingUrl Url, Origin Origin, CspList Csp, LocalFileGuard LocalFiles, LiveReferrerPolicy ReferrerPolicy)
+{
+    public EmbedderPolicy EmbedderPolicy { get; init; }
+}
 
 /// <summary>A subresource response body.</summary>
 /// <param name="Bytes">The body, at most <see cref="GuardedFetch.MaxResponseBytes"/> long.</param>
@@ -254,6 +257,7 @@ public static class GuardedFetch
             Origin = client.Origin,
             Referrer = client.Url is { IsHttp: true } or { IsHttps: true } ? client.Url : null,
             ReferrerPolicy = client.ReferrerPolicy.Value,
+            EmbedderPolicy = client.EmbedderPolicy,
             Mode = mode,
             Trigger = RequestTrigger.Page,
             Credentials = credentials,

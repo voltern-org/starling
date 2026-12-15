@@ -90,6 +90,9 @@ public static partial class IFrameBinding
             ? new FetchClient(documentUrl, WindowProxies.OriginOf(parentRealm), EnvironmentPolicies.ForElement(parentRealm, frame).Snapshot(),
                 EnvironmentLocalFiles.Of(parentRealm, frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.")),
                 new LiveReferrerPolicy(Js.Hosting.DocumentReferrers.ForElement(frame)))
+            {
+                EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(frame.OwnerDocument),
+            }
             : null;
 
     // HTML navigation params: a navigation a document starts sends that document's origin,
@@ -97,7 +100,10 @@ public static partial class IFrameBinding
     private static FetchClient InitiatorClient(JsRealm parentRealm, Element frame, Js.Hosting.NavigationInitiator initiator) =>
         new(initiator.Creator.Url, initiator.Origin, EnvironmentPolicies.ForElement(parentRealm, frame).Snapshot(),
             EnvironmentLocalFiles.Of(parentRealm, frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.")),
-            new LiveReferrerPolicy(initiator.ReferrerPolicy));
+            new LiveReferrerPolicy(initiator.ReferrerPolicy))
+        {
+            EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(frame.OwnerDocument),
+        };
 
     // frame-src checks the URL and every redirect hop inside the guarded fetch.
     // blob is the entry a blob: URL named when the container parsed it. post is the
@@ -130,7 +136,10 @@ public static partial class IFrameBinding
         var metadata = new Net.Csp.RequestMetadata(
             Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.ParserInserted);
         var client = new FetchClient(documentUrl, WindowProxies.OriginOf(runtime.Realm), csp.Snapshot(), EnvironmentLocalFiles.Of(runtime.Realm, ctx.Document),
-            Js.Hosting.DocumentReferrers.LivePolicyOf(ctx.Document));
+            Js.Hosting.DocumentReferrers.LivePolicyOf(ctx.Document))
+        {
+            EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(ctx.Document),
+        };
         var fetched = await GuardedFetch.FetchSubresourceAsync(
             () => parent.Http ?? throw new InvalidOperationException("The page has no HTTP client."),
             target, client, mode, "*/*", metadata, ct).ConfigureAwait(false);

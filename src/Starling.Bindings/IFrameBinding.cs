@@ -13,6 +13,7 @@ using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Net.Csp;
+using Starling.Net.Fetch;
 using FrameContext = Starling.Js.Hosting.FrameContext;
 
 namespace Starling.Bindings;
@@ -158,8 +159,7 @@ public static partial class IFrameBinding
             // Once per document, however many of its frames get a navigable.
             owner.FrameElementRemoved -= FrameRemoved;
             owner.FrameElementRemoved += FrameRemoved;
-            // HTML "create a new child navigable": the initial about:blank document
-            // takes the origin of the document that contains the frame.
+            Js.Hosting.DocumentEmbedderPolicies.Open(context.Document, Js.Hosting.DocumentEmbedderPolicies.Of(owner));
         }
 
         return context;
@@ -321,7 +321,9 @@ public static partial class IFrameBinding
         }
         else
         {
-            runtime = new JsRuntime { SourceCache = ScriptCachePartitions.For(parent.Realm.OwnerRuntime?.SourceCache ?? ParsedSourceCache.Shared, state) };
+            runtime = parent.State.Origin == state.Origin && parent.Realm.OwnerRuntime is { } owner
+                ? owner.CreateRuntimeInSameAgent()
+                : new JsRuntime { SourceCache = ScriptCachePartitions.For(parent.Realm.OwnerRuntime?.SourceCache ?? ParsedSourceCache.Shared, state) };
             WindowBinding.Install(runtime, ctx.Document, state, new WindowInstallOptions(
                 HttpClient: parent.Http)
             {
@@ -646,7 +648,20 @@ public static partial class IFrameBinding
         switch (outcome)
         {
             case NavigationResponseOutcome.Document document:
-                LoadIntoFrame(ctx, parent, url, document.Content, body.Policies, sandboxingFlags, creatorOrigin: null, lifetime, loaded);
+                var container = frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.");
+                var parentPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(container);
+                var embedder = body.Url.IsBlob || body.Url.IsData ? parentPolicy
+                    : body.Url.IsPotentiallyTrustworthy && EnvironmentOrigins.IsSecureContext(parentRealm)
+                        ? EmbedderPolicies.FromResponse(body.Headers) : EmbedderPolicy.UnsafeNone;
+                if (parentPolicy != EmbedderPolicy.UnsafeNone && embedder == EmbedderPolicy.UnsafeNone)
+                {
+                    IFrameBindingLog.SubframeRefused(parent.Log, url);
+                    ShowErrorDocument(ctx, sandboxingFlags);
+                    loaded();
+                    return;
+                }
+
+                LoadIntoFrame(ctx, parent, url, document.Content, body.Policies, embedder, sandboxingFlags, creatorOrigin: null, lifetime, loaded);
                 break;
 
             case var other:
@@ -712,11 +727,12 @@ public static partial class IFrameBinding
     // an opaque one differs from those.
     private static void LoadIntoFrame(
         BrowsingContext ctx, ParentEnv parent, string url, NavigationContent content, ImmutableArray<ContentSecurityPolicy> policies,
-        SandboxingFlagSet sandboxingFlags, Url.Origin? creatorOrigin, CancellationToken lifetime, Action loaded)
+        EmbedderPolicy embedder, SandboxingFlagSet sandboxingFlags, Url.Origin? creatorOrigin, CancellationToken lifetime, Action loaded)
     {
         // The flags apply before parsing, so <noscript> parses with scripting disabled.
         sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(policies));
         var document = NavigatedDocuments.Create(content, url, scriptingEnabled: !sandboxingFlags.Has(SandboxingFlag.Scripts));
+        Js.Hosting.DocumentEmbedderPolicies.Open(document, embedder);
         document.ApplySandboxingFlags(sandboxingFlags);
         AssignDocument(ctx, document, url, sandboxingFlags, creatorOrigin is { IsOpaque: true } ? creatorOrigin : null);
 
@@ -1230,7 +1246,8 @@ public static partial class IFrameBinding
         {
             var content = new NavigationContent.Html(new DecodedHtml("", WhatwgEncodingLabels.Canonical.Utf8));
             LoadThenFireLoad(parentRealm, frame, parent, "about:blank",
-                loaded => LoadIntoFrame(ctx, parent, "about:blank", content, [], DocumentSandboxing.CreationFlags(frame), creatorOrigin: null,
+                loaded => LoadIntoFrame(ctx, parent, "about:blank", content, [], Js.Hosting.DocumentEmbedderPolicies.Of(frame.OwnerDocument!),
+                    DocumentSandboxing.CreationFlags(frame), creatorOrigin: null,
                     LifetimeOf(parentRealm), loaded));
             return;
         }
@@ -1319,7 +1336,8 @@ public static partial class IFrameBinding
 
                     var content = new NavigationContent.Html(new DecodedHtml(result.Html, WhatwgEncodingLabels.Canonical.Utf8));
                     LoadThenFireLoad(parentRealm, frame, parent, url,
-                        loaded => LoadIntoFrame(ctx, parent, url, content, [], DocumentSandboxing.CreationFlags(frame), result.Creator.Origin,
+                        loaded => LoadIntoFrame(ctx, parent, url, content, [], Js.Hosting.DocumentEmbedderPolicies.Of(ctx.Document),
+                            DocumentSandboxing.CreationFlags(frame), result.Creator.Origin,
                             LifetimeOf(parentRealm), loaded));
                 });
                 break;
@@ -1393,6 +1411,7 @@ public static partial class IFrameBinding
         AssignDocument(ctx, document, "about:srcdoc", sandboxingFlags, opaqueOrigin: null);
         EnvironmentPolicies.OpenInherited(document, "about:srcdoc");
         var container = frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.");
+        Js.Hosting.DocumentEmbedderPolicies.Open(document, Js.Hosting.DocumentEmbedderPolicies.Of(container));
         Js.Hosting.DocumentReferrers.Open(document, Js.Hosting.DocumentReferrers.PolicyOf(container), WindowBinding.ReferrerSource(parent.Realm, container)?.ToString());
         RunFrameDocument(ctx, parent, "about:srcdoc", lifetime, loaded);
     }

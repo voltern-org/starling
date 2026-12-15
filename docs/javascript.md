@@ -45,6 +45,10 @@ Script and module loads of 1,024 characters or more through the [parsed-source c
 - **Some bodies keep their statements.** These are the bodies of functions expected to run during the load: functions in top-level code that are called where they are defined, such as `(function () {…})()`, `!function () {…}()` and `(() => {…})()`, functions passed as arguments of a call in code that runs during the load, functions of 16,384 characters or longer, and class constructors.
 - **Semantics do not change.** `Function.prototype.toString`, `name`, `length`, error positions, captures, `eval` and `new Function` behave as with an eager parse.
 
+## Frame agents
+
+In a page session, same-origin windows share the `Symbol.for()` registry. Each frame keeps its own global object. A different origin or a dedicated worker gets a separate registry.
+
 ## Parsed-source cache
 
 Script and module loads parse through a `ParsedSourceCache`. Loading a source text that is still in the cache skips the parse. Each load still compiles and runs its own bytecode.

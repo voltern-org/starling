@@ -5,6 +5,7 @@ using System.Text;
 using Starling.Common;
 using Starling.Net;
 using Starling.Net.Csp;
+using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
@@ -15,7 +16,10 @@ namespace Starling.Js.Hosting.Workers;
 /// is the response URL, after redirects. <see cref="Policies"/> are the
 /// policies of the response's CSP headers, empty for a response without
 /// headers.</summary>
-public sealed record WorkerScript(StarlingUrl Url, string Source, ImmutableArray<ContentSecurityPolicy> Policies);
+public sealed record WorkerScript(StarlingUrl Url, string Source, ImmutableArray<ContentSecurityPolicy> Policies)
+{
+    public EmbedderPolicy EmbedderPolicy { get; init; }
+}
 
 /// <summary>Which of the HTML §10.2.x worker fetch algorithms applies.</summary>
 public enum WorkerScriptKind
@@ -65,21 +69,18 @@ public static class WorkerScriptFetch
         "text/x-ecmascript", "text/x-javascript",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Fetch <paramref name="url"/> for a client whose URL is
-    /// <paramref name="clientUrl"/>, whose policies are <paramref name="csp"/> and whose local file
-    /// reads <paramref name="localFiles"/> decides. For a <c>blob:</c> URL,
+    /// <summary>For a <c>blob:</c> URL,
     /// <paramref name="blob"/> is the entry it resolved to when it was
     /// parsed, or null when it resolved to none. Cancellation throws
     /// <see cref="OperationCanceledException"/>.</summary>
     public static async Task<Result<WorkerScript, string>> FetchAsync(
-        StarlingHttpClient http, StarlingUrl url, BlobUrlEntry? blob, StarlingUrl clientUrl, Origin clientOrigin, CspList csp,
-        LocalFileGuard localFiles, WorkerScriptKind kind, CancellationToken ct)
+        StarlingHttpClient http, StarlingUrl url, BlobUrlEntry? blob, FetchClient client, WorkerScriptKind kind, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(url);
-        ArgumentNullException.ThrowIfNull(clientUrl);
-        ArgumentNullException.ThrowIfNull(clientOrigin);
-        ArgumentNullException.ThrowIfNull(localFiles);
+        ArgumentNullException.ThrowIfNull(client);
+        var clientOrigin = client.Origin;
+        var csp = client.Csp;
         if (kind == WorkerScriptKind.Unknown)
         {
             throw new ArgumentOutOfRangeException(nameof(kind));
@@ -92,6 +93,13 @@ public static class WorkerScriptFetch
             WorkerScriptKind.ImportedJsonModule => RequestDestination.Json,
             _ => RequestDestination.Script,
         });
+        if (kind == WorkerScriptKind.ImportedScript && (url.IsHttp || url.IsHttps))
+        {
+            var imported = await GuardedFetch.FetchSubresourceAsync(() => http, url, client, CorsSettings.NoCors, "*/*", metadata, ct).ConfigureAwait(false);
+            return imported.IsErr ? Fail(imported.Error)
+                : Checked(imported.Value.Url, imported.Value.ContentType, imported.Value.Bytes, kind, null);
+        }
+
         if (csp.BlocksRequest(metadata, "", url, url, 0))
         {
             return Fail(CspList.BlockedMessage);
@@ -113,7 +121,7 @@ public static class WorkerScriptFetch
         // matches a file: response, so only the guard's directory grant reads one.
         if (url.IsFile)
         {
-            var file = await localFiles.ReadAsync(url, MaxScriptBytes, ct).ConfigureAwait(false);
+            var file = await client.LocalFiles.ReadAsync(url, MaxScriptBytes, ct).ConfigureAwait(false);
             return file.IsErr
                 ? Fail($"{url} could not be read as a worker script")
                 : Checked(url, LocalFileGuard.ContentTypeOf(url), file.Value, kind, null);
@@ -168,7 +176,7 @@ public static class WorkerScriptFetch
                 return Fail($"{current} is cross-origin and its response does not allow {clientOrigin}");
             }
 
-            return Checked(current, response.Headers.Get("content-type"), response.Body.ToArray(), kind, CspList.PoliciesOf(response.Headers));
+            return Checked(current, response.Headers.Get("content-type"), response.Body.ToArray(), kind, response.Headers);
         }
 
         return Fail($"Too many redirects for {url}");
@@ -205,26 +213,27 @@ public static class WorkerScriptFetch
         return Checked(url, blob.Blob.Type, blob.Blob.Bytes.ToArray(), kind, null);
     }
 
-    // Only an HTTP response has headers, so policies is null for any other.
     private static Result<WorkerScript, string> Checked(
-        StarlingUrl url, string? contentType, byte[] body, WorkerScriptKind kind, ImmutableArray<ContentSecurityPolicy>? policies)
+        StarlingUrl url, string? contentType, byte[] body, WorkerScriptKind kind, HttpHeaders? headers)
     {
         // HTML "fetch a classic worker script" exempts responses of other
         // schemes from the MIME check for web compatibility.
         if (kind == WorkerScriptKind.ImportedJsonModule)
         {
-            return contentType is not null && MimeTypeRecord.Parse(contentType) is { } type && MimeSniffing.IsJson(type)
-                ? Result<WorkerScript, string>.Ok(new WorkerScript(url, Utf8Decode(body), policies ?? []))
-                : Fail($"{url} has the MIME type '{contentType}', which is not a JSON MIME type");
+            if (contentType is null || MimeTypeRecord.Parse(contentType) is not { } type || !MimeSniffing.IsJson(type))
+            {
+                return Fail($"{url} has the MIME type '{contentType}', which is not a JSON MIME type");
+            }
         }
-
-        var checkMime = kind != WorkerScriptKind.ClassicWorker || policies is not null;
-        if (checkMime && !IsJavaScriptMimeType(contentType))
+        else if ((kind != WorkerScriptKind.ClassicWorker || headers is not null) && !IsJavaScriptMimeType(contentType))
         {
             return Fail($"{url} has the MIME type '{contentType}', which is not a JavaScript MIME type");
         }
 
-        return Result<WorkerScript, string>.Ok(new WorkerScript(url, Utf8Decode(body), policies ?? []));
+        return Result<WorkerScript, string>.Ok(new WorkerScript(url, Utf8Decode(body), headers is null ? [] : CspList.PoliciesOf(headers))
+        {
+            EmbedderPolicy = headers is null ? EmbedderPolicy.UnsafeNone : EmbedderPolicies.FromResponse(headers),
+        });
     }
 
     // Encoding §6 "UTF-8 decode": a leading byte order mark is dropped.

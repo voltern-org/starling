@@ -28,17 +28,11 @@ internal sealed class DedicatedWorkerGlobalScopeHost : WorkerGlobalScopeHost;
 /// <summary>What the page decided when it created a worker (HTML §10.2.6.3
 /// <c>new Worker()</c> steps): the parsed URL, the options and the client
 /// URL and origin that the worker's same-origin fetch compares with.</summary>
-internal sealed record WorkerStart(StarlingUrl ScriptUrl, StarlingUrl ClientUrl, Origin ClientOrigin, string Name, bool IsModule, WorkerNavigator Navigator)
+internal sealed record WorkerStart(StarlingUrl ScriptUrl, FetchClient Creator, string Name, bool IsModule, WorkerNavigator Navigator)
 {
     /// <summary>The entry a <c>blob:</c> script URL resolved to when the
     /// constructor parsed it, so revoking the URL afterwards does not stop the worker.</summary>
     public BlobUrlEntry? ScriptBlob { get; init; }
-
-    /// <summary>The policies of the document that creates the worker.</summary>
-    public required CspList CreatorPolicies { get; init; }
-
-    /// <summary>The local file guard of the document that creates the worker.</summary>
-    public required LocalFileGuard CreatorLocalFiles { get; init; }
 
     /// <summary>[HTML] Whether the worker is a secure context: a dedicated
     /// worker is one exactly when its creator is.</summary>
@@ -88,9 +82,8 @@ internal sealed class DedicatedWorkerScope
         _origin = start.ScriptUrl.IsData ? Origin.NewOpaque() : start.ScriptBlob?.Origin ?? Origin.Of(start.ScriptUrl);
         _runtime = new JsRuntime { AbortToken = thread.Termination, SourceCache = start.SourceCache };
         Realm = _runtime.Realm;
-        DocumentLocalFiles.Set(_clientDocument, start.CreatorLocalFiles.ForNested(start.ScriptUrl, sandboxedOrigin: false));
-        _moduleHost = new StarlingModuleHost(() => _url, FetchModule, owner.Http,
-            () => new FetchClient(_url, _origin, Policies, LocalFiles, new LiveReferrerPolicy(ReferrerPolicy.Unset)));
+        DocumentLocalFiles.Set(_clientDocument, start.Creator.LocalFiles.ForNested(start.ScriptUrl, sandboxedOrigin: false));
+        _moduleHost = new StarlingModuleHost(() => _url, FetchModule, owner.Http, WorkerClient);
         _modules = new ModuleLoader(_runtime, _moduleHost)
         {
             // A worker has no window event loop, so the take-up runs as a job, which wakes its thread.
@@ -102,9 +95,7 @@ internal sealed class DedicatedWorkerScope
         // The fetch and the compile run while the thread installs the realm.
         // Neither reads the realm.
         var kind = start.IsModule ? WorkerScriptKind.ModuleWorker : WorkerScriptKind.ClassicWorker;
-        _scriptFetch = WorkerScriptFetch.FetchAsync(
-            owner.Http, start.ScriptUrl, start.ScriptBlob, start.ClientUrl, start.ClientOrigin, start.CreatorPolicies, start.CreatorLocalFiles,
-            kind, thread.Termination);
+        _scriptFetch = WorkerScriptFetch.FetchAsync(owner.Http, start.ScriptUrl, start.ScriptBlob, start.Creator, kind, thread.Termination);
         _scriptCompile = _scriptFetch.ContinueWith(
             fetched => CompileFetched(fetched, start, thread.Termination),
             CancellationToken.None,
@@ -136,7 +127,12 @@ internal sealed class DedicatedWorkerScope
     public JsRealm Realm { get; }
 
     // Boot sets the worker's own list before any of its scripts run.
-    private CspList Policies => DocumentCsp.For(_clientDocument) ?? _start.CreatorPolicies;
+    private CspList Policies => DocumentCsp.For(_clientDocument) ?? _start.Creator.Csp;
+
+    private FetchClient WorkerClient() => new(_url, _origin, Policies, LocalFiles, new LiveReferrerPolicy(ReferrerPolicy.Unset))
+    {
+        EmbedderPolicy = DocumentEmbedderPolicies.Of(_clientDocument),
+    };
 
     private LocalFileGuard LocalFiles => DocumentLocalFiles.For(_clientDocument) ?? throw new InvalidOperationException("The worker has no local file guard.");
 
@@ -183,8 +179,19 @@ internal sealed class DedicatedWorkerScope
 
         // HTML "run a worker": a worker from a local scheme copies its
         // creator's policy container; any other worker takes its response's policies.
-        DocumentCsp.Set(_clientDocument, _start.ScriptUrl.IsData || _start.ScriptUrl.IsBlob
-            ? _start.CreatorPolicies.Clone()
+        var local = _start.ScriptUrl.IsData || _start.ScriptUrl.IsBlob;
+        var policy = local ? _start.Creator.EmbedderPolicy
+            : _start.IsSecureContext ? script.EmbedderPolicy : EmbedderPolicy.UnsafeNone;
+        if (_start.Creator.EmbedderPolicy != EmbedderPolicy.UnsafeNone && policy == EmbedderPolicy.UnsafeNone)
+        {
+            _owner.FireFetchError();
+            _thread.Close();
+            return;
+        }
+
+        DocumentEmbedderPolicies.Open(_clientDocument, policy);
+        DocumentCsp.Set(_clientDocument, local
+            ? _start.Creator.Csp.Clone()
             : new CspList(CspSelfOrigin.Of(_origin, _url), script.Policies));
         _location = new WorkerLocation(_url);
         if (_start.IsModule)
@@ -402,7 +409,7 @@ internal sealed class DedicatedWorkerScope
 
         foreach (var (url, blob) in urls)
         {
-            var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, Policies, LocalFiles, WorkerScriptKind.ImportedScript, _thread.Termination)
+            var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, WorkerClient(), WorkerScriptKind.ImportedScript, _thread.Termination)
                 .GetAwaiter().GetResult();
             if (fetched.IsErr)
             {
@@ -523,7 +530,7 @@ internal sealed class DedicatedWorkerScope
         var kind = type == ModuleType.Json ? WorkerScriptKind.ImportedJsonModule : WorkerScriptKind.ImportedModule;
 
         var blob = url.IsBlob ? FileApiBinding.ResolveSameOrigin(Realm, url) : null;
-        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, Policies, LocalFiles, kind, ct).ConfigureAwait(false);
+        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, WorkerClient(), kind, ct).ConfigureAwait(false);
         return fetched.IsOk ? fetched.Value.Source : null;
     }
 }

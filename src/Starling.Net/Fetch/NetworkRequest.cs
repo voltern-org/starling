@@ -38,6 +38,8 @@ public sealed record NetworkRequest
 
     public required RequestMode Mode { get; init; }
 
+    public EmbedderPolicy EmbedderPolicy { get; init; }
+
     /// <summary>What started the request, which the Fetch Metadata headers report.</summary>
     public required RequestTrigger Trigger { get; init; }
 
