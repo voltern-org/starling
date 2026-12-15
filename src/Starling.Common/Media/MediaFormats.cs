@@ -18,6 +18,10 @@ public static class MediaFormats
         ["audio/vnd.wave"] = ["1", "3"],
         ["audio/mpeg"] = ["mp3"],
         ["audio/mp3"] = ["mp3"],
+        ["audio/webm"] = ["opus"],
+        ["video/webm"] = ["vp9", "vp9.0", "opus"],
+        ["audio/mp4"] = ["mp4a.40.2"],
+        ["video/mp4"] = ["mp4a.40.2"],
 
         // AVI with Motion JPEG video. No RFC 6381 codecs string names Motion JPEG, so any codecs parameter fails.
         ["video/avi"] = [],
@@ -46,13 +50,28 @@ public static class MediaFormats
 
         foreach (var codec in list.Split(',', StringSplitOptions.TrimEntries))
         {
-            if (Array.IndexOf(codecs, codec) < 0)
+            if (Array.IndexOf(codecs, codec) < 0 && !SupportsProfile(essence, codec))
             {
                 return "";
             }
         }
 
         return "probably";
+    }
+
+    private static bool SupportsProfile(string essence, string codec)
+    {
+        if (essence.Equals("video/mp4", StringComparison.OrdinalIgnoreCase))
+        {
+            return codec.Length == 11 && codec.StartsWith("avc1.", StringComparison.Ordinal)
+                && codec.AsSpan(5, 2) is "42" or "4d" or "4D" or "64"
+                && codec.AsSpan(7).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0;
+        }
+
+        return essence.Equals("video/webm", StringComparison.OrdinalIgnoreCase)
+            && codec.Length == 13 && codec.StartsWith("vp09.00.", StringComparison.Ordinal)
+            && codec.AsSpan(8, 2) is "10" or "11" or "20" or "21" or "30" or "31" or "40" or "41" or "50" or "51" or "52" or "60" or "61" or "62"
+            && codec.EndsWith(".08", StringComparison.Ordinal);
     }
 
     // The value of the codecs parameter, unquoted, or null when it is absent.

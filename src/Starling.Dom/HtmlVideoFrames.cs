@@ -46,7 +46,7 @@ public static class HtmlVideoFrames
 
             var position = HtmlMediaElements.CurrentTime(video);
             var mediaTime = !Streams.TryGetValue(video, out _) && HtmlMediaElements.MediaOf(video)?.Video is { } track
-                ? track.FrameIndexAt(position) * track.FrameDuration
+                ? track.FrameStart(track.FrameIndexAt(position))
                 : position;
             presentation.Frame = frame;
             presentation.Last = new VideoFramePresentation((presentation.Last?.PresentedFrames ?? 0) + 1, nowMs, mediaTime,

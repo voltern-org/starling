@@ -30,6 +30,13 @@
          here. Keep this list in step with the modules' own references. -->
     <PackageReference Include="Wasmtime" />
     <PackageReference Include="NLayer" />
+    <PackageReference Include="Mediana" />
+    <PackageReference Include="Mediana.Containers.Matroska" />
+    <PackageReference Include="Mediana.Containers.Mp4" />
+    <PackageReference Include="Mediana.Codecs.Vp9" />
+    <PackageReference Include="Mediana.Codecs.Opus" />
+    <PackageReference Include="Mediana.Codecs.H264" />
+    <PackageReference Include="Mediana.Codecs.Aac" />
     <PackageReference Include="ZiggyCreatures.FusionCache" />
   </ItemGroup>
   <ItemGroup>

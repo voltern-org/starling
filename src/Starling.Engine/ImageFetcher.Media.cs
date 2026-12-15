@@ -59,7 +59,7 @@ internal sealed partial class ImageFetcher
                 return new MediaFetchResult.NetworkError();
             }
 
-            return await Task.Run(() => DecodeMedia(document.Body, corsSameOrigin: true), ct).ConfigureAwait(false);
+            return await Task.Run(() => DecodeMedia(document.Body, corsSameOrigin: true, ct), ct).ConfigureAwait(false);
         }
 
         if (fetch.Url.IsHttp || fetch.Url.IsHttps)
@@ -83,7 +83,7 @@ internal sealed partial class ImageFetcher
             return new MediaFetchResult.NetworkError();
         }
 
-        return await Task.Run(() => DecodeMedia(response.Bytes, response.CorsSameOrigin), ct).ConfigureAwait(false);
+        return await Task.Run(() => DecodeMedia(response.Bytes, response.CorsSameOrigin, ct), ct).ConfigureAwait(false);
     }
 
     private async Task<MediaFetchResult> StreamMediaAsync(MediaFetch.FromUrl fetch, RequestMetadata metadata, ReferrerPolicy referrer,
@@ -243,7 +243,7 @@ internal sealed partial class ImageFetcher
             length = await body.ReadAsync(buffer, ct).ConfigureAwait(false);
         }
 
-        return queued > 0 ? new MediaFetchResult.Completed() : DecodeMedia(file.AsSpan(0, size).ToArray(), corsSameOrigin);
+        return queued > 0 ? new MediaFetchResult.Completed() : DecodeMedia(file.AsSpan(0, size).ToArray(), corsSameOrigin, ct);
     }
 
     // Reads the rest of a body after its first `length` bytes in `buffer`, then decodes it whole.
@@ -261,12 +261,12 @@ internal sealed partial class ImageFetcher
             length = await body.ReadAsync(buffer, ct).ConfigureAwait(false);
         }
 
-        return DecodeMedia(bytes.ToArray(), corsSameOrigin);
+        return DecodeMedia(bytes.ToArray(), corsSameOrigin, ct);
     }
 
     /// <summary>Decodes a whole media resource, sniffed by content. <paramref name="corsSameOrigin"/> is false for
     /// an opaque response.</summary>
-    internal static MediaFetchResult DecodeMedia(byte[] bytes, bool corsSameOrigin)
+    internal static MediaFetchResult DecodeMedia(byte[] bytes, bool corsSameOrigin, CancellationToken ct)
     {
         if (AviDemuxer.IsAvi(bytes))
         {
@@ -276,6 +276,20 @@ internal sealed partial class ImageFetcher
         const long maxSamples = MaxDecodedMediaBytes / sizeof(float);
         try
         {
+            if (ContainerMediaDecoder.Recognizes(bytes))
+            {
+                var media = ContainerMediaDecoder.Decode(bytes, corsSameOrigin, ct);
+                var first = media.Video?.FrameAt(0);
+                var duration = Math.Max(media.Video?.Duration ?? 0, media.Audio?.Duration ?? 0);
+                return new MediaFetchResult.Loaded(new LoadedMedia(duration, corsSameOrigin)
+                {
+                    Audio = media.Audio,
+                    Video = media.Video,
+                    VideoWidth = first?.IntrinsicWidth ?? 0,
+                    VideoHeight = first?.IntrinsicHeight ?? 0,
+                });
+            }
+
             DecodedAudio audio;
             if (WavDecoder.IsWav(bytes))
             {
@@ -1050,7 +1064,7 @@ internal sealed partial class ImageFetcher
                 MediaFetch.FromUrl request => _owner.FetchMediaAsync(request, stream, cancel.Token),
                 MediaFetch.FromBlob blob when blob.Bytes.Length > _owner._limits.MaxResponseBytes =>
                     Task.FromResult<MediaFetchResult>(new MediaFetchResult.NetworkError()),
-                MediaFetch.FromBlob blob => Task.Run(() => DecodeMedia(blob.Bytes.ToArray(), corsSameOrigin: true), cancel.Token),
+                MediaFetch.FromBlob blob => Task.Run(() => DecodeMedia(blob.Bytes.ToArray(), corsSameOrigin: true, cancel.Token), cancel.Token),
                 _ => throw new InvalidOperationException(),
             };
             PageLoop.SignalWhenDone(_workQueued, load);

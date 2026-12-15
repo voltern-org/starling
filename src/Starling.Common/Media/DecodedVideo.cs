@@ -4,12 +4,13 @@ using Starling.Common.Image;
 namespace Starling.Common.Media;
 
 /// <summary>
-/// A video track at a constant frame rate. Frame <c>k</c> shows from <c>k * FrameDuration</c> seconds until the
-/// next frame starts, and the last frame shows until the end. Frames decode when first shown.
+/// A video track with a constant frame rate or explicit presentation times in seconds.
 /// </summary>
 public sealed class DecodedVideo
 {
     private readonly Func<int, DecodedImage?> _decodeFrame;
+    private readonly double[]? _starts;
+    private readonly double _end;
     private readonly Lock _gate = new();
     private volatile int _frameCount;
     private int _shownIndex = -1;
@@ -37,17 +38,37 @@ public sealed class DecodedVideo
         _decodeFrame = decodeFrame;
     }
 
+    public DecodedVideo(ReadOnlySpan<double> starts, double end, bool corsSameOrigin, Func<int, DecodedImage?> decodeFrame)
+        : this(starts.Length, end / starts.Length, corsSameOrigin, decodeFrame)
+    {
+        var previous = 0d;
+        foreach (var start in starts)
+        {
+            if (!(start >= previous && start < end))
+            {
+                throw new ArgumentException("Frame starts must be ordered and precede the end.", nameof(starts));
+            }
+
+            previous = start;
+        }
+
+        _starts = starts.ToArray();
+        _end = end;
+    }
+
     /// <summary>The number of frames. It grows while a progressive fetch adds frames.</summary>
     public int FrameCount => _frameCount;
 
-    /// <summary>The seconds each frame shows.</summary>
+    /// <summary>Mean frame length in seconds.</summary>
     public double FrameDuration { get; }
 
     /// <summary>False when the resource came from an opaque response.</summary>
     public bool CorsSameOrigin { get; }
 
     /// <summary>The track length in seconds.</summary>
-    public double Duration => FrameCount * FrameDuration;
+    public double Duration => _starts is null ? FrameCount * FrameDuration : _end;
+
+    public double FrameStart(int index) => _starts is null ? index * FrameDuration : _starts[index];
 
     /// <summary>The index of the frame that shows at <paramref name="seconds"/>, clamped to the track.</summary>
     public int FrameIndexAt(double seconds)
@@ -55,6 +76,12 @@ public sealed class DecodedVideo
         if (!(seconds > 0))
         {
             return 0;
+        }
+
+        if (_starts is not null)
+        {
+            var found = Array.BinarySearch(_starts, seconds);
+            return found >= 0 ? found : Math.Max(0, ~found - 1);
         }
 
         // A position at a frame's start time selects that frame, even when the division rounds just below it.
@@ -69,7 +96,7 @@ public sealed class DecodedVideo
     {
         lock (_gate)
         {
-            if (frameCount > _frameCount)
+            if (_starts is null && frameCount > _frameCount)
             {
                 _frameCount = frameCount;
             }

@@ -20,6 +20,13 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="NLayer" />
+    <PackageReference Include="Mediana" />
+    <PackageReference Include="Mediana.Containers.Matroska" />
+    <PackageReference Include="Mediana.Containers.Mp4" />
+    <PackageReference Include="Mediana.Codecs.Vp9" />
+    <PackageReference Include="Mediana.Codecs.Opus" />
+    <PackageReference Include="Mediana.Codecs.H264" />
+    <PackageReference Include="Mediana.Codecs.Aac" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />
