@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Media;
+
 namespace Starling.Dom.Media;
 
 /// <summary>The media resource of a media element attached to a <see cref="MediaSource"/>. Media Source
@@ -17,6 +19,12 @@ internal sealed class MediaSourceResource(MediaSource source) : MediaResource
     public override IReadOnlyList<(double Start, double End)> SeekableRanges => source.View.Seekable;
 
     public override IReadOnlyList<AudioSpan> AudioSpans => source.View.AudioSpans;
+
+    public override DecodedVideo? Video => source.View.Video?.Track;
+
+    public override int VideoWidth => source.View.Video?.Width ?? 0;
+
+    public override int VideoHeight => source.View.Video?.Height ?? 0;
 
     // Media Source Extensions data comes from script, which could already read it.
     public override bool CorsSameOrigin => true;

@@ -8,6 +8,7 @@ using Mediana.Codecs.Vp9;
 using Mediana.Containers.Matroska;
 using Mediana.Containers.Mp4;
 using Mediana.Core.Timing;
+using Mediana.Core.Video;
 using Mediana.Execution;
 using Mediana.IO;
 using Mediana.Processing;
@@ -22,8 +23,16 @@ public static class ContainerMediaDecoder
 {
     private const int ByteLimit = 256 * 1024 * 1024;
     private static readonly MediaEngine Engine = new MediaEngineBuilder()
-        .AddContainer(new MatroskaReaderFactory())
-        .AddContainer(new Mp4ReaderFactory(new Mp4ReadOptions { TimestampMode = Mp4TimestampMode.LinearMovie }))
+        .AddContainer(new MatroskaReaderFactory(new MatroskaReadOptions
+        {
+            MaxMetadataBytes = 16 << 20, MaxIndexBytes = 64 << 20, MaxTracks = 128, MaxBlocks = 1_000_000,
+            MaxFrameBytes = 64 << 20, MaxElements = 2_000_000, MaxPacketsPerTrack = 1_000_000,
+        }))
+        .AddContainer(new Mp4ReaderFactory(new Mp4ReadOptions
+        {
+            TimestampMode = Mp4TimestampMode.LinearMovie, MaxMetadataBytes = 32 << 20, MaxTracks = 128,
+            MaxBoxes = 1_000_000, MaxSamplesPerTrack = 1_000_000, MaxEditsPerTrack = 4096,
+        }))
         .AddVideoDecoder(new Vp9DecoderFactory())
         .AddVideoDecoder(new H264DecoderFactory())
         .AddAudioDecoder(new OpusDecoderFactory())
@@ -47,11 +56,32 @@ public static class ContainerMediaDecoder
         }
     }
 
+    public static async Task<PlaybackSession> OpenAsync(IRandomAccessByteSource source, CancellationToken ct)
+    {
+        var options = new MediaOpenOptions { BufferBudgetBytes = ByteLimit, MaxPacketReads = 1_000_000, MaxFrameReads = 500_000 };
+        return await Engine.OpenPlaybackAsync(source, inputOptions: options, cancellationToken: ct).ConfigureAwait(false);
+    }
+
+    public static DecodedImage ConvertPicture(VideoFrame picture, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(picture);
+        var width = picture.Format.Width;
+        var height = picture.Format.Height;
+        var size = checked(width * height * 4);
+        if (size > 64 << 20)
+        {
+            throw new MediaDecodeException("Picture exceeds the frame budget.");
+        }
+
+        var pixels = new byte[size];
+        PackedRgbWriter.Write(picture, pixels, width * 4, PackedRgbLayout.Rgba32, SdrPreviewColorPolicy.Resolve(picture.Format), ct);
+        return DecodedImage.FromBuffer(width, height, pixels);
+    }
+
     private static async Task<ContainerMedia> ReadAsync(byte[] bytes, bool corsSameOrigin, CancellationToken ct)
     {
         await using var source = new RandomAccessStreamByteSource(new MemoryStream(bytes, writable: false));
-        var options = new MediaOpenOptions { BufferBudgetBytes = ByteLimit, MaxPacketReads = 1_000_000, MaxFrameReads = 500_000 };
-        await using var player = await Engine.OpenPlaybackAsync(source, inputOptions: options, cancellationToken: ct).ConfigureAwait(false);
+        await using var player = await OpenAsync(source, ct).ConfigureAwait(false);
         var frames = new List<DecodedImage>();
         var starts = new List<double>();
         var samples = new List<float>();
@@ -74,9 +104,7 @@ public static class ContainerMediaDecoder
                     throw new MediaDecodeException("Decoded video exceeds the media budget.");
                 }
 
-                var pixels = new byte[size];
-                PackedRgbWriter.Write(picture, pixels, width * 4, PackedRgbLayout.Rgba32, SdrPreviewColorPolicy.Resolve(picture.Format), token);
-                frames.Add(DecodedImage.FromBuffer(width, height, pixels));
+                frames.Add(ConvertPicture(picture, token));
                 var start = Math.Max(0, Seconds(picture.Timestamp!.Value) - origin);
                 starts.Add(start);
                 var duration = picture.Duration!.Value;

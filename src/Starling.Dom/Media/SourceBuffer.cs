@@ -13,11 +13,9 @@ public enum AppendMode
 }
 
 /// <summary>
-/// Media Source Extensions §5 <c>SourceBuffer</c> for the MPEG audio byte stream format. Each frame header is an
-/// initialization segment and each frame's coded audio a media segment. Frames carry no timestamps, so the
-/// generate timestamps flag is set and the mode is always <see cref="AppendMode.Sequence"/>.
+/// Media Source Extensions §5 <c>SourceBuffer</c> for MPEG audio, WebM and fragmented MP4.
 /// </summary>
-public sealed class SourceBuffer : EventTarget
+public sealed partial class SourceBuffer : EventTarget
 {
     // Decoded samples a buffer keeps, about six minutes of 48 kHz stereo.
     private const long MaxBufferedSamples = 32L * 1024 * 1024;
@@ -44,7 +42,6 @@ public sealed class SourceBuffer : EventTarget
     private bool _needRandomAccessPoint = true;
     private MpegAudioFrameDecoder? _decoder;
     private long _bufferedSamples;
-    private bool _bufferFull;
     private int _operation;
     private Running _running;
     private double _appendWindowStart;
@@ -65,10 +62,12 @@ public sealed class SourceBuffer : EventTarget
         ParsingMediaSegment,
     }
 
-    internal SourceBuffer(MediaSource source, Func<MpegAudioFrameDecoder> createDecoder)
+    internal SourceBuffer(MediaSource source, Func<MpegAudioFrameDecoder> createDecoder, string type)
     {
         _source = source;
         _createDecoder = createDecoder;
+        _container = SourceBufferContainer.Create(type);
+        Mode = _container is null ? AppendMode.Sequence : AppendMode.Segments;
         AudioTracks = new AudioTrackList(_ => _source?.AudioTrackToggled(this));
     }
 
@@ -78,7 +77,7 @@ public sealed class SourceBuffer : EventTarget
     /// <summary>The track this buffer added to its media element's list, or null.</summary>
     internal AudioTrack? ElementTrack { get; set; }
 
-    public AppendMode Mode { get; private set; } = AppendMode.Sequence;
+    public AppendMode Mode { get; private set; }
 
     public bool Updating => _running != Running.None;
 
@@ -104,14 +103,14 @@ public sealed class SourceBuffer : EventTarget
     {
         var source = RequireAttached();
         RequireIdle();
-        if (mode == AppendMode.Segments)
+        if (mode == AppendMode.Segments && _container is null)
         {
             throw new WebIdlTypeError("The MPEG audio byte stream generates timestamps, so the mode must be \"sequence\".");
         }
 
         source.ReopenIfEnded();
         RequireNotParsingMediaSegment();
-        _groupStart = _groupEnd;
+        _groupStart = mode == AppendMode.Sequence ? _groupEnd : null;
         Mode = mode;
     }
 
@@ -122,7 +121,7 @@ public sealed class SourceBuffer : EventTarget
         RequireIdle();
         source.ReopenIfEnded();
         RequireNotParsingMediaSegment();
-        _groupStart = value;
+        _groupStart = Mode == AppendMode.Sequence ? value : null;
         _timestampOffset = value;
     }
 
@@ -156,6 +155,11 @@ public sealed class SourceBuffer : EventTarget
     public void AppendBuffer(ReadOnlySpan<byte> data)
     {
         var source = PrepareAppend();
+        if (_container is not null && data.Length > SourceBufferContainer.MaxSegmentBytes - _input.Length)
+        {
+            throw DomException.Create("QuotaExceededError", "The pending segment exceeds the input limit.");
+        }
+
         _input = [.. _input, .. data];
         _running = Running.Append;
         int operation = ++_operation;
@@ -214,8 +218,13 @@ public sealed class SourceBuffer : EventTarget
 
         source.ReopenIfEnded();
         ResetParserState();
-        Mode = AppendMode.Sequence;
-        _groupStart = _groupEnd;
+        _container = SourceBufferContainer.Create(type);
+        if (_container is null)
+        {
+            Mode = AppendMode.Sequence;
+            _groupStart = _groupEnd;
+        }
+
         _pendingChangeType = true;
     }
 
@@ -264,22 +273,17 @@ public sealed class SourceBuffer : EventTarget
         var ranges = new List<(double Start, double End)>();
         foreach (var frame in _frames)
         {
-            if (ranges.Count > 0 && frame.Start <= ranges[^1].End + Adjacency)
-            {
-                ranges[^1] = (ranges[^1].Start, Math.Max(ranges[^1].End, frame.End));
-            }
-            else
-            {
-                ranges.Add((frame.Start, frame.End));
-            }
+            AddRange(ranges, frame.Start, frame.End);
         }
 
-        return ranges;
+        return Video is null ? ranges : VideoRanges(ranges);
     }
 
-    internal double HighestEndTime() => _frames.Count == 0 ? 0 : _frames.Max(static f => f.End);
+    internal double HighestEndTime() => Math.Max(_frames.Count == 0 ? 0 : _frames.Max(static f => f.End),
+        _videoFrames.Count == 0 ? 0 : _videoFrames[^1].End);
 
-    internal double HighestFrameStart() => _frames.Count == 0 ? 0 : _frames[^1].Start;
+    internal double HighestFrameStart() => Math.Max(_frames.Count == 0 ? 0 : _frames[^1].Start,
+        _videoFrames.Count == 0 ? 0 : _videoFrames[^1].Start);
 
     // The audio callback can still read an earlier snapshot while script edits the buffer.
     internal IReadOnlyList<AudioSpan> AudioSpans => _audioSnapshot ??= [.. _frames];
@@ -300,6 +304,9 @@ public sealed class SourceBuffer : EventTarget
     internal void Release()
     {
         _source = null;
+        _container = null;
+        _videoFrames.Clear();
+        Video = null;
         _frames.Clear();
         _audioSnapshot = null;
         _input = [];
@@ -337,7 +344,7 @@ public sealed class SourceBuffer : EventTarget
 
         source.ReopenIfEnded();
         EvictFrames(source);
-        if (_bufferFull)
+        if (BufferFull)
         {
             throw DomException.Create("QuotaExceededError", "The SourceBuffer is full.");
         }
@@ -348,7 +355,7 @@ public sealed class SourceBuffer : EventTarget
     // §5.5.5 buffer append.
     private void BufferAppend(MediaSource source)
     {
-        if (!RunSegmentParserLoop(source))
+        if (_container is { } container ? !AppendContainer(source, container) : !RunSegmentParserLoop(source))
         {
             return;
         }
@@ -430,11 +437,6 @@ public sealed class SourceBuffer : EventTarget
         }
 
         _input = _input[offset..];
-        if (_bufferedSamples > MaxBufferedSamples)
-        {
-            _bufferFull = true;
-        }
-
         if (appended)
         {
             source.FramesAppended(Math.Max(_groupEnd, groupEndBefore));
@@ -500,15 +502,19 @@ public sealed class SourceBuffer : EventTarget
             return first.Layer == header.Layer;
         }
 
-        var firstSegment = _firstHeader is null;
+        if (Video is not null)
+        {
+            return false;
+        }
+
         _firstHeader = header;
         _pendingChangeType = false;
-        if (firstSegment)
+        if (ElementTrack is null)
         {
             source.AudioTrackReceived(this);
         }
 
-        source.FirstFrameReceived(this);
+        source.FirstFrameReceived(this, double.PositiveInfinity);
         return true;
     }
 
@@ -651,18 +657,17 @@ public sealed class SourceBuffer : EventTarget
             return removed;
         });
 
-        if (_bufferedSamples <= MaxBufferedSamples)
+        if (_videoFrames.RemoveAll(f => f.Start >= start && f.Start < end) > 0)
         {
-            _bufferFull = false;
+            PublishVideo();
         }
     }
 
     // §5.5.10 coded frame eviction: drop frames that end before the current playback position.
     private void EvictFrames(MediaSource source)
     {
-        if (_bufferedSamples <= MaxBufferedSamples || source.ElementPosition is not { } position)
+        if (!BufferFull || source.ElementPosition is not { } position)
         {
-            _bufferFull = _bufferedSamples > MaxBufferedSamples;
             return;
         }
 
@@ -677,7 +682,12 @@ public sealed class SourceBuffer : EventTarget
 
             return evict;
         });
-        _bufferFull = _bufferedSamples > MaxBufferedSamples;
+        if (_videoFrames.RemoveAll(f => f.End <= position) > 0)
+        {
+            PublishVideo();
+        }
+
+        source.ElementChanged();
     }
 
     // §5.5.2 reset parser state. Complete frames were processed when they arrived, so only a partial one remains.
@@ -687,7 +697,7 @@ public sealed class SourceBuffer : EventTarget
         _lastFrameDuration = null;
         _highestEnd = null;
         _needRandomAccessPoint = true;
-        _groupStart = _groupEnd;
+        _groupStart = Mode == AppendMode.Sequence ? _groupEnd : null;
         _input = [];
         _appendState = AppendState.WaitingForSegment;
     }

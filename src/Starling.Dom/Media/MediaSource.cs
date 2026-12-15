@@ -23,15 +23,14 @@ public enum EndOfStreamError
 }
 
 /// <summary>
-/// Media Source Extensions §3 <c>MediaSource</c> for the MPEG audio byte stream format (<c>audio/mpeg</c>). Script
-/// appends MPEG audio frames through one <see cref="SourceBuffer"/>; each frame is decoded as it is appended, and a
-/// media element plays the buffered audio through <see cref="MediaSourceResource"/>.
+/// Media Source Extensions §3. A media element plays one buffer through <see cref="MediaSourceResource"/>.
 /// </summary>
 public sealed class MediaSource : EventTarget
 {
-    /// <summary>The only type this source buffers: MPEG audio without a codecs parameter, which the MPEG audio
-    /// byte stream format forbids.</summary>
+    /// <summary>The MPEG audio byte stream format forbids a codecs parameter.</summary>
     public const string MpegAudioType = "audio/mpeg";
+
+    internal Func<byte[], (DecodedAudio? Audio, DecodedVideo? Video)>? DecodeContainer { get; set; }
 
     private readonly Func<MpegAudioFrameDecoder> _createDecoder;
     private static long s_lastAudioTrackId;
@@ -108,12 +107,18 @@ public sealed class MediaSource : EventTarget
     /// <summary>What the attached element reads: live state in a window, the last published view in a worker.</summary>
     internal MediaSourceView View => InWorker ? _view : CurrentView();
 
-    /// <summary>§3.12 <c>isTypeSupported()</c>. Only <c>audio/mpeg</c>, and only when the media element plays it.</summary>
+    /// <summary>§3.12 <c>isTypeSupported()</c>. Container streams require explicit codecs.</summary>
     public static bool IsTypeSupported(string type)
     {
         ArgumentNullException.ThrowIfNull(type);
-        return string.Equals(type, MpegAudioType, StringComparison.OrdinalIgnoreCase)
-            && MediaFormats.CanPlayType(MpegAudioType).Length > 0;
+        if (string.Equals(type, MpegAudioType, StringComparison.OrdinalIgnoreCase))
+        {
+            return MediaFormats.CanPlayType(MpegAudioType).Length > 0;
+        }
+
+        var separator = type.IndexOf(';');
+        return separator > 0 && SourceBufferContainer.Supports(type.AsSpan(0, separator).Trim())
+            && MediaFormats.CanPlayType(type) == "probably";
     }
 
     /// <summary>§3.5 setting <c>duration</c>.</summary>
@@ -159,7 +164,7 @@ public sealed class MediaSource : EventTarget
         }
 
         RequireOpen();
-        var buffer = new SourceBuffer(this, _createDecoder);
+        var buffer = new SourceBuffer(this, _createDecoder, type);
         SourceBuffers.Add(buffer);
         Queue(SourceBuffers, "addsourcebuffer");
         return buffer;
@@ -349,7 +354,7 @@ public sealed class MediaSource : EventTarget
     }
 
     private MediaSourceView CurrentView() => new(ActiveSourceBuffers.Length > 0, Duration, ReadyState == ReadyState.Ended,
-        ElementBuffered(), ElementSeekable(), ActiveSourceBuffers.Item(0)?.AudioSpans ?? []);
+        ElementBuffered(), ElementSeekable(), ActiveSourceBuffers.Item(0)?.AudioSpans ?? [], ActiveSourceBuffers.Item(0)?.Video);
 
     internal void RequireOpen()
     {
@@ -370,10 +375,8 @@ public sealed class MediaSource : EventTarget
         }
     }
 
-    /// <summary>§5.5.7 step 1: the first frame sets an unknown duration to positive infinity, since MPEG audio
-    /// frames carry no presentation length. Also makes <paramref name="buffer"/> active, as its audio track is
-    /// enabled.</summary>
-    internal void FirstFrameReceived(SourceBuffer buffer)
+    /// <summary>§5.5.7 step 1: an initialization segment without a duration signals an unbounded stream.</summary>
+    internal void FirstFrameReceived(SourceBuffer buffer, double duration)
     {
         // The element reaches HAVE_METADATA once a buffer is active, so the buffer goes first.
         if (!ActiveSourceBuffers.Contains(buffer))
@@ -384,7 +387,7 @@ public sealed class MediaSource : EventTarget
 
         if (double.IsNaN(_duration))
         {
-            ChangeDuration(double.PositiveInfinity, fromSetter: false);
+            ChangeDuration(duration, fromSetter: false);
         }
         else
         {
@@ -452,7 +455,7 @@ public sealed class MediaSource : EventTarget
     internal void AudioTrackToggled(SourceBuffer buffer)
     {
         Queue(buffer.AudioTracks, "change");
-        var enabled = buffer.AudioTracks.AnyEnabled;
+        var enabled = buffer.AudioTracks.AnyEnabled || buffer.Video is not null;
         if (!enabled && ActiveSourceBuffers.Remove(buffer))
         {
             Queue(ActiveSourceBuffers, "removesourcebuffer");
@@ -533,7 +536,7 @@ public sealed class MediaSource : EventTarget
         if (InWorker)
         {
             _postToElement = null;
-            _view = _view with { Buffered = [], Seekable = [], AudioSpans = [] };
+            _view = _view with { Buffered = [], Seekable = [], AudioSpans = [], Video = null };
         }
     }
 
@@ -598,7 +601,7 @@ public sealed class MediaSource : EventTarget
 /// Immutable, so it may cross from a worker's thread to the element's.</summary>
 internal sealed record MediaSourceView(bool HasMetadata, double Duration, bool IsComplete,
     IReadOnlyList<(double Start, double End)> Buffered, IReadOnlyList<(double Start, double End)> Seekable,
-    IReadOnlyList<AudioSpan> AudioSpans)
+    IReadOnlyList<AudioSpan> AudioSpans, SourceBufferVideo? Video)
 {
-    public static MediaSourceView Closed { get; } = new(false, double.NaN, false, [], [], []);
+    public static MediaSourceView Closed { get; } = new(false, double.NaN, false, [], [], [], null);
 }

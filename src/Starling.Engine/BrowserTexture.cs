@@ -10,6 +10,15 @@ public sealed record BrowserTextureOptions
     public bool Transparent { get; init; }
 }
 
+public sealed partial class PageSession
+{
+    internal IFrameOutput<BrowserGpuFrame> CreateGpuBrowserOutput(bool transparent)
+    {
+        var fallback = transparent ? _layout.Renderer.CreateTransparentBitmapDevice() : _layout.Services.CreateBitmapDevice();
+        return CreateOutput(new BrowserGpuCompiler(transparent, fallback), static (_, _) => ValueTask.FromResult(true));
+    }
+}
+
 /// <summary>Owns a page and its texture. Update and dispose on the framework's graphics thread.</summary>
 public abstract class BrowserTexture<TTexture> : IAsyncDisposable where TTexture : class
 {
@@ -35,7 +44,7 @@ public abstract class BrowserTexture<TTexture> : IAsyncDisposable where TTexture
         ArgumentNullException.ThrowIfNull(host);
         BrowserGpuCompiler.CheckSize(width, height);
         return new Output<BrowserGpuFrame>(width, height, host.Texture, _ => host.DisposeAsync(),
-            page => page.CreateOutput(new BrowserGpuCompiler(options?.Transparent == true), static (_, _) => ValueTask.FromResult(true)),
+            page => page.CreateGpuBrowserOutput(options?.Transparent == true),
             (_, frame) => host.SubmitAsync(frame))
         { _host = host };
     }

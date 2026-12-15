@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using Mediana.IO;
 using Starling.Codecs;
 using Starling.Common.Image;
 using Starling.Common.Media;
@@ -59,7 +60,7 @@ internal sealed partial class ImageFetcher
                 return new MediaFetchResult.NetworkError();
             }
 
-            return await Task.Run(() => DecodeMedia(document.Body, corsSameOrigin: true, ct), ct).ConfigureAwait(false);
+            return await Task.Run(() => load.DecodeAsync(document.Body, corsSameOrigin: true, ct), ct).ConfigureAwait(false);
         }
 
         if (fetch.Url.IsHttp || fetch.Url.IsHttps)
@@ -83,7 +84,7 @@ internal sealed partial class ImageFetcher
             return new MediaFetchResult.NetworkError();
         }
 
-        return await Task.Run(() => DecodeMedia(response.Bytes, response.CorsSameOrigin, ct), ct).ConfigureAwait(false);
+        return await Task.Run(() => load.DecodeAsync(response.Bytes, response.CorsSameOrigin, ct), ct).ConfigureAwait(false);
     }
 
     private async Task<MediaFetchResult> StreamMediaAsync(MediaFetch.FromUrl fetch, RequestMetadata metadata, ReferrerPolicy referrer,
@@ -132,6 +133,42 @@ internal sealed partial class ImageFetcher
                 return await StreamAviAsync(body, buffer, read, response.Type != ResponseType.Opaque, load, ct).ConfigureAwait(false);
             }
 
+            if (ContainerMediaDecoder.Recognizes(buffer.AsSpan(0, read)) && response.Status == 200
+                && int.TryParse(response.Headers.GetFirst("Content-Length"), System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var length) && length > read && length <= _limits.MaxResponseBytes
+                && response.Headers.GetFirst("Content-Encoding") is null)
+            {
+                async Task<NetworkResponse?> FetchRange(string range, CancellationToken token)
+                {
+                    var part = SubresourceRequest(fetch.Url, fetch.Cors, referrer, metadata, "*/*", range);
+                    var result = await _sharedHttp.FetchSubresourceStreamAsync(part, token).ConfigureAwait(false);
+                    return result.IsErr ? null : result.Value;
+                }
+
+                await using var source = new ContainerByteSource(response, buffer, read, length, FetchRange);
+                var sameOrigin = response.Type != ResponseType.Opaque;
+                var playback = await load.PlayAsync(source, sameOrigin, ct).ConfigureAwait(false);
+                if (playback is not MediaFetchResult.Unsupported || load.HasData || !buffer.AsSpan(4, 4).SequenceEqual("ftyp"u8))
+                {
+                    return playback;
+                }
+
+                // Clear Key needs the complete sample encryption table before opening the clear tracks.
+                var file = new byte[length];
+                for (var offset = 0; offset < length;)
+                {
+                    var count = await source.ReadAtAsync(offset, file.AsMemory(offset), ct).ConfigureAwait(false);
+                    if (count == 0)
+                    {
+                        return new MediaFetchResult.NetworkError();
+                    }
+
+                    offset += count;
+                }
+
+                return await load.DecodeAsync(file, sameOrigin, ct).ConfigureAwait(false);
+            }
+
             if (read is >= 12 and < SniffBytes)
             {
                 read += await body.ReadAtLeastAsync(buffer.AsMemory(read), SniffBytes - read, throwOnEndOfStream: false, ct).ConfigureAwait(false);
@@ -142,7 +179,7 @@ internal sealed partial class ImageFetcher
                 return await StreamMp3Async(body, buffer, read, new Mp3StreamDecoder(maxSamples), load, ct).ConfigureAwait(false);
             }
 
-            return await BufferMediaAsync(body, buffer, read, response.Type != ResponseType.Opaque, ct).ConfigureAwait(false);
+            return await BufferMediaAsync(body, buffer, read, response.Type != ResponseType.Opaque, load, ct).ConfigureAwait(false);
         }
         catch (IOException ex)
         {
@@ -243,11 +280,11 @@ internal sealed partial class ImageFetcher
             length = await body.ReadAsync(buffer, ct).ConfigureAwait(false);
         }
 
-        return queued > 0 ? new MediaFetchResult.Completed() : DecodeMedia(file.AsSpan(0, size).ToArray(), corsSameOrigin, ct);
+        return queued > 0 ? new MediaFetchResult.Completed() : DecodeMotionJpeg(file.AsSpan(0, size).ToArray(), corsSameOrigin);
     }
 
     // Reads the rest of a body after its first `length` bytes in `buffer`, then decodes it whole.
-    private async Task<MediaFetchResult> BufferMediaAsync(Stream body, byte[] buffer, int length, bool corsSameOrigin, CancellationToken ct)
+    private async Task<MediaFetchResult> BufferMediaAsync(Stream body, byte[] buffer, int length, bool corsSameOrigin, MediaLoad load, CancellationToken ct)
     {
         using var bytes = new MemoryStream();
         while (length > 0)
@@ -261,12 +298,12 @@ internal sealed partial class ImageFetcher
             length = await body.ReadAsync(buffer, ct).ConfigureAwait(false);
         }
 
-        return DecodeMedia(bytes.ToArray(), corsSameOrigin, ct);
+        return await load.DecodeAsync(bytes.ToArray(), corsSameOrigin, ct).ConfigureAwait(false);
     }
 
     /// <summary>Decodes a whole media resource, sniffed by content. <paramref name="corsSameOrigin"/> is false for
     /// an opaque response.</summary>
-    internal static MediaFetchResult DecodeMedia(byte[] bytes, bool corsSameOrigin, CancellationToken ct)
+    private static MediaFetchResult DecodeMedia(byte[] bytes, bool corsSameOrigin)
     {
         if (AviDemuxer.IsAvi(bytes))
         {
@@ -276,20 +313,6 @@ internal sealed partial class ImageFetcher
         const long maxSamples = MaxDecodedMediaBytes / sizeof(float);
         try
         {
-            if (ContainerMediaDecoder.Recognizes(bytes))
-            {
-                var media = ContainerMediaDecoder.Decode(bytes, corsSameOrigin, ct);
-                var first = media.Video?.FrameAt(0);
-                var duration = Math.Max(media.Video?.Duration ?? 0, media.Audio?.Duration ?? 0);
-                return new MediaFetchResult.Loaded(new LoadedMedia(duration, corsSameOrigin)
-                {
-                    Audio = media.Audio,
-                    Video = media.Video,
-                    VideoWidth = first?.IntrinsicWidth ?? 0,
-                    VideoHeight = first?.IntrinsicHeight ?? 0,
-                });
-            }
-
             DecodedAudio audio;
             if (WavDecoder.IsWav(bytes))
             {
@@ -403,6 +426,56 @@ internal sealed partial class ImageFetcher
         private CancellationTokenSource? _segment;
         private bool _linearOnly;
         private PendingVideo? _video;
+        private volatile HtmlMediaElements.ClearKeyLoad? _keys;
+        private volatile ContainerPlayback? _playback;
+
+        private void Signal()
+        {
+            Volatile.Read(ref _arrived).TrySetResult();
+            signal?.Invoke();
+        }
+
+        public async Task<MediaFetchResult> PlayAsync(IRandomAccessByteSource source, bool corsSameOrigin, CancellationToken ct)
+        {
+            try
+            {
+                await using var player = await ContainerMediaDecoder.OpenAsync(source, ct).ConfigureAwait(false);
+                _playback = new ContainerPlayback(corsSameOrigin, () =>
+                {
+                    _hasData = true;
+                    Signal();
+                }, CancelFetch);
+                await _playback.RunAsync(player, ct).ConfigureAwait(false);
+                return new MediaFetchResult.Completed();
+            }
+            catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or NotSupportedException or InvalidOperationException
+                or ArgumentException or ArithmeticException or FormatException or MediaDecodeException)
+            {
+                return new MediaFetchResult.Unsupported();
+            }
+        }
+
+        public async Task<MediaFetchResult> DecodeAsync(byte[] bytes, bool corsSameOrigin, CancellationToken ct)
+        {
+            if (bytes.Length >= 8 && bytes.AsSpan(4, 4).SequenceEqual("ftyp"u8))
+            {
+                _keys = new HtmlMediaElements.ClearKeyLoad(fetch, Signal);
+                if (await _keys.PrepareAsync(bytes, corsSameOrigin, ct).ConfigureAwait(false) is not { } clear)
+                {
+                    return new MediaFetchResult.Unsupported();
+                }
+
+                bytes = clear;
+            }
+
+            if (!ContainerMediaDecoder.Recognizes(bytes))
+            {
+                return DecodeMedia(bytes, corsSameOrigin);
+            }
+
+            await using var source = new RandomAccessStreamByteSource(new MemoryStream(bytes, writable: false));
+            return await PlayAsync(source, corsSameOrigin, ct).ConfigureAwait(false);
+        }
 
         /// <summary>True once the fetch has queued decoded audio or video frames. Any thread.</summary>
         public bool HasData => _hasData;
@@ -414,9 +487,9 @@ internal sealed partial class ImageFetcher
         public StreamingVideo? VideoResource { get; private set; }
 
         /// <summary>True when the resource is attached and no data waits, so the fetch holds up nothing.</summary>
-        public bool IsSettled => (Resource is not null || VideoResource is not null) && !HasQueued;
+        public bool IsSettled => (Resource is not null || VideoResource is not null || _keys?.Waiting == true || _playback?.Attached == true) && !HasQueued;
 
-        public bool HasQueued => !_chunks.IsEmpty || Volatile.Read(ref _video) is not null;
+        public bool HasQueued => !_chunks.IsEmpty || Volatile.Read(ref _video) is not null || _keys?.HasQueued == true || _playback?.HasQueued == true;
 
         /// <summary>Completes when the fetch next queues audio.</summary>
         public Task Arrived => Volatile.Read(ref _arrived).Task;
@@ -513,7 +586,30 @@ internal sealed partial class ImageFetcher
         public bool Drain()
         {
             Volatile.Write(ref _arrived, NewSignal());
-            var moved = false;
+            var moved = _keys?.Pump() == true;
+            if (_playback is { } playback)
+            {
+                var attached = playback.Attached;
+                if (playback.Drain(attached ? HtmlMediaElements.CurrentTime(fetch.Element) : 0))
+                {
+                    if (!attached)
+                    {
+                        HtmlMediaElements.AttachResource(fetch, playback);
+                    }
+
+                    if (!ReferenceEquals(HtmlMediaElements.MediaOf(fetch.Element), playback))
+                    {
+                        CancelFetch();
+                    }
+                    else if (attached)
+                    {
+                        HtmlMediaElements.ResourceChanged(fetch.Element);
+                    }
+
+                    return true;
+                }
+            }
+
             while (_chunks.TryDequeue(out var chunk))
             {
                 moved = true;
@@ -1064,7 +1160,7 @@ internal sealed partial class ImageFetcher
                 MediaFetch.FromUrl request => _owner.FetchMediaAsync(request, stream, cancel.Token),
                 MediaFetch.FromBlob blob when blob.Bytes.Length > _owner._limits.MaxResponseBytes =>
                     Task.FromResult<MediaFetchResult>(new MediaFetchResult.NetworkError()),
-                MediaFetch.FromBlob blob => Task.Run(() => DecodeMedia(blob.Bytes.ToArray(), corsSameOrigin: true, cancel.Token), cancel.Token),
+                MediaFetch.FromBlob blob => Task.Run(() => stream.DecodeAsync(blob.Bytes.ToArray(), corsSameOrigin: true, cancel.Token), cancel.Token),
                 _ => throw new InvalidOperationException(),
             };
             PageLoop.SignalWhenDone(_workQueued, load);

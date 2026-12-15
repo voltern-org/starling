@@ -385,7 +385,7 @@ public sealed class MediaCapabilities
     {
         if (type == MediaDecodingType.MediaSource)
         {
-            return media == "audio" && Dom.Media.MediaSource.IsTypeSupported(contentType);
+            return Dom.Media.MediaSource.IsTypeSupported(contentType);
         }
 
         if (type != MediaDecodingType.File)

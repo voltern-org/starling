@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
+using Starling.Common.Media;
 using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Js.Intrinsics;
@@ -8,28 +9,31 @@ using Starling.Net.Permissions;
 
 namespace Starling.Bindings;
 
-// Starling has no Content Decryption Module, so it supports no Key System. No
-// MediaKeySystemAccess or MediaKeys object can exist, and the EME interfaces
-// that only such objects reach stay unexposed.
 internal static partial class EncryptedMediaBindings
 {
+    private const string ClearKey = "org.w3.clearkey";
+
+    private sealed record Capability(string ContentType, string? Scheme, string Robustness);
+    private sealed record Configuration(string Label, List<string> Types, List<Capability> Audio, List<Capability> Video);
+
     private static readonly FrozenSet<string> MediaKeysRequirements =
         FrozenSet.Create(StringComparer.Ordinal, "required", "optional", "not-allowed");
 
-    // EME §7.1: the attribute holds the MediaKeys that setMediaKeys() attached.
-    private static partial JsValue HTMLMediaElementMediaKeys(JsRealm realm, Element self, JsObject wrapper) => JsValue.Null;
+    private static partial JsValue HTMLMediaElementMediaKeys(JsRealm realm, Element self, JsObject wrapper) =>
+        IdlInterfaces.Wrap(realm, ClearKeyStore.Get(self));
 
-    // EME §7.2 step 2 resolves because both null and undefined convert
-    // to null, which matches the mediaKeys attribute.
     private static partial JsValue HTMLMediaElementSetMediaKeys(JsRealm realm, Element self, JsValue[] args)
     {
-        if (!args[0].IsNullish)
-        {
-            throw new JsThrow(realm.NewTypeError("Failed to execute 'setMediaKeys' on 'HTMLMediaElement': parameter 1 is not of type 'MediaKeys'."));
-        }
+        var keys = args[0].IsNullish ? null : IdlInterfaces.Unwrap<ClearKeyStore>(args[0])
+            ?? throw new JsThrow(realm.NewTypeError("Expected MediaKeys or null."));
+        ClearKeyStore.Set(self, keys);
+        return Resolved(realm, JsValue.Undefined);
+    }
 
+    private static JsValue Resolved(JsRealm realm, JsValue value)
+    {
         var promise = new JsPromise(realm.PromisePrototype);
-        PromiseCtor.Resolve(realm, promise, JsValue.Undefined);
+        PromiseCtor.Resolve(realm, promise, value);
         return JsValue.Object(promise);
     }
 
@@ -38,7 +42,7 @@ internal static partial class EncryptedMediaBindings
     internal static JsValue RequestMediaKeySystemAccess(JsRealm realm, JsValue[] args)
     {
         string keySystem = IdlMarshal.ToDomString(realm, args[0]);
-        int configurations = IdlMarshal.ToSequence(realm, args[1], value => ConvertConfiguration(realm, value)).Count;
+        var configurations = IdlMarshal.ToSequence(realm, args[1], value => ConvertConfiguration(realm, value));
 
         if (!DocumentPermissionsPolicies.IsAllowedToUse(WindowBinding.AssociatedDocument(realm), PolicyControlledFeature.EncryptedMedia))
         {
@@ -50,73 +54,111 @@ internal static partial class EncryptedMediaBindings
             throw new JsThrow(realm.NewTypeError("Failed to execute 'requestMediaKeySystemAccess' on 'Navigator': The keySystem parameter is empty."));
         }
 
-        if (configurations == 0)
+        if (configurations.Count == 0)
         {
             throw new JsThrow(realm.NewTypeError("Failed to execute 'requestMediaKeySystemAccess' on 'Navigator': The supportedConfigurations parameter is empty."));
         }
 
-        // Step 7.1: keySystem is not one of the Key Systems the user agent supports.
+        if (keySystem == ClearKey && configurations.Find(configuration => configuration is not null) is { } selected)
+        {
+            return Resolved(realm, IdlInterfaces.Wrap(realm, selected));
+        }
+
         throw DomExceptionBinding.Throw(realm, "NotSupportedError", $"Unsupported keySystem or supportedConfigurations: '{keySystem}'.");
     }
 
     // Web IDL §3.2.17: MediaKeySystemConfiguration members in lexicographic order.
-    // Only the conversion is observable, so the values are not kept.
-    private static bool ConvertConfiguration(JsRealm realm, JsValue value)
+    private static Configuration? ConvertConfiguration(JsRealm realm, JsValue value)
     {
         var dictionary = IdlMarshal.ToDictionary(realm, value, "MediaKeySystemConfiguration");
-        ConvertCapabilities(realm, IdlMarshal.DictionaryMember(realm, dictionary, "audioCapabilities"));
-        ConvertRequirement(realm, IdlMarshal.DictionaryMember(realm, dictionary, "distinctiveIdentifier"));
-        ConvertStrings(realm, IdlMarshal.DictionaryMember(realm, dictionary, "initDataTypes"));
-        ConvertString(realm, IdlMarshal.DictionaryMember(realm, dictionary, "label"));
-        ConvertRequirement(realm, IdlMarshal.DictionaryMember(realm, dictionary, "persistentState"));
-        ConvertStrings(realm, IdlMarshal.DictionaryMember(realm, dictionary, "sessionTypes"));
-        ConvertCapabilities(realm, IdlMarshal.DictionaryMember(realm, dictionary, "videoCapabilities"));
-        return true;
-    }
-
-    private static void ConvertCapabilities(JsRealm realm, JsValue value)
-    {
-        if (value.IsUndefined)
+        JsValue Member(string name) => IdlMarshal.DictionaryMember(realm, dictionary, name);
+        var audio = ConvertCapabilities(realm, Member("audioCapabilities"));
+        var identifier = ConvertRequirement(realm, Member("distinctiveIdentifier"));
+        var types = ConvertStrings(realm, Member("initDataTypes"));
+        var label = ConvertString(realm, Member("label"));
+        var persistent = ConvertRequirement(realm, Member("persistentState"));
+        var sessionTypes = Member("sessionTypes");
+        var sessions = ConvertStrings(realm, sessionTypes);
+        var video = ConvertCapabilities(realm, Member("videoCapabilities"));
+        var supportedTypes = types.FindAll(type => type is "keyids" or "cenc");
+        if (identifier == "required" || persistent == "required" || (types.Count > 0 && supportedTypes.Count == 0)
+            || (!sessionTypes.IsUndefined && (sessions.Count == 0 || sessions.Exists(type => type != "temporary")))
+            || (audio.Count == 0 && video.Count == 0) || !Filter(audio, "audio/mp4") || !Filter(video, "video/mp4"))
         {
-            return;
+            return null;
         }
 
-        IdlMarshal.ToSequence(realm, value, item =>
+        return new Configuration(label, supportedTypes, audio, video);
+    }
+
+    private static bool Filter(List<Capability> capabilities, string mime)
+    {
+        if (capabilities.Count == 0)
+        {
+            return true;
+        }
+
+        if (capabilities.Exists(capability => capability.ContentType.Length == 0))
+        {
+            return false;
+        }
+
+        capabilities.RemoveAll(capability => !Supported(capability, mime));
+        return capabilities.Count != 0;
+    }
+
+    private static bool Supported(Capability capability, string mime)
+    {
+        var type = capability.ContentType.AsSpan();
+        int separator = type.IndexOf(';');
+        return capability.Robustness.Length == 0 && capability.Scheme is null or "cenc" && separator > 0
+            && type[..separator].Trim().Equals(mime, StringComparison.OrdinalIgnoreCase)
+            && !type[(separator + 1)..].Contains(';') && MediaFormats.CanPlayType(capability.ContentType) == "probably";
+    }
+
+    private static List<Capability> ConvertCapabilities(JsRealm realm, JsValue value) =>
+        value.IsUndefined ? [] : IdlMarshal.ToSequence(realm, value, item =>
         {
             var capability = IdlMarshal.ToDictionary(realm, item, "MediaKeySystemMediaCapability");
-            ConvertString(realm, IdlMarshal.DictionaryMember(realm, capability, "contentType"));
-            if (IdlMarshal.DictionaryMember(realm, capability, "encryptionScheme") is { IsNullish: false } scheme)
+            var type = ConvertString(realm, IdlMarshal.DictionaryMember(realm, capability, "contentType"));
+            var scheme = IdlMarshal.DictionaryMember(realm, capability, "encryptionScheme");
+            return new Capability(type, scheme.IsNullish ? null : IdlMarshal.ToDomString(realm, scheme),
+                ConvertString(realm, IdlMarshal.DictionaryMember(realm, capability, "robustness")));
+        });
+
+    private static string ConvertRequirement(JsRealm realm, JsValue value)
+    {
+        var requirement = value.IsUndefined ? "optional" : IdlMarshal.ToDomString(realm, value);
+        return MediaKeysRequirements.Contains(requirement) ? requirement
+            : throw new JsThrow(realm.NewTypeError("The value is not a valid MediaKeysRequirement."));
+    }
+
+    private static List<string> ConvertStrings(JsRealm realm, JsValue value) =>
+        value.IsUndefined ? [] : IdlMarshal.ToSequence(realm, value, item => IdlMarshal.ToDomString(realm, item));
+
+    private static string ConvertString(JsRealm realm, JsValue value) => value.IsUndefined ? "" : IdlMarshal.ToDomString(realm, value);
+
+    private static JsValue ConfigurationObject(JsRealm realm, Configuration selected)
+    {
+        JsValue Dictionary(params (string Name, JsValue Value)[] entries)
+        {
+            var result = new JsObject(realm.ObjectPrototype);
+            foreach (var (name, value) in entries)
             {
-                IdlMarshal.ToDomString(realm, scheme);
+                result.DefineOwnProperty(name, PropertyDescriptor.Data(value));
             }
 
-            ConvertString(realm, IdlMarshal.DictionaryMember(realm, capability, "robustness"));
-            return true;
-        });
-    }
-
-    private static void ConvertRequirement(JsRealm realm, JsValue value)
-    {
-        if (!value.IsUndefined && !MediaKeysRequirements.Contains(IdlMarshal.ToDomString(realm, value)))
-        {
-            throw new JsThrow(realm.NewTypeError("The value is not a valid MediaKeysRequirement."));
+            return JsValue.Object(result);
         }
-    }
 
-    private static void ConvertStrings(JsRealm realm, JsValue value)
-    {
-        if (!value.IsUndefined)
-        {
-            IdlMarshal.ToSequence(realm, value, item => IdlMarshal.ToDomString(realm, item));
-        }
-    }
+        JsValue Capabilities(List<Capability> capabilities) => JsValue.Object(new JsArray(realm, [.. capabilities.Select(c => Dictionary(
+            ("contentType", JsValue.String(c.ContentType)), ("encryptionScheme", c.Scheme is null ? JsValue.Null : JsValue.String(c.Scheme)),
+            ("robustness", JsValue.String(c.Robustness))))]));
 
-    private static void ConvertString(JsRealm realm, JsValue value)
-    {
-        if (!value.IsUndefined)
-        {
-            IdlMarshal.ToDomString(realm, value);
-        }
+        return Dictionary(("audioCapabilities", Capabilities(selected.Audio)), ("distinctiveIdentifier", JsValue.String("not-allowed")),
+            ("initDataTypes", JsValue.Object(new JsArray(realm, [.. selected.Types.Select(JsValue.String)]))), ("label", JsValue.String(selected.Label)),
+            ("persistentState", JsValue.String("not-allowed")), ("sessionTypes", JsValue.Object(new JsArray(realm, [JsValue.String("temporary")]))),
+            ("videoCapabilities", Capabilities(selected.Video)));
     }
 }
 

@@ -8,7 +8,7 @@ using Starling.Paint.DisplayList;
 
 namespace Starling.Engine;
 
-internal sealed partial class BrowserGpuCompiler(bool transparent) : IRenderDevice<BrowserGpuFrame>
+internal sealed partial class BrowserGpuCompiler(bool transparent, IRenderDevice<BitmapView> fallback) : IRenderDevice<BrowserGpuFrame>
 {
     private readonly GlyphMaskSource _glyphs = new();
     private const int MaxBytes = 128 * 1024 * 1024;
@@ -37,11 +37,33 @@ internal sealed partial class BrowserGpuCompiler(bool transparent) : IRenderDevi
             builder.Import(previous.View);
         }
 
-        builder.Compile(plan, transparent);
+        try
+        {
+            builder.Compile(plan, transparent);
+        }
+        catch (NotSupportedException)
+        {
+            return RasterizeAsync(plan, cancellationToken);
+        }
 
+        return ValueTask.FromResult<IFrameLease<BrowserGpuFrame>>(Lease(plan, frame));
+    }
+
+    private async ValueTask<IFrameLease<BrowserGpuFrame>> RasterizeAsync(RenderPlan plan, CancellationToken cancellationToken)
+    {
+        // Replay the same snapshot in full. Neither the last GPU output nor a partial compile is a damage base.
+        using var bitmap = await fallback.SubmitAsync(plan, null, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var frame = new BrowserGpuFrame(plan.Extent);
+        new Builder(frame, _glyphs, cancellationToken).CopyBitmap(bitmap.View);
+        return Lease(plan, frame);
+    }
+
+    private static FrameLease<BrowserGpuFrame> Lease(RenderPlan plan, BrowserGpuFrame frame)
+    {
         var descriptor = new ImageDescriptor(ImageVersion.Create(), plan.Extent, plan.Scale);
-        return ValueTask.FromResult<IFrameLease<BrowserGpuFrame>>(FrameLease<BrowserGpuFrame>.Create(frame, descriptor,
-            static () => { }, static _ => throw new NotSupportedException("GPU commands have no bitmap storage.")));
+        return FrameLease<BrowserGpuFrame>.Create(frame, descriptor,
+            static () => { }, static _ => throw new NotSupportedException("GPU commands have no bitmap storage."));
     }
 
     private readonly record struct Surface(int Slot, Rect Area);
@@ -60,6 +82,16 @@ internal sealed partial class BrowserGpuCompiler(bool transparent) : IRenderDevi
         private int _sourceBytes;
         private Rect _clip;
         private float _clipRadius;
+
+        public void CopyBitmap(BitmapView bitmap)
+        {
+            _scale = 1;
+            var area = new Rect(0, 0, frame.Width, frame.Height);
+            frame.Passes.Add(new(0, Vector4.Zero));
+            // Source premultiplies straight RGBA in the shader. Bind it twice to avoid a second upload.
+            int slot = Source(new BrowserSource(bitmap.Width, bitmap.Height, bitmap.Rgba.ToArray()));
+            Draw(new Surface(0, area), area, Effect.Source, Vector4.One, first: slot, second: slot, intermediate: true);
+        }
 
         public void Import(BrowserGpuFrame previous)
         {

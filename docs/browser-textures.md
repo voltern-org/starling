@@ -7,7 +7,7 @@ Choose the rendering path when you create the browser:
 | Page content | Factory | What the adapter uploads |
 |---|---|---|
 | General pages | `CreateBrowserTexture` | A full CPU bitmap for each new frame version |
-| Direct GPU playback | `CreateGpuBrowserTexture` or Godot’s `CreateGpuBrowserTextureAsync` | Glyph masks, decoded images, gradient ramps and a white pixel for solid fills |
+| Direct GPU playback | `CreateGpuBrowserTexture` or Godot’s `CreateGpuBrowserTextureAsync` | Glyph masks, decoded images, gradient ramps and a white pixel for solid fills, or a full bitmap on fallback |
 
 ## Check whether the GPU path fits your page
 
@@ -15,7 +15,9 @@ Starling draws into a framework texture. The GPU path handles scaled and transfo
 
 CPU paint remains the reference. GPU antialiasing, resampling, blur, color rounding and projected edges can differ. Check your page on the target device. Complex paths and large groups can exceed the [playback limits](gpu-playback.md#keep-one-ordered-submission-in-flight).
 
-For unsupported drawing operations, `UpdateAsync` throws `NotSupportedException` before drawing. You can keep displaying the previous frame. To switch to CPU rendering, create a new browser.
+When the GPU compiler rejects an operation or exceeds a compilation limit, Starling paints the same frame on the CPU. It clears the output and draws the full bitmap into the existing texture. The page stays live. Starling tries direct playback again for each changed frame.
+
+Fallback still requires a working graphics device and an output within the size limits. `UpdateAsync` reports CPU paint, upload and device errors. See [error recovery](gpu-playback.md#recover-from-errors).
 
 The CPU shapes text, rasterizes individual glyphs, decodes images, prepares path geometry and samples gradient colors into one-dimensional ramps. Starling reuses visible glyph and image textures. A score change can require just one new glyph upload.
 

@@ -107,10 +107,24 @@ internal static partial class MediaSourceBindings
             ? () =>
             {
                 var source = MediaSource.InDedicatedWorker(queueTask, CreateDecoder);
+                source.DecodeContainer = DecodeContainer;
                 WorkerSources.GetOrCreateValue(realm).Add(source);
                 return source;
             }
-    : () => new MediaSource(WindowBinding.AssociatedDocument(realm), CreateDecoder);
+            : () => new MediaSource(WindowBinding.AssociatedDocument(realm), CreateDecoder) { DecodeContainer = DecodeContainer };
+
+    private static (DecodedAudio? Audio, DecodedVideo? Video) DecodeContainer(byte[] bytes)
+    {
+        try
+        {
+            var media = ContainerMediaDecoder.Decode(bytes, true, CancellationToken.None);
+            return (media.Audio, media.Video);
+        }
+        catch (MediaDecodeException ex)
+        {
+            throw new InvalidDataException(ex.Message, ex);
+        }
+    }
 
     /// <summary>The media provider object of a <c>srcObject</c> value that is a Media Source Extensions object, or
     /// null for any other value.</summary>

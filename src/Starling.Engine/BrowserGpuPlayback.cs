@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using Starling.Common.Image;
 
 namespace Starling.Engine;
@@ -35,8 +36,18 @@ public sealed class BrowserGpuFrame
 /// <summary>One per browser and device generation. Call only on the ordered device queue.</summary>
 public sealed class BrowserGpuPlayback<T>(IBrowserGpuDevice<T> device) : IDisposable
 {
+    private sealed class Target(ImageExtent size, T texture)
+    {
+        public ImageExtent Size { get; } = size;
+        public T Texture { get; } = texture;
+        public BrowserGpuFrame.Pass? Contents { get; set; }
+    }
+
+    private enum LayerState { Unset, Pending, Transient, Fresh, Reused }
+
     private readonly Dictionary<BrowserSource, T> _sources = [];
-    private readonly List<(ImageExtent Size, T Texture)> _targets = [];
+    private readonly List<Target> _targets = [];
+    private readonly List<BrowserSource> _previousSources = [];
     private bool _failed;
     private bool _disposed;
 
@@ -61,8 +72,33 @@ public sealed class BrowserGpuPlayback<T>(IBrowserGpuDevice<T> device) : IDispos
         }
 
         Prepare(frame);
+
+        // A scratch slot can hold several unrelated layers during one frame.
+        Span<LayerState> layers = stackalloc LayerState[_targets.Count + 1];
+        layers.Clear();
+        layers[0] = LayerState.Transient;
+        if (_targets.Count != 0)
+        {
+            foreach (var pass in frame.Passes)
+            {
+                layers[pass.Target] = pass.Clear.HasValue && layers[pass.Target] == LayerState.Unset
+                    ? LayerState.Pending : LayerState.Transient;
+            }
+        }
+
         foreach (var pass in frame.Passes)
         {
+            if (layers[pass.Target] == LayerState.Pending)
+            {
+                var target = _targets[pass.Target - 1];
+                layers[pass.Target] = Compare(pass, target.Contents, frame.Sources, layers);
+                target.Contents = pass;
+                if (layers[pass.Target] == LayerState.Reused)
+                {
+                    continue;
+                }
+            }
+
             try
             {
                 device.Begin(pass.Target == 0 ? output : _targets[pass.Target - 1].Texture, pass.Clear);
@@ -77,9 +113,53 @@ public sealed class BrowserGpuPlayback<T>(IBrowserGpuDevice<T> device) : IDispos
             }
         }
 
+        _previousSources.Clear();
+        if (_targets.Count != 0)
+        {
+            for (int slot = 1; slot < layers.Length; slot++)
+            {
+                if (layers[slot] is not (LayerState.Fresh or LayerState.Reused))
+                {
+                    _targets[slot - 1].Contents = null;
+                }
+            }
+
+            _previousSources.AddRange(frame.Sources);
+        }
+
         _failed = false;
 
         T Resolve(int slot) => slot < 0 ? _sources[frame.Sources[~slot]] : slot == 0 ? output : _targets[slot - 1].Texture;
+    }
+
+    private LayerState Compare(BrowserGpuFrame.Pass pass, BrowserGpuFrame.Pass? previous,
+        List<BrowserSource> sources, ReadOnlySpan<LayerState> layers)
+    {
+        bool same = previous != null && previous.Clear == pass.Clear && previous.Draws.Count == pass.Draws.Count;
+        for (int i = 0; i < pass.Draws.Count; i++)
+        {
+            var draw = pass.Draws[i];
+            // Never cache a consumer of the output, a recycled slot or a not-yet-written layer.
+            if ((draw.First >= 0 && layers[draw.First] is not (LayerState.Fresh or LayerState.Reused)) ||
+                (draw.Second >= 0 && layers[draw.Second] is not (LayerState.Fresh or LayerState.Reused)))
+            {
+                return LayerState.Transient;
+            }
+
+            if (same)
+            {
+                var prior = previous!.Draws[i];
+                same = draw.Pipeline == prior.Pipeline &&
+                    SameInput(draw.First, prior.First, layers) && SameInput(draw.Second, prior.Second, layers) &&
+                    MemoryMarshal.AsBytes(draw.Parameters.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(prior.Parameters.AsSpan()));
+            }
+        }
+
+        return same ? LayerState.Reused : LayerState.Fresh;
+
+        bool SameInput(int slot, int prior, ReadOnlySpan<LayerState> states) => slot < 0
+            ? prior < 0 && ReferenceEquals(sources[~slot], _previousSources[~prior])
+            : slot == prior && states[slot] == LayerState.Reused;
     }
 
     private void Prepare(BrowserGpuFrame frame)
@@ -119,7 +199,7 @@ public sealed class BrowserGpuPlayback<T>(IBrowserGpuDevice<T> device) : IDispos
         while (_targets.Count < frame.Targets.Count)
         {
             var size = frame.Targets[_targets.Count];
-            _targets.Add((size, device.CreateTarget(size.Width, size.Height)));
+            _targets.Add(new(size, device.CreateTarget(size.Width, size.Height)));
         }
     }
 
@@ -143,6 +223,7 @@ public sealed class BrowserGpuPlayback<T>(IBrowserGpuDevice<T> device) : IDispos
         }
 
         _sources.Clear();
+        _previousSources.Clear();
         foreach (var target in _targets)
         {
             Release(target.Texture);

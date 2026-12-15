@@ -783,7 +783,7 @@ public static partial class HtmlMediaElements
             return HaveMetadata;
         }
 
-        if ((media.IsComplete && end >= media.Duration) || end - position >= EnoughDataSeconds)
+        if ((media.IsComplete && end >= media.Duration) || end - position >= EnoughDataSeconds || (media.BufferFull && end > position))
         {
             return HaveEnoughData;
         }

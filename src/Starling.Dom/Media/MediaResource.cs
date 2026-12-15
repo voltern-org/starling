@@ -25,6 +25,8 @@ public abstract class MediaResource
     /// <summary>True when no more data will arrive, so playback may end at <see cref="Duration"/>.</summary>
     public abstract bool IsComplete { get; }
 
+    internal virtual bool BufferFull => false;
+
     /// <summary>The ranges of decoded data in seconds, ordered and disjoint.</summary>
     public abstract IReadOnlyList<(double Start, double End)> BufferedRanges { get; }
 
@@ -44,7 +46,7 @@ public abstract class MediaResource
     public virtual bool HasAudioTrack => AudioSpans.Count > 0;
 
     /// <summary>The decoded video track, or null when the resource has none.</summary>
-    public DecodedVideo? Video { get; init; }
+    public virtual DecodedVideo? Video { get; init; }
 
     /// <summary>The video track's width in pixels, or 0 without video.</summary>
     public virtual int VideoWidth { get; init; }
