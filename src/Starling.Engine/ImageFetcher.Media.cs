@@ -17,6 +17,24 @@ internal sealed partial class ImageFetcher
 {
     private static readonly RequestMetadata AudioRequest = RequestMetadata.ScriptApi(RequestDestination.Audio);
     private static readonly RequestMetadata VideoRequest = RequestMetadata.ScriptApi(RequestDestination.Video);
+    private static readonly RequestMetadata TrackRequest = RequestMetadata.ScriptApi(RequestDestination.Track);
+
+    // HTML §4.8.11.11.3 track processing model: a potential-CORS request with the media element's CORS setting.
+    // A response the page cannot read, such as an opaque one, fails like a network error.
+    private async Task<byte[]?> FetchTrackAsync(TrackFetch fetch, CancellationToken ct)
+    {
+        try
+        {
+            var referrer = Js.Hosting.DocumentReferrers.ForElement(fetch.Track);
+            var body = await ReadAsync(fetch.Url, fetch.Cors, referrer, TrackRequest, "*/*", ct).ConfigureAwait(false);
+            return body is { CorsSameOrigin: true } response ? response.Bytes : null;
+        }
+        catch (IOException ex)
+        {
+            ImageFetcherLog.ImageFetchFailed(_log, fetch.Url.ToString(), ex.Message);
+            return null;
+        }
+    }
 
     // Decoded samples a single resource may hold, as 32-bit floats.
     private const long MaxDecodedMediaBytes = 256L * 1024 * 1024;
@@ -695,6 +713,7 @@ internal sealed partial class ImageFetcher
         private readonly Document _document;
         private readonly Action? _workQueued;
         private readonly List<(MediaFetch Fetch, Task<MediaFetchResult> Load, MediaLoad Stream)> _inFlight = [];
+        private readonly List<(TrackFetch Fetch, Task<byte[]?> Load)> _trackFetches = [];
         private bool _detached;
 
         public LiveMedia(ImageFetcher owner, Document document, Action? workQueued)
@@ -707,7 +726,7 @@ internal sealed partial class ImageFetcher
 
         /// <summary>True while a media fetch has not delivered its first data, decoded audio waits, or a media
         /// task waits. A stream that plays while it loads does not count.</summary>
-        public bool HasPendingWork => !_detached && (HasUnsettledFetch() || HtmlMediaElements.HasWork(_document));
+        public bool HasPendingWork => !_detached && (HasUnsettledFetch() || _trackFetches.Count > 0 || HtmlMediaElements.HasWork(_document));
 
         /// <summary>True while a fetch still streams to an element that has not reached
         /// <c>HAVE_ENOUGH_DATA</c>, so its <c>canplaythrough</c> is still to come. It no longer delays
@@ -746,6 +765,7 @@ internal sealed partial class ImageFetcher
             }
 
             var changed = HtmlMediaElements.Pump(_document, ResolveUrl, Start, fire);
+            changed |= PumpTracks(fire);
             for (var i = 0; i < _inFlight.Count;)
             {
                 var (fetch, load, stream) = _inFlight[i];
@@ -787,6 +807,40 @@ internal sealed partial class ImageFetcher
             return changed;
         }
 
+        // Starts the WebVTT fetches that track elements asked for, and ends the finished ones.
+        private bool PumpTracks(Action<Element, string> fire)
+        {
+            var changed = false;
+            while (HtmlMediaElements.TakeTrackFetch(_document, out var fetch) && fetch is not null)
+            {
+                var load = _owner.FetchTrackAsync(fetch, _owner._liveScope.Token);
+                PageLoop.SignalWhenDone(_workQueued, load);
+                _trackFetches.Add((fetch, load));
+                changed = true;
+            }
+
+            for (var i = 0; i < _trackFetches.Count;)
+            {
+                var (fetch, load) = _trackFetches[i];
+                if (!load.IsCompleted)
+                {
+                    i++;
+                    continue;
+                }
+
+                _trackFetches.RemoveAt(i);
+                HtmlMediaElements.FinishTrack(fetch, load.IsCompletedSuccessfully ? load.Result : null);
+                changed = true;
+            }
+
+            if (changed)
+            {
+                HtmlMediaElements.Pump(_document, ResolveUrl, Start, fire);
+            }
+
+            return changed;
+        }
+
         /// <summary>Moves playback to the frame clock time <paramref name="nowMs"/>, then runs the media tasks.</summary>
         public bool Advance(double nowMs, Action<Element, string> fire)
             => !_detached && HtmlMediaElements.Advance(_document, nowMs) | Pump(fire);
@@ -806,6 +860,11 @@ internal sealed partial class ImageFetcher
                 pending.Add(Task.WhenAny(load, stream.Arrived));
             }
 
+            foreach (var (_, load) in _trackFetches)
+            {
+                pending.Add(load);
+            }
+
             return pending.WhenSettled();
         }
 
@@ -813,6 +872,7 @@ internal sealed partial class ImageFetcher
         {
             _detached = true;
             _inFlight.Clear();
+            _trackFetches.Clear();
             HtmlMediaElements.Attach(_document, attach: false, null);
         }
 

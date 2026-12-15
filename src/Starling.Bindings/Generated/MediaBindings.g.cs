@@ -32,6 +32,7 @@ internal static partial class MediaBindings
         InstallVTTCue(realm);
         InstallVTTRegion(realm);
         InstallHTMLMediaElement(realm);
+        InstallHTMLTrackElement(realm);
         InstallHTMLVideoElement(realm);
         IdlInterfaces.RegisterWrapper<AudioTrackList>(realm, (proto, self) => AudioTrackListProperties.Wrap(realm, proto, self));
         IdlInterfaces.RegisterWrapper<TextTrackList>(realm, (proto, self) => TextTrackListProperties.Wrap(realm, proto, self));
@@ -375,6 +376,15 @@ internal static partial class MediaBindings
             IdlMarshal.RequireArguments(realm, args, 1, "HTMLMediaElement", "addTextTrack");
             return HTMLMediaElementAddTextTrack(realm, self, args);
         });
+    }
+
+    private static void InstallHTMLTrackElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLTrackElement");
+        IdlInterfaces.Getter(realm, prototype, "readyState", thisValue =>
+            JsValue.Number(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTrackElement", "readyState").TrackReadyState));
+        IdlInterfaces.Getter(realm, prototype, "track", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTrackElement", "track").TrackTextTrack));
     }
 
     private static void InstallHTMLVideoElement(JsRealm realm)

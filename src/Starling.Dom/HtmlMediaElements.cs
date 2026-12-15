@@ -134,6 +134,8 @@ public static partial class HtmlMediaElements
         // Continuations of the document's load that wait for its media to stop delaying the load event.
         public List<Action> LoadWaiters { get; } = [];
 
+        public Queue<TrackFetch> TrackFetches { get; } = new();
+
         public double NowMs { get; set; }
 
         // Read by audio threads, so they are replaced, never changed.
@@ -216,6 +218,8 @@ public static partial class HtmlMediaElements
 
         public bool PendingTextTrackChange { get; set; }
 
+        public bool DidAutomaticTrackSelection { get; set; }
+
         public List<TextTrackCue> NewlyIntroducedCues { get; } = [];
     }
 
@@ -240,6 +244,13 @@ public static partial class HtmlMediaElements
         Hosts.AddOrUpdate(document, new DocumentMedia(signal));
         foreach (var element in document.ShadowIncludingDescendants().OfType<Element>())
         {
+            // Track elements parsed before the host attached join their media element now, in tree order.
+            if (IsTrackElement(element) && element.ParentNode is Element trackParent && IsMedia(trackParent))
+            {
+                TrackInserted(trackParent, element);
+                continue;
+            }
+
             if (IsMedia(element) && (element.HasAttribute("src") || FirstSource(element) is not null))
             {
                 Load(element);
@@ -255,7 +266,7 @@ public static partial class HtmlMediaElements
 
     /// <summary>True when the document has media work that <see cref="Pump"/> would do now.</summary>
     public static bool HasWork(Document document)
-        => Hosts.TryGetValue(document, out var host) && (host.Tasks.Count > 0 || host.Selections.Count > 0 || host.Removed.Count > 0);
+        => Hosts.TryGetValue(document, out var host) && (host.Tasks.Count > 0 || host.Selections.Count > 0 || host.Removed.Count > 0 || host.TrackFetches.Count > 0);
 
     /// <summary>True while a media element of the document delays its load event (HTML §4.8.11.5). A resource
     /// selection that waits to run counts: HTML sets the element's delaying-the-load-event flag before it awaits a
@@ -806,6 +817,12 @@ public static partial class HtmlMediaElements
     /// <summary>HTML: a <c>src</c> change loads again; a removed media element pauses.</summary>
     internal static void AttributeChanged(Element element, string name)
     {
+        if (IsTrackElement(element))
+        {
+            TrackAttributeChanged(element, name);
+            return;
+        }
+
         if (name == "src" && IsMedia(element) && element.HasAttribute("src") && HostOf(element) is not null)
         {
             Load(element);
@@ -816,6 +833,20 @@ public static partial class HtmlMediaElements
     {
         if (child is not Element element)
         {
+            return;
+        }
+
+        if (IsTrackElement(element) && parent is Element trackParent && IsMedia(trackParent))
+        {
+            if (child.ParentNode == parent)
+            {
+                TrackInserted(trackParent, element);
+            }
+            else
+            {
+                TrackRemoved(trackParent, element);
+            }
+
             return;
         }
 
@@ -1495,6 +1526,10 @@ public static class HtmlMediaElementMembers
         public AudioTrackList MediaAudioTracks => HtmlMediaElements.AudioTracks(element);
 
         public TextTrackList MediaTextTracks => HtmlMediaElements.TextTracks(element);
+
+        public ushort TrackReadyState => HtmlMediaElements.TrackReadyState(element);
+
+        public TextTrack TrackTextTrack => HtmlMediaElements.TrackOf(element);
 
         public string MediaCurrentSrc => HtmlMediaElements.CurrentSrc(element);
 

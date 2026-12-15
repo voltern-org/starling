@@ -212,7 +212,11 @@ public static partial class HtmlMediaElements
         {
             if (events.Exists(e => e.Cue.Track == track))
             {
-                QueueTrackTask(element, state, () => track.DispatchEvent(new Event("cuechange") { IsTrusted = true }));
+                QueueTrackTask(element, state, () =>
+                {
+                    track.DispatchEvent(new Event("cuechange") { IsTrusted = true });
+                    track.TrackElement?.DispatchEvent(new Event("cuechange") { IsTrusted = true });
+                });
             }
         }
 

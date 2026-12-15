@@ -43,15 +43,16 @@ public sealed class TextTrack : EventTarget
         _activeCueList = new TextTrackCueList(_cues, activeOnly: true);
     }
 
-    public TextTrackKind Kind { get; }
+    /// <summary>A <c>track</c> element's attributes change these.</summary>
+    public TextTrackKind Kind { get; internal set; }
 
-    public string Label { get; }
+    public string Label { get; internal set; }
 
     /// <summary>The track's BCP 47 language tag, or empty.</summary>
-    public string Language { get; }
+    public string Language { get; internal set; }
 
-    /// <summary>The track's identifier, or empty when it has none.</summary>
-    public string TextTrackId => "";
+    /// <summary>The <c>id</c> of the track's <c>track</c> element, or empty.</summary>
+    public string TextTrackId { get; internal set; } = "";
 
     /// <summary>Empty: Starling exposes no in-band metadata tracks.</summary>
     public string InBandMetadataTrackDispatchType => "";
@@ -80,6 +81,11 @@ public sealed class TextTrack : EventTarget
             if (MediaElement is { } element)
             {
                 HtmlMediaElements.TextTrackModeChanged(element);
+            }
+
+            if (TrackElement is { } trackElement)
+            {
+                HtmlMediaElements.TrackModeChanged(trackElement);
             }
         }
     }
@@ -123,7 +129,20 @@ public sealed class TextTrack : EventTarget
     /// <summary>The media element whose list of text tracks holds the track, or null.</summary>
     internal Element? MediaElement { get; set; }
 
+    /// <summary>The <c>track</c> element the track corresponds to, or null for a script track.</summary>
+    internal Element? TrackElement { get; init; }
+
     internal IReadOnlyList<TextTrackCue> CuesInOrder => _cues;
+
+    /// <summary>HTML "empty track's text track list of cues", as when a <c>track</c> element's <c>src</c>
+    /// changes.</summary>
+    internal void ClearCues()
+    {
+        foreach (var cue in _cues.ToArray())
+        {
+            Detach(cue);
+        }
+    }
 
     // A cue that leaves its track is no longer active. No exit event fires for it.
     private void Detach(TextTrackCue cue)
@@ -189,4 +208,8 @@ public sealed class TextTrackList : EventTarget
     internal IReadOnlyList<TextTrack> Tracks => _tracks;
 
     internal void Add(TextTrack track) => _tracks.Add(track);
+
+    internal void Insert(int index, TextTrack track) => _tracks.Insert(index, track);
+
+    internal bool Remove(TextTrack track) => _tracks.Remove(track);
 }

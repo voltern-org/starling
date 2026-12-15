@@ -21,6 +21,7 @@
   ],
   "extensions": [
     { "interface": "HTMLMediaElement", "members": ["error", "audioTracks", "currentSrc", "networkState", "buffered", "load", "canPlayType", "readyState", "seeking", "currentTime", "fastSeek", "duration", "paused", "defaultPlaybackRate", "playbackRate", "preservesPitch", "played", "seekable", "ended", "play", "pause", "volume", "muted", "textTracks", "addTextTrack"] },
+    { "interface": "HTMLTrackElement", "members": ["readyState", "track"] },
     { "interface": "HTMLVideoElement", "members": ["videoWidth", "videoHeight", "requestVideoFrameCallback", "cancelVideoFrameCallback"] }
   ],
   "associatedDocumentConstructors": [],
@@ -41,7 +42,8 @@
     "HTMLMediaElement.pause": "MediaPause", "HTMLMediaElement.volume": "MediaVolume", "HTMLMediaElement.muted": "MediaMuted",
     "HTMLVideoElement.videoWidth": "MediaVideoWidth", "HTMLVideoElement.videoHeight": "MediaVideoHeight",
     "HTMLMediaElement.textTracks": "MediaTextTracks", "TextTrack.id": "TextTrackId", "TextTrack.cues": "CueList",
-    "TextTrackCue.id": "CueId", "VTTRegion.id": "RegionId"
+    "TextTrackCue.id": "CueId", "VTTRegion.id": "RegionId",
+    "HTMLTrackElement.readyState": "TrackReadyState", "HTMLTrackElement.track": "TrackTextTrack"
   },
   "notImplemented": ["AudioTrackList.onchange", "AudioTrackList.onaddtrack", "AudioTrackList.onremovetrack",
     "TextTrackList.onchange", "TextTrackList.onaddtrack", "TextTrackList.onremovetrack", "TextTrack.oncuechange",
