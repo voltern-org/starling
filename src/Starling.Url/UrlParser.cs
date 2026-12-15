@@ -18,7 +18,6 @@ namespace Starling.Url;
 /// Known gaps:
 /// <list type="bullet">
 ///   <item>IDNA Punycode (xn--) is not performed. ASCII domains pass through.</item>
-///   <item>IPv6 bracketed literals return an unsupported error.</item>
 ///   <item>Base-URL resolution (relative URLs against a base) is implemented
 ///         for the common cases but not exhaustively spec-compliant.</item>
 /// </list>
@@ -36,7 +35,7 @@ public static class UrlParser
         InvalidHost,
         InvalidPort,
         InvalidCharacter,
-        Unsupported, // e.g. IPv6 bracket literals
+        Unsupported,
     }
 
     /// <summary>Parse an absolute URL. Returns a fully-populated <see cref="Url"/>.</summary>
@@ -516,7 +515,6 @@ public static class UrlParser
 
         private bool InsideBrackets()
         {
-            // IPv6 bracket matching is not implemented yet.
             return _buffer.Length > 0 && _buffer[0] == '[' && !_buffer.ToString().Contains(']');
         }
 
@@ -871,7 +869,6 @@ public static class UrlParser
         private static Result<Url, ParseError> MapHostError(HostParser.Error e) => e switch
         {
             HostParser.Error.Empty => Result<Url, ParseError>.Err(ParseError.MalformedAuthority),
-            HostParser.Error.IPv6NotSupported => Result<Url, ParseError>.Err(ParseError.Unsupported),
             HostParser.Error.InvalidCharacter => Result<Url, ParseError>.Err(ParseError.InvalidCharacter),
             _ => Result<Url, ParseError>.Err(ParseError.InvalidHost),
         };

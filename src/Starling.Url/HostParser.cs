@@ -8,10 +8,8 @@ namespace Starling.Url;
 /// (<see href="https://url.spec.whatwg.org/#host-parsing"/>).
 /// </summary>
 /// <remarks>
-/// Implements the basic decision tree (opaque host vs domain vs IPv4 numeric)
-/// without IDNA Punycode and without IPv6 bracket parsing. Hostnames containing
-/// non-ASCII pass through as-is, which matches what an IDNA-to-ASCII
-/// implementation would do for already-ASCII inputs.
+/// Implements the decision tree of IPv6 address, opaque host, domain and IPv4
+/// number. A domain goes through <see cref="IdnMapping"/> for UTS #46.
 /// </remarks>
 internal static class HostParser
 {
@@ -22,7 +20,7 @@ internal static class HostParser
         Empty,
         IPv4NumberInvalid,
         IPv4TooBig,
-        IPv6NotSupported,
+        IPv6Invalid,
         InvalidCharacter,
     }
 
@@ -44,11 +42,11 @@ internal static class HostParser
             return Result.Fail(Error.Empty);
         }
 
-        // IPv6 literals are not implemented yet.
         if (input[0] == '[')
         {
-            // Return an explicit error so the caller can decide.
-            return Result.Fail(Error.IPv6NotSupported);
+            return input.Length > 1 && input[^1] == ']' && TryParseIPv6(input.AsSpan(1, input.Length - 2), out var address)
+                ? Result.Ok("[" + SerializeIPv6(address) + "]")
+                : Result.Fail(Error.IPv6Invalid);
         }
 
         if (!isSpecial)
@@ -122,6 +120,206 @@ internal static class HostParser
 
         // §4.5 step 9: a domain that ends in a number must be an IPv4 address.
         return EndsInANumber(decoded) ? Result.Fail(Error.IPv4NumberInvalid) : Result.Ok(decoded);
+    }
+
+    // URL §3.5 IPv6 parser.
+    private static bool TryParseIPv6(ReadOnlySpan<char> input, out ushort[] address)
+    {
+        address = new ushort[8];
+        var pieceIndex = 0;
+        int? compress = null;
+        var pointer = 0;
+        if (At(input, pointer) == ':')
+        {
+            if (At(input, pointer + 1) != ':')
+            {
+                return false;
+            }
+
+            pointer += 2;
+            pieceIndex++;
+            compress = pieceIndex;
+        }
+
+        while (pointer < input.Length)
+        {
+            if (pieceIndex == 8)
+            {
+                return false;
+            }
+
+            if (input[pointer] == ':')
+            {
+                if (compress is not null)
+                {
+                    return false;
+                }
+
+                pointer++;
+                pieceIndex++;
+                compress = pieceIndex;
+                continue;
+            }
+
+            var value = 0;
+            var length = 0;
+            while (length < 4 && pointer < input.Length && char.IsAsciiHexDigit(input[pointer]))
+            {
+                var digit = input[pointer];
+                value = (value * 0x10) + (char.IsAsciiDigit(digit) ? digit - '0' : (digit | 0x20) - 'a' + 10);
+                pointer++;
+                length++;
+            }
+
+            if (At(input, pointer) == '.')
+            {
+                if (length == 0 || pieceIndex > 6)
+                {
+                    return false;
+                }
+
+                pointer -= length;
+                var numbersSeen = 0;
+                while (pointer < input.Length)
+                {
+                    if (numbersSeen > 0)
+                    {
+                        if (input[pointer] != '.' || numbersSeen >= 4)
+                        {
+                            return false;
+                        }
+
+                        pointer++;
+                    }
+
+                    if (!char.IsAsciiDigit(At(input, pointer)))
+                    {
+                        return false;
+                    }
+
+                    int? ipv4Piece = null;
+                    while (char.IsAsciiDigit(At(input, pointer)))
+                    {
+                        var number = input[pointer] - '0';
+                        if (ipv4Piece is null)
+                        {
+                            ipv4Piece = number;
+                        }
+                        else if (ipv4Piece == 0)
+                        {
+                            return false;
+                        }
+                        else
+                        {
+                            ipv4Piece = (ipv4Piece * 10) + number;
+                        }
+
+                        if (ipv4Piece > 255)
+                        {
+                            return false;
+                        }
+
+                        pointer++;
+                    }
+
+                    address[pieceIndex] = (ushort)((address[pieceIndex] * 0x100) + ipv4Piece!.Value);
+                    numbersSeen++;
+                    if (numbersSeen is 2 or 4)
+                    {
+                        pieceIndex++;
+                    }
+                }
+
+                if (numbersSeen != 4)
+                {
+                    return false;
+                }
+
+                break;
+            }
+
+            if (At(input, pointer) == ':')
+            {
+                pointer++;
+                if (pointer >= input.Length)
+                {
+                    return false;
+                }
+            }
+            else if (pointer < input.Length)
+            {
+                return false;
+            }
+
+            address[pieceIndex] = (ushort)value;
+            pieceIndex++;
+        }
+
+        if (compress is { } start)
+        {
+            var swaps = pieceIndex - start;
+            pieceIndex = 7;
+            while (pieceIndex != 0 && swaps > 0)
+            {
+                (address[pieceIndex], address[start + swaps - 1]) = (address[start + swaps - 1], address[pieceIndex]);
+                pieceIndex--;
+                swaps--;
+            }
+        }
+        else if (pieceIndex != 8)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static char At(ReadOnlySpan<char> input, int index) => index < input.Length ? input[index] : '\0';
+
+    // URL §3.7 host serializer for an IPv6 address: lowercase hex pieces, with the first
+    // longest run of two or more zero pieces compressed to "::".
+    private static string SerializeIPv6(ReadOnlySpan<ushort> address)
+    {
+        int? compress = null;
+        var longest = 1;
+        for (var i = 0; i < address.Length;)
+        {
+            var run = 0;
+            while (i + run < address.Length && address[i + run] == 0)
+            {
+                run++;
+            }
+
+            if (run > longest)
+            {
+                longest = run;
+                compress = i;
+            }
+
+            i += Math.Max(run, 1);
+        }
+
+        var output = new StringBuilder();
+        for (var i = 0; i < address.Length; i++)
+        {
+            if (compress is { } start && i >= start && i < start + longest)
+            {
+                if (i == start)
+                {
+                    output.Append(i == 0 ? "::" : ":");
+                }
+
+                continue;
+            }
+
+            output.Append(address[i].ToString("x", CultureInfo.InvariantCulture));
+            if (i != 7)
+            {
+                output.Append(':');
+            }
+        }
+
+        return output.ToString();
     }
 
     private static string OpaqueHostString(string input)
