@@ -13,6 +13,15 @@ public abstract record DocumentNavigationRequest
     {
     }
 
+    /// <summary>Reports the committed document to the initiator, or null if the host abandoned the load.</summary>
+    public void Complete(Document? document)
+    {
+        if (this is Load load)
+        {
+            load.Initiator.NavigationCompleted?.Invoke(document);
+        }
+    }
+
     /// <summary>Load <paramref name="Url"/>. <paramref name="Replace"/> replaces the current history entry
     /// instead of adding one. <see cref="Post"/> is the body of a POST form submission.</summary>
     public sealed record Load(string Url, bool Replace) : DocumentNavigationRequest
@@ -53,4 +62,7 @@ public sealed record NavigationInitiator(Url.Origin Origin, Url.Url? Referrer, R
 {
     /// <summary>The initiating document's origin, URL and base URL.</summary>
     public required CreatorEnvironment Creator { get; init; }
+
+    /// <summary>A worker that requested a navigation needs the resulting document, including after redirects.</summary>
+    public Action<Document?>? NavigationCompleted { get; init; }
 }

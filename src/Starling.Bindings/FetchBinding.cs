@@ -275,16 +275,7 @@ public static class FetchBinding
                 }
 
                 var network = result.Value;
-                network.Headers.Guard = HeadersGuard.Immutable;
-                var response = new FetchResponse
-                {
-                    Type = network.Type,
-                    Status = network.Status,
-                    StatusText = network.StatusText,
-                    Headers = network.Headers,
-                    UrlList = network.UrlList,
-                    Opaque = network.Opaque,
-                };
+                var response = ResponseFromNetwork(network);
                 if (network.Body is { } body)
                 {
                     responseBody = FetchBodies.FromNetwork(runtime, network, body, () =>
@@ -357,6 +348,20 @@ public static class FetchBinding
         }
 
         return promise;
+    }
+
+    internal static FetchResponse ResponseFromNetwork(NetworkResponse network)
+    {
+        network.Headers.Guard = HeadersGuard.Immutable;
+        return new FetchResponse
+        {
+            Type = network.Type,
+            Status = network.Status,
+            StatusText = network.StatusText,
+            Headers = network.Headers,
+            UrlList = network.UrlList,
+            Opaque = network.Opaque,
+        };
     }
 
     /// <summary>"Extract" a body that is not a stream: its bytes and Content-Type, if any.</summary>

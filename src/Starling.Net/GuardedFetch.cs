@@ -64,10 +64,11 @@ public static class GuardedFetch
     /// <param name="mode">The element's CORS settings.</param>
     /// <param name="accept">The <c>Accept</c> header.</param>
     /// <param name="metadata">The request's destination, nonce and parser metadata, for the CSP check.</param>
+    /// <param name="cache">The request's cache mode. It applies to HTTP(S) requests only.</param>
     /// <param name="ct">Cancels the fetch, which then throws <see cref="OperationCanceledException"/>.</param>
     public static async Task<Result<SubresourceBody, string>> FetchSubresourceAsync(
         Func<StarlingHttpClient> http, StarlingUrl url, FetchClient client, CorsSettings mode, string accept,
-        RequestMetadata metadata, CancellationToken ct)
+        RequestMetadata metadata, RequestCache cache, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(url);
@@ -107,7 +108,7 @@ public static class GuardedFetch
 
         var request = Request(url, client, accept,
             mode == CorsSettings.NoCors ? RequestMode.NoCors : RequestMode.Cors,
-            mode == CorsSettings.Anonymous ? RequestCredentials.SameOrigin : RequestCredentials.Include, metadata);
+            mode == CorsSettings.Anonymous ? RequestCredentials.SameOrigin : RequestCredentials.Include, metadata, cache);
         var response = await http().FetchSubresourceAsync(request, MaxResponseBytes, ct).ConfigureAwait(false);
         if (response.IsErr)
         {
@@ -166,7 +167,7 @@ public static class GuardedFetch
         }
 
         var request = Request(url, client, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            RequestMode.Navigate, RequestCredentials.Include, metadata) with
+            RequestMode.Navigate, RequestCredentials.Include, metadata, RequestCache.Default) with
         { BlobUrlEntry = blobEntry, ServiceWorker = serviceWorker };
         if (post is not null && (url.IsHttp || url.IsHttps))
         {
@@ -248,7 +249,8 @@ public static class GuardedFetch
     }
 
     private static NetworkRequest Request(
-        StarlingUrl url, FetchClient client, string accept, RequestMode mode, RequestCredentials credentials, RequestMetadata metadata)
+        StarlingUrl url, FetchClient client, string accept, RequestMode mode, RequestCredentials credentials, RequestMetadata metadata,
+        RequestCache cache)
     {
         var headers = new HttpHeaders();
         headers.Set("Accept", accept);
@@ -267,7 +269,7 @@ public static class GuardedFetch
             Trigger = RequestTrigger.Page,
             Credentials = credentials,
             Redirect = RequestRedirect.Follow,
-            Cache = RequestCache.Default,
+            Cache = cache,
             Integrity = "",
             UnsafeRequest = false,
             Keepalive = false,

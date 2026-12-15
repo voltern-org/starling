@@ -436,7 +436,7 @@ internal sealed class ScriptFetcher : IDisposable
         Activity.Current?.SetTag("url", key ?? url.ToString());
 
         var fetched = await GuardedFetch.FetchSubresourceAsync(
-            () => _sharedHttp ??= _httpFactory(), url, client, cors, "*/*", metadata, ct).ConfigureAwait(false);
+            () => _sharedHttp ??= _httpFactory(), url, client, cors, "*/*", metadata, RequestCache.Default, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
             ScriptFetcherLog.ScriptFetchFailed(_log, url.ToString(), fetched.Error);

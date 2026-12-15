@@ -185,7 +185,11 @@ public sealed partial class PageSession : IAsyncDisposable
         _keepalive = new Starling.Net.Fetch.KeepaliveFetches(_http);
         _options = _options with { Keepalive = _keepalive };
         _layout = new PageLayout(null, _diagnostics, _options.Rendering);
-        _engine = new StarlingEngine(_diagnostics, _layout, httpOptions) { CachePersistence = _options.CachePersistence };
+        _engine = new StarlingEngine(_diagnostics, _layout, httpOptions)
+        {
+            CachePersistence = _options.CachePersistence,
+            ServiceWorkerPersistence = _options.ServiceWorkerPersistence,
+        };
         _input = new PageInput(RequirePage, HitTarget, DocumentPoint, PaintStyle, () =>
         {
             RelayoutIfNeeded();
@@ -753,6 +757,7 @@ public sealed partial class PageSession : IAsyncDisposable
                     return pending;
                 },
                 NavigationRequested = NavigationRequestsOf(document),
+                ReplacesClientId = _history.ActiveClientId,
                 OpenTab = RefusePageNavigations ? null : _options.OpenTab,
                 Stop = loading.Document,
                 Tail = steps,
@@ -972,7 +977,12 @@ public sealed partial class PageSession : IAsyncDisposable
     {
         if (ReferenceEquals(document, _loadingDocument) || ReferenceEquals(document, _activeDocument))
         {
+            _scriptNavigation?.Complete(null);
             _scriptNavigation = request;
+        }
+        else
+        {
+            request.Complete(null);
         }
     };
 
@@ -1200,12 +1210,23 @@ public sealed partial class PageSession : IAsyncDisposable
             followed = true;
             if (count == MaxPageNavigationsPerCall)
             {
+                request.Complete(null);
                 _diagnostics.AddConsole(LogLevel.Warning,
                     $"The session stopped following page navigations after {MaxPageNavigationsPerCall} in one call.");
                 break;
             }
 
-            var result = await FollowPageNavigationAsync(request, ct).ConfigureAwait(false);
+            var previous = _page?.Document;
+            Result<PageState, RenderError> result;
+            try
+            {
+                result = await FollowPageNavigationAsync(request, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                request.Complete(ReferenceEquals(previous, _page?.Document) ? null : _page?.Document);
+            }
+
             if (result.IsErr)
             {
                 _diagnostics.AddConsole(LogLevel.Warning, $"Page navigation not loaded: {result.Error.Message}");
@@ -1424,6 +1445,7 @@ public sealed partial class PageSession : IAsyncDisposable
                 }
 
                 _page?.Dispose();
+                _engine.StopUnclaimedServiceWorkers();
                 // Beacons and keepalive fetches outlive the page, as they outlive a closed browser tab.
                 await _keepalive.WhenIdle().ConfigureAwait(false);
             }

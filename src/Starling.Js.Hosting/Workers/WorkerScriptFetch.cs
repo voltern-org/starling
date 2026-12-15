@@ -71,10 +71,12 @@ public static class WorkerScriptFetch
 
     /// <summary>For a <c>blob:</c> URL,
     /// <paramref name="blob"/> is the entry it resolved to when it was
-    /// parsed, or null when it resolved to none. Cancellation throws
+    /// parsed, or null when it resolved to none. <paramref name="cache"/> is the
+    /// cache mode of each HTTP(S) request that reaches the network. Cancellation throws
     /// <see cref="OperationCanceledException"/>.</summary>
     public static async Task<Result<WorkerScript, string>> FetchAsync(
-        StarlingHttpClient http, StarlingUrl url, BlobUrlEntry? blob, FetchClient client, WorkerScriptKind kind, CancellationToken ct)
+        StarlingHttpClient http, StarlingUrl url, BlobUrlEntry? blob, FetchClient client, WorkerScriptKind kind, RequestCache cache,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(url);
@@ -95,7 +97,7 @@ public static class WorkerScriptFetch
         });
         if (kind == WorkerScriptKind.ImportedScript && (url.IsHttp || url.IsHttps))
         {
-            var imported = await GuardedFetch.FetchSubresourceAsync(() => http, url, client, CorsSettings.NoCors, "*/*", metadata, ct).ConfigureAwait(false);
+            var imported = await GuardedFetch.FetchSubresourceAsync(() => http, url, client, CorsSettings.NoCors, "*/*", metadata, cache, ct).ConfigureAwait(false);
             return imported.IsErr ? Fail(imported.Error)
                 : Checked(imported.Value.Url, imported.Value.ContentType, imported.Value.Bytes, kind, null);
         }
@@ -156,7 +158,9 @@ public static class WorkerScriptFetch
                 return Fail($"{current} is not same-origin with {clientOrigin}");
             }
 
-            var result = await http.GetAsync(current, MaxScriptBytes, ct).ConfigureAwait(false);
+            var headers = new HttpHeaders();
+            SetCacheMode(headers, cache);
+            var result = await http.SendLimitedAsync(HttpRequest.Get(current, headers), MaxScriptBytes, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (result.IsErr)
             {
@@ -190,6 +194,19 @@ public static class WorkerScriptFetch
         }
 
         return Fail($"Too many redirects for {url}");
+    }
+
+    // [Fetch] HTTP-network-or-cache fetch: Starling has no HTTP cache, so a cache mode reaches the network only as headers.
+    internal static void SetCacheMode(HttpHeaders headers, RequestCache cache)
+    {
+        if (cache == RequestCache.NoCache)
+        {
+            headers.Set("Cache-Control", "max-age=0");
+        }
+        else if (cache != RequestCache.Default)
+        {
+            throw new ArgumentOutOfRangeException(nameof(cache), cache, "A worker script fetch uses default or no-cache.");
+        }
     }
 
     private sealed record ServedScript(StarlingUrl Url, string? ContentType, byte[] Bytes, HttpHeaders Headers);

@@ -47,14 +47,19 @@ public sealed class ServiceWorkerRecord(StarlingUrl scriptUrl, bool isModule, st
     /// A script stored here runs again when the worker restarts.</summary>
     public ConcurrentDictionary<string, string> ImportedScripts { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The script resource map of a module worker's static imports: serialized
+    /// URL to source. The worker fills it while it installs, and a restarted worker
+    /// loads its imports only from here.</summary>
+    public ConcurrentDictionary<string, string> ModuleScripts { get; } = new(StringComparer.Ordinal);
+
     public ServiceWorkerState State { get; set; } = ServiceWorkerState.Parsed;
 
     public bool SkipWaiting { get; set; }
 }
 
 /// <summary>Service Workers §2.2: one service worker registration. The worker
-/// slots and <see cref="UpdateViaCache"/> are read and written under
-/// <see cref="ServiceWorkerRegistry.Lock"/>.</summary>
+/// slots, <see cref="UpdateViaCache"/> and the navigation preload state are read
+/// and written under <see cref="ServiceWorkerRegistry.Lock"/>.</summary>
 public sealed class ServiceWorkerRegistrationRecord(StorageKey storageKey, StarlingUrl scopeUrl, ServiceWorkerUpdateViaCache updateViaCache)
 {
     public StorageKey StorageKey { get; } = storageKey;
@@ -69,6 +74,16 @@ public sealed class ServiceWorkerRegistrationRecord(StorageKey storageKey, Starl
 
     public ServiceWorkerRecord? Active { get; set; }
 
+    /// <summary>Service Workers "navigation preload enabled flag".</summary>
+    public bool NavigationPreloadEnabled { get; set; }
+
+    /// <summary>Service Workers "navigation preload header value": the value of the
+    /// <c>Service-Worker-Navigation-Preload</c> request header.</summary>
+    public string NavigationPreloadHeaderValue { get; set; } = "true";
+
+    /// <summary>Service Workers "last update check time", or null before the first check.</summary>
+    public DateTimeOffset? LastUpdateCheckTime { get; set; }
+
     /// <summary>Service Workers "Get Newest Worker".</summary>
     public ServiceWorkerRecord? NewestWorker => Installing ?? Waiting ?? Active;
 }
@@ -79,6 +94,59 @@ public sealed class ServiceWorkerRegistrationRecord(StorageKey storageKey, Starl
 public sealed class ServiceWorkerRegistry
 {
     private readonly List<ServiceWorkerRegistrationRecord> _registrations = [];
+    private readonly ServiceWorkerRegistryFile? _file;
+
+    /// <summary>A registry that keeps every registration in memory only.</summary>
+    public ServiceWorkerRegistry()
+    {
+    }
+
+    private ServiceWorkerRegistry(ServiceWorkerRegistryFile file)
+    {
+        _file = file;
+        _registrations.AddRange(file.Read());
+    }
+
+    /// <summary>A registry that writes each registration with an activated worker, and that
+    /// worker's script resources, to a file in <paramref name="directory"/>, and starts from the
+    /// registrations already there. A loaded worker is activated and starts on its first fetch.</summary>
+    /// <param name="directory">The directory; it is created on the first write.</param>
+    public static ServiceWorkerRegistry InDirectory(string directory)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(directory);
+        return new ServiceWorkerRegistry(new ServiceWorkerRegistryFile(Path.Combine(Path.GetFullPath(directory), "service-workers.registry")));
+    }
+
+    /// <summary>Writes every registration whose active worker is activated. A registry in
+    /// memory writes nothing. A write that fails leaves the old file, and the next save retries.</summary>
+    public void Save()
+    {
+        if (_file is null)
+        {
+            return;
+        }
+
+        lock (Lock)
+        {
+            var workers = new List<(ServiceWorkerRegistrationRecord, ServiceWorkerRecord)>();
+            foreach (var registration in _registrations)
+            {
+                if (registration.Active is { State: ServiceWorkerState.Activated } active)
+                {
+                    workers.Add((registration, active));
+                }
+            }
+
+            try
+            {
+                _file.Write(workers);
+            }
+            catch (IOException)
+            {
+                // The registry stays usable in memory.
+            }
+        }
+    }
 
     /// <summary>Guards the map and the mutable state of its records.</summary>
     public Lock Lock { get; } = new();
@@ -106,6 +174,7 @@ public sealed class ServiceWorkerRegistry
             _registrations.Add(registration);
         }
 
+        Save();
         return registration;
     }
 
@@ -113,10 +182,18 @@ public sealed class ServiceWorkerRegistry
     /// another registration has replaced it or it was removed already.</summary>
     public bool Remove(ServiceWorkerRegistrationRecord registration)
     {
+        bool removed;
         lock (Lock)
         {
-            return _registrations.Remove(registration);
+            removed = _registrations.Remove(registration);
         }
+
+        if (removed)
+        {
+            Save();
+        }
+
+        return removed;
     }
 
     /// <summary>True while <paramref name="registration"/> is in the map.</summary>
@@ -149,6 +226,15 @@ public sealed class ServiceWorkerRegistry
         }
 
         return match;
+    }
+
+    /// <summary>Every registration, oldest first.</summary>
+    public IReadOnlyList<ServiceWorkerRegistrationRecord> All()
+    {
+        lock (Lock)
+        {
+            return [.. _registrations];
+        }
     }
 
     /// <summary>The registrations of <paramref name="storageKey"/>, oldest first.</summary>

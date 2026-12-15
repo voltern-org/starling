@@ -72,6 +72,7 @@ public static partial class IFrameBinding
         /// <summary>The client id that the frame's navigation in progress reserved for the
         /// window it creates; null when no navigation reserved one.</summary>
         internal string? ReservedClientId { get; set; }
+        internal string ActiveClientId { get; set; } = "";
         public Element Frame => Context.Frame;
         public Document Document => Context.Document;
         public JsRuntime? Runtime { get; internal set; }
@@ -332,6 +333,7 @@ public static partial class IFrameBinding
     {
         var id = ctx.ReservedClientId ?? Guid.NewGuid().ToString();
         ctx.ReservedClientId = null;
+        ctx.ActiveClientId = id;
         return id;
     }
 
@@ -493,7 +495,7 @@ public static partial class IFrameBinding
         // [URL] Parsing a blob: URL resolves its entry, so a later revocation does not stop the load.
         var blob = ParseUrl(resolved) is { IsBlob: true } blobUrl ? FileApiBinding.Resolve(parentRealm, blobUrl) : null;
         NavigateFrame(parentRealm, frame, parentEnv, resolved, blob, post: null, FrameClient(parentRealm, parentEnv, frame),
-            () => RetryLoad(parentRealm, frame, src));
+            () => RetryLoad(parentRealm, frame, src), completed: null);
     }
 
     // HTML "navigate" for a frame's fetched document. post is the form data of a
@@ -502,7 +504,7 @@ public static partial class IFrameBinding
     // of the page's frame slots.
     private static void NavigateFrame(
         JsRealm parentRealm, Element frame, ParentEnv parentEnv, string resolved, BlobUrlEntry? blob, DocumentPost? post, FetchClient? client,
-        Action retry)
+        Action retry, Action<Document?>? completed)
     {
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
@@ -512,6 +514,7 @@ public static partial class IFrameBinding
             // the frame fires load whether or not the path exists.
             IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
             ShowErrorDocument(EnsureContext(frame), sandboxingFlags);
+            completed?.Invoke(null);
             if (WindowEventLoop.For(parentRealm) is { } errorLoop)
             {
                 // HTML: the frame delays its container's load event until its own load fires.
@@ -535,6 +538,7 @@ public static partial class IFrameBinding
         if (!MayLoad(frame, resolved))
         {
             ShowRefusal(frame, sandboxingFlags);
+            completed?.Invoke(null);
             return;
         }
 
@@ -545,7 +549,7 @@ public static partial class IFrameBinding
 
         var ctx = EnsureContext(frame);
         var resultingClientId = Guid.NewGuid().ToString();
-        ctx.ReservedClientId = resultingClientId;
+        var replacesClientId = ctx.ActiveClientId;
         var parentRuntime = WindowBinding.RuntimeForRealm(parentRealm);
         var loop = WindowEventLoop.For(parentRealm);
         var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
@@ -563,7 +567,7 @@ public static partial class IFrameBinding
             var fetched = Result<DocumentBody, string>.Err("The fetch was aborted.");
             try
             {
-                fetched = await FetchFrameDocumentAsync(client, parentEnv, resolved, blob, post, frame, resultingClientId, token).ConfigureAwait(false);
+                fetched = await FetchFrameDocumentAsync(client, parentEnv, resolved, blob, post, frame, resultingClientId, replacesClientId, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -590,6 +594,7 @@ public static partial class IFrameBinding
                     settled = true;
                     try
                     {
+                        completed?.Invoke(fireLoad && !token.IsCancellationRequested && fetched.IsOk ? ctx.Document : null);
                         if (fireLoad && !token.IsCancellationRequested)
                         {
                             FireLoad(parentRealm, frame);
@@ -614,7 +619,7 @@ public static partial class IFrameBinding
 
                 try
                 {
-                    Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, sandboxingFlags, token, Loaded, () => Finish(fireLoad: false));
+                    Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, resultingClientId, sandboxingFlags, token, Loaded, () => Finish(fireLoad: false));
                 }
                 catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
                 {
@@ -645,7 +650,7 @@ public static partial class IFrameBinding
     // Calls loaded once the frame document has fired load, which can be from a later task.
     private static void Complete(
         JsRealm parentRealm, Element frame, BrowsingContext ctx, ParentEnv parent, string requested,
-        Result<DocumentBody, string> fetched, SandboxingFlagSet sandboxingFlags, CancellationToken lifetime, Action loaded, Action kept)
+        Result<DocumentBody, string> fetched, string resultingClientId, SandboxingFlagSet sandboxingFlags, CancellationToken lifetime, Action loaded, Action kept)
     {
         if (fetched.IsErr)
         {
@@ -698,6 +703,7 @@ public static partial class IFrameBinding
 
                 var requestsOriginAgentCluster = body.Url.IsPotentiallyTrustworthy && EnvironmentOrigins.IsSecureContext(parentRealm)
                     && OriginAgentClusters.Requested(body.Headers);
+                ctx.ReservedClientId = resultingClientId;
                 LoadIntoFrame(ctx, parent, url, document.Content, body.Policies, embedder, PermissionsPolicyHeader.FromResponse(body.Headers),
                     requestsOriginAgentCluster, sandboxingFlags, creatorOrigin: null, lifetime, loaded);
                 break;
@@ -1212,7 +1218,8 @@ public static partial class IFrameBinding
 
         // [URL] Parsing a blob: URL resolves its entry, so a later revocation does not stop the load.
         var blob = ParseUrl(resolved) is { IsBlob: true } blobUrl ? FileApiBinding.Resolve(parentRealm, blobUrl) : null;
-        NavigateFrame(parentRealm, frame, parentEnv, resolved, blob, post: null, FrameClient(parentRealm, parentEnv, frame), () => RetryLoad(parentRealm, frame, src));
+        NavigateFrame(parentRealm, frame, parentEnv, resolved, blob, post: null, FrameClient(parentRealm, parentEnv, frame),
+            () => RetryLoad(parentRealm, frame, src), completed: null);
     }
 
     /// <summary>A change to a frame's <c>name</c> attribute sets its navigable's target name.</summary>
@@ -1354,6 +1361,7 @@ public static partial class IFrameBinding
         var frame = ctx.Frame;
         if (ContainerRealm(ctx) is not { } parentRealm || !Parents.TryGetValue(parentRealm, out var parent))
         {
+            request.Complete(null);
             return;
         }
 
@@ -1398,18 +1406,20 @@ public static partial class IFrameBinding
         var frame = ctx.Frame;
         if (!frame.IsConnected || TryGetContext(frame) != ctx)
         {
+            initiator?.NavigationCompleted?.Invoke(null);
             return;
         }
 
         AbortFrameFetch(frame);
         if (TryNavigateWithoutFetch(parentRealm, frame, parent, url, initialInsertion: false))
         {
+            initiator?.NavigationCompleted?.Invoke(ctx.Document);
             return;
         }
 
         var client = initiator is null ? FrameClient(parentRealm, parent, frame) : InitiatorClient(parentRealm, frame, initiator);
         NavigateFrame(parentRealm, frame, parent, url, blob, post, client,
-            () => NavigateFrameFromScript(parentRealm, ctx, parent, url, blob, post, initiator));
+            () => NavigateFrameFromScript(parentRealm, ctx, parent, url, blob, post, initiator), initiator?.NavigationCompleted);
     }
 
     // A task on the event loop of the frame's container.

@@ -50,6 +50,7 @@ public sealed partial class StarlingEngine
     private readonly CacheStoragePersistence _cachePersistence = new CacheStoragePersistence.InMemory();
     private readonly SessionClipboard _clipboard = new();
     private readonly ServiceWorkerRegistry _serviceWorkers = new();
+    private readonly ServiceWorkerPersistence _serviceWorkerPersistence = new ServiceWorkerPersistence.InMemory();
 
     // Shared across navigations. A cancelled load must not cancel another page's initialization.
     private static readonly Lazy<Task> s_styles = new(() => Task.Run(static () =>
@@ -62,6 +63,27 @@ public sealed partial class StarlingEngine
         RenderServices.PrepareDefaultText(RenderOptions.DefaultFontSize)));
 
     internal SessionClipboard Clipboard => _clipboard;
+
+    // Stops service workers that no open window uses, so none outlives the session that owns the engine.
+    internal void StopUnclaimedServiceWorkers() => Bindings.ServiceWorkerHosting.StopUnclaimed(_serviceWorkers);
+
+    /// <summary>Where the engine keeps its service worker registrations: in memory, the default,
+    /// or in a directory that a later engine reopens. A reopened worker serves its scope's
+    /// navigations before any page of the engine is open. Set <see cref="CachePersistence"/>
+    /// too, so the worker's caches survive with it.</summary>
+    public ServiceWorkerPersistence ServiceWorkerPersistence
+    {
+        get => _serviceWorkerPersistence;
+        init
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            _serviceWorkerPersistence = value;
+            _serviceWorkers = value is ServiceWorkerPersistence.Directory directory
+                ? ServiceWorkerRegistry.InDirectory(directory.Path)
+                : new ServiceWorkerRegistry();
+            Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, TimeProvider.System);
+        }
+    }
 
     /// <summary>Where the engine keeps the Cache API storage of its pages: in memory, the
     /// default, or in a directory that a later engine reopens. Other stores stay in memory.</summary>
@@ -117,7 +139,7 @@ public sealed partial class StarlingEngine
                 ? history.EnterTopLevelDocument(openerPolicy, global::Starling.Url.Origin.Of(fetched.FinalUrl))
                 : history.CrossOriginIsolation,
         };
-        history.EnterDocumentOrigin(state.Origin);
+        history.EnterDocument(state.Origin, state.ClientId);
         return state;
     }
 
@@ -218,6 +240,8 @@ public sealed partial class StarlingEngine
             };
             _httpFactory = () => new StarlingHttpClient(_pageHttpOptions);
         }
+
+        Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, TimeProvider.System);
     }
 
     internal StarlingEngine(ILoggerFactory loggerFactory, PageLayout layout, StarlingHttpClientOptions pageHttpOptions)
@@ -271,7 +295,7 @@ public sealed partial class StarlingEngine
             Result<NavigationResponse, RenderError> loaded;
             using (StarlingTelemetry.Span("engine", "fetch_html"))
             {
-                loaded = await FetchTopLevelDocumentAsync(u, new DocumentRequest.Host(), userActivation: true, options.TopLevelSite, http, ct).ConfigureAwait(false);
+                loaded = await FetchTopLevelDocumentAsync(u, new DocumentRequest.Host(), userActivation: true, options, http, ct).ConfigureAwait(false);
             }
 
             if (loaded.IsErr)
@@ -788,7 +812,7 @@ public sealed partial class StarlingEngine
         {
             fetched = content is DocumentContent.JavaScriptResult javaScriptResult
                 ? Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(JavaScriptResultDocument(parsed.Value, javaScriptResult, request)))
-                : await FetchTopLevelDocumentAsync(parsed.Value, request, userActivation, options.TopLevelSite, http, ct).ConfigureAwait(false);
+                : await FetchTopLevelDocumentAsync(parsed.Value, request, userActivation, options, http, ct).ConfigureAwait(false);
         }
         catch (IOException ex)
         {
@@ -2854,6 +2878,8 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
 
     internal Func<string, SessionHistory>? HistoryForDocument { get; init; }
 
+    internal string ReplacesClientId { get; init; } = "";
+
     /// <summary>Receives the navigations to another document that the top-level page starts.</summary>
     internal Action<DocumentNavigationRequest>? NavigationRequested { get; init; }
 
@@ -2953,6 +2979,12 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// </summary>
     public CacheStoragePersistence CachePersistence { get; init; } = new CacheStoragePersistence.InMemory();
 
+    /// <summary>
+    /// Where a <see cref="PageSession"/> keeps its service worker registrations, as
+    /// <see cref="StarlingEngine.ServiceWorkerPersistence"/> describes. The session reads it once, when it is created.
+    /// </summary>
+    public ServiceWorkerPersistence ServiceWorkerPersistence { get; init; } = new ServiceWorkerPersistence.InMemory();
+
     /// <summary>PageSession binds these factories before the first navigation. Null uses the default CPU services.</summary>
     public RenderServices? Rendering { get; init; }
 
@@ -2969,7 +3001,7 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// <summary>These options without the hooks that belong to one top-level document load, for state that
     /// outlives the load, such as the document's frames. A hook captures the load, and through it the outgoing
     /// page.</summary>
-    internal RenderOptions WithoutLoadHooks() => this with { HistoryForDocument = null, NavigationRequested = null, Stop = null, Tail = null };
+    internal RenderOptions WithoutLoadHooks() => this with { HistoryForDocument = null, ReplacesClientId = "", NavigationRequested = null, Stop = null, Tail = null };
 
     internal Starling.Css.Media.MediaContext MediaFor(LayoutSize viewport) => MediaFor(viewport: viewport, current: null);
 

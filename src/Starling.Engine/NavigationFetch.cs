@@ -24,11 +24,12 @@ public sealed partial class StarlingEngine
     /// <summary>Fetches the document of a top-level navigation: a <c>file:</c> URL reads the
     /// file as HTML, and an HTTP(S) URL is a navigation request. The request names who requested the
     /// document, with the referrer, policy and POST resource to send. userActivation is true when the
-    /// user started this navigation, through the host or a page. A non-null site refuses a URL or redirect
+    /// user started this navigation, through the host or a page. A non-null top-level site refuses a URL or redirect
     /// location of another site.</summary>
     private async Task<Result<NavigationResponse, RenderError>> FetchTopLevelDocumentAsync(
-        StarlingUrl url, DocumentRequest request, bool userActivation, Site? site, StarlingHttpClient http, CancellationToken ct)
+        StarlingUrl url, DocumentRequest request, bool userActivation, RenderOptions options, StarlingHttpClient http, CancellationToken ct)
     {
+        var site = options.TopLevelSite;
         if (request is DocumentRequest.Page { Post: not null } && !url.IsHttp && !url.IsHttps)
         {
             return Result<NavigationResponse, RenderError>.Err(new RenderError($"Cannot post to '{url.Scheme}' URLs."));
@@ -67,7 +68,7 @@ public sealed partial class StarlingEngine
         {
             var clientId = Guid.NewGuid().ToString();
             var fetch = FetchNavigationAsync(url, request, userActivation, site, http,
-                Bindings.ServiceWorkerFetch.ForNavigation(_serviceWorkers, clientId), clientId, ct);
+                Bindings.ServiceWorkerFetch.ForNavigation(_serviceWorkers, clientId, options.ReplacesClientId), clientId, ct);
             if ((url.IsHttp || url.IsHttps) && !fetch.IsCompleted)
             {
                 Starling.Css.Cascade.StyleEngine.PrepareUserAgentStyleSheet(_loggerFactory);

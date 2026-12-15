@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Bindings.Backend;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Hosting;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Intrinsics;
+using Starling.Js.Modules;
+using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Net.Csp;
@@ -41,6 +44,11 @@ internal sealed class ServiceWorkerInstance
 {
     private readonly WorkerThread _thread;
     private readonly TaskCompletionSource<bool> _evaluated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // Events that arrive before the script has run. A module worker's graph loads over
+    // several tasks, so its handlers exist only once evaluation ends.
+    private readonly List<Action> _beforeBoot = [];
+    private bool _booted;
     private volatile ServiceWorkerScope? _scope;
 
     private ServiceWorkerInstance(ServiceWorkerJobs jobs, ServiceWorkerRecord record, ServiceWorkerRegistrationRecord registration, ServiceWorkerStart start)
@@ -74,9 +82,40 @@ internal sealed class ServiceWorkerInstance
     public static ServiceWorkerInstance Start(ServiceWorkerJobs jobs, ServiceWorkerRecord record, ServiceWorkerRegistrationRecord registration, ServiceWorkerStart start)
     {
         var instance = new ServiceWorkerInstance(jobs, record, registration, start);
-        instance._thread.Post(() => instance._evaluated.TrySetResult(instance._scope!.Boot()), null);
+        instance._evaluated.Task.ContinueWith(_ => instance.ReleaseEvents(), CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        instance._thread.Post(() => instance._scope!.Boot(instance._evaluated), null);
         instance._thread.Start();
         return instance;
+    }
+
+    // Queues an event task once the script has run, in arrival order. False when the worker is closing.
+    private bool PostEvent(Action task)
+    {
+        lock (_beforeBoot)
+        {
+            if (!_booted)
+            {
+                _beforeBoot.Add(task);
+                return true;
+            }
+        }
+
+        return _thread.Post(task, null);
+    }
+
+    private void ReleaseEvents()
+    {
+        lock (_beforeBoot)
+        {
+            _booted = true;
+            foreach (var task in _beforeBoot)
+            {
+                _thread.Post(task, null);
+            }
+
+            _beforeBoot.Clear();
+        }
     }
 
     /// <summary>Fires an <c>ExtendableEvent</c> at the global and completes
@@ -95,7 +134,7 @@ internal sealed class ServiceWorkerInstance
     }
 
     public void PostMessage(SerializedMessage message, ServiceWorkerEnvironment source) =>
-        _thread.Post(() => _scope!.Receive(message, source), null);
+        PostEvent(() => _scope!.Receive(message, source));
 
     /// <summary>Service Workers "Handle Fetch": fire <c>fetch</c> at the global and
     /// complete with the handler's decision. A worker that ends first falls back to the network.</summary>
@@ -104,7 +143,7 @@ internal sealed class ServiceWorkerInstance
         var done = new TaskCompletionSource<ServiceWorkerFetchOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         var registration = _thread.Termination.Register(() => done.TrySetResult(new ServiceWorkerFetchOutcome.Fallback()));
         done.Task.ContinueWith(_ => registration.Dispose(), TaskScheduler.Default);
-        if (!_thread.Post(() => _scope!.FireFetch(request, done), null))
+        if (!PostEvent(() => _scope!.FireFetch(request, done)))
         {
             done.TrySetResult(new ServiceWorkerFetchOutcome.Fallback());
         }
@@ -134,6 +173,8 @@ internal sealed partial class ServiceWorkerScope
     private readonly Origin _origin;
     private readonly StarlingUrl _url;
     private readonly TrustedTypePolicyFactory _trustedTypes;
+    private readonly StarlingModuleHost _moduleHost;
+    private readonly ModuleLoader _modules;
     private JsObject? _extendableEventPrototype;
 
     private ServiceWorkerScope(WorkerThread thread, ServiceWorkerJobs jobs, ServiceWorkerRecord record, ServiceWorkerRegistrationRecord registration,
@@ -150,6 +191,12 @@ internal sealed partial class ServiceWorkerScope
         Realm = _runtime.Realm;
         DocumentCsp.Set(_clientDocument, new CspList(CspSelfOrigin.Of(_origin, _url), record.Policies));
         _trustedTypes = new TrustedTypePolicyFactory(() => Policies, static _ => { });
+        // [HTML] HostLoadImportedModule: import() rejects in every service worker, classic or module.
+        _moduleHost = new StarlingModuleHost(() => _url, FetchModule, start.Http, ScriptClient);
+        var modules = new ModuleLoader(_runtime, _moduleHost) { RejectsDynamicImport = true };
+        modules.FetchCompleted = () => thread.Post(() => modules.RunCompletedFetches(), null);
+        _modules = modules;
+
         Environment = new ServiceWorkerEnvironment(Realm, jobs, task => thread.Post(task, null))
         {
             Id = Guid.NewGuid().ToString(),
@@ -187,8 +234,89 @@ internal sealed partial class ServiceWorkerScope
             }));
     }
 
-    /// <summary>Runs the worker's script. False when it did not parse or threw.</summary>
-    public bool Boot() => WorkerRealms.RunClassic(_runtime, _record.Source, _url.ToString(), rethrow: false, compile: null);
+    /// <summary>Runs the worker's script, then completes <paramref name="evaluated"/>:
+    /// false when the script or its module graph did not load, did not parse or threw.</summary>
+    public void Boot(TaskCompletionSource<bool> evaluated)
+    {
+        if (!_record.IsModule)
+        {
+            evaluated.TrySetResult(WorkerRealms.RunClassic(_runtime, _record.Source, _url.ToString(), rethrow: false, compile: null));
+            return;
+        }
+
+        // The graph's fetches finish as tasks of the worker's event loop.
+        _moduleHost.PrimeSource(_url.ToString(), _record.Source);
+        var graph = _modules.FetchScriptGraph(_url.ToString(), hostDefined: null);
+        graph.Loaded.ContinueWith(_ => _thread.Post(() => evaluated.TrySetResult(RunModuleGraph(graph)), null),
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private bool RunModuleGraph(ModuleScriptGraph graph)
+    {
+        if (!graph.Fetched)
+        {
+            _jobs.Console(ConsoleLevel.Error, $"Service worker module graph of {_url} failed to load.");
+            return false;
+        }
+
+        try
+        {
+            _modules.EvaluateScriptGraph(graph);
+            return true;
+        }
+        catch (JsThrow ex)
+        {
+            ErrorReporting.Report(Realm, ex.Value, ex, "Uncaught");
+        }
+        catch (JsParseException ex)
+        {
+            ErrorReporting.ReportParseError(Realm, ex, _url.ToString());
+        }
+
+        return false;
+    }
+
+    // HTML "fetch a single module script" for a module service worker. While the
+    // worker installs, the graph's imports go to the network and into the script
+    // resource map. After that, only the map answers.
+    private async Task<string?> FetchModule(StarlingUrl url, ModuleType type, CancellationToken ct)
+    {
+        var key = url.ToString();
+        if (_record.ModuleScripts.TryGetValue(key, out var stored))
+        {
+            return stored;
+        }
+
+        bool installing;
+        lock (_jobs.Registry.Lock)
+        {
+            installing = _record.State is ServiceWorkerState.Parsed or ServiceWorkerState.Installing;
+        }
+
+        // [HTML] "module type allowed": a CSS module script needs a window.
+        if (!installing || type == ModuleType.Css)
+        {
+            return null;
+        }
+
+        var kind = type == ModuleType.Json ? WorkerScriptKind.ImportedJsonModule : WorkerScriptKind.ImportedModule;
+        var cache = _jobs.ImportsCacheMode(_registration, _start.Http.TimeProvider);
+        var fetched = await WorkerScriptFetch.FetchAsync(_start.Http, url, null, ScriptClient(), kind, cache, ct).ConfigureAwait(false);
+        if (fetched.IsErr)
+        {
+            return null;
+        }
+
+        _record.ModuleScripts.TryAdd(key, fetched.Value.Source);
+        return fetched.Value.Source;
+    }
+
+    // The client of the worker's own script requests, which no service worker intercepts.
+    private FetchClient ScriptClient() =>
+        new(_url, _origin, Policies, EnvironmentLocalFiles.Of(Realm, _clientDocument), new LiveReferrerPolicy(ReferrerPolicy.Unset))
+        {
+            ServiceWorker = null,
+        };
 
     public void Exit()
     {
@@ -250,7 +378,7 @@ internal sealed partial class ServiceWorkerScope
         var location = new WorkerLocation(_url);
         WorkerRealms.DefineScopeMembers(realm, scopeProto, () => location, _start.Navigator, isSecureContext: true, _trustedTypes,
             _start.Caches.ForKey(_registration.StorageKey), ImportScripts);
-        ServiceWorkerBinding.InstallInterfaces(realm);
+        ServiceWorkerBinding.InstallWorkerContainer(Environment, () => _url);
         InstallExtendableEvent(realm);
         InstallClientInterfaces(realm);
 
@@ -363,6 +491,11 @@ internal sealed partial class ServiceWorkerScope
     private void ImportScripts(JsValue[] args)
     {
         var realm = Realm;
+        if (_record.IsModule)
+        {
+            throw new JsThrow(realm.NewTypeError("importScripts() is not available in module service workers."));
+        }
+
         var urls = new List<StarlingUrl>(args.Length);
         foreach (var arg in args)
         {
@@ -393,11 +526,8 @@ internal sealed partial class ServiceWorkerScope
                         $"Failed to execute 'importScripts': {key} was not imported while the service worker installed.");
                 }
 
-                var client = new FetchClient(_url, _origin, Policies, EnvironmentLocalFiles.Of(realm, _clientDocument), new LiveReferrerPolicy(ReferrerPolicy.Unset))
-                {
-                    ServiceWorker = null,
-                };
-                var fetched = WorkerScriptFetch.FetchAsync(_start.Http, url, null, client, WorkerScriptKind.ImportedScript, _thread.Termination)
+                var cache = _jobs.ImportsCacheMode(_registration, _start.Http.TimeProvider);
+                var fetched = WorkerScriptFetch.FetchAsync(_start.Http, url, null, ScriptClient(), WorkerScriptKind.ImportedScript, cache, _thread.Termination)
                     .GetAwaiter().GetResult();
                 if (fetched.IsErr)
                 {

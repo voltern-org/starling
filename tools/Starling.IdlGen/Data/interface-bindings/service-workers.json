@@ -21,6 +21,10 @@
       "implementation": "ServiceWorkerContainerHandle",
       "parent": "EventTarget",
       "allowMissingParent": true
+    },
+    {
+      "name": "NavigationPreloadManager",
+      "implementation": "NavigationPreloadManagerHandle"
     }
   ],
   "extensions": [],
@@ -32,10 +36,13 @@
     "ServiceWorkerContainer.ready",
     "ServiceWorkerContainer.register",
     "ServiceWorkerContainer.getRegistration",
-    "ServiceWorkerContainer.getRegistrations"
+    "ServiceWorkerContainer.getRegistrations",
+    "NavigationPreloadManager.enable",
+    "NavigationPreloadManager.disable",
+    "NavigationPreloadManager.setHeaderValue",
+    "NavigationPreloadManager.getState"
   ],
   "notImplemented": [
-    "ServiceWorkerRegistration.navigationPreload",
     "ServiceWorkerContainer.onmessage",
     "ServiceWorkerContainer.onmessageerror",
     "ServiceWorker.onstatechange",

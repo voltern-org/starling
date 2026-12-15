@@ -6,6 +6,8 @@ using Starling.Common.Diagnostics;
 using Starling.Common.Image;
 using Starling.Dom;
 using Starling.Js.Hosting;
+using Starling.Js.Hosting.Caches;
+using Starling.Js.Hosting.Workers;
 using Starling.Net;
 using Starling.Net.Http.Cookies;
 
@@ -17,7 +19,9 @@ namespace Starling.Engine;
 /// </summary>
 public sealed class BrowserSession : IDisposable
 {
-    private readonly StarlingEngine _engine;
+    private readonly Lazy<StarlingEngine> _engine;
+    private readonly CacheStoragePersistence _cachePersistence = new CacheStoragePersistence.InMemory();
+    private readonly ServiceWorkerPersistence _serviceWorkerPersistence = new ServiceWorkerPersistence.InMemory();
     private readonly ILoggerFactory _loggerFactory;
     private readonly StarlingHttpClient _http;
     private readonly Lock _commitLock = new();
@@ -41,7 +45,28 @@ public sealed class BrowserSession : IDisposable
             LoggerFactory = _loggerFactory,
         };
         _http = new StarlingHttpClient(httpOptions);
-        _engine = new StarlingEngine(_loggerFactory, new Starling.Paint.PageLayout(null, _loggerFactory, null), httpOptions);
+        // Built on first use, so the persistence init properties apply to it.
+        _engine = new Lazy<StarlingEngine>(() => new StarlingEngine(_loggerFactory, new Starling.Paint.PageLayout(null, _loggerFactory, null), httpOptions)
+        {
+            CachePersistence = _cachePersistence,
+            ServiceWorkerPersistence = _serviceWorkerPersistence,
+        }, LazyThreadSafetyMode.ExecutionAndPublication);
+    }
+
+    /// <summary>Where the session keeps the Cache API storage of its pages, as
+    /// <see cref="StarlingEngine.CachePersistence"/> describes. In memory unless set.</summary>
+    public CacheStoragePersistence CachePersistence
+    {
+        get => _cachePersistence;
+        init => _cachePersistence = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
+    /// <summary>Where the session keeps its service worker registrations, as
+    /// <see cref="StarlingEngine.ServiceWorkerPersistence"/> describes. In memory unless set.</summary>
+    public ServiceWorkerPersistence ServiceWorkerPersistence
+    {
+        get => _serviceWorkerPersistence;
+        init => _serviceWorkerPersistence = value ?? throw new ArgumentNullException(nameof(value));
     }
 
     public SessionHistory History { get; private set; } = new(SessionHistory.DefaultMaxEntries);
@@ -73,7 +98,7 @@ public sealed class BrowserSession : IDisposable
                 History = pending;
             }
         }
-        return (options with { HistoryForDocument = OpenDocument }, Commit);
+        return (options with { HistoryForDocument = OpenDocument, ReplacesClientId = History.ActiveClientId }, Commit);
     }
 
     private (string Url, DocumentRequest Request, RenderOptions Options) BeginTraversal(RenderOptions options, Func<SessionHistory, string> move)
@@ -83,7 +108,7 @@ public sealed class BrowserSession : IDisposable
             var pending = History.Fork();
             var url = move(pending);
             History = pending;
-            return (url, pending.CurrentEntry.Request, options with { HistoryForDocument = _ => pending });
+            return (url, pending.CurrentEntry.Request, options with { HistoryForDocument = _ => pending, ReplacesClientId = pending.ActiveClientId });
         }
     }
 
@@ -96,7 +121,7 @@ public sealed class BrowserSession : IDisposable
         return await TrackAsync("navigate", url, async () =>
         {
             var navigation = BeginNavigation(options, new DocumentRequest.Host());
-            var result = await _engine.RenderAsync(url, navigation.Options, outputPath, ct).ConfigureAwait(false);
+            var result = await _engine.Value.RenderAsync(url, navigation.Options, outputPath, ct).ConfigureAwait(false);
             if (result.IsOk)
             {
                 navigation.Commit();
@@ -129,7 +154,7 @@ public sealed class BrowserSession : IDisposable
             new DocumentRequest.Host(),
             options,
             onFirstPaint,
-            (navigationOptions, onCommit) => _engine.LayoutPageAsync(url, navigationOptions, ct, sharedHttp: _http, onFirstPaint: onCommit));
+            (navigationOptions, onCommit) => _engine.Value.LayoutPageAsync(url, navigationOptions, ct, sharedHttp: _http, onFirstPaint: onCommit));
 
     /// <summary>
     /// Navigates by posting a form to <paramref name="url"/>, with the same
@@ -153,7 +178,7 @@ public sealed class BrowserSession : IDisposable
             },
             options,
             onFirstPaint,
-            (navigationOptions, onCommit) => _engine.LayoutPostedPageAsync(url, post, initiator, navigationOptions, _http, onCommit, ct));
+            (navigationOptions, onCommit) => _engine.Value.LayoutPostedPageAsync(url, post, initiator, navigationOptions, _http, onCommit, ct));
 
     /// <summary>
     /// Follows a link or GET form of the shown page, with the same history commit as
@@ -172,7 +197,7 @@ public sealed class BrowserSession : IDisposable
             new DocumentRequest.Page(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy) { Creator = initiator.Creator },
             options,
             onFirstPaint,
-            (navigationOptions, onCommit) => _engine.LayoutFollowedPageAsync(url, initiator, navigationOptions, _http, onCommit, ct));
+            (navigationOptions, onCommit) => _engine.Value.LayoutFollowedPageAsync(url, initiator, navigationOptions, _http, onCommit, ct));
 
     /// <summary>Loads a user activation from another tab with its original document request.</summary>
     public Task<Result<LaidOutPage, RenderError>> OpenTabAsync(TabNavigation request, RenderOptions options,
@@ -180,7 +205,7 @@ public sealed class BrowserSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         return NavigateWithHistoryAsync("open tab", request.Url, request.Request, options, onFirstPaint,
-            (navigationOptions, onCommit) => _engine.LayoutHistoryEntryAsync(request.Url, request.Request, navigationOptions, _http, onCommit, ct));
+            (navigationOptions, onCommit) => _engine.Value.LayoutHistoryEntryAsync(request.Url, request.Request, navigationOptions, _http, onCommit, ct));
     }
 
     private async Task<Result<LaidOutPage, RenderError>> NavigateWithHistoryAsync(
@@ -233,7 +258,7 @@ public sealed class BrowserSession : IDisposable
         var document = BeginDocument();
         var (url, request, traversal) = BeginTraversal(WithPageNavigations(options, document), static h => h.Back());
         CommitDocument(document);
-        return TrackAsync("back", url, () => _engine.LayoutHistoryEntryAsync(url, request, traversal, _http, onFirstPaint, ct));
+        return TrackAsync("back", url, () => _engine.Value.LayoutHistoryEntryAsync(url, request, traversal, _http, onFirstPaint, ct));
     }
 
     public Task<Result<LaidOutPage, RenderError>> ForwardInteractiveAsync(
@@ -244,7 +269,7 @@ public sealed class BrowserSession : IDisposable
         var document = BeginDocument();
         var (url, request, traversal) = BeginTraversal(WithPageNavigations(options, document), static h => h.Forward());
         CommitDocument(document);
-        return TrackAsync("forward", url, () => _engine.LayoutHistoryEntryAsync(url, request, traversal, _http, onFirstPaint, ct));
+        return TrackAsync("forward", url, () => _engine.Value.LayoutHistoryEntryAsync(url, request, traversal, _http, onFirstPaint, ct));
     }
 
     public Task<Result<LaidOutPage, RenderError>> ReloadInteractiveAsync(
@@ -255,7 +280,7 @@ public sealed class BrowserSession : IDisposable
         var document = BeginDocument();
         var (url, request, traversal) = BeginTraversal(WithPageNavigations(options, document), static h => h.Reload());
         CommitDocument(document);
-        return TrackAsync("reload", url, () => _engine.LayoutHistoryEntryAsync(url, request, traversal, _http, onFirstPaint, ct));
+        return TrackAsync("reload", url, () => _engine.Value.LayoutHistoryEntryAsync(url, request, traversal, _http, onFirstPaint, ct));
     }
 
     /// <summary>
@@ -278,6 +303,7 @@ public sealed class BrowserSession : IDisposable
         {
             if (count == PageNavigations.MaxPerCall)
             {
+                request.Complete(null);
                 BrowserSessionLog.NavigationLimit(_log, PageNavigations.MaxPerCall);
                 break;
             }
@@ -287,12 +313,24 @@ public sealed class BrowserSession : IDisposable
             {
                 // HTML "navigate": a navigation that yields no document aborts the page's ongoing navigation.
                 shown.Scripting?.NavigationFailed();
+                request.Complete(null);
                 outcome = Result<LaidOutPage, RenderError>.Err(new RenderError(plan.Error));
                 BrowserSessionLog.NavigationFailed(_log, "page navigation", plan.Error);
                 continue;
             }
 
-            var loaded = await LoadPlannedAsync(shown, plan.Value, options, ct).ConfigureAwait(false);
+            Result<LaidOutPage, RenderError> loaded;
+            try
+            {
+                loaded = await LoadPlannedAsync(shown, plan.Value, options, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                request.Complete(null);
+                throw;
+            }
+
+            request.Complete(loaded.IsOk ? loaded.Value.Document : null);
             if (loaded.IsErr)
             {
                 outcome = Result<LaidOutPage, RenderError>.Err(loaded.Error);
@@ -325,6 +363,7 @@ public sealed class BrowserSession : IDisposable
             outgoing.Scripting?.FireBeforeUnload();
             var loadOptions = WithPageNavigations(options, document) with
             {
+                ReplacesClientId = History.ActiveClientId,
                 HistoryForDocument = _ =>
                 {
                     unloaded = true;
@@ -333,7 +372,7 @@ public sealed class BrowserSession : IDisposable
                 },
             };
             LaidOutPage? firstPaint = null;
-            var result = await _engine.NavigateDocumentAsync(url, pending.CurrentEntry.Request, plan.Content, plan.UserActivation, loadOptions, _http,
+            var result = await _engine.Value.NavigateDocumentAsync(url, pending.CurrentEntry.Request, plan.Content, plan.UserActivation, loadOptions, _http,
                 page => firstPaint = page, ct).ConfigureAwait(false);
             var page = result.IsOk && result.Value is DocumentLoad.Page loadedPage ? loadedPage.Laid : null;
             if (firstPaint is not null && !ReferenceEquals(firstPaint, page))
@@ -403,7 +442,12 @@ public sealed class BrowserSession : IDisposable
             {
                 if (ReferenceEquals(document, _loadingDocument) || ReferenceEquals(document, _activeDocument))
                 {
+                    _scriptNavigation?.Complete(null);
                     _scriptNavigation = request;
+                }
+                else
+                {
+                    request.Complete(null);
                 }
             }
         },
@@ -416,7 +460,7 @@ public sealed class BrowserSession : IDisposable
     /// and disposes the old one. See <see cref="StarlingEngine.RelayoutPage"/>.
     /// </summary>
     public LaidOutPage RelayoutCurrent(LaidOutPage page, RenderOptions options)
-        => _engine.RelayoutPage(page, options);
+        => _engine.Value.RelayoutPage(page, options);
 
     /// <summary>Runs one rendering opportunity at the elapsed milliseconds since navigation. Returns true
     /// when script or an animation needs a new frame, including the final sample of a transition.</summary>
@@ -426,7 +470,7 @@ public sealed class BrowserSession : IDisposable
         var animating = HasActiveAnimations(page);
         var before = page.Document.MutationVersion;
         var changed = page.Scripting?.PumpFrame(elapsedMs, page.Viewport.Height) == true;
-        _engine.PrepareAnimationFrame(page, elapsedMs, advanceClock: page.Scripting is null);
+        _engine.Value.PrepareAnimationFrame(page, elapsedMs, advanceClock: page.Scripting is null);
         return changed || before != page.Document.MutationVersion || animating || HasActiveAnimations(page);
     }
 
@@ -434,11 +478,11 @@ public sealed class BrowserSession : IDisposable
     /// <paramref name="nowMs"/> (and import script animations) so the next
     /// render samples the animated values.</summary>
     public void PrepareAnimationFrame(LaidOutPage page, long nowMs)
-        => _engine.PrepareAnimationFrame(page, nowMs);
+        => _engine.Value.PrepareAnimationFrame(page, nowMs);
 
     /// <summary>True while the page has an in-flight animation or transition.</summary>
     public bool HasActiveAnimations(LaidOutPage page)
-        => _engine.HasActiveAnimations(page);
+        => _engine.Value.HasActiveAnimations(page);
 
     /// <summary>
     /// Capture <paramref name="page"/> to a PNG at <paramref name="outputPath"/>.
@@ -447,13 +491,13 @@ public sealed class BrowserSession : IDisposable
     /// marshal to the UI thread.
     /// </summary>
     public RenderOutcome CaptureToPng(LaidOutPage page, string outputPath, long nowMs = 0, bool fullPage = true)
-        => _engine.CaptureToPng(page, outputPath, nowMs, fullPage);
+        => _engine.Value.CaptureToPng(page, outputPath, nowMs, fullPage);
 
     public IFrameLease<BitmapView> AcquireViewport(LaidOutPage page, float scale, ViewportEditing? editing, ScrollbarMode scrollbars)
-        => _engine.AcquireViewport(page, scale, editing, scrollbars);
+        => _engine.Value.AcquireViewport(page, scale, editing, scrollbars);
 
     public Paint.RenderPlan PlanViewport(LaidOutPage page, float scale, ViewportEditing? editing, ScrollbarMode scrollbars)
-        => _engine.PlanViewport(page, scale, editing, scrollbars);
+        => _engine.Value.PlanViewport(page, scale, editing, scrollbars);
 
     public Task<Result<RenderOutcome, RenderError>> BackAsync(
         RenderOptions options,
@@ -461,7 +505,7 @@ public sealed class BrowserSession : IDisposable
         CancellationToken ct = default)
     {
         var (url, _, traversal) = BeginTraversal(options, static h => h.Back());
-        return TrackAsync("back", url, () => _engine.RenderAsync(url, traversal, outputPath, ct));
+        return TrackAsync("back", url, () => _engine.Value.RenderAsync(url, traversal, outputPath, ct));
     }
 
     public Task<Result<RenderOutcome, RenderError>> ForwardAsync(
@@ -470,7 +514,7 @@ public sealed class BrowserSession : IDisposable
         CancellationToken ct = default)
     {
         var (url, _, traversal) = BeginTraversal(options, static h => h.Forward());
-        return TrackAsync("forward", url, () => _engine.RenderAsync(url, traversal, outputPath, ct));
+        return TrackAsync("forward", url, () => _engine.Value.RenderAsync(url, traversal, outputPath, ct));
     }
 
     public Task<Result<RenderOutcome, RenderError>> ReloadAsync(
@@ -479,7 +523,7 @@ public sealed class BrowserSession : IDisposable
         CancellationToken ct = default)
     {
         var (url, _, traversal) = BeginTraversal(options, static h => h.Reload());
-        return TrackAsync("reload", url, () => _engine.RenderAsync(url, traversal, outputPath, ct));
+        return TrackAsync("reload", url, () => _engine.Value.RenderAsync(url, traversal, outputPath, ct));
     }
 
     public void Dispose()
@@ -487,6 +531,12 @@ public sealed class BrowserSession : IDisposable
         // Tear down the session-scoped client and its live connections. Pages
         // returned by interactive navigations do not own this client (they were
         // handed null), so disposing here is the single owning release.
+        // A service worker that no page uses, such as one a failed navigation started, stops with the session.
+        if (_engine.IsValueCreated)
+        {
+            _engine.Value.StopUnclaimedServiceWorkers();
+        }
+
         _http.Dispose();
     }
 

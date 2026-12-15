@@ -4,8 +4,9 @@ using Starling.Js.Hosting;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
-using Starling.Net.Fetch;
 using Starling.Net.Csp;
+using Starling.Net.Fetch;
+using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
 using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
 
@@ -23,15 +24,20 @@ internal enum ServiceWorkerJobKind
 /// <summary>The error a job promise rejects with: <c>TypeError</c> or a <c>DOMException</c> name.</summary>
 internal sealed record ServiceWorkerJobError(string Name, string Message);
 
-/// <summary>Service Workers §2.4: one job, and the promise of the environment that scheduled it.</summary>
+/// <summary>The environment that scheduled a job, and the job promise of its realm.
+/// Only the environment's thread settles the promise.</summary>
+internal sealed record ServiceWorkerJobRequester(ServiceWorkerEnvironment Client, JsPromise Promise);
+
+/// <summary>Service Workers §2.4: one job.</summary>
 internal sealed class ServiceWorkerJob
 {
     public required ServiceWorkerJobKind Kind { get; init; }
 
-    public required ServiceWorkerEnvironment Client { get; init; }
+    /// <summary>Null for a Soft Update, which has no client and no promise.</summary>
+    public required ServiceWorkerJobRequester? Requester { get; init; }
 
-    /// <summary>A promise of <see cref="Client"/>'s realm. Only its thread settles it.</summary>
-    public required JsPromise Promise { get; init; }
+    /// <summary>What starts the job's worker, or null when nothing can fetch its script.</summary>
+    public required ServiceWorkerStart? Start { get; init; }
 
     public required StorageKey StorageKey { get; init; }
 
@@ -59,7 +65,10 @@ internal sealed class ServiceWorkerJobs
     private static readonly ConditionalWeakTable<ServiceWorkerRegistry, ServiceWorkerJobs> All = [];
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
 
-    private readonly SemaphoreSlim _queue = new(1, 1);
+    // Service Workers "stale": the last update check is older than this.
+    private static readonly TimeSpan StaleAfter = TimeSpan.FromHours(24);
+
+    private Task _queueTail = Task.CompletedTask;
     private readonly Lock _lock = new();
     private readonly List<ServiceWorkerEnvironment> _environments = [];
     private readonly Dictionary<ServiceWorkerRecord, ServiceWorkerRegistrationRecord> _containing = [];
@@ -77,10 +86,31 @@ internal sealed class ServiceWorkerJobs
     // Registrations removed from the map that a client still uses.
     private readonly HashSet<ServiceWorkerRegistrationRecord> _uninstalling = [];
     private int _clients;
+    private object? _navigation;
 
-    private ServiceWorkerJobs(ServiceWorkerRegistry registry) => Registry = registry;
+    private ServiceWorkerJobs(ServiceWorkerRegistry registry)
+    {
+        Registry = registry;
+
+        // A registry read from a directory already holds active workers that no update job made.
+        foreach (var registration in registry.All())
+        {
+            if (registration.Active is { } active)
+            {
+                _containing[active] = registration;
+            }
+        }
+    }
 
     public ServiceWorkerRegistry Registry { get; }
+
+    /// <summary>How a worker starts while no window of the host is open; null sends such a
+    /// navigation to the network. <see cref="ServiceWorkerHosting.UseHost"/> sets it.</summary>
+    internal ServiceWorkerHost? Host { get; set; }
+
+    // A worker that a navigation started with host resources stops this long after the
+    // navigation's fetch ends, unless a client has appeared. Chromium's idle timeout is 30 seconds.
+    internal static readonly TimeSpan UnclaimedGrace = TimeSpan.FromSeconds(30);
 
     public static ServiceWorkerJobs For(ServiceWorkerRegistry registry) => All.GetValue(registry, static r => new ServiceWorkerJobs(r));
 
@@ -102,6 +132,7 @@ internal sealed class ServiceWorkerJobs
         {
             _environments.Add(window);
             _clients++;
+            _navigation = null;
         }
     }
 
@@ -137,7 +168,6 @@ internal sealed class ServiceWorkerJobs
     /// worker stops. A later client starts the active worker again.</summary>
     public void RemoveClient(ServiceWorkerEnvironment window)
     {
-        ServiceWorkerInstance[] stop = [];
         ServiceWorkerRegistrationRecord? released = null;
         lock (_lock)
         {
@@ -148,48 +178,33 @@ internal sealed class ServiceWorkerJobs
             }
 
             _clients--;
-            if (_clients == 0)
-            {
-                stop = [.. _running.Values];
-            }
         }
 
         if (released is not null)
         {
-            _ = Task.Run(() => ReleasedAsync(released));
+            _ = ReleasedAsync(released);
         }
 
-        foreach (var instance in stop)
-        {
-            instance.Terminate();
-        }
-
-        foreach (var instance in stop)
-        {
-            instance.Join(JoinTimeout);
-        }
+        StopIdleWorkers();
     }
 
-    /// <summary>Queue <paramref name="job"/> and return its promise.</summary>
-    public JsValue Schedule(ServiceWorkerJob job)
+    /// <summary>Service Workers "Schedule Job": append before the thread pool can reorder jobs.</summary>
+    public void Schedule(ServiceWorkerJob job)
     {
-        _ = Task.Run(async () =>
+        lock (_lock)
         {
-            await _queue.WaitAsync().ConfigureAwait(false);
-            try
+            _queueTail = _queueTail.ContinueWith(async _ =>
             {
-                await RunAsync(job).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                Reject(job, new ServiceWorkerJobError("TypeError", ex.Message));
-            }
-            finally
-            {
-                _queue.Release();
-            }
-        });
-        return JsValue.Object(job.Promise);
+                try
+                {
+                    await RunAsync(job).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    Reject(job, new ServiceWorkerJobError("TypeError", ex.Message));
+                }
+            }, TaskScheduler.Default).Unwrap();
+        }
     }
 
     /// <summary>Service Workers <c>ServiceWorker.postMessage()</c>: run the
@@ -245,7 +260,7 @@ internal sealed class ServiceWorkerJobs
             var clients = new List<(ServiceWorkerEnvironment, ServiceWorkerRecord?)>();
             foreach (var environment in _environments)
             {
-                if (environment is { Container.Closed: false, DedicatedWorker: null } && environment.StorageKey is { } key && key.Equals(storageKey))
+                if (environment is { IsWindow: true, Container.Closed: false } && environment.StorageKey is { } key && key.Equals(storageKey))
                 {
                     clients.Add((environment, _controllers.GetValueOrDefault(environment)));
                 }
@@ -368,14 +383,42 @@ internal sealed class ServiceWorkerJobs
             return new ServiceWorkerFetchOutcome.Fallback();
         }
 
-        return await instance.DispatchFetch(request).ConfigureAwait(false);
+        var outcome = await instance.DispatchFetch(request).ConfigureAwait(false);
+
+        // Service Workers "Handle Fetch": a request of a stale registration invokes Soft Update.
+        // A navigation always does, in HandleNavigationAsync.
+        if (request.Request.Mode != RequestMode.Navigate && StaleRegistration(worker, start) is { } stale)
+        {
+            SoftUpdate(stale, Host?.Start(stale) ?? start);
+        }
+
+        return outcome;
+    }
+
+    private ServiceWorkerRegistrationRecord? StaleRegistration(ServiceWorkerRecord worker, ServiceWorkerStart? start)
+    {
+        ServiceWorkerRegistrationRecord? registration;
+        lock (_lock)
+        {
+            _containing.TryGetValue(worker, out registration);
+        }
+
+        if (start is null || registration is null)
+        {
+            return null;
+        }
+
+        lock (Registry.Lock)
+        {
+            return IsStale(registration, start.Http.TimeProvider) ? registration : null;
+        }
     }
 
     /// <summary>Service Workers "Handle Fetch" for a navigation request: fire
     /// <c>fetch</c> at the active worker of <paramref name="registration"/>. A stopped
-    /// worker starts with the resources of an open window of the host; without one,
-    /// the navigation goes to the network.</summary>
-    public Task<ServiceWorkerFetchOutcome> HandleNavigationAsync(ServiceWorkerRegistrationRecord registration, ServiceWorkerFetchRequest request)
+    /// worker starts with the resources of an open window of the host, or else with the
+    /// host's own resources; without either, the navigation goes to the network.</summary>
+    public async Task<ServiceWorkerFetchOutcome> HandleNavigationAsync(ServiceWorkerRegistrationRecord registration, ServiceWorkerFetchRequest request)
     {
         ServiceWorkerRecord? active;
         lock (Registry.Lock)
@@ -385,20 +428,83 @@ internal sealed class ServiceWorkerJobs
 
         if (active is null)
         {
-            return Task.FromResult<ServiceWorkerFetchOutcome>(new ServiceWorkerFetchOutcome.Fallback());
+            return new ServiceWorkerFetchOutcome.Fallback();
         }
 
         ServiceWorkerStart? start = null;
         foreach (var environment in Environments())
         {
-            if (environment.Container is { Closed: false } && environment.Start() is { } windowStart)
+            if (environment is { OwnWorker: null, Container.Closed: false } && environment.Start() is { } windowStart)
             {
                 start = windowStart;
                 break;
             }
         }
 
-        return HandleFetchAsync(active, start, request);
+        var host = Host;
+        var updateStart = host?.Start(registration) ?? start;
+        var navigation = host is null ? null : BeginNavigation();
+        try
+        {
+            return await HandleFetchAsync(active, start ?? updateStart, request).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Arm the grace period before returning control to a host that can advance the clock.
+            if (navigation is not null && host is not null)
+            {
+                _ = StopIfUnclaimedAsync(navigation, host.Time);
+            }
+
+            SoftUpdate(registration, updateStart);
+        }
+    }
+
+    // The outgoing document closes before the new window joins. A worker can navigate
+    // outside its own scope, where no registration handles the destination request.
+    internal void KeepAliveForClientNavigation()
+    {
+        if (Host is { } host)
+        {
+            _ = StopIfUnclaimedAsync(BeginNavigation(), host.Time);
+        }
+    }
+
+    private object BeginNavigation()
+    {
+        lock (_lock)
+        {
+            return _navigation = new object();
+        }
+    }
+
+    private void SoftUpdate(ServiceWorkerRegistrationRecord registration, ServiceWorkerStart? start)
+    {
+        ServiceWorkerRecord? newest;
+        ServiceWorkerUpdateViaCache updateViaCache;
+        lock (Registry.Lock)
+        {
+            newest = registration.NewestWorker;
+            updateViaCache = registration.UpdateViaCache;
+        }
+
+        if (newest is null || start is null)
+        {
+            return;
+        }
+
+        Schedule(new ServiceWorkerJob
+        {
+            Kind = ServiceWorkerJobKind.Update,
+            Requester = null,
+            Start = start,
+            StorageKey = registration.StorageKey,
+            ScopeUrl = registration.ScopeUrl,
+            ScriptUrl = newest.ScriptUrl,
+            IsModule = newest.IsModule,
+            UpdateViaCache = updateViaCache,
+            Policies = new CspList(CspSelfOrigin.Of(Origin.Of(registration.ScopeUrl), registration.ScopeUrl), []),
+        });
     }
 
     /// <summary>A console line from a service worker, for every window.</summary>
@@ -406,7 +512,7 @@ internal sealed class ServiceWorkerJobs
     {
         foreach (var environment in Environments())
         {
-            if (environment is { Container: not null, DedicatedWorker: null })
+            if (environment.IsWindow)
             {
                 environment.Post(() => environment.Realm.ConsoleSink(level, text));
             }
@@ -453,6 +559,22 @@ internal sealed class ServiceWorkerJobs
                 break;
             default:
                 throw new InvalidOperationException($"Unknown job kind {job.Kind}.");
+        }
+    }
+
+    // Service Workers §2.3: a registration is stale 24 hours after its last update check. Call with Registry.Lock held.
+    private static bool IsStale(ServiceWorkerRegistrationRecord registration, TimeProvider time) =>
+        registration.LastUpdateCheckTime is { } last && time.GetUtcNow() - last > StaleAfter;
+
+    /// <summary>Service Workers "Update" and §4.6 <c>importScripts()</c>: the cache mode of a request for a script
+    /// that the main script imports. It bypasses the cache when updateViaCache is <c>none</c> or the registration is stale.</summary>
+    internal RequestCache ImportsCacheMode(ServiceWorkerRegistrationRecord registration, TimeProvider time)
+    {
+        lock (Registry.Lock)
+        {
+            return registration.UpdateViaCache == ServiceWorkerUpdateViaCache.None || IsStale(registration, time)
+                ? RequestCache.NoCache
+                : RequestCache.Default;
         }
     }
 
@@ -507,13 +629,24 @@ internal sealed class ServiceWorkerJobs
             return;
         }
 
-        if (job.Client.Start() is not { } start)
+        if (job.Start is not { } start)
         {
             Reject(job, new ServiceWorkerJobError("TypeError", "The client cannot fetch the script."));
             return;
         }
 
-        var fetched = await ServiceWorkerScriptFetch.FetchAsync(start.Http, scriptUrl, registration.ScopeUrl, job.Policies, CancellationToken.None)
+        // Service Workers "Update": updateViaCache and staleness choose which fetches bypass the HTTP cache.
+        RequestCache scriptCache;
+        lock (Registry.Lock)
+        {
+            var stale = newest is not null && IsStale(registration, start.Http.TimeProvider);
+            scriptCache = registration.UpdateViaCache != ServiceWorkerUpdateViaCache.All || stale ? RequestCache.NoCache : RequestCache.Default;
+        }
+
+        var importsCache = ImportsCacheMode(registration, start.Http.TimeProvider);
+
+        var fetched = await ServiceWorkerScriptFetch.FetchAsync(
+                start.Http, scriptUrl, registration.ScopeUrl, job.Policies, scriptCache, CancellationToken.None)
             .ConfigureAwait(false);
         if (fetched.IsErr)
         {
@@ -527,9 +660,18 @@ internal sealed class ServiceWorkerJobs
             return;
         }
 
+        lock (Registry.Lock)
+        {
+            registration.LastUpdateCheckTime = start.Http.TimeProvider.GetUtcNow();
+        }
+
+        // An unchanged script changes no other state, so the new check time is saved here.
+        Registry.Save();
+
         var script = fetched.Value;
         if (newest is not null && newest.ScriptUrl.ToString() == script.Url.ToString() && newest.IsModule == job.IsModule
-            && string.Equals(newest.Source, script.Source, StringComparison.Ordinal))
+            && string.Equals(newest.Source, script.Source, StringComparison.Ordinal)
+            && !await ServiceWorkerScriptFetch.ImportsChangedAsync(start.Http, newest, importsCache, CancellationToken.None).ConfigureAwait(false))
         {
             Resolve(job, registration);
             return;
@@ -606,11 +748,10 @@ internal sealed class ServiceWorkerJobs
             SetState(redundant, ServiceWorkerState.Redundant);
         }
 
-        await TryActivateAsync(registration, job.Client.Start()).ConfigureAwait(false);
+        await TryActivateAsync(registration, job.Start).ConfigureAwait(false);
     }
 
-    // Service Workers "Try Activate". No service worker controls a client yet,
-    // so a waiting worker always activates.
+    // Service Workers "Try Activate".
     private async Task TryActivateAsync(ServiceWorkerRegistrationRecord registration, ServiceWorkerStart? start)
     {
         ServiceWorkerRecord? previous, worker;
@@ -674,6 +815,9 @@ internal sealed class ServiceWorkerJobs
         }
 
         SetState(worker, ServiceWorkerState.Activated);
+
+        // A registry in a directory keeps the worker that is now active, so a later engine starts it.
+        Registry.Save();
     }
 
     // A worker is in use while a window or a dedicated worker has it as controller.
@@ -705,25 +849,13 @@ internal sealed class ServiceWorkerJobs
             return;
         }
 
-        bool clear;
         lock (_lock)
         {
-            clear = _uninstalling.Remove(registration);
-        }
-
-        if (clear)
-        {
-            await _queue.WaitAsync().ConfigureAwait(false);
-            try
+            if (_uninstalling.Remove(registration))
             {
-                ClearRegistration(registration);
+                _queueTail = _queueTail.ContinueWith(_ => ClearRegistration(registration), TaskScheduler.Default);
+                return;
             }
-            finally
-            {
-                _queue.Release();
-            }
-
-            return;
         }
 
         await TryActivateAsync(registration, start: null).ConfigureAwait(false);
@@ -762,15 +894,14 @@ internal sealed class ServiceWorkerJobs
     // Service Workers "Unregister". No client uses a registration yet, so it is cleared at once.
     private void Unregister(ServiceWorkerJob job)
     {
-        var realm = job.Client.Realm;
         if (Registry.Get(job.StorageKey, job.ScopeUrl) is not { } registration)
         {
-            Settle(job, () => PromiseCtor.Resolve(realm, job.Promise, JsValue.False));
+            Settle(job, (realm, promise) => PromiseCtor.Resolve(realm, promise, JsValue.False));
             return;
         }
 
         Registry.Remove(registration);
-        Settle(job, () => PromiseCtor.Resolve(realm, job.Promise, JsValue.True));
+        Settle(job, (realm, promise) => PromiseCtor.Resolve(realm, promise, JsValue.True));
         ServiceWorkerRecord? active;
         lock (Registry.Lock)
         {
@@ -827,7 +958,7 @@ internal sealed class ServiceWorkerJobs
                 return running;
             }
 
-            if (start is null || _clients == 0 || !_containing.TryGetValue(worker, out var registration))
+            if (start is null || (_clients == 0 && _navigation is null) || !_containing.TryGetValue(worker, out var registration))
             {
                 return null;
             }
@@ -835,6 +966,90 @@ internal sealed class ServiceWorkerJobs
             var instance = ServiceWorkerInstance.Start(this, worker, registration, start);
             _running.Add(worker, instance);
             return instance;
+        }
+    }
+
+    // A navigation that fails, or whose response opens no window, leaves its worker with no
+    // client. Nothing else would stop it, so it stops after the grace period.
+    private async Task StopIfUnclaimedAsync(object navigation, TimeProvider time)
+    {
+        await Task.Delay(UnclaimedGrace, time, CancellationToken.None).ConfigureAwait(false);
+        StopUnclaimed(navigation);
+    }
+
+    /// <summary>Stops every running worker while no client is open, and waits for its thread.
+    /// The host calls it when it closes, and the grace period after a cold-start navigation does too.</summary>
+    internal void StopUnclaimed(object? navigation)
+    {
+        lock (_lock)
+        {
+            if (navigation is not null && !ReferenceEquals(_navigation, navigation))
+            {
+                return;
+            }
+
+            _navigation = null;
+        }
+
+        StopIdleWorkers();
+    }
+
+    private void StopIdleWorkers()
+    {
+        // The last client can release a waiting worker. Keep its thread and the
+        // host resources alive through activate, but bound a stuck waitUntil().
+        List<Task>? pending = null;
+        lock (Registry.Lock)
+        {
+            lock (_lock)
+            {
+                if (_clients > 0 || _navigation is not null)
+                {
+                    return;
+                }
+
+                foreach (var worker in _running.Keys)
+                {
+                    if (worker.State is ServiceWorkerState.Installed or ServiceWorkerState.Activating)
+                    {
+                        (pending ??= []).Add(Activation(worker).Task);
+                    }
+                }
+            }
+        }
+
+        if (pending is not null)
+        {
+            Task.WhenAll(pending).Wait(JoinTimeout);
+        }
+
+        ServiceWorkerInstance[] stop;
+        lock (_lock)
+        {
+            if (_clients > 0 || _navigation is not null)
+            {
+                return;
+            }
+
+            stop = [.. _running.Values];
+            _running.Clear();
+            foreach (var instance in stop)
+            {
+                if (instance.Environment is { } environment)
+                {
+                    _environments.Remove(environment);
+                }
+            }
+        }
+
+        foreach (var instance in stop)
+        {
+            instance.Terminate();
+        }
+
+        foreach (var instance in stop)
+        {
+            instance.Join(JoinTimeout);
         }
     }
 
@@ -922,24 +1137,35 @@ internal sealed class ServiceWorkerJobs
     // Service Workers "Resolve Job Promise".
     private void Resolve(ServiceWorkerJob job, ServiceWorkerRegistrationRecord registration)
     {
-        var environment = job.Client;
+        if (job.Requester is not { Client: var environment })
+        {
+            return;
+        }
+
         var view = RegistrationView.Of(Registry, registration);
-        Settle(job, () => PromiseCtor.Resolve(environment.Realm, job.Promise, IdlInterfaces.Wrap(environment.Realm, environment.Registration(registration, view))));
+        Settle(job, (realm, promise) => PromiseCtor.Resolve(realm, promise, IdlInterfaces.Wrap(realm, environment.Registration(registration, view))));
     }
 
     // Service Workers "Reject Job Promise".
     private static void Reject(ServiceWorkerJob job, ServiceWorkerJobError error)
     {
-        var realm = job.Client.Realm;
-        Settle(job, () => PromiseCtor.Reject(realm, job.Promise, ServiceWorkerBinding.Error(realm, error)));
+        Settle(job, (realm, promise) => PromiseCtor.Reject(realm, promise, ServiceWorkerBinding.Error(realm, error)));
     }
 
-    private static void Settle(ServiceWorkerJob job, Action settle) =>
-        job.Client.Post(() =>
+    // A Soft Update has no promise, so its outcome goes nowhere.
+    private static void Settle(ServiceWorkerJob job, Action<JsRealm, JsPromise> settle)
+    {
+        if (job.Requester is not { } requester)
         {
-            if (job.Promise.State == PromiseState.Pending)
+            return;
+        }
+
+        requester.Client.Post(() =>
+        {
+            if (requester.Promise.State == PromiseState.Pending)
             {
-                settle();
+                settle(requester.Client.Realm, requester.Promise);
             }
         });
+    }
 }

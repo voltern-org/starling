@@ -112,10 +112,10 @@ public static partial class IFrameBinding
     // form data of a submission that targets the frame.
     private static Task<Result<DocumentBody, string>> FetchFrameDocumentAsync(
         FetchClient? client, ParentEnv parent, string url, BlobUrlEntry? blob, DocumentPost? post, Element frame, string resultingClientId,
-        CancellationToken ct) =>
+        string replacesClientId, CancellationToken ct) =>
         client is not null && ParseUrl(url) is { } target
             ? GuardedFetch.FetchDocumentAsync(parent.Http, target, blob, post, client, FrameDestination(frame),
-                ServiceWorkerFetch.ForNavigation(parent.State.ServiceWorkers, resultingClientId), ct)
+                ServiceWorkerFetch.ForNavigation(parent.State.ServiceWorkers, resultingClientId, replacesClientId), ct)
             : Task.FromResult(Result<DocumentBody, string>.Err($"'{url}' is not a URL."));
 
     // A script of a frame document that no fetch started before its turn: a
@@ -147,7 +147,7 @@ public static partial class IFrameBinding
         };
         var fetched = await GuardedFetch.FetchSubresourceAsync(
             () => parent.Http ?? throw new InvalidOperationException("The page has no HTTP client."),
-            target, client, mode, "*/*", metadata, ct).ConfigureAwait(false);
+            target, client, mode, "*/*", metadata, RequestCache.Default, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
             throw new IOException(fetched.Error);

@@ -858,6 +858,15 @@ public sealed partial class StarlingHttpClient
         // and "main fetch" check one from the network; null when the worker falls back.
         private async Task<Result<NetworkResponse, FetchFailure>?> ServiceWorkerResponseAsync(ServiceWorkerFetchHandler serviceWorker, CancellationToken ct)
         {
+            Task<Result<NetworkResponse, FetchFailure>> Preload(string value)
+            {
+                // Preserve the navigation's initiator, destination, credentials and policy. A redirect
+                // must stay opaque to the worker even when the navigation would follow it.
+                var clone = request with { Headers = request.Headers.Clone(), ServiceWorker = null, Redirect = RequestRedirect.Manual };
+                clone.Headers.Set("Service-Worker-Navigation-Preload", value);
+                return new FetchRun(client, clone, keepOpaqueBody: false, navigation: true).RunAsync(ct);
+            }
+
             var headers = _headers.Clone();
             headers.Guard = HeadersGuard.Immutable;
             var sent = new FetchRequest
@@ -874,6 +883,7 @@ public sealed partial class StarlingHttpClient
                 Redirect = request.Redirect,
                 Integrity = request.Integrity,
                 Keepalive = request.Keepalive,
+                StartNavigationPreload = navigation && _method == "GET" ? Preload : null,
             };
             var outcome = await serviceWorker(sent, _body).WaitAsync(ct).ConfigureAwait(false);
             if (outcome is ServiceWorkerFetchOutcome.Fallback)

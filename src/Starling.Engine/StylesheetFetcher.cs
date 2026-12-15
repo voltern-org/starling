@@ -273,7 +273,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         Activity.Current?.SetTag("url", key);
 
         var fetched = await GuardedFetch.FetchSubresourceAsync(
-            () => _sharedHttp ??= _httpFactory(), url, client, mode, "text/css,*/*;q=0.1", metadata, ct).ConfigureAwait(false);
+            () => _sharedHttp ??= _httpFactory(), url, client, mode, "text/css,*/*;q=0.1", metadata, RequestCache.Default, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
             StylesheetFetcherLog.StylesheetFetchFailed(_log, url.ToString(), fetched.Error);

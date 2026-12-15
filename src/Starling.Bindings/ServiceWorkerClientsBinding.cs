@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Hosting.Caches;
@@ -76,6 +77,8 @@ internal sealed class FetchEventHost(string type, EventInit init) : ExtendableEv
 
     public string ResultingClientId { get; init; } = "";
 
+    public required string ReplacesClientId { get; init; }
+
     public required JsPromise Handled { get; init; }
 
     public required JsPromise PreloadResponse { get; init; }
@@ -114,8 +117,8 @@ internal sealed partial class ServiceWorkerScope
         var source = from switch
         {
             { DedicatedWorker: { } worker } => IdlInterfaces.Wrap(realm, new WorkerClientHandle(worker)),
-            { Container: not null } => IdlInterfaces.Wrap(realm, new WindowClientHandle(from)),
-            _ => IdlInterfaces.Wrap(realm, Environment.Worker(from.OwnWorker)),
+            { OwnWorker: { } sender } => IdlInterfaces.Wrap(realm, Environment.Worker(sender)),
+            _ => IdlInterfaces.Wrap(realm, new WindowClientHandle(from)),
         };
         var origin = from.Origin.Serialize();
         var ports = MessagingBinding.Adopt(realm, message.Ports);
@@ -146,6 +149,56 @@ internal sealed partial class ServiceWorkerScope
         _host.DispatchEvent(ev);
     }
 
+    // The queue disposes a discarded task even if the worker never runs it.
+    private sealed class PreloadDelivery(NetworkResponse response) : IDisposable
+    {
+        public NetworkResponse? Response { get; set; } = response;
+
+        public void Dispose()
+        {
+            if (Response is { } unused)
+            {
+                _ = unused.DisposeAsync().AsTask();
+            }
+        }
+    }
+
+    private async Task DeliverPreloadAsync(Task<Result<NetworkResponse, FetchFailure>> fetch, JsPromise promise)
+    {
+        NetworkResponse? network = null;
+        try
+        {
+            var result = await fetch.ConfigureAwait(false);
+            if (result.IsOk)
+            {
+                network = result.Value;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // A canceled navigation is a network error for preloadResponse.
+        }
+
+        var delivery = network is null ? null : new PreloadDelivery(network);
+        _thread.Post(() =>
+        {
+            if (delivery?.Response is not { } received)
+            {
+                PromiseCtor.Reject(Realm, promise, Realm.NewTypeError("Navigation preload failed."));
+                return;
+            }
+
+            var response = FetchBinding.ResponseFromNetwork(received);
+            if (received.Body is { } body)
+            {
+                FetchBodies.Set(response, FetchBodies.FromNetwork(_runtime, received, body, static () => { }).Body);
+                delivery.Response = null;
+            }
+
+            PromiseCtor.Resolve(Realm, promise, IdlInterfaces.Wrap(Realm, response));
+        }, delivery);
+    }
+
     /// <summary>Service Workers "Handle Fetch" steps that run in the worker:
     /// fire <c>fetch</c> and decide the outcome from the handler's calls.</summary>
     public void FireFetch(ServiceWorkerFetchRequest request, TaskCompletionSource<ServiceWorkerFetchOutcome> done)
@@ -158,12 +211,22 @@ internal sealed partial class ServiceWorkerScope
         }
 
         var preload = new JsPromise(realm.PromisePrototype);
-        PromiseCtor.Resolve(realm, preload, JsValue.Undefined);
+        if (request.TakePreload() is { } fetch)
+        {
+            PromiseCtor.MarkAsHandled(preload);
+            _ = DeliverPreloadAsync(fetch, preload);
+        }
+        else
+        {
+            PromiseCtor.Resolve(realm, preload, JsValue.Undefined);
+        }
+
         var ev = new FetchEventHost("fetch", new EventInit(Bubbles: false, Cancelable: true))
         {
             Request = WebFetchBindings.WrapRequest(realm, copy, AbortSignalObject.Create(realm)),
             ClientId = request.ClientId,
             ResultingClientId = request.ResultingClientId,
+            ReplacesClientId = request.ReplacesClientId,
             Handled = new JsPromise(realm.PromisePrototype),
             PreloadResponse = preload,
             Outcome = done,
@@ -248,10 +311,11 @@ internal sealed partial class ServiceWorkerScope
             WindowClientOf(realm, thisValue, "focus");
             throw DomExceptionBinding.Throw(realm, "InvalidAccessError", "Failed to execute 'focus' on 'WindowClient': the worker has no transient activation.");
         });
-        IdlInterfaces.PromiseOperation(realm, windowProto, "navigate", 1, (thisValue, _) =>
+        IdlInterfaces.PromiseOperation(realm, windowProto, "navigate", 1, (thisValue, args) =>
         {
-            WindowClientOf(realm, thisValue, "navigate");
-            throw new JsThrow(realm.NewTypeError("Failed to execute 'navigate' on 'WindowClient': Starling cannot navigate a client."));
+            var client = WindowClientOf(realm, thisValue, "navigate");
+            IdlMarshal.RequireArguments(realm, args, 1, "WindowClient", "navigate");
+            return NavigateClient(client.Window, IdlMarshal.ToUsvString(realm, args[0]));
         });
 
         var clientsProto = IdlInterfaces.Define<ServiceWorkerClientsHandle>(realm, "Clients", null);
@@ -343,6 +407,60 @@ internal sealed partial class ServiceWorkerScope
         });
     }
 
+    // Service Workers §4.2.11: run navigation on the window's loop and settle on the worker's loop.
+    private JsValue NavigateClient(ServiceWorkerEnvironment window, string url)
+    {
+        var target = Url.UrlParser.Parse(url, _record.ScriptUrl);
+        if (target.IsErr || !(target.Value.IsHttp || target.Value.IsHttps))
+        {
+            throw new JsThrow(Realm.NewTypeError("WindowClient.navigate requires an HTTP or HTTPS URL."));
+        }
+
+        if (window.Container is not { Closed: false } container || container.ControllerRecord != _record)
+        {
+            throw new JsThrow(Realm.NewTypeError("The worker does not control this window."));
+        }
+
+        var promise = new JsPromise(Realm.PromisePrototype);
+        void Complete(Document? document)
+        {
+            var client = document is not null && ServiceWorkerBinding.ContainerFor(document) is { Closed: false } next
+                && next.Environment.Origin == Environment.Origin && _registration.StorageKey.Equals(next.Environment.StorageKey)
+                ? new WindowClientHandle(next.Environment) : null;
+            Environment.Post(() =>
+            {
+                if (document is null)
+                {
+                    PromiseCtor.Reject(Realm, promise, Realm.NewTypeError("The client navigation did not commit."));
+                    return;
+                }
+
+                PromiseCtor.Resolve(Realm, promise, client is null ? JsValue.Null : IdlInterfaces.Wrap(Realm, client));
+            });
+        }
+
+        container.PostNavigation(() =>
+        {
+            var document = WindowBinding.AssociatedDocument(window.Realm);
+            if (!WindowBinding.IsActiveDocument(window.Realm, document) || container.ControllerRecord != _record
+                || NavigationBindings.For(document) is not { } navigation)
+            {
+                Complete(null);
+                return;
+            }
+
+            var initiator = NavigationContext.InitiatorOf(window.Origin, document, WindowBinding.UrlFor(window.Realm, document), null,
+                UserInvolvement.None) with
+            { NavigationCompleted = Complete };
+            _jobs.KeepAliveForClientNavigation();
+            if (navigation.NavigateLocation(target.Value.ToString(), replace: false, initiator) == NavigationOutcome.CrossDocument)
+            {
+                Complete(null);
+            }
+        }, () => Complete(null));
+        return JsValue.Object(promise);
+    }
+
     private static void ClientGetter(JsRealm realm, JsObject prototype, string name, Func<ServiceWorkerClientHandle, JsValue> read) =>
         IdlInterfaces.Getter(realm, prototype, name, thisValue => read(ClientOf(realm, thisValue, name)));
 
@@ -374,6 +492,7 @@ internal sealed partial class ServiceWorkerScope
             }
 
             var clientId = init.AsObject.Get("clientId");
+            var replacesClientId = init.AsObject.Get("replacesClientId");
             var resultingClientId = init.AsObject.Get("resultingClientId");
             var handled = new JsPromise(realm.PromisePrototype);
             var preload = new JsPromise(realm.PromisePrototype);
@@ -382,6 +501,7 @@ internal sealed partial class ServiceWorkerScope
             {
                 Request = request,
                 ClientId = clientId.IsUndefined ? "" : IdlMarshal.ToDomString(realm, clientId),
+                ReplacesClientId = replacesClientId.IsUndefined ? "" : IdlMarshal.ToDomString(realm, replacesClientId),
                 ResultingClientId = resultingClientId.IsUndefined ? "" : IdlMarshal.ToDomString(realm, resultingClientId),
                 Handled = handled,
                 PreloadResponse = preload,
@@ -390,7 +510,7 @@ internal sealed partial class ServiceWorkerScope
         FetchGetter(realm, proto, "request", e => e.Request);
         FetchGetter(realm, proto, "clientId", e => JsValue.String(e.ClientId));
         FetchGetter(realm, proto, "resultingClientId", e => JsValue.String(e.ResultingClientId));
-        FetchGetter(realm, proto, "replacesClientId", _ => JsValue.String(""));
+        FetchGetter(realm, proto, "replacesClientId", e => JsValue.String(e.ReplacesClientId));
         FetchGetter(realm, proto, "handled", e => JsValue.Object(e.Handled));
         FetchGetter(realm, proto, "preloadResponse", e => JsValue.Object(e.PreloadResponse));
         EventTargetBinding.DefineMethod(realm, proto, "respondWith", (thisValue, args) =>

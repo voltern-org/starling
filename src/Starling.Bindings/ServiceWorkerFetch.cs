@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
+using Starling.Common;
 using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Js.Hosting.Caches;
@@ -17,7 +18,35 @@ namespace Starling.Bindings;
 /// immutable headers, its body, the id of the client that made it, and the id
 /// reserved for the client a navigation or worker script creates. Each id is empty
 /// when there is none.</summary>
-internal sealed record ServiceWorkerFetchRequest(FetchRequest Request, ReadOnlyMemory<byte>? Body, string ClientId, string ResultingClientId);
+internal sealed record ServiceWorkerFetchRequest(FetchRequest Request, ReadOnlyMemory<byte>? Body, string ClientId, string ResultingClientId, string ReplacesClientId)
+{
+    private Task<Result<NetworkResponse, FetchFailure>>? _preload;
+
+    public void StartPreload(FetchRequest navigation, ServiceWorkerRegistry registry, ServiceWorkerRegistrationRecord registration)
+    {
+        if (navigation.StartNavigationPreload is not { } start)
+        {
+            return;
+        }
+
+        string value;
+        lock (registry.Lock)
+        {
+            if (registration.Active is null || !registration.NavigationPreloadEnabled)
+            {
+                return;
+            }
+
+            value = registration.NavigationPreloadHeaderValue;
+        }
+
+        _preload = start(value);
+    }
+
+    // The worker owns the stream once it dispatches the event. If startup fails,
+    // the navigation releases it instead.
+    public Task<Result<NetworkResponse, FetchFailure>>? TakePreload() => Interlocked.Exchange(ref _preload, null);
+}
 
 /// <summary>The client side of fetch interception: the handlers that send a
 /// window's requests and a host's navigations to service workers.</summary>
@@ -48,11 +77,12 @@ public static class ServiceWorkerFetch
     /// worker registrations are <paramref name="registry"/>. A navigation goes to the
     /// active worker of the registration whose scope matches its URL.
     /// <paramref name="resultingClientId"/> is the id the navigation reserved for the
-    /// window it creates.</summary>
-    public static ServiceWorkerFetchHandler ForNavigation(ServiceWorkerRegistry registry, string resultingClientId)
+    /// window it creates. <paramref name="replacesClientId"/> names the outgoing window, or is empty for a new tab.</summary>
+    public static ServiceWorkerFetchHandler ForNavigation(ServiceWorkerRegistry registry, string resultingClientId, string replacesClientId)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(resultingClientId);
+        ArgumentNullException.ThrowIfNull(replacesClientId);
         return (request, body) =>
         {
             var url = request.ParsedUrl;
@@ -61,9 +91,38 @@ public static class ServiceWorkerFetch
                 return NotHandled;
             }
 
-            var copy = new ServiceWorkerFetchRequest(CacheItem.CopyOf(request), body?.ToArray(), "", resultingClientId);
-            return Task.Run(() => ServiceWorkerJobs.For(registry).HandleNavigationAsync(registration, copy));
+            var copy = new ServiceWorkerFetchRequest(CacheItem.CopyOf(request), body?.ToArray(), "", resultingClientId, replacesClientId);
+            copy.StartPreload(request, registry, registration);
+            return Task.Run(async () =>
+            {
+                try
+                {
+                    return await ServiceWorkerJobs.For(registry).HandleNavigationAsync(registration, copy).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (copy.TakePreload() is { } unused)
+                    {
+                        _ = ReleaseUnusedAsync(unused);
+                    }
+                }
+            });
         };
+    }
+
+    private static async Task ReleaseUnusedAsync(Task<Result<NetworkResponse, FetchFailure>> preload)
+    {
+        try
+        {
+            if (await preload.ConfigureAwait(false) is { IsOk: true } result)
+            {
+                await result.Value.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The navigation stopped.
+        }
     }
 
     /// <summary>Starts Service Workers "Handle Fetch" for a request of the window
@@ -83,7 +142,7 @@ public static class ServiceWorkerFetch
         }
 
         var environment = container.Environment;
-        var copy = new ServiceWorkerFetchRequest(CacheItem.CopyOf(request), body?.ToArray(), environment.Id, "");
+        var copy = new ServiceWorkerFetchRequest(CacheItem.CopyOf(request), body?.ToArray(), environment.Id, "", "");
         var start = environment.Start();
         return Task.Run(() => environment.Jobs.HandleFetchAsync(controller, start, copy));
     }
@@ -169,7 +228,7 @@ internal sealed class DedicatedWorkerServiceWorkers(ServiceWorkerEnvironment own
     private Task<ServiceWorkerFetchOutcome> Send(ServiceWorkerRecord worker, FetchRequest request, ReadOnlyMemory<byte>? body, string clientId,
         string resultingClientId)
     {
-        var copy = new ServiceWorkerFetchRequest(CacheItem.CopyOf(request), body?.ToArray(), clientId, resultingClientId);
+        var copy = new ServiceWorkerFetchRequest(CacheItem.CopyOf(request), body?.ToArray(), clientId, resultingClientId, "");
         var start = Start();
         return Task.Run(() => owner.Jobs.HandleFetchAsync(worker, start, copy));
     }

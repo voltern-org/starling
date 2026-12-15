@@ -32,6 +32,10 @@ internal static partial class ServiceWorkersBindings
         {
             InstallServiceWorkerContainer(realm);
         }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallNavigationPreloadManager(realm);
+        }
     }
 
     private static void InstallServiceWorker(JsRealm realm)
@@ -58,6 +62,8 @@ internal static partial class ServiceWorkersBindings
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<ServiceWorkerRegistrationHandle>(realm, thisValue, "ServiceWorkerRegistration", "waiting").Waiting));
         IdlInterfaces.Getter(realm, prototype, "active", thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<ServiceWorkerRegistrationHandle>(realm, thisValue, "ServiceWorkerRegistration", "active").Active));
+        IdlInterfaces.Getter(realm, prototype, "navigationPreload", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<ServiceWorkerRegistrationHandle>(realm, thisValue, "ServiceWorkerRegistration", "navigationPreload").NavigationPreload)));
         IdlInterfaces.Getter(realm, prototype, "scope", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<ServiceWorkerRegistrationHandle>(realm, thisValue, "ServiceWorkerRegistration", "scope").Scope));
         IdlInterfaces.Getter(realm, prototype, "updateViaCache", thisValue =>
@@ -107,6 +113,33 @@ internal static partial class ServiceWorkersBindings
         });
     }
 
+    private static void InstallNavigationPreloadManager(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<NavigationPreloadManagerHandle>(realm, "NavigationPreloadManager", null);
+        IdlInterfaces.RejectingOperation(realm, prototype, "enable", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<NavigationPreloadManagerHandle>(realm, thisValue, "NavigationPreloadManager", "enable");
+            return NavigationPreloadManagerEnable(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.RejectingOperation(realm, prototype, "disable", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<NavigationPreloadManagerHandle>(realm, thisValue, "NavigationPreloadManager", "disable");
+            return NavigationPreloadManagerDisable(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.RejectingOperation(realm, prototype, "setHeaderValue", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<NavigationPreloadManagerHandle>(realm, thisValue, "NavigationPreloadManager", "setHeaderValue");
+            IdlMarshal.RequireArguments(realm, args, 1, "NavigationPreloadManager", "setHeaderValue");
+            var arg0 = IdlMarshal.ToByteString(realm, IdlMarshal.Argument(args, 0));
+            return NavigationPreloadManagerSetHeaderValue(realm, self, thisValue.AsObject, arg0);
+        });
+        IdlInterfaces.RejectingOperation(realm, prototype, "getState", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<NavigationPreloadManagerHandle>(realm, thisValue, "NavigationPreloadManager", "getState");
+            return NavigationPreloadManagerGetState(realm, self, thisValue.AsObject);
+        });
+    }
+
     private static partial JsValue ServiceWorkerPostMessage(JsRealm realm, ServiceWorkerHandle self, JsValue[] args);
 
     private static partial JsValue ServiceWorkerRegistrationUpdate(JsRealm realm, ServiceWorkerRegistrationHandle self, JsObject wrapper);
@@ -120,4 +153,12 @@ internal static partial class ServiceWorkersBindings
     private static partial JsValue ServiceWorkerContainerGetRegistration(JsRealm realm, ServiceWorkerContainerHandle self, JsObject wrapper, string @clientURL);
 
     private static partial JsValue ServiceWorkerContainerGetRegistrations(JsRealm realm, ServiceWorkerContainerHandle self, JsObject wrapper);
+
+    private static partial JsValue NavigationPreloadManagerEnable(JsRealm realm, NavigationPreloadManagerHandle self, JsObject wrapper);
+
+    private static partial JsValue NavigationPreloadManagerDisable(JsRealm realm, NavigationPreloadManagerHandle self, JsObject wrapper);
+
+    private static partial JsValue NavigationPreloadManagerSetHeaderValue(JsRealm realm, NavigationPreloadManagerHandle self, JsObject wrapper, string @value);
+
+    private static partial JsValue NavigationPreloadManagerGetState(JsRealm realm, NavigationPreloadManagerHandle self, JsObject wrapper);
 }

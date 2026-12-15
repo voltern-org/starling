@@ -522,7 +522,7 @@ internal sealed class LinkResourceLoader
         }
 
         var fetched = await GuardedFetch.FetchSubresourceAsync(() => _http, url, SubresourceFetch.ClientFor(_client, link), cors, "*/*",
-            SubresourceFetch.MetadataOf(link, PreloadDestination(destination)), FetchToken).ConfigureAwait(false);
+            SubresourceFetch.MetadataOf(link, PreloadDestination(destination)), RequestCache.Default, FetchToken).ConfigureAwait(false);
         return fetched.IsOk;
     }
 

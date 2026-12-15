@@ -122,6 +122,7 @@ public sealed class SessionHistory
     public int MaxEntries { get; }
 
     public int Index { get; private set; } = -1;
+    public string ActiveClientId { get; private set; } = "";
     public int Count => _entries.Count;
     public bool CanGoBack => Index > 0;
     public bool CanGoForward => Index + 1 < Count;
@@ -154,9 +155,11 @@ public sealed class SessionHistory
     /// of <paramref name="origin"/> that the active entry now holds. A navigation clears the navigable target name when
     /// the document it replaces had another origin, and a traversal or reload when the entry's last document did.
     /// Host tabs never have an opener, so the auxiliary browsing context exception does not apply.</summary>
-    public void EnterDocumentOrigin(Url.Origin origin)
+    public void EnterDocument(Url.Origin origin, string clientId)
     {
         ArgumentNullException.ThrowIfNull(origin);
+        ArgumentException.ThrowIfNullOrEmpty(clientId);
+        ActiveClientId = clientId;
         var state = _entries[Index].DocumentState;
         var previous = Activation is { NavigationType: NavigationType.Push or NavigationType.Replace } navigation
             ? navigation.Previous?.DocumentState.Origin
@@ -237,6 +240,7 @@ public sealed class SessionHistory
     {
         _entries = _entries,
         _group = _group,
+        ActiveClientId = ActiveClientId,
         Index = Index,
         Activation = Index < 0 ? null : new SessionActivation(NavigationType.Reload, _entries[Index]),
     };

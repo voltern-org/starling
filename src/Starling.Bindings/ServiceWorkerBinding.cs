@@ -73,7 +73,8 @@ internal sealed class ServiceWorkerEnvironment
     /// <summary>The dedicated worker whose global this environment is, or null.</summary>
     public DedicatedWorkerServiceWorkers? DedicatedWorker { get; init; }
 
-    /// <summary>A window's or a dedicated worker's container, or null in a service worker.</summary>
+    public bool IsWindow => OwnWorker is null && DedicatedWorker is null;
+
     public ServiceWorkerContainerHandle? Container { get; set; }
 
     /// <summary>Queue a task on the environment's event loop. Any thread.</summary>
@@ -227,6 +228,8 @@ internal sealed class ServiceWorkerRegistrationHandle(ServiceWorkerRegistrationR
 
     public ServiceWorkerHandle? Active { get; set; }
 
+    public NavigationPreloadManagerHandle NavigationPreload { get; } = new(record, environment);
+
     public string Scope => Record.ScopeUrl.ToString();
 
     public ServiceWorkerUpdateViaCache UpdateViaCache
@@ -239,6 +242,14 @@ internal sealed class ServiceWorkerRegistrationHandle(ServiceWorkerRegistrationR
             }
         }
     }
+}
+
+/// <summary>Service Workers §3.6 <c>NavigationPreloadManager</c> of one registration.</summary>
+internal sealed class NavigationPreloadManagerHandle(ServiceWorkerRegistrationRecord record, ServiceWorkerEnvironment environment)
+{
+    public ServiceWorkerRegistrationRecord Record { get; } = record;
+
+    public ServiceWorkerEnvironment Environment { get; } = environment;
 }
 
 /// <summary>Service Workers §3.4: a window's or a dedicated worker's <c>navigator.serviceWorker</c>.</summary>
@@ -257,8 +268,25 @@ internal sealed class ServiceWorkerContainerHandle(ServiceWorkerEnvironment envi
     private readonly List<(SerializedMessage Message, ServiceWorkerRecord Sender, string Origin)> _queuedMessages = [];
     private bool _messagesEnabled;
 
-    /// <summary>True once the window's document is gone.</summary>
-    public bool Closed { get; set; }
+    private readonly CancellationTokenSource _closed = new();
+
+    public bool Closed => _closed.IsCancellationRequested;
+
+    public void Close() => _closed.Cancel();
+
+    // A window discards queued tasks at shutdown. A worker waiting on one needs a rejection instead.
+    public void PostNavigation(Action navigate, Action abandoned)
+    {
+        var registration = _closed.Token.Register(abandoned);
+        Environment.Post(() =>
+        {
+            registration.Dispose();
+            if (!Closed)
+            {
+                navigate();
+            }
+        });
+    }
 
     /// <summary>The service worker that controls the window, or null. Read on
     /// other threads, so writes hold <see cref="ServiceWorkerRegistry.Lock"/>.</summary>
@@ -383,7 +411,6 @@ internal static class ServiceWorkerBinding
         }
 
         InstallInterfaces(realm);
-        DefineMessageHandlers(realm);
         var jobs = ServiceWorkerJobs.For(state.ServiceWorkers);
         ServiceWorkerContainerHandle? container = null;
         var environment = new ServiceWorkerEnvironment(realm, jobs, task => WindowEventLoop.Post(realm, () =>
@@ -426,8 +453,6 @@ internal static class ServiceWorkerBinding
     public static ServiceWorkerContainerHandle InstallWorker(JsRealm realm, DedicatedWorkerServiceWorkers worker, Origin origin,
         Func<CspList> policies, Func<StarlingUrl> baseUrl, Action<Action> post)
     {
-        InstallInterfaces(realm);
-        DefineMessageHandlers(realm);
         ServiceWorkerContainerHandle? container = null;
         var environment = new ServiceWorkerEnvironment(realm, worker.Jobs, task => post(() =>
         {
@@ -446,7 +471,15 @@ internal static class ServiceWorkerBinding
             Start = worker.Start,
             DedicatedWorker = worker,
         };
-        container = new ServiceWorkerContainerHandle(environment, () => worker.Url, baseUrl);
+        container = InstallWorkerContainer(environment, baseUrl);
+        return container;
+    }
+
+    internal static ServiceWorkerContainerHandle InstallWorkerContainer(ServiceWorkerEnvironment environment, Func<StarlingUrl> baseUrl)
+    {
+        var realm = environment.Realm;
+        InstallInterfaces(realm);
+        var container = new ServiceWorkerContainerHandle(environment, () => environment.CreationUrl, baseUrl);
         environment.Container = container;
         var wrapper = IdlInterfaces.Wrap(realm, container);
         var navigatorProto = IdlInterfaces.ExistingPrototype(realm, "WorkerNavigator");
@@ -481,7 +514,7 @@ internal static class ServiceWorkerBinding
     {
         if (Containers.TryGetValue(runtime.Realm, out var container) && !container.Closed)
         {
-            container.Closed = true;
+            container.Close();
             container.Environment.Jobs.RemoveClient(container.Environment);
         }
     }
@@ -494,7 +527,7 @@ internal static class ServiceWorkerBinding
 
     /// <summary>Defines <c>ServiceWorker</c>, <c>ServiceWorkerRegistration</c>
     /// and <c>ServiceWorkerContainer</c> with their event handlers.</summary>
-    internal static void InstallInterfaces(JsRealm realm)
+    private static void InstallInterfaces(JsRealm realm)
     {
         ServiceWorkersBindings.Install(realm);
         RegisterEventTarget<ServiceWorkerHandle>(realm);
@@ -503,6 +536,7 @@ internal static class ServiceWorkerBinding
         Generated.DeclarativeMembersGenerated.Install(realm, "ServiceWorker");
         Generated.DeclarativeMembersGenerated.Install(realm, "ServiceWorkerRegistration");
         Generated.DeclarativeMembersGenerated.Install(realm, "ServiceWorkerContainer");
+        DefineMessageHandlers(realm);
     }
 
     private static void RegisterEventTarget<T>(JsRealm realm) where T : class =>
@@ -571,23 +605,21 @@ internal static partial class ServiceWorkersBindings
                 $"Failed to register a ServiceWorker: the script '{script}' and the scope '{scope}' must be same-origin with {environment.Origin}.");
         }
 
-        if (isModule)
+        var promise = new JsPromise(realm.PromisePrototype);
+        environment.Jobs.Schedule(new ServiceWorkerJob
         {
-            throw new JsThrow(realm.NewTypeError("Failed to register a ServiceWorker: module service workers are not supported."));
-        }
-
-        return environment.Jobs.Schedule(new ServiceWorkerJob
-        {
+            Requester = new ServiceWorkerJobRequester(environment, promise),
+            Start = environment.Start(),
             Kind = ServiceWorkerJobKind.Register,
-            Client = environment,
-            Promise = new JsPromise(realm.PromisePrototype),
             StorageKey = storageKey,
             ScopeUrl = scope,
             ScriptUrl = script,
-            IsModule = false,
+            IsModule = isModule,
             UpdateViaCache = updateViaCache,
             Policies = environment.Policies(),
         });
+
+        return JsValue.Object(promise);
     }
 
     // Service Workers §3.4.4 getRegistration(clientURL).
@@ -630,11 +662,12 @@ internal static partial class ServiceWorkersBindings
             }
         }
 
-        return environment.Jobs.Schedule(new ServiceWorkerJob
+        var promise = new JsPromise(realm.PromisePrototype);
+        environment.Jobs.Schedule(new ServiceWorkerJob
         {
+            Requester = new ServiceWorkerJobRequester(environment, promise),
+            Start = environment.Start(),
             Kind = ServiceWorkerJobKind.Update,
-            Client = environment,
-            Promise = new JsPromise(realm.PromisePrototype),
             StorageKey = self.Record.StorageKey,
             ScopeUrl = self.Record.ScopeUrl,
             ScriptUrl = newest.ScriptUrl,
@@ -642,6 +675,8 @@ internal static partial class ServiceWorkersBindings
             UpdateViaCache = self.UpdateViaCache,
             Policies = environment.Policies(),
         });
+
+        return JsValue.Object(promise);
     }
 
     // Service Workers §3.2.8 unregister().
@@ -653,11 +688,12 @@ internal static partial class ServiceWorkersBindings
             throw DomExceptionBinding.Throw(realm, "SecurityError", "Failed to unregister a ServiceWorkerRegistration: the scope is not same-origin.");
         }
 
-        return environment.Jobs.Schedule(new ServiceWorkerJob
+        var promise = new JsPromise(realm.PromisePrototype);
+        environment.Jobs.Schedule(new ServiceWorkerJob
         {
+            Requester = new ServiceWorkerJobRequester(environment, promise),
+            Start = environment.Start(),
             Kind = ServiceWorkerJobKind.Unregister,
-            Client = environment,
-            Promise = new JsPromise(realm.PromisePrototype),
             StorageKey = self.Record.StorageKey,
             ScopeUrl = self.Record.ScopeUrl,
             ScriptUrl = null,
@@ -665,6 +701,8 @@ internal static partial class ServiceWorkersBindings
             UpdateViaCache = ServiceWorkerUpdateViaCache.Imports,
             Policies = environment.Policies(),
         });
+
+        return JsValue.Object(promise);
     }
 
     // Service Workers §3.1.3 postMessage(message, options).
@@ -693,6 +731,62 @@ internal static partial class ServiceWorkersBindings
         return Array.IndexOf(values, text) >= 0
             ? text
             : throw new JsThrow(realm.NewTypeError($"Failed to register a ServiceWorker: '{text}' is not a valid value for {member}."));
+    }
+}
+
+internal static partial class ServiceWorkersBindings
+{
+    // Service Workers §3.6.1 enable().
+    private static partial JsValue NavigationPreloadManagerEnable(JsRealm realm, NavigationPreloadManagerHandle self, JsObject wrapper) =>
+        UpdateNavigationPreload(realm, self, "enable", record => record.NavigationPreloadEnabled = true);
+
+    // Service Workers §3.6.2 disable().
+    private static partial JsValue NavigationPreloadManagerDisable(JsRealm realm, NavigationPreloadManagerHandle self, JsObject wrapper) =>
+        UpdateNavigationPreload(realm, self, "disable", record => record.NavigationPreloadEnabled = false);
+
+    // Service Workers §3.6.3 setHeaderValue(value).
+    private static partial JsValue NavigationPreloadManagerSetHeaderValue(JsRealm realm, NavigationPreloadManagerHandle self, JsObject wrapper, string value) =>
+        UpdateNavigationPreload(realm, self, "setHeaderValue", record => record.NavigationPreloadHeaderValue = value);
+
+    // Service Workers §3.6.4 getState().
+    private static partial JsValue NavigationPreloadManagerGetState(JsRealm realm, NavigationPreloadManagerHandle self, JsObject wrapper)
+    {
+        bool enabled;
+        string headerValue;
+        lock (self.Environment.Jobs.Registry.Lock)
+        {
+            enabled = self.Record.NavigationPreloadEnabled;
+            headerValue = self.Record.NavigationPreloadHeaderValue;
+        }
+
+        var state = new JsObject(realm.ObjectPrototype);
+        state.Set("enabled", JsValue.Boolean(enabled));
+        state.Set("headerValue", JsValue.String(headerValue));
+        var promise = new JsPromise(realm.PromisePrototype);
+        PromiseCtor.Resolve(realm, promise, JsValue.Object(state));
+        return JsValue.Object(promise);
+    }
+
+    // The three setters reject with InvalidStateError while the registration has no active
+    // worker. A registry on disk saves the new state.
+    private static JsValue UpdateNavigationPreload(JsRealm realm, NavigationPreloadManagerHandle self, string member,
+        Action<ServiceWorkerRegistrationRecord> update)
+    {
+        lock (self.Environment.Jobs.Registry.Lock)
+        {
+            if (self.Record.Active is null)
+            {
+                throw DomExceptionBinding.Throw(realm, "InvalidStateError",
+                    $"Failed to execute '{member}' on 'NavigationPreloadManager': the registration has no active worker.");
+            }
+
+            update(self.Record);
+        }
+
+        self.Environment.Jobs.Registry.Save();
+        var promise = new JsPromise(realm.PromisePrototype);
+        PromiseCtor.Resolve(realm, promise, JsValue.Undefined);
+        return JsValue.Object(promise);
     }
 }
 

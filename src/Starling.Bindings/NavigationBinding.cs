@@ -721,6 +721,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         if (postEntries is null && NavigationTargets.IsFragmentNavigation(url, current))
         {
             NavigateToFragment(url, handling, involvement, sourceElement, navigationState, tracker);
+            initiator.NavigationCompleted?.Invoke(Document);
             return NavigationOutcome.Handled;
         }
 
@@ -740,6 +741,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             && !FirePushReplaceReload(handling, url, false, involvement, sourceElement, postEntries,
                 navigationState ?? new SerializedValue.Undefined(), null, tracker))
         {
+            initiator.NavigationCompleted?.Invoke(Document);
             return NavigationOutcome.Handled;
         }
 

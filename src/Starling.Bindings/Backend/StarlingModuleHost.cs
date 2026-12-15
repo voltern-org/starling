@@ -133,7 +133,7 @@ internal sealed class StarlingModuleHost : IModuleHost
         // no fetch destination of its own, so connect-src governs it. The fetch
         // follows redirects and checks every hop.
         var fetched = await GuardedFetch.FetchSubresourceAsync(() => _http, parsed.Value, _client(), CorsSettings.Anonymous, "*/*",
-            RequestMetadata.ScriptApi(RequestDestination.Empty), cancellationToken).ConfigureAwait(false);
+            RequestMetadata.ScriptApi(RequestDestination.Empty), RequestCache.Default, cancellationToken).ConfigureAwait(false);
         return fetched.IsOk ? fetched.Value.Bytes : null;
     }
 }

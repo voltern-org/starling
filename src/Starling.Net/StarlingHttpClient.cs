@@ -123,6 +123,9 @@ public sealed partial class StarlingHttpClient : IDisposable
     /// <summary>The blob URL store this client resolves <c>blob:</c> URLs from.</summary>
     public BlobUrlStore BlobUrls => _options.BlobUrls;
 
+    /// <summary>The client's clock, which also times its environment's service worker update checks.</summary>
+    public TimeProvider TimeProvider => _options.TimeProvider;
+
     public Task<Result<HttpResponse, NetworkError>> GetAsync(string url, CancellationToken ct = default)
     {
         var parsed = global::Starling.Url.UrlParser.Parse(url);
@@ -142,19 +145,21 @@ public sealed partial class StarlingHttpClient : IDisposable
     /// <paramref name="maxBodyBytes"/>. The request timeout bounds the body
     /// read too.</summary>
     public Task<Result<HttpResponse, NetworkError>> GetAsync(StarlingUrl url, int maxBodyBytes, CancellationToken ct)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(maxBodyBytes);
-        return SendLimitedAsync(HttpRequest.Get(url), maxBodyBytes, ct);
-    }
+        => SendLimitedAsync(HttpRequest.Get(url), maxBodyBytes, ct);
 
     public Task<Result<HttpResponse, NetworkError>> SendAsync(
         HttpRequest request, CancellationToken ct = default)
         => SendLimitedAsync(request, Array.MaxLength, ct);
 
-    private async Task<Result<HttpResponse, NetworkError>> SendLimitedAsync(
+    /// <summary>Sends <paramref name="request"/> and fails with
+    /// <see cref="NetworkError.ResponseTooLarge"/> when the body is longer than
+    /// <paramref name="maxBodyBytes"/>. The request timeout bounds the body
+    /// read too.</summary>
+    public async Task<Result<HttpResponse, NetworkError>> SendLimitedAsync(
         HttpRequest request, int maxBodyBytes, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBodyBytes);
 
         var url = request.Url;
 

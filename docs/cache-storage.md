@@ -15,7 +15,7 @@ A secure window has `caches`, `CacheStorage` and `Cache` from the [Service Worke
 
 ## A host can keep caches on disk
 
-- Set `StarlingEngine.CachePersistence`, or `RenderOptions.CachePersistence` for a `PageSession`, to `CacheStoragePersistence.Directory(path)`. A later engine with the same path starts with the same caches. `CacheStorageShed.InDirectory(quotaBytes, path)` does the same for a host that builds its own shed. The option covers only Cache Storage. Other stores stay in memory, and `BrowserSession` has no such option.
+- Set `StarlingEngine.CachePersistence`, `RenderOptions.CachePersistence` for a `PageSession`, or `BrowserSession.CachePersistence` to `CacheStoragePersistence.Directory(path)`. A later engine with the same path starts with the same caches. `CacheStorageShed.InDirectory(quotaBytes, path)` does the same for a host that builds its own shed. The option covers only Cache Storage. Other stores stay in memory.
 - Each storage key has its own file, named by a hash of the key. The file repeats the key, and a file with another key is ignored, so one origin never reads another origin's caches.
 - Each entry keeps the size it was stored with, including an opaque entry's padding. A reopened key therefore has the same usage and stays under the same quota.
 - Every change to a key rewrites that key's whole file through a temporary file, on the calling thread. A crash leaves the old or the new file.

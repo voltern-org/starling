@@ -2,6 +2,7 @@
 using Starling.Common;
 using Starling.Net;
 using Starling.Net.Csp;
+using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
@@ -31,9 +32,9 @@ public static class ServiceWorkerScriptFetch
     /// <paramref name="scopeUrl"/>. The request carries <c>Service-Worker: script</c>,
     /// and a redirect is a network error. The response must have a JavaScript
     /// MIME type, and the scope must be inside the maximum scope, which
-    /// <c>Service-Worker-Allowed</c> can widen.</summary>
+    /// <c>Service-Worker-Allowed</c> can widen. <paramref name="cache"/> is the request's cache mode.</summary>
     public static async Task<Result<WorkerScript, ServiceWorkerFetchFailure>> FetchAsync(
-        StarlingHttpClient http, StarlingUrl scriptUrl, StarlingUrl scopeUrl, CspList csp, CancellationToken ct)
+        StarlingHttpClient http, StarlingUrl scriptUrl, StarlingUrl scopeUrl, CspList csp, RequestCache cache, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(scriptUrl);
@@ -48,6 +49,7 @@ public static class ServiceWorkerScriptFetch
 
         var headers = new HttpHeaders();
         headers.Set("Service-Worker", "script");
+        WorkerScriptFetch.SetCacheMode(headers, cache);
         var result = await http.SendAsync(HttpRequest.Get(scriptUrl, headers), ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (result.IsErr)
@@ -94,6 +96,35 @@ public static class ServiceWorkerScriptFetch
 
         return Result<WorkerScript, ServiceWorkerFetchFailure>.Ok(
             new WorkerScript(scriptUrl, WorkerScriptFetch.Utf8Decode(response.Body.ToArray()), CspList.PoliciesOf(response.Headers)));
+    }
+
+    /// <summary>Service Workers "Update": true when a script in <paramref name="worker"/>'s
+    /// script resource maps, from <c>importScripts()</c> or a module import, has changed. A
+    /// script that no longer loads counts as changed, so the new worker's install reports the failure.
+    /// <paramref name="cache"/> is the cache mode of each request.</summary>
+    public static async Task<bool> ImportsChangedAsync(StarlingHttpClient http, ServiceWorkerRecord worker, RequestCache cache, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentNullException.ThrowIfNull(worker);
+        foreach (var (url, stored) in worker.ImportedScripts.Concat(worker.ModuleScripts))
+        {
+            var parsed = UrlParser.Parse(url);
+            if (parsed.IsErr)
+            {
+                return true;
+            }
+
+            var headers = new HttpHeaders();
+            WorkerScriptFetch.SetCacheMode(headers, cache);
+            var result = await http.SendAsync(HttpRequest.Get(parsed.Value, headers), ct).ConfigureAwait(false);
+            if (result.IsErr || result.Value.StatusCode is < 200 or > 299
+                || !string.Equals(WorkerScriptFetch.Utf8Decode(result.Value.Body.ToArray()), stored, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static Result<WorkerScript, ServiceWorkerFetchFailure> Fail(ServiceWorkerFetchError error, string message) =>

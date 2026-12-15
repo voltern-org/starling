@@ -100,7 +100,7 @@ internal sealed class DedicatedWorkerScope
         // The fetch and the compile run while the thread installs the realm.
         // Neither reads the realm.
         var kind = start.IsModule ? WorkerScriptKind.ModuleWorker : WorkerScriptKind.ClassicWorker;
-        _scriptFetch = WorkerScriptFetch.FetchAsync(owner.Http, start.ScriptUrl, start.ScriptBlob, start.Creator, kind, thread.Termination);
+        _scriptFetch = WorkerScriptFetch.FetchAsync(owner.Http, start.ScriptUrl, start.ScriptBlob, start.Creator, kind, RequestCache.Default, thread.Termination);
         _scriptCompile = _scriptFetch.ContinueWith(
             fetched => CompileFetched(fetched, start, thread.Termination),
             CancellationToken.None,
@@ -242,7 +242,7 @@ internal sealed class DedicatedWorkerScope
         if (_start.ServiceWorkers is { } serviceWorkers)
         {
             serviceWorkers.Jobs.RemoveWorkerClient(serviceWorkers);
-            serviceWorkers.Container?.Closed = true;
+            serviceWorkers.Container?.Close();
         }
 
         ScriptFetchStops.CancelAll(_runtime);
@@ -355,7 +355,7 @@ internal sealed class DedicatedWorkerScope
 
         foreach (var (url, blob) in urls)
         {
-            var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, WorkerClient(), WorkerScriptKind.ImportedScript, _thread.Termination)
+            var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, WorkerClient(), WorkerScriptKind.ImportedScript, RequestCache.Default, _thread.Termination)
                 .GetAwaiter().GetResult();
             if (fetched.IsErr)
             {
@@ -438,7 +438,7 @@ internal sealed class DedicatedWorkerScope
         var kind = type == ModuleType.Json ? WorkerScriptKind.ImportedJsonModule : WorkerScriptKind.ImportedModule;
 
         var blob = url.IsBlob ? FileApiBinding.ResolveSameOrigin(Realm, url) : null;
-        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, WorkerClient(), kind, ct).ConfigureAwait(false);
+        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, WorkerClient(), kind, RequestCache.Default, ct).ConfigureAwait(false);
         return fetched.IsOk ? fetched.Value.Source : null;
     }
 }

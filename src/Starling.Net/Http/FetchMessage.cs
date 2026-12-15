@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common;
 using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using StarlingUrl = global::Starling.Url.Url;
@@ -62,6 +63,9 @@ public sealed class FetchRequest
     public required string Integrity { get; init; }
 
     public required bool Keepalive { get; init; }
+
+    /// <summary>Only the original navigation can start a preload. Script and cache copies omit it.</summary>
+    public Func<string, Task<Result<NetworkResponse, FetchFailure>>>? StartNavigationPreload { get; internal init; }
 
     public string Url => ParsedUrl.ToString();
 

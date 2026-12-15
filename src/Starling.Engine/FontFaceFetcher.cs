@@ -437,7 +437,7 @@ internal sealed class FontFaceFetcher : IDisposable
         // with them, and script never reads their bytes.
         var mode = absolute.IsFile ? CorsSettings.NoCors : CorsSettings.Anonymous;
         var fetched = await GuardedFetch.FetchSubresourceAsync(
-            () => _sharedHttp ??= _httpFactory(), absolute, _client, mode, "*/*", metadata, ct).ConfigureAwait(false);
+            () => _sharedHttp ??= _httpFactory(), absolute, _client, mode, "*/*", metadata, RequestCache.Default, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
             FontFaceFetcherLog.FontFetchFailed(_log, key, fetched.Error);

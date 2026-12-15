@@ -55,6 +55,10 @@ public sealed partial class ModuleLoader
 
     internal IModuleHost Host => _host;
 
+    /// <summary>True when every <c>import()</c> rejects with <c>TypeError</c>, as [HTML]
+    /// HostLoadImportedModule requires in a service worker. Static imports still load.</summary>
+    public bool RejectsDynamicImport { get; init; }
+
     public ModuleLoader(JsRuntime runtime, IModuleHost host)
     {
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
@@ -152,6 +156,12 @@ public sealed partial class ModuleLoader
     {
         var realm = _runtime.Realm;
         var result = new JsPromise(realm.PromisePrototype);
+        if (RejectsDynamicImport)
+        {
+            PromiseCtor.Reject(realm, result, realm.NewTypeError("import() is not allowed in this global."));
+            return result;
+        }
+
         ModuleKey key;
         try
         {
