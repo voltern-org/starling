@@ -119,6 +119,22 @@
     {
       "name": "WEBGL_draw_buffers",
       "implementation": "WebglDrawBuffers"
+    },
+    {
+      "name": "EXT_sRGB",
+      "implementation": "ExtSrgb"
+    },
+    {
+      "name": "WEBGL_compressed_texture_s3tc",
+      "implementation": "WebglCompressedTextureS3tc"
+    },
+    {
+      "name": "WEBGL_compressed_texture_s3tc_srgb",
+      "implementation": "WebglCompressedTextureS3tcSrgb"
+    },
+    {
+      "name": "KHR_parallel_shader_compile",
+      "implementation": "KhrParallelShaderCompile"
     }
   ],
   "extensions": [],
@@ -167,7 +183,6 @@
   ],
   "notImplemented": [
     "WebGLRenderingContext.drawingBufferColorSpace",
-    "WebGLRenderingContext.unpackColorSpace",
-    "WebGLRenderingContext.drawingBufferStorage"
+    "WebGLRenderingContext.unpackColorSpace"
   ]
 }

@@ -82,6 +82,18 @@ public sealed class ExtShaderTextureLod;
 /// <summary>The <c>EXT_frag_depth</c> extension object.</summary>
 public sealed class ExtFragDepth;
 
+/// <summary>The <c>EXT_sRGB</c> extension object.</summary>
+public sealed class ExtSrgb;
+
+/// <summary>The <c>WEBGL_compressed_texture_s3tc</c> extension object.</summary>
+public sealed class WebglCompressedTextureS3tc;
+
+/// <summary>The <c>WEBGL_compressed_texture_s3tc_srgb</c> extension object.</summary>
+public sealed class WebglCompressedTextureS3tcSrgb;
+
+/// <summary>The <c>KHR_parallel_shader_compile</c> extension object.</summary>
+public sealed class KhrParallelShaderCompile;
+
 /// <summary>The <c>WEBGL_draw_buffers</c> extension object.</summary>
 public sealed class WebglDrawBuffers
 {
@@ -108,8 +120,15 @@ internal static class GLExt
     public const int TEXTURE_MAX_ANISOTROPY_EXT = 0x84FE;
     public const int MAX_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FF;
     public const int MAX_DRAW_BUFFERS_WEBGL = 0x8824;
+    public const int SRGB_EXT = 0x8C40;
+    public const int SRGB_ALPHA_EXT = 0x8C42;
+    public const int SRGB8_ALPHA8_EXT = 0x8C43;
+    public const int FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING_EXT = 0x8210;
     public const int DRAW_BUFFER0_WEBGL = 0x8825;
     public const int MAX_COLOR_ATTACHMENTS_WEBGL = 0x8CDF;
+    public const int COMPLETION_STATUS_KHR = 0x91B1;
+    public const int RGBA8 = 0x8058;
+    public const int RGB8 = 0x8051;
 }
 
 public sealed partial class WebGLRenderingContext
@@ -131,8 +150,10 @@ public sealed partial class WebGLRenderingContext
         "EXT_color_buffer_half_float",
         "EXT_float_blend",
         "EXT_frag_depth",
+        "EXT_sRGB",
         "EXT_shader_texture_lod",
         "EXT_texture_filter_anisotropic",
+        "KHR_parallel_shader_compile",
         "OES_element_index_uint",
         "OES_standard_derivatives",
         "OES_texture_float",
@@ -141,6 +162,8 @@ public sealed partial class WebGLRenderingContext
         "OES_texture_half_float_linear",
         "OES_vertex_array_object",
         "WEBGL_color_buffer_float",
+        "WEBGL_compressed_texture_s3tc",
+        "WEBGL_compressed_texture_s3tc_srgb",
         "WEBGL_depth_texture",
         "WEBGL_draw_buffers",
     ];
@@ -162,6 +185,10 @@ public sealed partial class WebGLRenderingContext
     private ExtTextureFilterAnisotropic? _anisotropic;
     private ExtShaderTextureLod? _shaderTextureLod;
     private ExtFragDepth? _fragDepth;
+    private ExtSrgb? _srgb;
+    private WebglCompressedTextureS3tc? _s3tc;
+    private WebglCompressedTextureS3tcSrgb? _s3tcSrgb;
+    private KhrParallelShaderCompile? _parallelShaderCompile;
     private WebglDrawBuffers? _drawBuffers;
 
     // WEBGL_draw_buffers: the default framebuffer's draw buffer, BACK or NONE.
@@ -266,6 +293,26 @@ public sealed partial class WebGLRenderingContext
         {
             _shaderExtensions.Add("GL_EXT_frag_depth");
             return _fragDepth ??= new ExtFragDepth();
+        }
+
+        if (name.Equals("EXT_sRGB", StringComparison.OrdinalIgnoreCase))
+        {
+            return _srgb ??= new ExtSrgb();
+        }
+
+        if (name.Equals("WEBGL_compressed_texture_s3tc", StringComparison.OrdinalIgnoreCase))
+        {
+            return _s3tc ??= new WebglCompressedTextureS3tc();
+        }
+
+        if (name.Equals("WEBGL_compressed_texture_s3tc_srgb", StringComparison.OrdinalIgnoreCase))
+        {
+            return _s3tcSrgb ??= new WebglCompressedTextureS3tcSrgb();
+        }
+
+        if (name.Equals("KHR_parallel_shader_compile", StringComparison.OrdinalIgnoreCase))
+        {
+            return _parallelShaderCompile ??= new KhrParallelShaderCompile();
         }
 
         if (name.Equals("WEBGL_draw_buffers", StringComparison.OrdinalIgnoreCase))

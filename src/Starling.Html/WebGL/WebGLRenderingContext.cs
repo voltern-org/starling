@@ -15,9 +15,6 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
     /// <summary>The largest drawing buffer, texture and renderbuffer side.</summary>
     public const int MaxSize = 4096;
 
-    // The RGBA8 sized format that drawingBufferFormat reports.
-    private const int Rgba8 = 0x8058;
-
     private readonly CanvasHost _host;
     private readonly WebGLVertexArrayObjectOES _defaultVertexArray;
     private readonly float[][] _currentAttributes = new float[GlslLimits.MaxVertexAttribs][];
@@ -63,7 +60,10 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
 
     public int DrawingBufferHeight { get; private set; }
 
-    public int DrawingBufferFormat => Rgba8;
+    /// <summary>The sized format of the drawing buffer: RGBA8 or RGB8 from the
+    /// <c>alpha</c> attribute, or the format of the last successful
+    /// <c>drawingBufferStorage</c>. A canvas resize keeps it.</summary>
+    public int DrawingBufferFormat { get; private set; }
 
     internal State Gl { get; } = new();
 
@@ -84,7 +84,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
 
         var context = new WebGLRenderingContext(host, canvas, null, attributes);
         var (width, height) = CanvasRenderingContext2D.SizeOf(canvas);
-        if (!context.AllocateDrawingBuffer(width, height))
+        if (!context.AllocateDrawingBuffer(width, height, context.InitialDrawingBufferFormat))
         {
             return null;
         }
@@ -95,7 +95,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
     internal static WebGLRenderingContext? Create(OffscreenCanvas canvas, CanvasHost host, WebGLContextAttributes attributes, int width, int height)
     {
         var context = new WebGLRenderingContext(host, null, canvas, attributes);
-        return context.AllocateDrawingBuffer(width, height) ? context : null;
+        return context.AllocateDrawingBuffer(width, height, context.InitialDrawingBufferFormat) ? context : null;
     }
 
     /// <summary>False: a CPU context is never lost.</summary>
@@ -125,16 +125,31 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
             return cached;
         }
 
-        if (_drawingBuffer?.Pixels is not { Color: { } color } buffer)
+        if (_drawingBuffer?.Pixels is not { } buffer)
         {
             return null;
         }
 
+        // An SRGB8_ALPHA8 buffer already stores the sRGB encoding that the
+        // page composites. An RGBA16F buffer holds values in the same space,
+        // so it only clamps them to [0, 1].
         var (width, height) = (buffer.Width, buffer.Height);
         var pixels = new byte[width * height * 4];
         for (var y = 0; y < height; y++)
         {
-            color.AsSpan((height - 1 - y) * width * 4, width * 4).CopyTo(pixels.AsSpan(y * width * 4));
+            var row = pixels.AsSpan(y * width * 4, width * 4);
+            var from = (height - 1 - y) * width * 4;
+            if (buffer.Floats is { } floats)
+            {
+                for (var i = 0; i < row.Length; i++)
+                {
+                    row[i] = (byte)MathF.Round(Math.Clamp(floats[from + i], 0, 1) * 255);
+                }
+            }
+            else
+            {
+                buffer.Color.AsSpan(from, width * 4).CopyTo(row);
+            }
         }
 
         if (!Attributes.Alpha)
@@ -183,8 +198,9 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
     {
         if (_drawingBuffer?.Pixels is { } buffer)
         {
-            var fresh = WebGLImage.ForDrawingBuffer(buffer.Width, buffer.Height, Attributes.Alpha, buffer.Depth is not null, buffer.Stencil is not null);
+            var fresh = WebGLImage.ForDrawingBuffer(buffer.Width, buffer.Height, DrawingBufferFormat, buffer.Depth is not null, buffer.Stencil is not null);
             fresh.Color.AsSpan().CopyTo(buffer.Color);
+            fresh.Floats.AsSpan().CopyTo(buffer.Floats);
             fresh.Depth?.AsSpan().CopyTo(buffer.Depth);
             fresh.Stencil?.AsSpan().CopyTo(buffer.Stencil);
         }
@@ -233,15 +249,53 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
         if (Element is { } element)
         {
             var (width, height) = CanvasRenderingContext2D.SizeOf(element);
-            AllocateDrawingBuffer(width, height);
+            AllocateDrawingBuffer(width, height, DrawingBufferFormat);
         }
     }
 
-    internal void Resize(int width, int height) => AllocateDrawingBuffer(width, height);
+    internal void Resize(int width, int height) => AllocateDrawingBuffer(width, height, DrawingBufferFormat);
+
+    /// <summary>
+    /// WebGL 1.0 §2.2 <c>drawingBufferStorage</c>: replaces the drawing
+    /// buffer with a cleared one of the sized format and size, as a canvas
+    /// resize would. RGBA8 is always valid; SRGB8_ALPHA8_EXT and RGBA16F_EXT
+    /// are valid while <c>renderbufferStorage</c> accepts them. The canvas
+    /// <c>width</c> and <c>height</c> attributes keep their values.
+    /// </summary>
+    public void DrawingBufferStorage(int sizedFormat, int width, int height)
+    {
+        if (!Attributes.Alpha)
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        if (!(sizedFormat == GLExt.RGBA8 || (sizedFormat == GLExt.SRGB8_ALPHA8_EXT && _srgb is not null)
+            || (sizedFormat == GLExt.RGBA16F_EXT && _colorBufferHalfFloat is not null)))
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
+        // unsigned long arrives wrapped to int, so a negative value is above 2^31.
+        if ((uint)width > MaxSize || (uint)height > MaxSize)
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        if (!AllocateDrawingBuffer(width, height, sizedFormat))
+        {
+            Error(GL.OUT_OF_MEMORY);
+        }
+    }
+
+    // WebGL 1.0 §5.14.1: drawingBufferFormat starts as RGBA8 or RGB8.
+    private int InitialDrawingBufferFormat => Attributes.Alpha ? GLExt.RGBA8 : GLExt.RGB8;
 
     // WebGL 1.0 §2.2: a buffer larger than the implementation allows shrinks
     // and keeps its aspect ratio.
-    private bool AllocateDrawingBuffer(int width, int height)
+    private bool AllocateDrawingBuffer(int width, int height, int sizedFormat)
     {
         if (width > MaxSize || height > MaxSize)
         {
@@ -249,21 +303,25 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
             (width, height) = (Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale)));
         }
 
-        _drawingBuffer?.Release();
-        _drawingBuffer = null;
-        _snapshot = null;
-        _presented?.Release();
-        _presented = null;
-        _drawnSincePresent = false;
         var (depth, stencil) = (Attributes.Depth, Attributes.Stencil);
-        var lease = _host.Pixels.TryLease(WebGLImage.BytesFor(width, height, color: true, depth, stencil),
-            () => WebGLImage.ForDrawingBuffer(width, height, Attributes.Alpha, depth, stencil));
-        if (lease is null && (width > 0 && height > 0))
+        var bytes = WebGLImage.BytesFor(width, height, sizedFormat, depth, stencil);
+        WebGLImage Allocate() => WebGLImage.ForDrawingBuffer(width, height, sizedFormat, depth, stencil);
+
+        // Only this context holds the drawing buffer. Reuse its charge when possible.
+        var lease = _drawingBuffer is { } current && bytes <= current.Bytes
+            ? current.MoveTo(Allocate(), bytes)
+            : _host.Pixels.TryLease(bytes, Allocate);
+        if (lease is null)
         {
             return false;
         }
 
+        _drawingBuffer?.Release();
         _drawingBuffer = lease;
+        _presented?.Release();
+        _presented = null;
+        _drawnSincePresent = false;
+        DrawingBufferFormat = sizedFormat;
         (DrawingBufferWidth, DrawingBufferHeight) = (width, height);
         if (!Gl.ViewportSet)
         {

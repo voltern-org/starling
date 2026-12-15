@@ -53,6 +53,10 @@ public sealed partial class WebGLRenderingContext
                 return shader.Deleted;
             case GL.COMPILE_STATUS:
                 return shader.CompileStatus;
+            // KHR_parallel_shader_compile: compileShader finishes before it
+            // returns, so the result is always available.
+            case GLExt.COMPLETION_STATUS_KHR when _parallelShaderCompile is not null:
+                return true;
             default:
                 Error(GL.INVALID_ENUM);
                 return null;
@@ -228,6 +232,9 @@ public sealed partial class WebGLRenderingContext
                 return program.Deleted;
             case GL.LINK_STATUS:
                 return program.LinkStatus;
+            // KHR_parallel_shader_compile: linkProgram finishes before it returns.
+            case GLExt.COMPLETION_STATUS_KHR when _parallelShaderCompile is not null:
+                return true;
             case GL.VALIDATE_STATUS:
                 return program.ValidateStatus;
             case GL.ATTACHED_SHADERS:

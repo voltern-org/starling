@@ -286,16 +286,16 @@ internal static partial class WebGLBindings
     private static partial JsValue WebGLRenderingContextCompressedTexImage2D(JsRealm realm, WebGLRenderingContext self, JsValue[] args)
     {
         var (target, level, format, width, height, border) = (Enum(realm, args, 0), Int(realm, args, 1), Enum(realm, args, 2), Int(realm, args, 3), Int(realm, args, 4), Int(realm, args, 5));
-        View(realm, args[6] is { IsNull: true } ? JsValue.Undefined : args[6], "compressedTexImage2D");
-        self.CompressedTexImage2D(target, level, format, width, height, border);
+        var (bytes, _) = View(realm, args[6] is { IsNull: true } ? JsValue.Undefined : args[6], "compressedTexImage2D");
+        self.CompressedTexImage2D(target, level, format, width, height, border, bytes.ReadBytes);
         return JsValue.Undefined;
     }
 
     private static partial JsValue WebGLRenderingContextCompressedTexSubImage2D(JsRealm realm, WebGLRenderingContext self, JsValue[] args)
     {
         var (target, level, x, y, width, height, format) = (Enum(realm, args, 0), Int(realm, args, 1), Int(realm, args, 2), Int(realm, args, 3), Int(realm, args, 4), Int(realm, args, 5), Enum(realm, args, 6));
-        View(realm, args[7] is { IsNull: true } ? JsValue.Undefined : args[7], "compressedTexSubImage2D");
-        self.CompressedTexSubImage2D(target, level, x, y, width, height, format);
+        var (bytes, _) = View(realm, args[7] is { IsNull: true } ? JsValue.Undefined : args[7], "compressedTexSubImage2D");
+        self.CompressedTexSubImage2D(target, level, x, y, width, height, format, bytes.ReadBytes);
         return JsValue.Undefined;
     }
 

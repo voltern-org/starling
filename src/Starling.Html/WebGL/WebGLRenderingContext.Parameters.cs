@@ -165,7 +165,7 @@ public sealed partial class WebGLRenderingContext
             case GL.MAX_FRAGMENT_UNIFORM_VECTORS:
                 return GlslLimits.MaxFragmentUniformVectors;
             case GL.COMPRESSED_TEXTURE_FORMATS:
-                return Array.Empty<uint>();
+                return CompressedFormats();
             case GL.IMPLEMENTATION_COLOR_READ_FORMAT:
                 return GL.RGBA;
             case GL.IMPLEMENTATION_COLOR_READ_TYPE:
@@ -188,7 +188,8 @@ public sealed partial class WebGLRenderingContext
     {
         if (_framebuffer is null)
         {
-            return (8, Attributes.Alpha ? 8 : 0, Attributes.Depth ? 16 : 0, Attributes.Stencil ? 8 : 0);
+            var channelBits = DrawingBufferFormat == GLExt.RGBA16F_EXT ? 16 : 8;
+            return (channelBits, Attributes.Alpha ? channelBits : 0, Attributes.Depth ? 16 : 0, Attributes.Stencil ? 8 : 0);
         }
 
         if (Status(_framebuffer) != GL.FRAMEBUFFER_COMPLETE)
@@ -202,7 +203,7 @@ public sealed partial class WebGLRenderingContext
             GL.RGBA4 => (4, 4),
             GL.RGB565 => (5, 0),
             GL.RGB5_A1 => (5, 1),
-            GL.RGBA => (8, 8),
+            GL.RGBA or GLExt.SRGB_ALPHA_EXT or GLExt.SRGB8_ALPHA8_EXT => (8, 8),
             GL.RGB => (8, 0),
             _ => (0, 0),
         };

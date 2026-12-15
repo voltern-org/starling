@@ -49,6 +49,10 @@ internal static partial class WebGLBindings
         InstallEXT_shader_texture_lod(realm);
         InstallEXT_frag_depth(realm);
         InstallWEBGL_draw_buffers(realm);
+        InstallEXT_sRGB(realm);
+        InstallWEBGL_compressed_texture_s3tc(realm);
+        InstallWEBGL_compressed_texture_s3tc_srgb(realm);
+        InstallKHR_parallel_shader_compile(realm);
     }
 
     private static void InstallWebGLObject(JsRealm realm)
@@ -147,6 +151,16 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 1, "WebGLRenderingContext", "getExtension");
             var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
             return WebGLRenderingContextGetExtension(realm, self, thisValue.AsObject, arg0);
+        });
+        IdlInterfaces.Operation(realm, prototype, "drawingBufferStorage", 3, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WebGLRenderingContext>(realm, thisValue, "WebGLRenderingContext", "drawingBufferStorage");
+            IdlMarshal.RequireArguments(realm, args, 3, "WebGLRenderingContext", "drawingBufferStorage");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            var arg2 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 2));
+            self.DrawingBufferStorage(arg0, arg1, arg2);
+            return JsValue.Undefined;
         });
         IdlInterfaces.Operation(realm, prototype, "activeTexture", 1, (thisValue, args) =>
         {
@@ -1376,6 +1390,26 @@ internal static partial class WebGLBindings
             IdlMarshal.RequireArguments(realm, args, 1, "WEBGL_draw_buffers", "drawBuffersWEBGL");
             return WEBGL_draw_buffersDrawBuffersWEBGL(realm, self, args);
         });
+    }
+
+    private static void InstallEXT_sRGB(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<ExtSrgb>(realm, "EXT_sRGB", null);
+    }
+
+    private static void InstallWEBGL_compressed_texture_s3tc(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<WebglCompressedTextureS3tc>(realm, "WEBGL_compressed_texture_s3tc", null);
+    }
+
+    private static void InstallWEBGL_compressed_texture_s3tc_srgb(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<WebglCompressedTextureS3tcSrgb>(realm, "WEBGL_compressed_texture_s3tc_srgb", null);
+    }
+
+    private static void InstallKHR_parallel_shader_compile(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<KhrParallelShaderCompile>(realm, "KHR_parallel_shader_compile", null);
     }
 
     private static partial JsValue WebGLRenderingContextCanvas(JsRealm realm, WebGLRenderingContext self, JsObject wrapper);

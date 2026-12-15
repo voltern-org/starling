@@ -239,8 +239,8 @@ public sealed partial class WebGLRenderingContext
 
     private static int ChannelsOf(int format) => format switch
     {
-        GL.RGBA => 4,
-        GL.RGB => 3,
+        GL.RGBA or GLExt.SRGB_ALPHA_EXT => 4,
+        GL.RGB or GLExt.SRGB_EXT => 3,
         GL.LUMINANCE_ALPHA => 2,
         GL.LUMINANCE or GL.ALPHA => 1,
         _ => 0,
@@ -257,14 +257,14 @@ public sealed partial class WebGLRenderingContext
         }
 
         var depth = IsDepthFormat(format);
-        if ((ChannelsOf(format) == 0 && !depth) || !IsTextureType(type))
+        if ((ChannelsOf(format) == 0 && !depth) || !IsTextureType(type) || IsDisabledSrgb(format))
         {
             Error(GL.INVALID_ENUM);
             return 0;
         }
 
         if (level < 0 || level > MaxLevel || width < 0 || height < 0 || width > MaxSize >> level || height > MaxSize >> level || border != 0
-            || (target != GL.TEXTURE_2D && width != height) || (ChannelsOf(internalformat) == 0 && !IsDepthFormat(internalformat)))
+            || (target != GL.TEXTURE_2D && width != height) || (ChannelsOf(internalformat) == 0 && !IsDepthFormat(internalformat)) || IsDisabledSrgb(internalformat))
         {
             Error(GL.INVALID_VALUE);
             return 0;
@@ -273,6 +273,7 @@ public sealed partial class WebGLRenderingContext
         if (internalformat != format || (type == GL.UNSIGNED_SHORT_5_6_5 && format != GL.RGB)
             || (type is GL.UNSIGNED_SHORT_4_4_4_4 or GL.UNSIGNED_SHORT_5_5_5_1 && format != GL.RGBA)
             || depth != IsDepthType(type)
+            || (IsSrgbFormat(format) && type != GL.UNSIGNED_BYTE)
             || (type == GLExt.UNSIGNED_INT_24_8_WEBGL) != (format == GL.DEPTH_STENCIL))
         {
             Error(GL.INVALID_OPERATION);
@@ -304,6 +305,11 @@ public sealed partial class WebGLRenderingContext
         || (type == GLExt.HALF_FLOAT_OES && _textureHalfFloat is not null)
         || (IsDepthType(type) && _depthTexture is not null);
 
+    // EXT_sRGB: SRGB_EXT and SRGB_ALPHA_EXT, stored with UNSIGNED_BYTE.
+    private static bool IsSrgbFormat(int format) => format is GLExt.SRGB_EXT or GLExt.SRGB_ALPHA_EXT;
+
+    private bool IsDisabledSrgb(int format) => IsSrgbFormat(format) && _srgb is null;
+
     private static bool IsDepthType(int type) => type is GL.UNSIGNED_SHORT or GL.UNSIGNED_INT or GLExt.UNSIGNED_INT_24_8_WEBGL;
 
     private bool IsDepthFormat(int format) => format is GL.DEPTH_COMPONENT or GL.DEPTH_STENCIL && _depthTexture is not null;
@@ -319,14 +325,12 @@ public sealed partial class WebGLRenderingContext
 
     private bool StoreImage(WebGLTexture texture, int face, int level, WebGLImage image)
     {
-        var lease = _host.Pixels.TryLease(image, image.Bytes);
-        if (lease is null && image.Width * image.Height > 0)
+        if (!image.TryCharge(_host.Pixels))
         {
             Error(GL.OUT_OF_MEMORY);
             return false;
         }
 
-        image.Lease = lease;
         texture.Faces[face][level]?.Lease?.Release();
         texture.Faces[face][level] = image;
         return true;
@@ -388,7 +392,7 @@ public sealed partial class WebGLRenderingContext
             return null;
         }
 
-        if (ChannelsOf(format) == 0 || !IsTextureType(type))
+        if (ChannelsOf(format) == 0 || !IsTextureType(type) || IsDisabledSrgb(format))
         {
             Error(GL.INVALID_ENUM);
             return null;
@@ -508,6 +512,7 @@ public sealed partial class WebGLRenderingContext
     // One source pixel as the RGBA that sampling reads (OpenGL ES 2.0 table 3.12).
     private static void Decode(ReadOnlySpan<byte> pixel, int format, int type, Span<byte> rgba)
     {
+        format = StorageFormat(format);
         if (type != GL.UNSIGNED_BYTE)
         {
             var v = pixel[0] | pixel[1] << 8;
@@ -553,8 +558,17 @@ public sealed partial class WebGLRenderingContext
     private static byte Scale(int value, int max) => (byte)((value * 255 + max / 2) / max);
 
     // A straight-alpha RGBA color as the format and type store it.
+    // EXT_sRGB: an sRGB image keeps its encoded bytes as RGB or RGBA does.
+    private static int StorageFormat(int format) => format switch
+    {
+        GLExt.SRGB_EXT => GL.RGB,
+        GLExt.SRGB_ALPHA_EXT => GL.RGBA,
+        _ => format,
+    };
+
     private static void Encode(Span<byte> rgba, int format, int type)
     {
+        format = StorageFormat(format);
         (rgba[0], rgba[1], rgba[2], rgba[3]) = format switch
         {
             GL.RGB or GL.LUMINANCE => (rgba[0], format == GL.LUMINANCE ? rgba[0] : rgba[1], format == GL.LUMINANCE ? rgba[0] : rgba[2], (byte)255),
@@ -671,9 +685,125 @@ public sealed partial class WebGLRenderingContext
         }
     }
 
-    public void CompressedTexImage2D(int target, int level, int internalformat, int width, int height, int border) => Error(GL.INVALID_ENUM);
+    // WEBGL_compressed_texture_s3tc and WEBGL_compressed_texture_s3tc_srgb
+    // add the S3TC formats; without them no format is compressed.
+    private bool IsEnabledCompressedFormat(int format) =>
+        (S3tc.IsLinearFormat(format) && _s3tc is not null) || (S3tc.IsSrgbFormat(format) && _s3tcSrgb is not null);
 
-    public void CompressedTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format) => Error(GL.INVALID_ENUM);
+    private uint[] CompressedFormats()
+    {
+        var formats = new List<uint>();
+        if (_s3tc is not null)
+        {
+            formats.AddRange([S3tc.RgbDxt1, S3tc.RgbaDxt1, S3tc.RgbaDxt3, S3tc.RgbaDxt5]);
+        }
+
+        if (_s3tcSrgb is not null)
+        {
+            formats.AddRange([S3tc.SrgbDxt1, S3tc.SrgbAlphaDxt1, S3tc.SrgbAlphaDxt3, S3tc.SrgbAlphaDxt5]);
+        }
+
+        return [.. formats];
+    }
+
+    /// <summary>
+    /// <c>compressedTexImage2D</c>: decodes the S3TC blocks of
+    /// <paramref name="data"/> into the level, after the size checks of the
+    /// format's extension. Pixel storage parameters do not apply.
+    /// </summary>
+    public void CompressedTexImage2D(int target, int level, int internalformat, int width, int height, int border, ReadOnlySpan<byte> data)
+    {
+        if (TextureFor(target, out var face) is not { } texture)
+        {
+            return;
+        }
+
+        if (!IsEnabledCompressedFormat(internalformat))
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
+        if (level < 0 || level > MaxLevel || width < 0 || height < 0 || width > MaxSize >> level || height > MaxSize >> level || border != 0
+            || (target != GL.TEXTURE_2D && width != height)
+            || (level > 0 && (!BitOperations.IsPow2(Math.Max(width, 1)) || !BitOperations.IsPow2(Math.Max(height, 1))))
+            || data.Length != S3tc.DataLength(internalformat, width, height))
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        if (!CompressedSizeAllowed(internalformat, level, width, height))
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        var image = WebGLImage.ForTexture(width, height, internalformat, 0);
+        S3tc.Decode(internalformat, data, width, height, image.Color!, width, 0, 0);
+        StoreImage(texture, face, level, image);
+    }
+
+    // WEBGL_compressed_texture_s3tc requires width << level and height << level
+    // to be multiples of 4. WEBGL_compressed_texture_s3tc_srgb requires
+    // multiples of 4 at level 0, and 0, 1, 2 or a multiple of 4 above it.
+    private static bool CompressedSizeAllowed(int format, int level, int width, int height)
+    {
+        if (S3tc.IsLinearFormat(format))
+        {
+            return ((long)width << level) % 4 == 0 && ((long)height << level) % 4 == 0;
+        }
+
+        if (level == 0)
+        {
+            return width % 4 == 0 && height % 4 == 0;
+        }
+
+        return (width is 0 or 1 or 2 || width % 4 == 0) && (height is 0 or 1 or 2 || height % 4 == 0);
+    }
+
+    public void CompressedTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, ReadOnlySpan<byte> data)
+    {
+        if (TextureFor(target, out var face) is not { } texture)
+        {
+            return;
+        }
+
+        if (!IsEnabledCompressedFormat(format))
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
+        if (level < 0 || level > MaxLevel || width < 0 || height < 0 || xoffset < 0 || yoffset < 0
+            || data.Length != S3tc.DataLength(format, width, height))
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        if (texture.Faces[face][level] is not { } image || image.Format != format)
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        if (xoffset + width > image.Width || yoffset + height > image.Height)
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        // Both extensions: the region starts on a block and covers whole
+        // blocks, or reaches the full width or height of the level.
+        if (xoffset % 4 != 0 || yoffset % 4 != 0 || (width % 4 != 0 && width != image.Width) || (height % 4 != 0 && height != image.Height))
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        S3tc.Decode(format, data, width, height, image.Color!, image.Width, xoffset, yoffset);
+    }
 
     public void GenerateMipmap(int target)
     {
@@ -685,7 +815,7 @@ public sealed partial class WebGLRenderingContext
         var faces = texture.Faces;
         foreach (var levels in faces)
         {
-            if (levels[0] is not { Depth: null } base0 || !BitOperations.IsPow2(Math.Max(base0.Width, 1)) || !BitOperations.IsPow2(Math.Max(base0.Height, 1))
+            if (levels[0] is not { Depth: null, IsSrgb: false, IsCompressed: false } base0 || !BitOperations.IsPow2(Math.Max(base0.Width, 1)) || !BitOperations.IsPow2(Math.Max(base0.Height, 1))
                 || base0.Width != faces[0][0]!.Width || base0.Format != faces[0][0]!.Format)
             {
                 Error(GL.INVALID_OPERATION);
@@ -757,6 +887,13 @@ public sealed partial class WebGLRenderingContext
 
     public void CopyTexImage2D(int target, int level, int internalformat, int x, int y, int width, int height, int border)
     {
+        // EXT_sRGB adds its formats to texImage2D only.
+        if (IsSrgbFormat(internalformat))
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
         if (CheckImageSpecification(target, level, internalformat, width, height, border, internalformat, GL.UNSIGNED_BYTE, out var texture, out var face) == 0)
         {
             return;
@@ -803,8 +940,8 @@ public sealed partial class WebGLRenderingContext
             return;
         }
 
-        // A float or depth texture is not a copy target.
-        if (image.Color is null)
+        // A float, depth or compressed texture is not a copy target.
+        if (image.Color is null || image.IsCompressed)
         {
             Error(GL.INVALID_OPERATION);
             return;
@@ -841,7 +978,10 @@ public sealed partial class WebGLRenderingContext
 
         // A copy converts between fixed-point images only; a float color
         // buffer has no fixed-point texture to copy into.
-        if ((format is GL.RGBA or GL.ALPHA or GL.LUMINANCE_ALPHA && !source.HasAlpha) || source.Floats is not null)
+        // An sRGB image copies only to and from sRGB images, as OpenGL ES 3.0
+        // §3.8.5 requires, so the bytes need no conversion.
+        if ((format is GL.RGBA or GL.ALPHA or GL.LUMINANCE_ALPHA or GLExt.SRGB_ALPHA_EXT && !source.HasAlpha) || source.Floats is not null
+            || IsSrgbFormat(format) != source.IsSrgb)
         {
             Error(GL.INVALID_OPERATION);
             return null;
@@ -906,7 +1046,8 @@ public sealed partial class WebGLRenderingContext
     public void RenderbufferStorage(int target, int internalformat, int width, int height)
     {
         var floatFormat = (internalformat == GLExt.RGBA32F_EXT && _colorBufferFloat is not null)
-            || (internalformat is GLExt.RGBA16F_EXT or GLExt.RGB16F_EXT && _colorBufferHalfFloat is not null);
+            || (internalformat is GLExt.RGBA16F_EXT or GLExt.RGB16F_EXT && _colorBufferHalfFloat is not null)
+            || (internalformat == GLExt.SRGB8_ALPHA8_EXT && _srgb is not null);
         if (target != GL.RENDERBUFFER || !(internalformat is GL.RGBA4 or GL.RGB565 or GL.RGB5_A1 or GL.DEPTH_COMPONENT16 or GL.STENCIL_INDEX8 or GL.DEPTH_STENCIL || floatFormat))
         {
             Error(GL.INVALID_ENUM);
@@ -926,14 +1067,12 @@ public sealed partial class WebGLRenderingContext
         }
 
         var image = WebGLImage.ForRenderbuffer(width, height, internalformat);
-        var lease = _host.Pixels.TryLease(image, image.Bytes);
-        if (lease is null && width * height > 0)
+        if (!image.TryCharge(_host.Pixels))
         {
             Error(GL.OUT_OF_MEMORY);
             return;
         }
 
-        image.Lease = lease;
         renderbuffer.Image?.Lease?.Release();
         renderbuffer.Image = image;
         renderbuffer.InternalFormat = internalformat;
@@ -964,6 +1103,7 @@ public sealed partial class WebGLRenderingContext
             GLExt.RGBA32F_EXT => (32, 32, 32, 32, 0, 0),
             GLExt.RGBA16F_EXT => (16, 16, 16, 16, 0, 0),
             GLExt.RGB16F_EXT => (16, 16, 16, 0, 0, 0),
+            GLExt.SRGB8_ALPHA8_EXT => (8, 8, 8, 8, 0, 0),
             _ => (0, 0, 0, 0, 24, 8),
         };
         switch (pname)
@@ -1171,6 +1311,8 @@ public sealed partial class WebGLRenderingContext
                 return texture.Tex.Target == GL.TEXTURE_CUBE_MAP ? CubeFaces[texture.Face] : 0;
             case GLExt.FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT when value is not null && UnclampedColors:
                 return value.Image?.Floats is not null ? GL.FLOAT : GLExt.UNSIGNED_NORMALIZED_EXT;
+            case GLExt.FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING_EXT when value is not null && _srgb is not null:
+                return value.Image?.IsSrgb == true ? GLExt.SRGB_EXT : GL.LINEAR;
             default:
                 Error(value is null ? GL.INVALID_OPERATION : GL.INVALID_ENUM);
                 return null;
@@ -1223,8 +1365,8 @@ public sealed partial class WebGLRenderingContext
                 // WEBGL_color_buffer_float, which OES_texture_float enables:
                 // a float texture renders only as RGBA.
                 >= GL.COLOR_ATTACHMENT0 and < GL.COLOR_ATTACHMENT0 + GlslLimits.MaxDrawBuffersWebGL => attachment is WebGLAttachment.Texture
-                    ? image.Format is GL.RGBA || (image.Format == GL.RGB && image.Floats is null)
-                    : image.Format is GL.RGBA4 or GL.RGB565 or GL.RGB5_A1 or GLExt.RGBA32F_EXT or GLExt.RGBA16F_EXT or GLExt.RGB16F_EXT,
+                    ? image.Format is GL.RGBA or GLExt.SRGB_ALPHA_EXT || (image.Format == GL.RGB && image.Floats is null)
+                    : image.Format is GL.RGBA4 or GL.RGB565 or GL.RGB5_A1 or GLExt.RGBA32F_EXT or GLExt.RGBA16F_EXT or GLExt.RGB16F_EXT or GLExt.SRGB8_ALPHA8_EXT,
                 GL.DEPTH_ATTACHMENT => image.Format is GL.DEPTH_COMPONENT16 or GL.DEPTH_COMPONENT,
                 GL.STENCIL_ATTACHMENT => image.Format == GL.STENCIL_INDEX8,
                 _ => image.Format == GL.DEPTH_STENCIL,

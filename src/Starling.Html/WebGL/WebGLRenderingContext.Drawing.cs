@@ -28,6 +28,11 @@ public sealed partial class WebGLRenderingContext
             (x1, y1) = ((int)Math.Min(width, (long)scissor.X + scissor.Width), (int)Math.Min(height, (long)scissor.Y + scissor.Height));
         }
 
+        if (x0 >= x1 || y0 >= y1)
+        {
+            return;
+        }
+
         Span<byte> clearValue = stackalloc byte[4];
         foreach (var (target, _) in (mask & GL.COLOR_BUFFER_BIT) != 0 ? DrawTargets() : [])
         {
@@ -53,7 +58,8 @@ public sealed partial class WebGLRenderingContext
             {
                 for (var c = 0; c < 4; c++)
                 {
-                    clearValue[c] = ToByte(Gl.ClearColor[c]);
+                    // EXT_sRGB: the clear color is linear, like a fragment color.
+                    clearValue[c] = ToByte(image.IsSrgb && c < 3 ? WebGLImage.LinearToSrgb(Gl.ClearColor[c]) : Gl.ClearColor[c]);
                 }
 
                 Encode(clearValue, image.Format == GL.RGBA4 || image.Format == GL.RGB5_A1 || image.Format == GL.RGB565 ? GL.RGBA : image.Format, ColorType(image));
@@ -79,7 +85,7 @@ public sealed partial class WebGLRenderingContext
         {
             for (var y = y0; y < y1; y++)
             {
-                depth.AsSpan(y * width + x0, Math.Max(0, x1 - x0)).Fill(Gl.ClearDepth);
+                depth.AsSpan(y * width + x0, x1 - x0).Fill(Gl.ClearDepth);
             }
         }
 
@@ -806,9 +812,14 @@ public sealed partial class WebGLRenderingContext
             }
         }
 
-        private static bool ClipLine(ref WebGLVertex a, ref WebGLVertex b)
+        // OpenGL ES 2.0 §2.13: clip in homogeneous coordinates before dividing by w.
+        private static bool ClipLine(ref WebGLVertex a, ref WebGLVertex b) =>
+            ClipAgainstPlane(ref a, ref b, a.Position.W + a.Position.Z, b.Position.W + b.Position.Z)
+            && ClipAgainstPlane(ref a, ref b, a.Position.W - a.Position.Z, b.Position.W - b.Position.Z)
+            && a.Position.W > 0 && b.Position.W > 0;
+
+        private static bool ClipAgainstPlane(ref WebGLVertex a, ref WebGLVertex b, float da, float db)
         {
-            var (da, db) = (a.Position.Z + a.Position.W, b.Position.Z + b.Position.W);
             if (da < 0 && db < 0)
             {
                 return false;
@@ -823,7 +834,7 @@ public sealed partial class WebGLRenderingContext
                 b = Lerp(b, a, db / (db - da));
             }
 
-            return a.Position.W > 0 && b.Position.W > 0;
+            return true;
         }
 
         private static WebGLVertex Lerp(WebGLVertex a, WebGLVertex b, float t)
@@ -1198,7 +1209,10 @@ public sealed partial class WebGLRenderingContext
                 value.CopyTo(source);
                 for (var c = 0; c < 4; c++)
                 {
-                    destination[c] = floats is null ? target.Image.Color![at + c] / 255f : floats[at + c];
+                    // EXT_sRGB: blending reads linear destination colors.
+                    destination[c] = floats is not null ? floats[at + c]
+                        : target.Image.IsSrgb && c < 3 ? WebGLImage.SrgbToLinear[target.Image.Color![at + c]]
+                        : target.Image.Color![at + c] / 255f;
                 }
 
                 var gl = _context.Gl;
@@ -1237,7 +1251,7 @@ public sealed partial class WebGLRenderingContext
             Span<byte> result = stackalloc byte[4];
             for (var c = 0; c < 4; c++)
             {
-                result[c] = ToByte(value[c]);
+                result[c] = ToByte(target.Image.IsSrgb && c < 3 ? WebGLImage.LinearToSrgb(value[c]) : value[c]);
             }
 
             if (target.ColorType != GL.UNSIGNED_BYTE)
@@ -1502,10 +1516,12 @@ public sealed partial class WebGLRenderingContext
                 return;
             }
 
+            // EXT_sRGB §3.7.14: each texel is linearized before filtering.
             var color = image.Color!;
+            var srgb = image.IsSrgb;
             for (var c = 0; c < 4; c++)
             {
-                var value = color[at + c] / 255f * weight;
+                var value = (srgb && c < 3 ? WebGLImage.SrgbToLinear[color[at + c]] : color[at + c] / 255f) * weight;
                 rgba[c] = first ? value : rgba[c] + value;
             }
         }

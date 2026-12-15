@@ -456,6 +456,14 @@ internal static class DeclarativeMembersGenerated
             m.Constant("UNSIGNED_NORMALIZED_EXT", 0x8C17);
         }
 
+        if (m.Interface("EXT_sRGB"))
+        {
+            m.Constant("SRGB_EXT", 0x8C40);
+            m.Constant("SRGB_ALPHA_EXT", 0x8C42);
+            m.Constant("SRGB8_ALPHA8_EXT", 0x8C43);
+            m.Constant("FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING_EXT", 0x8210);
+        }
+
         if (m.Interface("EXT_texture_filter_anisotropic"))
         {
             m.Constant("TEXTURE_MAX_ANISOTROPY_EXT", 0x84FE);
@@ -1443,6 +1451,11 @@ internal static class DeclarativeMembersGenerated
             m.Handler("error", reflectWindow: false);
         }
 
+        if (m.Interface("KHR_parallel_shader_compile"))
+        {
+            m.Constant("COMPLETION_STATUS_KHR", 0x91B1);
+        }
+
         if (m.Interface("KeyboardEvent"))
         {
             m.Constant("DOM_KEY_LOCATION_STANDARD", 0x00);
@@ -2075,6 +2088,22 @@ internal static class DeclarativeMembersGenerated
             m.Constant("RGBA32F_EXT", 0x8814);
             m.Constant("FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT", 0x8211);
             m.Constant("UNSIGNED_NORMALIZED_EXT", 0x8C17);
+        }
+
+        if (m.Interface("WEBGL_compressed_texture_s3tc"))
+        {
+            m.Constant("COMPRESSED_RGB_S3TC_DXT1_EXT", 0x83F0);
+            m.Constant("COMPRESSED_RGBA_S3TC_DXT1_EXT", 0x83F1);
+            m.Constant("COMPRESSED_RGBA_S3TC_DXT3_EXT", 0x83F2);
+            m.Constant("COMPRESSED_RGBA_S3TC_DXT5_EXT", 0x83F3);
+        }
+
+        if (m.Interface("WEBGL_compressed_texture_s3tc_srgb"))
+        {
+            m.Constant("COMPRESSED_SRGB_S3TC_DXT1_EXT", 0x8C4C);
+            m.Constant("COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT", 0x8C4D);
+            m.Constant("COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT", 0x8C4E);
+            m.Constant("COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT", 0x8C4F);
         }
 
         if (m.Interface("WEBGL_depth_texture"))
@@ -3076,6 +3105,14 @@ internal static class DeclarativeMembersGenerated
             m.Constant("UNSIGNED_NORMALIZED_EXT", 0x8C17);
         }
 
+        if (m.Interface("EXT_sRGB"))
+        {
+            m.Constant("SRGB_EXT", 0x8C40);
+            m.Constant("SRGB_ALPHA_EXT", 0x8C42);
+            m.Constant("SRGB8_ALPHA8_EXT", 0x8C43);
+            m.Constant("FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING_EXT", 0x8210);
+        }
+
         if (m.Interface("EXT_texture_filter_anisotropic"))
         {
             m.Constant("TEXTURE_MAX_ANISOTROPY_EXT", 0x84FE);
@@ -3150,6 +3187,11 @@ internal static class DeclarativeMembersGenerated
             m.Handler("abort", reflectWindow: false);
             m.Handler("complete", reflectWindow: false);
             m.Handler("error", reflectWindow: false);
+        }
+
+        if (m.Interface("KHR_parallel_shader_compile"))
+        {
+            m.Constant("COMPLETION_STATUS_KHR", 0x91B1);
         }
 
         if (m.Interface("ManagedMediaSource"))
@@ -3259,6 +3301,22 @@ internal static class DeclarativeMembersGenerated
             m.Constant("RGBA32F_EXT", 0x8814);
             m.Constant("FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT", 0x8211);
             m.Constant("UNSIGNED_NORMALIZED_EXT", 0x8C17);
+        }
+
+        if (m.Interface("WEBGL_compressed_texture_s3tc"))
+        {
+            m.Constant("COMPRESSED_RGB_S3TC_DXT1_EXT", 0x83F0);
+            m.Constant("COMPRESSED_RGBA_S3TC_DXT1_EXT", 0x83F1);
+            m.Constant("COMPRESSED_RGBA_S3TC_DXT3_EXT", 0x83F2);
+            m.Constant("COMPRESSED_RGBA_S3TC_DXT5_EXT", 0x83F3);
+        }
+
+        if (m.Interface("WEBGL_compressed_texture_s3tc_srgb"))
+        {
+            m.Constant("COMPRESSED_SRGB_S3TC_DXT1_EXT", 0x8C4C);
+            m.Constant("COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT", 0x8C4D);
+            m.Constant("COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT", 0x8C4E);
+            m.Constant("COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT", 0x8C4F);
         }
 
         if (m.Interface("WEBGL_depth_texture"))
