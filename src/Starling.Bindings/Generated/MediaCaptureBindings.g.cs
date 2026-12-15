@@ -43,6 +43,7 @@ internal static partial class MediaCaptureBindings
         InstallMediaStreamTrackEvent(realm);
         InstallHTMLCanvasElement(realm);
         InstallNavigator(realm);
+        InstallHTMLMediaElement(realm);
     }
 
     private static void InstallMediaStream(JsRealm realm)
@@ -259,6 +260,14 @@ internal static partial class MediaCaptureBindings
         }
     }
 
+    private static void InstallHTMLMediaElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLMediaElement");
+        IdlInterfaces.Accessor(realm, prototype, "srcObject", thisValue =>
+            GetHTMLMediaElementSrcObject(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "srcObject"), thisValue.AsObject), (thisValue, value) =>
+            SetHTMLMediaElementSrcObject(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "srcObject"), thisValue.AsObject, value));
+    }
+
     private static partial JsValue MediaStreamGetAudioTracks(JsRealm realm, MediaStream self, JsObject wrapper);
 
     private static partial JsValue MediaStreamGetVideoTracks(JsRealm realm, MediaStream self, JsObject wrapper);
@@ -296,4 +305,8 @@ internal static partial class MediaCaptureBindings
     private static partial JsValue HTMLCanvasElementCaptureStream(JsRealm realm, Element self, JsObject wrapper, double? @frameRequestRate);
 
     private static partial JsValue NavigatorMediaDevices(JsRealm realm, WindowNavigator self, JsObject wrapper);
+
+    private static partial JsValue GetHTMLMediaElementSrcObject(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial void SetHTMLMediaElementSrcObject(JsRealm realm, Element self, JsObject wrapper, JsValue value);
 }

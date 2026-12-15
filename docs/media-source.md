@@ -24,8 +24,31 @@ ms.addEventListener('sourceopen', () => {
 ```
 
 - `URL.createObjectURL(mediaSource)` adds a `blob:` URL that only a media element resolves. `fetch()` of that URL fails with a network error.
+- `video.srcObject = mediaSource` attaches a window's source without a URL. Setting `srcObject` to another value or null closes it.
 - A media element that loads the URL attaches the source and fires `sourceopen`. A source that is already attached fails the load with `MEDIA_ERR_SRC_NOT_SUPPORTED`.
 - When the element loads another resource, the source closes and fires `sourceclose`.
+
+## Stream from a dedicated worker
+
+```js
+// worker.js
+const ms = new MediaSource();
+postMessage(ms.handle, [ms.handle]);
+ms.addEventListener('sourceopen', () => ms.addSourceBuffer('audio/mpeg').appendBuffer(bytes));
+
+// page
+worker.onmessage = (e) => { audio.srcObject = e.data; };
+```
+
+- `MediaSource.canConstructInDedicatedWorker` is `true`. `MediaSource`, `SourceBuffer`, `SourceBufferList` and `MediaSourceHandle` exist in dedicated workers. `handle` exists only on a worker's `MediaSource` and returns the same object on every read.
+- A `MediaSourceHandle` can be transferred with `postMessage`, once. Transferring it again, or after it was assigned to `srcObject`, throws `DataCloneError`. Cloning it without transfer also throws `DataCloneError`.
+- A worker's source attaches only through its handle and only once. A worker source's object URL, or a handle that was transferred away or already used, fails the load with `MEDIA_ERR_SRC_NOT_SUPPORTED`.
+- The source's events and buffer work run on the worker's thread. The element reads a copy of the buffered ranges, duration and decoded audio that the worker publishes after each change. The worker reads a copy of the element's error state and playback position, taken on the element's thread after each change. Eviction can therefore keep frames up to one append older than the current position.
+- A worker's `SourceBuffer.buffered` returns a `TimeRanges` with `length`, `start()` and `end()`. The HTML Standard exposes `TimeRanges` only in windows, so a worker has no `TimeRanges` global.
+- A notification that the worker sent before the element dropped its source does not reach the element's next resource.
+- When the worker is terminated or closes, the element's `buffered` and `seekable` become empty. Its ready state, network state and error stay as they were, as Chromium does; MSE Issue 277 leaves this open.
+- A `MediaSourceHandle` posted to a service worker throws `DataCloneError`.
+- A handle deserializes only in its agent cluster, as HTML keys it: the site of the window, or its origin when `originAgentCluster` is true. A dedicated worker is in its owner's cluster. A window or port of another cluster, such as a sandboxed frame or a cross-site frame, gets `messageerror`. The handle is then used up.
 
 ## How appended bytes play
 
@@ -34,6 +57,7 @@ ms.addEventListener('sourceopen', () => {
 - Frames carry no timestamps, so `mode` is always `"sequence"`. Setting `"segments"` throws `TypeError`.
 - The first frame sets `duration` to `Infinity`, makes the buffer active and moves the element to `HAVE_METADATA`.
 - `endOfStream()` sets `duration` to the buffered end. Playback that waits at that end then fires `ended`.
+- Each change of `duration` after `loadedmetadata` fires one `durationchange` at the element. A worker source's element reads the latest duration that the worker published, so changes that arrive together fire one event.
 - Playback stops at the end of the buffered range with `waiting`, and resumes with `playing` when more frames arrive.
 - Bytes that are not a frame or metadata run the append error algorithm: `error` and `updateend` at the buffer, then end of stream with a decode error. The element gets `MEDIA_ERR_DECODE`, or `MEDIA_ERR_SRC_NOT_SUPPORTED` before metadata.
 - `timestampOffset`, `appendWindowStart`, `appendWindowEnd`, `abort()`, `remove()` and `changeType("audio/mpeg")` follow the MSE algorithms.
@@ -43,5 +67,6 @@ ms.addEventListener('sourceopen', () => {
 - A `MediaSource` holds one `SourceBuffer`. A second `addSourceBuffer()` throws `QuotaExceededError`.
 - A buffer holds about 32 million decoded samples, about six minutes of 48 kHz stereo. Above that, `appendBuffer()` first evicts frames before the playback position, then throws `QuotaExceededError`.
 - A LAME or ffmpeg Xing/Info frame plays as one frame of silence, and encoder delay and padding are not trimmed. A whole-file MP3 load trims them, so an MSE stream can be about 30 to 75 ms longer.
-- `MediaSource`, `SourceBuffer` and `SourceBufferList` exist on `Window` only. Dedicated workers have no `MediaSource`, `MediaSource.handle` and `canConstructInDedicatedWorker` are absent, and there is no `MediaSourceHandle`.
+- A handle sent through a `MessagePort` that reaches a service worker arrives as `messageerror`, because the port's receiver is unknown when the message is sent.
+- Shared and service workers have no `MediaSource`.
 - `SourceBuffer.audioTracks`, `videoTracks` and `textTracks`, `ManagedMediaSource` and `ManagedSourceBuffer` are absent.

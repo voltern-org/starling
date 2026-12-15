@@ -153,7 +153,7 @@ public sealed class SourceBuffer : EventTarget
         _running = Running.Append;
         int operation = ++_operation;
         source.Queue(this, "updatestart");
-        HtmlPopover.QueueTask(source.Document, () =>
+        source.QueueTask(() =>
         {
             if (operation == _operation && Updating)
             {
@@ -237,7 +237,7 @@ public sealed class SourceBuffer : EventTarget
         _running = Running.Remove;
         int operation = ++_operation;
         source.Queue(this, "updatestart");
-        HtmlPopover.QueueTask(source.Document, () =>
+        source.QueueTask(() =>
         {
             if (operation != _operation)
             {
@@ -323,7 +323,7 @@ public sealed class SourceBuffer : EventTarget
     {
         var source = RequireAttached();
         RequireIdle();
-        if (source.Element is { } element && HtmlMediaElements.ErrorOf(element) is not null)
+        if (source.ElementHasError)
         {
             throw DomException.Create("InvalidStateError", "The media element has an error.");
         }
@@ -647,13 +647,12 @@ public sealed class SourceBuffer : EventTarget
     // §5.5.10 coded frame eviction: drop frames that end before the current playback position.
     private void EvictFrames(MediaSource source)
     {
-        if (_bufferedSamples <= MaxBufferedSamples || source.Element is not { } element)
+        if (_bufferedSamples <= MaxBufferedSamples || source.ElementPosition is not { } position)
         {
             _bufferFull = _bufferedSamples > MaxBufferedSamples;
             return;
         }
 
-        double position = HtmlMediaElements.CurrentTime(element);
         _audioSnapshot = null;
         _frames.RemoveAll(f =>
         {

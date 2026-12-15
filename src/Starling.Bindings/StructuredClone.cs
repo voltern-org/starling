@@ -211,6 +211,12 @@ internal static class StructuredClone
                 Value.File f => IdlInterfaces.Wrap(realm, new Net.WebFile(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified)).AsObject,
                 Value.Point or Value.Rect or Value.Quad or Value.Matrix => Geometry(value),
                 Value.TransferredPort p => ports[p.Index],
+                // Media Source Extensions §4.1: a handle reaches only a window or a dedicated worker of its agent cluster.
+                Value.TransferredMediaSourceHandle h => !realm.GlobalObject.Get("MediaSourceHandle").IsObject
+                    ? throw DomExceptionBinding.Throw(realm, "DataCloneError", "MediaSourceHandle is not exposed here.")
+                    : h.AgentCluster != AgentClusters.Of(realm)
+                        ? throw DomExceptionBinding.Throw(realm, "DataCloneError", "A MediaSourceHandle cannot leave its agent cluster.")
+                        : IdlInterfaces.Wrap(realm, h.Handle).AsObject,
                 // HTML StructuredDeserialize: an interface the target realm does not expose cannot be deserialized.
                 Value.CryptoKey k => IdlInterfaces.IsSecureContext(realm)
                     ? IdlInterfaces.Wrap(realm, k.Key.Copy()).AsObject

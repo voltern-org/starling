@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using Starling.Dom.Media;
+
+namespace Starling.Dom;
+
+/// <summary>A live stream that a media element's <c>srcObject</c> holds, such as a <c>MediaStream</c>.</summary>
+public interface IMediaStreamProvider : IVideoFrameSource
+{
+    /// <summary>Media Capture "active": at least one track has not ended.</summary>
+    bool Active { get; }
+
+    /// <summary>True while the stream has a video track that has not ended.</summary>
+    bool HasVideoTrack { get; }
+
+    /// <summary>The size of the newest video frame in pixels, or (0, 0) before the first frame.</summary>
+    (int Width, int Height) VideoSize { get; }
+}
+
+public static partial class HtmlMediaElements
+{
+    private static readonly ConditionalWeakTable<Element, object> AssignedProviders = [];
+
+    internal sealed record MediaBlob(object Value, ReadOnlyMemory<byte> Bytes);
+
+    internal static object? AssignedProvider(Element element) => AssignedProviders.TryGetValue(element, out var provider) ? provider : null;
+
+    internal static void SetBlob(Element element, MediaBlob blob) => AssignSource(element, blob);
+
+    /// <summary>
+    /// HTML <c>srcObject</c> setter: assigns <paramref name="stream"/> as the media provider object, or removes it
+    /// when null, then runs the media element load algorithm. While a stream is assigned, resource selection uses it
+    /// instead of <c>src</c> and source children.
+    /// </summary>
+    public static void SetSrcObject(Element element, IMediaStreamProvider? stream) => AssignSource(element, stream);
+
+    private static void AssignSource(Element element, object? provider)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        if (AssignedProvider(element) is IMediaStreamProvider and IDisposable subscription && !ReferenceEquals(provider, subscription))
+        {
+            subscription.Dispose();
+        }
+
+        if (provider is null)
+        {
+            AssignedProviders.Remove(element);
+        }
+        else
+        {
+            AssignedProviders.AddOrUpdate(element, provider);
+        }
+
+        HtmlVideoFrames.BindStream(element, element.LocalName == "video" ? provider as IMediaStreamProvider : null);
+        Load(element);
+    }
+
+    /// <summary>The stream assigned to <paramref name="element"/> gained or lost a frame, a track or its active state:
+    /// updates the ready state, fires <c>resize</c> for a new frame size and ends playback once the stream is
+    /// inactive.</summary>
+    public static void NoteStreamChanged(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        HtmlVideoFrames.NoteStreamFrame(element);
+        if (!States.TryGetValue(element, out var state) || state.Media is not MediaStreamResource resource
+            || HostOf(element) is not { } host)
+        {
+            return;
+        }
+
+        var hadMetadata = state.ReadyState >= HaveMetadata;
+        var size = resource.Provider.VideoSize;
+        if (hadMetadata && size != resource.ReportedSize && size.Width > 0)
+        {
+            InvalidateMediaLayout(element);
+            if (element.LocalName == "video")
+            {
+                Queue(host, element, "resize");
+            }
+        }
+
+        resource.ReportedSize = size;
+        UpdateReadiness(element, state, host);
+        if (hadMetadata && !resource.Ended && !resource.Provider.Active)
+        {
+            EndStreamPlayback(element, state, host, resource);
+        }
+    }
+
+    // HTML resource selection in object mode: the provider is the resource, with no fetch.
+    private static bool TrySelectStream(Element element, MediaState state, DocumentMedia host)
+    {
+        if (!AssignedProviders.TryGetValue(element, out var provider) || provider is not IMediaStreamProvider stream)
+        {
+            return false;
+        }
+
+        state.NetworkState = NetworkLoading;
+        Queue(host, element, "loadstart");
+        state.CurrentSrc = "";
+
+        // Media Capture: a stream plays at rate 1 and never completes, so it cannot hold the document's load event.
+        state.PlaybackRate = 1;
+        state.DelaysLoad = false;
+        var resource = new MediaStreamResource(stream) { ReportedSize = stream.VideoSize };
+        Attach(element, state, host, resource);
+        state.NetworkState = NetworkIdle;
+        return true;
+    }
+
+    private static bool HasStream(MediaState state) => state.Media is MediaStreamResource;
+
+    // Media Capture: the element has ended playback once its stream is inactive.
+    private static void EndStreamPlayback(Element element, MediaState state, DocumentMedia host, MediaStreamResource resource)
+    {
+        resource.Ended = true;
+        state.Clock = null;
+        host.Playing.Remove(element);
+        Queue(host, element, "timeupdate");
+        if (!state.Paused)
+        {
+            state.Paused = true;
+            var promises = TakePendingPlay(state);
+            host.Tasks.Enqueue(new MediaTask(element, "pause", () => Settle(promises, "AbortError")));
+        }
+
+        Queue(host, element, "ended");
+    }
+
+    // A potentially infinite timeline, readable from 0 to the position. It is not seekable, and buffered stays
+    // empty for script; the internal range only lets the ready state reach HAVE_ENOUGH_DATA.
+    private sealed class MediaStreamResource(IMediaStreamProvider provider) : MediaResource
+    {
+        private bool _hasMetadata;
+
+        public IMediaStreamProvider Provider => provider;
+
+        public (int Width, int Height) ReportedSize { get; set; }
+
+        public bool Ended { get; set; }
+
+        public override bool HasMetadata
+            => _hasMetadata |= provider.Active && (!provider.HasVideoTrack || provider.VideoSize.Width > 0);
+
+        public override double Duration => double.PositiveInfinity;
+
+        public override bool IsComplete => Ended;
+
+        public override IReadOnlyList<(double Start, double End)> BufferedRanges
+            => HasMetadata ? [(0, double.PositiveInfinity)] : [];
+
+        public override IReadOnlyList<(double Start, double End)> SeekableRanges => [];
+
+        public override IReadOnlyList<AudioSpan> AudioSpans => [];
+
+        public override int VideoWidth => provider.VideoSize.Width;
+
+        public override int VideoHeight => provider.VideoSize.Height;
+    }
+}

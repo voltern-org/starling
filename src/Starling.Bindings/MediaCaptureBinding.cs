@@ -351,4 +351,34 @@ internal static partial class MediaCaptureBindings
         self.Settings is { } settings
             ? MediaConstraintsBinding.FromCapabilities(realm, settings)
             : JsValue.Object(new JsObject(realm.ObjectPrototype));
+
+    private static partial JsValue GetHTMLMediaElementSrcObject(JsRealm realm, Element self, JsObject wrapper) =>
+        MediaStreamElements.SrcObjectOf(self) is { } provider ? IdlInterfaces.Wrap(realm, provider) : JsValue.Null;
+
+    // HTML §4.8.11.2: MediaProvider? is (MediaStream or MediaSource or Blob), and Media Source Extensions §10.3 adds
+    // MediaSourceHandle.
+    private static partial void SetHTMLMediaElementSrcObject(JsRealm realm, Element self, JsObject wrapper, JsValue value)
+    {
+        object? provider = value.IsNullish
+            ? null
+            : IdlInterfaces.Unwrap<MediaStream>(value) as object
+                ?? MediaSourceBindings.ToMediaProvider(value)
+                ?? IdlInterfaces.Unwrap<Net.WebBlob>(value)
+                ?? throw new JsThrow(realm.NewTypeError("The value is not of type '(MediaStream or MediaSource or MediaSourceHandle or Blob)'."));
+        switch (provider)
+        {
+            case Dom.Media.MediaSource source:
+                HtmlMediaElements.SetMediaSourceObject(self, source);
+                break;
+            case Dom.Media.MediaSourceHandle handle:
+                HtmlMediaElements.SetMediaSourceObject(self, handle, task => WindowEventLoop.TryPost(realm, task));
+                break;
+            case Net.WebBlob blob:
+                HtmlMediaElements.SetBlob(self, new(blob, blob.Bytes));
+                break;
+            default:
+                MediaStreamElements.SetSrcObject(self, (MediaStream?)provider);
+                break;
+        }
+    }
 }

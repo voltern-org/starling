@@ -23,12 +23,18 @@ internal static partial class MediaSourceBindings
         InstallMediaSource(realm);
         InstallSourceBuffer(realm);
         InstallSourceBufferList(realm);
+        InstallMediaSourceHandle(realm);
         IdlInterfaces.RegisterWrapper<SourceBufferList>(realm, (proto, self) => SourceBufferListProperties.Wrap(realm, proto, self));
     }
 
     private static void InstallMediaSource(JsRealm realm)
     {
         var prototype = IdlInterfaces.DefineConstructible<MediaSource>(realm, "MediaSource", IdlInterfaces.OptionalParent(realm, "EventTarget"), 0, args => ConstructMediaSource(realm, args));
+        if (IdlInterfaces.IsWorker(realm))
+        {
+            IdlInterfaces.Getter(realm, prototype, "handle", IdlInterfaces.SameObject(thisValue =>
+                IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<MediaSource>(realm, thisValue, "MediaSource", "handle").Handle)));
+        }
         IdlInterfaces.Getter(realm, prototype, "sourceBuffers", thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<MediaSource>(realm, thisValue, "MediaSource", "sourceBuffers").SourceBuffers));
         IdlInterfaces.Getter(realm, prototype, "activeSourceBuffers", thisValue =>
@@ -137,6 +143,11 @@ internal static partial class MediaSourceBindings
         IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
             JsValue.Number(unchecked((uint)IdlMarshal.Receiver<SourceBufferList>(realm, thisValue, "SourceBufferList", "length").Length)));
         IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallMediaSourceHandle(JsRealm realm)
+    {
+        IdlInterfaces.Define<MediaSourceHandle>(realm, "MediaSourceHandle", null);
     }
 
     internal static readonly IdlLegacyObject<SourceBufferList>.Indexed SourceBufferListProperties = new(

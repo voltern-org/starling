@@ -128,7 +128,7 @@ internal static class MessagingBinding
         {
             var self = Port(realm, thisV);
             IdlMarshal.RequireArguments(realm, args, 1, "MessagePort", "postMessage");
-            var message = Serialize(realm, args[0], ReadTransfer(realm, Arg(args, 1)), self);
+            var message = Serialize(realm, args[0], ReadTransfer(realm, Arg(args, 1)), self, sameAgentCluster: true);
             MessagePortHost? target;
             JsRealm? owner;
             lock (PortLock)
@@ -262,20 +262,30 @@ internal static class MessagingBinding
                 : throw DomExceptionBinding.Throw(caller, "SyntaxError", $"Invalid target origin '{targetOrigin}'.");
         }
 
-        var message = Serialize(caller, Arg(args, 0), transfer.IsUndefined ? [] : Iterate(caller, transfer), source: null);
+        var message = Serialize(caller, Arg(args, 0), transfer.IsUndefined ? [] : Iterate(caller, transfer), source: null, sameAgentCluster: true);
         return required is not null && required != targetWindow ? null : message;
     }
 
+    // "window post message steps" 8: fire messageerror when the data cannot be deserialized.
     private static void DeliverToWindow(JsRealm realm, RealmState state, SerializedMessage message, Url.Origin sender, JsValue source)
     {
         var ports = Adopt(realm, message.Ports);
-        ErrorReporting.DispatchAtGlobal(realm,
-            new MessageEventHost("message", default, FrozenArray(realm, ports))
+        MessageEventHost ev;
+        try
+        {
+            ev = new MessageEventHost("message", default, FrozenArray(realm, ports))
             {
                 Data = StructuredClone.Deserialize(realm, message.Data, ports),
                 Origin = sender.Serialize(),
                 Source = source,
-            }, state.MessageEventPrototype);
+            };
+        }
+        catch (JsThrow)
+        {
+            ev = new MessageEventHost("messageerror", default, FrozenArray(realm, [])) { Origin = sender.Serialize(), Source = source };
+        }
+
+        ErrorReporting.DispatchAtGlobal(realm, ev, state.MessageEventPrototype);
     }
 
     /// <summary>Give the realm a task queue and define <c>MessageChannel</c>.
@@ -457,12 +467,14 @@ internal static class MessagingBinding
     /// <summary>HTML StructuredSerializeWithTransfer for a transfer list of
     /// <c>ArrayBuffer</c> and <c>MessagePort</c> objects. A transferred buffer
     /// is detached. Each transferred port is replaced by a new port that takes
-    /// over its entanglement and queued messages.</summary>
-    internal static SerializedMessage Serialize(JsRealm realm, JsValue message, List<JsValue> transfer, MessagePortHost? source)
+    /// over its entanglement and queued messages. A <c>MediaSourceHandle</c> transfers only when
+    /// <paramref name="sameAgentCluster"/> is true; otherwise its receiving realm checks the agent cluster.</summary>
+    internal static SerializedMessage Serialize(JsRealm realm, JsValue message, List<JsValue> transfer, MessagePortHost? source, bool sameAgentCluster)
     {
         var memory = new Dictionary<JsObject, Value>(ReferenceEqualityComparer.Instance);
         var buffers = new List<JsArrayBuffer>();
         var hosts = new List<MessagePortHost>();
+        var handles = new List<Dom.Media.MediaSourceHandle>();
         foreach (var item in transfer)
         {
             if (!item.IsObject)
@@ -502,9 +514,25 @@ internal static class MessagingBinding
                 memory.Add(obj, new Value.TransferredPort(hosts.Count));
                 hosts.Add(port);
             }
+            else if (IdlInterfaces.Unwrap<Dom.Media.MediaSourceHandle>(item) is { } handle)
+            {
+                // Media Source Extensions §4.1 transfer steps.
+                if (!handle.CanTransfer)
+                {
+                    throw DomExceptionBinding.Throw(realm, "DataCloneError", "The MediaSourceHandle was transferred or assigned as srcObject.");
+                }
+
+                if (!sameAgentCluster)
+                {
+                    throw DomExceptionBinding.Throw(realm, "DataCloneError", "A MediaSourceHandle cannot leave its agent cluster.");
+                }
+
+                memory.Add(obj, new Value.TransferredMediaSourceHandle(handle.ForReceiver(), AgentClusters.Of(realm)));
+                handles.Add(handle);
+            }
             else
             {
-                throw DomExceptionBinding.Throw(realm, "DataCloneError", "Only ArrayBuffer and MessagePort objects can be transferred.");
+                throw DomExceptionBinding.Throw(realm, "DataCloneError", "Only ArrayBuffer, MessagePort and MediaSourceHandle objects can be transferred.");
             }
         }
 
@@ -512,6 +540,11 @@ internal static class MessagingBinding
         foreach (var buffer in buffers)
         {
             buffer.Detach();
+        }
+
+        foreach (var handle in handles)
+        {
+            handle.MarkDetached();
         }
 
         var moved = new MessagePortHost[hosts.Count];

@@ -87,6 +87,7 @@ internal sealed class DedicatedWorkerScope
         _origin = start.ScriptUrl.IsData ? Origin.NewOpaque() : start.ScriptBlob?.Origin ?? Origin.Of(start.ScriptUrl);
         _runtime = new JsRuntime { AbortToken = thread.Termination, SourceCache = start.SourceCache };
         Realm = _runtime.Realm;
+        AgentClusters.JoinOwner(Realm, owner.AgentCluster);
         DocumentLocalFiles.Set(_clientDocument, start.Creator.LocalFiles.ForNested(start.ScriptUrl, sandboxedOrigin: false));
         _moduleHost = new StarlingModuleHost(() => _url, FetchModule, owner.Http, WorkerClient);
         _modules = new ModuleLoader(_runtime, _moduleHost)
@@ -248,6 +249,7 @@ internal sealed class DedicatedWorkerScope
         ScriptFetchStops.CancelAll(_runtime);
         WebSocketBinding.Shutdown(_runtime);
         FileApiBinding.Shutdown(_runtime);
+        MediaSourceBindings.ShutdownDedicatedWorker(Realm);
         CanvasBindings.EndRealm(Realm);
     }
 
@@ -285,6 +287,8 @@ internal sealed class DedicatedWorkerScope
         WebGLBindings.InstallPresentation(Realm, _thread.Loop);
         InstallGlobalScope();
         XhrBinding.Install(_runtime, _owner.Http, _clientDocument);
+        // The page stays busy until the worker has run each Media Source Extensions task, as for a posted message.
+        MediaSourceBindings.InstallDedicatedWorker(Realm, task => _thread.Post(task, _owner.HoldPage()));
         WorkerRealms.RemoveWindowOnlyInterfaces(Realm);
         Generated.DeclarativeMembersGenerated.InstallDedicatedWorker(Realm);
         if (_start.ServiceWorkers is { } serviceWorkers)
@@ -318,7 +322,7 @@ internal sealed class DedicatedWorkerScope
         {
             WorkerRealms.RequireGlobal(realm, thisValue, "postMessage");
             IdlMarshal.RequireArguments(realm, args, 1, "DedicatedWorkerGlobalScope", "postMessage");
-            _owner.PostToPage(MessagingBinding.Serialize(realm, args[0], MessagingBinding.ReadTransfer(realm, IdlMarshal.Argument(args, 1)), source: null));
+            _owner.PostToPage(MessagingBinding.Serialize(realm, args[0], MessagingBinding.ReadTransfer(realm, IdlMarshal.Argument(args, 1)), source: null, sameAgentCluster: true));
             return JsValue.Undefined;
         });
         IdlInterfaces.Operation(realm, global, "close", 0, (thisValue, _) =>

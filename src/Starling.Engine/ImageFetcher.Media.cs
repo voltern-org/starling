@@ -28,7 +28,7 @@ internal sealed partial class ImageFetcher
     // A Layer III frame is at most 1441 bytes, so this holds two frame headers.
     private const int SniffBytes = 4096;
 
-    private async Task<MediaFetchResult> FetchMediaAsync(MediaFetch fetch, MediaLoad load, CancellationToken ct)
+    private async Task<MediaFetchResult> FetchMediaAsync(MediaFetch.FromUrl fetch, MediaLoad load, CancellationToken ct)
     {
         var metadata = fetch.Element.LocalName == "video" ? VideoRequest : AudioRequest;
         var referrer = Js.Hosting.DocumentReferrers.ForElement(fetch.Element);
@@ -68,7 +68,7 @@ internal sealed partial class ImageFetcher
     }
 
     // WAV, Ogg Vorbis, FLAC and MP3 can play before the fetch ends. Other formats buffer and decode whole.
-    private async Task<MediaFetchResult> StreamMediaAsync(MediaFetch fetch, RequestMetadata metadata, ReferrerPolicy referrer,
+    private async Task<MediaFetchResult> StreamMediaAsync(MediaFetch.FromUrl fetch, RequestMetadata metadata, ReferrerPolicy referrer,
         MediaLoad load, CancellationToken ct)
     {
         _sharedHttp ??= _httpFactory();
@@ -821,7 +821,7 @@ internal sealed partial class ImageFetcher
         private void Start(MediaFetch fetch)
         {
             // Media Source Extensions §3.15.1: a MediaSource object URL attaches the source in place of a fetch.
-            if (fetch.Url.IsBlob && _owner.BlobUrls.ResolveMediaSource(fetch.Url) is MediaSource source)
+            if (fetch is MediaFetch.FromUrl { Url.IsBlob: true } url && _owner.BlobUrls.ResolveMediaSource(url.Url) is MediaSource source)
             {
                 HtmlMediaElements.AttachMediaSource(fetch, source);
                 return;
@@ -829,7 +829,14 @@ internal sealed partial class ImageFetcher
 
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(_owner._liveScope.Token);
             var stream = new MediaLoad(fetch, cancel, _workQueued);
-            var load = _owner.FetchMediaAsync(fetch, stream, cancel.Token);
+            var load = fetch switch
+            {
+                MediaFetch.FromUrl request => _owner.FetchMediaAsync(request, stream, cancel.Token),
+                MediaFetch.FromBlob blob when blob.Bytes.Length > _owner._limits.MaxResponseBytes =>
+                    Task.FromResult<MediaFetchResult>(new MediaFetchResult.NetworkError()),
+                MediaFetch.FromBlob blob => Task.Run(() => DecodeMedia(blob.Bytes.ToArray(), corsSameOrigin: true), cancel.Token),
+                _ => throw new InvalidOperationException(),
+            };
             PageLoop.SignalWhenDone(_workQueued, load);
             _inFlight.Add((fetch, load, stream));
         }

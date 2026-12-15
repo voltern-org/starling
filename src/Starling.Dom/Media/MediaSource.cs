@@ -33,18 +33,46 @@ public sealed class MediaSource : EventTarget
     public const string MpegAudioType = "audio/mpeg";
 
     private readonly Func<MpegAudioFrameDecoder> _createDecoder;
+    private readonly Action<Action> _queueTask;
     private double _duration = double.NaN;
     private (double Start, double End)? _liveSeekableRange;
+    private MediaSourceHandle? _handle;
+    private int _everAttached;
 
-    /// <summary>Creates a closed source.</summary>
+    // Set while attached. A source in a dedicated worker reaches its element on the window's thread through
+    // _postToElement, and the element reads _view, which the worker replaces before each notification.
+    private Action<Action>? _postToElement;
+    private MediaSourceResource? _resource;
+    private volatile MediaSourceView _view = MediaSourceView.Closed;
+
+    // What a worker source knows of its element: the element's thread publishes it at attachment and after each
+    // notification, so the worker never reads the element's state across threads.
+    private volatile ElementSnapshot _element = ElementSnapshot.None;
+
+    /// <summary>Creates a closed source in a window.</summary>
     /// <param name="document">The associated document of the creating window; its task queue runs the events.</param>
     /// <param name="createDecoder">Creates an MPEG audio frame decoder for each run of continuous frames.</param>
     public MediaSource(Document document, Func<MpegAudioFrameDecoder> createDecoder)
+        : this(task => HtmlPopover.QueueTask(document ?? throw new ArgumentNullException(nameof(document)), task), createDecoder, inWorker: false)
     {
-        ArgumentNullException.ThrowIfNull(document);
+    }
+
+    private MediaSource(Action<Action> queueTask, Func<MpegAudioFrameDecoder> createDecoder, bool inWorker)
+    {
         ArgumentNullException.ThrowIfNull(createDecoder);
-        Document = document;
+        _queueTask = queueTask;
         _createDecoder = createDecoder;
+        InWorker = inWorker;
+    }
+
+    /// <summary>Creates a closed source in a dedicated worker. It attaches to a media element only through its
+    /// <see cref="Handle"/>.</summary>
+    /// <param name="queueTask">Queues a task on the worker's event loop. Must accept calls from any thread.</param>
+    /// <param name="createDecoder">Creates an MPEG audio frame decoder for each run of continuous frames.</param>
+    public static MediaSource InDedicatedWorker(Action<Action> queueTask, Func<MpegAudioFrameDecoder> createDecoder)
+    {
+        ArgumentNullException.ThrowIfNull(queueTask);
+        return new MediaSource(queueTask, createDecoder, inWorker: true);
     }
 
     public SourceBufferList SourceBuffers { get; } = new();
@@ -56,10 +84,26 @@ public sealed class MediaSource : EventTarget
     /// <summary>§3.5: the presentation length in seconds; NaN while closed or before the first frame.</summary>
     public double Duration => ReadyState == ReadyState.Closed ? double.NaN : _duration;
 
-    internal Document Document { get; }
+    /// <summary>True for a source constructed in a dedicated worker.</summary>
+    internal bool InWorker { get; }
 
-    /// <summary>The media element this source is attached to, or null while closed.</summary>
+    /// <summary>§3.1 <c>handle</c>: the same object on every read.</summary>
+    internal MediaSourceHandle Handle => _handle ??= new MediaSourceHandle(this);
+
+    /// <summary>The media element this source is attached to, or null while closed. In a worker, the source reads
+    /// the element's error and position from the worker's thread; those reads are single atomic fields.</summary>
     internal Element? Element { get; private set; }
+
+    /// <summary>§5.5.4 prepare append step 3: the attached element has an error. A worker source sees the element as
+    /// of its last notification.</summary>
+    internal bool ElementHasError => Element is { } element && (InWorker ? _element.HasError : HtmlMediaElements.ErrorOf(element) is not null);
+
+    /// <summary>§5.5.10 the current playback position that coded frame eviction keeps, or null while detached. A
+    /// worker source sees the position as of its last notification, as the cross-context model allows.</summary>
+    internal double? ElementPosition => Element is { } element ? (InWorker ? _element.Position : HtmlMediaElements.CurrentTime(element)) : null;
+
+    /// <summary>What the attached element reads: live state in a window, the last published view in a worker.</summary>
+    internal MediaSourceView View => InWorker ? _view : CurrentView();
 
     /// <summary>§3.12 <c>isTypeSupported()</c>. Only <c>audio/mpeg</c>, and only when the media element plays it.</summary>
     public static bool IsTypeSupported(string type)
@@ -163,6 +207,7 @@ public sealed class MediaSource : EventTarget
         }
 
         _liveSeekableRange = (start, end);
+        ElementChanged();
     }
 
     /// <summary>§3.11 <c>clearLiveSeekableRange()</c>.</summary>
@@ -170,25 +215,64 @@ public sealed class MediaSource : EventTarget
     {
         RequireOpen();
         _liveSeekableRange = null;
+        ElementChanged();
     }
 
-    /// <summary>§3.15.1 attaching to a media element. False when the source is already attached, which makes the
-    /// element run its media source failure steps.</summary>
-    internal bool Attach(Element element)
+    /// <summary>§3.15.1 sets [[has ever been attached]]. True when it was false.</summary>
+    internal bool MarkEverAttached() => Interlocked.Exchange(ref _everAttached, 1) == 0;
+
+    /// <summary>§3.15.1 attaching to a media element, on the element's thread. Returns the element's resource, or
+    /// null when a window source is not closed, which makes the element run its media source failure steps. A
+    /// worker source opens in a task on the worker.</summary>
+    /// <param name="element">The media element.</param>
+    /// <param name="postToElement">Queues a task on the element's event loop from any thread. Required for a worker
+    /// source, which can attach only once.</param>
+    internal MediaSourceResource? Attach(Element element, Action<Action>? postToElement)
     {
-        if (ReadyState != ReadyState.Closed)
+        if (!InWorker && ReadyState != ReadyState.Closed)
         {
-            return false;
+            return null;
         }
 
-        Element = element;
-        ReadyState = ReadyState.Open;
-        Queue(this, "sourceopen");
-        return true;
+        var resource = new MediaSourceResource(this);
+        if (InWorker)
+        {
+            ArgumentNullException.ThrowIfNull(postToElement);
+            ObserveElement(element);
+            _queueTask(() => Open(element, postToElement, resource));
+        }
+        else
+        {
+            Open(element, null, resource);
+        }
+
+        return resource;
     }
 
-    /// <summary>§3.15.2 detaching from a media element.</summary>
-    internal void Detach()
+    /// <summary>The element dropped this source's resource, on the element's thread.</summary>
+    internal void DetachFromElement()
+    {
+        if (InWorker)
+        {
+            _queueTask(Detach);
+        }
+        else
+        {
+            Detach();
+        }
+    }
+
+    private void Open(Element element, Action<Action>? postToElement, MediaSourceResource resource)
+    {
+        Element = element;
+        _postToElement = postToElement;
+        _resource = resource;
+        ReadyState = ReadyState.Open;
+        Queue(this, "sourceopen");
+    }
+
+    // §3.15.2 detaching from a media element.
+    private void Detach()
     {
         if (ReadyState == ReadyState.Closed)
         {
@@ -197,6 +281,10 @@ public sealed class MediaSource : EventTarget
 
         ReadyState = ReadyState.Closed;
         Element = null;
+        _postToElement = null;
+        _resource = null;
+        _view = MediaSourceView.Closed;
+        _element = ElementSnapshot.None;
         _duration = double.NaN;
         _liveSeekableRange = null;
         ActiveSourceBuffers.Clear();
@@ -256,8 +344,8 @@ public sealed class MediaSource : EventTarget
         return all.Count == 0 ? [] : [(0, all[^1].End)];
     }
 
-    /// <summary>The decoded audio of the active buffer.</summary>
-    internal IReadOnlyList<AudioSpan> AudioSpans() => ActiveSourceBuffers.Item(0)?.AudioSpans ?? [];
+    private MediaSourceView CurrentView() => new(ActiveSourceBuffers.Length > 0, Duration, ReadyState == ReadyState.Ended,
+        ElementBuffered(), ElementSeekable(), ActiveSourceBuffers.Item(0)?.AudioSpans ?? []);
 
     internal void RequireOpen()
     {
@@ -319,29 +407,73 @@ public sealed class MediaSource : EventTarget
         if (error is null)
         {
             ChangeDuration(HighestEndTime(), fromSetter: false);
-            if (Element is { } ended)
+            NotifyElement(HtmlMediaElements.MediaSourceEnded);
+            return;
+        }
+
+        var network = error == EndOfStreamError.Network;
+        NotifyElement(element => HtmlMediaElements.MediaSourceFailed(element, network));
+    }
+
+    /// <summary>Queues a task on the event loop of the realm that constructed this source.</summary>
+    internal void QueueTask(Action task) => _queueTask(task);
+
+    internal void Queue(EventTarget target, string type) =>
+        _queueTask(() => target.DispatchEvent(new Event(type) { IsTrusted = true }));
+
+    internal void ElementChanged() => NotifyElement(HtmlMediaElements.ResourceChanged);
+
+    // Runs a media element step for the attached element. From a worker, the step runs later on the element's
+    // thread, and only while the element still holds this attachment's resource.
+    private void NotifyElement(Action<Element> step)
+    {
+        if (Element is not { } element)
+        {
+            return;
+        }
+
+        if (_postToElement is not { } post)
+        {
+            // A worker source whose worker ended has no element left to notify.
+            if (!InWorker)
             {
-                HtmlMediaElements.MediaSourceEnded(ended);
+                step(element);
             }
 
             return;
         }
 
-        if (Element is { } element)
+        _view = CurrentView();
+        var resource = _resource;
+        post(() =>
         {
-            HtmlMediaElements.MediaSourceFailed(element, error == EndOfStreamError.Network);
+            if (ReferenceEquals(HtmlMediaElements.MediaOf(element), resource))
+            {
+                step(element);
+                ObserveElement(element);
+            }
+        });
+    }
+
+    /// <summary>The worker that constructed this source was terminated or is closing, on the worker's thread.
+    /// Media Source Extensions §10.1 and §10.2: the element's <c>buffered</c> and <c>seekable</c> become empty. Its
+    /// ready state, network state and error stay as they were, and the worker runs no more tasks.</summary>
+    internal void WorkerEnded()
+    {
+        if (InWorker)
+        {
+            _postToElement = null;
+            _view = _view with { Buffered = [], Seekable = [], AudioSpans = [] };
         }
     }
 
-    internal void Queue(EventTarget target, string type) =>
-        HtmlPopover.QueueTask(Document, () => target.DispatchEvent(new Event(type) { IsTrusted = true }));
+    // On the element's thread.
+    private void ObserveElement(Element element) =>
+        _element = new ElementSnapshot(HtmlMediaElements.ErrorOf(element) is not null, HtmlMediaElements.CurrentTime(element));
 
-    internal void ElementChanged()
+    private sealed record ElementSnapshot(bool HasError, double Position)
     {
-        if (Element is { } element)
-        {
-            HtmlMediaElements.ResourceChanged(element);
-        }
+        public static ElementSnapshot None { get; } = new(false, 0);
     }
 
     // §3.15.6 duration change.
@@ -364,10 +496,7 @@ public sealed class MediaSource : EventTarget
         }
 
         _duration = Math.Max(value, HighestEndTime());
-        if (Element is { } element)
-        {
-            HtmlMediaElements.MediaSourceDurationChanged(element);
-        }
+        NotifyElement(HtmlMediaElements.MediaSourceDurationChanged);
     }
 
     private double HighestEndTime()
@@ -393,4 +522,13 @@ public sealed class MediaSource : EventTarget
 
         return false;
     }
+}
+
+/// <summary>What a media element reads from its attached <see cref="MediaSource"/> (Media Source Extensions §10).
+/// Immutable, so it may cross from a worker's thread to the element's.</summary>
+internal sealed record MediaSourceView(bool HasMetadata, double Duration, bool IsComplete,
+    IReadOnlyList<(double Start, double End)> Buffered, IReadOnlyList<(double Start, double End)> Seekable,
+    IReadOnlyList<AudioSpan> AudioSpans)
+{
+    public static MediaSourceView Closed { get; } = new(false, double.NaN, false, [], [], []);
 }

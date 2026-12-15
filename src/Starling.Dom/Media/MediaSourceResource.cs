@@ -6,17 +6,17 @@ namespace Starling.Dom.Media;
 internal sealed class MediaSourceResource(MediaSource source) : MediaResource
 {
     // §5.5.7: the first initialization segment moves the element to HAVE_METADATA.
-    public override bool HasMetadata => source.ActiveSourceBuffers.Length > 0;
+    public override bool HasMetadata => source.View.HasMetadata;
 
-    public override double Duration => source.Duration;
+    public override double Duration => source.View.Duration;
 
-    public override bool IsComplete => source.ReadyState == ReadyState.Ended;
+    public override bool IsComplete => source.View.IsComplete;
 
-    public override IReadOnlyList<(double Start, double End)> BufferedRanges => source.ElementBuffered();
+    public override IReadOnlyList<(double Start, double End)> BufferedRanges => source.View.Buffered;
 
-    public override IReadOnlyList<(double Start, double End)> SeekableRanges => source.ElementSeekable();
+    public override IReadOnlyList<(double Start, double End)> SeekableRanges => source.View.Seekable;
 
-    public override IReadOnlyList<AudioSpan> AudioSpans => source.AudioSpans();
+    public override IReadOnlyList<AudioSpan> AudioSpans => source.View.AudioSpans;
 
-    public override void Detach() => source.Detach();
+    public override void Detach() => source.DetachFromElement();
 }

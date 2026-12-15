@@ -29,6 +29,7 @@ internal sealed class DedicatedWorkerHandle
     {
         _pageRuntime = pageRuntime;
         _page = pageRuntime.Realm;
+        AgentCluster = AgentClusters.Of(_page);
         _pageLifetime = pageLifetime;
         Http = http;
         CanvasHost = CanvasBindings.HostForFrame(_page);
@@ -41,6 +42,9 @@ internal sealed class DedicatedWorkerHandle
     }
 
     public StarlingHttpClient Http { get; }
+
+    /// <summary>The owner's agent cluster key, which the worker joins.</summary>
+    public string AgentCluster { get; }
 
     /// <summary>The worker's canvas host: the page's, with a pixel scope of its
     /// own that ends with the worker. Null when the page has no canvas host.</summary>
@@ -291,7 +295,7 @@ internal static partial class WorkersBindings
 
     private static partial JsValue WorkerPostMessage(JsRealm realm, DedicatedWorkerHandle self, JsValue[] args)
     {
-        self.PostMessage(MessagingBinding.Serialize(realm, args[0], MessagingBinding.ReadTransfer(realm, IdlMarshal.Argument(args, 1)), source: null));
+        self.PostMessage(MessagingBinding.Serialize(realm, args[0], MessagingBinding.ReadTransfer(realm, IdlMarshal.Argument(args, 1)), source: null, sameAgentCluster: true));
         return JsValue.Undefined;
     }
 }

@@ -59,6 +59,12 @@
       "members": [
         "mediaDevices"
       ]
+    },
+    {
+      "interface": "HTMLMediaElement",
+      "members": [
+        "srcObject"
+      ]
     }
   ],
   "associatedDocumentConstructors": [],
@@ -79,9 +85,10 @@
     "MediaDevices.getUserMedia",
     "MediaDevices.getSupportedConstraints",
     "InputDeviceInfo.getCapabilities",
+    "MediaDeviceInfo.toJSON",
     "DeviceChangeEvent.constructor",
     "DeviceChangeEvent.devices",
-    "MediaDeviceInfo.toJSON"
+    "HTMLMediaElement.srcObject"
   ],
   "notImplemented": [
     "MediaStream.onaddtrack",

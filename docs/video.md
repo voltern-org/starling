@@ -33,6 +33,10 @@
 - Before the element reaches `HAVE_CURRENT_DATA`, or without a video track, `drawImage` draws nothing, `createPattern` returns null and `createImageBitmap` rejects with `InvalidStateError`.
 - A video from an opaque response, such as a cross-origin fetch without `crossorigin`, makes the canvas not origin-clean, so `getImageData`, `toDataURL` and `toBlob` throw `SecurityError`.
 
+## Streams show their newest frame
+
+A `<video>` whose `srcObject` stream is assigned through `HtmlMediaElements.SetSrcObject` paints the stream's newest frame instead of the poster and the resource's frames. Canvas reads that frame as origin-clean. Each `NoteStreamChanged` call advances `HtmlVideoFrames.ContentVersion`. See [streams](media.md#streams-from-srcobject) for the element's states and events.
+
 ## Gaps
 
 - No WebM, MP4, VP8, VP9, AV1 or H.264.

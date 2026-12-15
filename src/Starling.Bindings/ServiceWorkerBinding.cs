@@ -708,7 +708,7 @@ internal static partial class ServiceWorkersBindings
     // Service Workers §3.1.3 postMessage(message, options).
     private static partial JsValue ServiceWorkerPostMessage(JsRealm realm, ServiceWorkerHandle self, JsValue[] args)
     {
-        var message = MessagingBinding.Serialize(realm, args[0], MessagingBinding.ReadTransfer(realm, IdlMarshal.Argument(args, 1)), source: null);
+        var message = MessagingBinding.Serialize(realm, args[0], MessagingBinding.ReadTransfer(realm, IdlMarshal.Argument(args, 1)), source: null, sameAgentCluster: false);
         self.Environment.Jobs.PostMessage(self.Environment, self.Record, message);
         return JsValue.Undefined;
     }

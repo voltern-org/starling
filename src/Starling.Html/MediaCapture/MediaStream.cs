@@ -45,6 +45,7 @@ public sealed class MediaStream : EventTarget
         if (!_tracks.Contains(track))
         {
             _tracks.Add(track);
+            TracksChanged?.Invoke();
         }
     }
 
@@ -53,8 +54,15 @@ public sealed class MediaStream : EventTarget
     public void RemoveTrack(MediaStreamTrack track)
     {
         ArgumentNullException.ThrowIfNull(track);
-        _tracks.Remove(track);
+        if (_tracks.Remove(track))
+        {
+            TracksChanged?.Invoke();
+        }
     }
+
+    /// <summary>Runs after <see cref="AddTrack"/> or <see cref="RemoveTrack"/>
+    /// changes the tracks.</summary>
+    internal event Action? TracksChanged;
 
     /// <summary>§4.2.5 <c>clone()</c>: a new stream of clones of every track.</summary>
     public MediaStream Clone() => new(_tracks.Select(static track => track.Clone()).ToArray());

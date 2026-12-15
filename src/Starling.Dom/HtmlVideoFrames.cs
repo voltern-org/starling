@@ -4,6 +4,14 @@ using Starling.Common.Image;
 
 namespace Starling.Dom;
 
+/// <summary>A live source of video frames, such as the <c>MediaStream</c> a <c>&lt;video&gt;</c> element's
+/// <c>srcObject</c> holds.</summary>
+public interface IVideoFrameSource
+{
+    /// <summary>The newest frame, or null while there is none. The caller must not dispose the result.</summary>
+    DecodedImage? CurrentFrame();
+}
+
 /// <summary>
 /// What a <c>&lt;video&gt;</c> element shows (WHATWG HTML §4.8.9), and a per-document version that advances when
 /// it changes, so a host can tell when a frame is stale.
@@ -11,6 +19,29 @@ namespace Starling.Dom;
 public static class HtmlVideoFrames
 {
     private static readonly ConditionalWeakTable<Document, DocumentFrames> Documents = [];
+    private static readonly ConditionalWeakTable<Element, IVideoFrameSource> Streams = [];
+
+    // A bound source's frame shows instead of the poster and the resource's frames.
+    internal static void BindStream(Element video, IVideoFrameSource? source)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        Streams.Remove(video);
+        if (source is not null)
+        {
+            Streams.Add(video, source);
+        }
+
+        NoteStreamFrame(video);
+    }
+
+    internal static void NoteStreamFrame(Element video)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        if (video.OwnerDocument is { } document)
+        {
+            Documents.GetValue(document, static _ => new DocumentFrames()).Version++;
+        }
+    }
 
     /// <summary>
     /// The video frame the element shows, or null when it shows its poster or nothing. Without video data it shows
@@ -22,6 +53,11 @@ public static class HtmlVideoFrames
     public static DecodedImage? CurrentFrame(Element video, bool hasPoster)
     {
         ArgumentNullException.ThrowIfNull(video);
+        if (Streams.TryGetValue(video, out var stream))
+        {
+            return stream.CurrentFrame();
+        }
+
         if (Shown(video) is not { } shown || (hasPoster && shown.Poster))
         {
             return null;
@@ -37,6 +73,14 @@ public static class HtmlVideoFrames
     public static CanvasImage? CanvasImageOf(Element video)
     {
         ArgumentNullException.ThrowIfNull(video);
+
+        // HTML canvas captureStream refuses a canvas that is not origin-clean, and capture devices are local, so
+        // stream frames are origin-clean.
+        if (Streams.TryGetValue(video, out var stream))
+        {
+            return stream.CurrentFrame() is { } live ? new CanvasImage(live, OriginClean: true) : null;
+        }
+
         return Shown(video) is { } shown && shown.Track.FrameAt(HtmlMediaElements.CurrentTime(video)) is { } frame
             ? new CanvasImage(frame, shown.Track.CorsSameOrigin)
             : null;

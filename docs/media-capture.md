@@ -85,6 +85,16 @@ A host consumer, such as an audio mixer, finds the tracks with `MediaStreamTrack
 
 An engine host reads frames from `Starling.Html.MediaCapture.MediaStreamTrack`. `Frame` gives the newest `VideoTrackFrame`. `FrameAdded` runs on the page's script thread after each new frame. A frame's `DecodedImage` is straight RGBA8 and immutable. Do not dispose it.
 
+## Give a stream to a media element
+
+`video.srcObject` and `audio.srcObject` store a `MediaStream`, a `MediaSource`, a `MediaSourceHandle` or a `Blob`, or null. Another value throws `TypeError`. The getter returns the stored object. A `MediaSource` or `MediaSourceHandle` loads at once; see [Media Source Extensions](media-source.md).
+
+- A `MediaStream` is the element's resource. [Streams from srcObject](media.md#streams-from-srcobject) describes how the element loads and plays it.
+- The stream's frames, added and removed tracks and ended tracks update the element on the script thread. A `<video>` shows the newest frame of the first live video track. `videoWidth` and `videoHeight` give that frame's size, and keep the last size after the track ends.
+- `MediaStreamElements.CurrentVideoFrame(stream)` gives the same frame to an engine host. `HasVideoTrack(stream)` tells whether a live video track exists.
+- A `Blob` loads directly from its bytes. `currentSrc` stays empty. An unsupported format fails without loading `src`.
+- A stream's audio is not played yet.
+
 ## Streams and tracks
 
 - `MediaStream` takes no argument, another stream or a sequence of tracks. `addTrack`, `removeTrack`, `getTrackById`, `getTracks`, `getVideoTracks`, `getAudioTracks`, `clone` and `active` follow §4.2. `onaddtrack` and `onremovetrack` receive `MediaStreamTrackEvent` objects. Script calls to `addTrack` and `removeTrack` fire no event.
@@ -96,4 +106,5 @@ An engine host reads frames from `Starling.Html.MediaCapture.MediaStreamTrack`. 
 - `DeviceChangeEvent.userInsertedDevices`.
 - Script access to microphone samples, which needs Web Audio.
 - Constraints on `facingMode`, `resizeMode`, `echoCancellation`, `autoGainControl`, `noiseSuppression` and `latency`, and sources with more than one settings dictionary.
-- `HTMLMediaElement.captureStream()` and `srcObject` wait for media playback.
+- `HTMLMediaElement.captureStream()`.
+- Playing a stream's audio in the media element.

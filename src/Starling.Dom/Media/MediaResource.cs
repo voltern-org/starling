@@ -40,10 +40,10 @@ public abstract class MediaResource
     public DecodedVideo? Video { get; init; }
 
     /// <summary>The video track's width in pixels, or 0 without video.</summary>
-    public int VideoWidth { get; init; }
+    public virtual int VideoWidth { get; init; }
 
     /// <summary>The video track's height in pixels, or 0 without video.</summary>
-    public int VideoHeight { get; init; }
+    public virtual int VideoHeight { get; init; }
 
     /// <summary>Runs when the media element seeks to <paramref name="position"/> seconds, outside the buffered
     /// ranges. A resource that can fetch from there, as with an HTTP range request, starts that fetch and calls

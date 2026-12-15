@@ -521,8 +521,8 @@ Each file in `Data/interface-bindings/` is one group:
 | `indexed-db.json` | `IndexedDbBindings` | IndexedDB and `window.indexedDB` |
 | `intersection-observer.json` | `IntersectionObservationBindings` | `IntersectionObserver` |
 | `media-capabilities.json` | `MediaCapabilitiesBindings` | `MediaCapabilities` |
+| `media-capture.json` | `MediaCaptureBindings` | `MediaStream`, `MediaStreamTrack`, canvas capture, `ImageCapture`, `navigator.mediaDevices` and `srcObject` |
 | `media-source.json` | `MediaSourceBindings` | `MediaSource`, `SourceBuffer` and `SourceBufferList` |
-| `media-capture.json` | `MediaCaptureBindings` | `MediaStream`, `MediaStreamTrack`, canvas capture, `ImageCapture` and `navigator.mediaDevices` |
 | `mutation-observer.json` | `MutationObservationBindings` | `MutationObserver` and `MutationRecord` |
 | `navigation.json` | `NavigationBindings` | The Navigation API and `window.navigation` |
 | `performance-timeline.json` | `PerformanceTimelineBindings` | `Performance`, its entries and `PerformanceObserver` |

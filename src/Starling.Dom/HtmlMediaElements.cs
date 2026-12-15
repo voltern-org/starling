@@ -86,10 +86,13 @@ public abstract record MediaFetchResult
 
 /// <summary>A media resource that the host fetches, then completes with <see cref="HtmlMediaElements.Finish"/>.</summary>
 /// <param name="Element">The media element.</param>
-/// <param name="Url">The resource URL.</param>
-/// <param name="Cors">The element's <c>crossorigin</c> state.</param>
 /// <param name="Generation">Identifies the load the fetch belongs to.</param>
-public sealed record MediaFetch(Element Element, StarlingUrl Url, ImageCorsMode Cors, int Generation);
+public abstract record MediaFetch(Element Element, int Generation)
+{
+    public sealed record FromUrl(Element Element, StarlingUrl Url, ImageCorsMode Cors, int Generation) : MediaFetch(Element, Generation);
+
+    public sealed record FromBlob(Element Element, ReadOnlyMemory<byte> Bytes, int Generation) : MediaFetch(Element, Generation);
+}
 
 /// <summary>
 /// HTML §4.8.11 media elements: the load and resource selection algorithms, ready states, playback and the
@@ -829,9 +832,21 @@ public static partial class HtmlMediaElements
         host.Signal?.Invoke();
     }
 
-    // HTML resource selection after the stable state: picks the src attribute or the next source child.
+    // HTML resource selection after the stable state: object, attribute, then child candidates.
     private static MediaFetch? SelectResource(Element element, MediaState state, DocumentMedia host, Func<string, StarlingUrl?> resolveUrl)
     {
+        if (AssignedProvider(element) is MediaBlob blob)
+        {
+            state.NetworkState = NetworkLoading;
+            Queue(host, element, "loadstart");
+            return new MediaFetch.FromBlob(element, blob.Bytes, state.Generation);
+        }
+
+        if (TrySelectStream(element, state, host) || TrySelectMediaSource(element, state, host))
+        {
+            return null;
+        }
+
         if (element.GetAttribute("src") is { } src)
         {
             if (state.NetworkState == NetworkNoSource)
@@ -848,7 +863,7 @@ public static partial class HtmlMediaElements
             }
 
             state.CurrentSrc = url.ToString();
-            return new MediaFetch(element, url, HtmlImageElements.CorsMode(element), state.Generation);
+            return new MediaFetch.FromUrl(element, url, HtmlImageElements.CorsMode(element), state.Generation);
         }
 
         var first = state.SourcePointer is null;
@@ -876,7 +891,7 @@ public static partial class HtmlMediaElements
 
             state.CurrentSrc = url.ToString();
             state.CurrentSource = source;
-            return new MediaFetch(element, url, HtmlImageElements.CorsMode(element), state.Generation);
+            return new MediaFetch.FromUrl(element, url, HtmlImageElements.CorsMode(element), state.Generation);
         }
 
         if (first && state.NetworkState == NetworkNoSource)
@@ -946,7 +961,8 @@ public static partial class HtmlMediaElements
     /// <summary>True when the element is playing now: not paused, not ended, with data and without error.</summary>
     public static bool IsPotentiallyPlaying(Element element) => StateIfAny(element) is { } state && IsPotentiallyPlaying(state);
 
-    public static TimeRanges Buffered(Element element) => new(StateIfAny(element)?.Media?.BufferedRanges ?? []);
+    public static TimeRanges Buffered(Element element)
+        => new(StateIfAny(element) is { Media: { } media } state && !HasStream(state) ? media.BufferedRanges : []);
 
     public static TimeRanges Seekable(Element element) => new(StateIfAny(element)?.Media?.SeekableRanges ?? []);
 
@@ -956,6 +972,11 @@ public static partial class HtmlMediaElements
     public static void SetCurrentTime(Element element, double seconds)
     {
         var state = StateOf(element);
+        if (HasStream(state))
+        {
+            return;
+        }
+
         if (state.ReadyState == HaveNothing)
         {
             state.DefaultStartPosition = seconds;
@@ -968,12 +989,13 @@ public static partial class HtmlMediaElements
         }
     }
 
-    public static double DefaultPlaybackRate(Element element) => StateIfAny(element)?.DefaultPlaybackRate ?? 1;
+    public static double DefaultPlaybackRate(Element element)
+        => StateIfAny(element) is { } state && !HasStream(state) ? state.DefaultPlaybackRate : 1;
 
     public static void SetDefaultPlaybackRate(Element element, double rate)
     {
         var state = StateOf(element);
-        if (state.DefaultPlaybackRate == rate)
+        if (HasStream(state) || state.DefaultPlaybackRate == rate)
         {
             return;
         }
@@ -988,13 +1010,19 @@ public static partial class HtmlMediaElements
     /// <exception cref="DomException"><c>NotSupportedError</c> for a rate this engine cannot play.</exception>
     public static void SetPlaybackRate(Element element, double rate)
     {
+        // Media Capture: a stream ignores the setter.
+        var state = StateOf(element);
+        if (HasStream(state))
+        {
+            return;
+        }
+
         // HTML §4.8.11.8 lets the user agent reject unsupported rates; this engine plays rates up to 16 either way.
         if (Math.Abs(rate) > 16)
         {
             throw DomException.Create("NotSupportedError", "The playback rate is not supported.");
         }
 
-        var state = StateOf(element);
         if (state.PlaybackRate == rate)
         {
             return;
@@ -1078,7 +1106,7 @@ public static partial class HtmlMediaElements
             StartSelection(element, state, host);
         }
 
-        if (HasEndedPlayback(element, state) && state.PlaybackRate >= 0)
+        if (HasEndedPlayback(element, state) && state.PlaybackRate >= 0 && !HasStream(state))
         {
             Seek(element, state, host, 0);
         }
@@ -1262,11 +1290,12 @@ public static partial class HtmlMediaElements
 
     private static bool IsPotentiallyPlaying(MediaState state)
         => !state.Paused && state.ReadyState >= HaveFutureData && state.Error is null
-            && state.Media is { } media && !(state.PlaybackRate >= 0 ? media.IsComplete && state.Position >= media.Duration : state.Position <= 0);
+            && state.Media is { } media && media is not MediaStreamResource { Ended: true }
+            && !(state.PlaybackRate >= 0 ? media.IsComplete && state.Position >= media.Duration : state.Position <= 0);
 
     private static bool HasEndedPlayback(Element element, MediaState state)
-        => state.ReadyState >= HaveMetadata && state.Media is { IsComplete: true } media && state.Position >= media.Duration
-            && !element.HasAttribute("loop");
+        => state.ReadyState >= HaveMetadata && (state.Media is MediaStreamResource { Ended: true }
+            || (state.Media is { IsComplete: true } media && state.Position >= media.Duration && !element.HasAttribute("loop")));
 
     private static void AddPlayed(MediaState state, double from, double to)
     {
@@ -1299,6 +1328,11 @@ public static partial class HtmlMediaElements
         var old = state.Media;
         state.Media = media;
         old?.Detach();
+        InvalidateMediaLayout(element);
+    }
+
+    private static void InvalidateMediaLayout(Element element)
+    {
         if (element.OwnerDocument is { } document)
         {
             document.BumpMutationVersion();

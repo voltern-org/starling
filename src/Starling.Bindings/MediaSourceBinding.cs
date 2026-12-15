@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Codecs;
 using Starling.Common.Media;
+using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Dom.Media;
 using Starling.Js.Runtime;
@@ -14,8 +15,67 @@ internal static partial class MediaSourceBindings
     private static readonly string[] EndOfStreamErrors = ["network", "decode"];
     private static readonly string[] AppendModes = ["segments", "sequence"];
 
+    // The event loop of each dedicated worker realm, which a worker MediaSource queues its tasks on from any thread.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsRealm, Action<Action>> WorkerQueues = [];
+
+    // The sources each dedicated worker realm constructed, which learn when the worker ends.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsRealm, List<MediaSource>> WorkerSources = [];
+
     /// <summary>Binds the Media Source Extensions interfaces of a window. Each object is an event target.</summary>
     internal static void InstallWindow(JsRealm realm)
+    {
+        RegisterWrappers(realm);
+        foreach (var name in (ReadOnlySpan<string>)["MediaSource", "SourceBuffer", "SourceBufferList"])
+        {
+            Generated.DeclarativeMembersGenerated.Install(realm, name);
+        }
+    }
+
+    /// <summary>Binds the Media Source Extensions interfaces of a dedicated worker. <paramref name="queueTask"/>
+    /// queues a task on the worker's event loop from any thread. The worker's declarative members install the event
+    /// handlers.</summary>
+    internal static void InstallDedicatedWorker(JsRealm realm, Action<Action> queueTask)
+    {
+        WorkerQueues.AddOrUpdate(realm, queueTask);
+        RegisterWrappers(realm);
+        InstallWorkerTimeRanges(realm);
+    }
+
+    // SourceBuffer.buffered returns a TimeRanges in a dedicated worker, but the HTML Standard exposes TimeRanges only
+    // in windows. A worker therefore gets the prototype and its members without a global interface object.
+    private static void InstallWorkerTimeRanges(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineWithoutInterfaceObject<TimeRanges>(realm, "TimeRanges", null);
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<TimeRanges>(realm, thisValue, "TimeRanges", "length").Length)));
+        IdlInterfaces.Operation(realm, prototype, "start", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<TimeRanges>(realm, thisValue, "TimeRanges", "start");
+            IdlMarshal.RequireArguments(realm, args, 1, "TimeRanges", "start");
+            return JsValue.Number(self.Start(IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0))));
+        });
+        IdlInterfaces.Operation(realm, prototype, "end", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<TimeRanges>(realm, thisValue, "TimeRanges", "end");
+            IdlMarshal.RequireArguments(realm, args, 1, "TimeRanges", "end");
+            return JsValue.Number(self.End(IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0))));
+        });
+    }
+
+    /// <summary>The dedicated worker of <paramref name="realm"/> ended, on its thread: its sources stop serving their
+    /// media elements.</summary>
+    internal static void ShutdownDedicatedWorker(JsRealm realm)
+    {
+        if (WorkerSources.TryGetValue(realm, out var sources))
+        {
+            foreach (var source in sources)
+            {
+                source.WorkerEnded();
+            }
+        }
+    }
+
+    private static void RegisterWrappers(JsRealm realm)
     {
         RegisterEventTarget<MediaSource>(realm);
         RegisterEventTarget<SourceBuffer>(realm);
@@ -26,9 +86,11 @@ internal static partial class MediaSourceBindings
             return wrapper;
         });
         Install(realm);
-        foreach (var name in (ReadOnlySpan<string>)["MediaSource", "SourceBuffer", "SourceBufferList"])
+
+        // §3.6 canConstructInDedicatedWorker is a static attribute, which the generator does not bind.
+        if (realm.GlobalObject.Get("MediaSource") is { IsObject: true } constructor)
         {
-            Generated.DeclarativeMembersGenerated.Install(realm, name);
+            IdlInterfaces.Getter(realm, constructor.AsObject, "canConstructInDedicatedWorker", static _ => JsValue.True);
         }
     }
 
@@ -41,7 +103,19 @@ internal static partial class MediaSourceBindings
         });
 
     private static partial Func<MediaSource> ConstructMediaSource(JsRealm realm, JsValue[] args) =>
-        () => new MediaSource(WindowBinding.AssociatedDocument(realm), CreateDecoder);
+        WorkerQueues.TryGetValue(realm, out var queueTask)
+            ? () =>
+            {
+                var source = MediaSource.InDedicatedWorker(queueTask, CreateDecoder);
+                WorkerSources.GetOrCreateValue(realm).Add(source);
+                return source;
+            }
+    : () => new MediaSource(WindowBinding.AssociatedDocument(realm), CreateDecoder);
+
+    /// <summary>The media provider object of a <c>srcObject</c> value that is a Media Source Extensions object, or
+    /// null for any other value.</summary>
+    internal static object? ToMediaProvider(JsValue value) =>
+        IdlInterfaces.Unwrap<MediaSource>(value) as object ?? IdlInterfaces.Unwrap<MediaSourceHandle>(value);
 
     // Each run of continuous frames gets its own decoder, which keeps the Layer III bit reservoir.
     private static MpegAudioFrameDecoder CreateDecoder()

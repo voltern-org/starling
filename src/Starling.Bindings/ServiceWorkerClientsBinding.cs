@@ -284,7 +284,7 @@ internal sealed partial class ServiceWorkerScope
         {
             var client = ClientOf(realm, thisValue, "postMessage");
             IdlMarshal.RequireArguments(realm, args, 1, "Client", "postMessage");
-            var message = MessagingBinding.Serialize(realm, args[0], MessagingBinding.ReadTransfer(realm, IdlMarshal.Argument(args, 1)), source: null);
+            var message = MessagingBinding.Serialize(realm, args[0], MessagingBinding.ReadTransfer(realm, IdlMarshal.Argument(args, 1)), source: null, sameAgentCluster: false);
             var container = client switch
             {
                 WindowClientHandle window => window.Window.Container,
