@@ -96,6 +96,10 @@ public sealed partial class DisplayListBuilder
     // isolate so those groups blend only with its own content.
     private int _unisolatedBlendGroups;
 
+    // Backdrop filter items emitted in this Build pass. A backdrop root sees
+    // this rise across its descendants when one of them reads its backdrop.
+    private int _backdropFilters;
+
     // The 3D rendering context whose planes are being painted, if any. A
     // box that takes part in it is queued as its own plane, not painted into
     // its parent's.
@@ -1439,7 +1443,21 @@ public sealed partial class DisplayListBuilder
             SwitchClips(activeList, outside, inside);
         }
 
+        // Filter Effects 2 §3: an element with a backdrop filter is the
+        // backdrop root of its descendants. A mask group is already one.
+        var backdropRoot = maskGeometry is null && EffectiveStyle(box, styleOverride) is { } rootStyle && HasBackdropFilter(rootStyle);
+        var decorationsStart = list.Items.Count;
+        var rootStart = activeList.Items.Count;
+        var escapedBefore = _escapedOpenClips;
+        _escapedOpenClips = false;
         EmitOwnDecorations(box, list, activeList, frameX, frameY, current, cull, styleOverride, images, paintsBox, selfVisible);
+        var ownBackdrops = _backdropFilters;
+        var decorationsEnd = list.Items.Count;
+        if (ReferenceEquals(activeList, list) && decorationsEnd > decorationsStart && list.Items[decorationsStart] is DrawBackdropFilter)
+        {
+            rootStart = decorationsStart + 1;
+        }
+
         if (box.SkipsContents(EffectiveStyle(box, styleOverride)))
         {
             FlushBrackets();
@@ -1504,6 +1522,26 @@ public sealed partial class DisplayListBuilder
         // The bracket that lands in the list sits between the split chains.
         void FlushBrackets()
         {
+            // The group starts after the element's own filtered backdrop, so
+            // descendants do not read it. A group cannot hold a descendant
+            // that closed brackets opened outside it.
+            if (backdropRoot && _backdropFilters > ownBackdrops && !_escapedOpenClips && activeList.Items.Count > rootStart)
+            {
+                // A fragment's own backdrop after the first reads through the group.
+                var ownEnd = ReferenceEquals(activeList, list) ? decorationsEnd : rootStart;
+                for (var i = rootStart; i < ownEnd; i++)
+                {
+                    if (list.Items[i] is DrawBackdropFilter own)
+                    {
+                        list.Replace(i, own with { EnclosingOwnGroups = own.EnclosingOwnGroups + 1 });
+                    }
+                }
+
+                activeList.Insert(rootStart, new PushBlendGroup(new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), BlendMode.Normal) { BackdropRoot = true });
+                activeList.Add(PopBlendGroup.Instance);
+            }
+
+            _escapedOpenClips |= escapedBefore;
             if (inside is not null)
             {
                 SwitchClips(activeList, inside, outside);
@@ -3312,12 +3350,12 @@ public sealed partial class DisplayListBuilder
     /// The item carries the border box and its corner radii so the backend can
     /// clip the filtered patch to the rounded shape.
     /// </summary>
-    private static void EmitBackdropFilter(Rect bounds, CornerRadii radii, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style)
+    private void EmitBackdropFilter(Rect bounds, CornerRadii radii, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style)
     {
         var raw = style.Get(PropertyId.BackdropFilter);
-        if (raw is null or CssKeyword)
+        if (!HasBackdropFilter(style))
         {
-            return; // none — the initial value
+            return;
         }
 
         if (bounds.Width <= 0 || bounds.Height <= 0)
@@ -3344,8 +3382,15 @@ public sealed partial class DisplayListBuilder
             ownGroups++;
         }
 
+        var count = list.Items.Count;
         Emit(list, new DrawBackdropFilter(bounds, radii, filters, ownGroups), bounds, current, cull);
+        _backdropFilters += list.Items.Count - count;
     }
+
+    // Filter Effects 2 §2: a computed value other than none, even one that
+    // does not resolve to a filter chain.
+    private static bool HasBackdropFilter(ComputedStyle style)
+        => style.Get(PropertyId.BackdropFilter) is not (null or CssKeyword);
 
     /// <summary>
     /// Resolves a parsed `filter` / `backdrop-filter` value — a single

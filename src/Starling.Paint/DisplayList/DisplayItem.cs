@@ -755,7 +755,16 @@ public sealed record PopFilter : DisplayItem
 /// is the group's border box in local coordinates; the backend grows it by the
 /// painted extents of the bracketed items.
 /// </summary>
-public sealed record PushBlendGroup(Rect Bounds, BlendMode Mode) : DisplayItem;
+public sealed record PushBlendGroup(Rect Bounds, BlendMode Mode) : DisplayItem
+{
+    /// <summary>
+    /// True when the group is the backdrop root (Filter Effects 2 §3) of the
+    /// <see cref="DrawBackdropFilter"/> items inside it, which then read only
+    /// what the group painted. A group with a blend mode other than normal is
+    /// always a backdrop root; a normal group is read through unless this is set.
+    /// </summary>
+    public bool BackdropRoot { get; init; }
+}
 
 /// <summary>Closes the most recent <see cref="PushBlendGroup"/>.</summary>
 public sealed record PopBlendGroup : DisplayItem
@@ -775,9 +784,10 @@ public sealed record PopBlendGroup : DisplayItem
 /// <param name="Radii">The border box's corner radii.</param>
 /// <param name="Filters">The resolved filter chain, applied in order.</param>
 /// <param name="EnclosingOwnGroups">How many offscreen groups the element
-/// itself opens around this item: its <c>mix-blend-mode</c> group and its
-/// <c>filter</c> and <c>opacity</c> group, 0 to 2. The backdrop is read
-/// outside them, and the filtered result composites inside them.</param>
+/// itself opens around this item: its <c>mix-blend-mode</c> group, its
+/// <c>filter</c> and <c>opacity</c> group, and for a later fragment the
+/// backdrop root group it opens for its descendants, 0 to 3. The backdrop is
+/// read outside them, and the filtered result composites inside them.</param>
 public sealed record DrawBackdropFilter(
     Rect Bounds,
     CornerRadii Radii,

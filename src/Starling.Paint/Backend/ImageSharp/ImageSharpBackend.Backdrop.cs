@@ -17,9 +17,9 @@ namespace Starling.Paint.Backend;
 /// <c>backdrop-filter</c> (Filter Effects 2 §6). The backdrop is what the
 /// element's backdrop root painted so far: the nearest enclosing surface that
 /// is the page or an offscreen group for an ancestor's opacity, filter, mask,
-/// blend mode or 3D plane. An isolation group that blends normally, and the
-/// groups the element opens for itself, are not backdrop roots, so the
-/// backdrop is read through them.
+/// blend mode, backdrop filter or 3D plane. An isolation group that blends
+/// normally, and the groups the element opens for itself, are not backdrop
+/// roots, so the backdrop is read through them.
 /// </summary>
 internal sealed partial class ImageSharpBackend
 {
@@ -102,7 +102,7 @@ internal sealed partial class ImageSharpBackend
             return true;
         }
 
-        return group is PushBlendGroup { Mode: BlendMode.Normal };
+        return group is PushBlendGroup { Mode: BlendMode.Normal, BackdropRoot: false };
     }
 
     /// <summary>Opens a surface frame for a group; dispose the result to close it.</summary>

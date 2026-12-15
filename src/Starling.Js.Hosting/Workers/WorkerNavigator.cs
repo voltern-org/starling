@@ -15,4 +15,5 @@ public sealed class WorkerNavigator(WindowNavigator page)
     public IReadOnlyList<string> Languages { get; } = page.Languages;
     public bool OnLine { get; } = page.OnLine;
     public int HardwareConcurrency { get; } = page.HardwareConcurrency;
+    public Gpu Gpu { get; } = new();
 }

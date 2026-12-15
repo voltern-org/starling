@@ -280,6 +280,7 @@ internal sealed class DedicatedWorkerScope
         TrustedTypesBindings.Install(realm);
         TrustedTypeSinks.Install(realm, _trustedTypes);
         GeometryBindings.Install(realm);
+        WebGpuBindings.InstallWithNamespaces(realm);
 
         InstallGlobalScope();
         RemoveWindowOnlyInterfaces();

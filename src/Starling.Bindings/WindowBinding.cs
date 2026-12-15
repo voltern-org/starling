@@ -226,7 +226,11 @@ public static class WindowBinding
         DomStringListBindings.Install(realm);
         WindowServicesBindings.Install(realm);
         WebLocksBindings.Install(realm);
+        WebGpuBindings.InstallWithNamespaces(realm);
         StorageManagerBindings.Install(realm);
+        CachesBindings.Install(realm);
+        CachesBindings.InstallWindow(realm, global,
+            new CachesWindow(new Hosting.Caches.CacheStorage(state.StorageKey is { } storageKey ? state.Caches.ForKey(storageKey) : null)));
         TrustedTypesBindings.Install(realm);
         TrustedTypeSinks.Install(realm, trustedTypes);
         StringCompilation.Install(realm, () => EnvironmentPolicies.Of(realm, document), violations => CspReporting.Queue(document, null, violations));

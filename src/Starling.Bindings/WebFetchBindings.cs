@@ -26,6 +26,14 @@ internal static partial class WebFetchBindings
     internal static AbortSignalObject Signal(FetchRequest request) =>
         Signals.TryGetValue(request, out var signal) ? signal : throw new InvalidOperationException("The request has no signal.");
 
+    /// <summary>A new <c>Request</c> object for <paramref name="request"/>, with a
+    /// signal that never aborts and no body.</summary>
+    internal static JsValue WrapRequest(JsRealm realm, FetchRequest request)
+    {
+        Signals.Add(request, AbortSignalObject.CreateDependent(realm, []));
+        return IdlInterfaces.Wrap(realm, request);
+    }
+
     private static partial Func<FetchRequest> ConstructRequest(JsRealm realm, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 1, "Request", "constructor");

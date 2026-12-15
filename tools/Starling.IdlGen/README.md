@@ -494,6 +494,7 @@ Each file in `Data/interface-bindings/` is one group:
 | --- | --- | --- |
 | `animation.json` | `AnimationBindings` | Web Animations: timelines, effects, `Animation` and CSS animations |
 | `broadcast-channel.json` | `BroadcastChannelBindings` | `BroadcastChannel` |
+| `caches.json` | `CachesBindings` | `Cache`, `CacheStorage` and `window.caches` |
 | `canvas.json` | `CanvasBindings` | The 2D context, `ImageData`, `Path2D`, `ImageBitmap` and `OffscreenCanvas` |
 | `collections.json` | `CollectionsBindings` | `NamedNodeMap`, `DOMTokenList`, and the exotic objects of `NodeList` and `HTMLCollection` |
 | `command.json` | `CommandBindings` | `command` and `type` on `HTMLButtonElement` |

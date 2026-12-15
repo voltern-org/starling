@@ -589,6 +589,11 @@ internal static class DeclarativeMembersGenerated
             m.Handler("loadingerror", reflectWindow: false);
         }
 
+        if (m.Interface("GPUDevice") && m.IsSecureContext)
+        {
+            m.Handler("uncapturederror", reflectWindow: false);
+        }
+
         if (m.Interface("HTMLAnchorElement"))
         {
             m.Str("download", "download");
@@ -1864,6 +1869,22 @@ internal static class DeclarativeMembersGenerated
             m.Constant("SVG_UNIT_TYPE_OBJECTBOUNDINGBOX", 2);
         }
 
+        if (m.Interface("ServiceWorker") && m.IsSecureContext)
+        {
+            m.Handler("statechange", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+        }
+
+        if (m.Interface("ServiceWorkerContainer") && m.IsSecureContext)
+        {
+            m.Handler("controllerchange", reflectWindow: false);
+        }
+
+        if (m.Interface("ServiceWorkerRegistration") && m.IsSecureContext)
+        {
+            m.Handler("updatefound", reflectWindow: false);
+        }
+
         if (m.Interface("ShadowRoot"))
         {
             m.Handler("slotchange", reflectWindow: false);
@@ -2534,6 +2555,11 @@ internal static class DeclarativeMembersGenerated
             m.Handler("loadingerror", reflectWindow: false);
         }
 
+        if (m.Interface("GPUDevice") && m.IsSecureContext)
+        {
+            m.Handler("uncapturederror", reflectWindow: false);
+        }
+
         if (m.Interface("IDBDatabase"))
         {
             m.Handler("abort", reflectWindow: false);
@@ -2585,6 +2611,24 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("Performance"))
         {
             m.Handler("resourcetimingbufferfull", reflectWindow: false);
+        }
+
+        if (m.Interface("ServiceWorker") && m.IsSecureContext)
+        {
+            m.Handler("statechange", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+        }
+
+        if (m.Interface("ServiceWorkerContainer") && m.IsSecureContext)
+        {
+            m.Handler("controllerchange", reflectWindow: false);
+            m.Handler("message", reflectWindow: false);
+            m.Handler("messageerror", reflectWindow: false);
+        }
+
+        if (m.Interface("ServiceWorkerRegistration") && m.IsSecureContext)
+        {
+            m.Handler("updatefound", reflectWindow: false);
         }
 
         if (m.Interface("WebSocket"))

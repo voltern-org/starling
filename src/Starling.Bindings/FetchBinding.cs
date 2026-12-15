@@ -29,6 +29,7 @@ public static class FetchBinding
     private static readonly ConditionalWeakTable<JsRuntime, PendingFetchCounter> PendingLoadWork = new();
     private static readonly ConditionalWeakTable<JsRealm, Document> ClientDocuments = new();
     private static readonly ConditionalWeakTable<JsRealm, KeepaliveGroup> KeepaliveGroups = new();
+    private static readonly ConditionalWeakTable<JsRealm, Func<JsValue, JsPromise>> Fetchers = new();
 
     /// <summary>Runs the realm's keepalive fetches in <paramref name="group"/>, so they outlive its document.
     /// With a null group, a keepalive fetch ends with the document like any other.</summary>
@@ -92,6 +93,7 @@ public static class FetchBinding
     private static void InstallFetch(JsRuntime runtime, StarlingHttpClient client, Document document)
     {
         var realm = runtime.Realm;
+        Fetchers.AddOrUpdate(realm, input => Fetch(runtime, client, document, input, JsValue.Undefined));
         var fetch = new JsNativeFunction(realm, "fetch", 1, (_, args) =>
             JsValue.Object(Fetch(runtime, client, document, IdlMarshal.Argument(args, 0), IdlMarshal.Argument(args, 1))),
             isConstructor: false);
@@ -99,6 +101,13 @@ public static class FetchBinding
         realm.GlobalObject.DefineOwnProperty("fetch",
             EventTargetBinding.IdlOperationProperty(JsValue.Object(fetch)));
     }
+
+    /// <summary>The <c>fetch(input)</c> method steps of the realm, which script
+    /// cannot replace.</summary>
+    internal static JsPromise Fetch(JsRealm realm, JsValue input) =>
+        Fetchers.TryGetValue(realm, out var fetch)
+            ? fetch(input)
+            : throw new InvalidOperationException("FetchBinding.Install has not run for this realm.");
 
     /// <summary>The <c>fetch(input, init)</c> method steps.</summary>
     private static JsPromise Fetch(JsRuntime runtime, StarlingHttpClient client, Document document, JsValue input, JsValue init)

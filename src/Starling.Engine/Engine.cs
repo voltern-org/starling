@@ -13,6 +13,7 @@ using Starling.Css.Parser;
 using Starling.Css.Cssom;
 using Starling.Dom;
 using Starling.Js.Hosting;
+using Starling.Js.Hosting.Caches;
 using Starling.Js.Hosting.IndexedDb;
 using Starling.Js.Parse;
 using Starling.Net;
@@ -44,6 +45,7 @@ public sealed partial class StarlingEngine
     private readonly BroadcastChannelHub _broadcastChannels = new();
     private readonly LockRegistry _locks = new();
     private readonly IndexedDbStorage _indexedDb = new(new InMemoryIndexedDbStore());
+    private readonly CacheStorageShed _caches = new();
     private readonly SessionClipboard _clipboard = new();
 
     // Shared across navigations. A cancelled load must not cancel another page's initialization.
@@ -77,7 +79,7 @@ public sealed partial class StarlingEngine
             history.Redirect(documentUrl, fetched.Request);
         }
         return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, _broadcastChannels,
-            _locks, history, _indexedDb, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetched.Timing })
+            _locks, history, _indexedDb, _caches, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetched.Timing })
         {
             RequestNavigation = options.NavigationRequested,
             RequestTab = options.OpenTab is { } open ? (name, load, background) =>

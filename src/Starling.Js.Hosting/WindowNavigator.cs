@@ -120,6 +120,8 @@ public sealed class WindowNavigator(string userAgent, IReadOnlyList<string> lang
 
     public StorageManager Storage { get; } = storage;
 
+    public Gpu Gpu { get; } = new();
+
     /// <summary>WebDriver navigator.webdriver: true only under remote control, which Starling does not offer.</summary>
     public bool Webdriver => false;
     public bool JavaEnabled() => false;

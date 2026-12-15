@@ -1,0 +1,18 @@
+{
+  "name": "WebGpu",
+  "interfaces": [
+    { "name": "GPU", "implementation": "Gpu" },
+    { "name": "WGSLLanguageFeatures", "implementation": "WgslLanguageFeatures" },
+    { "name": "GPUError", "implementation": "GpuError" },
+    { "name": "GPUValidationError", "implementation": "GpuValidationError" },
+    { "name": "GPUOutOfMemoryError", "implementation": "GpuOutOfMemoryError" },
+    { "name": "GPUInternalError", "implementation": "GpuInternalError" },
+    { "name": "GPUUncapturedErrorEvent", "implementation": "GpuUncapturedErrorEvent" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "GPU.requestAdapter", "GPU.getPreferredCanvasFormat", "WGSLLanguageFeatures.setlike", "GPUUncapturedErrorEvent.constructor"
+  ],
+  "notImplemented": []
+}

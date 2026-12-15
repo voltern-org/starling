@@ -1,0 +1,39 @@
+# Cache Storage
+
+A secure window has `caches`, `CacheStorage` and `Cache` from the [Service Workers specification](https://w3c.github.io/ServiceWorker/) §5.3 to §5.5. Script stores real `Request` and `Response` pairs and reads them back as new `Response` objects with their whole body. The store is in memory and belongs to the engine instance. Workers do not have `caches` yet.
+
+## Storage follows the storage key
+
+- Every window of one `StarlingEngine` with the same storage key shares one set of named caches. [Origins and storage](page-session.md#origins-and-storage) says which key a document gets.
+- A window never sees the caches of another storage key. Another host, scheme or port is another key.
+- A secure window without a storage key, such as a top-level `about:blank` from the host, still has `caches`. Each `CacheStorage` method rejects with `SecurityError`.
+- A non-secure window, such as an `http:` page on a host other than `localhost` or a loopback address, has no `caches`, `Cache` or `CacheStorage`.
+- Nothing persists to disk. A new engine instance starts with no caches.
+
+## Cache behavior
+
+| Method | Behavior |
+|---|---|
+| `caches.open(name)` | Creates the cache when it is absent. Each call returns a new `Cache` object for the same cache. |
+| `caches.has`, `caches.delete`, `caches.keys` | Work on cache names. `keys()` lists names in creation order. A `Cache` object keeps working after `caches.delete` removes its name. |
+| `caches.match(request, options)` | Searches the caches in creation order, or only the cache named by `cacheName`. |
+| `cache.put(request, response)` | Reads the response body to its end, then stores the pair. The response's `bodyUsed` becomes true. |
+| `cache.add`, `cache.addAll` | Fetch each request as `fetch()` would, then store every response in one batch. One failed fetch stores nothing. |
+| `cache.match`, `cache.matchAll` | Return new `Response` objects with immutable headers. Each one reads its own copy of the body. |
+| `cache.keys` | Returns new `Request` objects with immutable headers and a signal that never aborts. |
+| `cache.delete` | Removes every matching entry and resolves `true` when it removed one. |
+
+- A put replaces every entry that matches its request, and the new entry goes to the end of the cache.
+- Matching compares the URL without its fragment. `ignoreSearch` also ignores the query. A query `Request` with a method other than `GET` matches nothing unless `ignoreMethod` is set.
+- A stored response with `Vary` matches only a request whose named headers have the same values as the stored request's. `ignoreVary` skips the check. `Vary: *` matches nothing.
+- `put` and `addAll` reject with `TypeError` for a request that is not an HTTP(S) `GET`, a `206` response, a response with `Vary: *`, or a response whose body is already used. `addAll` also rejects for a network error or a status outside 200 to 299.
+- `addAll` with two requests that match each other rejects with `InvalidStateError` and stores nothing.
+- A stored request keeps its URL as written, fragment included, so `keys()` can return a URL with a fragment.
+
+## Differences from the specification
+
+- Each method runs its storage steps at once on the script thread, then settles its promise. The specification runs them in parallel. A `match` that script starts after a `put` but before the put's body is read does not see that put.
+- When one `addAll` fetch fails, the other fetches run to their end. Their responses are discarded.
+- `matchAll` does not run the Cross-Origin-Resource-Policy check on opaque responses.
+- There is no quota. `navigator.storage.estimate()` is absent.
+- No service worker uses the caches, because Starling has no service workers.

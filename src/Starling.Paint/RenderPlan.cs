@@ -276,7 +276,7 @@ public sealed partial class RenderPlan : IDisposable
                 foreach (var surface in surfaces)
                 {
                     layers.Add(surface == target ? previous : surface.Version);
-                    if (surface.Group is PushPlane || (skip-- <= 0 && surface.Group is not PushBlendGroup { Mode: BlendMode.Normal }))
+                    if (surface.Group is PushPlane || (skip-- <= 0 && surface.Group is not PushBlendGroup { Mode: BlendMode.Normal, BackdropRoot: false }))
                     {
                         break;
                     }

@@ -99,6 +99,11 @@ internal static partial class WindowServicesBindings
             IdlInterfaces.Getter(realm, prototype, "locks", thisValue =>
                 IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "locks").Locks));
         }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            IdlInterfaces.Getter(realm, prototype, "gpu", IdlInterfaces.SameObject(thisValue =>
+                IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "gpu").Gpu)));
+        }
     }
 
     private static void InstallPluginArray(JsRealm realm)
