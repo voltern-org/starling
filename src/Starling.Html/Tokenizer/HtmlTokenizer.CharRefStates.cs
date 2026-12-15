@@ -390,7 +390,7 @@ public sealed partial class HtmlTokenizer
 
     // Spec §13.2.5.80 has a fixed table mapping the C1 controls + 0x80 etc.
     // to Windows-1252-style replacements. Implemented inline.
-    private static int C1Replacement(int code) => code switch
+    internal static int C1Replacement(int code) => code switch
     {
         0x80 => 0x20AC,
         0x82 => 0x201A,

@@ -27,7 +27,7 @@
   "associatedDocumentConstructors": [],
   "escapeHatches": ["HTMLMediaElement.play", "HTMLMediaElement.canPlayType", "TrackEvent.constructor", "TrackEvent.track", "HTMLVideoElement.requestVideoFrameCallback", "HTMLVideoElement.cancelVideoFrameCallback",
     "HTMLMediaElement.addTextTrack", "VTTCue.constructor", "VTTCue.vertical", "VTTCue.line", "VTTCue.position", "VTTCue.positionAlign",
-    "VTTRegion.scroll"],
+    "VTTRegion.scroll", "VTTCue.getCueAsHTML"],
   "implementedAs": {
     "HTMLMediaElement.error": "MediaElementError", "HTMLMediaElement.audioTracks": "MediaAudioTracks",
     "AudioTrack.id": "AudioTrackId", "HTMLMediaElement.currentSrc": "MediaCurrentSrc",
@@ -47,5 +47,5 @@
   },
   "notImplemented": ["AudioTrackList.onchange", "AudioTrackList.onaddtrack", "AudioTrackList.onremovetrack",
     "TextTrackList.onchange", "TextTrackList.onaddtrack", "TextTrackList.onremovetrack", "TextTrack.oncuechange",
-    "TextTrackCue.onenter", "TextTrackCue.onexit", "VTTCue.getCueAsHTML"]
+    "TextTrackCue.onenter", "TextTrackCue.onexit"]
 }

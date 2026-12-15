@@ -916,6 +916,7 @@ public sealed partial class DisplayListBuilder
         else if (box is ImageBox imageBox)
         {
             EmitReplacedImage(imageBox, frameX, frameY, list, state.Current, state.Cull, styleOverride);
+            EmitTextTrackCues(imageBox, frameX, frameY, list, state.Current, state.Cull);
             EmitMediaControls(imageBox, frameX, frameY, list, state.Current, state.Cull);
         }
 
@@ -1506,6 +1507,7 @@ public sealed partial class DisplayListBuilder
             if (selfVisible)
             {
                 EmitReplacedImage(imageBox, frameX, frameY, activeList, current, cull, styleOverride);
+                EmitTextTrackCues(imageBox, frameX, frameY, activeList, current, cull);
                 EmitMediaControls(imageBox, frameX, frameY, activeList, current, cull);
                 if (Editing is not null)
                 {

@@ -2,6 +2,7 @@
 using Starling.Common.Media;
 using Starling.Dom;
 using Starling.Dom.Media;
+using Starling.Html;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 
@@ -107,6 +108,10 @@ internal static partial class MediaBindings
         var text = IdlMarshal.ToDomString(realm, args[2]);
         return () => new VttCue(startTime, endTime, text);
     }
+
+    // WebVTT §9.1 getCueAsHTML(): the cue text as a fragment of the realm's document.
+    private static partial JsValue VTTCueGetCueAsHTML(JsRealm realm, VttCue self, JsObject wrapper)
+        => IdlMarshal.Wrap<DocumentFragment>(realm, WebVttCueText.ToFragment(WebVttCueText.Parse(self.Text), WindowBinding.AssociatedDocument(realm)));
 
     private static partial JsValue GetVTTCueVertical(JsRealm realm, VttCue self, JsObject wrapper)
         => JsValue.String(self.Vertical switch

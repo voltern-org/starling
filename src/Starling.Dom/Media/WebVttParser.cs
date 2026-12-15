@@ -269,6 +269,15 @@ public static class WebVttParser
             && (dot < 0 || (dot < value.Length - 1 && value[(dot + 1)..].All(char.IsAsciiDigit)));
     }
 
+    /// <summary>§6.4 collect a WebVTT timestamp from the whole of <paramref name="value"/>, in seconds. Null when
+    /// the value is not a timestamp or has characters after it.</summary>
+    public static double? ParseTimestamp(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var position = 0;
+        return ParseTimestamp(value, ref position) is { } seconds && position == value.Length ? seconds : null;
+    }
+
     // §6.4 collect a WebVTT timestamp: [hours:]minutes:seconds.thousandths.
     private static double? ParseTimestamp(string line, ref int position)
     {

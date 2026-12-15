@@ -30,6 +30,36 @@ public static partial class HtmlMediaElements
         return track;
     }
 
+    /// <summary>The cues a <c>video</c> element renders (HTML §4.8.8): the active cues of its showing
+    /// <c>subtitles</c> and <c>captions</c> tracks, in text track cue order. Empty for other elements.</summary>
+    public static IReadOnlyList<VttCue> ShowingCues(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        if (element.LocalName != "video" || !IsMedia(element) || !TextTrackLists.TryGetValue(element, out var list))
+        {
+            return [];
+        }
+
+        List<VttCue>? cues = null;
+        foreach (var track in list.Tracks)
+        {
+            if (track.Mode != TextTrackMode.Showing || track.Kind is not (TextTrackKind.Subtitles or TextTrackKind.Captions))
+            {
+                continue;
+            }
+
+            foreach (var cue in track.CuesInOrder)
+            {
+                if (cue.Active && cue is VttCue vtt)
+                {
+                    (cues ??= []).Add(vtt);
+                }
+            }
+        }
+
+        return cues ?? (IReadOnlyList<VttCue>)[];
+    }
+
     // HTML "whenever a text track ... has its text track mode change value".
     internal static void TextTrackModeChanged(Element element)
     {

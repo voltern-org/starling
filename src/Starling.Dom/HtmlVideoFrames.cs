@@ -135,7 +135,7 @@ public static class HtmlVideoFrames
     }
 
     /// <summary>Advances whenever a <c>&lt;video&gt;</c> element of the document changes between its poster and
-    /// its frames, or to another frame.</summary>
+    /// its frames, to another frame, or to other rendered cues.</summary>
     public static int ContentVersion(Document document)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -156,6 +156,14 @@ public static class HtmlVideoFrames
                 frames.Shown.Add(video, new StrongBox<ShownFrame?>(shown));
                 frames.Version++;
             }
+
+            var cues = CueHash(video);
+            var lastCues = frames.Cues.GetValue(video, static _ => new StrongBox<int>(0));
+            if (lastCues.Value != cues)
+            {
+                lastCues.Value = cues;
+                frames.Version++;
+            }
         }
 
         return frames.Version;
@@ -174,6 +182,31 @@ public static class HtmlVideoFrames
             track.FrameIndexAt(HtmlMediaElements.CurrentTime(video)));
     }
 
+    // The rendered cues and what changes their drawing. Zero without cues.
+    private static int CueHash(Element video)
+    {
+        var cues = HtmlMediaElements.ShowingCues(video);
+        if (cues.Count == 0)
+        {
+            return 0;
+        }
+
+        var hash = new HashCode();
+        foreach (var cue in cues)
+        {
+            hash.Add(cue);
+            hash.Add(cue.Text);
+            // Auto hashes as NaN: a null double? and 0 hash alike.
+            hash.Add(cue.Line ?? double.NaN);
+            hash.Add(cue.SnapToLines);
+            hash.Add(cue.Position ?? double.NaN);
+            hash.Add(cue.Size);
+            hash.Add(cue.Align);
+        }
+
+        return hash.ToHashCode();
+    }
+
     private sealed record ShownFrame(Common.Media.DecodedVideo Track, bool Poster, int FrameIndex);
 
     private sealed class Presentation
@@ -186,6 +219,8 @@ public static class HtmlVideoFrames
     private sealed class DocumentFrames
     {
         public ConditionalWeakTable<Element, StrongBox<ShownFrame?>> Shown { get; } = [];
+
+        public ConditionalWeakTable<Element, StrongBox<int>> Cues { get; } = [];
 
         public int Version { get; set; }
     }

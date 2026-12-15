@@ -15,6 +15,7 @@
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />
     <ProjectReference Include="..\Starling.Layout\Starling.Layout.csproj" />
     <ProjectReference Include="..\Starling.Dom\Starling.Dom.csproj" />
+    <ProjectReference Include="..\Starling.Html\Starling.Html.csproj" />
     <ProjectReference Include="..\Starling.Css\Starling.Css.csproj" />
   </ItemGroup>
   <Import Project="PaintDependencies.props" />

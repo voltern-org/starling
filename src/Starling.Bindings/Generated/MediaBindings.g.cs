@@ -270,6 +270,11 @@ internal static partial class MediaBindings
         });
         IdlInterfaces.Accessor(realm, prototype, "text", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "text").Text), (thisValue, value) => IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "text").Text = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Operation(realm, prototype, "getCueAsHTML", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "getCueAsHTML");
+            return VTTCueGetCueAsHTML(realm, self, thisValue.AsObject);
+        });
     }
 
     private static void InstallVTTRegion(JsRealm realm)
@@ -437,6 +442,8 @@ internal static partial class MediaBindings
     private static partial JsValue GetVTTCuePositionAlign(JsRealm realm, VttCue self, JsObject wrapper);
 
     private static partial void SetVTTCuePositionAlign(JsRealm realm, VttCue self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue VTTCueGetCueAsHTML(JsRealm realm, VttCue self, JsObject wrapper);
 
     private static partial Func<VttCue> ConstructVTTCue(JsRealm realm, JsValue[] args);
 
