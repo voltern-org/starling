@@ -16,6 +16,7 @@ namespace Starling.Ipc;
 public static class PageWorkerKind
 {
     public const string Start = "pageStart";
+    public const string FrameSiteCapability = "pageFrameSite";
     public const string Started = "pageStarted";
     public const string Navigate = "pageNavigate";
     public const string Back = "pageBack";
@@ -113,6 +114,10 @@ public sealed record PageStartRequest
     /// with a host, such as an HTTP(S) URL; otherwise the start fails.
     /// </summary>
     public string? SiteUrl { get; init; }
+
+    /// <summary>When true, also confine frame document fetches to the site of <see cref="SiteUrl"/>.
+    /// Starting the worker fails without a site or if the worker cannot enforce this limit.</summary>
+    public bool? BlockCrossSiteFrames { get; init; }
 }
 
 /// <summary>The payload of a request or answer that carries no data.</summary>

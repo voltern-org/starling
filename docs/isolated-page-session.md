@@ -59,7 +59,11 @@ Before you follow a form, check its origin and any referrer against the refusing
 
 A page-started navigation is refused before it starts, so the page gets no `beforeunload` and its load goes on. A refusal at a redirect comes after the navigation started: the page got `beforeunload`, and its own load stops if it is still in progress, as for any failed navigation. A `SiteUrl` without a host, such as a `data:` URL, fails the start.
 
-The binding covers only top-level documents. Frames, images, scripts, `fetch`, workers and sockets can still reach other sites, so a cross-site frame runs in the same process as its parent. A worker reports only the last handoff of one request.
+The binding covers top-level documents by default. A worker reports only the last handoff of one request.
+
+Set `BlockCrossSiteFrames = true` to restrict frame documents to the worker's site. The worker checks each frame URL and each redirect before sending the request. A refused frame shows an error document without handing off the tab. Same-site frames, `about:blank` and `srcdoc` still load. Starting a session fails without `SiteUrl` or with an older worker that lacks this option. `SiteIsolatedTab` supplies the site for each worker.
+
+Frames still share the parent process. The limit does not restrict images, scripts, `fetch`, workers or sockets. In-process hosts can set `RenderOptions.FrameSite` independently of `TopLevelSite`.
 
 ## Browse across sites in one tab
 

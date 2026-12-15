@@ -40,7 +40,7 @@ public sealed record NetworkRequest
 
     public EmbedderPolicy EmbedderPolicy { get; init; }
 
-    /// <summary>The only site a top-level navigation may reach, or null for any site. A first URL or redirect
+    /// <summary>The only site a navigation may reach, or null for any site. A first URL or redirect
     /// location of another site fails with <see cref="FetchFailureKind.OutsideSite"/> before any request to
     /// it.</summary>
     public Site? TopLevelSite { get; init; }

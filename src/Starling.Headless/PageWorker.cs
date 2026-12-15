@@ -50,7 +50,8 @@ internal static class PageWorker
 
         await IpcFraming.WriteAsync(
             output,
-            IpcFraming.CreateEnvelope(hello.MessageId, null, IpcMessageKind.HelloAck, new HelloAck(ServerName, IpcProtocol.Version, [PageWorkerKind.Start])),
+            IpcFraming.CreateEnvelope(hello.MessageId, null, IpcMessageKind.HelloAck,
+                new HelloAck(ServerName, IpcProtocol.Version, [PageWorkerKind.Start, PageWorkerKind.FrameSiteCapability])),
             ct);
 
         var start = await IpcFraming.ReadAsync(input, ct);
@@ -71,11 +72,18 @@ internal static class PageWorker
             }
         }
 
+        if (options.BlockCrossSiteFrames is true && site is null)
+        {
+            await ErrorAsync(output, start, PageWorkerErrorCode.Failed, "Blocking cross-site frames requires a site URL.");
+            return 1;
+        }
+
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var renderOptions = new RenderOptions(new ViewportSize(options.Width, options.Height), options.FontSize)
         {
             WebRtc = options.AllowWebRtc is true ? WebRtcNetworkAccess.Allowed : WebRtcNetworkAccess.Denied,
             TopLevelSite = site,
+            FrameSite = options.BlockCrossSiteFrames is true ? site : null,
         };
         await using var session = new PageSession(renderOptions, loggerFactory);
         using var frames = session.CreateBitmapOutput(static (_, _) => ValueTask.FromResult(true));

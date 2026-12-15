@@ -134,17 +134,24 @@ public static class GuardedFetch
     /// <param name="post">The form data an HTTP(S) request sends by POST, or null for a GET.</param>
     /// <param name="client">The document that contains the frame, whose policies check every hop.</param>
     /// <param name="destination">The frame's request destination: <c>iframe</c> or <c>frame</c>.</param>
+    /// <param name="frameSite">The host's limit on frame document sites, or null for any site.</param>
     /// <param name="serviceWorker">Asks a service worker for the document, or null when none can answer it.</param>
     /// <param name="ct">Cancels the fetch, which then throws <see cref="OperationCanceledException"/>.</param>
     public static async Task<Result<DocumentBody, string>> FetchDocumentAsync(
         StarlingHttpClient? http, StarlingUrl url, BlobUrlEntry? blobEntry, DocumentPost? post, FetchClient client, RequestDestination destination,
-        ServiceWorkerFetchHandler? serviceWorker, CancellationToken ct)
+        Site? frameSite, ServiceWorkerFetchHandler? serviceWorker, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(client);
         var metadata = RequestMetadata.ScriptApi(destination);
         if (url.IsFile)
         {
+            // Local files bypass the network request's site check and have opaque origins.
+            if (frameSite is not null)
+            {
+                return Result<DocumentBody, string>.Err($"'{url}' is outside the site {frameSite}.");
+            }
+
             if (client.Csp.BlocksRequest(metadata, "", url, url, 0))
             {
                 return Result<DocumentBody, string>.Err(CspList.BlockedMessage);
@@ -168,7 +175,7 @@ public static class GuardedFetch
 
         var request = Request(url, client, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             RequestMode.Navigate, RequestCredentials.Include, metadata, RequestCache.Default) with
-        { BlobUrlEntry = blobEntry, ServiceWorker = serviceWorker };
+        { BlobUrlEntry = blobEntry, ServiceWorker = serviceWorker, TopLevelSite = frameSite };
         if (post is not null && (url.IsHttp || url.IsHttps))
         {
             request.Headers.Set("Content-Type", post.ContentType);

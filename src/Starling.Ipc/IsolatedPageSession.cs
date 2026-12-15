@@ -109,9 +109,15 @@ public sealed class IsolatedPageSession : IAsyncDisposable
         try
         {
             var ack = await session.SendAsync(IpcMessageKind.Hello, new HelloRequest("starling"), ct).ConfigureAwait(false);
-            if (ack.Envelope.Kind != IpcMessageKind.HelloAck || !ack.Envelope.ReadPayload<HelloAck>().Capabilities.Contains(PageWorkerKind.Start))
+            var capabilities = ack.Envelope.Kind == IpcMessageKind.HelloAck ? ack.Envelope.ReadPayload<HelloAck>().Capabilities : [];
+            if (!capabilities.Contains(PageWorkerKind.Start))
             {
                 throw new IsolatedPageException(PageWorkerErrorCode.Failed, $"page worker answered the hello with '{ack.Envelope.Kind}'");
+            }
+
+            if (options.BlockCrossSiteFrames is true && !capabilities.Contains(PageWorkerKind.FrameSiteCapability))
+            {
+                throw new IsolatedPageException(PageWorkerErrorCode.Failed, "The page worker cannot block cross-site frames.");
             }
 
             await session.SendAsync(PageWorkerKind.Start, options, ct).ConfigureAwait(false);

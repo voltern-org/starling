@@ -480,6 +480,9 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     /// the script thread. Null when nothing stops the window's loads.</summary>
     public Action? StopLoading { get; init; }
 
+    /// <summary>The top-level window's site limit for all frame document fetches. Null allows any site.</summary>
+    public Site? FrameSite { get; init; }
+
     /// <summary>The cameras the host offers the window's page, and its consent prompt. Null for a host that
     /// offers none. Frame windows never get them.</summary>
     public Common.Media.MediaCaptureHost? MediaCapture { get; init; }

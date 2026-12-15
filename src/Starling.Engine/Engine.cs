@@ -133,6 +133,7 @@ public sealed partial class StarlingEngine
             StopLoading = stop is null ? null : stop.StopFromPage,
             Keepalive = options.Keepalive?.NewGroup(),
             Creator = fetched.Creator,
+            FrameSite = options.FrameSite,
             MediaCapture = options.MediaCapture,
             WebAuthn = options.WebAuthn,
             CrossOriginIsolation = fetched.OpenerPolicy is { } openerPolicy
@@ -2953,6 +2954,10 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// as <c>data:</c> or <c>file:</c>, is outside every site. Frames, subresources and new tabs are not limited.
     /// </summary>
     public Net.Site? TopLevelSite { get; init; }
+
+    /// <summary>The only site from which frames may fetch documents, including redirects. Null allows any
+    /// site. Refused frames show an error document. Inline srcdoc and about:blank need no fetch.</summary>
+    public Net.Site? FrameSite { get; init; }
 
     /// <summary>
     /// Roz safety budgets for render-time, memory, and DOM growth limits.
