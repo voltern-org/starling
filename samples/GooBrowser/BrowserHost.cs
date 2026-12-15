@@ -15,6 +15,9 @@ internal abstract record LoadStatus
     public sealed record Failed(string Message) : LoadStatus;
 }
 
+/// <summary>A painted page. Scale is the device pixels per CSS pixel it was painted at.</summary>
+internal readonly record struct PageFrame(BitmapView Bitmap, double Scale);
+
 /// <summary>
 /// Drives one <see cref="PageSession"/> for the UI. Call it and handle its events on the UI thread.
 /// </summary>
@@ -39,7 +42,7 @@ internal sealed class BrowserHost : IAsyncDisposable
 
     public event EventHandler<PageState>? StateChanged;
 
-    public event EventHandler<BitmapView>? Rendered;
+    public event EventHandler<PageFrame>? Rendered;
 
     public event EventHandler<LoadStatus>? StatusChanged;
 
@@ -142,7 +145,7 @@ internal sealed class BrowserHost : IAsyncDisposable
                         return false;
                     }
 
-                    present(this, frame.View);
+                    present(this, new PageFrame(frame.View, frame.Descriptor.Scale));
                     return true;
                 }, ct, TaskCreationOptions.None, ui));
             }

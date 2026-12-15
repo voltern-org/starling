@@ -43,4 +43,4 @@ The times are with the engine projects already built. The script rebuilds when t
 - The host advances the page about 30 times a second. `PresentIfChangedAsync` delivers only changed frames.
 - Goo uploads a premultiplied copy of each borrowed bitmap as a new GPU image.
 - Wheel input scrolls 100 CSS pixels for each wheel unit Goo reports. This has not been tuned for trackpads.
-- Goo ships a .NET 10 library. The sample runs it on .NET 11.
+- On macOS, Goo 0.33.1 can stretch the whole window for a frame while it resizes. Goo sets no present scaling mode, so MoltenVK scales the last frame to the new size.

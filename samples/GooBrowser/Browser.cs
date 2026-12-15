@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
 using Goo;
-using Starling.Common.Image;
 using Starling.Engine;
 using EventModifiers = Starling.Dom.Events.EventModifiers;
 using ImageSource = Goo.ImageSource;
@@ -16,14 +15,15 @@ internal sealed class Browser(string? startUrl) : Cell
 
     private readonly BrowserHost _host = new();
     private readonly ElementHandle _page = new();
-    private readonly State<ImageSource?> _frame = new(null);
-    private readonly State<double> _frameScale = new(1);
-    private readonly State<string> _address = new(startUrl ?? "");
-    private readonly State<string> _error = new("");
-    private readonly State<bool> _loading = new(false);
-    private readonly State<bool> _hasPage = new(false);
-    private readonly State<bool> _canGoBack = new(false);
-    private readonly State<bool> _canGoForward = new(false);
+    private ImageSource? _frame;
+    private double _frameScale = 1;
+    private string _address = startUrl ?? "";
+    private string? _shownUrl;
+    private string _error = "";
+    private bool _loading;
+    private bool _hasPage;
+    private bool _canGoBack;
+    private bool _canGoForward;
     private bool _pressed;
 
     protected override void Mounted()
@@ -47,10 +47,10 @@ internal sealed class Browser(string? startUrl) : Cell
     protected override void Unmounting()
     {
         _ = _host.DisposeAsync().AsTask();
-        _frame.Value?.Dispose();
+        _frame?.Dispose();
     }
 
-    public override Blob Build() => new Column
+    protected override Blob Build() => new Column
     {
         Width = Length.Percent(100),
         Height = Length.Percent(100),
@@ -63,19 +63,20 @@ internal sealed class Browser(string? startUrl) : Cell
         BasedOn = Theme.Toolbar,
         Children =
         [
-            ToolbarButton("Back", "←", !_canGoBack.Value, () => _ = _host.BackAsync()),
-            ToolbarButton("Forward", "→", !_canGoForward.Value, () => _ = _host.ForwardAsync()),
-            _loading.Value
+            ToolbarButton("Back", "←", !_canGoBack, () => _ = _host.BackAsync()),
+            ToolbarButton("Forward", "→", !_canGoForward, () => _ = _host.ForwardAsync()),
+            _loading
                 ? ToolbarButton("Stop", "✕", false, _host.Stop)
-                : ToolbarButton("Reload", "↻", !_hasPage.Value, () => _ = _host.ReloadAsync()),
+                : ToolbarButton("Reload", "↻", !_hasPage, () => _ = _host.ReloadAsync()),
             new TextEntry
             {
                 BasedOn = Theme.Address,
                 FocusStyle = Theme.AddressFocus,
                 AccessibilityName = "Address",
                 AutoFocus = startUrl is null,
-                Value = _address.Value,
-                OnSubmit = Navigate,
+                Value = _address,
+                OnChange = (Action<string>)(text => _address = text),
+                OnSubmit = (Action<string>)Navigate,
             },
         ],
     };
@@ -92,9 +93,9 @@ internal sealed class Browser(string? startUrl) : Cell
         Children = [new Text { Content = glyph }],
     };
 
-    private Blob[] ErrorStrip() => _error.Value.Length == 0
+    private Blob[] ErrorStrip() => _error.Length == 0
         ? []
-        : [new Text { BasedOn = Theme.Error, Content = _error.Value }];
+        : [new Text { BasedOn = Theme.Error, Content = _error }];
 
     private Container Page()
     {
@@ -108,26 +109,26 @@ internal sealed class Browser(string? startUrl) : Cell
             BackgroundColor = Color.White,
             Focusable = true,
             HitTestSelf = true,
-            OnPointerDown = OnPointerDown,
-            OnPointerUp = OnPointerUp,
-            OnPointerCancel = _ => CancelPress(),
-            OnPointerMove = e => _host.Send(new BrowserInput.Move(e.Position.X, e.Position.Y)),
-            OnWheel = OnWheel,
+            OnPointerDown = (Action<PointerEvent>)OnPointerDown,
+            OnPointerUp = (Action<PointerEvent>)OnPointerUp,
+            OnPointerCancel = (Action<PointerEvent>)(_ => CancelPress()),
+            OnPointerMove = (Action<PointerEvent>)OnPointerMove,
+            OnWheel = (Action<WheelEvent>)OnWheel,
             OnKeyDown = OnKeyDown,
-            OnTextInput = OnTextInput,
+            OnTextInput = (Action<string>)OnTextInput,
         };
-        if (_frame.Value is { } frame)
+        if (_frame is { } frame)
         {
             // Out of flow, so a frame of the old size cannot change the size the next frame is rendered at.
-            // Drawn at its CSS size, each frame pixel lands on one device pixel.
+            // Drawn at the scale it was painted at, each frame pixel lands on one device pixel.
             page.Add(new Image
             {
                 Position = PositionType.Absolute,
                 Left = 0,
                 Top = 0,
                 Source = frame,
-                PixelsPerUnit = _frameScale.Value,
-                Fit = ImageFit.None,
+                PixelsPerUnit = _frameScale,
+                Fit = ContentFit.None,
             });
         }
         return page;
@@ -141,7 +142,9 @@ internal sealed class Browser(string? startUrl) : Cell
         }
 
         var url = ToUrl(text.Trim());
-        _address.Value = url;
+        _address = url;
+        _shownUrl = null;
+        Rebuild();
         _page.Focus();
         _ = _host.NavigateAsync(url);
     }
@@ -160,12 +163,16 @@ internal sealed class Browser(string? startUrl) : Cell
 
     private void Show(PageState state)
     {
-        _canGoBack.Value = state.CanGoBack;
-        _canGoForward.Value = state.CanGoForward;
-        _hasPage.Value = true;
-        if (!_loading.Value)
+        Set(ref _canGoBack, state.CanGoBack);
+        Set(ref _canGoForward, state.CanGoForward);
+        Set(ref _hasPage, true);
+
+        // The host reports state on every tick. Only a new URL may replace text the user is typing.
+        var url = state.Url ?? "";
+        if (!_loading && url != _shownUrl)
         {
-            _address.Value = state.Url ?? "";
+            _shownUrl = url;
+            Set(ref _address, url);
         }
 
         Host.Title = string.IsNullOrWhiteSpace(state.Title) ? state.Url ?? "" : state.Title.Trim();
@@ -173,16 +180,28 @@ internal sealed class Browser(string? startUrl) : Cell
 
     private void Show(LoadStatus status)
     {
-        _loading.Value = status is LoadStatus.Loading;
-        _error.Value = status is LoadStatus.Failed failed ? failed.Message : "";
+        Set(ref _loading, status is LoadStatus.Loading);
+        Set(ref _error, status is LoadStatus.Failed failed ? failed.Message : "");
     }
 
-    private void Present(BitmapView frame)
+    // Goo rebuilds after its own callbacks. Host events must ask, and only when something changed.
+    private void Set<T>(ref T field, T value)
     {
-        var previous = _frame.Value;
-        _frame.Value = ImageSource.Transfer(frame.Width, frame.Height, Premultiplied(frame.Rgba), static () => { });
-        _frameScale.Value = (double)frame.Width / Math.Max(1, (int)Math.Floor(_page.ContentBox.Width));
+        if (!EqualityComparer<T>.Default.Equals(field, value))
+        {
+            field = value;
+            Rebuild();
+        }
+    }
+
+    private void Present(PageFrame page)
+    {
+        var frame = page.Bitmap;
+        var previous = _frame;
+        _frame = ImageSource.Transfer(frame.Width, frame.Height, Premultiplied(frame.Rgba), static () => { });
+        _frameScale = page.Scale;
         previous?.Dispose();
+        Rebuild();
     }
 
     // Goo owns the premultiplied buffer. The borrowed frame must stay unchanged.
@@ -218,6 +237,13 @@ internal sealed class Browser(string? startUrl) : Cell
         _host.Send(new BrowserInput.Press(e.Position.X, e.Position.Y, Modifiers(e.Modifiers)));
     }
 
+    private void OnPointerMove(PointerEvent e)
+    {
+        // The page repaints through frames, so page input changes nothing in this cell.
+        SkipRebuild();
+        _host.Send(new BrowserInput.Move(e.Position.X, e.Position.Y));
+    }
+
     private void OnPointerUp(PointerEvent e)
     {
         if (!_pressed || e.Button != PointerButton.Primary)
@@ -242,6 +268,7 @@ internal sealed class Browser(string? startUrl) : Cell
     // Goo reports a wheel delta as positive when content should move down or right. A page scrolls the other way.
     private void OnWheel(WheelEvent e)
     {
+        SkipRebuild();
         e.PreventDefault();
         if (e.Delta.X != 0 || e.Delta.Y != 0)
         {
@@ -250,7 +277,7 @@ internal sealed class Browser(string? startUrl) : Cell
         }
     }
 
-    private void OnKeyDown(KeyEvent e)
+    private bool OnKeyDown(KeyEvent e)
     {
         var named = e.Key switch
         {
@@ -269,14 +296,15 @@ internal sealed class Browser(string? startUrl) : Cell
             Key.PageDown => "PageDown",
             _ => null,
         };
-        if (named is null || e.Modifiers.Super)
+        if (named is null || e.Modifiers.HasSuper)
         {
-            return;
+            return false;
         }
 
         // Tab would otherwise move Goo's focus out of the page.
         e.PreventDefault();
         SendKey(named, e.Modifiers);
+        return true;
     }
 
     // Printable keys arrive here so that shift and the keyboard layout have already produced the real character.
@@ -290,11 +318,11 @@ internal sealed class Browser(string? startUrl) : Cell
     }
 
     private void SendKey(string key, KeyModifiers held) =>
-        _host.Send(new BrowserInput.Key(key, held.Shift, held.Ctrl, held.Alt));
+        _host.Send(new BrowserInput.Key(key, held.HasShift, held.HasCtrl, held.HasAlt));
 
     private static EventModifiers Modifiers(KeyModifiers keys) =>
-        (keys.Shift ? EventModifiers.Shift : 0)
-        | (keys.Ctrl ? EventModifiers.Control : 0)
-        | (keys.Alt ? EventModifiers.Alt : 0)
-        | (keys.Super ? EventModifiers.Meta : 0);
+        (keys.HasShift ? EventModifiers.Shift : 0)
+        | (keys.HasCtrl ? EventModifiers.Control : 0)
+        | (keys.HasAlt ? EventModifiers.Alt : 0)
+        | (keys.HasSuper ? EventModifiers.Meta : 0);
 }

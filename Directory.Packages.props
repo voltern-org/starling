@@ -83,7 +83,7 @@
     <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.2.1" />
 
     <!-- Goo browser sample (samples/GooBrowser). -->
-    <PackageVersion Include="Goo" Version="0.32.13" />
+    <PackageVersion Include="Goo" Version="0.33.1" />
 
     <!-- Analyzers (PrivateAssets in Directory.Build.props) -->
     <PackageVersion Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="9.0.0" />
