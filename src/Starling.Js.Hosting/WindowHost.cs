@@ -7,9 +7,10 @@ public sealed class WindowHost
 {
     private readonly WindowState _state;
 
-    public WindowHost(WindowState state, WindowNavigator navigator, TrustedTypePolicyFactory trustedTypes)
+    public WindowHost(WindowState state, WindowNavigator navigator, TrustedTypePolicyFactory trustedTypes, bool originAgentCluster)
     {
         _state = state;
+        OriginAgentCluster = originAgentCluster;
         Navigator = navigator;
         TrustedTypes = trustedTypes;
     }
@@ -55,11 +56,20 @@ public sealed class WindowHost
     {
     }
 
-    /// <summary>HTML "obtain a similar-origin window agent": without an <c>Origin-Agent-Cluster</c> header the agent
-    /// cluster is keyed by site, and Starling does not read that header.</summary>
-    public bool OriginAgentCluster => false;
+    /// <summary>HTML window.name of a top-level window: the navigable target name that the active session history
+    /// entry keeps. A frame's window keeps its name on the frame instead.</summary>
+    public string Name
+    {
+        get => _state.History.TargetName;
+        set => _state.History.TargetName = value;
+    }
 
-    /// <summary>HTML window.crossOriginIsolated: Starling does not grant cross-origin isolation.</summary>
+    /// <summary>HTML window.originAgentCluster: whether the window's agent cluster is keyed by origin, which its browsing
+    /// context group decided when the window was created.</summary>
+    public bool OriginAgentCluster { get; }
+
+    /// <summary>HTML window.crossOriginIsolated: false, since Starling isolates browsing context groups only
+    /// logically. Concrete isolation needs a separate process per group.</summary>
     public bool CrossOriginIsolated => false;
 
     /// <summary>HTML obsolete features: captureEvents() must do nothing.</summary>

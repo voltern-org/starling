@@ -425,9 +425,22 @@ Every top-level load of an `http:`, `https:` or `blob:` URL is a Fetch navigatio
 
 Starling checks `Cross-Origin-Resource-Policy` on each opaque HTTP response, including redirects. `same-origin` requires the same scheme, host and port. `same-site` allows other ports and subdomains of the same registrable domain. An HTTPS response with `same-site` requires an HTTPS initiator. A successful CORS request can still load the resource. See the [Fetch Living Standard, §3.7](https://fetch.spec.whatwg.org/#cross-origin-resource-policy-header).
 
-In secure contexts, `Cross-Origin-Embedder-Policy: require-corp` requires permission to load cross-origin resources without CORS. `credentialless` instead omits cookies on those requests. Both policies require child HTTP documents and dedicated workers to set a compatible policy. Cross-origin frames also need permission from `Cross-Origin-Resource-Policy`. Starling does not send violation reports or enable `crossOriginIsolated`.
+In secure contexts, `Cross-Origin-Embedder-Policy: require-corp` requires permission to load cross-origin resources without CORS. `credentialless` instead omits cookies on those requests. Both policies require child HTTP documents and dedicated workers to set a compatible policy. Cross-origin frames also need permission from `Cross-Origin-Resource-Policy`. Starling does not send violation reports.
 
 [Permissions Policy](permissions-policy.md) decides which frames may use the camera, the microphone, screen capture, encrypted media and Web Authentication.
+
+### Isolate a top-level page
+
+A secure top-level response with `Cross-Origin-Opener-Policy: same-origin` and a `require-corp` or `credentialless` embedder policy gets its own logically isolated browsing context group. See the [WHATWG HTML Standard, §7.1.3](https://html.spec.whatwg.org/multipage/browsers.html#cross-origin-opener-policies).
+
+- `window.originAgentCluster` is true in the page and its frames. Setting `document.domain` to a parent domain does nothing. Other values still throw `SecurityError`.
+- `window.crossOriginIsolated` stays false. Concrete isolation needs a separate process per group, and Starling runs every page in the host's process.
+- Each fetched top-level response decides the group again. An `about:blank` or `javascript:` URL result keeps the group of the document it replaces. Frames ignore the header.
+- Starling does not read the report-only header or send reports.
+
+Host tabs never have an opener, so every tab is already isolated from the page that opened it.
+
+A secure response with `Origin-Agent-Cluster: ?1` asks for an origin-keyed agent cluster, top-level or in a frame. See the [WHATWG HTML Standard, §7.1.2](https://html.spec.whatwg.org/multipage/browsers.html#origin-keyed-agent-clusters). The tab's browsing context group keeps the first answer for each origin until a navigation switches groups, so a later header for an origin the group already keyed by site has no effect. In an origin-keyed window, `window.originAgentCluster` is true and setting `document.domain` to a parent domain does nothing. Windows with an opaque origin are always origin-keyed.
 
 ### Answer requests without the network
 
@@ -444,6 +457,7 @@ Set `RenderOptions.HttpTransport` to an `HttpMessageHandler` to answer every HTT
 - For `_blank` or an unmatched name, a user activation calls `RenderOptions.OpenTab` if the host supplies it. Queue the request on the host thread. Reuse a tab with the same `TabNavigation.Name` or create a session. A null name always needs a new session. Call `OpenTabAsync` on the destination session to retain the referrer policy and any POST body. Pass the same `RenderOptions.Cookies` store to share cookies across `PageSession` instances. The [Avalonia sample](../samples/AvaloniaBrowser/README.md) shows this pattern. Hosts without a callback ignore these requests.
 - Ctrl+click, Command+click and middle-click on links request a fresh tab with `TabNavigation.Background` set. Leave the source selected. Cancel `click` or `auxclick` to prevent the default action.
 - `window.open()` can navigate the current page or an existing frame. A host tab request consumes transient user activation. An empty URL opens `about:blank` in a new tab. `noopener` prevents named reuse. `noreferrer` also suppresses the referrer. Host tabs use isolated sessions: the call returns `null` and `window.opener` stays `null`. Starling ignores popup size and position.
+- A top-level `window.name` lasts across navigations that keep the origin. A navigation to another origin clears it. Back and forward restore the name each entry's document had, unless that document now loads from another origin. A group switch to the same origin keeps the name, as [HTML §7.4.2.3.1](https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-cross-document-navigation) specifies. A host tab that `window.open()` opens with a name does not get it.
 - A sandboxed frame navigates itself and its descendants. It can navigate the top-level page with `allow-top-navigation`. `allow-top-navigation-by-user-activation` allows it only during transient activation. Starling requires both `allow-popups` and `allow-popups-to-escape-sandbox` for another tab because it cannot propagate sandbox flags to that tab. A click activates the window it lands in, the windows that contain it and the frames in it of the same origin.
 - Before the page has finished its `load` event, a location change or form submission replaces the current entry. `location.reload()` and `history.go(0)` reload in place. A reload or traversal to the result of a POST posts it again, as [Reload and traversal](#navigation-requests-and-responses) describes.
 - The outgoing page gets `beforeunload` when the load starts. When the new response arrives, before the new page runs script, it gets `pagehide`, then `visibilitychange` as `document.visibilityState` becomes `hidden`, then `unload`. It cannot start another navigation after `beforeunload`. Its timers, animation frames, observers, workers, fetches, sockets and event streams stop with it. Beacons and keepalive fetches continue. When a load fails before its response arrives, the outgoing page stays live and fires `beforeunload` again on its next navigation. When a load fails or is cancelled after the response, the outgoing page stays on screen without script.

@@ -696,8 +696,10 @@ public static partial class IFrameBinding
                     return;
                 }
 
+                var requestsOriginAgentCluster = body.Url.IsPotentiallyTrustworthy && EnvironmentOrigins.IsSecureContext(parentRealm)
+                    && OriginAgentClusters.Requested(body.Headers);
                 LoadIntoFrame(ctx, parent, url, document.Content, body.Policies, embedder, PermissionsPolicyHeader.FromResponse(body.Headers),
-                    sandboxingFlags, creatorOrigin: null, lifetime, loaded);
+                    requestsOriginAgentCluster, sandboxingFlags, creatorOrigin: null, lifetime, loaded);
                 break;
 
             case var other:
@@ -763,13 +765,18 @@ public static partial class IFrameBinding
     // an opaque one differs from those.
     private static void LoadIntoFrame(
         BrowsingContext ctx, ParentEnv parent, string url, NavigationContent content, ImmutableArray<ContentSecurityPolicy> policies,
-        EmbedderPolicy embedder, PermissionsPolicyHeader permissionsPolicy, SandboxingFlagSet sandboxingFlags, Url.Origin? creatorOrigin,
-        CancellationToken lifetime, Action loaded)
+        EmbedderPolicy embedder, PermissionsPolicyHeader permissionsPolicy, bool requestsOriginAgentCluster, SandboxingFlagSet sandboxingFlags,
+        Url.Origin? creatorOrigin, CancellationToken lifetime, Action loaded)
     {
         // The flags apply before parsing, so <noscript> parses with scripting disabled.
         sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(policies));
         var document = NavigatedDocuments.Create(content, url, scriptingEnabled: !sandboxingFlags.Has(SandboxingFlag.Scripts));
         Js.Hosting.DocumentEmbedderPolicies.Open(document, embedder);
+        if (requestsOriginAgentCluster)
+        {
+            Js.Hosting.DocumentOriginAgentClusters.Request(document);
+        }
+
         document.ApplySandboxingFlags(sandboxingFlags);
         AssignDocument(ctx, document, url, sandboxingFlags, creatorOrigin is { IsOpaque: true } ? creatorOrigin : null, permissionsPolicy);
 
@@ -1284,7 +1291,7 @@ public static partial class IFrameBinding
             var content = new NavigationContent.Html(new DecodedHtml("", WhatwgEncodingLabels.Canonical.Utf8));
             LoadThenFireLoad(parentRealm, frame, parent, "about:blank",
                 loaded => LoadIntoFrame(ctx, parent, "about:blank", content, [], Js.Hosting.DocumentEmbedderPolicies.Of(frame.OwnerDocument!),
-                    PermissionsPolicyHeader.None, DocumentSandboxing.CreationFlags(frame), creatorOrigin: null,
+                    PermissionsPolicyHeader.None, requestsOriginAgentCluster: false, DocumentSandboxing.CreationFlags(frame), creatorOrigin: null,
                     LifetimeOf(parentRealm), loaded));
             return;
         }
@@ -1374,7 +1381,7 @@ public static partial class IFrameBinding
                     var content = new NavigationContent.Html(new DecodedHtml(result.Html, WhatwgEncodingLabels.Canonical.Utf8));
                     LoadThenFireLoad(parentRealm, frame, parent, url,
                         loaded => LoadIntoFrame(ctx, parent, url, content, [], Js.Hosting.DocumentEmbedderPolicies.Of(ctx.Document),
-                            PermissionsPolicyHeader.None, DocumentSandboxing.CreationFlags(frame), result.Creator.Origin,
+                            PermissionsPolicyHeader.None, requestsOriginAgentCluster: false, DocumentSandboxing.CreationFlags(frame), result.Creator.Origin,
                             LifetimeOf(parentRealm), loaded));
                 });
                 break;

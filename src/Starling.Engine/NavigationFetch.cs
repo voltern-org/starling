@@ -93,6 +93,8 @@ public sealed partial class StarlingEngine
                 Security = null,
                 Timing = null,
                 Policies = [],
+                OpenerPolicy = OpenerPolicy.UnsafeNone,
+                RequestsOriginAgentCluster = false,
                 PermissionsPolicy = PermissionsPolicyHeader.None,
                 ReferrerPolicy = ReferrerPolicy.Unset,
                 Referrer = null,
@@ -117,6 +119,8 @@ public sealed partial class StarlingEngine
             Security = null,
             Timing = null,
             Policies = [],
+            OpenerPolicy = null,
+            RequestsOriginAgentCluster = false,
             PermissionsPolicy = PermissionsPolicyHeader.None,
             ReferrerPolicy = ReferrerPolicy.Unset,
             Referrer = null,
@@ -134,6 +138,8 @@ public sealed partial class StarlingEngine
             Security = null,
             Timing = null,
             Policies = [],
+            OpenerPolicy = null,
+            RequestsOriginAgentCluster = false,
             PermissionsPolicy = PermissionsPolicyHeader.None,
             ReferrerPolicy = ReferrerPolicy.Unset,
             Referrer = null,
@@ -215,6 +221,7 @@ public sealed partial class StarlingEngine
     {
         var headers = response.Headers;
         var isHttp = response.Url.IsHttp || response.Url.IsHttps;
+        var embedderPolicy = response.Url.IsPotentiallyTrustworthy ? EmbedderPolicies.FromResponse(headers) : EmbedderPolicy.UnsafeNone;
         return NavigationResponses.Classify(isHttp ? response.Status : null, headers, response.Body, static essence => ImageTypes.IsSupported(essence)) switch
         {
             NavigationResponseOutcome.NoContent noContent => new NavigationResponse.NoContent(noContent.Status),
@@ -226,7 +233,9 @@ public sealed partial class StarlingEngine
                 Security = response.Security,
                 Timing = response.Timing,
                 Policies = CspList.PoliciesOf(headers),
-                EmbedderPolicy = response.Url.IsPotentiallyTrustworthy ? EmbedderPolicies.FromResponse(headers) : EmbedderPolicy.UnsafeNone,
+                EmbedderPolicy = embedderPolicy,
+                OpenerPolicy = response.Url.IsPotentiallyTrustworthy ? OpenerPolicies.FromResponse(headers, embedderPolicy) : OpenerPolicy.UnsafeNone,
+                RequestsOriginAgentCluster = response.Url.IsPotentiallyTrustworthy && OriginAgentClusters.Requested(headers),
                 PermissionsPolicy = PermissionsPolicyHeader.FromResponse(headers),
                 ReferrerPolicy = Referrers.ParseHeader(headers),
                 Referrer = response.Referrer,
@@ -296,6 +305,14 @@ internal sealed record FetchedDocument(NavigationContent Source, StarlingUrl Fin
     public required ImmutableArray<ContentSecurityPolicy> Policies { get; init; }
 
     public EmbedderPolicy EmbedderPolicy { get; init; }
+
+    /// <summary>[HTML] The response's opener policy, which only a top-level navigation enforces. Null for an
+    /// about:blank or javascript: URL result, which no fetch produced and which stays in the active document's browsing
+    /// context group.</summary>
+    public required OpenerPolicy? OpenerPolicy { get; init; }
+
+    /// <summary>[HTML] Whether the secure response sent <c>Origin-Agent-Cluster: ?1</c>.</summary>
+    public required bool RequestsOriginAgentCluster { get; init; }
 
     /// <summary>The <c>Permissions-Policy</c> header of the response.</summary>
     public required PermissionsPolicyHeader PermissionsPolicy { get; init; }

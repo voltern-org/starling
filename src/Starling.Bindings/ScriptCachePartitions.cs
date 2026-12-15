@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Globalization;
-using System.Runtime.CompilerServices;
 using Starling.Js.Hosting;
 using Starling.Js.Parse;
-using Starling.Net.Http.Cookies;
 using Starling.Url;
 
 namespace Starling.Bindings;
@@ -22,9 +19,6 @@ namespace Starling.Bindings;
 /// </remarks>
 internal static class ScriptCachePartitions
 {
-    private static readonly ConditionalWeakTable<Origin, string> OpaqueSites = [];
-    private static long s_lastOpaqueSite;
-
     /// <summary>The partition of <paramref name="cache"/> that the window of
     /// <paramref name="window"/> parses through.</summary>
     public static ParsedSourceCache For(ParsedSourceCache cache, WindowState window) =>
@@ -32,27 +26,14 @@ internal static class ScriptCachePartitions
 
     private static string Site(WindowState window)
     {
-        var origin = window.Origin;
-        if (!origin.IsOpaque && UrlParser.Parse(origin.Serialize()) is { IsOk: true } parsed && parsed.Value.Host is { } host)
-        {
-            // The public suffix list ignores a trailing dot, but the URL Standard's
-            // registrable domain keeps it, so "example.com." is another site.
-            return PublicSuffixList.Default.RegistrableDomain(host) is { } registrable
-                ? parsed.Value.Scheme + "://" + registrable + (host.EndsWith('.') && !registrable.EndsWith('.') ? "." : "")
-                : parsed.Value.Scheme + "://" + host;
-        }
-
         // Chrome gives a file: URL the origin (file, host), so the files of one
         // host are one site. Starling's file: origin is opaque, but its storage
         // key, which a sandboxed document lacks, keeps the file's URL.
-        if (window.StorageKey is { } storage && UrlParser.Parse(storage.Serialize()) is { IsOk: true } file && file.Value.IsFile)
+        if (window.Origin.IsOpaque && window.StorageKey is { } storage && UrlParser.Parse(storage.Serialize()) is { IsOk: true } file && file.Value.IsFile)
         {
             return "file://" + file.Value.Host;
         }
 
-        // Keyed by the origin object, so the engine's early parse of a script
-        // and the window that runs it find the same partition.
-        return OpaqueSites.GetValue(origin, static _ =>
-            "\0opaque " + Interlocked.Increment(ref s_lastOpaqueSite).ToString(CultureInfo.InvariantCulture));
+        return Sites.Of(window.Origin);
     }
 }

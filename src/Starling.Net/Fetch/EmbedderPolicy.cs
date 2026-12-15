@@ -44,5 +44,5 @@ public static partial class EmbedderPolicies
 
     // RFC 8941 §3.1.2: an invalid parameter invalidates the whole item, even if unused.
     [GeneratedRegex("""\A(?:; *[a-z*][a-z0-9_.*-]*(?:=(?:[a-zA-Z*][a-zA-Z0-9!#$%&'*+.^_`|~:/-]*|"(?:[ !#-\[\]-~]|\\["\\])*"|\?[01]|-?[0-9]{1,15}|-?[0-9]{1,12}\.[0-9]{1,3}|:[A-Za-z0-9+/=]*:))?)+\z""", RegexOptions.NonBacktracking)]
-    private static partial Regex Parameters();
+    internal static partial Regex Parameters();
 }

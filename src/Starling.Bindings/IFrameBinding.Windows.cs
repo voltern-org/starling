@@ -150,7 +150,7 @@ public static partial class IFrameBinding
     /// <paramref name="name"/>, created if the frame has none yet, or null when none has it.</summary>
     internal static JsRealm? FindNavigable(JsRealm root, string name)
     {
-        if (TargetName(root.GlobalObject) == name)
+        if ((WindowBinding.TopLevelName(root) ?? TargetName(root.GlobalObject)) == name)
         {
             return root;
         }

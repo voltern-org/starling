@@ -53,7 +53,7 @@ public static class WindowBinding
     // Script can unlink the named properties object from Window.prototype, so keep it here.
     private static readonly ConditionalWeakTable<JsRealm, WindowNamedProperties> NamedPropertiesObjects = new();
 
-    private sealed record WindowParts(Hosting.WindowHost Host, Hosting.WindowViewport Viewport);
+    private sealed record WindowParts(Hosting.WindowHost Host, Hosting.WindowViewport Viewport, bool IsTopLevel);
 
     private static readonly ConditionalWeakTable<JsRealm, WindowParts> RealmParts = new();
 
@@ -211,8 +211,26 @@ public static class WindowBinding
                 AbstractOperations.Call(realm.ActiveVm, JsValue.Object(href), JsValue.Object(location), [IdlMarshal.Argument(args, 0)]);
                 return JsValue.Undefined;
             });
-        global.DefineOwnProperty("name",
-            PropertyDescriptor.Data(JsValue.String(""), writable: true, enumerable: true, configurable: true));
+        if (state.IsNested)
+        {
+            global.DefineOwnProperty("name",
+                PropertyDescriptor.Data(JsValue.String(""), writable: true, enumerable: true, configurable: true));
+        }
+        else
+        {
+            EventTargetBinding.DefineAccessor(realm, global, "name",
+                (_, _) => JsValue.String(TopLevelName(realm) ?? ""),
+                (_, args) =>
+                {
+                    if (RealmParts.TryGetValue(realm, out var parts))
+                    {
+                        parts.Host.Name = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+                    }
+
+                    return JsValue.Undefined;
+                });
+        }
+
         var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
         var clock = options.MonotonicTimeMs ?? StopwatchClock();
         EnvironmentOrigins.Set(document, state.Origin);
@@ -221,8 +239,9 @@ public static class WindowBinding
             new Hosting.UserActivation(clock), state.Clipboard,
             new Hosting.LockManager(state.Locks, state.StorageKey), new Hosting.StorageManager(Shelf(state)), new Hosting.CredentialsContainer(state.WebAuthn));
         var trustedTypes = new Hosting.TrustedTypePolicyFactory(() => EnvironmentPolicies.Of(realm, document), violations => CspReporting.Queue(document, null, violations));
-        var host = new Hosting.WindowHost(state, navigator, trustedTypes);
-        RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport));
+        var originKeyed = state.TopLevel.History.ObtainOriginKeyedAgentCluster(state.Origin, Hosting.DocumentOriginAgentClusters.IsRequested(document));
+        var host = new Hosting.WindowHost(state, navigator, trustedTypes, originKeyed);
+        RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport, !state.IsNested));
         DomStringListBindings.Install(realm);
         WindowServicesBindings.Install(realm);
         WebLocksBindings.Install(realm);
@@ -597,6 +616,10 @@ public static class WindowBinding
 
     internal static JsRealm? ActiveRealm(Document doc) => ActiveRealms.TryGetValue(doc, out var realm) ? realm : null;
 
+    /// <summary>HTML window.name of the realm's top-level window, or null when the realm's window is a frame's.</summary>
+    internal static string? TopLevelName(JsRealm realm) =>
+        RealmParts.TryGetValue(realm, out var parts) && parts.IsTopLevel ? parts.Host.Name : null;
+
     /// <summary>True when the document is the realm's own document or an iframe's
     /// content document — i.e. associated with a browsing context. A document
     /// made by createDocument/createHTMLDocument is not.</summary>
@@ -806,6 +829,10 @@ public static class WindowBinding
 
     internal static Hosting.WindowNavigator? NavigatorFor(JsRealm realm) =>
         RealmParts.TryGetValue(realm, out var parts) ? parts.Host.Navigator : null;
+
+    /// <summary>HTML <c>window.originAgentCluster</c> for the realm's window. False for a realm without one.</summary>
+    internal static bool IsOriginKeyed(JsRealm realm) =>
+        RealmParts.TryGetValue(realm, out var parts) && parts.Host.OriginAgentCluster;
 
     /// <summary>Dispatches <c>DOMContentLoaded</c> on the document for host-driven document loading.</summary>
     public static void FireDomContentLoaded(JsRuntime runtime)

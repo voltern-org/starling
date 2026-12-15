@@ -97,8 +97,9 @@ internal static partial class HtmlDomBindings
     private static partial JsValue GetDocumentDomain(JsRealm realm, Document self, JsObject wrapper) =>
         JsValue.String(EffectiveDomain(realm, self) ?? "");
 
-    // Accepts only the current domain. Moving to a parent domain needs the registrable domain
-    // suffix check and an origin whose domain can change.
+    // Accepts the current domain. An origin-keyed agent cluster also accepts a parent domain and, as HTML step 6
+    // says, leaves the origin as it is. Elsewhere a parent domain needs an origin whose domain can change, which
+    // Starling does not have.
     private static partial void SetDocumentDomain(JsRealm realm, Document self, JsObject wrapper, JsValue value)
     {
         var given = IdlMarshal.ToUsvString(realm, value);
@@ -108,11 +109,33 @@ internal static partial class HtmlDomBindings
                 "Failed to set document.domain: the document is sandboxed.");
         }
 
-        if (EffectiveDomain(realm, self) is not { } domain || !given.Equals(domain, StringComparison.OrdinalIgnoreCase))
+        if (EffectiveDomain(realm, self) is not { } domain
+            || (!given.Equals(domain, StringComparison.OrdinalIgnoreCase)
+                && !(WindowBinding.IsOriginKeyed(realm) && IsRegistrableDomainSuffix(given, domain))))
         {
             throw DomExceptionBinding.Throw(IFrameBinding.RealmForDocument(realm, self) ?? realm, "SecurityError",
                 $"Failed to set document.domain to '{given}': it is not the domain of this document.");
         }
+    }
+
+    // [HTML] "is a registrable domain suffix of", for a hostSuffixString that is not equal to originalHost.
+    private static bool IsRegistrableDomainSuffix(string hostSuffixString, string originalHost)
+    {
+        if (hostSuffixString.Length == 0 || hostSuffixString.AsSpan().IndexOfAny("/?#:\\") >= 0
+            || Starling.Url.UrlParser.Parse("http://host/") is not { IsOk: true } blank
+            || Starling.Url.UrlComponents.SetHostname(blank.Value, hostSuffixString)?.Host is not { } host)
+        {
+            return false;
+        }
+
+        if (host == originalHost)
+        {
+            return true;
+        }
+
+        return !System.Net.IPAddress.TryParse(host, out _) && originalHost.EndsWith("." + host, StringComparison.Ordinal)
+            && Net.Http.Cookies.PublicSuffixList.Default.RegistrableDomain(originalHost) is { } registrable
+            && (host == registrable || host.EndsWith("." + registrable, StringComparison.Ordinal));
     }
 
     private static string? EffectiveDomain(JsRealm realm, Document self) =>

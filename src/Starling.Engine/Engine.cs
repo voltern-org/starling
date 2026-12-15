@@ -94,7 +94,7 @@ public sealed partial class StarlingEngine
             // Do not expose the previous response's state after a redirect.
             history.Redirect(documentUrl, fetched.Request);
         }
-        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, _broadcastChannels,
+        var state = new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, _broadcastChannels,
             _locks, history, _indexedDb, _caches, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetched.Timing },
             _serviceWorkers)
         {
@@ -113,7 +113,12 @@ public sealed partial class StarlingEngine
             Creator = fetched.Creator,
             MediaCapture = options.MediaCapture,
             WebAuthn = options.WebAuthn,
+            CrossOriginIsolation = fetched.OpenerPolicy is { } openerPolicy
+                ? history.EnterTopLevelDocument(openerPolicy, global::Starling.Url.Origin.Of(fetched.FinalUrl))
+                : history.CrossOriginIsolation,
         };
+        history.EnterDocumentOrigin(state.Origin);
+        return state;
     }
 
     // CSP §2.2.2 and HTML's Content Security Policy pragma: the response's
@@ -131,6 +136,11 @@ public sealed partial class StarlingEngine
         DocumentWebRtc.Set(doc, webRtc);
         DocumentReferrers.Open(doc, fetched.ReferrerPolicy, fetched.Referrer);
         DocumentEmbedderPolicies.Open(doc, fetched.EmbedderPolicy);
+        if (fetched.RequestsOriginAgentCluster)
+        {
+            DocumentOriginAgentClusters.Request(doc);
+        }
+
         DocumentPermissionsPolicies.Open(doc, container: null, windowState.Origin, fetched.PermissionsPolicy);
         doc.BaseUrlCheck = DocumentDirectives.AllowsBase;
         doc.SetUrl(url, aboutBaseUrl: fetched.Creator?.BaseUrl);

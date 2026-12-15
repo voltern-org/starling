@@ -24,8 +24,9 @@ public sealed record SessionHistoryEntry
     /// <summary>How the entry's document was requested. A reload or traversal that loads it again repeats it.</summary>
     public required DocumentRequest Request { get; init; }
 
-    /// <summary>The load that created the entry's document. Entries that share it share one document.</summary>
-    internal object DocumentId { get; init; } = new();
+    /// <summary>[HTML] The entry's document state, which the load that created its document made. Entries that share
+    /// it share one document.</summary>
+    internal DocumentState DocumentState { get; init; } = new("");
 
     /// <summary>The classic history API state that <c>history.state</c> reads.</summary>
     public required SerializedValue State { get; init; }
@@ -39,7 +40,7 @@ public sealed record SessionHistoryEntry
 
     public string Id { get; init; } = Guid.NewGuid().ToString();
 
-    public bool IsSameDocument(SessionHistoryEntry other) => ReferenceEquals(DocumentId, other.DocumentId);
+    public bool IsSameDocument(SessionHistoryEntry other) => ReferenceEquals(DocumentState, other.DocumentState);
 }
 
 /// <summary>HTML document state's request fields: who requested a document, and the referrer, policy and
@@ -84,6 +85,17 @@ public sealed record CreatorEnvironment(Url.Origin Origin, Url.Url Url, Url.Url 
 public sealed record PostResource(ReadOnlyMemory<byte> Body, string ContentType);
 
 /// <summary>How a document became active: the navigation type and the entry that was active before it.</summary>
+/// <summary>[HTML] The document state that same-document entries and every copy of a history share, so a name that
+/// the active window sets reaches a navigation already under way.</summary>
+internal sealed class DocumentState(string targetName)
+{
+    /// <summary>The navigable target name, which <c>window.name</c> of a top-level window reads.</summary>
+    public string TargetName { get; set; } = targetName;
+
+    /// <summary>The origin of the document the state last held, or null before it held one.</summary>
+    public Url.Origin? Origin { get; set; }
+}
+
 public sealed record SessionActivation(NavigationType NavigationType, SessionHistoryEntry? Previous);
 
 /// <summary>Entries for a single navigable. A fork isolates an uncommitted load from the active document.</summary>
@@ -93,6 +105,9 @@ public sealed class SessionHistory
     public const int DefaultMaxEntries = 50;
 
     private ImmutableList<SessionHistoryEntry> _entries = [];
+
+    // Every copy of a top-level traversable's history shares its active document's group state.
+    private TopLevelGroup _group = new();
 
     /// <summary>Creates an empty history that keeps at most <paramref name="maxEntries"/> entries. A new entry
     /// past the limit drops the oldest one.</summary>
@@ -124,9 +139,101 @@ public sealed class SessionHistory
     /// <summary>How the current document became active. A fork that no later call moves reloads its current entry.</summary>
     public SessionActivation? Activation { get; private set; }
 
+    /// <summary>[HTML] The navigable target name of the active entry's document state, which <c>window.name</c> of a
+    /// top-level window reads and sets. Empty before the first entry.</summary>
+    public string TargetName
+    {
+        get => Index < 0 ? "" : _entries[Index].DocumentState.TargetName;
+        set => _entries[Index].DocumentState.TargetName = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
+    /// <summary>[HTML] "finalize a cross-document navigation" and "apply the history step" for a top-level document
+    /// of <paramref name="origin"/> that the active entry now holds. A navigation clears the navigable target name when
+    /// the document it replaces had another origin, and a traversal or reload when the entry's last document did.
+    /// Host tabs never have an opener, so the auxiliary browsing context exception does not apply.</summary>
+    public void EnterDocumentOrigin(Url.Origin origin)
+    {
+        ArgumentNullException.ThrowIfNull(origin);
+        var state = _entries[Index].DocumentState;
+        var previous = Activation is { NavigationType: NavigationType.Push or NavigationType.Replace } navigation
+            ? navigation.Previous?.DocumentState.Origin
+            : state.Origin;
+        if (previous != origin)
+        {
+            state.TargetName = "";
+        }
+
+        state.Origin = origin;
+    }
+
+    /// <summary>[HTML] The cross-origin isolation mode of the browsing context group of the active top-level
+    /// document.</summary>
+    public CrossOriginIsolationMode CrossOriginIsolation => _group.Isolation;
+
+    /// <summary>[HTML] "obtain a browsing context to use for a navigation response" for a fetched top-level
+    /// document with <paramref name="openerPolicy"/> and <paramref name="origin"/>, which becomes the active document.
+    /// Opener policies that do not match the active document's switch to a new browsing context group. A group for
+    /// <see cref="OpenerPolicy.SameOriginPlusCoep"/> is logically isolated. Returns the mode of the document's group.</summary>
+    public CrossOriginIsolationMode EnterTopLevelDocument(OpenerPolicy openerPolicy, Url.Origin origin)
+    {
+        ArgumentNullException.ThrowIfNull(origin);
+        if (!OpenerPoliciesMatch(_group.OpenerPolicy, _group.Origin, openerPolicy, origin))
+        {
+            _group.OriginKeyed.Clear();
+            _group.Isolation = openerPolicy == OpenerPolicy.SameOriginPlusCoep ? CrossOriginIsolationMode.Logical : CrossOriginIsolationMode.None;
+        }
+
+        _group.OpenerPolicy = openerPolicy;
+        _group.Origin = origin;
+        return _group.Isolation;
+    }
+
+    // [HTML] "match opener policy values". The initial about:blank document has "unsafe-none", so the popup variant
+    // of the group switch check gives the same answer for a tab's first document.
+    private static bool OpenerPoliciesMatch(OpenerPolicy documentPolicy, Url.Origin? documentOrigin, OpenerPolicy responsePolicy, Url.Origin responseOrigin) =>
+        (documentPolicy, responsePolicy) switch
+        {
+            (OpenerPolicy.UnsafeNone, OpenerPolicy.UnsafeNone) => true,
+            (OpenerPolicy.UnsafeNone, _) or (_, OpenerPolicy.UnsafeNone) => false,
+            _ => documentPolicy == responsePolicy && documentOrigin == responseOrigin,
+        };
+
+    /// <summary>[HTML] "obtain a similar-origin window agent" in the active top-level document's browsing context
+    /// group for a window of <paramref name="origin"/>. Returns whether its agent cluster is origin-keyed. The group
+    /// keeps the first answer for each origin, so same-origin windows of a group always share one agent cluster.</summary>
+    public bool ObtainOriginKeyedAgentCluster(Url.Origin origin, bool requestsOriginKeyed)
+    {
+        ArgumentNullException.ThrowIfNull(origin);
+        if (origin.IsOpaque || _group.Isolation != CrossOriginIsolationMode.None)
+        {
+            return true;
+        }
+
+        if (_group.OriginKeyed.TryGetValue(origin, out var originKeyed))
+        {
+            return originKeyed;
+        }
+
+        _group.OriginKeyed[origin] = requestsOriginKeyed;
+        return requestsOriginKeyed;
+    }
+
+    private sealed class TopLevelGroup
+    {
+        // [HTML] The historical agent cluster key map: true for an origin whose key is the origin, false for its site.
+        public Dictionary<Url.Origin, bool> OriginKeyed { get; } = [];
+
+        public OpenerPolicy OpenerPolicy { get; set; }
+
+        public Url.Origin? Origin { get; set; }
+
+        public CrossOriginIsolationMode Isolation { get; set; }
+    }
+
     public SessionHistory Fork() => new(MaxEntries)
     {
         _entries = _entries,
+        _group = _group,
         Index = Index,
         Activation = Index < 0 ? null : new SessionActivation(NavigationType.Reload, _entries[Index]),
     };
@@ -136,7 +243,7 @@ public sealed class SessionHistory
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
         ArgumentNullException.ThrowIfNull(request);
         Activation = new SessionActivation(NavigationType.Push, Index < 0 ? null : _entries[Index]);
-        Append(new SessionHistoryEntry { Url = url, Request = request, State = new SerializedValue.Null() });
+        Append(new SessionHistoryEntry { Url = url, Request = request, DocumentState = new DocumentState(TargetName), State = new SerializedValue.Null() });
         return url;
     }
 
@@ -147,7 +254,14 @@ public sealed class SessionHistory
         ArgumentNullException.ThrowIfNull(request);
         var previous = _entries[Index];
         Activation = new SessionActivation(NavigationType.Replace, previous);
-        _entries = _entries.SetItem(Index, new SessionHistoryEntry { Url = url, Request = request, State = new SerializedValue.Null(), Key = previous.Key });
+        _entries = _entries.SetItem(Index, new SessionHistoryEntry
+        {
+            Url = url,
+            Request = request,
+            DocumentState = new DocumentState(previous.DocumentState.TargetName),
+            State = new SerializedValue.Null(),
+            Key = previous.Key,
+        });
         return url;
     }
 
@@ -161,7 +275,7 @@ public sealed class SessionHistory
         {
             Url = url,
             Request = request,
-            DocumentId = new object(),
+            DocumentState = new DocumentState(_entries[Index].DocumentState.TargetName) { Origin = _entries[Index].DocumentState.Origin },
             State = new SerializedValue.Null(),
             Key = _entries[Index].Key,
             Id = _entries[Index].Id,
@@ -202,7 +316,7 @@ public sealed class SessionHistory
         {
             Url = url,
             Request = active.Request,
-            DocumentId = active.DocumentId,
+            DocumentState = active.DocumentState,
             State = state,
             NavigationState = navigationState,
             ScrollRestoration = active.ScrollRestoration,
@@ -252,8 +366,9 @@ public sealed class SessionHistory
     /// <summary>Include navigations committed by another load before this new document first painted.</summary>
     public void RebaseNavigation(SessionHistory active)
     {
-        var documentId = _entries[Index].DocumentId;
-        var firstNewEntry = _entries.FindIndex(e => e.DocumentId == documentId);
+        _group = active._group;
+        var documentState = _entries[Index].DocumentState;
+        var firstNewEntry = _entries.FindIndex(e => e.DocumentState == documentState);
         _entries = active._entries.GetRange(0, active.Index + 1).AddRange(_entries.GetRange(firstNewEntry, Count - firstNewEntry));
         Index += active.Index + 1 - firstNewEntry;
         DropOldest();
@@ -262,7 +377,7 @@ public sealed class SessionHistory
     public bool TryTraverseSameDocument(int delta)
     {
         var target = (long)Index + delta;
-        if (delta == 0 || target < 0 || target >= Count || _entries[Index].DocumentId != _entries[(int)target].DocumentId)
+        if (delta == 0 || target < 0 || target >= Count || _entries[Index].DocumentState != _entries[(int)target].DocumentState)
         {
             return false;
         }
@@ -390,6 +505,14 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
 
     /// <summary>True for the window of a child navigable, such as an iframe.</summary>
     public bool IsNested { get; private init; }
+
+    /// <summary>[HTML] The cross-origin isolation mode of the window's browsing context group, which the top-level
+    /// window's navigation chose.</summary>
+    public CrossOriginIsolationMode CrossOriginIsolation
+    {
+        get => IsNested ? TopLevel.CrossOriginIsolation : field;
+        init;
+    }
 
     /// <summary>The state of the top-level window of this window's page: this state for a top-level window.
     /// [HTML] Its origin is the top-level origin of this window's environment.</summary>
