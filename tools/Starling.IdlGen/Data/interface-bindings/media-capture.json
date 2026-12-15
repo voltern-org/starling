@@ -63,6 +63,7 @@
     {
       "interface": "HTMLMediaElement",
       "members": [
+        "captureStream",
         "srcObject"
       ]
     }
@@ -70,6 +71,7 @@
   "associatedDocumentConstructors": [],
   "escapeHatches": [
     "HTMLCanvasElement.captureStream",
+    "HTMLMediaElement.captureStream",
     "MediaStream.constructor",
     "MediaStreamTrackEvent.constructor",
     "MediaStream.getAudioTracks",

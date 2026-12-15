@@ -16,7 +16,7 @@ internal enum RecordingState
     Paused,
 }
 
-/// <summary>MediaStream Recording §2 <c>MediaRecorder</c>: records the stream's microphone track as WAVE. The methods
+/// <summary>MediaStream Recording §2 <c>MediaRecorder</c>: records the stream's audio track as WAVE. The methods
 /// change <see cref="State"/> at once and fire their events as tasks, as §2.3 specifies.</summary>
 internal sealed class MediaRecorder(JsRealm realm, MediaStream stream, string constrainedMimeType) : EventTarget
 {
@@ -153,8 +153,8 @@ internal static partial class MediaRecorderBindings
             throw DomExceptionBinding.Throw(realm, "NotSupportedError", "videoKeyFrameIntervalDuration and videoKeyFrameIntervalCount cannot both be set.");
         }
 
-        // Step 14: Starling records one microphone track as WAVE, and nothing else.
-        MicrophoneMediaStreamTrack? microphone = null;
+        // Step 14: Starling records one audio track as WAVE.
+        AudioMediaStreamTrack? audioTrack = null;
         foreach (var track in self.Stream.Tracks)
         {
             if (track.ReadyState != MediaStreamTrackState.Live)
@@ -162,12 +162,12 @@ internal static partial class MediaRecorderBindings
                 continue;
             }
 
-            if (track is not MicrophoneMediaStreamTrack audio || microphone is not null)
+            if (track is not AudioMediaStreamTrack audio || audioTrack is not null)
             {
-                throw DomExceptionBinding.Throw(realm, "NotSupportedError", "Starling records only a stream with one microphone track, as audio/wav.");
+                throw DomExceptionBinding.Throw(realm, "NotSupportedError", "Starling records only a stream with one audio track, as audio/wav.");
             }
 
-            microphone = audio;
+            audioTrack = audio;
         }
 
         self.State = RecordingState.Recording;
@@ -188,7 +188,7 @@ internal static partial class MediaRecorderBindings
             return JsValue.Undefined;
         }
 
-        var recording = MicrophoneRecording.Start(self.Stream, microphone!);
+        var recording = MicrophoneRecording.Start(self.Stream, audioTrack!);
         self.Recording = recording;
         uint? slice = @timeslice is { } ms ? unchecked((uint)ms) : null;
         recording.Gathered += () =>

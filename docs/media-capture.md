@@ -2,6 +2,12 @@
 
 Page script can capture a `<canvas>` or a host camera as a video track, or a host microphone as an audio track. Starling follows [Media Capture and Streams](https://w3c.github.io/mediacapture-main/), [Media Capture from DOM Elements](https://w3c.github.io/mediacapture-fromelement/) and [MediaStream Image Capture](https://w3c.github.io/mediacapture-image/) for the members below. A host offers cameras and microphones only by opt-in. Media elements can play streams through `srcObject`. There is no screen source.
 
+## Capture media playback
+
+`video.captureStream()` returns an empty stream before metadata arrives. It adds a track for the selected video, even if the element is hidden. Pausing or seeking mutes the track and keeps its last frame. A cross-origin video without CORS approval supplies no frames. Deselecting the video track, replacing the source or ending playback ends the captured track and its clones before the stream removes the track. Selecting a track again or replaying the video adds a new track.
+
+`audio.captureStream()` and `video.captureStream()` capture enabled decoded audio as 48 kHz stereo. Playback rate changes the timing by linear resampling. Volume and muting on the element affect only its speakers. Paused, stalled, reversed and opaque resources supply silence. Disabling an audio track ends its captured track. Enabling it again adds a new one. Audio from a `MediaStream` provider is not captured.
+
 ## Capture a canvas
 
 `canvas.captureStream(frameRequestRate)` returns a `MediaStream` with one `CanvasCaptureMediaStreamTrack`. Each rendering update of the page loop paints the captured canvases after the animation frame callbacks. A paint adds a frame when the canvas bitmap changed and the track requests a frame.
@@ -79,9 +85,9 @@ Starling applies the Media Capture and Streams §3 constrainable pattern (Editor
 
 A host consumer, such as an audio mixer, finds the tracks with `MediaStreamTrack.TracksOf(document)`. It reads a `MicrophoneMediaStreamTrack` with `Read(Span<float>)`, which copies whole frames captured since the last read. `SampleRate` and `Channels` give the format. Each track, and each clone, reads from its own position, starting with the samples pushed after it started. A disabled track reads silence, and an ended track reads nothing. `getSettings()` reports the [constraint](#constraints) settings.
 
-## Record a microphone
+## Record an audio track
 
-`MediaRecorder` records a stream with one live microphone track as a 16-bit integer PCM WAVE file, as [MediaStream Recording](https://w3c.github.io/mediacapture-record/) specifies. The samples are the ones the host pushes to the track's `AudioCaptureSource`. A page gets such a track only after the host grants consent to `getUserMedia()`, so recording asks for nothing more.
+`MediaRecorder` records one live audio track as a 16-bit integer PCM WAVE file. The track can come from a media element or a microphone. Recording a microphone requires the host's `getUserMedia()` consent. See [MediaStream Recording](https://w3c.github.io/mediacapture-record/).
 
 ```js
 const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -93,7 +99,7 @@ recorder.start();
 ```
 
 - **Formats:** `isTypeSupported()` is true for `""`, `audio/wav` and `audio/wav;codecs=pcm`, and false for every other type, including WebM, Ogg and MP4. The constructor throws `NotSupportedError` for those types. A codec that MediaStream Recording does not list as synchronously exposed, such as `audio/wav;codecs=1`, passes the constructor. `start()` then records it when it is integer PCM, and fires `error` with `NotSupportedError`, then `stop`, otherwise.
-- **Tracks:** `start()` throws `NotSupportedError` for an inactive stream, and for a stream whose live tracks are not exactly one microphone track. Starling records no video.
+- **Tracks:** `start()` throws `NotSupportedError` unless the stream has exactly one live audio track and no live video tracks.
 - **Data:** each Blob has the type `audio/wav;codecs=pcm` unless the page named a codec. The first Blob starts with the WAVE header at the track's sample rate and channel count. When the recording ends in one Blob, the header holds exact sizes. Otherwise its sizes are left open, and the Blobs joined in order form one WAVE file that Starling's decoder reads to its end.
 - **Timing:** the recording starts with the samples pushed after `start()`. It reads the source at each rendering update, so it keeps up when the source's capacity covers one update. `timeslice` delivers a Blob at the first rendering update after that much audio. `timecode` is 0 for the first Blob and the recording time of its first sample after that.
 - **Pause and mute:** the recorder drops samples captured while paused. It records silence while the track is disabled, even between rendering updates.
@@ -111,8 +117,8 @@ An engine host reads frames from `Starling.Html.MediaCapture.MediaStreamTrack`. 
 `video.srcObject` and `audio.srcObject` store a `MediaStream`, a `MediaSource`, a `MediaSourceHandle` or a `Blob`, or null. Another value throws `TypeError`. The getter returns the stored object. A `MediaSource` or `MediaSourceHandle` loads at once; see [Media Source Extensions](media-source.md).
 
 - A `MediaStream` is the element's resource. [Streams from srcObject](media.md#streams-from-srcobject) describes how the element loads and plays it.
-- The stream's frames, added and removed tracks and ended tracks update the element on the script thread. A `<video>` shows the newest frame of the first live video track. `videoWidth` and `videoHeight` give that frame's size, and keep the last size after the track ends.
-- `MediaStreamElements.CurrentVideoFrame(stream)` gives the same frame to an engine host. `HasVideoTrack(stream)` tells whether a live video track exists.
+- The stream's frames, added and removed tracks and ended tracks update the element on the script thread. A `<video>` shows the newest frame of its [selected video track](video.md#the-selected-video-track-supplies-the-frames), which is the first video track unless script selects another. `videoWidth` and `videoHeight` give that frame's size, and keep the last size after the track ends.
+- `MediaStreamElements.CurrentVideoFrame(stream)` gives an engine host the newest frame of the first live video track. `HasVideoTrack(stream)` tells whether a live video track exists.
 - A `Blob` loads directly from its bytes. `currentSrc` stays empty. An unsupported format fails without loading `src`.
 - `PageSession.Audio` mixes live, enabled microphone tracks at the element's volume. Each clone plays independently. After a track is enabled again, the first audio read starts at the newest sample. Paused or muted elements produce silence.
 
@@ -128,4 +134,3 @@ An engine host reads frames from `Starling.Html.MediaCapture.MediaStreamTrack`. 
 - Script access to microphone samples, which needs Web Audio.
 - Constraints on `facingMode`, `resizeMode`, `echoCancellation`, `autoGainControl`, `noiseSuppression` and `latency`, and sources with more than one settings dictionary.
 - Recording of video and of compressed audio formats.
-- `HTMLMediaElement.captureStream()`.

@@ -6,21 +6,18 @@ using Starling.Dom.Media;
 
 namespace Starling.Html.MediaCapture;
 
-/// <summary>An audio track of a microphone that the host offers. Its one
-/// consumer, such as a host mixer, pulls samples with <see cref="Read"/>.</summary>
-public sealed class MicrophoneMediaStreamTrack : MediaStreamTrack
+/// <summary>A microphone stays in use until every live track and clone stops.</summary>
+public sealed class MicrophoneMediaStreamTrack : AudioMediaStreamTrack
 {
     private readonly Document _document;
     private readonly PixelScope _pixels;
-    private long _position;
-    private StreamAudioInput? _input;
 
     /// <summary>A track of <paramref name="device"/> for a page of
     /// <paramref name="document"/>. It reads from the samples pushed after it
     /// starts. The source counts a <paramref name="live"/> track as a user
     /// until it ends.</summary>
     internal MicrophoneMediaStreamTrack(AudioInputDevice device, string exposedDeviceId, string exposedGroupId, Document document, PixelScope pixels, bool live)
-        : base("audio", device.Label, document, pixels)
+        : base(device.Label, device.Source, document, pixels, live)
     {
         ArgumentNullException.ThrowIfNull(exposedDeviceId);
         ArgumentNullException.ThrowIfNull(exposedGroupId);
@@ -29,11 +26,6 @@ public sealed class MicrophoneMediaStreamTrack : MediaStreamTrack
         ExposedGroupId = exposedGroupId;
         _document = document;
         _pixels = pixels;
-        _position = device.Source.Position;
-        if (live)
-        {
-            device.Source.AddUser();
-        }
     }
 
     /// <summary>The host's device.</summary>
@@ -58,11 +50,33 @@ public sealed class MicrophoneMediaStreamTrack : MediaStreamTrack
         ChannelCount = device.Source.Channels,
     };
 
+    private protected override MediaStreamTrack CloneFromSource(bool live) =>
+        new MicrophoneMediaStreamTrack(Device, ExposedDeviceId, ExposedGroupId, _document, _pixels, live);
+}
+
+/// <summary>A live PCM track. Each recorder and stream player reads from its own position.</summary>
+public abstract class AudioMediaStreamTrack : MediaStreamTrack
+{
+    private readonly AudioCaptureSource _source;
+    private long _position;
+    private StreamAudioInput? _input;
+
+    private protected AudioMediaStreamTrack(string label, AudioCaptureSource source, Document? document, PixelScope pixels, bool live)
+        : base("audio", label, document, pixels)
+    {
+        _source = source;
+        _position = source.Position;
+        if (live)
+        {
+            source.AddUser();
+        }
+    }
+
     /// <summary>The samples per second per channel.</summary>
-    public int SampleRate => Device.Source.SampleRate;
+    public int SampleRate => _source.SampleRate;
 
     /// <summary>The samples of one frame.</summary>
-    public int Channels => Device.Source.Channels;
+    public int Channels => _source.Channels;
 
     /// <summary>
     /// Copies the samples captured since the last read, whole frames of
@@ -85,7 +99,7 @@ public sealed class MicrophoneMediaStreamTrack : MediaStreamTrack
     /// own cursor. Gives silence while the track is disabled.</summary>
     internal int ReadFrom(ref long position, Span<float> interleaved)
     {
-        var count = Device.Source.Read(ref position, interleaved);
+        var count = _source.Read(ref position, interleaved);
         if (!Enabled)
         {
             interleaved[..count].Clear();
@@ -95,12 +109,12 @@ public sealed class MicrophoneMediaStreamTrack : MediaStreamTrack
     }
 
     /// <summary>The source's write position, where a new reader starts.</summary>
-    internal long SourcePosition => Device.Source.Position;
+    internal long SourcePosition => _source.Position;
 
     internal List<MicrophoneRecording> Recordings { get; } = [];
 
     internal StreamAudioInput? Input => ReadyState == MediaStreamTrackState.Live && Enabled
-        ? _input ??= new StreamAudioInput(Device.Source)
+        ? _input ??= new StreamAudioInput(_source)
         : null;
 
     public override bool Enabled
@@ -118,18 +132,15 @@ public sealed class MicrophoneMediaStreamTrack : MediaStreamTrack
         }
     }
 
-    private protected override MediaStreamTrack CloneFromSource(bool live) =>
-        new MicrophoneMediaStreamTrack(Device, ExposedDeviceId, ExposedGroupId, _document, _pixels, live);
-
     private protected override void SourceStopped()
     {
         PullRecordings();
-        Device.Source.RemoveUser();
+        _source.RemoveUser();
     }
 
     private protected override void Paint(double nowMs)
     {
-        if (Device.Source.Ended)
+        if (_source.Ended)
         {
             EndBySource();
             return;

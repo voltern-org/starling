@@ -6,6 +6,8 @@
     { "name": "TimeRanges", "implementation": "TimeRanges" },
     { "name": "AudioTrack", "implementation": "AudioTrack" },
     { "name": "AudioTrackList", "implementation": "AudioTrackList", "parent": "EventTarget", "allowMissingParent": true },
+    { "name": "VideoTrack", "implementation": "VideoTrack" },
+    { "name": "VideoTrackList", "implementation": "VideoTrackList", "parent": "EventTarget", "allowMissingParent": true },
     { "name": "TrackEvent", "implementation": "TrackEvent", "parent": "Event" },
     { "name": "TextTrackList", "implementation": "TextTrackList", "parent": "EventTarget", "allowMissingParent": true },
     { "name": "TextTrack", "implementation": "TextTrack", "parent": "EventTarget", "allowMissingParent": true },
@@ -16,11 +18,12 @@
   ],
   "exotics": [
     { "interface": "AudioTrackList", "implementation": "AudioTrackList", "indexedGetter": "Item" },
+    { "interface": "VideoTrackList", "implementation": "VideoTrackList", "indexedGetter": "Item" },
     { "interface": "TextTrackList", "implementation": "TextTrackList", "indexedGetter": "Item" },
     { "interface": "TextTrackCueList", "implementation": "TextTrackCueList", "indexedGetter": "Item" }
   ],
   "extensions": [
-    { "interface": "HTMLMediaElement", "members": ["error", "audioTracks", "currentSrc", "networkState", "buffered", "load", "canPlayType", "readyState", "seeking", "currentTime", "fastSeek", "duration", "paused", "defaultPlaybackRate", "playbackRate", "preservesPitch", "played", "seekable", "ended", "play", "pause", "volume", "muted", "textTracks", "addTextTrack"] },
+    { "interface": "HTMLMediaElement", "members": ["error", "audioTracks", "videoTracks", "currentSrc", "networkState", "buffered", "load", "canPlayType", "readyState", "seeking", "currentTime", "fastSeek", "duration", "paused", "defaultPlaybackRate", "playbackRate", "preservesPitch", "played", "seekable", "ended", "play", "pause", "volume", "muted", "textTracks", "addTextTrack"] },
     { "interface": "HTMLTrackElement", "members": ["readyState", "track"] },
     { "interface": "HTMLVideoElement", "members": ["videoWidth", "videoHeight", "requestVideoFrameCallback", "cancelVideoFrameCallback"] }
   ],
@@ -29,8 +32,8 @@
     "HTMLMediaElement.addTextTrack", "VTTCue.constructor", "VTTCue.vertical", "VTTCue.line", "VTTCue.position", "VTTCue.positionAlign",
     "VTTRegion.scroll", "VTTCue.getCueAsHTML"],
   "implementedAs": {
-    "HTMLMediaElement.error": "MediaElementError", "HTMLMediaElement.audioTracks": "MediaAudioTracks",
-    "AudioTrack.id": "AudioTrackId", "HTMLMediaElement.currentSrc": "MediaCurrentSrc",
+    "HTMLMediaElement.error": "MediaElementError", "HTMLMediaElement.audioTracks": "MediaAudioTracks", "HTMLMediaElement.videoTracks": "MediaVideoTracks",
+    "AudioTrack.id": "AudioTrackId", "VideoTrack.id": "VideoTrackId", "HTMLMediaElement.currentSrc": "MediaCurrentSrc",
     "HTMLMediaElement.networkState": "MediaNetworkState", "HTMLMediaElement.buffered": "MediaBuffered",
     "HTMLMediaElement.load": "MediaLoad",
     "HTMLMediaElement.readyState": "MediaReadyState", "HTMLMediaElement.seeking": "MediaSeeking",
@@ -46,6 +49,7 @@
     "HTMLTrackElement.readyState": "TrackReadyState", "HTMLTrackElement.track": "TrackTextTrack"
   },
   "notImplemented": ["AudioTrackList.onchange", "AudioTrackList.onaddtrack", "AudioTrackList.onremovetrack",
+    "VideoTrackList.onchange", "VideoTrackList.onaddtrack", "VideoTrackList.onremovetrack",
     "TextTrackList.onchange", "TextTrackList.onaddtrack", "TextTrackList.onremovetrack", "TextTrack.oncuechange",
     "TextTrackCue.onenter", "TextTrackCue.onexit"]
 }

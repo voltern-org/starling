@@ -25,6 +25,18 @@
 - `object-fit` and `object-position` place the frame as they place an image. The UA style sheet sets `object-fit: contain`.
 - `HtmlVideoFrames.ContentVersion` advances when an element moves to another frame or between its poster and its frames. `PageSession` frame outputs and frame documents read it, so `NeedsRenderAsync` turns true when a playing video changes frame.
 
+## The selected video track supplies the frames
+
+`videoTracks` lists the element's video tracks, as the WHATWG HTML Standard section "Media resources with multiple media tracks" specifies. `VideoTrack`, `VideoTrackList` and video tracks in `TrackEvent` are exposed in windows.
+
+- A decoded resource has one track. It joins the list before `loadedmetadata`, selected, and `addtrack` fires at the list. Its `kind` is `"main"`; its `id`, `label` and `language` are empty.
+- A `srcObject` stream lists each video `MediaStreamTrack` in track set order, with the track's `id` and `label`, as Media Capture and Streams §6 specifies. The first track is selected when no other is. Adding or removing a stream track fires `addtrack` or `removetrack`. Removing the selected track also fires `change`.
+- At most one track is selected. Setting `selected` to true unselects the others. `selectedIndex` is the selected index, or -1.
+- `change` fires at the list when a track becomes selected, or when the selected track is unselected with no replacement. It is queued before any `resize`.
+- Frames come only from the selected track. With no track selected, the element shows its poster or nothing, canvas reads draw nothing and no video frame callbacks run. Selecting the track again shows the frame at the current position.
+- For a stream, `videoWidth` and `videoHeight` follow the selected track's newest frame. Selecting a track with another size fires `resize`. Unselecting keeps the last size.
+- The load algorithm empties the list without `removetrack`. `VideoTrack.sourceBuffer` is null, because Media Source Extensions source buffers create no video tracks.
+
 ## Canvas reads the current frame
 
 `drawImage`, `createPattern`, `createImageBitmap` and WebGL `texImage2D` accept a `<video>`, as HTML §4.12.5.1.15 specifies.
@@ -33,15 +45,15 @@
 - Before the element reaches `HAVE_CURRENT_DATA`, or without a video track, `drawImage` draws nothing, `createPattern` returns null and `createImageBitmap` rejects with `InvalidStateError`.
 - A video from an opaque response, such as a cross-origin fetch without `crossorigin`, makes the canvas not origin-clean, so `getImageData`, `toDataURL` and `toBlob` throw `SecurityError`.
 
-## Streams show their newest frame
+## Streams show the selected track's newest frame
 
-A `<video>` whose `srcObject` stream is assigned through `HtmlMediaElements.SetSrcObject` paints the stream's newest frame instead of the poster and the resource's frames. Canvas reads that frame as origin-clean. Each `NoteStreamChanged` call advances `HtmlVideoFrames.ContentVersion`. See [streams](media.md#streams-from-srcobject) for the element's states and events.
+A `<video>` whose `srcObject` stream is assigned through `HtmlMediaElements.SetSrcObject` paints the newest frame of the stream's selected video track instead of the poster and the resource's frames. Canvas reads that frame as origin-clean. Each `NoteStreamChanged` call advances `HtmlVideoFrames.ContentVersion`. See [streams](media.md#streams-from-srcobject) for the element's states and events.
 
 ## Video frame callbacks
 
 `requestVideoFrameCallback` and `cancelVideoFrameCallback` follow the WICG HTMLVideoElement.requestVideoFrameCallback() draft, §4.
 
-- Each rendering step records the frame each `<video>` shows: the frame at the current position, or a stream's newest frame. The callbacks of an element run when it presents a frame it had not presented before, immediately before the animation frame callbacks. Each callback runs once.
+- Each rendering step records the frame each `<video>` shows: the frame at the current position, or the newest frame of a stream's selected track. The callbacks of an element run when it presents a frame it had not presented before, immediately before the animation frame callbacks. Each callback runs once.
 - A video that plays at 4 frames per second on a 60 Hz host runs its callbacks 4 times per second.
 - The metadata holds `presentationTime` and `expectedDisplayTime`, both the frame time passed as `now`, plus `width`, `height`, `mediaTime` (the frame's start time, or the position for a stream) and `presentedFrames`. It has no optional members.
 - Handles count per document from 1. A canceled callback does not run.

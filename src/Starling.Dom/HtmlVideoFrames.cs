@@ -4,14 +4,6 @@ using Starling.Common.Image;
 
 namespace Starling.Dom;
 
-/// <summary>A live source of video frames, such as the <c>MediaStream</c> a <c>&lt;video&gt;</c> element's
-/// <c>srcObject</c> holds.</summary>
-public interface IVideoFrameSource
-{
-    /// <summary>The newest frame, or null while there is none. The caller must not dispose the result.</summary>
-    DecodedImage? CurrentFrame();
-}
-
 /// <summary>The video frame an element most recently presented (WICG <c>requestVideoFrameCallback</c>
 /// <c>VideoFrameCallbackMetadata</c>).</summary>
 /// <param name="PresentedFrames">How many frames the element has presented, counting this one.</param>
@@ -28,7 +20,7 @@ public sealed record VideoFramePresentation(uint PresentedFrames, double Present
 public static class HtmlVideoFrames
 {
     private static readonly ConditionalWeakTable<Document, DocumentFrames> Documents = [];
-    private static readonly ConditionalWeakTable<Element, IVideoFrameSource> Streams = [];
+    private static readonly ConditionalWeakTable<Element, IMediaStreamProvider> Streams = [];
     private static readonly ConditionalWeakTable<Element, Presentation> Presentations = [];
 
     /// <summary>
@@ -69,8 +61,8 @@ public static class HtmlVideoFrames
         return Presentations.TryGetValue(video, out var presentation) ? presentation.Last : null;
     }
 
-    // A bound source's frame shows instead of the poster and the resource's frames.
-    internal static void BindStream(Element video, IVideoFrameSource? source)
+    // A bound stream's frame shows instead of the poster and the resource's frames.
+    internal static void BindStream(Element video, IMediaStreamProvider? source)
     {
         ArgumentNullException.ThrowIfNull(video);
         Streams.Remove(video);
@@ -103,7 +95,7 @@ public static class HtmlVideoFrames
         ArgumentNullException.ThrowIfNull(video);
         if (Streams.TryGetValue(video, out var stream))
         {
-            return stream.CurrentFrame();
+            return HtmlMediaElements.SelectedStreamFrame(video, stream);
         }
 
         if (Shown(video) is not { } shown || (hasPoster && shown.Poster))
@@ -126,7 +118,7 @@ public static class HtmlVideoFrames
         // stream frames are origin-clean.
         if (Streams.TryGetValue(video, out var stream))
         {
-            return stream.CurrentFrame() is { } live ? new CanvasImage(live, OriginClean: true) : null;
+            return HtmlMediaElements.SelectedStreamFrame(video, stream) is { } live ? new CanvasImage(live, OriginClean: true) : null;
         }
 
         return Shown(video) is { } shown && shown.Track.FrameAt(HtmlMediaElements.CurrentTime(video)) is { } frame
@@ -173,7 +165,8 @@ public static class HtmlVideoFrames
     {
         if (video.Namespace != Element.HtmlNamespace
             || HtmlMediaElements.ReadyState(video) < HtmlMediaElements.HaveCurrentData
-            || HtmlMediaElements.MediaOf(video)?.Video is not { } track)
+            || HtmlMediaElements.MediaOf(video)?.Video is not { } track
+            || !HtmlMediaElements.HasSelectedVideoTrack(video))
         {
             return null;
         }

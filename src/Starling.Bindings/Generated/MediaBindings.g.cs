@@ -24,6 +24,8 @@ internal static partial class MediaBindings
         InstallTimeRanges(realm);
         InstallAudioTrack(realm);
         InstallAudioTrackList(realm);
+        InstallVideoTrack(realm);
+        InstallVideoTrackList(realm);
         InstallTrackEvent(realm);
         InstallTextTrackList(realm);
         InstallTextTrack(realm);
@@ -35,6 +37,7 @@ internal static partial class MediaBindings
         InstallHTMLTrackElement(realm);
         InstallHTMLVideoElement(realm);
         IdlInterfaces.RegisterWrapper<AudioTrackList>(realm, (proto, self) => AudioTrackListProperties.Wrap(realm, proto, self));
+        IdlInterfaces.RegisterWrapper<VideoTrackList>(realm, (proto, self) => VideoTrackListProperties.Wrap(realm, proto, self));
         IdlInterfaces.RegisterWrapper<TextTrackList>(realm, (proto, self) => TextTrackListProperties.Wrap(realm, proto, self));
         IdlInterfaces.RegisterWrapper<TextTrackCueList>(realm, (proto, self) => TextTrackCueListProperties.Wrap(realm, proto, self));
     }
@@ -98,6 +101,40 @@ internal static partial class MediaBindings
             var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
             return IdlInterfaces.Wrap(realm, self.GetTrackById(arg0));
         });
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallVideoTrack(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<VideoTrack>(realm, "VideoTrack", null);
+        IdlInterfaces.Getter(realm, prototype, "id", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<VideoTrack>(realm, thisValue, "VideoTrack", "id").VideoTrackId));
+        IdlInterfaces.Getter(realm, prototype, "kind", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<VideoTrack>(realm, thisValue, "VideoTrack", "kind").Kind));
+        IdlInterfaces.Getter(realm, prototype, "label", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<VideoTrack>(realm, thisValue, "VideoTrack", "label").Label));
+        IdlInterfaces.Getter(realm, prototype, "language", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<VideoTrack>(realm, thisValue, "VideoTrack", "language").Language));
+        IdlInterfaces.Accessor(realm, prototype, "selected", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<VideoTrack>(realm, thisValue, "VideoTrack", "selected").Selected), (thisValue, value) => IdlMarshal.Receiver<VideoTrack>(realm, thisValue, "VideoTrack", "selected").Selected = JsValue.ToBoolean(value));
+        IdlInterfaces.Getter(realm, prototype, "sourceBuffer", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<VideoTrack>(realm, thisValue, "VideoTrack", "sourceBuffer").SourceBuffer));
+    }
+
+    private static void InstallVideoTrackList(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<VideoTrackList>(realm, "VideoTrackList", IdlInterfaces.OptionalParent(realm, "EventTarget"));
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<VideoTrackList>(realm, thisValue, "VideoTrackList", "length").Length)));
+        IdlInterfaces.Operation(realm, prototype, "getTrackById", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<VideoTrackList>(realm, thisValue, "VideoTrackList", "getTrackById");
+            IdlMarshal.RequireArguments(realm, args, 1, "VideoTrackList", "getTrackById");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.GetTrackById(arg0));
+        });
+        IdlInterfaces.Getter(realm, prototype, "selectedIndex", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VideoTrackList>(realm, thisValue, "VideoTrackList", "selectedIndex").SelectedIndex));
         IdlInterfaces.ArrayValuesIterator(realm, prototype);
     }
 
@@ -309,6 +346,8 @@ internal static partial class MediaBindings
             IdlInterfaces.Wrap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "error").MediaElementError));
         IdlInterfaces.Getter(realm, prototype, "audioTracks", IdlInterfaces.SameObject(thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "audioTracks").MediaAudioTracks)));
+        IdlInterfaces.Getter(realm, prototype, "videoTracks", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "videoTracks").MediaVideoTracks)));
         IdlInterfaces.Getter(realm, prototype, "currentSrc", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "currentSrc").MediaCurrentSrc));
         IdlInterfaces.Getter(realm, prototype, "networkState", thisValue =>
@@ -415,6 +454,9 @@ internal static partial class MediaBindings
     }
 
     internal static readonly IdlLegacyObject<AudioTrackList>.Indexed AudioTrackListProperties = new(
+        self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.Item(index)) : JsValue.Null, null);
+
+    internal static readonly IdlLegacyObject<VideoTrackList>.Indexed VideoTrackListProperties = new(
         self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.Item(index)) : JsValue.Null, null);
 
     internal static readonly IdlLegacyObject<TextTrackList>.Indexed TextTrackListProperties = new(

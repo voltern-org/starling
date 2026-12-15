@@ -197,6 +197,9 @@ internal static partial class MediaCaptureBindings
     private static partial JsValue HTMLCanvasElementCaptureStream(JsRealm realm, Element self, JsObject wrapper, double? frameRequestRate) =>
         IdlInterfaces.Wrap(realm, CanvasCaptureMediaStreamTrack.Capture(self, frameRequestRate, CanvasBindings.PixelsForRealm(realm)));
 
+    private static partial JsValue HTMLMediaElementCaptureStream(JsRealm realm, Element self, JsObject wrapper) =>
+        IdlInterfaces.Wrap(realm, MediaStreamElements.Capture(self, CanvasBindings.PixelsForRealm(realm)));
+
     private static partial JsValue NavigatorMediaDevices(JsRealm realm, Starling.Js.Hosting.WindowNavigator self, JsObject wrapper) =>
         IdlInterfaces.Wrap(realm, MediaCaptureBinding.DevicesFor(realm));
 

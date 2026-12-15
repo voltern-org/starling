@@ -19,6 +19,7 @@ internal sealed class StreamingMedia : MediaResource
     private readonly List<(long Start, long End)> _frameRanges = [];
     private long _frames;
     private bool _complete;
+    private volatile bool _opaque;
 
     /// <summary>Starts the resource with the format of the stream's first audio.</summary>
     /// <param name="sampleRate">Frames per second of every append.</param>
@@ -49,6 +50,8 @@ internal sealed class StreamingMedia : MediaResource
 
     public override bool IsComplete => _complete;
 
+    public override bool CorsSameOrigin => !_opaque;
+
     public override IReadOnlyList<(double Start, double End)> BufferedRanges => _ranges;
 
     // Without a finite duration, a seek may land only in the data that arrived.
@@ -58,10 +61,16 @@ internal sealed class StreamingMedia : MediaResource
     public override IReadOnlyList<AudioSpan> AudioSpans => Volatile.Read(ref _spans);
 
     /// <summary>Adds audio that starts at frame <paramref name="startFrame"/> and overlaps no audio before it.
+    /// <paramref name="opaque"/> is true when it came from an opaque response, which taints the resource for good.
     /// </summary>
     /// <exception cref="InvalidOperationException">The format differs from the stream's.</exception>
-    public void Append(long startFrame, DecodedAudio audio)
+    public void Append(long startFrame, DecodedAudio audio, bool opaque)
     {
+        if (opaque)
+        {
+            _opaque = true;
+        }
+
         if (audio.SampleRate != SampleRate || audio.Channels != Channels)
         {
             throw new InvalidOperationException("The audio format changed within the stream.");

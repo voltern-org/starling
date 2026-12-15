@@ -112,6 +112,11 @@ internal sealed partial class ImageFetcher
                 return new MediaFetchResult.Unsupported();
             }
 
+            if (response.Type == ResponseType.Opaque)
+            {
+                load.MarkOpaque();
+            }
+
             var buffer = new byte[MediaReadBytes];
             var read = await body.ReadAtLeastAsync(buffer, 12, throwOnEndOfStream: false, ct).ConfigureAwait(false);
             const long maxSamples = MaxDecodedMediaBytes / sizeof(float);
@@ -217,7 +222,7 @@ internal sealed partial class ImageFetcher
 
             return audio.FrameCount == 0
                 ? new MediaFetchResult.Unsupported()
-                : new MediaFetchResult.Loaded(new LoadedMedia(audio.Duration) { Audio = audio });
+                : new MediaFetchResult.Loaded(new LoadedMedia(audio.Duration, corsSameOrigin) { Audio = audio });
         }
         catch (MediaDecodeException)
         {
@@ -241,7 +246,7 @@ internal sealed partial class ImageFetcher
             var video = new DecodedVideo(track.Frames.Count, track.FrameDuration, corsSameOrigin, index => DecodeVideoFrame(track.Frames[index]));
             var audio = DecodeAviAudio(track);
             return video.FrameAt(0) is { } first
-                ? new MediaFetchResult.Loaded(new LoadedMedia(Math.Max(video.Duration, audio?.Duration ?? 0))
+                ? new MediaFetchResult.Loaded(new LoadedMedia(Math.Max(video.Duration, audio?.Duration ?? 0), corsSameOrigin)
                 {
                     Audio = audio,
                     Video = video,
@@ -299,12 +304,15 @@ internal sealed partial class ImageFetcher
     /// </summary>
     internal sealed class MediaLoad(MediaFetch fetch, CancellationTokenSource cancel, Action? signal)
     {
-        private readonly ConcurrentQueue<(long StartFrame, DecodedAudio Audio)> _chunks = new();
+        private readonly ConcurrentQueue<(long StartFrame, DecodedAudio Audio, bool Opaque)> _chunks = new();
         private readonly Lock _lock = new();
         private TaskCompletionSource _arrived = NewSignal();
         // Set before the first chunk is queued and read after it is taken, so the queue orders the two.
         private long? _declaredFrames;
         private volatile bool _hasData;
+        // Fetch thread only: a response of this load was opaque. Each chunk carries it, so the page thread taints
+        // the resource no later than the first audio from that response.
+        private bool _opaque;
         private bool _ended;
         private long? _requestedFrame;
         private CancellationTokenSource? _segment;
@@ -330,10 +338,14 @@ internal sealed partial class ImageFetcher
         {
             _declaredFrames ??= declaredFrames;
             _hasData = true;
-            _chunks.Enqueue((startFrame, audio));
+            _chunks.Enqueue((startFrame, audio, _opaque));
             Volatile.Read(ref _arrived).TrySetResult();
             signal?.Invoke();
         }
+
+        /// <summary>Fetch thread: a response of this load is opaque. The resource stays tainted from its next
+        /// audio on.</summary>
+        public void MarkOpaque() => _opaque = true;
 
         /// <summary>Fetch thread: starts reading a part of the resource. A seek request cancels the returned
         /// source, also one that arrived before this call.</summary>
@@ -399,12 +411,12 @@ internal sealed partial class ImageFetcher
                 moved = true;
                 if (Resource is { } resource)
                 {
-                    resource.Append(chunk.StartFrame, chunk.Audio);
+                    resource.Append(chunk.StartFrame, chunk.Audio, chunk.Opaque);
                     continue;
                 }
 
                 Resource = new StreamingMedia(chunk.Audio.SampleRate, chunk.Audio.Channels, _declaredFrames, CancelFetch, RequestFrame);
-                Resource.Append(chunk.StartFrame, chunk.Audio);
+                Resource.Append(chunk.StartFrame, chunk.Audio, chunk.Opaque);
                 HtmlMediaElements.AttachResource(fetch, Resource);
                 if (!ReferenceEquals(HtmlMediaElements.MediaOf(fetch.Element), Resource))
                 {
@@ -535,6 +547,11 @@ internal sealed partial class ImageFetcher
                     }
 
                     response = fetched.Value;
+                    if (response.Type == ResponseType.Opaque)
+                    {
+                        load.MarkOpaque();
+                    }
+
                     if (response.Status == 206 && StartsAt(response, firstByte))
                     {
                         var before = _delivered;

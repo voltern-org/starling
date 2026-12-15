@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
+using Starling.Common.Image;
 using Starling.Dom.Media;
 
 namespace Starling.Dom;
 
 /// <summary>A live stream that a media element's <c>srcObject</c> holds, such as a <c>MediaStream</c>.</summary>
-public interface IMediaStreamProvider : IVideoFrameSource
+public interface IMediaStreamProvider
 {
     /// <summary>Media Capture "active": at least one track has not ended.</summary>
     bool Active { get; }
@@ -16,8 +17,15 @@ public interface IMediaStreamProvider : IVideoFrameSource
     /// <summary>True while at least one audio track is live, even if disabled or muted.</summary>
     bool HasLiveAudioTrack { get; }
 
-    /// <summary>The size of the newest video frame in pixels, or (0, 0) before the first frame.</summary>
+    /// <summary>The size of the newest frame of the first live video track in pixels, or (0, 0) before the first
+    /// frame. The element waits for it before it has metadata.</summary>
     (int Width, int Height) VideoSize { get; }
+
+    int VideoTrackCount { get; }
+
+    /// <summary>Read on the page thread. <c>Frame</c> is the track's newest frame while it is live, otherwise null.
+    /// The caller must not dispose it.</summary>
+    (string TrackId, string Label, DecodedImage? Frame) VideoTrackAt(int index);
 
     int AudioTrackCount { get; }
 
@@ -80,9 +88,14 @@ public static partial class HtmlMediaElements
         if (hadMetadata)
         {
             SyncStreamAudioTracks(element, state, resource.Provider);
+            SyncStreamVideoTracks(element, state, resource.Provider);
         }
 
-        var size = resource.Provider.VideoSize;
+        // HTML: the natural size is that of the selected track. It keeps the last frame's size while that track
+        // has no frame.
+        var size = !hadMetadata ? resource.Provider.VideoSize
+            : SelectedStreamFrame(element, resource.Provider) is { } frame ? (frame.Width, frame.Height)
+            : resource.ReportedSize;
         if (hadMetadata && size != resource.ReportedSize && size.Width > 0)
         {
             InvalidateMediaLayout(element);
@@ -180,8 +193,10 @@ public static partial class HtmlMediaElements
 
         public override IReadOnlyList<AudioSpan> AudioSpans => [];
 
-        public override int VideoWidth => provider.VideoSize.Width;
+        public override bool CorsSameOrigin => true;
 
-        public override int VideoHeight => provider.VideoSize.Height;
+        public override int VideoWidth => ReportedSize.Width;
+
+        public override int VideoHeight => ReportedSize.Height;
     }
 }

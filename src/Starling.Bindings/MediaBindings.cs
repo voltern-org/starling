@@ -20,6 +20,12 @@ internal static partial class MediaBindings
             EventTargetBinding.BindWrapper(wrapper, list);
             return wrapper;
         });
+        IdlInterfaces.RegisterWrapper<VideoTrackList>(realm, (prototype, list) =>
+        {
+            var wrapper = VideoTrackListProperties.Wrap(realm, prototype, list);
+            EventTargetBinding.BindWrapper(wrapper, list);
+            return wrapper;
+        });
         IdlInterfaces.RegisterWrapper<TextTrackList>(realm, (prototype, list) =>
         {
             var wrapper = TextTrackListProperties.Wrap(realm, prototype, list);
@@ -57,8 +63,8 @@ internal static partial class MediaBindings
         return JsValue.Object(promise);
     }
 
-    // HTML §4.8.11.15 TrackEvent. TrackEventInit.track is (VideoTrack or AudioTrack or TextTrack)?, and
-    // VideoTrack does not exist, so any other object fails the union conversion.
+    // HTML §4.8.11.15 TrackEvent. TrackEventInit.track is (VideoTrack or AudioTrack or TextTrack)?, so any
+    // other object fails the union conversion.
     private static partial Func<TrackEvent> ConstructTrackEvent(JsRealm realm, JsValue[] args)
     {
         var (type, init) = EventsBindings.Arguments(realm, args, "TrackEvent", "TrackEventInit");
@@ -67,6 +73,11 @@ internal static partial class MediaBindings
         if (member.IsNullish)
         {
             return () => new TrackEvent(type, eventInit, (AudioTrack?)null);
+        }
+
+        if (IdlInterfaces.Unwrap<VideoTrack>(member) is { } video)
+        {
+            return () => new TrackEvent(type, eventInit, video);
         }
 
         if (IdlInterfaces.Unwrap<AudioTrack>(member) is { } audio)

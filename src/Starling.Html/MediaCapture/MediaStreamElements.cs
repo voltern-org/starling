@@ -12,6 +12,19 @@ namespace Starling.Html.MediaCapture;
 /// </summary>
 public static class MediaStreamElements
 {
+    /// <summary>Follows the element's selected tracks across source changes and replay.</summary>
+    public static MediaStream Capture(Element element, PixelScope pixels)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(pixels);
+        if (!HtmlMediaElements.IsMedia(element))
+        {
+            throw new ArgumentException("Capture requires a video or audio element.", nameof(element));
+        }
+
+        return MediaElementCapture.Start(element, pixels);
+    }
+
     /// <summary>The element's media provider object. Null when none is set.</summary>
     public static object? SrcObjectOf(Element element) => HtmlMediaElements.AssignedProvider(element) switch
     {
@@ -59,7 +72,7 @@ public static class MediaStreamElements
     {
         private readonly Element _element;
         private readonly List<MediaStreamTrack> _watched = [];
-        private readonly List<MicrophoneMediaStreamTrack> _audio = [];
+        private readonly List<AudioMediaStreamTrack> _audio = [];
         private (int Width, int Height) _lastSize;
 
         public Provider(Element element, MediaStream stream)
@@ -83,7 +96,13 @@ public static class MediaStreamElements
         public (int Width, int Height) VideoSize
             => _lastSize = CurrentVideoFrame(Stream) is { } frame ? (frame.Width, frame.Height) : _lastSize;
 
-        public DecodedImage? CurrentFrame() => CurrentVideoFrame(Stream);
+        public int VideoTrackCount => VideoTracks().Count;
+
+        public (string TrackId, string Label, DecodedImage? Frame) VideoTrackAt(int index)
+        {
+            var track = VideoTracks()[index];
+            return (track.Id, track.Label, track.ReadyState == MediaStreamTrackState.Live ? track.Frame?.Image : null);
+        }
 
         public int AudioTrackCount => _audio.Count;
 
@@ -98,6 +117,9 @@ public static class MediaStreamElements
             Stream.TracksChanged -= OnTracksChanged;
             Unwatch();
         }
+
+        // The stream's video tracks in track set order, ended ones included, as the element lists them.
+        private List<MediaStreamTrack> VideoTracks() => Stream.Tracks.Where(static track => track.Kind == "video").ToList();
 
         private void OnTracksChanged()
         {
@@ -125,9 +147,9 @@ public static class MediaStreamElements
                 track.FrameAdded += OnFrame;
                 track.SourceEnded += OnEnded;
                 _watched.Add(track);
-                if (track is MicrophoneMediaStreamTrack microphone)
+                if (track is AudioMediaStreamTrack audio)
                 {
-                    _audio.Add(microphone);
+                    _audio.Add(audio);
                 }
             }
         }

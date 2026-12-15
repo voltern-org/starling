@@ -36,6 +36,10 @@ public abstract class MediaResource
     /// so it must not change after it is returned.</summary>
     public abstract IReadOnlyList<AudioSpan> AudioSpans { get; }
 
+    /// <summary>False once any response of the resource was opaque (a no-cors cross-origin response). Script must
+    /// not read such content, so a capture of it is silent. May change from true to false while data arrives.</summary>
+    public abstract bool CorsSameOrigin { get; }
+
     /// <summary>True when the resource has an audio track, which the media element lists once it has metadata.</summary>
     public virtual bool HasAudioTrack => AudioSpans.Count > 0;
 

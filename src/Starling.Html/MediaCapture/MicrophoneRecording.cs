@@ -4,7 +4,7 @@ using System.Buffers.Binary;
 namespace Starling.Html.MediaCapture;
 
 /// <summary>
-/// MediaStream Recording: gathers the samples of one microphone track of a stream as a 16-bit PCM WAVE file. The
+/// MediaStream Recording: gathers the samples of one audio track of a stream as a 16-bit PCM WAVE file. The
 /// recording reads the source with its own cursor, from the samples pushed after it starts, at each rendering
 /// update and when data is taken. A disabled track records silence. Every member runs on the page's script thread.
 /// </summary>
@@ -16,7 +16,7 @@ public sealed class MicrophoneRecording
     private const uint OpenSize = uint.MaxValue;
 
     private readonly MediaStream _stream;
-    private readonly MicrophoneMediaStreamTrack _track;
+    private readonly AudioMediaStreamTrack _track;
     private readonly MemoryStream _chunk = new();
     private readonly float[] _scratch;
     private readonly byte[] _pcm;
@@ -24,7 +24,7 @@ public sealed class MicrophoneRecording
     private bool _headerTaken;
     private bool _gathering = true;
 
-    private MicrophoneRecording(MediaStream stream, MicrophoneMediaStreamTrack track)
+    private MicrophoneRecording(MediaStream stream, AudioMediaStreamTrack track)
     {
         _stream = stream;
         _track = track;
@@ -37,7 +37,7 @@ public sealed class MicrophoneRecording
     }
 
     /// <summary>Starts recording <paramref name="track"/>, a live track of <paramref name="stream"/>.</summary>
-    public static MicrophoneRecording Start(MediaStream stream, MicrophoneMediaStreamTrack track)
+    public static MicrophoneRecording Start(MediaStream stream, AudioMediaStreamTrack track)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(track);

@@ -18,6 +18,9 @@ internal sealed class MediaSourceResource(MediaSource source) : MediaResource
 
     public override IReadOnlyList<AudioSpan> AudioSpans => source.View.AudioSpans;
 
+    // Media Source Extensions data comes from script, which could already read it.
+    public override bool CorsSameOrigin => true;
+
     // §5.5.7: the source buffer creates the element's audio track.
     public override bool HasAudioTrack => false;
 

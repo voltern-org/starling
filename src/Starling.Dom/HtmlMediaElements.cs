@@ -39,7 +39,8 @@ public sealed class TimeRanges(IReadOnlyList<(double Start, double End)> ranges)
 
 /// <summary>A fetched and decoded media resource.</summary>
 /// <param name="duration">The length in seconds.</param>
-public sealed class LoadedMedia(double duration) : MediaResource
+/// <param name="corsSameOrigin">False when the response was opaque.</param>
+public sealed class LoadedMedia(double duration, bool corsSameOrigin) : MediaResource
 {
     private readonly IReadOnlyList<AudioSpan> _audioSpans = [];
 
@@ -48,6 +49,8 @@ public sealed class LoadedMedia(double duration) : MediaResource
     public override double Duration { get; } = duration;
 
     public override bool IsComplete => true;
+
+    public override bool CorsSameOrigin { get; } = corsSameOrigin;
 
     public override IReadOnlyList<(double Start, double End)> BufferedRanges { get; } = [(0, duration)];
 
@@ -149,6 +152,8 @@ public static partial class HtmlMediaElements
 
     private sealed class MediaState(Element element)
     {
+        public Action? UpdateCaptures { get; set; }
+
         public ushort NetworkState { get; set; }
 
         public ushort ReadyState { get; set; }
@@ -365,6 +370,7 @@ public static partial class HtmlMediaElements
             for (var i = 0; i < count && host.Tasks.TryDequeue(out var task); i++)
             {
                 task.Step?.Invoke();
+                StateIfAny(task.Target)?.UpdateCaptures?.Invoke();
                 if (task.EventType is { } type)
                 {
                     fire(task.Target, type);
@@ -409,8 +415,10 @@ public static partial class HtmlMediaElements
         }
 
         host.NowMs = nowMs;
+        Captures.TryGetValue(document, out var captures);
         if (host.Playing.Count == 0)
         {
+            PumpCaptures(captures, nowMs);
             PublishVoices(host);
             return false;
         }
@@ -442,6 +450,7 @@ public static partial class HtmlMediaElements
             }
 
             AddPlayed(state, state.Position, next);
+            CapturePlayed(captures, element, state.Position, next);
             state.Position = next;
             changed = true;
             TimeMarchesOn(element, state, host, state.PlaybackRate > 0);
@@ -461,6 +470,7 @@ public static partial class HtmlMediaElements
             }
         }
 
+        PumpCaptures(captures, nowMs);
         PublishVoices(host);
         return changed;
     }
@@ -1498,6 +1508,9 @@ public static partial class HtmlMediaElements
     private static DocumentMedia? HostOf(Element element)
         => element.OwnerDocument is { } document && Hosts.TryGetValue(document, out var host) ? host : null;
 
+    // Capture listeners can run page script. Notify them only at media task boundaries.
+    internal static void ObservePlayback(Element element, Action update) => StateOf(element).UpdateCaptures += update;
+
     private static MediaState StateOf(Element element) => States.GetValue(element, static e => new MediaState(e));
 
     private static MediaState? StateIfAny(Element element) => States.TryGetValue(element, out var state) ? state : null;
@@ -1524,6 +1537,8 @@ public static class HtmlMediaElementMembers
         public MediaError? MediaElementError => HtmlMediaElements.ErrorOf(element);
 
         public AudioTrackList MediaAudioTracks => HtmlMediaElements.AudioTracks(element);
+
+        public VideoTrackList MediaVideoTracks => HtmlMediaElements.VideoTracks(element);
 
         public TextTrackList MediaTextTracks => HtmlMediaElements.TextTracks(element);
 
