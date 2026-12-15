@@ -54,7 +54,12 @@ internal static class Program
         var mcpUrl = ResolveMcpUrl();
         var withInMemorySinks = mcpUrl is not null;
         // A dashboard shows each render worker as its own service, under the trace of the render that started it.
-        var serviceName = args is [RenderWorker.CommandName] ? RenderWorker.ServerName : "starling-headless";
+        var serviceName = args switch
+        {
+            [RenderWorker.CommandName] => RenderWorker.ServerName,
+            [PageWorker.CommandName] => PageWorker.ServerName,
+            _ => "starling-headless",
+        };
         using var telemetry = OtelBootstrap.Initialize(serviceName, withInMemorySinks);
         // The logger factory from Initialize already writes to stderr (console
         // provider) and, when OTEL_EXPORTER_OTLP_ENDPOINT is set, exports log
@@ -136,6 +141,7 @@ internal static class Program
             TokenizeCommand(),
             CompletionCommand(),
             WorkerCommand(),
+            PageWorkerCommand(),
         };
 
         // A bare `starling` shows help, not a missing-command error.
@@ -271,6 +277,13 @@ internal static class Program
     {
         var command = new Command(RenderWorker.CommandName, "Run one render job for a supervising starling process.") { Hidden = true };
         command.SetAction((_, ct) => RenderWorker.RunAsync(s_loggerFactory, ct));
+        return command;
+    }
+
+    private static Command PageWorkerCommand()
+    {
+        var command = new Command(PageWorker.CommandName, "Run one page session for a host process.") { Hidden = true };
+        command.SetAction((_, ct) => PageWorker.RunAsync(s_loggerFactory, ct));
         return command;
     }
 

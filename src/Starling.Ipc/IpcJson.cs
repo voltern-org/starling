@@ -9,6 +9,7 @@ namespace Starling.Ipc;
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DictionaryKeyPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    UseStringEnumConverter = true,
     WriteIndented = false)]
 [JsonSerializable(typeof(IpcEnvelope))]
 [JsonSerializable(typeof(IpcError))]
@@ -39,6 +40,20 @@ namespace Starling.Ipc;
 [JsonSerializable(typeof(RenderedFile))]
 [JsonSerializable(typeof(RenderJobCompleted))]
 [JsonSerializable(typeof(RenderJobFailed))]
+[JsonSerializable(typeof(PageStartRequest))]
+[JsonSerializable(typeof(PageEmpty))]
+[JsonSerializable(typeof(PageNavigateRequest))]
+[JsonSerializable(typeof(PageResizeRequest))]
+[JsonSerializable(typeof(PageScaleRequest))]
+[JsonSerializable(typeof(PagePointRequest))]
+[JsonSerializable(typeof(PageButtonRequest))]
+[JsonSerializable(typeof(PageScrollRequest))]
+[JsonSerializable(typeof(PageTextRequest))]
+[JsonSerializable(typeof(PageKeyRequest))]
+[JsonSerializable(typeof(PageCancelRequest))]
+[JsonSerializable(typeof(IsolatedPageState))]
+[JsonSerializable(typeof(PageFrame))]
+[JsonSerializable(typeof(PageAudioBlock))]
 public partial class IpcJsonContext : JsonSerializerContext;
 
 public static class IpcJson

@@ -2,7 +2,7 @@
 
 Use a page session to open a web page, follow links, type into forms and read the results. Your app can display the page, save an image or [let an agent control it](mcp.md).
 
-Each `Starling.Engine.PageSession` owns one live page. Create a separate session for each tab.
+Each `Starling.Engine.PageSession` owns one live page. Create a separate session for each tab. To run a page in its own process, use an [isolated page session](isolated-page-session.md).
 
 On multicore .NET hosts with just-in-time compilation, Starling prepares shared CSS tables while it parses the first document. For the default renderer, it also initializes text shaping while the first page with body text loads. Custom rendering services keep control of their own font initialization. Cancelling a navigation does not cancel shared initialization.
 
