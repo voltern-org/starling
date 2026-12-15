@@ -829,7 +829,8 @@ public sealed partial class StarlingEngine
         if (fetched.IsOk && fetched.Value is NavigationResponse.Document { Fetched: var document })
         {
             StarlingEngineLog.PhaseDone(_log, "fetch_html", pageSw.ElapsedMilliseconds);
-            var laid = await LayoutDocumentAsync(url, document, navigationStart, pageSw, options, ct, http, ownsHttp, onFirstPaint).ConfigureAwait(false);
+            var documentHttp = ownsHttp ? http : http.CreateDocumentScope(document.FinalUrl);
+            var laid = await LayoutDocumentAsync(url, document, navigationStart, pageSw, options, ct, documentHttp, onFirstPaint).ConfigureAwait(false);
             // A page handed over at its first frame recorded its styles then.
             if (laid.IsOk && options.Tail is not { HandedBack: true })
             {
@@ -856,14 +857,14 @@ public sealed partial class StarlingEngine
             };
     }
 
-    // Owns http when ownsHttp: it goes to the returned page or is disposed here.
+    // The returned page owns the document client. Dispose it here if layout fails.
     // url is the requested URL, which the page reports.
     private async Task<Result<LaidOutPage, RenderError>> LayoutDocumentAsync(
         string url, FetchedDocument fetched, long navigationStart, Stopwatch pageSw, RenderOptions options, CancellationToken ct,
-        StarlingHttpClient http, bool ownsHttp,
+        StarlingHttpClient http,
         Action<LaidOutPage>? onFirstPaint)
     {
-        var httpHandedToPage = false;
+        var resourcesHandedToPage = false;
         try
         {
             var parallel = !OperatingSystem.IsBrowser() && Environment.ProcessorCount > 1
@@ -914,7 +915,6 @@ public sealed partial class StarlingEngine
             // scrollable overflow into it, and the LaidOutPage hands it to
             // the shells / bindings as the single source of scroll truth.
             var scrollState = new Starling.Layout.Scroll.ScrollStateStore();
-            var resourcesHandedToPage = false;
 
             // The ScriptFetcher must outlive the critical phase in progressive
             // mode (the deferred phase reads its scripts and the dynamic runner
@@ -1095,7 +1095,7 @@ public sealed partial class StarlingEngine
                             _layout.Services, root, doc, style, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
                             options.FontSize, staticLayoutInputs, fetched.Status,
                             localStorage: windowState.LocalStorageArea, sessionStorage: windowState.SessionStorageArea,
-                            security, ownsHttp ? http : null, scrollState: scrollState, canvasPixels: canvasPixels);
+                            security, http, scrollState: scrollState, canvasPixels: canvasPixels);
                     }
 
                     // ---- Progressive path: run only parser-blocking scripts, paint,
@@ -1158,7 +1158,6 @@ public sealed partial class StarlingEngine
                             StarlingEngineLog.PostCriticalTiming(_log, injSw.ElapsedMilliseconds,
                                 paintSw.ElapsedMilliseconds,
                                 progressiveHost.HasLayout && progressiveHost.LaidOutVersion == doc.LayoutInvalidationVersion);
-                            httpHandedToPage = ownsHttp;
                             resourcesHandedToPage = true;
 
                             var versionAtPaint = doc.MutationVersion;
@@ -1311,7 +1310,6 @@ public sealed partial class StarlingEngine
                                 liveImages, new LiveFontLoads(new FontFaceFetcher(_loggerFactory, http, client), webFonts, doc, layoutHost, options.WorkQueued), doc, scrollState, layoutHost, windowState, InitialRefresh(doc, refreshInitiator, windowState.History),
                                 (refresh, nowMs) => PendingRefresh(doc, refreshInitiator, windowState.History, refresh, nowMs));
                             livePage.AttachScripting(scripting);
-                            httpHandedToPage = ownsHttp;
                             resourcesHandedToPage = true;
                             return Result<LaidOutPage, RenderError>.Ok(livePage);
                         }
@@ -1342,7 +1340,6 @@ public sealed partial class StarlingEngine
                     }
 
                     var page = BuildPage();
-                    httpHandedToPage = ownsHttp;
                     resourcesHandedToPage = true;
                     return Result<LaidOutPage, RenderError>.Ok(page);
                 }
@@ -1372,9 +1369,7 @@ public sealed partial class StarlingEngine
         }
         finally
         {
-            // Dispose only a client we minted here and didn't hand to the page.
-            // A caller-supplied shared client is never disposed here.
-            if (ownsHttp && !httpHandedToPage)
+            if (!resourcesHandedToPage)
             {
                 http.Dispose();
             }

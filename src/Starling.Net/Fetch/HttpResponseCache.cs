@@ -86,7 +86,13 @@ internal sealed class HttpResponseCache : IDisposable
         }
     }
 
-    internal readonly record struct Probe(string Key, Site? Site, long Generation, Entry? Validator, HttpStreamResponse? Hit);
+    internal readonly record struct Probe(string Key, Site? Site, long Generation, Entry? Validator, HttpStreamResponse? Hit)
+    {
+        public bool ConflictsWith(HttpStreamResponse response) => response.StatusCode == 304 && Validator is not null
+            && response.Headers.GetSingle("ETag") is { } tag
+            && (!EntityTag.TryParse(tag, out var updated) || !EntityTag.TryParse(Validator.Headers.GetSingle("ETag"), out var stored)
+                || updated.Tag != stored.Tag || (!updated.IsWeak && stored.IsWeak));
+    }
 
     public Probe Lookup(HttpRequest request, Site? site, RequestCache mode)
     {
@@ -176,7 +182,8 @@ internal sealed class HttpResponseCache : IDisposable
         var headers = validated ? Merge(previous!.Headers, response.Headers) : response.Headers;
         var now = _clock.GetUtcNow();
         var date = Date(headers, "Date") ?? now;
-        var age = uint.TryParse(headers.GetSingle("Age"), CultureInfo.InvariantCulture, out var seconds) ? seconds : 0;
+        var age = headers.GetFirst("Age") is not { } value ? 0
+            : uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) ? seconds : uint.MaxValue;
         var delay = Stopwatch.GetElapsedTime(response.RequestStart, response.ResponseStart);
         var correctedAge = TimeSpan.FromSeconds(age) + delay;
         var control = Directives(headers);

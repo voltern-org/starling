@@ -408,7 +408,7 @@ public sealed partial class StarlingHttpClient
                 var hop = new HttpRequest(_method, Current, HopHeaders(), _body ?? default);
                 client.PrepareHeaders(hop, CredentialsIncluded);
                 var cache = client._responses.Value;
-                var partition = request.TopLevelSite ?? Site.Of(navigation ? Origin.Of(Current) : request.Origin);
+                var partition = client._documentSite ?? request.TopLevelSite ?? Site.Of(navigation ? Origin.Of(Current) : request.Origin);
                 var lookup = cache.Lookup(hop, partition, request.Cache);
                 var response = lookup.Hit;
                 if (response is null)
@@ -419,6 +419,16 @@ public sealed partial class StarlingHttpClient
                     }
 
                     var sent = await client.SendStreamAsync(hop, CredentialsIncluded, ct).ConfigureAwait(false);
+                    if (sent.IsOk && lookup.ConflictsWith(sent.Value))
+                    {
+                        // A different entity tag cannot identify the stored body (RFC 9111 §4.3.4).
+                        await sent.Value.DisposeAsync().ConfigureAwait(false);
+                        hop.Headers.RemoveAll("If-None-Match");
+                        hop.Headers.RemoveAll("If-Modified-Since");
+                        lookup = lookup with { Validator = null };
+                        sent = await client.SendStreamAsync(hop, CredentialsIncluded, ct).ConfigureAwait(false);
+                    }
+
                     if (sent.IsErr)
                     {
                         return Transport(sent.Error);

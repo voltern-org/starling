@@ -45,6 +45,7 @@ public sealed partial class StarlingHttpClient : IDisposable
     private readonly CancellationToken _scopeLifetime;
     private readonly ILogger _log;
     private readonly Lazy<HttpResponseCache> _responses;
+    private readonly Site? _documentSite;
     private volatile bool _disposed;
 
     public StarlingHttpClient() : this(new StarlingHttpClientOptions()) { }
@@ -89,11 +90,15 @@ public sealed partial class StarlingHttpClient : IDisposable
     internal StarlingHttpClient? CreateRequestScope(StarlingHttpClientOptions options)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return ReferenceEquals(_options, options) ? new StarlingHttpClient(this) : null;
+        return ReferenceEquals(_options, options) ? new StarlingHttpClient(this, _documentSite) : null;
     }
 
-    private StarlingHttpClient(StarlingHttpClient document)
+    // An outgoing document can still fetch while its replacement loads in another partition.
+    internal StarlingHttpClient CreateDocumentScope(StarlingUrl url) => new(this, Site.Of(global::Starling.Url.Origin.Of(url)));
+
+    private StarlingHttpClient(StarlingHttpClient document, Site? documentSite)
     {
+        _documentSite = documentSite;
         _options = document._options;
         _responses = document._responses;
         _log = document._log;
