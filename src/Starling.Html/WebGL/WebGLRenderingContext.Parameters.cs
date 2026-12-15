@@ -128,6 +128,8 @@ public sealed partial class WebGLRenderingContext
                 return gl.MipmapHint;
             case VertexArrayBinding when _vertexArrayObject is not null:
                 return _vertexArray == _defaultVertexArray ? null : _vertexArray;
+            case GLExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT when _anisotropic is not null:
+                return (double)MaxAnisotropy;
             case FragmentShaderDerivativeHint when _standardDerivatives is not null:
                 return gl.DerivativeHint;
             case GL.PACK_ALIGNMENT:
@@ -200,6 +202,8 @@ public sealed partial class WebGLRenderingContext
             GL.RGB => (8, 0),
             _ => (0, 0),
         };
-        return (bits, alpha, DepthTarget() is null ? 0 : 16, StencilTarget() is null ? 0 : 8);
+        // WEBGL_depth_texture: a DEPTH_STENCIL attachment has at least 24 depth bits.
+        var depthBits = DepthTarget() is null ? 0 : _framebuffer.Attachments.ContainsKey(GL.DEPTH_STENCIL_ATTACHMENT) ? 24 : 16;
+        return (bits, alpha, depthBits, StencilTarget() is null ? 0 : 8);
     }
 }

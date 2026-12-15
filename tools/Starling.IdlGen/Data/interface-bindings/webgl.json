@@ -71,6 +71,42 @@
     {
       "name": "ANGLE_instanced_arrays",
       "implementation": "AngleInstancedArrays"
+    },
+    {
+      "name": "OES_texture_float",
+      "implementation": "OesTextureFloat"
+    },
+    {
+      "name": "OES_texture_float_linear",
+      "implementation": "OesTextureFloatLinear"
+    },
+    {
+      "name": "WEBGL_color_buffer_float",
+      "implementation": "WebglColorBufferFloat"
+    },
+    {
+      "name": "EXT_float_blend",
+      "implementation": "ExtFloatBlend"
+    },
+    {
+      "name": "OES_texture_half_float",
+      "implementation": "OesTextureHalfFloat"
+    },
+    {
+      "name": "OES_texture_half_float_linear",
+      "implementation": "OesTextureHalfFloatLinear"
+    },
+    {
+      "name": "EXT_color_buffer_half_float",
+      "implementation": "ExtColorBufferHalfFloat"
+    },
+    {
+      "name": "WEBGL_depth_texture",
+      "implementation": "WebglDepthTexture"
+    },
+    {
+      "name": "EXT_texture_filter_anisotropic",
+      "implementation": "ExtTextureFilterAnisotropic"
     }
   ],
   "extensions": [],

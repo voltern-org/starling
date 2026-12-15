@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers.Binary;
 using System.Numerics;
 using Starling.Common.Image;
 using Starling.Dom;
@@ -139,10 +140,43 @@ public sealed partial class WebGLRenderingContext
         return texture;
     }
 
-    public void TexParameterf(int target, int pname, float param) => TexParameteri(target, pname, (int)param);
+    public void TexParameterf(int target, int pname, float param)
+    {
+        if (pname == GLExt.TEXTURE_MAX_ANISOTROPY_EXT && _anisotropic is not null)
+        {
+            SetMaxAnisotropy(target, param);
+            return;
+        }
+
+        TexParameteri(target, pname, (int)param);
+    }
+
+    // EXT_texture_filter_anisotropic: the value keeps what the page set; the
+    // sampler limits it to MAX_TEXTURE_MAX_ANISOTROPY_EXT.
+    private void SetMaxAnisotropy(int target, float value)
+    {
+        if (TextureForParameter(target) is not { } texture)
+        {
+            return;
+        }
+
+        if (!(value >= 1))
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        texture.MaxAnisotropy = value;
+    }
 
     public void TexParameteri(int target, int pname, int param)
     {
+        if (pname == GLExt.TEXTURE_MAX_ANISOTROPY_EXT && _anisotropic is not null)
+        {
+            SetMaxAnisotropy(target, param);
+            return;
+        }
+
         if (TextureForParameter(target) is not { } texture)
         {
             return;
@@ -195,6 +229,8 @@ public sealed partial class WebGLRenderingContext
                 return texture.WrapS;
             case GL.TEXTURE_WRAP_T:
                 return texture.WrapT;
+            case GLExt.TEXTURE_MAX_ANISOTROPY_EXT when _anisotropic is not null:
+                return (double)texture.MaxAnisotropy;
             default:
                 Error(GL.INVALID_ENUM);
                 return null;
@@ -220,21 +256,31 @@ public sealed partial class WebGLRenderingContext
             return 0;
         }
 
-        if (ChannelsOf(format) == 0 || type is not (GL.UNSIGNED_BYTE or GL.UNSIGNED_SHORT_5_6_5 or GL.UNSIGNED_SHORT_4_4_4_4 or GL.UNSIGNED_SHORT_5_5_5_1))
+        var depth = IsDepthFormat(format);
+        if ((ChannelsOf(format) == 0 && !depth) || !IsTextureType(type))
         {
             Error(GL.INVALID_ENUM);
             return 0;
         }
 
         if (level < 0 || level > MaxLevel || width < 0 || height < 0 || width > MaxSize >> level || height > MaxSize >> level || border != 0
-            || (target != GL.TEXTURE_2D && width != height) || ChannelsOf(internalformat) == 0)
+            || (target != GL.TEXTURE_2D && width != height) || (ChannelsOf(internalformat) == 0 && !IsDepthFormat(internalformat)))
         {
             Error(GL.INVALID_VALUE);
             return 0;
         }
 
         if (internalformat != format || (type == GL.UNSIGNED_SHORT_5_6_5 && format != GL.RGB)
-            || (type is GL.UNSIGNED_SHORT_4_4_4_4 or GL.UNSIGNED_SHORT_5_5_5_1 && format != GL.RGBA))
+            || (type is GL.UNSIGNED_SHORT_4_4_4_4 or GL.UNSIGNED_SHORT_5_5_5_1 && format != GL.RGBA)
+            || depth != IsDepthType(type)
+            || (type == GLExt.UNSIGNED_INT_24_8_WEBGL) != (format == GL.DEPTH_STENCIL))
+        {
+            Error(GL.INVALID_OPERATION);
+            return 0;
+        }
+
+        // WEBGL_depth_texture: a depth texture has one 2D level.
+        if (depth && (target != GL.TEXTURE_2D || level != 0))
         {
             Error(GL.INVALID_OPERATION);
             return 0;
@@ -247,12 +293,33 @@ public sealed partial class WebGLRenderingContext
             return 0;
         }
 
-        return type == GL.UNSIGNED_BYTE ? ChannelsOf(format) : 2;
+        return BytesPerPixel(format, type);
     }
+
+    // OES_texture_float adds FLOAT to the texel types, OES_texture_half_float
+    // adds HALF_FLOAT_OES and WEBGL_depth_texture adds the depth types.
+    private bool IsTextureType(int type) =>
+        type is GL.UNSIGNED_BYTE or GL.UNSIGNED_SHORT_5_6_5 or GL.UNSIGNED_SHORT_4_4_4_4 or GL.UNSIGNED_SHORT_5_5_5_1
+        || (type == GL.FLOAT && _textureFloat is not null)
+        || (type == GLExt.HALF_FLOAT_OES && _textureHalfFloat is not null)
+        || (IsDepthType(type) && _depthTexture is not null);
+
+    private static bool IsDepthType(int type) => type is GL.UNSIGNED_SHORT or GL.UNSIGNED_INT or GLExt.UNSIGNED_INT_24_8_WEBGL;
+
+    private bool IsDepthFormat(int format) => format is GL.DEPTH_COMPONENT or GL.DEPTH_STENCIL && _depthTexture is not null;
+
+    private static int BytesPerPixel(int format, int type) => type switch
+    {
+        GL.UNSIGNED_BYTE => ChannelsOf(format),
+        GL.FLOAT => ChannelsOf(format) * 4,
+        GLExt.HALF_FLOAT_OES => ChannelsOf(format) * 2,
+        GL.UNSIGNED_INT or GLExt.UNSIGNED_INT_24_8_WEBGL => 4,
+        _ => 2,
+    };
 
     private bool StoreImage(WebGLTexture texture, int face, int level, WebGLImage image)
     {
-        var lease = _host.Pixels.TryLease(image, (long)image.Width * image.Height * 4);
+        var lease = _host.Pixels.TryLease(image, image.Bytes);
         if (lease is null && image.Width * image.Height > 0)
         {
             Error(GL.OUT_OF_MEMORY);
@@ -275,8 +342,15 @@ public sealed partial class WebGLRenderingContext
             return;
         }
 
+        // WEBGL_depth_texture: a depth texture starts empty.
+        if (kind != WebGLArrayKind.Unknown && IsDepthFormat(format))
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
         var image = WebGLImage.ForTexture(width, height, format, type);
-        if (kind != WebGLArrayKind.Unknown && !Unpack(pixels, kind, width, height, format, type, bytesPerPixel, image.Color!, width, 0, 0))
+        if (kind != WebGLArrayKind.Unknown && !Unpack(pixels, kind, width, height, format, type, bytesPerPixel, image, 0, 0))
         {
             return;
         }
@@ -297,8 +371,7 @@ public sealed partial class WebGLRenderingContext
             return;
         }
 
-        var bytesPerPixel = type == GL.UNSIGNED_BYTE ? ChannelsOf(format) : 2;
-        Unpack(pixels, kind, width, height, format, type, bytesPerPixel, image.Color!, image.Width, xoffset, yoffset);
+        Unpack(pixels, kind, width, height, format, type, BytesPerPixel(format, type), image, xoffset, yoffset);
     }
 
     private WebGLImage? SubImageTarget(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type)
@@ -308,7 +381,14 @@ public sealed partial class WebGLRenderingContext
             return null;
         }
 
-        if (ChannelsOf(format) == 0 || type is not (GL.UNSIGNED_BYTE or GL.UNSIGNED_SHORT_5_6_5 or GL.UNSIGNED_SHORT_4_4_4_4 or GL.UNSIGNED_SHORT_5_5_5_1))
+        // WEBGL_depth_texture: a depth texture takes no sub-image.
+        if (IsDepthFormat(format))
+        {
+            Error(GL.INVALID_OPERATION);
+            return null;
+        }
+
+        if (ChannelsOf(format) == 0 || !IsTextureType(type))
         {
             Error(GL.INVALID_ENUM);
             return null;
@@ -342,9 +422,14 @@ public sealed partial class WebGLRenderingContext
         return image;
     }
 
-    private bool Unpack(ReadOnlySpan<byte> source, WebGLArrayKind kind, int width, int height, int format, int type, int bytesPerPixel, byte[] target, int targetWidth, int x0, int y0)
+    private bool Unpack(ReadOnlySpan<byte> source, WebGLArrayKind kind, int width, int height, int format, int type, int bytesPerPixel, WebGLImage image, int x0, int y0)
     {
-        var expected = type == GL.UNSIGNED_BYTE ? kind is WebGLArrayKind.Uint8 or WebGLArrayKind.Uint8Clamped : kind == WebGLArrayKind.Uint16;
+        var expected = type switch
+        {
+            GL.UNSIGNED_BYTE => kind is WebGLArrayKind.Uint8 or WebGLArrayKind.Uint8Clamped,
+            GL.FLOAT => kind == WebGLArrayKind.Float32,
+            _ => kind == WebGLArrayKind.Uint16,
+        };
         if (!expected)
         {
             Error(GL.INVALID_OPERATION);
@@ -364,6 +449,33 @@ public sealed partial class WebGLRenderingContext
             return false;
         }
 
+        var targetWidth = image.Width;
+        if (image.Floats is { } floats)
+        {
+            Span<float> texel = stackalloc float[4];
+            for (var row = 0; row < height; row++)
+            {
+                var sourceRow = Gl.UnpackFlipY ? height - 1 - row : row;
+                for (var x = 0; x < width; x++)
+                {
+                    DecodeFloat(source.Slice(sourceRow * stride + x * bytesPerPixel, bytesPerPixel), format, type, texel);
+                    if (Gl.UnpackPremultiplyAlpha)
+                    {
+                        (texel[0], texel[1], texel[2]) = (texel[0] * texel[3], texel[1] * texel[3], texel[2] * texel[3]);
+                    }
+
+                    var at = ((y0 + row) * targetWidth + x0 + x) * 4;
+                    for (var c = 0; c < 4; c++)
+                    {
+                        floats[at + c] = image.Store(texel[c]);
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        var target = image.Color!;
         Span<byte> rgba = stackalloc byte[4];
         for (var row = 0; row < height; row++)
         {
@@ -417,6 +529,26 @@ public sealed partial class WebGLRenderingContext
             _ => ((byte)0, (byte)0, (byte)0, pixel[0]),
         };
     }
+
+    // One FLOAT or HALF_FLOAT_OES source pixel as the RGBA that sampling
+    // reads (OpenGL ES 2.0 table 3.12).
+    private static void DecodeFloat(ReadOnlySpan<byte> pixel, int format, int type, Span<float> rgba)
+    {
+        var size = type == GL.FLOAT ? 4 : 2;
+        var first = ReadFloat(pixel, 0, size);
+        (rgba[0], rgba[1], rgba[2], rgba[3]) = format switch
+        {
+            GL.RGBA => (first, ReadFloat(pixel, 1, size), ReadFloat(pixel, 2, size), ReadFloat(pixel, 3, size)),
+            GL.RGB => (first, ReadFloat(pixel, 1, size), ReadFloat(pixel, 2, size), 1f),
+            GL.LUMINANCE_ALPHA => (first, first, first, ReadFloat(pixel, 1, size)),
+            GL.LUMINANCE => (first, first, first, 1f),
+            _ => (0f, 0f, 0f, first),
+        };
+    }
+
+    private static float ReadFloat(ReadOnlySpan<byte> pixel, int index, int size) => size == 4
+        ? BinaryPrimitives.ReadSingleLittleEndian(pixel[(index * 4)..])
+        : (float)BinaryPrimitives.ReadHalfLittleEndian(pixel[(index * 2)..]);
 
     private static byte Scale(int value, int max) => (byte)((value * 255 + max / 2) / max);
 
@@ -473,10 +605,16 @@ public sealed partial class WebGLRenderingContext
             return;
         }
 
+        if (IsDepthFormat(format))
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
         var image = WebGLImage.ForTexture(width, height, format, type);
         if (source is not null)
         {
-            CopyFrom(source, image.Color!, width, 0, 0, format, type);
+            CopyFrom(source, image, 0, 0, format, type);
         }
 
         StoreImage(texture!, face, level, image);
@@ -492,14 +630,15 @@ public sealed partial class WebGLRenderingContext
         var (width, height) = (source?.Width ?? 0, source?.Height ?? 0);
         if (SubImageTarget(target, level, xoffset, yoffset, width, height, format, type) is { } image && source is not null)
         {
-            CopyFrom(source, image.Color!, image.Width, xoffset, yoffset, format, type);
+            CopyFrom(source, image, xoffset, yoffset, format, type);
         }
     }
 
     // WebGL 1.0 §5.14.8: the first source row is the top of a DOM image,
     // unless UNPACK_FLIP_Y_WEBGL is set.
-    private void CopyFrom(DecodedImage source, byte[] target, int targetWidth, int x0, int y0, int format, int type)
+    private void CopyFrom(DecodedImage source, WebGLImage image, int x0, int y0, int format, int type)
     {
+        var targetWidth = image.Width;
         using var reader = source.BorrowPixels();
         var pixels = reader.Pixels.Span;
         Span<byte> rgba = stackalloc byte[4];
@@ -514,8 +653,20 @@ public sealed partial class WebGLRenderingContext
                     Premultiply(rgba);
                 }
 
-                Encode(rgba, format, type);
-                rgba.CopyTo(target.AsSpan(((y0 + row) * targetWidth + x0 + x) * 4));
+                var at = ((y0 + row) * targetWidth + x0 + x) * 4;
+                if (image.Floats is { } floats)
+                {
+                    Encode(rgba, format, GL.UNSIGNED_BYTE);
+                    for (var c = 0; c < 4; c++)
+                    {
+                        floats[at + c] = image.Store(rgba[c] / 255f);
+                    }
+                }
+                else
+                {
+                    Encode(rgba, format, type);
+                    rgba.CopyTo(image.Color.AsSpan(at));
+                }
             }
         }
     }
@@ -534,7 +685,7 @@ public sealed partial class WebGLRenderingContext
         var faces = texture.Faces;
         foreach (var levels in faces)
         {
-            if (levels[0] is not { } base0 || !BitOperations.IsPow2(Math.Max(base0.Width, 1)) || !BitOperations.IsPow2(Math.Max(base0.Height, 1))
+            if (levels[0] is not { Depth: null } base0 || !BitOperations.IsPow2(Math.Max(base0.Width, 1)) || !BitOperations.IsPow2(Math.Max(base0.Height, 1))
                 || base0.Width != faces[0][0]!.Width || base0.Format != faces[0][0]!.Format)
             {
                 Error(GL.INVALID_OPERATION);
@@ -549,26 +700,56 @@ public sealed partial class WebGLRenderingContext
             {
                 var (width, height) = (Math.Max(1, parent.Width / 2), Math.Max(1, parent.Height / 2));
                 var child = WebGLImage.ForTexture(width, height, parent.Format, parent.Type);
-                var (color, source) = (child.Color!, parent.Color!);
-                for (var y = 0; y < height; y++)
+                if (parent.Floats is { } parentFloats)
                 {
-                    for (var x = 0; x < width; x++)
-                    {
-                        for (var c = 0; c < 4; c++)
-                        {
-                            var (x0, y0) = (Math.Min(2 * x, parent.Width - 1), Math.Min(2 * y, parent.Height - 1));
-                            var (x1, y1) = (Math.Min(2 * x + 1, parent.Width - 1), Math.Min(2 * y + 1, parent.Height - 1));
-                            var sum = source[(y0 * parent.Width + x0) * 4 + c] + source[(y0 * parent.Width + x1) * 4 + c]
-                                + source[(y1 * parent.Width + x0) * 4 + c] + source[(y1 * parent.Width + x1) * 4 + c];
-                            color[(y * width + x) * 4 + c] = (byte)((sum + 2) / 4);
-                        }
-                    }
+                    Downsample(parentFloats, parent.Width, parent.Height, child);
+                }
+                else
+                {
+                    Downsample(parent.Color!, parent.Width, parent.Height, child.Color!, width, height);
                 }
 
                 level++;
                 if (!StoreImage(texture, Array.IndexOf(faces, levels), level, child))
                 {
                     return;
+                }
+            }
+        }
+    }
+
+    // A 2×2 box filter; a side of 1 repeats its last texel.
+    private static void Downsample(byte[] source, int sourceWidth, int sourceHeight, byte[] color, int width, int height)
+    {
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var (x0, y0) = (Math.Min(2 * x, sourceWidth - 1), Math.Min(2 * y, sourceHeight - 1));
+                var (x1, y1) = (Math.Min(2 * x + 1, sourceWidth - 1), Math.Min(2 * y + 1, sourceHeight - 1));
+                for (var c = 0; c < 4; c++)
+                {
+                    var sum = source[(y0 * sourceWidth + x0) * 4 + c] + source[(y0 * sourceWidth + x1) * 4 + c]
+                        + source[(y1 * sourceWidth + x0) * 4 + c] + source[(y1 * sourceWidth + x1) * 4 + c];
+                    color[(y * width + x) * 4 + c] = (byte)((sum + 2) / 4);
+                }
+            }
+        }
+    }
+
+    private static void Downsample(float[] source, int sourceWidth, int sourceHeight, WebGLImage target)
+    {
+        var (color, width, height) = (target.Floats!, target.Width, target.Height);
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var (x0, y0) = (Math.Min(2 * x, sourceWidth - 1), Math.Min(2 * y, sourceHeight - 1));
+                var (x1, y1) = (Math.Min(2 * x + 1, sourceWidth - 1), Math.Min(2 * y + 1, sourceHeight - 1));
+                for (var c = 0; c < 4; c++)
+                {
+                    color[(y * width + x) * 4 + c] = target.Store((source[(y0 * sourceWidth + x0) * 4 + c] + source[(y0 * sourceWidth + x1) * 4 + c]
+                        + source[(y1 * sourceWidth + x0) * 4 + c] + source[(y1 * sourceWidth + x1) * 4 + c]) / 4);
                 }
             }
         }
@@ -622,6 +803,13 @@ public sealed partial class WebGLRenderingContext
             return;
         }
 
+        // A float or depth texture is not a copy target.
+        if (image.Color is null)
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
         if (ReadSource(image.Format) is not { } source)
         {
             return;
@@ -651,7 +839,9 @@ public sealed partial class WebGLRenderingContext
             return null;
         }
 
-        if (format is GL.RGBA or GL.ALPHA or GL.LUMINANCE_ALPHA && !source.HasAlpha)
+        // A copy converts between fixed-point images only; a float color
+        // buffer has no fixed-point texture to copy into.
+        if ((format is GL.RGBA or GL.ALPHA or GL.LUMINANCE_ALPHA && !source.HasAlpha) || source.Floats is not null)
         {
             Error(GL.INVALID_OPERATION);
             return null;
@@ -715,7 +905,9 @@ public sealed partial class WebGLRenderingContext
 
     public void RenderbufferStorage(int target, int internalformat, int width, int height)
     {
-        if (target != GL.RENDERBUFFER || internalformat is not (GL.RGBA4 or GL.RGB565 or GL.RGB5_A1 or GL.DEPTH_COMPONENT16 or GL.STENCIL_INDEX8 or GL.DEPTH_STENCIL))
+        var floatFormat = (internalformat == GLExt.RGBA32F_EXT && _colorBufferFloat is not null)
+            || (internalformat is GLExt.RGBA16F_EXT or GLExt.RGB16F_EXT && _colorBufferHalfFloat is not null);
+        if (target != GL.RENDERBUFFER || !(internalformat is GL.RGBA4 or GL.RGB565 or GL.RGB5_A1 or GL.DEPTH_COMPONENT16 or GL.STENCIL_INDEX8 or GL.DEPTH_STENCIL || floatFormat))
         {
             Error(GL.INVALID_ENUM);
             return;
@@ -734,7 +926,7 @@ public sealed partial class WebGLRenderingContext
         }
 
         var image = WebGLImage.ForRenderbuffer(width, height, internalformat);
-        var lease = _host.Pixels.TryLease(image, (long)width * height * 4);
+        var lease = _host.Pixels.TryLease(image, image.Bytes);
         if (lease is null && width * height > 0)
         {
             Error(GL.OUT_OF_MEMORY);
@@ -769,6 +961,9 @@ public sealed partial class WebGLRenderingContext
             GL.RGB5_A1 => (5, 5, 5, 1, 0, 0),
             GL.DEPTH_COMPONENT16 => (0, 0, 0, 0, 16, 0),
             GL.STENCIL_INDEX8 => (0, 0, 0, 0, 0, 8),
+            GLExt.RGBA32F_EXT => (32, 32, 32, 32, 0, 0),
+            GLExt.RGBA16F_EXT => (16, 16, 16, 16, 0, 0),
+            GLExt.RGB16F_EXT => (16, 16, 16, 0, 0, 0),
             _ => (0, 0, 0, 0, 24, 8),
         };
         switch (pname)
@@ -972,6 +1167,8 @@ public sealed partial class WebGLRenderingContext
                 return texture.Level;
             case GL.FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE when value is WebGLAttachment.Texture texture:
                 return texture.Tex.Target == GL.TEXTURE_CUBE_MAP ? CubeFaces[texture.Face] : 0;
+            case GLExt.FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT when value is not null && UnclampedColors:
+                return value.Image?.Floats is not null ? GL.FLOAT : GLExt.UNSIGNED_NORMALIZED_EXT;
             default:
                 Error(value is null ? GL.INVALID_OPERATION : GL.INVALID_ENUM);
                 return null;
@@ -1014,10 +1211,12 @@ public sealed partial class WebGLRenderingContext
 
             var fits = point switch
             {
+                // WEBGL_color_buffer_float, which OES_texture_float enables:
+                // a float texture renders only as RGBA.
                 GL.COLOR_ATTACHMENT0 => attachment is WebGLAttachment.Texture
-                    ? image.Format is GL.RGBA or GL.RGB
-                    : image.Format is GL.RGBA4 or GL.RGB565 or GL.RGB5_A1,
-                GL.DEPTH_ATTACHMENT => image.Format == GL.DEPTH_COMPONENT16,
+                    ? image.Format is GL.RGBA || (image.Format == GL.RGB && image.Floats is null)
+                    : image.Format is GL.RGBA4 or GL.RGB565 or GL.RGB5_A1 or GLExt.RGBA32F_EXT or GLExt.RGBA16F_EXT or GLExt.RGB16F_EXT,
+                GL.DEPTH_ATTACHMENT => image.Format is GL.DEPTH_COMPONENT16 or GL.DEPTH_COMPONENT,
                 GL.STENCIL_ATTACHMENT => image.Format == GL.STENCIL_INDEX8,
                 _ => image.Format == GL.DEPTH_STENCIL,
             };
@@ -1083,14 +1282,18 @@ public sealed partial class WebGLRenderingContext
             return;
         }
 
-        if (format != GL.RGBA || type != GL.UNSIGNED_BYTE || kind != WebGLArrayKind.Uint8)
+        if (!FramebufferComplete())
         {
-            Error(GL.INVALID_OPERATION);
             return;
         }
 
-        if (!FramebufferComplete())
+        // WEBGL_color_buffer_float: a float color buffer reads as RGBA FLOAT
+        // into a Float32Array, a fixed-point one as RGBA UNSIGNED_BYTE.
+        var floats = ColorTarget()?.Floats is not null;
+        var allowed = floats ? type == GL.FLOAT && kind == WebGLArrayKind.Float32 : type == GL.UNSIGNED_BYTE && kind == WebGLArrayKind.Uint8;
+        if (format != GL.RGBA || !allowed)
         {
+            Error(GL.INVALID_OPERATION);
             return;
         }
 
@@ -1100,8 +1303,9 @@ public sealed partial class WebGLRenderingContext
             return;
         }
 
-        var stride = Align(width * 4, Gl.PackAlignment);
-        if (width > 0 && height > 0 && (long)stride * (height - 1) + width * 4 > pixels.Length)
+        var pixelBytes = floats ? 16 : 4;
+        var stride = Align(width * pixelBytes, Gl.PackAlignment);
+        if (width > 0 && height > 0 && (long)stride * (height - 1) + width * pixelBytes > pixels.Length)
         {
             Error(GL.INVALID_OPERATION);
             return;
@@ -1121,6 +1325,16 @@ public sealed partial class WebGLRenderingContext
                 var sx = x + column;
                 if (sx < 0 || sx >= source.Width)
                 {
+                    continue;
+                }
+
+                if (source.Floats is { } texels)
+                {
+                    for (var c = 0; c < 4; c++)
+                    {
+                        BinaryPrimitives.WriteSingleLittleEndian(pixels[(row * stride + column * 16 + c * 4)..], texels[(sy * source.Width + sx) * 4 + c]);
+                    }
+
                     continue;
                 }
 

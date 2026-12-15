@@ -413,7 +413,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
     }
 
     public void BlendColor(float red, float green, float blue, float alpha) =>
-        Gl.BlendColor = [Math.Clamp(red, 0, 1), Math.Clamp(green, 0, 1), Math.Clamp(blue, 0, 1), Math.Clamp(alpha, 0, 1)];
+        Gl.BlendColor = UnclampedColors ? [red, green, blue, alpha] : [Math.Clamp(red, 0, 1), Math.Clamp(green, 0, 1), Math.Clamp(blue, 0, 1), Math.Clamp(alpha, 0, 1)];
 
     public void BlendEquation(int mode) => BlendEquationSeparate(mode, mode);
 
@@ -460,7 +460,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
         or GL.ONE_MINUS_CONSTANT_COLOR or GL.CONSTANT_ALPHA or GL.ONE_MINUS_CONSTANT_ALPHA || (source && factor == GL.SRC_ALPHA_SATURATE);
 
     public void ClearColor(float red, float green, float blue, float alpha) =>
-        Gl.ClearColor = [Math.Clamp(red, 0, 1), Math.Clamp(green, 0, 1), Math.Clamp(blue, 0, 1), Math.Clamp(alpha, 0, 1)];
+        Gl.ClearColor = UnclampedColors ? [red, green, blue, alpha] : [Math.Clamp(red, 0, 1), Math.Clamp(green, 0, 1), Math.Clamp(blue, 0, 1), Math.Clamp(alpha, 0, 1)];
 
     public void ClearDepth(float depth) => Gl.ClearDepth = Math.Clamp(depth, 0, 1);
 

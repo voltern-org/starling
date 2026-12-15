@@ -129,6 +129,9 @@ public sealed class WebGLTexture : WebGLObject
     internal int WrapS { get; set; } = GL.REPEAT;
 
     internal int WrapT { get; set; } = GL.REPEAT;
+
+    /// <summary>EXT_texture_filter_anisotropic TEXTURE_MAX_ANISOTROPY_EXT, at least 1.</summary>
+    internal float MaxAnisotropy { get; set; } = 1;
 }
 
 /// <summary>WebGL 1.0 §5.7 <c>WebGLRenderbuffer</c>.</summary>

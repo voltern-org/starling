@@ -14,6 +14,15 @@ Starling implements the WebGL 1.0 `WebGLRenderingContext` on the CPU. `getContex
 | `EXT_blend_minmax` | `blendEquation` and `blendEquationSeparate` accept `MIN_EXT` and `MAX_EXT`. |
 | `OES_element_index_uint` | `drawElements` accepts `UNSIGNED_INT` indices. |
 | `OES_vertex_array_object` | A vertex array object holds the attribute arrays, their divisors and the element array buffer. Current attribute values stay context state. `isVertexArrayOES` is true once an object has been bound. Deleting a buffer detaches it only from the bound vertex array. |
+| `OES_texture_float` | `texImage2D` and `texSubImage2D` accept `FLOAT` with a `Float32Array` or a DOM source. Float texels keep their values unclamped. A float texture filters only with `NEAREST` or `NEAREST_MIPMAP_NEAREST`; with another filter it is incomplete. An `RGBA` float texture is a complete color attachment. Shader output into it is not clamped, and `readPixels` reads it as `RGBA` `FLOAT` into a `Float32Array`. Enabling it also enables `WEBGL_color_buffer_float` and `EXT_float_blend`. |
+| `OES_texture_float_linear` | Float textures accept every filter. |
+| `WEBGL_color_buffer_float` | `renderbufferStorage` accepts `RGBA32F_EXT`. `clearColor` and `blendColor` keep values outside [0, 1]; a fixed-point buffer clamps them when it uses them. `getFramebufferAttachmentParameter` answers `FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT` with `FLOAT` or `UNSIGNED_NORMALIZED_EXT`. |
+| `EXT_float_blend` | Draws blend into 32-bit float color buffers without clamping. Without it, such a draw records `INVALID_OPERATION`. |
+| `OES_texture_half_float` | `texImage2D` and `texSubImage2D` accept `HALF_FLOAT_OES` with a `Uint16Array` or a DOM source. Texels, render output, clears and blends into half-float images round to half precision. Filtering follows the float texture rule. Enabling it also enables `EXT_color_buffer_half_float`. |
+| `OES_texture_half_float_linear` | Half-float textures accept every filter. |
+| `EXT_color_buffer_half_float` | `renderbufferStorage` accepts `RGBA16F_EXT` and `RGB16F_EXT`, and an `RGBA` half-float texture is a complete color attachment. Blending into them needs no other extension. The color clamping rules of `WEBGL_color_buffer_float` apply. |
+| `WEBGL_depth_texture` | `texImage2D` accepts `DEPTH_COMPONENT` with `UNSIGNED_SHORT` or `UNSIGNED_INT`, and `DEPTH_STENCIL` with `UNSIGNED_INT_24_8_WEBGL`, for level 0 of a 2D texture with null pixels. Such a texture is a complete `DEPTH_ATTACHMENT` or `DEPTH_STENCIL_ATTACHMENT`. Sampling returns the depth in red, green and blue, and 1 in alpha. Sub-image uploads, copies and `generateMipmap` record `INVALID_OPERATION` for it. A `DEPTH_STENCIL` attachment reports 24 `DEPTH_BITS`. |
+| `EXT_texture_filter_anisotropic` | `texParameterf` and `texParameteri` accept `TEXTURE_MAX_ANISOTROPY_EXT` from 1, and `MAX_TEXTURE_MAX_ANISOTROPY_EXT` is 16. An implicit lookup with a value above 1 takes up to that many samples along the longer axis of the pixel's footprint, and selects the level from the footprint length divided by the sample count. |
 | `ANGLE_instanced_arrays` | `drawArraysInstancedANGLE` and `drawElementsInstancedANGLE` run the draw once per instance. An array with divisor n gives element floor(instance / n). An instanced draw needs an active attribute from an enabled array with divisor 0. The range checks cover the last instance of each instanced array. |
 
 ## What works
@@ -24,7 +33,7 @@ Starling implements the WebGL 1.0 `WebGLRenderingContext` on the CPU. `getContex
 - Per-fragment operations: scissor, stencil (front and back), depth, blending with every factor and equation, color masks, culling and polygon offset.
 - Derivatives: a fragment shader that calls a derivative function, or that samples a texture whose minification and magnification filters differ, runs in aligned 2×2 pixel quads. Pixels of a quad that the primitive does not cover run as helper invocations and write nothing. A derivative is the difference across the quad's row or column. Implicit texture lookups use it to select the mipmap level (OpenGL ES 2.0 §3.7.7), plus any bias.
 - Textures: 2D and cube maps in the `RGBA`, `RGB`, `ALPHA`, `LUMINANCE` and `LUMINANCE_ALPHA` formats with the unsigned byte and packed 16-bit types. Sources are `ArrayBufferView`s, `ImageData`, `<img>`, `<canvas>`, `ImageBitmap` and `OffscreenCanvas`, and the unpack flip, premultiply and alignment settings apply. The context also supports `texSubImage2D`, `copyTexImage2D`, `copyTexSubImage2D`, `generateMipmap`, wrap modes, nearest and linear filters, and the completeness rules for sides that are not a power of two. An incomplete texture samples as opaque black.
-- Framebuffers: texture and renderbuffer attachments (`RGBA4`, `RGB565`, `RGB5_A1`, `DEPTH_COMPONENT16`, `STENCIL_INDEX8` and `DEPTH_STENCIL`), completeness checks and feedback-loop errors.
+- Framebuffers: texture and renderbuffer attachments (`RGBA4`, `RGB565`, `RGB5_A1`, `DEPTH_COMPONENT16`, `STENCIL_INDEX8` and `DEPTH_STENCIL`), completeness checks and feedback-loop errors. A framebuffer without a color attachment takes depth and stencil writes.
 - Drawing buffer lifetime: with `preserveDrawingBuffer: false`, a draw or clear to the drawing buffer queues a presentation in the next rendering update of the page's event loop. The presentation keeps the frame for the page to paint and resets color, depth and stencil to their initial values. `readPixels`, `toDataURL`, `toBlob` and `drawImage` read the drawing buffer, so they see the cleared buffer after presentation. With `preserveDrawingBuffer: true`, and for an `OffscreenCanvas`, the buffer keeps its contents. The presented frame counts against the pixel budget; when it does not fit, the buffer is not cleared.
 - Readback: `readPixels` with `RGBA` and `UNSIGNED_BYTE` into a `Uint8Array`, with `PACK_ALIGNMENT`. Pixels outside the framebuffer leave the destination unchanged.
 - Errors: `getError` keeps the first error since the last call. An object from another context, a deleted object passed to a bind call, and the WebGL 1.0 §6 draw and upload checks give the specified errors.
@@ -42,11 +51,12 @@ These differences from a GPU browser affect what a page renders:
 - A quad reruns its four invocations until the values passed to derivative functions stop changing, at most 4 times. A derivative of a derivative therefore stays exact, but a quad costs at least two shader runs per pixel.
 - Derivatives in non-uniform control flow, and after a `discard` in one lane, are zero where a lane did not reach the call. GLSL ES leaves these values undefined.
 - Lines are always 1 pixel wide. `ALIASED_LINE_WIDTH_RANGE` is `[1, 1]`.
-- Color, depth and stencil keep 8-bit, float and 8-bit precision for every format. An `RGBA4` or `RGB565` target quantizes written colors to its bits, but depth does not quantize to 16 bits.
+- Color, depth and stencil keep 8-bit, float and 8-bit precision for every format. An `RGBA4` or `RGB565` target quantizes written colors to its bits, but depth does not quantize to 16 bits, also in a depth texture.
 - Shaders compute in single-precision floats for every precision qualifier. `int` arithmetic is exact up to 2^24.
 - The context is never lost, and it fires no context events.
 - `drawingBufferStorage`, `drawingBufferColorSpace` and `unpackColorSpace` are not implemented. Video frames are not a texture source.
 - Uniform and varying limits count whole vectors without packing.
+- Float and half-float images are stored as 32-bit floats; half-float images round each written value to half precision. `copyTexImage2D` and `copyTexSubImage2D` record `INVALID_OPERATION` when the source or target is a float image. An `RGB` float or half-float texture is not a complete color attachment. `readPixels` reads float buffers only as `RGBA` `FLOAT`.
 
 ## Code
 
@@ -54,5 +64,5 @@ The context and its compiler are in `src/Starling.Html/WebGL`. The script bindin
 
 ## Next steps
 
-- Add `OES_texture_float` and the other texture format extensions that pages often require.
+- Add `EXT_sRGB`, `EXT_shader_texture_lod`, `EXT_frag_depth`, `WEBGL_draw_buffers` and the other extensions that pages often require.
 - WebGL 2.

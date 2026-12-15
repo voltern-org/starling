@@ -28,6 +28,24 @@ public sealed partial class WebGLRenderingContext
             (x1, y1) = ((int)Math.Min(width, (long)scissor.X + scissor.Width), (int)Math.Min(height, (long)scissor.Y + scissor.Height));
         }
 
+        if ((mask & GL.COLOR_BUFFER_BIT) != 0 && ColorTarget() is { Floats: { } floats } floatImage)
+        {
+            var write = WriteMask(floatImage);
+            for (var y = y0; y < y1; y++)
+            {
+                for (var x = x0; x < x1; x++)
+                {
+                    for (var c = 0; c < 4; c++)
+                    {
+                        if (write[c])
+                        {
+                            floats[(y * width + x) * 4 + c] = floatImage.Store(Gl.ClearColor[c]);
+                        }
+                    }
+                }
+            }
+        }
+
         if ((mask & GL.COLOR_BUFFER_BIT) != 0 && ColorTarget() is { Color: { } color } image)
         {
             Span<byte> value = stackalloc byte[4];
@@ -253,6 +271,14 @@ public sealed partial class WebGLRenderingContext
             return null;
         }
 
+        // EXT_float_blend: without it, blending into a 32-bit float color
+        // buffer is an INVALID_OPERATION error.
+        if (Gl.Enabled.Contains(GL.BLEND) && ColorTarget() is { Floats: not null, Type: GL.FLOAT } && _floatBlend is null)
+        {
+            Error(GL.INVALID_OPERATION);
+            return null;
+        }
+
         if (_framebuffer is not null && SamplesAttachedTexture(program))
         {
             Error(GL.INVALID_OPERATION);
@@ -338,12 +364,15 @@ public sealed partial class WebGLRenderingContext
 
     private void Render(GlslProgram program, int mode, int[] indices, int instances)
     {
-        if (ColorTarget() is not { Color: not null } color)
+        // A framebuffer without a color attachment still takes depth and
+        // stencil writes; its first attachment gives the size.
+        var target = ColorTarget() ?? _framebuffer?.Attachments.Values.Select(static a => a.Image).OfType<WebGLImage>().FirstOrDefault();
+        if (target is null)
         {
             return;
         }
 
-        var pipeline = new WebGLPipeline(this, program, color, DepthTarget(), StencilTarget());
+        var pipeline = new WebGLPipeline(this, program, target, DepthTarget(), StencilTarget());
         var vertices = new Dictionary<int, WebGLVertex>();
         for (var instance = 0; instance < instances; instance++)
         {
@@ -462,7 +491,7 @@ public sealed partial class WebGLRenderingContext
 
     /// <summary>The completeness of a texture for sampling (OpenGL ES 2.0 §3.7.10
     /// with the WebGL 1.0 rules for sides that are not powers of two).</summary>
-    private static bool IsComplete(WebGLTexture texture)
+    private static bool IsComplete(WebGLTexture texture, bool floatLinear, bool halfLinear)
     {
         var faces = texture.Faces;
         if (faces.Length == 0 || faces[0][0] is not { Width: > 0, Height: > 0 } base0)
@@ -480,6 +509,13 @@ public sealed partial class WebGLRenderingContext
 
         var powerOfTwo = BitOperations.IsPow2(base0.Width) && BitOperations.IsPow2(base0.Height);
         var mipmapped = texture.MinFilter is not (GL.NEAREST or GL.LINEAR);
+        // OES_texture_float and OES_texture_half_float: a float texture filters
+        // only with NEAREST unless the matching _linear extension is enabled.
+        if (base0.Floats is not null && !(base0.Type == GL.FLOAT ? floatLinear : halfLinear) && (texture.MagFilter != GL.NEAREST || texture.MinFilter is not (GL.NEAREST or GL.NEAREST_MIPMAP_NEAREST)))
+        {
+            return false;
+        }
+
         if (!powerOfTwo && (mipmapped || texture.WrapS != GL.CLAMP_TO_EDGE || texture.WrapT != GL.CLAMP_TO_EDGE))
         {
             return false;
@@ -529,6 +565,7 @@ public sealed partial class WebGLRenderingContext
         private readonly bool _depthTest;
         private readonly bool _stencilTest;
         private readonly bool _blend;
+        private readonly float[] _blendConstant;
         private readonly float[] _varyings;
         private readonly GlslQuad? _quad;
         private readonly float[] _laneOutputs = new float[16];
@@ -571,8 +608,9 @@ public sealed partial class WebGLRenderingContext
 
             _vertex = new GlslMachine(new float[_vertexBase.Length]) { Textures = this };
             _fragment = new GlslMachine(new float[_fragmentBase.Length]) { Textures = this };
-            _units2D = context._textures2D.Select(static t => t is not null && IsComplete(t) ? t : null).ToArray();
-            _unitsCube = context._texturesCube.Select(static t => t is not null && IsComplete(t) ? t : null).ToArray();
+            var (floatLinear, halfLinear) = (context._textureFloatLinear is not null, context._textureHalfFloatLinear is not null);
+            _units2D = context._textures2D.Select(t => t is not null && IsComplete(t, floatLinear, halfLinear) ? t : null).ToArray();
+            _unitsCube = context._texturesCube.Select(t => t is not null && IsComplete(t, floatLinear, halfLinear) ? t : null).ToArray();
             _varyingSlots = program.Varyings.Sum(static v => v.Slots);
             _varyings = new float[_varyingSlots];
             var viewport = gl.Viewport;
@@ -590,9 +628,10 @@ public sealed partial class WebGLRenderingContext
             _depthTest = depth is not null && gl.Enabled.Contains(GL.DEPTH_TEST);
             _stencilTest = stencil is not null && gl.Enabled.Contains(GL.STENCIL_TEST);
             _blend = gl.Enabled.Contains(GL.BLEND);
+            _blendConstant = color.Floats is null ? gl.BlendColor.Select(static c => Math.Clamp(c, 0, 1)).ToArray() : gl.BlendColor.ToArray();
             // The implicit level of detail changes a sample only when the
             // minification and magnification filters differ.
-            var lodMatters = program.Fragment.Samples && _units2D.Concat(_unitsCube).Any(static t => t is not null && t.MinFilter != t.MagFilter);
+            var lodMatters = program.Fragment.Samples && _units2D.Concat(_unitsCube).Any(static t => t is not null && (t.MinFilter != t.MagFilter || t.MaxAnisotropy > 1));
             if (program.Fragment.Derivatives || lodMatters)
             {
                 _quad = new GlslQuad();
@@ -1054,20 +1093,28 @@ public sealed partial class WebGLRenderingContext
 
         private void WriteColor(int at, ReadOnlySpan<float> output)
         {
-            var color = _color.Color!;
-            Span<float> source = stackalloc float[4];
-            for (var c = 0; c < 4; c++)
+            // EXT_color_buffer_half_float §3.8.2 and §4.1.6: only a fixed-point
+            // buffer clamps the output, the blend inputs and the result.
+            var floats = _color.Floats;
+            if (floats is null && _color.Color is null)
             {
-                source[c] = Math.Clamp(float.IsNaN(output[c]) ? 0 : output[c], 0, 1);
+                return;
             }
 
-            Span<byte> result = stackalloc byte[4];
+            Span<float> value = stackalloc float[4];
+            for (var c = 0; c < 4; c++)
+            {
+                value[c] = floats is null ? Math.Clamp(float.IsNaN(output[c]) ? 0 : output[c], 0, 1) : output[c];
+            }
+
             if (_blend)
             {
+                Span<float> source = stackalloc float[4];
                 Span<float> destination = stackalloc float[4];
+                value.CopyTo(source);
                 for (var c = 0; c < 4; c++)
                 {
-                    destination[c] = color[at + c] / 255f;
+                    destination[c] = floats is null ? _color.Color![at + c] / 255f : floats[at + c];
                 }
 
                 var gl = _context.Gl;
@@ -1078,7 +1125,7 @@ public sealed partial class WebGLRenderingContext
                     var destinationFactor = Factor(alpha ? gl.BlendDstAlpha : gl.BlendDstRgb, c, source, destination);
                     var (s, d) = (source[c] * sourceFactor, destination[c] * destinationFactor);
                     // EXT_blend_minmax: MIN and MAX ignore the factors.
-                    var value = (alpha ? gl.BlendEquationAlpha : gl.BlendEquationRgb) switch
+                    value[c] = (alpha ? gl.BlendEquationAlpha : gl.BlendEquationRgb) switch
                     {
                         GL.FUNC_SUBTRACT => s - d,
                         GL.FUNC_REVERSE_SUBTRACT => d - s,
@@ -1086,15 +1133,27 @@ public sealed partial class WebGLRenderingContext
                         BlendMax => Math.Max(source[c], destination[c]),
                         _ => s + d,
                     };
-                    result[c] = ToByte(value);
                 }
             }
-            else
+
+            if (floats is not null)
             {
                 for (var c = 0; c < 4; c++)
                 {
-                    result[c] = ToByte(source[c]);
+                    if (_writeMask[c])
+                    {
+                        floats[at + c] = _color.Store(value[c]);
+                    }
                 }
+
+                return;
+            }
+
+            var color = _color.Color!;
+            Span<byte> result = stackalloc byte[4];
+            for (var c = 0; c < 4; c++)
+            {
+                result[c] = ToByte(value[c]);
             }
 
             if (_colorType != GL.UNSIGNED_BYTE)
@@ -1113,7 +1172,7 @@ public sealed partial class WebGLRenderingContext
 
         private float Factor(int factor, int channel, ReadOnlySpan<float> source, ReadOnlySpan<float> destination)
         {
-            var constant = _context.Gl.BlendColor;
+            var constant = _blendConstant;
             return factor switch
             {
                 GL.ZERO => 0,
@@ -1167,13 +1226,42 @@ public sealed partial class WebGLRenderingContext
             }
 
             var levels = texture.Faces[face];
-            if (derivatives)
+            if (!derivatives)
             {
-                var (width, height) = (levels[0]!.Width, levels[0]!.Height);
-                var rho = MathF.Max(MathF.Sqrt(Square(dx[0] * width) + Square(dx[1] * height)), MathF.Sqrt(Square(dy[0] * width) + Square(dy[1] * height)));
-                lod += MathF.Log2(rho);
+                SampleLevels(levels, texture, s, t, lod, rgba);
+                return;
             }
 
+            var (width, height) = (levels[0]!.Width, levels[0]!.Height);
+            var (px, py) = (MathF.Sqrt(Square(dx[0] * width) + Square(dx[1] * height)), MathF.Sqrt(Square(dy[0] * width) + Square(dy[1] * height)));
+            var (pmax, pmin) = (MathF.Max(px, py), MathF.Min(px, py));
+            var limit = MathF.Min(texture.MaxAnisotropy, MaxAnisotropy);
+            var samples = pmax > 0 && limit >= 2 ? (int)MathF.Min(MathF.Ceiling(pmax / pmin), limit) : 1;
+            if (samples <= 1)
+            {
+                SampleLevels(levels, texture, s, t, lod + MathF.Log2(pmax), rgba);
+                return;
+            }
+
+            // EXT_texture_filter_anisotropic: N samples spread along the major
+            // axis of the footprint, each at the level of its minor axis.
+            var (ds, dt) = px >= py ? (dx[0], dx[1]) : (dy[0], dy[1]);
+            lod += MathF.Log2(pmax / samples);
+            Span<float> sample = stackalloc float[4];
+            rgba.Clear();
+            for (var i = 1; i <= samples; i++)
+            {
+                var offset = (float)i / (samples + 1) - 0.5f;
+                SampleLevels(levels, texture, s + offset * ds, t + offset * dt, lod, sample);
+                for (var c = 0; c < 4; c++)
+                {
+                    rgba[c] += sample[c] / samples;
+                }
+            }
+        }
+
+        private static void SampleLevels(WebGLImage?[] levels, WebGLTexture texture, float s, float t, float lod, Span<float> rgba)
+        {
             var magnify = lod <= (texture.MagFilter == GL.LINEAR && texture.MinFilter is GL.NEAREST_MIPMAP_NEAREST or GL.NEAREST_MIPMAP_LINEAR ? 0.5f : 0);
             var filter = magnify ? texture.MagFilter : texture.MinFilter;
             switch (filter)
@@ -1266,7 +1354,32 @@ public sealed partial class WebGLRenderingContext
 
         private static void Texel(WebGLImage image, int x, int y, Span<float> rgba, float weight, bool first)
         {
+            // WEBGL_depth_texture: red holds the depth. Green and blue are left
+            // to the implementation; they repeat it, as a luminance texture would.
+            if (image.Depth is { } depth && image.Color is null)
+            {
+                var value = depth[y * image.Width + x] * weight;
+                for (var c = 0; c < 3; c++)
+                {
+                    rgba[c] = first ? value : rgba[c] + value;
+                }
+
+                rgba[3] = first ? weight : rgba[3] + weight;
+                return;
+            }
+
             var at = (y * image.Width + x) * 4;
+            if (image.Floats is { } floats)
+            {
+                for (var c = 0; c < 4; c++)
+                {
+                    var value = floats[at + c] * weight;
+                    rgba[c] = first ? value : rgba[c] + value;
+                }
+
+                return;
+            }
+
             var color = image.Color!;
             for (var c = 0; c < 4; c++)
             {

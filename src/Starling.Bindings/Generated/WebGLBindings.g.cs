@@ -37,6 +37,15 @@ internal static partial class WebGLBindings
         InstallWebGLVertexArrayObjectOES(realm);
         InstallOES_vertex_array_object(realm);
         InstallANGLE_instanced_arrays(realm);
+        InstallOES_texture_float(realm);
+        InstallOES_texture_float_linear(realm);
+        InstallWEBGL_color_buffer_float(realm);
+        InstallEXT_float_blend(realm);
+        InstallOES_texture_half_float(realm);
+        InstallOES_texture_half_float_linear(realm);
+        InstallEXT_color_buffer_half_float(realm);
+        InstallWEBGL_depth_texture(realm);
+        InstallEXT_texture_filter_anisotropic(realm);
     }
 
     private static void InstallWebGLObject(JsRealm realm)
@@ -1298,6 +1307,51 @@ internal static partial class WebGLBindings
             self.VertexAttribDivisorANGLE(arg0, arg1);
             return JsValue.Undefined;
         });
+    }
+
+    private static void InstallOES_texture_float(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<OesTextureFloat>(realm, "OES_texture_float", null);
+    }
+
+    private static void InstallOES_texture_float_linear(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<OesTextureFloatLinear>(realm, "OES_texture_float_linear", null);
+    }
+
+    private static void InstallWEBGL_color_buffer_float(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<WebglColorBufferFloat>(realm, "WEBGL_color_buffer_float", null);
+    }
+
+    private static void InstallEXT_float_blend(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<ExtFloatBlend>(realm, "EXT_float_blend", null);
+    }
+
+    private static void InstallOES_texture_half_float(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<OesTextureHalfFloat>(realm, "OES_texture_half_float", null);
+    }
+
+    private static void InstallOES_texture_half_float_linear(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<OesTextureHalfFloatLinear>(realm, "OES_texture_half_float_linear", null);
+    }
+
+    private static void InstallEXT_color_buffer_half_float(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<ExtColorBufferHalfFloat>(realm, "EXT_color_buffer_half_float", null);
+    }
+
+    private static void InstallWEBGL_depth_texture(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<WebglDepthTexture>(realm, "WEBGL_depth_texture", null);
+    }
+
+    private static void InstallEXT_texture_filter_anisotropic(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<ExtTextureFilterAnisotropic>(realm, "EXT_texture_filter_anisotropic", null);
     }
 
     private static partial JsValue WebGLRenderingContextCanvas(JsRealm realm, WebGLRenderingContext self, JsObject wrapper);

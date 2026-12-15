@@ -49,6 +49,47 @@ public sealed class AngleInstancedArrays
     public void VertexAttribDivisorANGLE(int index, int divisor) => _context.VertexAttribDivisor(index, divisor);
 }
 
+/// <summary>The <c>OES_texture_float</c> extension object.</summary>
+public sealed class OesTextureFloat;
+
+/// <summary>The <c>OES_texture_float_linear</c> extension object.</summary>
+public sealed class OesTextureFloatLinear;
+
+/// <summary>The <c>WEBGL_color_buffer_float</c> extension object.</summary>
+public sealed class WebglColorBufferFloat;
+
+/// <summary>The <c>EXT_float_blend</c> extension object.</summary>
+public sealed class ExtFloatBlend;
+
+/// <summary>The <c>OES_texture_half_float</c> extension object.</summary>
+public sealed class OesTextureHalfFloat;
+
+/// <summary>The <c>OES_texture_half_float_linear</c> extension object.</summary>
+public sealed class OesTextureHalfFloatLinear;
+
+/// <summary>The <c>EXT_color_buffer_half_float</c> extension object.</summary>
+public sealed class ExtColorBufferHalfFloat;
+
+/// <summary>The <c>WEBGL_depth_texture</c> extension object.</summary>
+public sealed class WebglDepthTexture;
+
+/// <summary>The <c>EXT_texture_filter_anisotropic</c> extension object.</summary>
+public sealed class ExtTextureFilterAnisotropic;
+
+/// <summary>The enum values of the WebGL 1.0 extensions that other files use.</summary>
+internal static class GLExt
+{
+    public const int HALF_FLOAT_OES = 0x8D61;
+    public const int RGBA32F_EXT = 0x8814;
+    public const int RGBA16F_EXT = 0x881A;
+    public const int RGB16F_EXT = 0x881B;
+    public const int FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT = 0x8211;
+    public const int UNSIGNED_NORMALIZED_EXT = 0x8C17;
+    public const int UNSIGNED_INT_24_8_WEBGL = 0x84FA;
+    public const int TEXTURE_MAX_ANISOTROPY_EXT = 0x84FE;
+    public const int MAX_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FF;
+}
+
 public sealed partial class WebGLRenderingContext
 {
     // OES_standard_derivatives and EXT_blend_minmax enum values.
@@ -58,13 +99,25 @@ public sealed partial class WebGLRenderingContext
     private const int VertexArrayBinding = 0x85B5;
     private const int DivisorParameter = 0x88FE;
 
+    // EXT_texture_filter_anisotropic: the most samples one lookup takes.
+    private const float MaxAnisotropy = 16;
+
     private static readonly string[] SupportedExtensions =
     [
         "ANGLE_instanced_arrays",
         "EXT_blend_minmax",
+        "EXT_color_buffer_half_float",
+        "EXT_float_blend",
+        "EXT_texture_filter_anisotropic",
         "OES_element_index_uint",
         "OES_standard_derivatives",
+        "OES_texture_float",
+        "OES_texture_float_linear",
+        "OES_texture_half_float",
+        "OES_texture_half_float_linear",
         "OES_vertex_array_object",
+        "WEBGL_color_buffer_float",
+        "WEBGL_depth_texture",
     ];
 
     private readonly HashSet<string> _shaderExtensions = new(StringComparer.Ordinal);
@@ -73,6 +126,19 @@ public sealed partial class WebGLRenderingContext
     private OesElementIndexUint? _elementIndexUint;
     private OesVertexArrayObject? _vertexArrayObject;
     private AngleInstancedArrays? _instancedArrays;
+    private OesTextureFloat? _textureFloat;
+    private OesTextureFloatLinear? _textureFloatLinear;
+    private WebglColorBufferFloat? _colorBufferFloat;
+    private ExtFloatBlend? _floatBlend;
+    private OesTextureHalfFloat? _textureHalfFloat;
+    private OesTextureHalfFloatLinear? _textureHalfFloatLinear;
+    private ExtColorBufferHalfFloat? _colorBufferHalfFloat;
+    private WebglDepthTexture? _depthTexture;
+    private ExtTextureFilterAnisotropic? _anisotropic;
+
+    // WEBGL_color_buffer_float and EXT_color_buffer_half_float: clearColor and
+    // blendColor keep values outside [0, 1]; fixed-point buffers clamp at use.
+    private bool UnclampedColors => _colorBufferFloat is not null || _colorBufferHalfFloat is not null;
 
     public IReadOnlyList<string> GetSupportedExtensions() => SupportedExtensions;
 
@@ -107,6 +173,56 @@ public sealed partial class WebGLRenderingContext
         if (name.Equals("ANGLE_instanced_arrays", StringComparison.OrdinalIgnoreCase))
         {
             return _instancedArrays ??= new AngleInstancedArrays(this);
+        }
+
+        // OES_texture_float enables WEBGL_color_buffer_float and EXT_float_blend
+        // with it, and OES_texture_half_float enables EXT_color_buffer_half_float.
+        if (name.Equals("OES_texture_float", StringComparison.OrdinalIgnoreCase))
+        {
+            _colorBufferFloat ??= new WebglColorBufferFloat();
+            _floatBlend ??= new ExtFloatBlend();
+            return _textureFloat ??= new OesTextureFloat();
+        }
+
+        if (name.Equals("OES_texture_half_float", StringComparison.OrdinalIgnoreCase))
+        {
+            _colorBufferHalfFloat ??= new ExtColorBufferHalfFloat();
+            return _textureHalfFloat ??= new OesTextureHalfFloat();
+        }
+
+        if (name.Equals("OES_texture_half_float_linear", StringComparison.OrdinalIgnoreCase))
+        {
+            return _textureHalfFloatLinear ??= new OesTextureHalfFloatLinear();
+        }
+
+        if (name.Equals("WEBGL_color_buffer_float", StringComparison.OrdinalIgnoreCase))
+        {
+            return _colorBufferFloat ??= new WebglColorBufferFloat();
+        }
+
+        if (name.Equals("EXT_float_blend", StringComparison.OrdinalIgnoreCase))
+        {
+            return _floatBlend ??= new ExtFloatBlend();
+        }
+
+        if (name.Equals("EXT_color_buffer_half_float", StringComparison.OrdinalIgnoreCase))
+        {
+            return _colorBufferHalfFloat ??= new ExtColorBufferHalfFloat();
+        }
+
+        if (name.Equals("OES_texture_float_linear", StringComparison.OrdinalIgnoreCase))
+        {
+            return _textureFloatLinear ??= new OesTextureFloatLinear();
+        }
+
+        if (name.Equals("WEBGL_depth_texture", StringComparison.OrdinalIgnoreCase))
+        {
+            return _depthTexture ??= new WebglDepthTexture();
+        }
+
+        if (name.Equals("EXT_texture_filter_anisotropic", StringComparison.OrdinalIgnoreCase))
+        {
+            return _anisotropic ??= new ExtTextureFilterAnisotropic();
         }
 
         return null;
