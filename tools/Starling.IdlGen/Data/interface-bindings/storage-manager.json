@@ -5,6 +5,6 @@
   ],
   "extensions": [],
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["StorageManager.persisted", "StorageManager.persist"],
-  "notImplemented": ["StorageManager.estimate"]
+  "escapeHatches": ["StorageManager.persisted", "StorageManager.persist", "StorageManager.estimate"],
+  "notImplemented": []
 }

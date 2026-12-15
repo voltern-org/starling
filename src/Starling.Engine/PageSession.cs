@@ -184,7 +184,7 @@ public sealed partial class PageSession : IAsyncDisposable
         _keepalive = new Starling.Net.Fetch.KeepaliveFetches(_http);
         _options = _options with { Keepalive = _keepalive };
         _layout = new PageLayout(null, _diagnostics, _options.Rendering);
-        _engine = new StarlingEngine(_diagnostics, _layout, httpOptions);
+        _engine = new StarlingEngine(_diagnostics, _layout, httpOptions) { CachePersistence = _options.CachePersistence };
         _input = new PageInput(RequirePage, HitTarget, DocumentPoint, PaintStyle, () =>
         {
             RelayoutIfNeeded();

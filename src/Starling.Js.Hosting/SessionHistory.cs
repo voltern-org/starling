@@ -449,7 +449,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     {
         var history = new SessionHistory(SessionHistory.DefaultMaxEntries);
         history.Navigate(url, new DocumentRequest.Host());
-        return new(new(), new(), new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()), new CacheStorageShed(), new(),
+        return new(new(), new(), new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()), new CacheStorageShed(CacheStorageShed.DefaultQuotaBytes), new(),
             NavigationTiming.StartNow(NavigationTimingType.Navigate), new ServiceWorkerRegistry());
     }
 

@@ -17,22 +17,13 @@ internal sealed record CachesWindow(CacheStorage Caches);
 /// Each method runs its storage steps at once and settles its promise from them.</summary>
 internal static partial class CachesBindings
 {
-    private static readonly ConditionalWeakTable<JsRealm, CacheStorage> WindowStorages = [];
-
     /// <summary>Installs the interfaces and <c>window.caches</c> on a window realm.
     /// <paramref name="map"/> is the map of the window's storage key; null when it has none.</summary>
     internal static void InstallWindowCaches(JsRealm realm, JsObject global, CacheNameMap? map)
     {
         Install(realm);
-        var storage = new CacheStorage(map);
-        WindowStorages.AddOrUpdate(realm, storage);
-        InstallWindow(realm, global, new CachesWindow(storage));
+        InstallWindow(realm, global, new CachesWindow(new CacheStorage(map)));
     }
-
-    /// <summary>The cache map of a window realm, which the window's dedicated workers
-    /// share. Null when the window has no storage key.</summary>
-    internal static CacheNameMap? WindowMap(JsRealm realm) =>
-        WindowStorages.TryGetValue(realm, out var storage) ? storage.Map : null;
 
     /// <summary>A converted <c>RequestInfo</c>: a <c>Request</c> object's request, or a URL string.</summary>
     private abstract record RequestInfo
@@ -91,7 +82,7 @@ internal static partial class CachesBindings
     {
         var info = ToRequestInfo(realm, args[0]);
         var options = ToQueryOptions(realm, IdlMarshal.Argument(args, 1));
-        return Match(realm, self.List, info, options);
+        return Enqueue(realm, self.List, () => Match(realm, self.List, info, options));
     }
 
     private static JsValue Match(JsRealm realm, RequestResponseList list, RequestInfo info, CacheQueryOptions options) =>
@@ -140,13 +131,16 @@ internal static partial class CachesBindings
         var request = IdlMarshal.Argument(args, 0);
         var info = request.IsUndefined ? null : ToRequestInfo(realm, request);
         var options = ToQueryOptions(realm, IdlMarshal.Argument(args, 1));
-        var responses = new List<JsValue>();
-        foreach (var item in MatchAll(realm, self.List, info, options))
+        return Enqueue(realm, self.List, () =>
         {
-            responses.Add(ResponseObject(realm, item.Response));
-        }
+            var responses = new List<JsValue>();
+            foreach (var item in MatchAll(realm, self.List, info, options))
+            {
+                responses.Add(ResponseObject(realm, item.Response));
+            }
 
-        return IdlMarshal.FrozenArray(realm, responses);
+            return IdlMarshal.FrozenArray(realm, responses);
+        });
     }
 
     // §5.4.7 keys(request, options).
@@ -155,13 +149,16 @@ internal static partial class CachesBindings
         var request = IdlMarshal.Argument(args, 0);
         var info = request.IsUndefined ? null : ToRequestInfo(realm, request);
         var options = ToQueryOptions(realm, IdlMarshal.Argument(args, 1));
-        var requests = new List<JsValue>();
-        foreach (var item in MatchingItems(realm, self.List, info, options))
+        return Enqueue(realm, self.List, () =>
         {
-            requests.Add(WebFetchBindings.WrapRequest(realm, CacheItem.CopyOf(item.Request), AbortSignalObject.Create(realm)));
-        }
+            var requests = new List<JsValue>();
+            foreach (var item in MatchingItems(realm, self.List, info, options))
+            {
+                requests.Add(WebFetchBindings.WrapRequest(realm, CacheItem.CopyOf(item.Request), AbortSignalObject.Create(realm)));
+            }
 
-        return IdlMarshal.FrozenArray(realm, requests);
+            return IdlMarshal.FrozenArray(realm, requests);
+        });
     }
 
     // §5.4.6 delete(request, options).
@@ -174,8 +171,11 @@ internal static partial class CachesBindings
             return JsValue.Boolean(false);
         }
 
-        var result = self.List.Batch([new CacheOperation.Delete(RequestOf(realm, info), options)]);
-        return JsValue.Boolean(result is CacheBatchResult.Committed { Removed.Count: > 0 });
+        return Enqueue(realm, self.List, () =>
+        {
+            var result = Commit(realm, self.List, [new CacheOperation.Delete(RequestOf(realm, info), options)]);
+            return JsValue.Boolean(result.Removed.Count > 0);
+        });
     }
 
     // §5.4.5 put(request, response).
@@ -206,22 +206,29 @@ internal static partial class CachesBindings
             throw new JsThrow(realm.NewTypeError("Cache.put cannot store a response whose body is already used."));
         }
 
+        // The body starts to arrive now, but the put takes effect in call order.
+        CacheItem? item = null;
+        JsPromise read;
         if (response.Opaque is { } opaque)
         {
-            return JsValue.Object(StreamPromises.Transform(realm, InternalBody(realm, opaque), _ =>
+            read = InternalBody(realm, opaque);
+        }
+        else
+        {
+            var hasBody = FetchBodies.Of(response) is not null;
+            read = FetchBodies.Consume(realm, response, bytes =>
             {
-                Commit(realm, self.List, [new CacheOperation.Put(CacheItem.Of(request, response, null))]);
+                item = CacheItem.Of(request, response, hasBody ? bytes.Span.ToArray() : (ReadOnlyMemory<byte>?)null);
                 return JsValue.Undefined;
-            }));
+            });
         }
 
-        var hasBody = FetchBodies.Of(response) is not null;
-        return JsValue.Object(FetchBodies.Consume(realm, response, bytes =>
+        return Enqueue(realm, self.List, () => JsValue.Object(StreamPromises.Transform(realm, read, _ =>
         {
-            ReadOnlyMemory<byte>? body = hasBody ? bytes.Span.ToArray() : (ReadOnlyMemory<byte>?)null;
-            Commit(realm, self.List, [new CacheOperation.Put(CacheItem.Of(request, response, body))]);
+            // An opaque item is made now, because its size counts the internal body that has just arrived.
+            Commit(realm, self.List, [new CacheOperation.Put(item ?? CacheItem.Of(request, response, null))]);
             return JsValue.Undefined;
-        }));
+        })));
     }
 
     // Fulfills once the fetch has read the whole internal body of an opaque response,
@@ -256,16 +263,22 @@ internal static partial class CachesBindings
         return promise;
     }
 
-    private static void Commit(JsRealm realm, RequestResponseList list, IReadOnlyList<CacheOperation> operations)
+    private static CacheBatchResult.Committed Commit(JsRealm realm, RequestResponseList list, IReadOnlyList<CacheOperation> operations)
     {
         switch (list.Batch(operations))
         {
-            case CacheBatchResult.Committed:
-                return;
+            case CacheBatchResult.Committed committed:
+                return committed;
             case CacheBatchResult.NotStorable:
                 throw new JsThrow(realm.NewTypeError("A cache can store only HTTP(S) GET requests."));
             case CacheBatchResult.DuplicateRequest:
                 throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The batch stores two responses for one request.");
+            case CacheBatchResult.WriteFailed:
+                throw DomExceptionBinding.Throw(realm, "UnknownError", "The cache could not be written to disk.");
+            case CacheBatchResult.QuotaExceeded quota:
+                throw new JsThrow(JsValue.Object(DomExceptionBinding.Deserialize(realm, "QuotaExceededError",
+                    $"The caches of this origin would use {quota.RequestedBytes} bytes, more than their quota of {quota.QuotaBytes}.",
+                    quota.QuotaBytes, quota.RequestedBytes)));
             default:
                 throw new InvalidOperationException("Unknown cache batch result.");
         }
@@ -293,11 +306,18 @@ internal static partial class CachesBindings
             requests.Add(request);
         }
 
-        var promise = StreamPromises.New(realm);
+        // The fetches start now, and the batch commits in call order once they all succeed.
+        var allFetched = StreamPromises.New(realm);
+        List<CacheOperation> operations = [];
+        var commit = Enqueue(realm, list, () => JsValue.Object(StreamPromises.Transform(realm, allFetched, _ =>
+        {
+            Commit(realm, list, operations);
+            return JsValue.Undefined;
+        })));
         if (requests.Count == 0)
         {
-            Settle(realm, promise, () => Commit(realm, list, []));
-            return JsValue.Object(promise);
+            StreamPromises.Resolve(realm, allFetched, JsValue.Undefined);
+            return commit;
         }
 
         var items = new CacheItem?[requests.Count];
@@ -311,7 +331,7 @@ internal static partial class CachesBindings
             if (!failed)
             {
                 failed = true;
-                StreamPromises.Reject(realm, promise, reason);
+                StreamPromises.Reject(realm, allFetched, reason);
                 fetches.SignalAbort(realm, JsValue.Undefined);
             }
         }
@@ -354,31 +374,70 @@ internal static partial class CachesBindings
                         return;
                     }
 
-                    var operations = new List<CacheOperation>(items.Length);
                     foreach (var item in items)
                     {
                         operations.Add(new CacheOperation.Put(item!));
                     }
 
-                    Settle(realm, promise, () => Commit(realm, list, operations));
+                    StreamPromises.Resolve(realm, allFetched, JsValue.Undefined);
                 }, Fail);
             }, Fail);
         }
 
-        return JsValue.Object(promise);
+        return commit;
     }
 
-    private static void Settle(JsRealm realm, JsPromise promise, Action run)
+    /// <summary>The last job each cache has queued in one realm.</summary>
+    private sealed class CacheJobs
     {
-        try
+        public JsPromise? Tail { get; set; }
+    }
+
+    private static readonly ConditionalWeakTable<JsRealm, ConditionalWeakTable<RequestResponseList, CacheJobs>> Jobs = [];
+
+    private static CacheJobs JobsOf(JsRealm realm, RequestResponseList list) => Jobs.GetOrCreateValue(realm).GetOrCreateValue(list);
+
+    // A realm runs the jobs of one cache in call order, as browsers do: a job
+    // starts once every earlier job of that cache has settled. An idle cache
+    // runs the job at once. The job's value, or the promise it returns,
+    // settles the returned promise.
+    private static JsValue Enqueue(JsRealm realm, RequestResponseList list, Func<JsValue> job)
+    {
+        var jobs = JobsOf(realm, list);
+        var done = AfterPending(realm, jobs.Tail is { } tail ? [tail] : [], job);
+        jobs.Tail = done;
+        return JsValue.Object(done);
+    }
+
+    // Runs the job once every promise in pending has settled.
+    private static JsPromise AfterPending(JsRealm realm, List<JsPromise> pending, Func<JsValue> job)
+    {
+        var done = StreamPromises.New(realm);
+        var index = 0;
+        void Next()
         {
-            run();
-            StreamPromises.Resolve(realm, promise, JsValue.Undefined);
+            while (index < pending.Count)
+            {
+                var wait = pending[index++];
+                if (StreamPromises.IsPending(wait))
+                {
+                    StreamPromises.Upon(realm, wait, _ => Next(), _ => Next());
+                    return;
+                }
+            }
+
+            try
+            {
+                StreamPromises.Resolve(realm, done, job());
+            }
+            catch (JsThrow ex)
+            {
+                StreamPromises.Reject(realm, done, ex.Value);
+            }
         }
-        catch (JsThrow ex)
-        {
-            StreamPromises.Reject(realm, promise, ex.Value);
-        }
+
+        Next();
+        return done;
     }
 
     // A global without a storage key cannot obtain a storage bottle map.
@@ -394,21 +453,31 @@ internal static partial class CachesBindings
         var cacheNameValue = IdlMarshal.DictionaryMember(realm, dictionary, "cacheName");
         var cacheName = cacheNameValue.IsUndefined ? null : IdlMarshal.ToDomString(realm, cacheNameValue);
         var map = MapOf(realm, self);
-        if (cacheName is not null)
-        {
-            return map.Find(cacheName) is { } named ? Match(realm, named, info, options) : JsValue.Undefined;
-        }
+        IReadOnlyList<RequestResponseList> caches = cacheName is null ? map.Caches() : map.Find(cacheName) is { } named ? [named] : [];
 
-        foreach (var cache in map.Caches())
+        // The match waits for the jobs that this realm queued earlier on the caches it reads.
+        var pending = new List<JsPromise>();
+        foreach (var cache in caches)
         {
-            var response = Match(realm, cache, info, options);
-            if (!response.IsUndefined)
+            if (JobsOf(realm, cache).Tail is { } tail)
             {
-                return response;
+                pending.Add(tail);
             }
         }
 
-        return JsValue.Undefined;
+        return JsValue.Object(AfterPending(realm, pending, () =>
+        {
+            foreach (var cache in caches)
+            {
+                var response = Match(realm, cache, info, options);
+                if (!response.IsUndefined)
+                {
+                    return response;
+                }
+            }
+
+            return JsValue.Undefined;
+        }));
     }
 
     // §5.5.2 has(cacheName).
@@ -417,11 +486,22 @@ internal static partial class CachesBindings
 
     // §5.5.3 open(cacheName): a new Cache object on each call.
     private static partial JsValue CacheStorageOpen(JsRealm realm, CacheStorage self, JsObject wrapper, string cacheName) =>
-        IdlInterfaces.Wrap(realm, new Cache(MapOf(realm, self).Open(cacheName)));
+        MapOf(realm, self).Open(cacheName) switch
+        {
+            CacheOpenResult.Opened opened => IdlInterfaces.Wrap(realm, new Cache(opened.Cache)),
+            CacheOpenResult.WriteFailed => throw DomExceptionBinding.Throw(realm, "UnknownError", $"The cache '{cacheName}' could not be written to disk."),
+            _ => throw new InvalidOperationException("Unknown open result."),
+        };
 
     // §5.5.4 delete(cacheName).
     private static partial JsValue CacheStorageDelete(JsRealm realm, CacheStorage self, JsObject wrapper, string cacheName) =>
-        JsValue.Boolean(MapOf(realm, self).Delete(cacheName));
+        MapOf(realm, self).Delete(cacheName) switch
+        {
+            CacheDeleteResult.Deleted => JsValue.Boolean(true),
+            CacheDeleteResult.NotFound => JsValue.Boolean(false),
+            CacheDeleteResult.WriteFailed => throw DomExceptionBinding.Throw(realm, "UnknownError", $"The removal of the cache '{cacheName}' could not be written to disk."),
+            _ => throw new InvalidOperationException("Unknown delete result."),
+        };
 
     // §5.5.5 keys().
     private static partial JsValue CacheStorageKeys(JsRealm realm, CacheStorage self, JsObject wrapper)

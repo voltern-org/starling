@@ -11,7 +11,27 @@ A secure window has `caches`, `CacheStorage` and `Cache` from the [Service Worke
 - A dedicated worker uses the storage key of the page that creates it, so the page and its workers see the same caches. A `data:` worker has an opaque origin and no storage key, so its methods reject with `SecurityError`. A worker of a non-secure page has no `caches`.
 - A [service worker](service-workers.md) shares caches with windows that have its registration's storage key.
 - A worker resolves a relative URL against its script URL. For a `blob:` worker, a relative request URL such as `/a` fails to parse and the method rejects with `TypeError`.
-- Nothing persists to disk. A new engine instance starts with no caches.
+- By default nothing persists to disk, and a new engine instance starts with no caches. [A host can keep caches in a directory.](#a-host-can-keep-caches-on-disk)
+
+## A host can keep caches on disk
+
+- Set `StarlingEngine.CachePersistence`, or `RenderOptions.CachePersistence` for a `PageSession`, to `CacheStoragePersistence.Directory(path)`. A later engine with the same path starts with the same caches. `CacheStorageShed.InDirectory(quotaBytes, path)` does the same for a host that builds its own shed. The option covers only Cache Storage. Other stores stay in memory, and `BrowserSession` has no such option.
+- Each storage key has its own file, named by a hash of the key. The file repeats the key, and a file with another key is ignored, so one origin never reads another origin's caches.
+- Each entry keeps the size it was stored with, including an opaque entry's padding. A reopened key therefore has the same usage and stays under the same quota.
+- Every change to a key rewrites that key's whole file through a temporary file, on the calling thread. A crash leaves the old or the new file.
+- A `put`, `add`, `addAll`, `delete`, `caches.delete` or `caches.open` of a new name that cannot be written rejects with `UnknownError` and changes nothing. A cache that `caches.delete` failed to remove keeps its place in `caches.keys()`, as it would after a restart.
+- A file that cannot be read, or has another format version, gives an empty key. A deleted cache that a `Cache` object still holds is not written.
+- Only one engine at a time may use a directory. Nothing enforces this.
+
+## Each storage key has a quota
+
+- All caches of one storage key share one quota: 512 MiB by default. A host that builds its own `CacheStorageShed` passes the quota per storage key.
+- A `put`, `add` or `addAll` that would take the key's usage past the quota rejects with `QuotaExceededError`. The error's `quota` is the quota, and its `requested` is the usage that the batch would have reached. The cache stays unchanged.
+- A put that replaces entries counts only the growth. A delete frees the entry's bytes at once.
+- An entry uses one byte for each character of the request's method, URL and headers, the response's status text, URLs and headers, and its body bytes.
+- An opaque entry also counts its hidden headers and body, plus a random padding from 0 to 14,431 KiB, the range Chromium uses. The padding hides the length of a cross-origin body, so one opaque entry can use about 14 MiB of the quota.
+- A cache that `caches.delete` removes still counts while a `Cache` object holds it. It stops counting once the garbage collector frees it.
+- `navigator.storage.estimate()` reports this usage and quota in a window, a dedicated worker and a service worker. A dedicated worker reads its creator's storage shelf, and a service worker reads its registration's. A `data:` worker has no shelf, so `estimate()` rejects with `TypeError`. It counts only the Cache API. IndexedDB, Web Storage and service worker scripts are not counted and have no quota.
 
 ## Cache behavior
 
@@ -39,5 +59,5 @@ A secure window has `caches`, `CacheStorage` and `Cache` from the [Service Worke
 
 ## Differences from the specification
 
-- Each method runs its storage steps at once on the script thread, then settles its promise. The specification runs them in parallel. A `match` that script starts after a `put` but before the put's body is read does not see that put.
-- There is no quota. `navigator.storage.estimate()` is absent.
+- The operations of one cache take effect in the order script called them, as in Chromium. A `match` after a `put` sees that put, and a `put` waits for every earlier operation on its cache. `put` reads its body and `addAll` starts its fetches at once, but each commits in call order. `caches.match` waits for the operations already queued on the caches it reads. The specification runs the storage steps in parallel and does not order calls.
+- The order holds within one page or worker. A page and its dedicated workers share caches, but each has its own queue, so an operation in a worker can take effect between two calls of the page.

@@ -76,6 +76,11 @@ internal static partial class WorkerScopeBindings
             JsValue.Number(IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "hardwareConcurrency").HardwareConcurrency));
         if (IdlInterfaces.IsSecureContext(realm))
         {
+            IdlInterfaces.Getter(realm, prototype, "storage", IdlInterfaces.SameObject(thisValue =>
+                IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "storage").Storage)));
+        }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
             IdlInterfaces.Getter(realm, prototype, "gpu", IdlInterfaces.SameObject(thisValue =>
                 IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "gpu").Gpu)));
         }

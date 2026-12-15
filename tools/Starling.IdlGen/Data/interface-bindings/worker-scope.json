@@ -8,6 +8,6 @@
   "extensions": [],
   "associatedDocumentConstructors": [],
   "escapeHatches": ["WorkerNavigator.languages"],
-  "notImplemented": ["WorkerNavigator.storage", "WorkerNavigator.locks", "WorkerNavigator.serviceWorker",
+  "notImplemented": ["WorkerNavigator.locks", "WorkerNavigator.serviceWorker",
     "WorkerNavigator.productSub", "WorkerNavigator.vendor", "WorkerNavigator.vendorSub", "WorkerNavigator.taintEnabled", "WorkerNavigator.oscpu"]
 }

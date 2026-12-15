@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using System.Text;
+using Starling.Net.Fetch;
 using Starling.Net.Http;
+using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Js.Hosting.Caches;
 
@@ -10,22 +13,134 @@ namespace Starling.Js.Hosting.Caches;
 /// same key shares one map, and no window reaches the map of another key.</summary>
 public sealed class CacheStorageShed
 {
+    /// <summary>The quota of each storage key when the host sets none of its own.</summary>
+    public const long DefaultQuotaBytes = 512L * 1024 * 1024;
+
     private readonly ConcurrentDictionary<StorageKey, CacheNameMap> _maps = new();
+    private readonly string? _directory;
+
+    /// <summary>A shed that keeps every cache in memory only.</summary>
+    /// <param name="quotaBytes">The most bytes that the caches of one storage key may use.</param>
+    public CacheStorageShed(long quotaBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(quotaBytes);
+        QuotaBytes = quotaBytes;
+    }
+
+    private CacheStorageShed(long quotaBytes, string directory)
+        : this(quotaBytes)
+    {
+        _directory = directory;
+    }
+
+    /// <summary>A shed that writes each storage key's caches to its own file in
+    /// <paramref name="directory"/> and starts from the files already there. Each entry keeps
+    /// the size it had when it was stored, so a reopened key has the same usage.</summary>
+    /// <param name="quotaBytes">The most bytes that the caches of one storage key may use.</param>
+    /// <param name="directory">The directory; it is created on the first write.</param>
+    public static CacheStorageShed InDirectory(long quotaBytes, string directory)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(directory);
+        return new CacheStorageShed(quotaBytes, Path.GetFullPath(directory));
+    }
+
+    /// <summary>The shed that <paramref name="persistence"/> describes.</summary>
+    public static CacheStorageShed For(long quotaBytes, CacheStoragePersistence persistence) => persistence switch
+    {
+        CacheStoragePersistence.Directory directory => InDirectory(quotaBytes, directory.Path),
+        CacheStoragePersistence.InMemory => new CacheStorageShed(quotaBytes),
+        _ => throw new ArgumentOutOfRangeException(nameof(persistence)),
+    };
+
+    /// <summary>The most bytes that the caches of one storage key may use.</summary>
+    public long QuotaBytes { get; }
 
     /// <summary>The name to cache map of <paramref name="key"/>.</summary>
     public CacheNameMap ForKey(StorageKey key)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return _maps.GetOrAdd(key, static _ => new CacheNameMap());
+        return _maps.GetOrAdd(key, static (key, shed) =>
+            new CacheNameMap(shed.QuotaBytes, shed._directory is { } directory ? CacheFile.For(directory, key) : null), this);
     }
 }
 
 /// <summary>Service Workers "name to cache map": the caches of one storage key,
-/// in the order they were created. Members are safe to call from any thread.</summary>
+/// in the order they were created. Members are safe to call from any thread.
+/// Every cache of the map shares one quota.</summary>
 public sealed class CacheNameMap
 {
     private readonly Lock _lock = new();
     private readonly OrderedDictionary<string, RequestResponseList> _caches = new(StringComparer.Ordinal);
+
+    // Deleted caches that a Cache object may still hold. Their items use storage until they are collected.
+    private readonly List<WeakReference<RequestResponseList>> _deleted = [];
+
+    private readonly CacheFile? _file;
+
+    internal CacheNameMap(long quotaBytes, CacheFile? file)
+    {
+        QuotaBytes = quotaBytes;
+        _file = file;
+        foreach (var (name, items) in file?.Read() ?? [])
+        {
+            _caches[name] = new RequestResponseList(this, items);
+        }
+    }
+
+    // Writes every cache with a name. A deleted cache that a Cache object still holds is not written.
+    internal bool TryWriteLocked()
+    {
+        if (_file is null)
+        {
+            return true;
+        }
+
+        try
+        {
+            _file.Write(_caches.Select(pair => (pair.Key, pair.Value.ItemsLocked)));
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The most bytes that these caches may use together.</summary>
+    public long QuotaBytes { get; }
+
+    // Every cache of the map locks this, so a batch checks the quota against a stable usage.
+    internal Lock Gate => _lock;
+
+    /// <summary>The bytes that the items of these caches use, including deleted
+    /// caches that a <c>Cache</c> object still holds.</summary>
+    public long UsageBytes()
+    {
+        lock (_lock)
+        {
+            return UsageLocked();
+        }
+    }
+
+    internal long UsageLocked()
+    {
+        long usage = 0;
+        foreach (var cache in _caches.Values)
+        {
+            usage += cache.BytesLocked;
+        }
+
+        _deleted.RemoveAll(reference => !reference.TryGetTarget(out _));
+        foreach (var reference in _deleted)
+        {
+            if (reference.TryGetTarget(out var cache))
+            {
+                usage += cache.BytesLocked;
+            }
+        }
+
+        return usage;
+    }
 
     public bool Has(string cacheName)
     {
@@ -44,28 +159,51 @@ public sealed class CacheNameMap
         }
     }
 
-    /// <summary>The cache named <paramref name="cacheName"/>, created empty when there is none.</summary>
-    public RequestResponseList Open(string cacheName)
+    /// <summary>The cache named <paramref name="cacheName"/>, created empty when there is none.
+    /// A new cache that cannot be written is not created.</summary>
+    public CacheOpenResult Open(string cacheName)
     {
         lock (_lock)
         {
-            if (!_caches.TryGetValue(cacheName, out var cache))
+            if (_caches.TryGetValue(cacheName, out var cache))
             {
-                cache = new RequestResponseList();
-                _caches.Add(cacheName, cache);
+                return new CacheOpenResult.Opened(cache);
             }
 
-            return cache;
+            cache = new RequestResponseList(this, []);
+            _caches.Add(cacheName, cache);
+            if (!TryWriteLocked())
+            {
+                _caches.Remove(cacheName);
+                return new CacheOpenResult.WriteFailed();
+            }
+
+            return new CacheOpenResult.Opened(cache);
         }
     }
 
-    /// <summary>Removes the cache from the map. A <c>Cache</c> object that
-    /// already holds it keeps working on it. Returns false when there was none.</summary>
-    public bool Delete(string cacheName)
+    /// <summary>Removes the cache from the map. A <c>Cache</c> object that already holds
+    /// it keeps working on it. A removal that cannot be written puts the cache back in its place.</summary>
+    public CacheDeleteResult Delete(string cacheName)
     {
         lock (_lock)
         {
-            return _caches.Remove(cacheName);
+            var index = _caches.IndexOf(cacheName);
+            if (index < 0)
+            {
+                return new CacheDeleteResult.NotFound();
+            }
+
+            var cache = _caches.GetAt(index).Value;
+            _caches.RemoveAt(index);
+            if (!TryWriteLocked())
+            {
+                _caches.Insert(index, cacheName, cache);
+                return new CacheDeleteResult.WriteFailed();
+            }
+
+            _deleted.Add(new WeakReference<RequestResponseList>(cache));
+            return new CacheDeleteResult.Deleted();
         }
     }
 
@@ -88,6 +226,34 @@ public sealed class CacheNameMap
     }
 }
 
+/// <summary>The outcome of <see cref="CacheNameMap.Open"/>.</summary>
+public abstract record CacheOpenResult
+{
+    private CacheOpenResult()
+    {
+    }
+
+    public sealed record Opened(RequestResponseList Cache) : CacheOpenResult;
+
+    /// <summary>The cache was new, and the shed could not write it. The map is unchanged.</summary>
+    public sealed record WriteFailed : CacheOpenResult;
+}
+
+/// <summary>The outcome of <see cref="CacheNameMap.Delete"/>.</summary>
+public abstract record CacheDeleteResult
+{
+    private CacheDeleteResult()
+    {
+    }
+
+    public sealed record Deleted : CacheDeleteResult;
+
+    public sealed record NotFound : CacheDeleteResult;
+
+    /// <summary>The shed could not write the removal. The map is unchanged.</summary>
+    public sealed record WriteFailed : CacheDeleteResult;
+}
+
 /// <summary>The <c>CacheQueryOptions</c> dictionary.</summary>
 public readonly record struct CacheQueryOptions(bool IgnoreSearch, bool IgnoreMethod, bool IgnoreVary);
 
@@ -98,23 +264,71 @@ public sealed record CachedResponse(FetchResponse Response, ReadOnlyMemory<byte>
 /// that no script object shares.</summary>
 public sealed class CacheItem
 {
-    private CacheItem(FetchRequest request, CachedResponse response)
+    // Chromium pads each opaque response by a uniform random amount below 14,431 KiB.
+    private const int OpaquePaddingRange = 14431 * 1024;
+
+    private CacheItem(FetchRequest request, CachedResponse response, long sizeBytes)
     {
         Request = request;
         Response = response;
+        SizeBytes = sizeBytes;
     }
 
     public FetchRequest Request { get; }
 
     public CachedResponse Response { get; }
 
+    /// <summary>The bytes the item uses toward its storage key's quota: one byte for
+    /// each character of the URLs, the method, the status text and the headers, the
+    /// body, and for an opaque response its internal headers and body and a random
+    /// padding, so the usage does not tell script how long the hidden body is.</summary>
+    public long SizeBytes { get; }
+
     /// <summary>A pair that owns copies of the request and of the response
-    /// headers, so later changes through script objects do not reach it.</summary>
+    /// headers, so later changes through script objects do not reach it.
+    /// Create the item of an opaque response after its internal body has arrived,
+    /// because the size counts that body.</summary>
     public static CacheItem Of(FetchRequest request, FetchResponse response, ReadOnlyMemory<byte>? body)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(response);
-        return new CacheItem(CopyOf(request), new CachedResponse(CopyOf(response), body));
+        var size = request.Method.Length + request.Url.Length + HeaderBytes(request.Headers)
+            + response.StatusText.Length + UrlBytes(response.UrlList) + HeaderBytes(response.Headers) + (body?.Length ?? 0);
+        if (response.Opaque is { } opaque)
+        {
+            size += HeaderBytes(opaque.Headers) + UrlBytes(opaque.UrlList) + RandomNumberGenerator.GetInt32(OpaquePaddingRange);
+            if (opaque.Body is { IsCompletedSuccessfully: true, Result: OpaqueBody.Buffered buffered })
+            {
+                size += buffered.Bytes.Length;
+            }
+        }
+
+        return new CacheItem(CopyOf(request), new CachedResponse(CopyOf(response), body), size);
+    }
+
+    // An item read back from a cache file, with the size it was stored with.
+    internal static CacheItem Restore(FetchRequest request, CachedResponse response, long sizeBytes) => new(request, response, sizeBytes);
+
+    private static long HeaderBytes(HttpHeaders headers)
+    {
+        long bytes = 0;
+        foreach (var (name, value) in headers)
+        {
+            bytes += name.Length + value.Length;
+        }
+
+        return bytes;
+    }
+
+    private static long UrlBytes(IReadOnlyList<StarlingUrl> urls)
+    {
+        long bytes = 0;
+        foreach (var url in urls)
+        {
+            bytes += url.ToString().Length;
+        }
+
+        return bytes;
     }
 
     /// <summary>A new request with this item's state and a copy of its headers,
@@ -186,14 +400,37 @@ public abstract record CacheBatchResult
     /// <summary>An operation matches an item that an earlier put of the same
     /// batch added. The cache is unchanged.</summary>
     public sealed record DuplicateRequest : CacheBatchResult;
+
+    /// <summary>The batch would make the storage key's caches use
+    /// <paramref name="RequestedBytes"/>, more than <paramref name="QuotaBytes"/>.
+    /// The cache is unchanged.</summary>
+    public sealed record QuotaExceeded(long QuotaBytes, long RequestedBytes) : CacheBatchResult;
+
+    /// <summary>The shed could not write the batch to its directory. The cache is unchanged.</summary>
+    public sealed record WriteFailed : CacheBatchResult;
 }
 
 /// <summary>Service Workers "request response list": the items of one cache.
 /// Members are safe to call from any thread.</summary>
 public sealed class RequestResponseList
 {
-    private readonly Lock _lock = new();
+    private readonly CacheNameMap _map;
+    private readonly Lock _lock;
     private readonly List<CacheItem> _items = [];
+
+    internal RequestResponseList(CacheNameMap map, IReadOnlyList<CacheItem> items)
+    {
+        _map = map;
+        _lock = map.Gate;
+        _items.AddRange(items);
+        BytesLocked = SizeOf(_items);
+    }
+
+    // The items, for a write under the map's lock.
+    internal IReadOnlyList<CacheItem> ItemsLocked => _items;
+
+    // The sum of the items' sizes. Read and written only under the map's lock.
+    internal long BytesLocked { get; private set; }
 
     /// <summary>Every item, oldest first.</summary>
     public IReadOnlyList<CacheItem> Items()
@@ -256,6 +493,20 @@ public sealed class RequestResponseList
                 }
             }
 
+            // Service Workers "Batch Cache Operations": a write past the quota throws, and the batch is undone.
+            var delta = SizeOf(added) - SizeOf(removed);
+            if (delta > 0 && _map.UsageLocked() + delta is var requested && requested > _map.QuotaBytes)
+            {
+                return Restore(backup, new CacheBatchResult.QuotaExceeded(_map.QuotaBytes, requested));
+            }
+
+            BytesLocked += delta;
+            if (!_map.TryWriteLocked())
+            {
+                BytesLocked -= delta;
+                return Restore(backup, new CacheBatchResult.WriteFailed());
+            }
+
             return new CacheBatchResult.Committed(removed);
         }
     }
@@ -272,6 +523,17 @@ public sealed class RequestResponseList
     {
         ArgumentNullException.ThrowIfNull(response);
         return CombinedValue(response.Opaque?.Headers ?? response.Headers, "Vary") is { } vary && GetDecodeSplit(vary).Contains("*");
+    }
+
+    private static long SizeOf(List<CacheItem> items)
+    {
+        long bytes = 0;
+        foreach (var item in items)
+        {
+            bytes += item.SizeBytes;
+        }
+
+        return bytes;
     }
 
     private CacheBatchResult Restore(CacheItem[] backup, CacheBatchResult result)

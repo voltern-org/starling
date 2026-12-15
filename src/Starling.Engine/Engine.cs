@@ -46,7 +46,8 @@ public sealed partial class StarlingEngine
     private readonly BroadcastChannelHub _broadcastChannels = new();
     private readonly LockRegistry _locks = new();
     private readonly IndexedDbStorage _indexedDb = new(new InMemoryIndexedDbStore());
-    private readonly CacheStorageShed _caches = new();
+    private readonly CacheStorageShed _caches = new(CacheStorageShed.DefaultQuotaBytes);
+    private readonly CacheStoragePersistence _cachePersistence = new CacheStoragePersistence.InMemory();
     private readonly SessionClipboard _clipboard = new();
     private readonly ServiceWorkerRegistry _serviceWorkers = new();
 
@@ -61,6 +62,19 @@ public sealed partial class StarlingEngine
         RenderServices.PrepareDefaultText(RenderOptions.DefaultFontSize)));
 
     internal SessionClipboard Clipboard => _clipboard;
+
+    /// <summary>Where the engine keeps the Cache API storage of its pages: in memory, the
+    /// default, or in a directory that a later engine reopens. Other stores stay in memory.</summary>
+    public CacheStoragePersistence CachePersistence
+    {
+        get => _cachePersistence;
+        init
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            _cachePersistence = value;
+            _caches = CacheStorageShed.For(CacheStorageShed.DefaultQuotaBytes, value);
+        }
+    }
 
     // Every script session and prepared script of this engine parses through its one cache.
     private readonly StarlingScriptEngineFactory _scripting;
@@ -2914,6 +2928,12 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// it once, when it is created. A <see cref="StarlingEngine"/> takes its clients from its HTTP factory.
     /// </summary>
     public HttpMessageHandler? HttpTransport { get; init; }
+
+    /// <summary>
+    /// Where a <see cref="PageSession"/> keeps its Cache API storage, as
+    /// <see cref="StarlingEngine.CachePersistence"/> describes. The session reads it once, when it is created.
+    /// </summary>
+    public CacheStoragePersistence CachePersistence { get; init; } = new CacheStoragePersistence.InMemory();
 
     /// <summary>PageSession binds these factories before the first navigation. Null uses the default CPU services.</summary>
     public RenderServices? Rendering { get; init; }

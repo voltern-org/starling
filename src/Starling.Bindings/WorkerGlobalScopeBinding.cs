@@ -42,10 +42,6 @@ internal sealed record WorkerStart(StarlingUrl ScriptUrl, FetchClient Creator, s
     /// <summary>The cache of the window that creates the worker.</summary>
     public required ParsedSourceCache SourceCache { get; init; }
 
-    /// <summary>The Cache API map the worker shares with the window that creates it.
-    /// Null when the worker has no storage key: a <c>data:</c> worker, or a creator without one.</summary>
-    public required CacheNameMap? Caches { get; init; }
-
     /// <summary>The service workers that see the worker's requests, or null when the
     /// creating window has no service worker container.</summary>
     public required DedicatedWorkerServiceWorkers? ServiceWorkers { get; init; }
@@ -304,7 +300,7 @@ internal sealed class DedicatedWorkerScope
         var dedicatedProto = IdlInterfaces.Define<DedicatedWorkerGlobalScopeHost>(realm, "DedicatedWorkerGlobalScope", "WorkerGlobalScope");
         global.SetPrototypeOf(dedicatedProto);
         EventTargetBinding.BindWrapper(global, _host);
-        WorkerRealms.DefineScopeMembers(realm, scopeProto, () => _location, _start.Navigator, _start.IsSecureContext, _trustedTypes, _start.Caches,
+        WorkerRealms.DefineScopeMembers(realm, scopeProto, () => _location, _start.Navigator, _start.IsSecureContext, _trustedTypes, _start.Navigator.Storage.Shelf?.Caches,
             ImportScripts);
 
         // DedicatedWorkerGlobalScope is [Global], so its members are on the global object.
@@ -543,6 +539,7 @@ internal static class WorkerRealms
         MediaCapabilitiesBindings.Install(realm);
         IdlInterfaces.Getter(realm, scopeProto, "trustedTypes", _ => IdlInterfaces.Wrap(realm, trustedTypes));
         CachesBindings.Install(realm);
+        StorageManagerBindings.Install(realm);
         if (IdlInterfaces.IsSecureContext(realm))
         {
             var cacheStorage = IdlInterfaces.Wrap(realm, new CacheStorage(caches));

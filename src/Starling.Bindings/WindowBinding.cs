@@ -219,7 +219,7 @@ public static class WindowBinding
         var navigator = new Hosting.WindowNavigator(
             options.UserAgent ?? options.HttpClient?.UserAgent ?? StarlingHttpClientOptions.DefaultUserAgent, options.HttpClient?.Languages ?? StarlingHttpClientOptions.DefaultLanguages,
             new Hosting.UserActivation(clock), state.Clipboard,
-            new Hosting.LockManager(state.Locks, state.StorageKey), new Hosting.StorageManager(state.StorageKey), new Hosting.CredentialsContainer(state.WebAuthn));
+            new Hosting.LockManager(state.Locks, state.StorageKey), new Hosting.StorageManager(Shelf(state)), new Hosting.CredentialsContainer(state.WebAuthn));
         var trustedTypes = new Hosting.TrustedTypePolicyFactory(() => EnvironmentPolicies.Of(realm, document), violations => CspReporting.Queue(document, null, violations));
         var host = new Hosting.WindowHost(state, navigator, trustedTypes);
         RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport));
@@ -228,7 +228,7 @@ public static class WindowBinding
         WebLocksBindings.Install(realm);
         WebGpuBindings.InstallWithNamespaces(realm);
         StorageManagerBindings.Install(realm);
-        CachesBindings.InstallWindowCaches(realm, global, state.StorageKey is { } storageKey ? state.Caches.ForKey(storageKey) : null);
+        CachesBindings.InstallWindowCaches(realm, global, navigator.Storage.Shelf?.Caches);
         CredentialManagementBindings.Install(realm);
         WebAuthnBindings.Install(realm);
         MediaCapabilitiesBindings.Install(realm);
@@ -801,6 +801,9 @@ public static class WindowBinding
     }
 
     /// <summary>The navigator of the realm's window, or null for a realm without one.</summary>
+    private static Hosting.StorageShelf? Shelf(Hosting.WindowState state) =>
+        state.StorageKey is { } key ? new Hosting.StorageShelf(key, state.Caches.ForKey(key)) : null;
+
     internal static Hosting.WindowNavigator? NavigatorFor(JsRealm realm) =>
         RealmParts.TryGetValue(realm, out var parts) ? parts.Host.Navigator : null;
 

@@ -401,7 +401,7 @@ internal static class ServiceWorkerBinding
             AncestorOrigins = state.IsNested ? FrameContext.AncestorOrigins(document) : [],
             Policies = () => EnvironmentPolicies.ForRequest(realm, document),
             Start = () => http is not null && WindowBinding.NavigatorFor(realm) is { } navigator
-                ? new ServiceWorkerStart(http, new WorkerNavigator(navigator), state.Caches)
+                ? new ServiceWorkerStart(http, new WorkerNavigator(navigator, navigator.Storage.Shelf), state.Caches)
                 : null,
         };
         container = new ServiceWorkerContainerHandle(environment,

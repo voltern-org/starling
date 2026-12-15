@@ -2,8 +2,9 @@
 namespace Starling.Js.Hosting.Workers;
 
 /// <summary>A worker's <c>navigator</c> (HTML §10.3.3). It reports the same
-/// identity as its page's <see cref="WindowNavigator"/>, and holds no page state.</summary>
-public sealed class WorkerNavigator(WindowNavigator page)
+/// identity as its page's <see cref="WindowNavigator"/>, and holds no page state.
+/// <paramref name="shelf"/> is the worker's storage shelf; null when it has no storage key.</summary>
+public sealed class WorkerNavigator(WindowNavigator page, StorageShelf? shelf)
 {
     public string UserAgent { get; } = page.UserAgent;
     public string AppCodeName { get; } = page.AppCodeName;
@@ -18,4 +19,6 @@ public sealed class WorkerNavigator(WindowNavigator page)
     public Gpu Gpu { get; } = new();
 
     public MediaCapabilities MediaCapabilities { get; } = new();
+
+    public StorageManager Storage { get; } = new(shelf);
 }
