@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Animations;
+using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 
@@ -271,6 +272,42 @@ public sealed class DocumentAnimations
 
     /// <summary>True when an animation or transition targets <paramref name="element"/> or one of its pseudo-elements.</summary>
     public bool HasAnimations(Element element) => _byTarget.ContainsKey(element);
+
+    /// <summary>
+    /// The longhands that animations and transitions on <paramref name="element"/>
+    /// target while their effects are current or in effect and not removed, or
+    /// null when none. The element acts as if <c>will-change</c> named them
+    /// (Web Animations 1 §5.7).
+    /// </summary>
+    internal PropertyId[]? WillChangeProperties(Element element)
+    {
+        if (!_byTarget.TryGetValue(element, out var list))
+        {
+            return null;
+        }
+
+        List<PropertyId>? found = null;
+        foreach (var animation in list)
+        {
+            if (animation.ReplaceState == AnimationReplaceState.Removed
+                || animation.Effect is not KeyframeEffect { PseudoElement: null } effect
+                || !(effect.IsCurrent || effect.IsInEffect))
+            {
+                continue;
+            }
+
+            var properties = effect.TargetProperties();
+            for (var i = 0; i < properties.Count; i++)
+            {
+                if (properties[i] is AnimatedProperty.Standard { Id: var id } && !(found ??= []).Contains(id))
+                {
+                    found.Add(id);
+                }
+            }
+        }
+
+        return found is null ? null : [.. found];
+    }
 
     /// <summary>Adds to <paramref name="into"/> the properties that
     /// <see cref="AnimatedProperties"/> yields, each once, without allocating.</summary>

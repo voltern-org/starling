@@ -448,7 +448,8 @@ public sealed class AnimationCompositor
         var customFrame = _customFrames.For(element);
         if (customFrame is null && !_animations.Document.HasAnimations(element) && !_transitions.HasActiveTransition(element))
         {
-            return baseStyle;
+            // A style composed while an animation ran no longer acts as if will-change named its properties.
+            return baseStyle.WithAnimatedWillChange(null);
         }
 
         // A frame samples every animated element, so the working state is
@@ -578,16 +579,14 @@ public sealed class AnimationCompositor
             (overrides ??= scratch.Overrides)[prop] = transVal;
         }
 
-        if (overrides is null && ReferenceEquals(customProperties, baseStyle.CustomProperties))
-        {
-            return baseStyle;
-        }
-
-        return lengthContext is { } context
-            ? baseStyle.WithFrameFont(overrides ?? scratch.Overrides, context, baseStyle.FontSizeContext, customProperties)
-            : ReferenceEquals(customProperties, baseStyle.CustomProperties)
-                ? baseStyle.WithOverrides(overrides!)
-                : baseStyle.WithFrame(overrides ?? scratch.Overrides, customProperties);
+        var frame = overrides is null && ReferenceEquals(customProperties, baseStyle.CustomProperties)
+            ? baseStyle
+            : lengthContext is { } context
+                ? baseStyle.WithFrameFont(overrides ?? scratch.Overrides, context, baseStyle.FontSizeContext, customProperties)
+                : ReferenceEquals(customProperties, baseStyle.CustomProperties)
+                    ? baseStyle.WithOverrides(overrides!)
+                    : baseStyle.WithFrame(overrides ?? scratch.Overrides, customProperties);
+        return frame.WithAnimatedWillChange(_animations.Document.WillChangeProperties(element));
     }
 
     private static VarDependent? VarDependentOf(ComputedStyle style, PropertyId property)

@@ -275,7 +275,7 @@ internal readonly record struct ColumnLayout(double Width, double Gap, int Count
             && style.Get(PropertyId.OverflowY) is CssKeyword { Name: "visible" or "clip" }
             && !box.HasLayoutOrPaintContainment(style)
             && IntrinsicSizes.ContainedHeight(box) is null
-            && !Position.PositionLayout.ContainsFixedDescendants(box);
+            && !Position.PositionLayout.ContainsFixedDescendants(box, box.Style);
 
     private static bool CanProjectChildren(Box.Box box, double availableEnd)
     {

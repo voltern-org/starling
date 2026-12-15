@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
@@ -3428,27 +3429,17 @@ public sealed partial class DisplayListBuilder
 
     // Filter Effects 2 §3. Opacity below 1, a filter and a blend mode are left
     // out, because the group Visit opens for each is already a backdrop root.
-    // A will-change hint for them opens no group, so it counts.
+    // A will-change hint for them opens no group, so it counts, as does an
+    // animation in effect on them (Web Animations 1 §5.7).
     private static bool IsBackdropRoot(ComputedStyle style)
         => HasBackdropFilter(style)
             || style.Get(PropertyId.ClipPath) is CssClipPath { IsNone: false }
             || style.Get(PropertyId.MaskImage) is { } mask && mask is not CssKeyword { Name: "none" }
-            || style.Get(PropertyId.WillChange) switch
-            {
-                CssKeyword k => IsBackdropRootProperty(k.Name),
-                CssValueList list => list.Values.Any(v => v is CssKeyword k && IsBackdropRootProperty(k.Name)),
-                _ => false,
-            };
+            || style.WillChange(BackdropRootProperties);
 
-    private static bool IsBackdropRootProperty(string name)
-        => name.Equals("backdrop-filter", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("filter", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("opacity", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("mask", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("mask-image", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("mask-border", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("clip-path", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("mix-blend-mode", StringComparison.OrdinalIgnoreCase);
+    private static readonly FrozenSet<string> BackdropRootProperties = FrozenSet.ToFrozenSet(
+        ["backdrop-filter", "filter", "opacity", "mask", "mask-image", "mask-border", "clip-path", "mix-blend-mode"],
+        StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Resolves a parsed `filter` / `backdrop-filter` value — a single

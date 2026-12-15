@@ -349,7 +349,7 @@ internal sealed class PositionLayout
 
         // Push the padding-box rect for *this* box if it establishes a
         // containing block for absolute or fixed descendants.
-        var containsFixed = ContainsFixedDescendants(box);
+        var containsFixed = ContainsFixedDescendants(box, box.Style);
         var pushed = props.IsContainingBlockForAbsolute || containsFixed;
         if (pushed)
         {
@@ -698,9 +698,9 @@ internal sealed class PositionLayout
     /// <c>will-change</c> naming one of these properties (css-will-change-1 §2).
     /// Non-atomic inline boxes do not take transforms or containment.
     /// </summary>
-    internal static bool ContainsFixedDescendants(Box.Box box)
+    internal static bool ContainsFixedDescendants(Box.Box box, ComputedStyle? style)
     {
-        if (box.Kind is BoxKind.Text or BoxKind.AnonymousBlock || box.Element is null || box.Style is not { } style)
+        if (box.Kind is BoxKind.Text or BoxKind.AnonymousBlock || box.Element is null || style is null)
         {
             return false;
         }
@@ -719,17 +719,10 @@ internal sealed class PositionLayout
             || !IsKeyword(style.Get(PropertyId.Filter), "none")
             || !IsKeyword(style.Get(PropertyId.BackdropFilter), "none")
             || box.HasLayoutOrPaintContainment(style)
-            || Names(style.Get(PropertyId.WillChange), WillChangeKeywords);
+            || style.WillChange(WillChangeKeywords);
 
         static bool IsKeyword(CssValue? value, string name)
             => value is null || value is CssKeyword k && k.Name.Equals(name, System.StringComparison.OrdinalIgnoreCase);
-
-        static bool Names(CssValue? value, System.Collections.Frozen.FrozenSet<string> names) => value switch
-        {
-            CssKeyword k => names.Contains(k.Name),
-            CssValueList list => list.Values.Any(v => v is CssKeyword k && names.Contains(k.Name)),
-            _ => false,
-        };
     }
 
     private static readonly System.Collections.Frozen.FrozenSet<string> WillChangeKeywords =

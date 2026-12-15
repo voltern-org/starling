@@ -2001,8 +2001,16 @@ public sealed class LayoutSession
             }
         }
 
-        return !affectsLayout || !_relaidNow.Add(element) || MarkAnimated(element, nowMs);
+        return !(affectsLayout || ChangesFixedContainment(element)) || !_relaidNow.Add(element) || MarkAnimated(element, nowMs);
     }
+
+    // A paint-time animation, such as one of transform, can start or stop
+    // making its element contain fixed descendants (css-transforms-1 §2,
+    // web-animations-1 §5.7), which moves them.
+    private bool ChangesFixedContainment(Element element)
+        => _elementMap.TryGetValue(element, out var box) && box.Element == element && box.Style is { } built
+            && PositionLayout.ContainsFixedDescendants(box, built)
+                != PositionLayout.ContainsFixedDescendants(box, _style.Compositor.Sample(element, built));
 
     // The frame style RestyleInPlace gave a box and the static style it composed that from.
     private sealed class InPlaceStyle
@@ -2107,6 +2115,13 @@ public sealed class LayoutSession
             {
                 return false;
             }
+        }
+
+        // Fixed descendants keep the placement their containing block gave them,
+        // so a box that starts or stops containing them is built again.
+        if (PositionLayout.ContainsFixedDescendants(box, frame) != PositionLayout.ContainsFixedDescendants(box, old))
+        {
+            return false;
         }
 
         box.Style = frame;

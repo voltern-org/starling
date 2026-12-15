@@ -170,26 +170,16 @@ public static class StackingContextResolver
             && name.Equals("isolate", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// True if <c>will-change</c> names a property whose non-initial value would
-    /// establish a stacking context (transform, opacity, filter, isolation,
-    /// masking, blending, backdrop filter) or the special compositing
-    /// keywords. Tolerant of both a single keyword and a comma-separated list
-    /// of keywords.
+    /// True if the element acts as if <c>will-change</c> named a property whose
+    /// non-initial value would establish a stacking context, or a compositing
+    /// keyword. An animation in effect on such a property counts.
     /// </summary>
-    private static bool WillChangePromotes(ComputedStyle style)
-    {
-        var value = style.Get(PropertyId.WillChange);
-        return value switch
-        {
-            CssKeyword k => IsCompositingProperty(k.Name),
-            CssValueList list => list.Values.Any(v => v is CssKeyword k && IsCompositingProperty(k.Name)),
-            _ => false,
-        };
-    }
+    private static bool WillChangePromotes(ComputedStyle style) => style.WillChange(CompositingProperties);
 
-    private static bool IsCompositingProperty(string name)
-        => name.ToLowerInvariant() is "transform" or "opacity" or "filter"
-            or "isolation" or "perspective" or "scroll-position" or "contents"
-            or "translate" or "scale" or "rotate" or "transform-style"
-            or "clip-path" or "mask" or "mask-image" or "mask-border" or "mix-blend-mode" or "backdrop-filter";
+    private static readonly System.Collections.Frozen.FrozenSet<string> CompositingProperties =
+        System.Collections.Frozen.FrozenSet.ToFrozenSet(
+            ["transform", "opacity", "filter", "isolation", "perspective", "scroll-position", "contents",
+                "translate", "scale", "rotate", "transform-style",
+                "clip-path", "mask", "mask-image", "mask-border", "mix-blend-mode", "backdrop-filter"],
+            StringComparer.OrdinalIgnoreCase);
 }

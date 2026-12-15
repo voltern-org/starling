@@ -56,7 +56,7 @@ internal sealed partial class BlockLayout
             return end;
         }
 
-        var containsFixed = Position.PositionLayout.ContainsFixedDescendants(box);
+        var containsFixed = Position.PositionLayout.ContainsFixedDescendants(box, style);
         if (style.PositionScheme == PositionScheme.Static && !containsFixed)
         {
             return end;
@@ -227,7 +227,7 @@ internal sealed partial class BlockLayout
             }
 
             if (child.Children.Count == 0 || !IsBlockFlowWithoutFormattingContext(child) || child.Style is not { } style
-                || Position.PositionLayout.ContainsFixedDescendants(child)
+                || Position.PositionLayout.ContainsFixedDescendants(child, style)
                 || style.GetColor(PropertyId.BackgroundColor).A != 0 || style.BackgroundLayers.Count != 0
                 || style.Get(PropertyId.Width) is not CssKeyword { Name: "auto" }
                 || style.Get(PropertyId.Height) is not CssKeyword { Name: "auto" })

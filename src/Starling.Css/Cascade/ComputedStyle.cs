@@ -228,6 +228,74 @@ public sealed class ComputedStyle
     /// <summary>The properties this style took from its parent; null when none.</summary>
     internal InheritedProperties? Inherited { get; init; }
 
+    /// <summary>The longhands that animations which are current or in effect
+    /// target; null when none. See <see cref="WillChange"/>.</summary>
+    internal PropertyId[]? AnimatedWillChange { get; init; }
+
+    /// <summary>
+    /// True when the element acts as if <c>will-change</c> named one of
+    /// <paramref name="properties"/>: its computed value names one, or an
+    /// animation or transition that is current or in effect targets one (Web
+    /// Animations 1 §5.7). Animations match by longhand name. The computed
+    /// <c>will-change</c> value stays as the cascade set it. The set should
+    /// compare names without case.
+    /// </summary>
+    public bool WillChange(IReadOnlySet<string> properties)
+    {
+        ArgumentNullException.ThrowIfNull(properties);
+        switch (Get(PropertyId.WillChange))
+        {
+            case CssKeyword keyword when properties.Contains(keyword.Name):
+                return true;
+            case CssValueList list:
+                foreach (var value in list.Values)
+                {
+                    if (value is CssKeyword named && properties.Contains(named.Name))
+                    {
+                        return true;
+                    }
+                }
+
+                break;
+        }
+
+        if (AnimatedWillChange is { } animated)
+        {
+            foreach (var id in animated)
+            {
+                if (properties.Contains(PropertyRegistry.Name(id)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>This style for an element whose animations target
+    /// <paramref name="properties"/> while current or in effect, or none when null.</summary>
+    internal ComputedStyle WithAnimatedWillChange(PropertyId[]? properties)
+    {
+        if (properties is null && AnimatedWillChange is null)
+        {
+            return this;
+        }
+
+        return new ComputedStyle((_values, _frame), CustomProperties, _resolution)
+        {
+            RootFontSizePx = RootFontSizePx,
+            RootLineHeight = RootLineHeight,
+            LengthContext = LengthContext,
+            FontSizeContext = FontSizeContext,
+            FontDependents = FontDependents,
+            VarDependents = VarDependents,
+            Inherited = Inherited,
+            Registrations = Registrations,
+            AnimatedWillChange = properties,
+        };
+    }
+
     /// <summary>The registered custom properties the cascade computed this style with.</summary>
     internal IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> Registrations { get; init; } = NoRegistrations;
 
@@ -447,6 +515,7 @@ public sealed class ComputedStyle
             VarDependents = VarDependents,
             Inherited = Inherited?.Without(overrides),
             Registrations = Registrations,
+            AnimatedWillChange = AnimatedWillChange,
         };
     }
 
@@ -483,6 +552,7 @@ public sealed class ComputedStyle
             VarDependents = VarDependents,
             Inherited = Inherited,
             Registrations = Registrations,
+            AnimatedWillChange = AnimatedWillChange,
         };
     }
 
