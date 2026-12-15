@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common.Image;
+using Starling.Dom;
 using Starling.Paint;
 
 namespace Starling.Engine;
@@ -56,9 +57,27 @@ public sealed partial class PageSession
         {
             lock (_bitmapLock)
             {
-                return _audio ??= new PageAudio(() => Volatile.Read(ref _page)?.Document);
+                return _audio ??= new PageAudio(AudioDocuments);
             }
         }
+    }
+
+    // The shown page's document and the documents of its frames, whose media elements all mix into Audio.
+    private List<Document> AudioDocuments()
+    {
+        if (Volatile.Read(ref _page) is not { } page)
+        {
+            return [];
+        }
+
+        if (page.Images.Frames is not { } frames)
+        {
+            return [page.Document];
+        }
+
+        var documents = new List<Document> { page.Document };
+        frames.AddDocuments(documents);
+        return documents;
     }
 
     private IFrameOutput<BitmapView> BitmapSlot(ref IFrameOutput<BitmapView>? slot)

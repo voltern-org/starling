@@ -827,9 +827,27 @@ public static partial class IFrameBinding
                 session.FireDomContentLoaded();
                 RunFrameScriptsInOrder(ctx, parent, url, session, asSoonAsPossible, 0, lifetime, () =>
                 {
-                    session.SetDocumentReadiness(DocumentReadyState.Complete);
-                    session.FireLoad();
-                    loaded();
+                    void FireFrameLoad()
+                    {
+                        session.SetDocumentReadiness(DocumentReadyState.Complete);
+                        session.FireLoad();
+                        loaded();
+                    }
+
+                    // §13.2.7 step 7: load waits until nothing delays it, such as a media element without its
+                    // first data. The media host resumes from its own pump, so the load runs as a task of the
+                    // frame's window. A window no session pumps any more still ends the container's wait.
+                    var realm = ctx.Runtime!.Realm;
+                    if (!HtmlMediaElements.DelayLoadEvent(ctx.Document, () =>
+                        {
+                            if (!WindowEventLoop.TryPost(realm, FireFrameLoad))
+                            {
+                                loaded();
+                            }
+                        }))
+                    {
+                        FireFrameLoad();
+                    }
                 });
             });
         });

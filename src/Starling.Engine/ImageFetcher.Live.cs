@@ -32,6 +32,15 @@ internal sealed partial class ImageFetcher
 {
     private LiveImages? _live;
 
+    /// <summary>Cancels the image and media fetches started under the live scope, and starts a new scope for later
+    /// loads. A cancelled media fetch ends with <c>MEDIA_ERR_ABORTED</c>.</summary>
+    internal void CancelLiveFetches()
+    {
+        var cancelled = _liveScope;
+        _liveScope = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        cancelled.Cancel();
+    }
+
     /// <summary>The image requests of the scripted document, or null before
     /// <see cref="AttachLive"/>.</summary>
     public LiveImages? Live => _live;
@@ -105,11 +114,18 @@ internal sealed partial class ImageFetcher
         /// load event is in flight. Deferred lazy images do not count.</summary>
         public bool HasPendingWork => !_detached
             && (_scheduled.Count > 0 || _inFlight.Count > 0 || _cssInFlight.Count > 0 || !_owner._missedCssUrls.IsEmpty
-                || Media is { HasPendingWork: true });
+                || Media is { HasPendingWork: true } || _owner._frames is { HasPendingMediaWork: true });
+
+        /// <summary>True while a media fetch of the document or a frame's document still streams to an element
+        /// before its <c>canplaythrough</c>. A live page's settle waits for it after <c>load</c>, as for
+        /// <c>fetch()</c>.</summary>
+        public bool HasStreamingMedia => !_detached
+            && (Media is { HasStreamBelowPlayThrough: true } || _owner._frames is { HasStreamingMedia: true });
 
         /// <summary>True when the next <see cref="Pump"/> would start a load: an update waits to run, or a paint
         /// found a CSS image it has not fetched.</summary>
-        public bool HasLoadsToStart => !_detached && (_scheduled.Count > 0 || !_owner._missedCssUrls.IsEmpty || Media is { HasWorkToStart: true });
+        public bool HasLoadsToStart => !_detached && (_scheduled.Count > 0 || !_owner._missedCssUrls.IsEmpty || Media is { HasWorkToStart: true }
+            || _owner._frames is { HasMediaWorkToStart: true });
 
         public void Schedule(Element image)
         {
@@ -134,6 +150,7 @@ internal sealed partial class ImageFetcher
 
             var changed = RunScheduled(fire);
             changed |= Media?.Pump(fire) ?? false;
+            changed |= _owner._frames?.PumpMedia(fire) ?? false;
             changed |= ResumeLazy(nearViewport);
             changed |= PumpCssImages();
             for (var i = 0; i < _inFlight.Count;)
@@ -205,23 +222,24 @@ internal sealed partial class ImageFetcher
             }
         }
 
-        /// <summary>HTML "abort a document": cancels the image loads in flight, and the scheduled updates whose
+        /// <summary>HTML "abort a document": cancels the image and media loads in flight, those of the frames' documents too, and the scheduled updates whose
         /// fetches HTML would already have started. They fire no event and no longer delay <c>load</c>. Lazy images
         /// and later updates load as before.</summary>
         public void CancelInFlight()
         {
-            var cancelled = _owner._liveScope;
-            _owner._liveScope = CancellationTokenSource.CreateLinkedTokenSource(_owner._lifetime.Token);
-            cancelled.Cancel();
+            _owner.CancelLiveFetches();
+            // HTML "abort a document and its descendants": the media loads of the frames' documents end too.
+            _owner._frames?.CancelMedia();
             _scheduled.Clear();
             _scheduledSet.Clear();
             _inFlight.Clear();
             _cssInFlight.Clear();
         }
 
-        /// <summary>Moves media playback to the frame clock time <paramref name="nowMs"/> and fires the media events
-        /// it queues. Returns true when a media element changed.</summary>
-        public bool AdvanceMedia(double nowMs, Action<Element, string> fire) => !_detached && (Media?.Advance(nowMs, fire) ?? false);
+        /// <summary>Moves media playback of the document and its frames' documents to the frame clock time
+        /// <paramref name="nowMs"/> and fires the media events it queues. Returns true when a media element changed.</summary>
+        public bool AdvanceMedia(double nowMs, Action<Element, string> fire)
+            => !_detached && ((Media?.Advance(nowMs, fire) ?? false) | (_owner._frames?.AdvanceMedia(nowMs, fire) ?? false));
 
         /// <summary>Stops scheduling and completing loads for the document.</summary>
         public void Detach()

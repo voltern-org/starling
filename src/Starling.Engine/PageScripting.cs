@@ -411,6 +411,7 @@ public sealed class PageScripting : IDisposable
                     && !session.HasPendingHostAsyncWork
                     && !session.HasPendingLoadDelayingWork
                     && !_images.HasPendingWork
+                    && !_images.HasStreamingMedia
                     && !parts.Links.HasPendingFetches);
             return _settled;
         }

@@ -28,7 +28,7 @@ public sealed class PageAudio
     /// </summary>
     public const double ResyncSeconds = 0.25;
 
-    private readonly Func<Document?> _document;
+    private readonly Func<IReadOnlyList<Document>> _documents;
     private readonly Lock _lock = new();
     private readonly Dictionary<Element, Cursor> _cursors = new(ReferenceEqualityComparer.Instance);
     private readonly List<Element> _stale = [];
@@ -37,9 +37,10 @@ public sealed class PageAudio
     private readonly List<(Element Element, StreamAudioInput Input)> _staleStreams = [];
     private float[] _captured = [];
 
-    internal PageAudio(Func<Document?> document)
+    // The documents whose media elements play: the shown page's, then those of its frames at every depth.
+    internal PageAudio(Func<IReadOnlyList<Document>> documents)
     {
-        _document = document;
+        _documents = documents;
     }
 
     /// <summary>
@@ -60,9 +61,9 @@ public sealed class PageAudio
         }
 
         destination.Clear();
-        var document = _document();
-        var voices = document is null ? [] : HtmlMediaElements.AudioVoices(document);
-        var streamVoices = document is null ? [] : HtmlMediaElements.StreamAudioVoices(document);
+        var documents = _documents();
+        var voices = Collect(documents, HtmlMediaElements.AudioVoices);
+        var streamVoices = Collect(documents, HtmlMediaElements.StreamAudioVoices);
         lock (_lock)
         {
             foreach (var voice in voices)
@@ -85,6 +86,22 @@ public sealed class PageAudio
         {
             sample = Math.Clamp(sample, -1f, 1f);
         }
+    }
+
+    private static IReadOnlyList<T> Collect<T>(IReadOnlyList<Document> documents, Func<Document, IReadOnlyList<T>> voicesOf)
+    {
+        if (documents.Count == 1)
+        {
+            return voicesOf(documents[0]);
+        }
+
+        var all = new List<T>();
+        foreach (var document in documents)
+        {
+            all.AddRange(voicesOf(document));
+        }
+
+        return all;
     }
 
     // Adds the voice from media time `seconds` and returns the media time after the last frame.

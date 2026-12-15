@@ -131,6 +131,9 @@ public static partial class HtmlMediaElements
 
         public HashSet<Element> Playing { get; } = new(ReferenceEqualityComparer.Instance);
 
+        // Continuations of the document's load that wait for its media to stop delaying the load event.
+        public List<Action> LoadWaiters { get; } = [];
+
         public double NowMs { get; set; }
 
         // Read by audio threads, so they are replaced, never changed.
@@ -217,7 +220,13 @@ public static partial class HtmlMediaElements
         ArgumentNullException.ThrowIfNull(document);
         if (!attach)
         {
-            Hosts.Remove(document);
+            // Without a host, no media of the document delays its load any longer.
+            if (Hosts.TryGetValue(document, out var old))
+            {
+                Hosts.Remove(document);
+                RunLoadWaiters(old);
+            }
+
             return;
         }
 
@@ -241,12 +250,39 @@ public static partial class HtmlMediaElements
     public static bool HasWork(Document document)
         => Hosts.TryGetValue(document, out var host) && (host.Tasks.Count > 0 || host.Selections.Count > 0 || host.Removed.Count > 0);
 
-    /// <summary>True while a media element of the document delays its load event (HTML §4.8.11.5).</summary>
+    /// <summary>True while a media element of the document delays its load event (HTML §4.8.11.5). A resource
+    /// selection that waits to run counts: HTML sets the element's delaying-the-load-event flag before it awaits a
+    /// stable state.</summary>
     public static bool DelaysLoadEvent(Document document)
     {
-        if (!Hosts.TryGetValue(document, out _))
+        ArgumentNullException.ThrowIfNull(document);
+        return Hosts.TryGetValue(document, out var host) && DelaysLoadEvent(document, host);
+    }
+
+    /// <summary>
+    /// HTML "the end" step 7 for <paramref name="document"/>: returns false when no media element delays its load
+    /// event, so the caller fires <c>load</c> now. Otherwise returns true and calls <paramref name="resume"/> once,
+    /// on the thread that runs the document's media tasks, when no media element delays it any longer or the
+    /// document loses its media host.
+    /// </summary>
+    public static bool DelayLoadEvent(Document document, Action resume)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(resume);
+        if (!Hosts.TryGetValue(document, out var host) || !DelaysLoadEvent(document, host))
         {
             return false;
+        }
+
+        host.LoadWaiters.Add(resume);
+        return true;
+    }
+
+    private static bool DelaysLoadEvent(Document document, DocumentMedia host)
+    {
+        if (host.Selections.Count > 0)
+        {
+            return true;
         }
 
         foreach (var (element, state) in States)
@@ -323,7 +359,22 @@ public static partial class HtmlMediaElements
             PublishVoices(host);
         }
 
+        if (host.LoadWaiters.Count > 0 && !DelaysLoadEvent(document, host))
+        {
+            RunLoadWaiters(host);
+        }
+
         return worked;
+    }
+
+    private static void RunLoadWaiters(DocumentMedia host)
+    {
+        var waiters = host.LoadWaiters.ToArray();
+        host.LoadWaiters.Clear();
+        foreach (var resume in waiters)
+        {
+            resume();
+        }
     }
 
     /// <summary>

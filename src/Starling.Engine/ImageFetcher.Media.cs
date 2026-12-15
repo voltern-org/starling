@@ -709,6 +709,30 @@ internal sealed partial class ImageFetcher
         /// task waits. A stream that plays while it loads does not count.</summary>
         public bool HasPendingWork => !_detached && (HasUnsettledFetch() || HtmlMediaElements.HasWork(_document));
 
+        /// <summary>True while a fetch still streams to an element that has not reached
+        /// <c>HAVE_ENOUGH_DATA</c>, so its <c>canplaythrough</c> is still to come. It no longer delays
+        /// <c>load</c>.</summary>
+        public bool HasStreamBelowPlayThrough
+        {
+            get
+            {
+                if (_detached)
+                {
+                    return false;
+                }
+
+                foreach (var (fetch, load, _) in _inFlight)
+                {
+                    if (!load.IsCompleted && HtmlMediaElements.ReadyState(fetch.Element) < HtmlMediaElements.HaveEnoughData)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+
         /// <summary>True when the next <see cref="Pump"/> would run media work.</summary>
         public bool HasWorkToStart => !_detached && (HasQueuedAudio() || HtmlMediaElements.HasWork(_document));
 

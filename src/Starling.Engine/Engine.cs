@@ -2302,7 +2302,15 @@ public sealed partial class StarlingEngine
                 var frames = s.Images.WhenFrameLoadsSettle();
                 if (frames.IsCompleted)
                 {
-                    break;
+                    // The media of a frame document delays load until its first data, and the frame attaches
+                    // that media only now.
+                    if (!s.Images.HasPendingWork)
+                    {
+                        break;
+                    }
+
+                    await steps.HandBackAsync(ct).ConfigureAwait(false);
+                    continue;
                 }
 
                 await steps.WaitOutsideAsync(frames, ct).ConfigureAwait(false);
@@ -2533,7 +2541,7 @@ public sealed partial class StarlingEngine
 
             if (s.Session.OnlyClockWorkPending)
             {
-                if (!clock.WaitsFor(s.Session) && !s.Images.HasPendingWork)
+                if (!clock.WaitsFor(s.Session, s.Images.HasStreamingMedia) && !s.Images.HasPendingWork)
                 {
                     if (!clock.MayFreeRun)
                     {
@@ -2564,7 +2572,7 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
-            if (clock.WaitsFor(s.Session) || s.Images.HasPendingWork)
+            if (clock.WaitsFor(s.Session, s.Images.HasStreamingMedia) || s.Images.HasPendingWork)
             {
                 fontsToWarm?.WarmWhileWaiting(ct);
                 fontsToWarm = null;
@@ -2673,11 +2681,14 @@ public sealed partial class StarlingEngine
             _freeRunAtLoadMs = FreeRunMs;
         }
 
-        /// <summary>True while <paramref name="session"/> has host work this settle waits for.</summary>
-        public bool WaitsFor(IScriptSession session) => _mode switch
+        /// <summary>True while <paramref name="session"/> has host work this settle waits for.
+        /// <paramref name="streamingMedia"/> is true while a media fetch streams to an element before its
+        /// <c>canplaythrough</c>; a live page waits for it after <c>load</c> as for <c>fetch()</c>.</summary>
+        public bool WaitsFor(IScriptSession session, bool streamingMedia) => _mode switch
         {
             SettleMode.LivePage => session.HasPendingLoadDelayingWork
-                || (_loadFiredMs is { } loaded && _wall.ElapsedMilliseconds - loaded < BackgroundWaitMs && session.HasPendingHostAsyncWork),
+                || (_loadFiredMs is { } loaded && _wall.ElapsedMilliseconds - loaded < BackgroundWaitMs
+                    && (session.HasPendingHostAsyncWork || streamingMedia)),
             SettleMode.Snapshot => session.HasPendingHostAsyncWork,
             _ => throw new InvalidOperationException($"Unknown settle mode {_mode}."),
         };
