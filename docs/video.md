@@ -37,6 +37,15 @@
 
 A `<video>` whose `srcObject` stream is assigned through `HtmlMediaElements.SetSrcObject` paints the stream's newest frame instead of the poster and the resource's frames. Canvas reads that frame as origin-clean. Each `NoteStreamChanged` call advances `HtmlVideoFrames.ContentVersion`. See [streams](media.md#streams-from-srcobject) for the element's states and events.
 
+## Video frame callbacks
+
+`requestVideoFrameCallback` and `cancelVideoFrameCallback` follow the WICG HTMLVideoElement.requestVideoFrameCallback() draft, §4.
+
+- Each rendering step records the frame each `<video>` shows: the frame at the current position, or a stream's newest frame. The callbacks of an element run when it presents a frame it had not presented before, immediately before the animation frame callbacks. Each callback runs once.
+- A video that plays at 4 frames per second on a 60 Hz host runs its callbacks 4 times per second.
+- The metadata holds `presentationTime` and `expectedDisplayTime`, both the frame time passed as `now`, plus `width`, `height`, `mediaTime` (the frame's start time, or the position for a stream) and `presentedFrames`. It has no optional members.
+- Handles count per document from 1. A canceled callback does not run.
+
 ## Gaps
 
 - No WebM, MP4, VP8, VP9, AV1 or H.264.

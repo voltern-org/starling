@@ -12,6 +12,15 @@ public interface IVideoFrameSource
     DecodedImage? CurrentFrame();
 }
 
+/// <summary>The video frame an element most recently presented (WICG <c>requestVideoFrameCallback</c>
+/// <c>VideoFrameCallbackMetadata</c>).</summary>
+/// <param name="PresentedFrames">How many frames the element has presented, counting this one.</param>
+/// <param name="PresentationTimeMs">The frame clock time of the rendering step that first presented this frame.</param>
+/// <param name="MediaTime">The frame's start time on the media timeline, in seconds. The position for a stream.</param>
+/// <param name="Width">The frame width in media pixels.</param>
+/// <param name="Height">The frame height in media pixels.</param>
+public sealed record VideoFramePresentation(uint PresentedFrames, double PresentationTimeMs, double MediaTime, int Width, int Height);
+
 /// <summary>
 /// What a <c>&lt;video&gt;</c> element shows (WHATWG HTML §4.8.9), and a per-document version that advances when
 /// it changes, so a host can tell when a frame is stale.
@@ -20,6 +29,45 @@ public static class HtmlVideoFrames
 {
     private static readonly ConditionalWeakTable<Document, DocumentFrames> Documents = [];
     private static readonly ConditionalWeakTable<Element, IVideoFrameSource> Streams = [];
+    private static readonly ConditionalWeakTable<Element, Presentation> Presentations = [];
+
+    /// <summary>
+    /// Records, for each <c>&lt;video&gt;</c> element of the document, whether the frame it presents in the rendering
+    /// step at <paramref name="nowMs"/> differs from the last one it presented: the frame at the current position, or
+    /// the stream's newest frame. Each new frame counts once.
+    /// </summary>
+    public static void PresentFrames(Document document, double nowMs)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        foreach (var video in document.ElementsByTagName("video"))
+        {
+            if (CanvasImageOf(video)?.Image is not DecodedImage frame)
+            {
+                continue;
+            }
+
+            var presentation = Presentations.GetValue(video, static _ => new Presentation());
+            if (ReferenceEquals(presentation.Frame, frame))
+            {
+                continue;
+            }
+
+            var position = HtmlMediaElements.CurrentTime(video);
+            var mediaTime = !Streams.TryGetValue(video, out _) && HtmlMediaElements.MediaOf(video)?.Video is { } track
+                ? track.FrameIndexAt(position) * track.FrameDuration
+                : position;
+            presentation.Frame = frame;
+            presentation.Last = new VideoFramePresentation((presentation.Last?.PresentedFrames ?? 0) + 1, nowMs, mediaTime,
+                frame.IntrinsicWidth, frame.IntrinsicHeight);
+        }
+    }
+
+    /// <summary>The frame <paramref name="video"/> most recently presented, or null before its first.</summary>
+    public static VideoFramePresentation? LastPresentation(Element video)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        return Presentations.TryGetValue(video, out var presentation) ? presentation.Last : null;
+    }
 
     // A bound source's frame shows instead of the poster and the resource's frames.
     internal static void BindStream(Element video, IVideoFrameSource? source)
@@ -127,6 +175,13 @@ public static class HtmlVideoFrames
     }
 
     private sealed record ShownFrame(Common.Media.DecodedVideo Track, bool Poster, int FrameIndex);
+
+    private sealed class Presentation
+    {
+        public DecodedImage? Frame { get; set; }
+
+        public VideoFramePresentation? Last { get; set; }
+    }
 
     private sealed class DocumentFrames
     {

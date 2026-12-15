@@ -121,6 +121,10 @@ public sealed class WebEventLoop
     /// Null when nothing animates.</summary>
     public Action<double>? UpdateAnimations { get; set; }
 
+    /// <summary>WICG <c>requestVideoFrameCallback</c> "run the video frame request callbacks" of each frame, run
+    /// with the frame time immediately before the animation frame callbacks. Null when no document runs them.</summary>
+    public Action<double>? RunVideoFrameCallbacks { get; set; }
+
     /// <summary>The HTML "update the rendering" paint of each frame, run with
     /// the frame time after the animation frame callbacks. Null for a loop
     /// whose frames paint nothing that script observes.</summary>
@@ -430,6 +434,12 @@ public sealed class WebEventLoop
         else if (_renderingSteps.Count > 1)
         {
             RunRenderingSteps();
+        }
+
+        if (RunVideoFrameCallbacks is { } runVideoFrameCallbacks)
+        {
+            runVideoFrameCallbacks(nowMs);
+            DrainMicrotasks();
         }
 
         if (_pendingAnimations.Remaining > 0)

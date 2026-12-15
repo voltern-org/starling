@@ -133,9 +133,26 @@ internal static partial class MediaBindings
             JsValue.Number(unchecked((uint)IdlMarshal.ElementReceiver(realm, thisValue, "HTMLVideoElement", "videoWidth").MediaVideoWidth)));
         IdlInterfaces.Getter(realm, prototype, "videoHeight", thisValue =>
             JsValue.Number(unchecked((uint)IdlMarshal.ElementReceiver(realm, thisValue, "HTMLVideoElement", "videoHeight").MediaVideoHeight)));
+        IdlInterfaces.Operation(realm, prototype, "requestVideoFrameCallback", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLVideoElement", "requestVideoFrameCallback");
+            IdlMarshal.RequireArguments(realm, args, 1, "HTMLVideoElement", "requestVideoFrameCallback");
+            return HTMLVideoElementRequestVideoFrameCallback(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "cancelVideoFrameCallback", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLVideoElement", "cancelVideoFrameCallback");
+            IdlMarshal.RequireArguments(realm, args, 1, "HTMLVideoElement", "cancelVideoFrameCallback");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            return HTMLVideoElementCancelVideoFrameCallback(realm, self, thisValue.AsObject, arg0);
+        });
     }
 
     private static partial JsValue HTMLMediaElementCanPlayType(JsRealm realm, Element self, JsObject wrapper, string @type);
 
     private static partial JsValue HTMLMediaElementPlay(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue HTMLVideoElementRequestVideoFrameCallback(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue HTMLVideoElementCancelVideoFrameCallback(JsRealm realm, Element self, JsObject wrapper, int @handle);
 }

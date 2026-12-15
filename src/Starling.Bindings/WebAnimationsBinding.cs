@@ -84,17 +84,25 @@ internal static class WebAnimationsBinding
             HtmlMediaElements.Advance(document, timeline.Document.Now);
         }
 
+        void RunVideoFrameCallbacks(double now) => MediaBindings.RunVideoFrameCallbacks(runtime, document, now);
+
         loop.UpdateAnimations = Update;
-        return new FrameClock(loop, Update);
+        loop.RunVideoFrameCallbacks = RunVideoFrameCallbacks;
+        return new FrameClock(loop, Update, RunVideoFrameCallbacks);
     }
 
-    private sealed class FrameClock(WebEventLoop loop, Action<double> update) : IDisposable
+    private sealed class FrameClock(WebEventLoop loop, Action<double> update, Action<double> videoFrames) : IDisposable
     {
         public void Dispose()
         {
             if (loop.UpdateAnimations == update)
             {
                 loop.UpdateAnimations = null;
+            }
+
+            if (loop.RunVideoFrameCallbacks == videoFrames)
+            {
+                loop.RunVideoFrameCallbacks = null;
             }
         }
     }
