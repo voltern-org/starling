@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers.Binary;
 using System.Text;
+using Starling.Common.Media;
 
 namespace Starling.Codecs;
 
@@ -33,16 +34,27 @@ public sealed class MotionJpegTrack
 
     /// <summary>The track length in seconds.</summary>
     public double Duration => Frames.Count * FrameDuration;
+
+    /// <summary>The frame count that the stream header's <c>dwLength</c> declares, or 0 when it declares none.
+    /// A truncated file has fewer frames.</summary>
+    public int DeclaredFrameCount { get; init; }
+
+    /// <summary>The <c>WAVEFORMATEX</c> of the file's first audio stream, or empty without one.</summary>
+    public ReadOnlyMemory<byte> AudioFormat { get; init; }
+
+    /// <summary>The audio stream's data chunks in file order. The memory slices the demuxed file.</summary>
+    public IReadOnlyList<ReadOnlyMemory<byte>> AudioChunks { get; init; } = [];
 }
 
 /// <summary>
 /// Reads Motion JPEG video from AVI files (the Microsoft RIFF AVI format, with OpenDML <c>AVIX</c> extensions).
-/// Only the first video stream is read, and it must use the <c>MJPG</c> compression.
+/// Only the first video stream is read, and it must use the <c>MJPG</c> compression. The first audio stream is kept
+/// for <see cref="AviDemuxer.DecodeAudio"/>.
 /// </summary>
 public static class AviDemuxer
 {
     // Frames per resource. An hour at 60 fps fits.
-    private const int MaxFrames = 216_000;
+    internal const int MaxFrames = 216_000;
 
     private const int MaxSide = 16_384;
 
@@ -60,29 +72,66 @@ public static class AviDemuxer
             throw new MediaDecodeException("Not an AVI file.");
         }
 
-        Header? header = null;
-        var frames = new List<ReadOnlyMemory<byte>>();
-        var offset = 0;
-
-        // The first RIFF holds the headers. OpenDML files continue the movie in RIFF 'AVIX' lists after it.
-        while (offset <= bytes.Length - 12 && bytes.Slice(offset, 4).SequenceEqual("RIFF"u8))
-        {
-            var form = bytes.Slice(offset + 8, 4);
-            var end = ChunkEnd(bytes, offset);
-            if (offset == 0 || form.SequenceEqual("AVIX"u8))
-            {
-                ReadList(file, offset + 12, end, ref header, frames);
-            }
-
-            offset = Pad(end);
-        }
-
-        if (header is not { } video)
+        var reader = new MotionJpegReader();
+        reader.Read(file);
+        if (!reader.HasVideo)
         {
             throw new MediaDecodeException("The AVI file has no Motion JPEG video stream.");
         }
 
-        return new MotionJpegTrack(video.Width, video.Height, video.FrameDuration, FillDroppedFrames(frames));
+        if (reader.FrameCount == 0)
+        {
+            throw new MediaDecodeException("The AVI video stream has no frame.");
+        }
+
+        var frames = new ReadOnlyMemory<byte>[reader.FrameCount];
+        for (var i = 0; i < frames.Length; i++)
+        {
+            frames[i] = reader.Frame(i);
+        }
+
+        return new MotionJpegTrack(reader.Width, reader.Height, reader.FrameDuration, frames)
+        {
+            AudioFormat = reader.AudioFormat,
+            AudioChunks = reader.AudioChunks,
+            DeclaredFrameCount = reader.DeclaredFrameCount,
+        };
+    }
+
+    /// <summary>Decodes the track's audio stream, which must hold PCM or IEEE float samples as a WAVE file does.
+    /// The stream starts with the video.</summary>
+    /// <param name="track">The demuxed track.</param>
+    /// <param name="maxSamples">The most samples, counted across all channels, that the result may hold.</param>
+    /// <exception cref="MediaDecodeException">The file has no audio stream, its encoding is not supported, or it holds
+    /// more than <paramref name="maxSamples"/> samples.</exception>
+    public static DecodedAudio DecodeAudio(MotionJpegTrack track, long maxSamples)
+    {
+        ArgumentNullException.ThrowIfNull(track);
+        if (track.AudioFormat.IsEmpty)
+        {
+            throw new MediaDecodeException("The AVI file has no audio stream.");
+        }
+
+        long length = 0;
+        foreach (var chunk in track.AudioChunks)
+        {
+            length += chunk.Length;
+        }
+
+        if (length > Array.MaxLength)
+        {
+            throw new MediaDecodeException("The AVI audio stream is too large.");
+        }
+
+        var data = new byte[length];
+        var offset = 0;
+        foreach (var chunk in track.AudioChunks)
+        {
+            chunk.Span.CopyTo(data.AsSpan(offset));
+            offset += chunk.Length;
+        }
+
+        return WavDecoder.DecodePcm(track.AudioFormat.Span, data, maxSamples);
     }
 
     /// <summary>
@@ -131,65 +180,9 @@ public static class AviDemuxer
         return frame;
     }
 
-    private static void ReadList(ReadOnlyMemory<byte> file, int start, int end, ref Header? header, List<ReadOnlyMemory<byte>> frames)
+    internal static void ReadHeaderList(ReadOnlyMemory<byte> memory, Streams streams)
     {
-        var bytes = file.Span;
-        var offset = start;
-        while (offset <= end - 8)
-        {
-            var id = bytes.Slice(offset, 4);
-            var chunkEnd = ChunkEnd(bytes, offset);
-            if (id.SequenceEqual("LIST"u8) && offset <= end - 12)
-            {
-                var type = bytes.Slice(offset + 8, 4);
-                if (type.SequenceEqual("hdrl"u8) && header is null)
-                {
-                    header = ReadHeaderList(bytes[(offset + 12)..Math.Min(chunkEnd, end)]);
-                }
-                else if ((type.SequenceEqual("movi"u8) || type.SequenceEqual("rec "u8)) && header is { } video)
-                {
-                    ReadMovie(file, offset + 12, Math.Min(chunkEnd, end), video.FrameChunk, frames);
-                }
-            }
-
-            offset = Pad(chunkEnd);
-        }
-    }
-
-    private static void ReadMovie(ReadOnlyMemory<byte> file, int start, int end, uint frameChunk, List<ReadOnlyMemory<byte>> frames)
-    {
-        var bytes = file.Span;
-        var offset = start;
-        while (offset <= end - 8)
-        {
-            var size = BinaryPrimitives.ReadUInt32LittleEndian(bytes[(offset + 4)..]);
-            if (size > (uint)(end - offset - 8))
-            {
-                // A truncated last chunk ends the movie.
-                return;
-            }
-
-            var id = BinaryPrimitives.ReadUInt32LittleEndian(bytes[offset..]);
-            if (id == LittleEndian("LIST"u8) && size >= 4)
-            {
-                ReadMovie(file, offset + 12, offset + 8 + (int)size, frameChunk, frames);
-            }
-            else if ((id & 0xFFFF) == (frameChunk & 0xFFFF) && (id >> 16) is 0x6364 or 0x6264)
-            {
-                if (frames.Count == MaxFrames)
-                {
-                    throw new MediaDecodeException("The AVI file has too many frames.");
-                }
-
-                frames.Add(file.Slice(offset + 8, (int)size));
-            }
-
-            offset = Pad(offset + 8 + (int)size);
-        }
-    }
-
-    private static Header? ReadHeaderList(ReadOnlySpan<byte> list)
-    {
+        var list = memory.Span;
         double microsecondsPerFrame = 0;
         var streamIndex = 0;
         var offset = 0;
@@ -203,24 +196,19 @@ public static class AviDemuxer
             }
             else if (id.SequenceEqual("LIST"u8) && end - offset >= 12 && list.Slice(offset + 8, 4).SequenceEqual("strl"u8))
             {
-                if (ReadStream(list[(offset + 12)..end], streamIndex, microsecondsPerFrame) is { } header)
-                {
-                    return header;
-                }
-
+                ReadStream(memory[(offset + 12)..end], streamIndex, microsecondsPerFrame, streams);
                 streamIndex++;
             }
 
             offset = Pad(end);
         }
-
-        return null;
     }
 
-    private static Header? ReadStream(ReadOnlySpan<byte> list, int streamIndex, double microsecondsPerFrame)
+    private static void ReadStream(ReadOnlyMemory<byte> memory, int streamIndex, double microsecondsPerFrame, Streams streams)
     {
+        var list = memory.Span;
         ReadOnlySpan<byte> streamHeader = default;
-        ReadOnlySpan<byte> format = default;
+        ReadOnlyMemory<byte> formatMemory = default;
         var offset = 0;
         while (offset <= list.Length - 8)
         {
@@ -231,15 +219,23 @@ public static class AviDemuxer
             }
             else if (list.Slice(offset, 4).SequenceEqual("strf"u8))
             {
-                format = list[(offset + 8)..end];
+                formatMemory = memory[(offset + 8)..end];
             }
 
             offset = Pad(end);
         }
 
-        if (streamHeader.Length < 36 || !streamHeader[..4].SequenceEqual("vids"u8))
+        var format = formatMemory.Span;
+        var digits = (uint)('0' + (streamIndex / 10 % 10)) | ((uint)('0' + (streamIndex % 10)) << 8);
+        if (streamHeader.Length >= 4 && streamHeader[..4].SequenceEqual("auds"u8))
         {
-            return null;
+            streams.Audio ??= new AudioStream(digits, formatMemory);
+            return;
+        }
+
+        if (streamHeader.Length < 36 || !streamHeader[..4].SequenceEqual("vids"u8) || streams.Video is not null)
+        {
+            return;
         }
 
         if (format.Length < 20 || !IsMotionJpeg(format.Slice(16, 4)))
@@ -262,33 +258,12 @@ public static class AviDemuxer
             throw new MediaDecodeException("The AVI video stream has no frame rate.");
         }
 
-        var digits = (uint)('0' + (streamIndex / 10 % 10)) | ((uint)('0' + (streamIndex % 10)) << 8);
-        return new Header(width, height, frameDuration, digits);
+        var length = BinaryPrimitives.ReadUInt32LittleEndian(streamHeader[32..]);
+        streams.Video = new Header(width, height, frameDuration, digits, length <= MaxFrames ? (int)length : 0);
     }
 
     private static bool IsMotionJpeg(ReadOnlySpan<byte> compression)
         => Ascii.EqualsIgnoreCase(compression, "MJPG"u8);
-
-    // A dropped frame is an empty chunk: it repeats the frame before it, or the first frame at the start.
-    private static ReadOnlyMemory<byte>[] FillDroppedFrames(List<ReadOnlyMemory<byte>> frames)
-    {
-        var filled = frames.ToArray();
-        var first = Array.FindIndex(filled, static frame => !frame.IsEmpty);
-        if (first < 0)
-        {
-            throw new MediaDecodeException("The AVI video stream has no frame.");
-        }
-
-        for (var i = 0; i < filled.Length; i++)
-        {
-            if (filled[i].IsEmpty)
-            {
-                filled[i] = i < first ? filled[first] : filled[i - 1];
-            }
-        }
-
-        return filled;
-    }
 
     // The end of a chunk's data, clamped to the buffer.
     private static int ChunkEnd(ReadOnlySpan<byte> bytes, int offset)
@@ -300,9 +275,19 @@ public static class AviDemuxer
     // RIFF chunks start on even offsets.
     private static int Pad(int offset) => offset + (offset & 1);
 
-    private static uint LittleEndian(ReadOnlySpan<byte> fourCc) => BinaryPrimitives.ReadUInt32LittleEndian(fourCc);
+    internal static uint LittleEndian(ReadOnlySpan<byte> fourCc) => BinaryPrimitives.ReadUInt32LittleEndian(fourCc);
 
-    private readonly record struct Header(int Width, int Height, double FrameDuration, uint FrameChunk);
+    internal readonly record struct Header(int Width, int Height, double FrameDuration, uint FrameChunk, int DeclaredFrames);
+
+    internal readonly record struct AudioStream(uint Chunk, ReadOnlyMemory<byte> Format);
+
+    // The streams that the header list declares.
+    internal sealed class Streams
+    {
+        public Header? Video { get; set; }
+
+        public AudioStream? Audio { get; set; }
+    }
 
     // ISO/IEC 10918-1 Annex K.3: DC and AC tables for luminance (class/id 0x00, 0x10) and chrominance (0x01, 0x11).
     private static ReadOnlySpan<byte> StandardHuffmanTables =>
@@ -333,4 +318,291 @@ public static class AviDemuxer
         0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF2,
         0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA,
     ];
+}
+
+/// <summary>
+/// Reads Motion JPEG video from an AVI file while the file arrives. Each <see cref="Read"/> call parses only the
+/// bytes after the last complete chunk that earlier calls parsed, so the total work grows linearly with the file.
+/// It reads the chunks that <see cref="AviDemuxer.DemuxMotionJpeg"/> reads, in the same way. One thread calls
+/// <see cref="Read"/>; any thread may call <see cref="Frame"/> for an index below <see cref="FrameCount"/>.
+/// </summary>
+public sealed class MotionJpegReader
+{
+    private readonly AviDemuxer.Streams _streams = new();
+    private readonly List<ReadOnlyMemory<byte>> _audioChunks = [];
+
+    // The RIFF and LIST chunks that hold the read position, outermost first. Limit bounds their children; Next is
+    // where reading continues after them.
+    private readonly List<(long Limit, long Next)> _open = [];
+    private ReadOnlyMemory<byte>[] _frames = new ReadOnlyMemory<byte>[16];
+    private volatile int _frameCount;
+    private int _leadingDropped;
+    private long _offset;
+    private bool _checked;
+    private bool _done;
+
+    /// <summary>True once the header list declared a Motion JPEG video stream.</summary>
+    public bool HasVideo => _streams.Video is not null;
+
+    /// <summary>True once the header list declared an audio stream.</summary>
+    public bool HasAudio => _streams.Audio is not null;
+
+    /// <summary>The frame width in pixels, or 0 before the header list.</summary>
+    public int Width => _streams.Video?.Width ?? 0;
+
+    /// <summary>The frame height in pixels, or 0 before the header list.</summary>
+    public int Height => _streams.Video?.Height ?? 0;
+
+    /// <summary>The seconds each frame shows, or 0 before the header list.</summary>
+    public double FrameDuration => _streams.Video?.FrameDuration ?? 0;
+
+    /// <summary>The frame count that the stream header's <c>dwLength</c> declares, or 0 when it declares none.</summary>
+    public int DeclaredFrameCount => _streams.Video?.DeclaredFrames ?? 0;
+
+    /// <summary>The <c>WAVEFORMATEX</c> of the first audio stream, or empty without one.</summary>
+    public ReadOnlyMemory<byte> AudioFormat => _streams.Audio?.Format ?? ReadOnlyMemory<byte>.Empty;
+
+    /// <summary>The audio stream's complete data chunks so far, in file order. Read on the thread that reads.</summary>
+    public IReadOnlyList<ReadOnlyMemory<byte>> AudioChunks => _audioChunks;
+
+    /// <summary>The complete frames so far. Dropped frames at the start count once the first frame arrives.</summary>
+    public int FrameCount => _frameCount;
+
+    /// <summary>The JPEG data of frame <paramref name="index"/>. A dropped frame repeats the frame before it, or the
+    /// first frame at the start. The memory slices the buffer passed to <see cref="Read"/>.</summary>
+    public ReadOnlyMemory<byte> Frame(int index)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)_frameCount, nameof(index));
+        return Volatile.Read(ref _frames)[index];
+    }
+
+    /// <summary>Parses the chunks that became complete since the last call.</summary>
+    /// <param name="received">The file from its first byte, as far as it has arrived. Each call passes at least the
+    /// bytes of the call before, with the same content.</param>
+    /// <exception cref="MediaDecodeException">The file is not AVI, its video stream is not Motion JPEG or has an
+    /// invalid size or rate, or it has too many frames.</exception>
+    public void Read(ReadOnlyMemory<byte> received)
+    {
+        var bytes = received.Span;
+        if (!_checked)
+        {
+            if (bytes.Length < 12)
+            {
+                return;
+            }
+
+            if (!AviDemuxer.IsAvi(bytes))
+            {
+                throw new MediaDecodeException("Not an AVI file.");
+            }
+
+            _checked = true;
+        }
+
+        while (!_done)
+        {
+            while (_open.Count > 0 && _offset >= _open[^1].Limit)
+            {
+                _offset = _open[^1].Next;
+                _open.RemoveAt(_open.Count - 1);
+            }
+
+            var limit = _open.Count > 0 ? _open[^1].Limit : long.MaxValue;
+            if (_offset > limit - 8)
+            {
+                _offset = limit;
+                continue;
+            }
+
+            if (_offset + 8 > bytes.Length)
+            {
+                return;
+            }
+
+            var at = (int)_offset;
+            var id = bytes.Slice(at, 4);
+            var end = _offset + 8 + BinaryPrimitives.ReadUInt32LittleEndian(bytes[(at + 4)..]);
+            var next = end + (end & 1);
+            switch (_open.Count)
+            {
+                case 0:
+                    if (!ReadTopLevel(bytes, id, end, next))
+                    {
+                        return;
+                    }
+
+                    break;
+                case 1:
+                    if (!ReadRiffChild(received, id, end, next, limit))
+                    {
+                        return;
+                    }
+
+                    break;
+                default:
+                    if (!ReadMovieChild(received, end, next, limit))
+                    {
+                        return;
+                    }
+
+                    break;
+            }
+        }
+    }
+
+    // The first RIFF holds the headers. OpenDML files continue the movie in RIFF 'AVIX' lists after it. Returns false
+    // to wait for more data.
+    private bool ReadTopLevel(ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> id, long end, long next)
+    {
+        if (!id.SequenceEqual("RIFF"u8))
+        {
+            _done = true;
+            return true;
+        }
+
+        if (_offset + 12 > bytes.Length)
+        {
+            return false;
+        }
+
+        if (_offset == 0 || bytes.Slice((int)_offset + 8, 4).SequenceEqual("AVIX"u8))
+        {
+            _open.Add((end, next));
+            _offset += 12;
+        }
+        else
+        {
+            _offset = next;
+        }
+
+        return true;
+    }
+
+    // Returns false to wait for more data.
+    private bool ReadRiffChild(ReadOnlyMemory<byte> received, ReadOnlySpan<byte> id, long end, long next, long limit)
+    {
+        var bytes = received.Span;
+        if (!id.SequenceEqual("LIST"u8) || _offset > limit - 12)
+        {
+            _offset = next;
+            return true;
+        }
+
+        if (_offset + 12 > bytes.Length)
+        {
+            return false;
+        }
+
+        var type = bytes.Slice((int)_offset + 8, 4);
+        var listEnd = Math.Min(end, limit);
+        if (type.SequenceEqual("hdrl"u8) && _streams.Video is null)
+        {
+            if (listEnd > bytes.Length)
+            {
+                return false;
+            }
+
+            AviDemuxer.ReadHeaderList(received[((int)_offset + 12)..(int)listEnd], _streams);
+            _offset = next;
+        }
+        else if ((type.SequenceEqual("movi"u8) || type.SequenceEqual("rec "u8)) && _streams.Video is not null)
+        {
+            _open.Add((listEnd, next));
+            _offset += 12;
+        }
+        else
+        {
+            _offset = next;
+        }
+
+        return true;
+    }
+
+    // Returns false to wait for more data.
+    private bool ReadMovieChild(ReadOnlyMemory<byte> received, long end, long next, long limit)
+    {
+        if (end > limit)
+        {
+            // A chunk that overruns its list ends the list.
+            _offset = limit;
+            return true;
+        }
+
+        var at = (int)_offset;
+        var id = BinaryPrimitives.ReadUInt32LittleEndian(received.Span[at..]);
+        var video = _streams.Video!.Value;
+        if (id == AviDemuxer.LittleEndian("LIST"u8) && end - _offset >= 12)
+        {
+            _open.Add((end, next));
+            _offset += 12;
+            return true;
+        }
+
+        var frame = (id & 0xFFFF) == (video.FrameChunk & 0xFFFF) && (id >> 16) is 0x6364 or 0x6264;
+        var audio = _streams.Audio is { } stream && (id & 0xFFFF) == (stream.Chunk & 0xFFFF) && (id >> 16) == 0x6277;
+        if (frame || audio)
+        {
+            if (end > received.Length)
+            {
+                return false;
+            }
+
+            var data = received.Slice(at + 8, (int)(end - _offset - 8));
+            if (frame)
+            {
+                AddFrame(data);
+            }
+            else
+            {
+                _audioChunks.Add(data);
+            }
+        }
+
+        _offset = next;
+        return true;
+    }
+
+    // A dropped frame is an empty chunk: it repeats the frame before it, or the first frame at the start.
+    private void AddFrame(ReadOnlyMemory<byte> data)
+    {
+        if (_frameCount + _leadingDropped == AviDemuxer.MaxFrames)
+        {
+            throw new MediaDecodeException("The AVI file has too many frames.");
+        }
+
+        if (data.IsEmpty)
+        {
+            if (_frameCount == 0)
+            {
+                _leadingDropped++;
+                return;
+            }
+
+            data = _frames[_frameCount - 1];
+        }
+
+        var copies = _frameCount == 0 ? _leadingDropped + 1 : 1;
+        _leadingDropped = 0;
+        for (var i = 0; i < copies; i++)
+        {
+            Append(data);
+        }
+    }
+
+    // The array doubles, so appends cost amortized constant time. A reader that saw the old count indexes either array.
+    private void Append(ReadOnlyMemory<byte> data)
+    {
+        var frames = _frames;
+        var count = _frameCount;
+        if (count == frames.Length)
+        {
+            var grown = new ReadOnlyMemory<byte>[count * 2];
+            frames.CopyTo(grown, 0);
+            frames = grown;
+            Volatile.Write(ref _frames, grown);
+        }
+
+        frames[count] = data;
+        _frameCount = count + 1;
+    }
 }

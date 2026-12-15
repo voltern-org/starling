@@ -26,60 +26,61 @@ public static class Mp3Decoder
             && second.Layer == MpegLayer.LayerIII;
     }
 
+    // Large enough that per-chunk overhead is small, small enough that the first chunk is a quick size estimate.
+    private const int ChunkBytes = 64 * 1024;
+
     /// <summary>
-    /// Decodes a whole file. Encoder delay and padding from a LAME or Xing header are removed.
+    /// Decodes a whole file with <see cref="Mp3StreamDecoder"/>, so it skips the same tags and junk and trims the
+    /// same encoder delay and padding as a stream.
     /// </summary>
-    /// <param name="bytes">The file. The decoder reads it in place.</param>
-    /// <param name="maxSamples">The most samples, counted across all channels, that the result may hold. The
-    /// decoder checks it before it allocates.</param>
-    /// <exception cref="MediaDecodeException">The bytes are not MPEG audio, or they hold more than
-    /// <paramref name="maxSamples"/> samples.</exception>
+    /// <param name="bytes">The file.</param>
+    /// <param name="maxSamples">The most samples, counted across all channels, that the result may hold. A Xing or
+    /// Info frame count over the budget fails before the samples are allocated.</param>
+    /// <exception cref="MediaDecodeException">The bytes hold no MPEG audio frame, change sample rate or channel
+    /// count, or decode to more than <paramref name="maxSamples"/> samples.</exception>
     public static DecodedAudio Decode(byte[] bytes, long maxSamples)
     {
         ArgumentNullException.ThrowIfNull(bytes);
-        try
+        var decoder = new Mp3StreamDecoder(maxSamples);
+        float[] samples = [];
+        var count = 0;
+        // The pass after the last chunk completes the stream.
+        for (var offset = 0; offset - ChunkBytes < bytes.Length; offset += ChunkBytes)
         {
-            using var file = new MpegFile(new MemoryStream(bytes, writable: false));
-            var sampleRate = file.SampleRate;
-            var channels = file.Channels;
-            if (sampleRate <= 0 || channels <= 0)
+            var length = Math.Clamp(bytes.Length - offset, 0, ChunkBytes);
+            var audio = length > 0 ? decoder.Append(bytes.AsSpan(offset, length)) : decoder.Complete();
+            if (audio is null)
             {
-                throw new MediaDecodeException("MP3: invalid sample rate or channel count.");
+                continue;
             }
 
-            // Length counts float bytes after delay and padding. A Xing frame count can claim any length, so the
-            // budget check comes first and a short read trims the result.
-            var expected = file.Length / sizeof(float);
-            if (expected > maxSamples || expected > Array.MaxLength)
+            var chunk = audio.Samples.Span;
+            if (count + chunk.Length > samples.Length)
             {
-                throw new MediaDecodeException("MP3: the decoded audio exceeds the sample budget.");
+                // Size for the whole file at the first growth: the info header's length when there is one, else an
+                // extrapolation from the bytes read so far. The decoder enforces the budget, so it caps the size.
+                var consumed = offset + length;
+                var estimate = decoder.TotalFrames * decoder.Channels
+                    ?? (long)((count + chunk.Length) * (bytes.Length / (double)consumed) * 1.02);
+                var capacity = Math.Max(count + chunk.Length, Math.Max(estimate, samples.Length * 2L));
+                Array.Resize(ref samples, (int)Math.Min(capacity, Math.Min(maxSamples, Array.MaxLength)));
             }
 
-            var samples = new float[Math.Max(0, expected - expected % channels)];
-            var filled = 0;
-            while (filled < samples.Length)
-            {
-                var read = file.ReadSamples(samples, filled, samples.Length - filled);
-                if (read <= 0)
-                {
-                    break;
-                }
-
-                filled += read;
-            }
-
-            filled -= filled % channels;
-            if (filled < samples.Length)
-            {
-                Array.Resize(ref samples, filled);
-            }
-
-            return new DecodedAudio(sampleRate, channels, samples);
+            chunk.CopyTo(samples.AsSpan(count));
+            count += chunk.Length;
         }
-        catch (Exception ex) when (IsDecodeFailure(ex))
+
+        if (decoder.Channels == 0)
         {
-            throw new MediaDecodeException($"MP3: {ex.Message}");
+            throw new MediaDecodeException("MP3: no MPEG audio frame.");
         }
+
+        if (count < samples.Length)
+        {
+            Array.Resize(ref samples, count);
+        }
+
+        return new DecodedAudio(decoder.SampleRate, decoder.Channels, samples);
     }
 
     // NLayer reports malformed input with several exception types, including index errors from table lookups.

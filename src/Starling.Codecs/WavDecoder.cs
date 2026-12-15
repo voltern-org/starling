@@ -35,10 +35,7 @@ public static class WavDecoder
             throw new MediaDecodeException("WAV: missing RIFF WAVE header.");
         }
 
-        ushort format = 0;
-        int channels = 0;
-        int sampleRate = 0;
-        int bits = 0;
+        var fmt = ReadOnlySpan<byte>.Empty;
         var data = ReadOnlySpan<byte>.Empty;
         var haveFormat = false;
         var haveData = false;
@@ -53,7 +50,7 @@ public static class WavDecoder
             var available = (int)Math.Min(size, bytes.Length - body);
             if (id.SequenceEqual("fmt "u8))
             {
-                (format, channels, sampleRate, bits) = ReadFormat(bytes.Slice(body, available));
+                fmt = bytes.Slice(body, available);
                 haveFormat = true;
             }
             else if (id.SequenceEqual("data"u8))
@@ -72,21 +69,22 @@ public static class WavDecoder
             throw new MediaDecodeException("WAV: missing fmt or data chunk.");
         }
 
+        return DecodePcm(fmt, data, maxSamples);
+    }
+
+    /// <summary>Decodes PCM or IEEE float samples that a WAVE <c>fmt</c> chunk, or the <c>WAVEFORMATEX</c> of
+    /// another container, describes. Trailing bytes of an incomplete frame are dropped.</summary>
+    /// <exception cref="MediaDecodeException">The format is not supported, or the data holds more than
+    /// <paramref name="maxSamples"/> samples.</exception>
+    internal static DecodedAudio DecodePcm(ReadOnlySpan<byte> fmt, ReadOnlySpan<byte> data, long maxSamples)
+    {
+        var (format, channels, sampleRate, bits) = ReadFormat(fmt);
         if (channels <= 0 || sampleRate <= 0)
         {
             throw new MediaDecodeException("WAV: invalid channel count or sample rate.");
         }
 
-        var bytesPerSample = (format, bits) switch
-        {
-            (FormatPcm, 8) => 1,
-            (FormatPcm, 16) => 2,
-            (FormatPcm, 24) => 3,
-            (FormatPcm, 32) => 4,
-            (FormatFloat, 32) => 4,
-            (FormatFloat, 64) => 8,
-            _ => throw new MediaDecodeException($"WAV: unsupported encoding {format} with {bits} bits."),
-        };
+        var bytesPerSample = BytesPerSample(format, bits);
         var frames = data.Length / ((long)bytesPerSample * channels);
         var sampleCount = frames * channels;
         if (sampleCount > maxSamples || sampleCount > Array.MaxLength)
@@ -95,6 +93,26 @@ public static class WavDecoder
         }
 
         var samples = new float[sampleCount];
+        ReadSamples(data, format, bits, samples);
+        return new DecodedAudio(sampleRate, channels, samples);
+    }
+
+    // Bytes per sample of a supported encoding.
+    internal static int BytesPerSample(ushort format, int bits) => (format, bits) switch
+    {
+        (FormatPcm, 8) => 1,
+        (FormatPcm, 16) => 2,
+        (FormatPcm, 24) => 3,
+        (FormatPcm, 32) => 4,
+        (FormatFloat, 32) => 4,
+        (FormatFloat, 64) => 8,
+        _ => throw new MediaDecodeException($"WAV: unsupported encoding {format} with {bits} bits."),
+    };
+
+    // Converts samples.Length samples from the start of `data` to floats.
+    internal static void ReadSamples(ReadOnlySpan<byte> data, ushort format, int bits, Span<float> samples)
+    {
+        var bytesPerSample = BytesPerSample(format, bits);
         for (var i = 0; i < samples.Length; i++)
         {
             var s = data.Slice(i * bytesPerSample, bytesPerSample);
@@ -108,13 +126,11 @@ public static class WavDecoder
                 _ => (float)BinaryPrimitives.ReadDoubleLittleEndian(s),
             };
         }
-
-        return new DecodedAudio(sampleRate, channels, samples);
     }
 
     // The format tag, channel count, sample rate and container bits of a fmt chunk. WAVE_FORMAT_EXTENSIBLE gives
     // its sub-format's tag, which must be one of the base GUIDs.
-    private static (ushort Format, int Channels, int SampleRate, int Bits) ReadFormat(ReadOnlySpan<byte> fmt)
+    internal static (ushort Format, int Channels, int SampleRate, int Bits) ReadFormat(ReadOnlySpan<byte> fmt)
     {
         if (fmt.Length < 16)
         {

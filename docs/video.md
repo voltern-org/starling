@@ -1,18 +1,19 @@
 # Video decoding and presentation
 
-`<video>` elements decode Motion JPEG in AVI files and paint the frame at the current playback position with CPU paint. Seeking, playback rate and looping follow the media element state machine in [audio and video elements](media.md). Starling decodes no other video format. An AVI file has no audio track in Starling.
+`<video>` elements decode Motion JPEG in AVI files and paint the frame at the current playback position with CPU paint. Seeking, playback rate and looping follow the media element state machine in [audio and video elements](media.md). Starling decodes no other video format. A PCM audio stream in the AVI file plays as the element's audio.
 
 ## Formats
 
 | Content | `canPlayType` | Decodes |
 |---|---|---|
-| `video/x-msvideo`, `video/avi`, `video/msvideo` | `maybe`; the empty string with any `codecs` parameter | RIFF AVI with OpenDML `AVIX` continuations. The first video stream must use the `MJPG` compression. |
+| `video/x-msvideo`, `video/avi`, `video/msvideo` | `maybe`; the empty string with any `codecs` parameter | RIFF AVI with OpenDML `AVIX` continuations. The first video stream must use the `MJPG` compression. The first audio stream may hold integer PCM or IEEE float samples. |
 
 - `Starling.Codecs.AviDemuxer` reads the stream headers and the `movi` and `rec ` lists in managed code. Each frame is one JPEG image, which `Starling.Paint.RasterImageDecoder` decodes. The demuxer adds no native interop.
 - A frame without Huffman tables gets the standard tables of ISO/IEC 10918-1 Annex K.3, as the OpenDML Motion JPEG format specifies.
 - The frame rate comes from the stream header's `dwRate`/`dwScale`, else from the main header's microseconds per frame.
 - An empty frame chunk is a dropped frame. It repeats the frame before it.
 - A truncated file keeps its complete frames.
+- The audio stream's chunks join in file order and decode as WAVE samples, within the same 256 MiB budget as WAV. The duration is the longer of the audio and the video; the last frame stays while audio continues.
 - The first frame must decode. Its size is `videoWidth` and `videoHeight`. A later frame that does not decode keeps the frame before it on screen.
 - A resource fails with `MEDIA_ERR_SRC_NOT_SUPPORTED` when it has no Motion JPEG stream, no frame, more than 216,000 frames, or a frame larger than the 256 MiB media budget as RGBA.
 
@@ -35,6 +36,7 @@
 ## Gaps
 
 - No WebM, MP4, VP8, VP9, AV1 or H.264.
-- No audio track in AVI.
+- AVI audio other than PCM or float, such as MP3, does not play. The video plays without it.
+- AVI audio starts with the video. The stream header's start offset is not read.
 - The whole file loads before playback, as for audio.
 - Hosts keep calling `AdvanceAsync` while media plays. `Engine.HasActiveAnimations` does not count playing video yet.

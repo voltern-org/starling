@@ -94,9 +94,11 @@ internal sealed partial class ImageFetcher
             }
 
             var video = new DecodedVideo(track.Frames.Count, track.FrameDuration, corsSameOrigin, index => DecodeVideoFrame(track.Frames[index]));
+            var audio = DecodeAviAudio(track);
             return video.FrameAt(0) is { } first
-                ? new MediaFetchResult.Loaded(new LoadedMedia(video.Duration)
+                ? new MediaFetchResult.Loaded(new LoadedMedia(Math.Max(video.Duration, audio?.Duration ?? 0))
                 {
+                    Audio = audio,
                     Video = video,
                     VideoWidth = first.IntrinsicWidth,
                     VideoHeight = first.IntrinsicHeight,
@@ -106,6 +108,25 @@ internal sealed partial class ImageFetcher
         catch (MediaDecodeException)
         {
             return new MediaFetchResult.Unsupported();
+        }
+    }
+
+    // An audio stream that does not decode leaves the video to play without sound.
+    private static DecodedAudio? DecodeAviAudio(MotionJpegTrack track)
+    {
+        if (track.AudioFormat.IsEmpty)
+        {
+            return null;
+        }
+
+        try
+        {
+            var audio = AviDemuxer.DecodeAudio(track, MaxDecodedMediaBytes / sizeof(float));
+            return audio.FrameCount > 0 ? audio : null;
+        }
+        catch (MediaDecodeException)
+        {
+            return null;
         }
     }
 
