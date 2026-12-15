@@ -1,6 +1,6 @@
 # Media capabilities
 
-`navigator.mediaCapabilities` tells a page whether Starling can play a described stream, as the [Media Capabilities](https://w3c.github.io/media-capabilities/) specification defines. `decodingInfo()` answers from the formats that `HTMLMediaElement.canPlayType()` reports. `encodingInfo()` reports every configuration as unsupported. The object exists on `Window` and in dedicated workers.
+`navigator.mediaCapabilities` tells a page whether Starling can play a described stream, as the [Media Capabilities](https://w3c.github.io/media-capabilities/) specification defines. `decodingInfo()` answers from the formats that `HTMLMediaElement.canPlayType()` reports. `encodingInfo()` reports a `record` configuration with only audio as supported, smooth and power efficient when [`MediaRecorder`](media-capture.md#record-a-microphone) can record its type: `audio/wav` with no codec, `pcm` or `1`. Every other configuration, and every `webrtc` one, is unsupported. The object exists on `Window` and in dedicated workers.
 
 ## Decoding answers
 

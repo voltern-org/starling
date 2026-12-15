@@ -53,8 +53,8 @@ public abstract class MediaStreamTrack : EventTarget
     /// <summary>The source's label. Empty for a source without a device.</summary>
     public string Label { get; }
 
-    /// <summary>§4.3.1.1: a disabled video track carries black frames.</summary>
-    public bool Enabled { get; set; } = true;
+    /// <summary>§4.3.1.1: a disabled track carries black frames or silence.</summary>
+    public virtual bool Enabled { get; set; } = true;
 
     /// <summary>§4.3.1.1: true while the source gives the track no media.</summary>
     public bool Muted { get; private set; }

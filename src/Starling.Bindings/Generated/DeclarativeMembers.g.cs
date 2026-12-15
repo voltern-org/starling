@@ -1615,6 +1615,16 @@ internal static class DeclarativeMembersGenerated
             m.Handler("change", reflectWindow: false);
         }
 
+        if (m.Interface("MediaRecorder"))
+        {
+            m.Handler("start", reflectWindow: false);
+            m.Handler("stop", reflectWindow: false);
+            m.Handler("dataavailable", reflectWindow: false);
+            m.Handler("pause", reflectWindow: false);
+            m.Handler("resume", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+        }
+
         if (m.Interface("MediaSource"))
         {
             m.Handler("sourceopen", reflectWindow: false);
@@ -2654,6 +2664,7 @@ internal static class DeclarativeMembersGenerated
         "BarProp",
         "Baseline",
         "BeforeUnloadEvent",
+        "BlobEvent",
         "CDATASection",
         "CSS",
         "CSSAnimation",
@@ -2854,6 +2865,7 @@ internal static class DeclarativeMembersGenerated
         "MediaList",
         "MediaQueryList",
         "MediaQueryListEvent",
+        "MediaRecorder",
         "MediaStream",
         "MediaStreamTrack",
         "MediaStreamTrackEvent",

@@ -220,9 +220,13 @@ public sealed class MediaCapabilities
         return new MediaCapabilitiesInfo(true, audioOnly, audioOnly);
     }
 
-    /// <summary>§2.3.1 "create a MediaCapabilitiesEncodingInfo" for a valid configuration.
-    /// Starling has neither MediaRecorder nor RTCPeerConnection, so it encodes nothing.</summary>
-    public MediaCapabilitiesInfo EncodingInfo(MediaEncodingConfiguration configuration) => Unsupported;
+    /// <summary>§2.3.1 "create a MediaCapabilitiesEncodingInfo" for a valid configuration. Only
+    /// <c>MediaRecorder</c> encodes, and only audio as PCM WAVE, which it writes far faster than real time.
+    /// RTCPeerConnection encodes no media.</summary>
+    public MediaCapabilitiesInfo EncodingInfo(MediaEncodingConfiguration configuration) =>
+        configuration is { Type: MediaEncodingType.Record, Video: null, Audio: { } audio } && MediaRecorderFormats.CanRecord(audio.ContentType)
+            ? new MediaCapabilitiesInfo(true, true, true)
+            : Unsupported;
 
     private static bool IsValidMedia(AudioConfiguration? audio, VideoConfiguration? video, bool color, bool scalabilityMode, bool spatialScalability)
     {
@@ -279,7 +283,7 @@ public sealed class MediaCapabilities
 
     // MIME Sniffing "valid MIME type string": type "/" subtype *(OWS ";" OWS name "=" value),
     // where the value is a token or a quoted string. Parsing alone also accepts "audio/mpeg;".
-    private static bool IsValidMimeTypeString(string text)
+    internal static bool IsValidMimeTypeString(string text)
     {
         var rest = text.AsSpan();
         if (!SkipToken(ref rest) || !rest.StartsWith('/'))

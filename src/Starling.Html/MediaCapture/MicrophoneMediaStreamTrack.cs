@@ -78,7 +78,14 @@ public sealed class MicrophoneMediaStreamTrack : MediaStreamTrack
             return 0;
         }
 
-        var count = Device.Source.Read(ref _position, interleaved);
+        return ReadFrom(ref _position, interleaved);
+    }
+
+    /// <summary>Reads the source from <paramref name="position"/>, as <see cref="Read"/> does for a reader with its
+    /// own cursor. Gives silence while the track is disabled.</summary>
+    internal int ReadFrom(ref long position, Span<float> interleaved)
+    {
+        var count = Device.Source.Read(ref position, interleaved);
         if (!Enabled)
         {
             interleaved[..count].Clear();
@@ -87,22 +94,55 @@ public sealed class MicrophoneMediaStreamTrack : MediaStreamTrack
         return count;
     }
 
+    /// <summary>The source's write position, where a new reader starts.</summary>
+    internal long SourcePosition => Device.Source.Position;
+
+    internal List<MicrophoneRecording> Recordings { get; } = [];
+
     internal StreamAudioInput? Input => ReadyState == MediaStreamTrackState.Live && Enabled
         ? _input ??= new StreamAudioInput(Device.Source)
         : null;
 
+    public override bool Enabled
+    {
+        get => base.Enabled;
+        set
+        {
+            if (base.Enabled != value)
+            {
+                // Samples already captured belong to the previous state, even between rendering updates.
+                PullRecordings();
+                _input = null;
+                base.Enabled = value;
+            }
+        }
+    }
+
     private protected override MediaStreamTrack CloneFromSource(bool live) =>
         new MicrophoneMediaStreamTrack(Device, ExposedDeviceId, ExposedGroupId, _document, _pixels, live);
 
-    private protected override void SourceStopped() => Device.Source.RemoveUser();
+    private protected override void SourceStopped()
+    {
+        PullRecordings();
+        Device.Source.RemoveUser();
+    }
 
-    // Audio has no frames to paint: readers pull samples. The rendering
-    // update still notices a source that ended.
     private protected override void Paint(double nowMs)
     {
         if (Device.Source.Ended)
         {
             EndBySource();
+            return;
+        }
+
+        PullRecordings();
+    }
+
+    private void PullRecordings()
+    {
+        foreach (var recording in Recordings.ToArray())
+        {
+            recording.Pull();
         }
     }
 }

@@ -34,6 +34,8 @@ internal static class MediaCaptureBinding
         RegisterEventTarget<MediaStream>(realm);
         RegisterEventTarget<MediaStreamTrack>(realm);
         RegisterEventTarget<MediaDevices>(realm);
+        MediaRecorderBindings.Install(realm);
+        RegisterEventTarget<MediaRecorder>(realm);
 
         // The generator leaves event handler attributes to code. MediaDevices
         // exists only in a secure context.

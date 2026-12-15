@@ -1,0 +1,19 @@
+{
+  "name": "MediaRecorder",
+  "interfaces": [
+    { "name": "MediaRecorder", "implementation": "MediaRecorder", "parent": "EventTarget", "allowMissingParent": true },
+    { "name": "BlobEvent", "implementation": "BlobEvent", "parent": "Event" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "MediaRecorder.constructor", "MediaRecorder.stream", "MediaRecorder.state", "MediaRecorder.audioBitrateMode",
+    "MediaRecorder.start", "MediaRecorder.stop", "MediaRecorder.pause", "MediaRecorder.resume", "MediaRecorder.requestData",
+    "MediaRecorder.static.isTypeSupported",
+    "BlobEvent.constructor", "BlobEvent.data"
+  ],
+  "notImplemented": [
+    "MediaRecorder.onstart", "MediaRecorder.onstop", "MediaRecorder.ondataavailable", "MediaRecorder.onpause",
+    "MediaRecorder.onresume", "MediaRecorder.onerror"
+  ]
+}
