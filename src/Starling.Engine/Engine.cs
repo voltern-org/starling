@@ -2978,6 +2978,9 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// </summary>
     public HttpMessageHandler? HttpTransport { get; init; }
 
+    /// <summary>Where a PageSession keeps automatic HTTP responses across sessions. Defaults to memory only.</summary>
+    public HttpCachePersistence HttpCachePersistence { get; init; } = new HttpCachePersistence.InMemory();
+
     /// <summary>
     /// Where a <see cref="PageSession"/> keeps its Cache API storage, as
     /// <see cref="StarlingEngine.CachePersistence"/> describes. The session reads it once, when it is created.

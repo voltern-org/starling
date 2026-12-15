@@ -44,7 +44,9 @@ public sealed partial class StarlingHttpClient : IDisposable
     private readonly CancellationTokenSource? _scope;
     private readonly CancellationToken _scopeLifetime;
     private readonly ILogger _log;
-    private readonly Lazy<HttpResponseCache> _responses;
+    private readonly StarlingHttpClient _cacheOwner;
+    private readonly Lock _cacheGate = new();
+    private HttpResponseCache? _responses;
     private readonly Site? _documentSite;
     private volatile bool _disposed;
 
@@ -53,7 +55,7 @@ public sealed partial class StarlingHttpClient : IDisposable
     public StarlingHttpClient(StarlingHttpClientOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _responses = new(() => new HttpResponseCache(options.TimeProvider));
+        _cacheOwner = this;
         AcceptLanguage = AcceptLanguageValue(options.Languages);
         var loggerFactory = options.LoggerFactory ?? NullLoggerFactory.Instance;
         _log = loggerFactory.CreateLogger<StarlingHttpClient>();
@@ -100,7 +102,8 @@ public sealed partial class StarlingHttpClient : IDisposable
     {
         _documentSite = documentSite;
         _options = document._options;
-        _responses = document._responses;
+        _cacheOwner = document._cacheOwner;
+        HttpCachePersistence = document.HttpCachePersistence;
         _log = document._log;
         _connector = document._connector;
         _handler = document._handler;
@@ -134,6 +137,18 @@ public sealed partial class StarlingHttpClient : IDisposable
 
     /// <summary>The client's clock, which also times its environment's service worker update checks.</summary>
     public TimeProvider TimeProvider => _options.TimeProvider;
+
+    /// <summary>Applies to Fetch requests and their document scopes. Defaults to memory only.</summary>
+    public HttpCachePersistence HttpCachePersistence { get; init; } = new HttpCachePersistence.InMemory();
+
+    private HttpResponseCache ResponseCache()
+    {
+        lock (_cacheOwner._cacheGate)
+        {
+            ObjectDisposedException.ThrowIf(_cacheOwner._disposed, _cacheOwner);
+            return _cacheOwner._responses ??= new HttpResponseCache(TimeProvider, HttpCachePersistence);
+        }
+    }
 
     public Task<Result<HttpResponse, NetworkError>> GetAsync(string url, CancellationToken ct = default)
     {
@@ -590,9 +605,10 @@ public sealed partial class StarlingHttpClient : IDisposable
         _http.Dispose();
         _scope?.Cancel();
         _scope?.Dispose();
-        if (_scope is null && _responses.IsValueCreated)
+        lock (_cacheGate)
         {
-            _responses.Value.Dispose();
+            _responses?.Dispose();
+            _responses = null;
         }
     }
 }

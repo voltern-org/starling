@@ -407,7 +407,7 @@ public sealed partial class StarlingHttpClient
                 ct.ThrowIfCancellationRequested();
                 var hop = new HttpRequest(_method, Current, HopHeaders(), _body ?? default);
                 client.PrepareHeaders(hop, CredentialsIncluded);
-                var cache = client._responses.Value;
+                var cache = client.ResponseCache();
                 var partition = client._documentSite ?? request.TopLevelSite ?? Site.Of(navigation ? Origin.Of(Current) : request.Origin);
                 var lookup = cache.Lookup(hop, partition, request.Cache);
                 var response = lookup.Hit;

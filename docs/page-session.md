@@ -8,13 +8,27 @@ On multicore .NET hosts with just-in-time compilation, Starling prepares shared 
 
 ## Reuse HTTP responses across navigations
 
-Each session shares a private in-memory HTTP cache with its Fetch request scopes. FusionCache tracks up to 32 MiB of estimated entry sizes. It retains up to eight variants per URL and accepts bodies up to 4 MiB. Closing the session discards the cache. Script-controlled [Cache Storage](cache-storage.md) is separate.
+Each session shares a private in-memory HTTP cache with its Fetch request scopes. FusionCache tracks up to 32 MiB of estimated entry sizes. It retains up to eight variants per URL and accepts bodies up to 4 MiB. By default, closing the session discards the cache. Script-controlled [Cache Storage](cache-storage.md) is separate.
 
 Starling caches complete `200` responses to `GET` with explicit freshness or validators. It matches the URL without its fragment, the site and `Vary` headers. Top-level navigations use the destination site. Document requests for resources use the top-level document's site. Outside a document scope, Fetch uses the requesting origin's site when no top-level site is supplied.
 
 `max-age`, `Expires`, `Date` and `Age` determine freshness. Stale entries can supply `ETag` and `Last-Modified` validators. A matching `304` refreshes the headers and reuses the body. Successful unsafe requests invalidate the target URL. See [RFC 9111 §§3–5](https://www.rfc-editor.org/rfc/rfc9111#section-3) and [Fetch §4.6](https://fetch.spec.whatwg.org/#http-network-or-cache-fetch).
 
 Requests with cookies, authorization, ranges or caller-supplied conditions bypass the cache. Starling skips `no-store`, `Vary: *` and responses that set cookies. It does not infer freshness from modification times. Low-level transport calls bypass this cache.
+
+### Reuse responses after a restart
+
+Set `RenderOptions.HttpCachePersistence` when creating a `PageSession`. Interactive `BrowserSession` hosts and direct `StarlingHttpClient` callers set `HttpCachePersistence` on the session or client instead.
+
+```csharp
+var cache = new Starling.Net.HttpCachePersistence.Directory(cachePath);
+var options = new RenderOptions(new ViewportSize(800, 600), 16) { HttpCachePersistence = cache };
+await using var page = new PageSession(options);
+```
+
+Use a trusted, private directory for one session at a time. The file contains unencrypted URLs, headers and bodies. Keep separate directories for different users and for replay transports. Call `cache.Clear()` while the session is closed to discard saved responses.
+
+The first HTTP Fetch consumes the snapshot and holds the file exclusively. Restored responses keep their original age and validators. Starling skips entries received at least 24 hours ago. Disposal saves up to 32 MiB. A crash can lose the cache. A truncated file or checksum mismatch starts an empty cache. Opening or writing an inaccessible file can raise an I/O error.
 
 ## Load, inspect and draw a page
 

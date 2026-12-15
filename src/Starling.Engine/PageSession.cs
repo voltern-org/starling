@@ -181,7 +181,7 @@ public sealed partial class PageSession : IAsyncDisposable
             Languages = _options.Languages,
             Transport = _options.HttpTransport,
         };
-        _http = new StarlingHttpClient(httpOptions);
+        _http = new StarlingHttpClient(httpOptions) { HttpCachePersistence = _options.HttpCachePersistence };
         _keepalive = new Starling.Net.Fetch.KeepaliveFetches(_http);
         _options = _options with { Keepalive = _keepalive };
         _layout = new PageLayout(null, _diagnostics, _options.Rendering);

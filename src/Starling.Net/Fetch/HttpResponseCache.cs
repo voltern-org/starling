@@ -9,20 +9,25 @@ using EntityTag = System.Net.Http.Headers.EntityTagHeaderValue;
 
 namespace Starling.Net.Fetch;
 
-internal sealed class HttpResponseCache : IDisposable
+internal sealed partial class HttpResponseCache : IDisposable
 {
     private const int MaxBody = 4 * 1024 * 1024;
-    private readonly MemoryCache _memory = new(new MemoryCacheOptions { SizeLimit = 32 * 1024 * 1024 });
+    private const int Capacity = 32 * 1024 * 1024;
+    private readonly MemoryCache _memory = new(new MemoryCacheOptions { SizeLimit = Capacity });
     private readonly FusionCache _cache;
     private readonly TimeProvider _clock;
     private readonly Lock _gate = new();
     private long _generation;
     private bool _disposed;
 
-    public HttpResponseCache(TimeProvider clock)
+    public HttpResponseCache(TimeProvider clock, HttpCachePersistence persistence)
     {
         _clock = clock;
         _cache = new FusionCache(new FusionCacheOptions { DisableTagging = true }, _memory);
+        if (persistence is HttpCachePersistence.Directory directory)
+        {
+            _snapshot = OpenSnapshot(directory.FilePath);
+        }
     }
 
     internal sealed record Entry(Site Site, Dictionary<string, string?> Vary, HttpHeaders Headers, byte[] Body)
@@ -270,10 +275,13 @@ internal sealed class HttpResponseCache : IDisposable
                 return;
             }
 
-            // Retain stale validators independently of HTTP freshness (RFC 9111 §4.2).
-            _cache.Set(probe.Key, entries.ToArray(), new FusionCacheEntryOptions(TimeSpan.FromDays(1)) { Size = size });
+            Store(probe.Key, entries.ToArray(), size);
         }
     }
+
+    // Retain stale validators independently of HTTP freshness (RFC 9111 §4.2).
+    private void Store(string key, Entry[] entries, long size) =>
+        _cache.Set(key, entries, new FusionCacheEntryOptions(TimeSpan.FromDays(1)) { Size = size });
 
     private static CacheControl? Directives(HttpHeaders headers) => headers.Get("Cache-Control") is not { } value
         ? new CacheControl() : CacheControl.TryParse(value, out var parsed) ? parsed : null;
@@ -304,8 +312,21 @@ internal sealed class HttpResponseCache : IDisposable
         lock (_gate)
         {
             _disposed = true;
-            _cache.Dispose();
-            _memory.Dispose();
+            try
+            {
+                if (_snapshot is not null)
+                {
+                    using (_snapshot)
+                    {
+                        SaveSnapshot(_snapshot);
+                    }
+                }
+            }
+            finally
+            {
+                _cache.Dispose();
+                _memory.Dispose();
+            }
         }
     }
 
