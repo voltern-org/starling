@@ -190,7 +190,7 @@ public sealed partial class PageSession : IAsyncDisposable
             CachePersistence = _options.CachePersistence,
             ServiceWorkerPersistence = _options.ServiceWorkerPersistence,
         };
-        _input = new PageInput(RequirePage, HitTarget, DocumentPoint, PaintStyle, () =>
+        _input = new PageInput(RequirePage, HitTarget, DocumentPoint, FrameContentPoint, PaintStyle, () =>
         {
             RelayoutIfNeeded();
             return RequirePage();

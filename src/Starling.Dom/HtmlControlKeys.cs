@@ -27,6 +27,7 @@ internal static class HtmlControlKeys
                 "number" or "date" or "time" or "datetime-local" or "month" or "week" => RunSpin(control, key, dispatch),
                 _ => false,
             },
+            "audio" or "video" => HtmlMediaControls.RunKey(control, key),
             _ => false,
         };
     }

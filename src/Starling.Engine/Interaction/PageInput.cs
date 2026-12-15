@@ -31,6 +31,7 @@ public sealed partial class PageInput
     private readonly Func<LaidOutPage> _page;
     private readonly Func<double, double, Element?> _hitTest;
     private readonly Func<Document, double, double, (double X, double Y)> _documentPoint;
+    private readonly Func<Element, double, double, (double X, double Y, double Width, double Height)?> _frameContentPoint;
     private readonly Func<Box, ComputedStyle?> _paintStyle;
     private readonly Func<LaidOutPage> _laidOut;
     private readonly Func<long> _pageTimeMs;
@@ -65,6 +66,9 @@ public sealed partial class PageInput
     /// <param name="documentPoint">A page viewport point in the viewport of a document that
     /// <paramref name="hitTest"/> returns elements of, through the transforms of the frames on the way. The point
     /// itself for the page's document.</param>
+    /// <param name="frameContentPoint">A page viewport point in the content box of an element of a frame's document,
+    /// through the transforms of the frames and the element, with the content box's width and height. Null when the
+    /// element or a frame on the way has no box.</param>
     /// <param name="paintStyle">The style each box paints with now, which places the overlay scrollbars that a
     /// primary press drags or pages instead of reaching the page.</param>
     /// <param name="laidOut">The page laid out again to match its document, for hit tests after listeners ran and
@@ -76,13 +80,14 @@ public sealed partial class PageInput
     /// pixels.</param>
     /// <param name="clipboard">The clipboard that copy, cut and paste keys use.</param>
     public PageInput(Func<LaidOutPage> page, Func<double, double, Element?> hitTest, Func<Document, double, double, (double X, double Y)> documentPoint,
-        Func<Box, ComputedStyle?> paintStyle, Func<LaidOutPage> laidOut,
+        Func<Element, double, double, (double X, double Y, double Width, double Height)?> frameContentPoint, Func<Box, ComputedStyle?> paintStyle, Func<LaidOutPage> laidOut,
         Func<long> pageTimeMs, Action<Element?> hoverChanged, Func<Element, double> controlScrollX,
         SessionClipboard clipboard)
     {
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(hitTest);
         ArgumentNullException.ThrowIfNull(documentPoint);
+        ArgumentNullException.ThrowIfNull(frameContentPoint);
         ArgumentNullException.ThrowIfNull(paintStyle);
         ArgumentNullException.ThrowIfNull(laidOut);
         ArgumentNullException.ThrowIfNull(pageTimeMs);
@@ -94,6 +99,7 @@ public sealed partial class PageInput
         // The picker covers the page under it.
         _hitTest = (x, y) => Picker() is { } picker && picker.Contains(x, y) ? null : hitTest(x, y);
         _documentPoint = documentPoint;
+        _frameContentPoint = frameContentPoint;
         _paintStyle = paintStyle;
         _laidOut = laidOut;
         _pageTimeMs = pageTimeMs;
@@ -426,7 +432,7 @@ public sealed partial class PageInput
             HtmlFocus.FocusFromPointer(targetDocument, target, Dispatch);
 
             // Select pickers and caret placement read the page's layout, so they serve its document only.
-            if (ReferenceEquals(targetDocument, document) && !PressSelect(target, pointer.Modifiers))
+            if (!PressMediaControls(target, pointer) && ReferenceEquals(targetDocument, document) && !PressSelect(target, pointer.Modifiers))
             {
                 SelectFromPress(target, pointer.X, pointer.Y, count, (pointer.Modifiers & EventModifiers.Shift) != 0);
             }

@@ -680,6 +680,7 @@ public sealed partial class PageSession
                 CanvasElements.ContentVersion(page.Document), FrameSurfaces.ContentVersion(page.Document))
             {
                 VideoVersion = HtmlVideoFrames.ContentVersion(page.Document),
+                MediaControlsVersion = HtmlMediaControls.Version(page.Document),
                 ScrollGeometryVersion = page.ScrollState.GeometryVersion,
                 Editing = new EditingInputs(EditingSelection.Of(page.Document), page.Document.Editor.CompositionRange is { } composition
                     ? (composition.StartOffset, composition.EndOffset) : null, CaretPhase(page), HtmlFocus.HasFocus(page.Document)),
@@ -733,6 +734,9 @@ public sealed partial class PageSession
 
         // A video frame changes pixels without changing layout.
         public required int VideoVersion { get; init; }
+
+        // Media controls show play state, volume and position, which change without layout.
+        public required int MediaControlsVersion { get; init; }
 
         public required EditingInputs Editing { get; init; }
 

@@ -31,6 +31,9 @@ public sealed partial class PageInput
         /// <see cref="Additive"/> gesture keeps the others as they were. Anchor is -1 when the press was on no
         /// enabled option, so a drag selects nothing.</summary>
         public sealed record InListBox(Element Select, bool[] Before, int Anchor, bool AnchorState, bool Additive) : DragSelection;
+
+        /// <summary>A press on the timeline of media controls: each move seeks along it.</summary>
+        public sealed record Scrub(Element Media) : DragSelection;
     }
 
     // A primary press: focuses the editing host it lands in, then selects at the point by the click count, or
@@ -166,6 +169,9 @@ public sealed partial class PageInput
         {
             case DragSelection.InListBox listBox:
                 ExtendListBoxDrag(listBox, x, y);
+                break;
+            case DragSelection.Scrub scrub:
+                ExtendScrub(scrub, x, y);
                 break;
             case DragSelection.InControl control:
                 if (control.Control.IsConnectedToDocument && ControlOffsetAt(control.Control, x, y) is { } offset)

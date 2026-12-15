@@ -916,6 +916,7 @@ public sealed partial class DisplayListBuilder
         else if (box is ImageBox imageBox)
         {
             EmitReplacedImage(imageBox, frameX, frameY, list, state.Current, state.Cull, styleOverride);
+            EmitMediaControls(imageBox, frameX, frameY, list, state.Current, state.Cull);
         }
 
         if (Editing is not null && box is not TextBox)
@@ -1505,6 +1506,7 @@ public sealed partial class DisplayListBuilder
             if (selfVisible)
             {
                 EmitReplacedImage(imageBox, frameX, frameY, activeList, current, cull, styleOverride);
+                EmitMediaControls(imageBox, frameX, frameY, activeList, current, cull);
                 if (Editing is not null)
                 {
                     EmitEditingOverlay(box, frameX, frameY, activeList, current, cull);

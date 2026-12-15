@@ -59,6 +59,8 @@ public static class HtmlFocus
         {
             "a" => element.HasAttribute("href"),
             "button" or "input" or "select" or "textarea" => true,
+            // Chrome and Firefox: media controls take focus, so their keys reach the element.
+            "audio" or "video" => element.HasAttribute("controls"),
             "summary" => ReflectedAttributes.IsSummaryForParentDetails(element),
             _ => false,
         };
@@ -657,6 +659,7 @@ public static class HtmlFocus
         {
             "a" => element.HasAttribute("href") ? 0 : -1,
             "button" or "input" or "select" or "textarea" => 0,
+            "audio" or "video" => element.HasAttribute("controls") ? 0 : -1,
             _ => Editing.EditingHost.IsEditingHost(element) && element.ParentNode is not Document ? 0 : -1,
         };
     }

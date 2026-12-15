@@ -431,6 +431,18 @@ public sealed partial class PageSession
     private (double X, double Y) DocumentPoint(Document document, double x, double y) =>
         PointIn(document, x, y, 0) is { } placed ? (placed.X, placed.Y) : (x, y);
 
+    private (double X, double Y, double Width, double Height)? FrameContentPoint(Element element, double x, double y)
+    {
+        if (element.OwnerDocument is not { } document || PointIn(document, x, y, 0) is not { } placed
+            || !placed.Layout.TryGetBoxSizes(element, out var sizes)
+            || !placed.Layout.TryConvertPoint(document, QuadBox.Border, element, QuadBox.Content, placed.X, placed.Y, out var point))
+        {
+            return null;
+        }
+
+        return (point.X, point.Y, sizes.ContentWidth, sizes.ContentHeight);
+    }
+
     private (ILayoutHost Layout, double X, double Y)? PointIn(Document document, double x, double y, int depth)
     {
         var page = RequirePage();

@@ -670,7 +670,7 @@ internal sealed class PageDriver : IDisposable
         {
             _inputDocument = open.Page.Document;
             _primaryPressControl = EventModifiers.None;
-            _input = new PageInput(CurrentPage, (x, y) => HitElement(Hit(CurrentPage(), new ViewportPoint(x, y))), static (_, x, y) => (x, y),
+            _input = new PageInput(CurrentPage, (x, y) => HitElement(Hit(CurrentPage(), new ViewportPoint(x, y))), static (_, x, y) => (x, y), static (_, _, _) => null,
                 static box => box.Style, CurrentPage,
                 () => _scriptClock.ElapsedMilliseconds, static _ => { }, _editing.ControlScrollX, _clipboard);
         }
