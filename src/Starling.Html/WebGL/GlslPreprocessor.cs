@@ -58,7 +58,18 @@ internal sealed class GlslPreprocessor
         {
             Define("GL_FRAGMENT_PRECISION_HIGH", "1");
         }
+
+        // Each GLSL extension defines a macro of its name when supported.
+        foreach (var name in SupportedMacros)
+        {
+            if (supportsExtension(name))
+            {
+                Define(name, "1");
+            }
+        }
     }
+
+    private static readonly string[] SupportedMacros = ["GL_OES_standard_derivatives"];
 
     /// <summary>Extensions the source enabled with <c>#extension</c>.</summary>
     public HashSet<string> EnabledExtensions { get; } = new(StringComparer.Ordinal);

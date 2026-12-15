@@ -22,6 +22,9 @@ public abstract record CspResource
 
     public sealed record TrustedTypesSink : CspResource;
 
+    /// <summary>The null resource of a blocked WebRTC connection (CSP §4.3.1).</summary>
+    public sealed record WebRtc : CspResource;
+
     /// <summary>CSP §5.2 "obtain the blockedURI of a violation's resource".</summary>
     public string BlockedUri => this switch
     {
@@ -30,6 +33,7 @@ public abstract record CspResource
         Eval => "eval",
         WasmEval => "wasm-eval",
         TrustedTypesPolicy => "trusted-types-policy",
+        WebRtc => "",
         _ => "trusted-types-sink",
     };
 

@@ -60,6 +60,16 @@ internal sealed class ServiceWorkerEnvironment
     /// <summary>The service worker whose global this environment is, or null for a window.</summary>
     public ServiceWorkerRecord? OwnWorker { get; init; }
 
+    /// <summary>Service Workers client id: a UUID that names the environment.</summary>
+    public string Id { get; } = Guid.NewGuid().ToString();
+
+    /// <summary>HTML environment "creation URL", which <c>Client.url</c> reports and
+    /// which selects the registration that controls a window.</summary>
+    public required StarlingUrl CreationUrl { get; init; }
+
+    /// <summary>True for the window of a child navigable, such as an iframe.</summary>
+    public bool IsNested { get; init; }
+
     /// <summary>A window's container, or null in a service worker.</summary>
     public ServiceWorkerContainerHandle? Container { get; set; }
 
@@ -241,15 +251,80 @@ internal sealed class ServiceWorkerContainerHandle(ServiceWorkerEnvironment envi
     /// <summary>The window's API base URL.</summary>
     public StarlingUrl? BaseUrl => baseUrl();
 
+    private readonly List<(SerializedMessage Message, ServiceWorkerRecord Sender, string Origin)> _queuedMessages = [];
+    private bool _messagesEnabled;
+
     /// <summary>True once the window's document is gone.</summary>
     public bool Closed { get; set; }
 
-    /// <summary>Starling does not yet let a service worker control a client.</summary>
-    public ServiceWorkerHandle? Controller => null;
+    /// <summary>The service worker that controls the window, or null. Read on
+    /// other threads, so writes hold <see cref="ServiceWorkerRegistry.Lock"/>.</summary>
+    public ServiceWorkerRecord? ControllerRecord
+    {
+        get
+        {
+            lock (Environment.Jobs.Registry.Lock)
+            {
+                return field;
+            }
+        }
 
-    /// <summary>Starling does not yet send client messages, so there is no queue to enable.</summary>
+        set
+        {
+            lock (Environment.Jobs.Registry.Lock)
+            {
+                field = value;
+            }
+        }
+    }
+
+    /// <summary>Service Workers <c>controller</c>.</summary>
+    public ServiceWorkerHandle? Controller => Environment.Worker(ControllerRecord);
+
+    /// <summary>Service Workers <c>startMessages()</c>: enable the client message queue.</summary>
     public void StartMessages()
     {
+        if (_messagesEnabled)
+        {
+            return;
+        }
+
+        _messagesEnabled = true;
+        var queued = _queuedMessages.ToArray();
+        _queuedMessages.Clear();
+        foreach (var (message, sender, origin) in queued)
+        {
+            Environment.Post(() => Dispatch(message, sender, origin));
+        }
+    }
+
+    /// <summary>A message from a service worker: fire <c>message</c> at the container
+    /// once the client message queue is enabled.</summary>
+    public void DeliverMessage(SerializedMessage message, ServiceWorkerRecord sender, string origin)
+    {
+        if (_messagesEnabled)
+        {
+            Dispatch(message, sender, origin);
+        }
+        else
+        {
+            _queuedMessages.Add((message, sender, origin));
+        }
+    }
+
+    /// <summary>Service Workers "Notify Controller Change": set the controller and
+    /// fire <c>controllerchange</c>.</summary>
+    public void ChangeController(ServiceWorkerRecord worker)
+    {
+        ControllerRecord = worker;
+        WebSocketBinding.Fire(WebSocketBinding.Target(Environment.Realm, this), new Event("controllerchange"));
+    }
+
+    private void Dispatch(SerializedMessage message, ServiceWorkerRecord sender, string origin)
+    {
+        var realm = Environment.Realm;
+        MessagingBinding.DispatchSerialized(realm, WebSocketBinding.Target(realm, this), message, origin,
+            IdlInterfaces.Wrap(realm, Environment.Worker(sender)));
     }
 
     /// <summary>Service Workers <c>ready</c>: one promise, resolved once a
@@ -308,6 +383,17 @@ internal static class ServiceWorkerBinding
         EventTargetBinding.DefineEventHandlerAccessor(realm, prototype, "message", reflectWindow: false);
         EventTargetBinding.DefineEventHandlerAccessor(realm, prototype, "messageerror", reflectWindow: false);
 
+        // Setting onmessage enables the client message queue.
+        var handler = prototype.GetOwnPropertyDescriptor("onmessage")!.Value;
+        EventTargetBinding.DefineAccessor(realm, prototype, "onmessage",
+            (thisV, args) => AbstractOperations.Call(realm.ActiveVm, JsValue.Object(handler.Getter!), thisV, args),
+            (thisV, args) =>
+            {
+                AbstractOperations.Call(realm.ActiveVm, JsValue.Object(handler.Setter!), thisV, args);
+                IdlInterfaces.Unwrap<ServiceWorkerContainerHandle>(thisV)?.StartMessages();
+                return JsValue.Undefined;
+            });
+
         var jobs = ServiceWorkerJobs.For(state.ServiceWorkers);
         ServiceWorkerContainerHandle? container = null;
         var environment = new ServiceWorkerEnvironment(realm, jobs, task => WindowEventLoop.Post(realm, () =>
@@ -320,6 +406,8 @@ internal static class ServiceWorkerBinding
         {
             StorageKey = state.StorageKey,
             Origin = state.Origin,
+            CreationUrl = UrlParser.Parse(WindowBinding.UrlFor(realm, document)) is { IsOk: true } creation ? creation.Value : document.BaseUrl!,
+            IsNested = state.IsNested,
             Policies = () => EnvironmentPolicies.ForRequest(realm, document),
             Start = () => http is not null && WindowBinding.NavigatorFor(realm) is { } navigator
                 ? new ServiceWorkerStart(http, new WorkerNavigator(navigator), state.Caches)
@@ -331,6 +419,7 @@ internal static class ServiceWorkerBinding
         environment.Container = container;
         Containers.Add(realm, container);
         jobs.AddClient(environment);
+        jobs.ControlAtCreation(environment);
     }
 
     /// <summary>The window's document is gone: its container takes no more

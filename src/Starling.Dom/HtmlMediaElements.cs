@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
 using Starling.Common.Media;
+using Starling.Dom.Media;
 using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Dom;
@@ -37,20 +38,29 @@ public sealed class TimeRanges(IReadOnlyList<(double Start, double End)> ranges)
 }
 
 /// <summary>A fetched and decoded media resource.</summary>
-/// <param name="Duration">The length in seconds.</param>
-public sealed record LoadedMedia(double Duration)
+/// <param name="duration">The length in seconds.</param>
+public sealed class LoadedMedia(double duration) : MediaResource
 {
+    private readonly IReadOnlyList<AudioSpan> _audioSpans = [];
+
+    public override bool HasMetadata => true;
+
+    public override double Duration { get; } = duration;
+
+    public override bool IsComplete => true;
+
+    public override IReadOnlyList<(double Start, double End)> BufferedRanges { get; } = [(0, duration)];
+
+    public override IReadOnlyList<(double Start, double End)> SeekableRanges => BufferedRanges;
+
+    public override IReadOnlyList<AudioSpan> AudioSpans => _audioSpans;
+
     /// <summary>The decoded audio track, or null when the resource has none.</summary>
-    public DecodedAudio? Audio { get; init; }
-
-    /// <summary>The decoded video track, or null when the resource has none.</summary>
-    public DecodedVideo? Video { get; init; }
-
-    /// <summary>The video track's width in pixels, or 0 without video.</summary>
-    public int VideoWidth { get; init; }
-
-    /// <summary>The video track's height in pixels, or 0 without video.</summary>
-    public int VideoHeight { get; init; }
+    public DecodedAudio? Audio
+    {
+        get => AudioSpans.Count == 0 ? null : AudioSpans[0].Audio;
+        init => _audioSpans = value is null ? [] : [new AudioSpan(0, value)];
+    }
 }
 
 /// <summary>How a media fetch ended.</summary>
@@ -83,7 +93,7 @@ public sealed record MediaFetch(Element Element, StarlingUrl Url, ImageCorsMode 
 /// <see cref="Pump"/>, and playback advances only when the host calls <see cref="Advance"/> with its frame clock.
 /// Elements of a document without a host keep their initial state.
 /// </summary>
-public static class HtmlMediaElements
+public static partial class HtmlMediaElements
 {
     public const ushort NetworkEmpty = 0;
     public const ushort NetworkIdle = 1;
@@ -115,6 +125,9 @@ public static class HtmlMediaElements
         public HashSet<Element> Playing { get; } = new(ReferenceEqualityComparer.Instance);
 
         public double NowMs { get; set; }
+
+        // Read by audio threads, so it is replaced, never changed.
+        public volatile AudioVoice[] Voices = [];
     }
 
     // One task of the media element event task source: an event, a step, or both.
@@ -130,7 +143,7 @@ public static class HtmlMediaElements
 
         public string CurrentSrc { get; set; } = "";
 
-        public LoadedMedia? Media { get; set; }
+        public MediaResource? Media { get; set; }
 
         public bool Paused { get; set; } = true;
 
@@ -290,6 +303,11 @@ public static class HtmlMediaElements
             }
         }
 
+        if (worked)
+        {
+            PublishVoices(host);
+        }
+
         return worked;
     }
 
@@ -309,6 +327,7 @@ public static class HtmlMediaElements
         host.NowMs = nowMs;
         if (host.Playing.Count == 0)
         {
+            PublishVoices(host);
             return false;
         }
 
@@ -329,27 +348,71 @@ public static class HtmlMediaElements
 
             // Whole microseconds, so frame times with a fractional origin give exact whole-millisecond steps.
             var elapsed = Math.Round(nowMs - clockMs, 3) / 1000;
-            var next = Math.Clamp(clockPosition + (elapsed * state.PlaybackRate), 0, media.Duration);
+            // Playback stops at the edge of the buffered range that holds the position.
+            var (low, high) = RangeAt(media, state.Position) ?? (state.Position, state.Position);
+            var next = Math.Clamp(clockPosition + (elapsed * state.PlaybackRate), Math.Max(0, low), high);
             if (next == state.Position)
             {
+                UpdateReadiness(element, state, host);
                 continue;
             }
 
             AddPlayed(state, state.Position, next);
             state.Position = next;
             changed = true;
-            if (next >= media.Duration && state.PlaybackRate > 0)
+            if (media.IsComplete && next >= media.Duration && state.PlaybackRate > 0)
             {
                 ReachEnd(element, state, host);
             }
-            else if (nowMs - state.LastTimeUpdateMs >= TimeUpdateIntervalMs)
+            else
             {
-                state.LastTimeUpdateMs = nowMs;
-                Queue(host, element, "timeupdate");
+                // A stall fires its own timeupdate and takes the element off the playing set.
+                UpdateReadiness(element, state, host);
+                if (host.Playing.Contains(element) && nowMs - state.LastTimeUpdateMs >= TimeUpdateIntervalMs)
+                {
+                    state.LastTimeUpdateMs = nowMs;
+                    Queue(host, element, "timeupdate");
+                }
             }
         }
 
+        PublishVoices(host);
         return changed;
+    }
+
+    /// <summary>The audible voices of <paramref name="document"/> as of its last frame or media task run. Safe to
+    /// call from any thread.</summary>
+    public static IReadOnlyList<AudioVoice> AudioVoices(Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        return Hosts.TryGetValue(document, out var host) ? host.Voices : [];
+    }
+
+    // A stalled, paused, muted or reversed element is silent, so only forward playing elements with audio and
+    // volume are voices.
+    private static void PublishVoices(DocumentMedia host)
+    {
+        if (host.Playing.Count == 0)
+        {
+            if (host.Voices.Length > 0)
+            {
+                host.Voices = [];
+            }
+
+            return;
+        }
+
+        var voices = new List<AudioVoice>(host.Playing.Count);
+        foreach (var element in host.Playing)
+        {
+            if (States.TryGetValue(element, out var state) && IsPotentiallyPlaying(state) && state.PlaybackRate > 0
+                && !state.Muted && state.Volume > 0 && state.Media is { } media && media.AudioSpans is { Count: > 0 } spans)
+            {
+                voices.Add(new AudioVoice(element, spans, state.Position, state.PlaybackRate, state.Volume));
+            }
+        }
+
+        host.Voices = [.. voices];
     }
 
     /// <summary>Completes the fetch for <paramref name="fetch"/>. A fetch of an earlier load does nothing.</summary>
@@ -382,51 +445,169 @@ public static class HtmlMediaElements
             return;
         }
 
-        // HTML §4.8.11.5 "once enough of the media data has been fetched to determine the duration".
-        SetMedia(element, state, media);
+        Attach(element, state, host, media);
+        Queue(host, element, "progress");
+        state.NetworkState = NetworkIdle;
+        Queue(host, element, "suspend");
+    }
+
+    /// <summary>Makes <paramref name="resource"/> the resource of the load that <paramref name="fetch"/> belongs to,
+    /// in place of a fetch, as a Media Source Extensions source does. A resource of an earlier load does nothing.
+    /// The element reads its readiness from the resource at once and after each
+    /// <see cref="ResourceChanged"/>.</summary>
+    public static void AttachResource(MediaFetch fetch, MediaResource resource)
+    {
+        ArgumentNullException.ThrowIfNull(fetch);
+        ArgumentNullException.ThrowIfNull(resource);
+        var element = fetch.Element;
+        if (States.TryGetValue(element, out var state) && state.Generation == fetch.Generation
+            && state.NetworkState == NetworkLoading && HostOf(element) is { } host)
+        {
+            Attach(element, state, host, resource);
+        }
+    }
+
+    /// <summary>The resource of <paramref name="element"/> gained or lost data, metadata or completeness: runs
+    /// the HTML ready state steps again.</summary>
+    public static void ResourceChanged(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        if (States.TryGetValue(element, out var state) && state.Media is not null && HostOf(element) is { } host)
+        {
+            UpdateReadiness(element, state, host);
+        }
+    }
+
+    private static void Attach(Element element, MediaState state, DocumentMedia host, MediaResource resource)
+    {
+        SetMedia(element, state, resource);
         state.CurrentSource = null;
-        state.ReadyState = HaveMetadata;
-        state.Position = 0;
-        Queue(host, element, "durationchange");
-        if (element.LocalName == "video" && media.VideoWidth > 0)
+        UpdateReadiness(element, state, host);
+    }
+
+    // HTML §4.8.11.7 ready states: derives the ready state from the resource and the position, and fires the events
+    // of each change.
+    private static void UpdateReadiness(Element element, MediaState state, DocumentMedia host)
+    {
+        if (state.Media is not { } media)
         {
-            Queue(host, element, "resize");
+            return;
         }
 
-        Queue(host, element, "loadedmetadata");
-        if (state.DefaultStartPosition > 0)
+        if (state.ReadyState == HaveNothing)
         {
-            Seek(element, state, host, state.DefaultStartPosition);
-            state.DefaultStartPosition = 0;
+            if (!media.HasMetadata)
+            {
+                return;
+            }
+
+            // "Once enough of the media data has been fetched to determine the duration".
+            state.ReadyState = HaveMetadata;
+            state.Position = 0;
+            Queue(host, element, "durationchange");
+            if (element.LocalName == "video" && media.VideoWidth > 0)
+            {
+                Queue(host, element, "resize");
+            }
+
+            Queue(host, element, "loadedmetadata");
+            if (state.DefaultStartPosition > 0)
+            {
+                Seek(element, state, host, state.DefaultStartPosition);
+                state.DefaultStartPosition = 0;
+            }
         }
 
-        // This engine buffers the whole resource, so the ready state goes straight to HAVE_ENOUGH_DATA.
-        state.ReadyState = HaveEnoughData;
-        state.DelaysLoad = false;
-        if (!state.LoadedDataFired)
+        var old = state.ReadyState;
+        var next = ReadyStateAt(media, state.Position);
+        if (next == old)
+        {
+            StartClock(element, state, host);
+            return;
+        }
+
+        state.ReadyState = next;
+        if (next >= HaveCurrentData)
+        {
+            state.DelaysLoad = false;
+        }
+
+        if (old >= HaveFutureData && next <= HaveCurrentData)
+        {
+            // Playback stalls for data: the position holds until more arrives.
+            state.Clock = null;
+            host.Playing.Remove(element);
+            if (!state.Paused && !HasEndedPlayback(element, state))
+            {
+                Queue(host, element, "timeupdate");
+                Queue(host, element, "waiting");
+            }
+
+            return;
+        }
+
+        if (old < HaveCurrentData && next >= HaveCurrentData && !state.LoadedDataFired)
         {
             state.LoadedDataFired = true;
             Queue(host, element, "loadeddata");
         }
 
-        Queue(host, element, "canplay");
-        if (!state.Paused)
+        if (old <= HaveCurrentData && next >= HaveFutureData)
         {
-            NotifyPlaying(element, state, host);
-        }
-        else if (state.CanAutoplay && element.HasAttribute("autoplay"))
-        {
-            state.Paused = false;
-            state.ShowPoster = false;
-            Queue(host, element, "play");
-            NotifyPlaying(element, state, host);
+            Queue(host, element, "canplay");
+            if (!state.Paused)
+            {
+                NotifyPlaying(element, state, host);
+            }
         }
 
-        Queue(host, element, "canplaythrough");
-        Queue(host, element, "progress");
-        state.NetworkState = NetworkIdle;
-        Queue(host, element, "suspend");
+        if (next == HaveEnoughData)
+        {
+            if (state.Paused && state.CanAutoplay && element.HasAttribute("autoplay"))
+            {
+                state.Paused = false;
+                state.ShowPoster = false;
+                Queue(host, element, "play");
+                NotifyPlaying(element, state, host);
+            }
+
+            Queue(host, element, "canplaythrough");
+        }
+
         StartClock(element, state, host);
+    }
+
+    // Seconds of data past the position that let playback continue without a stall, when the resource is not
+    // complete to its end.
+    private const double EnoughDataSeconds = 5;
+
+    private static ushort ReadyStateAt(MediaResource media, double position)
+    {
+        if (RangeAt(media, position) is not var (_, end))
+        {
+            return HaveMetadata;
+        }
+
+        if ((media.IsComplete && end >= media.Duration) || end - position >= EnoughDataSeconds)
+        {
+            return HaveEnoughData;
+        }
+
+        return end > position ? HaveFutureData : HaveCurrentData;
+    }
+
+    // The buffered range that holds the position, or null.
+    private static (double Start, double End)? RangeAt(MediaResource media, double position)
+    {
+        foreach (var range in media.BufferedRanges)
+        {
+            if (position >= range.Start && position <= range.End)
+            {
+                return range;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>HTML §4.8.11.5: the fetch of <paramref name="fetch"/> was aborted, as by a stop of the document's
@@ -689,7 +870,7 @@ public static class HtmlMediaElements
         => StateIfAny(element) is { } state ? (state.ReadyState == HaveNothing ? state.DefaultStartPosition : state.Position) : 0;
 
     /// <summary>The decoded resource, or null before metadata.</summary>
-    public static LoadedMedia? MediaOf(Element element) => StateIfAny(element)?.Media;
+    public static MediaResource? MediaOf(Element element) => StateIfAny(element)?.Media;
 
     /// <summary>The output volume from 0 to 1, which is 0 while muted.</summary>
     public static double OutputVolume(Element element) => StateIfAny(element) is { } state ? (state.Muted ? 0 : state.Volume) : 1;
@@ -701,9 +882,9 @@ public static class HtmlMediaElements
     /// <summary>True when the element is playing now: not paused, not ended, with data and without error.</summary>
     public static bool IsPotentiallyPlaying(Element element) => StateIfAny(element) is { } state && IsPotentiallyPlaying(state);
 
-    public static TimeRanges Buffered(Element element) => WholeResource(element);
+    public static TimeRanges Buffered(Element element) => new(StateIfAny(element)?.Media?.BufferedRanges ?? []);
 
-    public static TimeRanges Seekable(Element element) => WholeResource(element);
+    public static TimeRanges Seekable(Element element) => new(StateIfAny(element)?.Media?.SeekableRanges ?? []);
 
     public static TimeRanges Played(Element element) => new(StateIfAny(element)?.Played.ToArray() ?? []);
 
@@ -907,10 +1088,12 @@ public static class HtmlMediaElements
 
         state.ShowPoster = false;
         state.Seeking = true;
-        var target = Math.Clamp(seconds, 0, media.Duration);
+        var seekable = media.SeekableRanges;
+        var target = Math.Clamp(seconds, 0, seekable.Count > 0 ? seekable[^1].End : 0);
         Queue(host, element, "seeking");
         state.Position = target;
         state.Clock = state.Clock is null ? null : (host.NowMs, target);
+        UpdateReadiness(element, state, host);
         var generation = state.Generation;
         host.Tasks.Enqueue(new MediaTask(element, "timeupdate", () =>
         {
@@ -997,10 +1180,11 @@ public static class HtmlMediaElements
 
     private static bool IsPotentiallyPlaying(MediaState state)
         => !state.Paused && state.ReadyState >= HaveFutureData && state.Error is null
-            && state.Media is { } media && !(state.PlaybackRate >= 0 ? state.Position >= media.Duration : state.Position <= 0);
+            && state.Media is { } media && !(state.PlaybackRate >= 0 ? media.IsComplete && state.Position >= media.Duration : state.Position <= 0);
 
     private static bool HasEndedPlayback(Element element, MediaState state)
-        => state.ReadyState >= HaveMetadata && state.Media is { } media && state.Position >= media.Duration && !element.HasAttribute("loop");
+        => state.ReadyState >= HaveMetadata && state.Media is { IsComplete: true } media && state.Position >= media.Duration
+            && !element.HasAttribute("loop");
 
     private static void AddPlayed(MediaState state, double from, double to)
     {
@@ -1023,14 +1207,16 @@ public static class HtmlMediaElements
     }
 
     // The decoded resource sizes a video's box, so a change lays the element out again.
-    private static void SetMedia(Element element, MediaState state, LoadedMedia? media)
+    private static void SetMedia(Element element, MediaState state, MediaResource? media)
     {
         if (ReferenceEquals(state.Media, media))
         {
             return;
         }
 
+        var old = state.Media;
         state.Media = media;
+        old?.Detach();
         if (element.OwnerDocument is { } document)
         {
             document.BumpMutationVersion();
@@ -1039,9 +1225,6 @@ public static class HtmlMediaElements
             document.RecordLayoutMutation(element, LayoutChangeKind.LayoutRelevantAttr);
         }
     }
-
-    private static TimeRanges WholeResource(Element element)
-        => StateIfAny(element)?.Media is { } media ? new([(0, media.Duration)]) : new([]);
 
     private static void Queue(DocumentMedia host, Element target, string type)
     {

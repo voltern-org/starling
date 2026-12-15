@@ -3,6 +3,8 @@ using Starling.Codecs;
 using Starling.Common.Image;
 using Starling.Common.Media;
 using Starling.Dom;
+using Starling.Dom.Media;
+using Starling.Net;
 using Starling.Net.Csp;
 using Starling.Paint;
 using StarlingUrl = global::Starling.Url.Url;
@@ -16,6 +18,8 @@ internal sealed partial class ImageFetcher
 
     // Decoded samples a single resource may hold, as 32-bit floats.
     private const long MaxDecodedMediaBytes = 256L * 1024 * 1024;
+
+    private BlobUrlStore BlobUrls => (_sharedHttp ??= _httpFactory()).BlobUrls;
 
     private async Task<MediaFetchResult> FetchMediaAsync(MediaFetch fetch, CancellationToken ct)
     {
@@ -37,25 +41,35 @@ internal sealed partial class ImageFetcher
             return new MediaFetchResult.NetworkError();
         }
 
-        return await Task.Run(() => DecodeMedia(response.Bytes), ct).ConfigureAwait(false);
+        return await Task.Run(() => DecodeMedia(response.Bytes, response.CorsSameOrigin), ct).ConfigureAwait(false);
     }
 
-    /// <summary>Decodes a whole media resource, sniffed by content.</summary>
-    internal static MediaFetchResult DecodeMedia(byte[] bytes)
+    /// <summary>Decodes a whole media resource, sniffed by content. <paramref name="corsSameOrigin"/> is false for
+    /// an opaque response.</summary>
+    internal static MediaFetchResult DecodeMedia(byte[] bytes, bool corsSameOrigin)
     {
         if (AviDemuxer.IsAvi(bytes))
         {
-            return DecodeMotionJpeg(bytes);
+            return DecodeMotionJpeg(bytes, corsSameOrigin);
         }
 
-        if (!WavDecoder.IsWav(bytes))
-        {
-            return new MediaFetchResult.Unsupported();
-        }
-
+        const long maxSamples = MaxDecodedMediaBytes / sizeof(float);
         try
         {
-            var audio = WavDecoder.Decode(bytes, MaxDecodedMediaBytes / sizeof(float));
+            DecodedAudio audio;
+            if (WavDecoder.IsWav(bytes))
+            {
+                audio = WavDecoder.Decode(bytes, maxSamples);
+            }
+            else if (Mp3Decoder.IsMp3(bytes))
+            {
+                audio = Mp3Decoder.Decode(bytes, maxSamples);
+            }
+            else
+            {
+                return new MediaFetchResult.Unsupported();
+            }
+
             return audio.FrameCount == 0
                 ? new MediaFetchResult.Unsupported()
                 : new MediaFetchResult.Loaded(new LoadedMedia(audio.Duration) { Audio = audio });
@@ -67,7 +81,7 @@ internal sealed partial class ImageFetcher
     }
 
     // The first frame gives the natural size and must decode. Later frames decode when shown.
-    private static MediaFetchResult DecodeMotionJpeg(byte[] bytes)
+    private static MediaFetchResult DecodeMotionJpeg(byte[] bytes, bool corsSameOrigin)
     {
         try
         {
@@ -79,7 +93,7 @@ internal sealed partial class ImageFetcher
                 return new MediaFetchResult.Unsupported();
             }
 
-            var video = new DecodedVideo(track.Frames.Count, track.FrameDuration, index => DecodeVideoFrame(track.Frames[index]));
+            var video = new DecodedVideo(track.Frames.Count, track.FrameDuration, corsSameOrigin, index => DecodeVideoFrame(track.Frames[index]));
             return video.FrameAt(0) is { } first
                 ? new MediaFetchResult.Loaded(new LoadedMedia(video.Duration)
                 {
@@ -198,6 +212,13 @@ internal sealed partial class ImageFetcher
 
         private void Start(MediaFetch fetch)
         {
+            // Media Source Extensions §3.15.1: a MediaSource object URL attaches the source in place of a fetch.
+            if (fetch.Url.IsBlob && _owner.BlobUrls.ResolveMediaSource(fetch.Url) is MediaSource source)
+            {
+                HtmlMediaElements.AttachMediaSource(fetch, source);
+                return;
+            }
+
             var load = _owner.FetchMediaAsync(fetch, _owner._liveScope.Token);
             PageLoop.SignalWhenDone(_workQueued, load);
             _inFlight.Add((fetch, load));

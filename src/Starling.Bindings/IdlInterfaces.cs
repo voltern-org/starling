@@ -109,6 +109,39 @@ internal static class IdlInterfaces
         where T : class =>
         DefineCore<T>(realm, name, parent, 0, (_, _) => throw new JsThrow(realm.NewTypeError("Illegal constructor")));
 
+    /// <summary>Defines an interface with <c>[LegacyNoInterfaceObject]</c>, and
+    /// returns its prototype. Script reaches the prototype only through a
+    /// wrapper: the global object has no property for the interface, and the
+    /// prototype has no <c>constructor</c> (Web IDL, 2016 §3.6.3 and §4.3).</summary>
+    public static JsObject DefineWithoutInterfaceObject<T>(JsRealm realm, string name, string? parent)
+        where T : class
+    {
+        var state = State(realm);
+        var prototype = new JsObject(parent is null ? realm.ObjectPrototype : ExistingPrototype(realm, parent));
+        DefineClassString(prototype, name);
+        // The registry needs an interface object; this one stays unreachable.
+        var interfaceObject = new JsNativeFunction(realm, name, 0, (_, _) => throw new JsThrow(realm.NewTypeError("Illegal constructor")));
+        interfaceObject.DefineOwnProperty("prototype",
+            PropertyDescriptor.Data(JsValue.Object(prototype), writable: false, enumerable: false, configurable: false));
+        state.ByName.Add(name, (interfaceObject, prototype));
+        state.PrototypeByImplementation.Add(typeof(T), prototype);
+        return prototype;
+    }
+
+    /// <summary>The interface object and prototype of an interface that the
+    /// generated installers defined, including one without an interface object.</summary>
+    public static bool TryGetDefined(JsRealm realm, string name, out JsObject interfaceObject, out JsObject prototype)
+    {
+        if (State(realm).ByName.TryGetValue(name, out var installed))
+        {
+            (interfaceObject, prototype) = installed;
+            return true;
+        }
+
+        (interfaceObject, prototype) = (null!, null!);
+        return false;
+    }
+
     /// <summary>Defines an interface with a constructor operation, and returns
     /// its prototype. <paramref name="length"/> is the number of required
     /// constructor arguments. Preparation converts arguments; the returned

@@ -8,13 +8,16 @@ namespace Starling.Common.Media;
 public static class MediaFormats
 {
     // Each container MIME type maps to the RFC 6381 codecs strings it decodes. WAVE codec strings are
-    // the WAVE format tags of RFC 2361: 1 is integer PCM and 3 is IEEE float.
+    // the WAVE format tags of RFC 2361: 1 is integer PCM and 3 is IEEE float. MPEG audio uses "mp3", the codecs
+    // string browsers accept for audio/mpeg.
     private static readonly Dictionary<string, string[]> Decodable = new(StringComparer.OrdinalIgnoreCase)
     {
         ["audio/wav"] = ["1", "3"],
         ["audio/wave"] = ["1", "3"],
         ["audio/x-wav"] = ["1", "3"],
         ["audio/vnd.wave"] = ["1", "3"],
+        ["audio/mpeg"] = ["mp3"],
+        ["audio/mp3"] = ["mp3"],
 
         // AVI with Motion JPEG video. No RFC 6381 codecs string names Motion JPEG, so any codecs parameter fails.
         ["video/avi"] = [],

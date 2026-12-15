@@ -34,7 +34,7 @@ public sealed partial class WebGLRenderingContext
             case GL.ARRAY_BUFFER_BINDING:
                 return _arrayBuffer;
             case GL.ELEMENT_ARRAY_BUFFER_BINDING:
-                return _elementArrayBuffer;
+                return _vertexArray.ElementArrayBuffer;
             case GL.FRAMEBUFFER_BINDING:
                 return _framebuffer;
             case GL.RENDERBUFFER_BINDING:
@@ -126,6 +126,10 @@ public sealed partial class WebGLRenderingContext
                 return gl.StencilBack.Pass;
             case GL.GENERATE_MIPMAP_HINT:
                 return gl.MipmapHint;
+            case VertexArrayBinding when _vertexArrayObject is not null:
+                return _vertexArray == _defaultVertexArray ? null : _vertexArray;
+            case FragmentShaderDerivativeHint when _standardDerivatives is not null:
+                return gl.DerivativeHint;
             case GL.PACK_ALIGNMENT:
                 return gl.PackAlignment;
             case GL.UNPACK_ALIGNMENT:

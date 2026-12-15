@@ -19,6 +19,9 @@
     <EmbeddedResource Include="Probes\probe.avif" LogicalName="Starling.Codecs.Probes.probe.avif" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="NLayer" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />
   </ItemGroup>
 </Project>

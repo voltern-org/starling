@@ -29,6 +29,7 @@
          does not flow its packages into the package dependencies, so list them
          here. Keep this list in step with the modules' own references. -->
     <PackageReference Include="Wasmtime" />
+    <PackageReference Include="NLayer" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\docs\packages\Starling.Engine.md" Pack="true" PackagePath="README.md" Visible="false" />

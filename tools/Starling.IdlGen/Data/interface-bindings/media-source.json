@@ -1,0 +1,26 @@
+{
+  "name": "MediaSource",
+  "namespaces": ["Starling.Dom.Media"],
+  "interfaces": [
+    { "name": "MediaSource", "implementation": "MediaSource", "parent": "EventTarget", "allowMissingParent": true },
+    { "name": "SourceBuffer", "implementation": "SourceBuffer", "parent": "EventTarget", "allowMissingParent": true },
+    { "name": "SourceBufferList", "implementation": "SourceBufferList", "parent": "EventTarget", "allowMissingParent": true }
+  ],
+  "exotics": [
+    { "interface": "SourceBufferList", "implementation": "SourceBufferList", "indexedGetter": "Item" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "MediaSource.constructor", "MediaSource.static.isTypeSupported", "MediaSource.readyState", "MediaSource.duration", "MediaSource.endOfStream",
+    "SourceBuffer.mode", "SourceBuffer.timestampOffset", "SourceBuffer.appendWindowStart", "SourceBuffer.appendWindowEnd",
+    "SourceBuffer.appendBuffer"
+  ],
+  "notImplemented": [
+    "MediaSource.handle", "MediaSource.canConstructInDedicatedWorker",
+    "MediaSource.onsourceopen", "MediaSource.onsourceended", "MediaSource.onsourceclose",
+    "SourceBuffer.audioTracks", "SourceBuffer.videoTracks", "SourceBuffer.textTracks",
+    "SourceBuffer.onupdatestart", "SourceBuffer.onupdate", "SourceBuffer.onupdateend", "SourceBuffer.onerror", "SourceBuffer.onabort",
+    "SourceBufferList.onaddsourcebuffer", "SourceBufferList.onremovesourcebuffer"
+  ]
+}

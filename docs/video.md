@@ -24,10 +24,17 @@
 - `object-fit` and `object-position` place the frame as they place an image. The UA style sheet sets `object-fit: contain`.
 - `HtmlVideoFrames.ContentVersion` advances when an element moves to another frame or between its poster and its frames. `PageSession` frame outputs and frame documents read it, so `NeedsRenderAsync` turns true when a playing video changes frame.
 
+## Canvas reads the current frame
+
+`drawImage`, `createPattern`, `createImageBitmap` and WebGL `texImage2D` accept a `<video>`, as HTML §4.12.5.1.15 specifies.
+
+- They read the frame at the current playback position, at the size `videoWidth` by `videoHeight`, even while the element shows its poster.
+- Before the element reaches `HAVE_CURRENT_DATA`, or without a video track, `drawImage` draws nothing, `createPattern` returns null and `createImageBitmap` rejects with `InvalidStateError`.
+- A video from an opaque response, such as a cross-origin fetch without `crossorigin`, makes the canvas not origin-clean, so `getImageData`, `toDataURL` and `toBlob` throw `SecurityError`.
+
 ## Gaps
 
 - No WebM, MP4, VP8, VP9, AV1 or H.264.
 - No audio track in AVI.
-- `drawImage`, `createPattern` and `createImageBitmap` do not accept a `<video>`.
 - The whole file loads before playback, as for audio.
 - Hosts keep calling `AdvanceAsync` while media plays. `Engine.HasActiveAnimations` does not count playing video yet.

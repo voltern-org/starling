@@ -163,7 +163,7 @@ public sealed class OffscreenCanvas
         return new CanvasImage(Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]), Context?.OriginClean ?? true);
     }
 
-    private DecodedImage? Snapshot() => WebGLContext is { } webgl ? webgl.Snapshot() : Context?.Snapshot();
+    private DecodedImage? Snapshot() => WebGLContext is { } webgl ? webgl.DrawingBufferImage() : Context?.Snapshot();
 
     private static long Check(long value) =>
         value is >= 0 and <= MaxDimension ? value : throw new ArgumentOutOfRangeException(nameof(value), "The size is outside 0 to 2^53 - 1.");

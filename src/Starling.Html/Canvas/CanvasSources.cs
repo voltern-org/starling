@@ -13,7 +13,7 @@ public abstract record CanvasSource
     {
     }
 
-    /// <summary>An <c>&lt;img&gt;</c> or <c>&lt;canvas&gt;</c> element.</summary>
+    /// <summary>An <c>&lt;img&gt;</c>, <c>&lt;canvas&gt;</c> or <c>&lt;video&gt;</c> element.</summary>
     /// <param name="Element">The element.</param>
     public sealed record ElementSource(Element Element) : CanvasSource;
 
@@ -36,7 +36,7 @@ public static class CanvasSources
     /// HTML §4.12.5.1.15 "check the usability of the image argument". Throws
     /// <c>InvalidStateError</c> for a broken image, a canvas without pixels or
     /// a closed bitmap or an offscreen canvas without pixels. Gives null for an image that is not yet decoded, has
-    /// no area or is too large to draw.
+    /// no area or is too large to draw, and for a video without current data or a video track.
     /// </summary>
     public static CanvasImage? Resolve(CanvasSource source, CanvasHost host)
     {
@@ -48,6 +48,7 @@ public static class CanvasSources
             CanvasSource.BitmapSource => throw DomException.Create("InvalidStateError", "The ImageBitmap is closed."),
             CanvasSource.OffscreenSource { Canvas: var canvas } => canvas.AsSource(),
             CanvasSource.ElementSource { Element: var element } when CanvasElements.IsCanvas(element) => ResolveCanvas(element),
+            CanvasSource.ElementSource { Element: { LocalName: "video", Namespace: Element.HtmlNamespace } video } => HtmlVideoFrames.CanvasImageOf(video),
             CanvasSource.ElementSource { Element: var element } => ResolveImage(element, host),
             _ => throw new ArgumentOutOfRangeException(nameof(source)),
         };
@@ -140,7 +141,7 @@ public static class CanvasSources
             return null;
         }
 
-        var bitmap = context?.Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]);
+        var bitmap = CanvasRenderingContext2D.ReadableImage(context) ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]);
         return new CanvasImage(bitmap, source?.OriginClean ?? true);
     }
 

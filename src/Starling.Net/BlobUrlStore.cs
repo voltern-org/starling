@@ -13,7 +13,8 @@ public sealed record BlobUrlEntry(WebBlob Blob, Origin Origin);
 public sealed class BlobUrlStore
 {
     private readonly Lock _lock = new();
-    private readonly Dictionary<string, (BlobUrlEntry Entry, object Owner)> _entries = new(StringComparer.Ordinal);
+    // The object of an entry is a BlobUrlEntry or a MediaSourceEntry.
+    private readonly Dictionary<string, (object Entry, Origin Origin, object Owner)> _entries = new(StringComparer.Ordinal);
 
     /// <summary>"add an entry": returns a new <c>blob:</c> URL for
     /// <paramref name="blob"/>. <paramref name="owner"/> is the page
@@ -21,15 +22,16 @@ public sealed class BlobUrlStore
     public string Add(WebBlob blob, Origin origin, object owner)
     {
         ArgumentNullException.ThrowIfNull(blob);
-        ArgumentNullException.ThrowIfNull(origin);
-        ArgumentNullException.ThrowIfNull(owner);
-        string url = $"blob:{origin.Serialize()}/{Guid.NewGuid():D}";
-        lock (_lock)
-        {
-            _entries.Add(url, (new BlobUrlEntry(blob, origin), owner));
-        }
+        return AddEntry(new BlobUrlEntry(blob, origin), origin, owner);
+    }
 
-        return url;
+    /// <summary>"add an entry" for a Media Source Extensions <c>MediaSource</c>, which this layer does not know.
+    /// Fetching the URL gives a network error; only a media element resolves it, through
+    /// <see cref="ResolveMediaSource"/>.</summary>
+    public string AddMediaSource(object source, Origin origin, object owner)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return AddEntry(new MediaSourceEntry(source), origin, owner);
     }
 
     /// <summary>"resolve a blob URL": the entry for <paramref name="url"/>
@@ -37,16 +39,14 @@ public sealed class BlobUrlStore
     public BlobUrlEntry? Resolve(StarlingUrl url)
     {
         ArgumentNullException.ThrowIfNull(url);
-        if (url.Scheme != "blob")
-        {
-            return null;
-        }
+        return Find(url) as BlobUrlEntry;
+    }
 
-        string key = (url with { Fragment = null }).ToString();
-        lock (_lock)
-        {
-            return _entries.TryGetValue(key, out var found) ? found.Entry : null;
-        }
+    /// <summary>The <c>MediaSource</c> that <paramref name="url"/> without its fragment names, or null.</summary>
+    public object? ResolveMediaSource(StarlingUrl url)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        return Find(url) is MediaSourceEntry entry ? entry.Source : null;
     }
 
     /// <summary><c>URL.revokeObjectURL</c>: removes the entry when the URL
@@ -55,14 +55,17 @@ public sealed class BlobUrlStore
     public void Revoke(string url, Origin origin)
     {
         ArgumentNullException.ThrowIfNull(url);
-        if (UrlParser.Parse(url) is not { IsOk: true } parsed || Resolve(parsed.Value) is not { } entry || entry.Origin != origin)
+        if (UrlParser.Parse(url) is not { IsOk: true } parsed || parsed.Value.Scheme != "blob")
         {
             return;
         }
 
         lock (_lock)
         {
-            _entries.Remove(url);
+            if (_entries.TryGetValue(url, out var found) && found.Origin == origin)
+            {
+                _entries.Remove(url);
+            }
         }
     }
 
@@ -82,4 +85,33 @@ public sealed class BlobUrlStore
             }
         }
     }
+
+    private string AddEntry(object entry, Origin origin, object owner)
+    {
+        ArgumentNullException.ThrowIfNull(origin);
+        ArgumentNullException.ThrowIfNull(owner);
+        string url = $"blob:{origin.Serialize()}/{Guid.NewGuid():D}";
+        lock (_lock)
+        {
+            _entries.Add(url, (entry, origin, owner));
+        }
+
+        return url;
+    }
+
+    private object? Find(StarlingUrl url)
+    {
+        if (url.Scheme != "blob")
+        {
+            return null;
+        }
+
+        string key = (url with { Fragment = null }).ToString();
+        lock (_lock)
+        {
+            return _entries.TryGetValue(key, out var found) ? found.Entry : null;
+        }
+    }
+
+    private sealed record MediaSourceEntry(object Source);
 }

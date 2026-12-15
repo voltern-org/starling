@@ -121,6 +121,7 @@ internal sealed partial class GlslCompiler
                 M[t] = all ? 1 : 0;
             }) : null,
             "not" => IsBoolVector(a) ? Componentwise(a[0].Type, a, static x => x == 0 ? 1 : 0) : null,
+            "dFdx" or "dFdy" or "fwidth" when _fragment && _extensions.Contains("GL_OES_standard_derivatives") => Derivative(a, name),
             "texture2D" => TextureCall(a, line, GlslType.Sampler2D, coordinates: 2, lod: LodArgument.Bias),
             "texture2DProj" => TextureCall(a, line, GlslType.Sampler2D, coordinates: a.Length > 1 && a[1].Type.Equals(GlslType.Vec4) ? 4 : 3, lod: LodArgument.Bias),
             "texture2DLod" => TextureCall(a, line, GlslType.Sampler2D, coordinates: 2, lod: LodArgument.Explicit),
@@ -129,6 +130,41 @@ internal sealed partial class GlslCompiler
             "textureCubeLod" => TextureCall(a, line, GlslType.SamplerCube, coordinates: 3, lod: LodArgument.Explicit),
             _ => null,
         };
+    }
+
+    // OES_standard_derivatives: the derivatives come from the 2×2 quad the
+    // fragment belongs to; a fragment shaded alone gets zero.
+    private Expr? Derivative(Expr[] a, string name)
+    {
+        if (a.Length != 1 || !IsGenFloat(a[0].Type))
+        {
+            return null;
+        }
+
+        _derivatives = true;
+        var (code, offset) = Materialize(a[0]);
+        var size = a[0].Type.Slots;
+        var target = Alloc(size);
+        var (useX, useY) = (name != "dFdy", name != "dFdx");
+        return Result(a[0].Type, target, m =>
+        {
+            code?.Invoke(m);
+            var M = m.M;
+            var result = M.AsSpan(target, size);
+            if (m.Quad is not { } quad)
+            {
+                result.Clear();
+                return;
+            }
+
+            Span<float> dx = stackalloc float[4];
+            Span<float> dy = stackalloc float[4];
+            quad.Differentiate(M.AsSpan(offset, size), dx, dy);
+            for (var k = 0; k < size; k++)
+            {
+                result[k] = useX && useY ? MathF.Abs(dx[k]) + MathF.Abs(dy[k]) : useX ? dx[k] : dy[k];
+            }
+        }, constant: false);
     }
 
     private enum LodArgument

@@ -232,6 +232,7 @@ public static class WindowBinding
         CredentialManagementBindings.Install(realm);
         WebAuthnBindings.Install(realm);
         MediaCapabilitiesBindings.Install(realm);
+        MediaSourceBindings.InstallWindow(realm);
         PermissionsPolicyBindings.Install(realm);
         TrustedTypesBindings.Install(realm);
         TrustedTypeSinks.Install(realm, trustedTypes);
@@ -291,6 +292,7 @@ public static class WindowBinding
             FetchBinding.UseKeepaliveGroup(realm, state.Keepalive);
             XhrBinding.Install(runtime, httpClient, document);
             WebSocketBinding.Install(runtime, httpClient, document);
+            WebRtcBinding.Install(runtime, document);
         }
 
         // 6) B5-5: history, storage, cookies, performance. HistoryBinding

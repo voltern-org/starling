@@ -243,7 +243,7 @@ internal sealed class DedicatedWorkerScope
             return;
         }
 
-        MessagingBinding.DispatchSerialized(Realm, _host, message);
+        MessagingBinding.DispatchSerialized(Realm, _host, message, "", JsValue.Null);
     }
 
     private void Install()

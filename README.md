@@ -44,6 +44,7 @@ The repo includes the Six Labors license key that Release builds need. See [buil
 - [Blazor component](docs/packages/Starling.Blazor.md) and [Server and WebAssembly samples](samples/BlazorBrowser/README.md)
 - [JavaScript engine](docs/javascript.md)
 - [Audio and video elements](docs/media.md) and [media capabilities](docs/media-capabilities.md)
+- [Media Source Extensions](docs/media-source.md)
 - [Media capture](docs/media-capture.md)
 - [Encrypted media](docs/encrypted-media.md)
 - [Permissions Policy for frames](docs/permissions-policy.md)

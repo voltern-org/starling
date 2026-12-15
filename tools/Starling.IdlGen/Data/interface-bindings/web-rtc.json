@@ -1,0 +1,38 @@
+{
+  "name": "WebRtc",
+  "namespaces": ["Starling.Net.WebRtc", "Starling.Net.WebSockets"],
+  "interfaces": [
+    { "name": "RTCSessionDescription", "implementation": "RtcSessionDescription" },
+    { "name": "RTCIceCandidate", "implementation": "RtcIceCandidate" },
+    { "name": "RTCPeerConnectionIceEvent", "implementation": "RtcPeerConnectionIceEvent" },
+    { "name": "RTCDataChannelEvent", "implementation": "RtcDataChannelEvent" },
+    { "name": "RTCPeerConnection", "implementation": "RtcPeerConnection", "parent": "EventTarget", "allowMissingParent": true },
+    { "name": "RTCDataChannel", "implementation": "RtcDataChannel", "parent": "EventTarget", "allowMissingParent": true }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "RTCSessionDescription.constructor", "RTCSessionDescription.toJSON",
+    "RTCIceCandidate.constructor", "RTCIceCandidate.toJSON", "RTCIceCandidate.component", "RTCIceCandidate.protocol",
+    "RTCIceCandidate.type", "RTCIceCandidate.tcpType", "RTCIceCandidate.relayProtocol",
+    "RTCPeerConnectionIceEvent.constructor",
+    "RTCDataChannelEvent.constructor",
+    "RTCPeerConnection.constructor", "RTCPeerConnection.createOffer", "RTCPeerConnection.createAnswer",
+    "RTCPeerConnection.setLocalDescription", "RTCPeerConnection.setRemoteDescription", "RTCPeerConnection.addIceCandidate",
+    "RTCPeerConnection.signalingState", "RTCPeerConnection.iceGatheringState", "RTCPeerConnection.iceConnectionState",
+    "RTCPeerConnection.connectionState", "RTCPeerConnection.canTrickleIceCandidates", "RTCPeerConnection.getConfiguration", "RTCPeerConnection.setConfiguration",
+    "RTCPeerConnection.createDataChannel",
+    "RTCDataChannel.send", "RTCDataChannel.bufferedAmountLowThreshold"
+  ],
+  "notImplemented": [
+    "RTCPeerConnection.onnegotiationneeded", "RTCPeerConnection.onicecandidate", "RTCPeerConnection.onicecandidateerror",
+    "RTCPeerConnection.onsignalingstatechange", "RTCPeerConnection.oniceconnectionstatechange",
+    "RTCPeerConnection.onicegatheringstatechange", "RTCPeerConnection.onconnectionstatechange", "RTCPeerConnection.ondatachannel",
+    "RTCPeerConnection.ontrack", "RTCPeerConnection.restartIce", "RTCPeerConnection.static.generateCertificate",
+    "RTCPeerConnection.getSenders", "RTCPeerConnection.getReceivers", "RTCPeerConnection.getTransceivers",
+    "RTCPeerConnection.addTrack", "RTCPeerConnection.removeTrack", "RTCPeerConnection.addTransceiver",
+    "RTCPeerConnection.sctp", "RTCPeerConnection.getStats",
+    "RTCDataChannel.onopen", "RTCDataChannel.onbufferedamountlow", "RTCDataChannel.onerror", "RTCDataChannel.onclosing",
+    "RTCDataChannel.onclose", "RTCDataChannel.onmessage"
+  ]
+}

@@ -45,8 +45,21 @@ public sealed partial class PageSession
     private readonly Lock _bitmapLock = new();
     private IFrameOutput<BitmapView>? _capture;
     private IFrameOutput<BitmapView>? _bitmapOutput;
+    private PageAudio? _audio;
 
     public IFrameOutput<BitmapView> BitmapOutput => BitmapSlot(ref _bitmapOutput);
+
+    /// <summary>The audio of the shown page's media elements, for the host to play.</summary>
+    public PageAudio Audio
+    {
+        get
+        {
+            lock (_bitmapLock)
+            {
+                return _audio ??= new PageAudio(() => Volatile.Read(ref _page)?.Document);
+            }
+        }
+    }
 
     private IFrameOutput<BitmapView> BitmapSlot(ref IFrameOutput<BitmapView>? slot)
     {

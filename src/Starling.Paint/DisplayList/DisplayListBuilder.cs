@@ -465,8 +465,10 @@ public sealed partial class DisplayListBuilder
             var scratch = new DisplayList();
 
             // A patched frame moves the subtree without building it again, so
-            // nothing in it is culled against this frame's matrix.
-            var subtreeCull = patches is null ? cull : null;
+            // nothing in it is culled against this frame's matrix. A filter
+            // reads content up to its reach past the clips and viewport it
+            // paints into (Filter Effects 1 §5), so that content is kept.
+            var subtreeCull = patches is null ? Inflate(cull, FilterReachOnPage(filterFns, composed)) : null;
 
             // A transform or filter is a containing block for every
             // positioned descendant, so none escapes the clips around it. An
@@ -581,6 +583,16 @@ public sealed partial class DisplayListBuilder
         _unisolatedBlendGroups = blendsBefore;
         return list.Items.Count > start;
     }
+
+    // How far, in page px, a filter in a space mapped by matrix spreads content.
+    private static double FilterReachOnPage(FilterFunction[]? functions, Matrix2D matrix)
+        => functions is null
+            ? 0
+            : FilterFunction.HaloPadding(functions)
+                * Math.Max(Math.Sqrt((matrix.A * matrix.A) + (matrix.B * matrix.B)), Math.Sqrt((matrix.C * matrix.C) + (matrix.D * matrix.D)));
+
+    private static Rect? Inflate(Rect? rect, double by)
+        => rect is { } r && by > 0 ? new Rect(r.X - by, r.Y - by, r.Width + (2 * by), r.Height + (2 * by)) : rect;
 
     private static bool HasNonOpacityFilter(FilterFunction[]? functions)
     {

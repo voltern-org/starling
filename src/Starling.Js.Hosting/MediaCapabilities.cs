@@ -369,10 +369,15 @@ public sealed class MediaCapabilities
         && video.TransferFunction is null or TransferFunction.Srgb
         && CanDecode(video.ContentType, "video", type);
 
-    // §2.3.4 "check MIME type support". Starling has no MediaSource and no RTCPeerConnection,
-    // so only a file can play.
+    // §2.3.4 "check MIME type support". A media source plays what MediaSource.isTypeSupported() accepts. Starling has
+    // no RTCPeerConnection.
     private static bool CanDecode(string contentType, string media, MediaDecodingType type)
     {
+        if (type == MediaDecodingType.MediaSource)
+        {
+            return media == "audio" && Dom.Media.MediaSource.IsTypeSupported(contentType);
+        }
+
         if (type != MediaDecodingType.File)
         {
             return false;

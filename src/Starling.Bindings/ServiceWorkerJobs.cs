@@ -63,6 +63,15 @@ internal sealed class ServiceWorkerJobs
     private readonly List<ServiceWorkerEnvironment> _environments = [];
     private readonly Dictionary<ServiceWorkerRecord, ServiceWorkerRegistrationRecord> _containing = [];
     private readonly Dictionary<ServiceWorkerRecord, ServiceWorkerInstance> _running = [];
+
+    // Service Workers "service worker client" active service worker: each controlled window and its worker.
+    private readonly Dictionary<ServiceWorkerEnvironment, ServiceWorkerRecord> _controllers = [];
+
+    // Completes when the worker becomes activated or redundant.
+    private readonly Dictionary<ServiceWorkerRecord, TaskCompletionSource> _activated = [];
+
+    // Registrations removed from the map that a client still uses.
+    private readonly HashSet<ServiceWorkerRegistrationRecord> _uninstalling = [];
     private int _clients;
 
     private ServiceWorkerJobs(ServiceWorkerRegistry registry) => Registry = registry;
@@ -92,19 +101,58 @@ internal sealed class ServiceWorkerJobs
         }
     }
 
-    /// <summary>A window is gone. When no window is left, every service worker
-    /// stops. A later client starts the active worker again.</summary>
+    /// <summary>Service Workers "create the environment" for a window: the
+    /// window is controlled when its URL matches a registration with an active
+    /// worker. Runs on the window's thread before its scripts run.</summary>
+    public void ControlAtCreation(ServiceWorkerEnvironment window)
+    {
+        if (window.StorageKey is not { } key || window.Container is not { } container
+            || Registry.Match(key, window.CreationUrl) is not { } registration)
+        {
+            return;
+        }
+
+        lock (Registry.Lock)
+        {
+            if (registration.Active is not { State: ServiceWorkerState.Activating or ServiceWorkerState.Activated } active)
+            {
+                return;
+            }
+
+            lock (_lock)
+            {
+                _controllers[window] = active;
+            }
+
+            container.ControllerRecord = active;
+        }
+    }
+
+    /// <summary>A window is gone. Its registration may now activate a waiting
+    /// worker or finish unregistering. When no window is left, every service
+    /// worker stops. A later client starts the active worker again.</summary>
     public void RemoveClient(ServiceWorkerEnvironment window)
     {
         ServiceWorkerInstance[] stop = [];
+        ServiceWorkerRegistrationRecord? released = null;
         lock (_lock)
         {
             _environments.Remove(window);
+            if (_controllers.Remove(window, out var controller))
+            {
+                _containing.TryGetValue(controller, out released);
+            }
+
             _clients--;
             if (_clients == 0)
             {
                 stop = [.. _running.Values];
             }
+        }
+
+        if (released is not null)
+        {
+            _ = Task.Run(() => ReleasedAsync(released));
         }
 
         foreach (var instance in stop)
@@ -141,7 +189,8 @@ internal sealed class ServiceWorkerJobs
     }
 
     /// <summary>Service Workers <c>ServiceWorker.postMessage()</c>: run the
-    /// worker if it is stopped, then fire <c>message</c> at its global.</summary>
+    /// worker if it is stopped, then fire <c>message</c> at its global with
+    /// <paramref name="source"/> as the event's source.</summary>
     public void PostMessage(ServiceWorkerEnvironment source, ServiceWorkerRecord worker, SerializedMessage message)
     {
         lock (Registry.Lock)
@@ -154,7 +203,7 @@ internal sealed class ServiceWorkerJobs
 
         if (Run(worker, source.Start()) is { } instance)
         {
-            instance.PostMessage(message);
+            instance.PostMessage(message, source);
         }
     }
 
@@ -176,6 +225,95 @@ internal sealed class ServiceWorkerJobs
         {
             _ = Task.Run(() => TryActivateAsync(registration, start: null));
         }
+    }
+
+    /// <summary>Service Workers <c>Client.postMessage()</c>: queue the message on
+    /// the window's container, from <paramref name="sender"/>.</summary>
+    public static void PostToClient(ServiceWorkerEnvironment window, ServiceWorkerRecord sender, SerializedMessage message, string origin)
+    {
+        if (window.Container is { } container)
+        {
+            window.Post(() => container.DeliverMessage(message, sender, origin));
+        }
+    }
+
+    /// <summary>The windows of <paramref name="storageKey"/>, oldest first, with
+    /// the worker that controls each, or null.</summary>
+    public List<(ServiceWorkerEnvironment Window, ServiceWorkerRecord? Controller)> Clients(StorageKey storageKey)
+    {
+        lock (_lock)
+        {
+            var clients = new List<(ServiceWorkerEnvironment, ServiceWorkerRecord?)>();
+            foreach (var environment in _environments)
+            {
+                if (environment.Container is { Closed: false } && environment.StorageKey is { } key && key.Equals(storageKey))
+                {
+                    clients.Add((environment, _controllers.GetValueOrDefault(environment)));
+                }
+            }
+
+            return clients;
+        }
+    }
+
+    /// <summary>Service Workers <c>clients.claim()</c>: <paramref name="worker"/>
+    /// controls every window of its registration's scope.</summary>
+    public void Claim(ServiceWorkerRecord worker)
+    {
+        ServiceWorkerRegistrationRecord? registration;
+        lock (_lock)
+        {
+            _containing.TryGetValue(worker, out registration);
+        }
+
+        if (registration is null)
+        {
+            return;
+        }
+
+        foreach (var (window, controller) in Clients(registration.StorageKey))
+        {
+            if (!ReferenceEquals(controller, worker) && ReferenceEquals(Registry.Match(registration.StorageKey, window.CreationUrl), registration))
+            {
+                SetController(window, worker);
+            }
+        }
+    }
+
+    /// <summary>Service Workers "Handle Fetch" for a request of a controlled
+    /// window: fire <c>fetch</c> at <paramref name="worker"/>'s global and
+    /// complete with what its handler decided. <paramref name="start"/> starts the
+    /// worker when it is stopped.</summary>
+    public async Task<ServiceWorkerFetchOutcome> HandleFetchAsync(ServiceWorkerRecord worker, ServiceWorkerStart? start, ServiceWorkerFetchRequest request)
+    {
+        Task? activated = null;
+        lock (Registry.Lock)
+        {
+            if (worker.State == ServiceWorkerState.Redundant)
+            {
+                return new ServiceWorkerFetchOutcome.Fallback();
+            }
+
+            if (worker.State != ServiceWorkerState.Activated)
+            {
+                lock (_lock)
+                {
+                    activated = Activation(worker).Task;
+                }
+            }
+        }
+
+        if (activated is not null)
+        {
+            await activated.ConfigureAwait(false);
+        }
+
+        if (Run(worker, start) is not { } instance)
+        {
+            return new ServiceWorkerFetchOutcome.Fallback();
+        }
+
+        return await instance.DispatchFetch(request).ConfigureAwait(false);
     }
 
     /// <summary>A console line from a service worker, for every window.</summary>
@@ -396,7 +534,7 @@ internal sealed class ServiceWorkerJobs
             worker = registration.Waiting;
             previous = registration.Active;
             if (worker is null || registration.Installing is not null || previous?.State == ServiceWorkerState.Activating
-                || !Registry.Contains(registration))
+                || !Registry.Contains(registration) || (!worker.SkipWaiting && IsInUse(previous)))
             {
                 return;
             }
@@ -417,6 +555,18 @@ internal sealed class ServiceWorkerJobs
         QueueSlot(registration, ServiceWorkerSlot.Active, worker);
         QueueSlot(registration, ServiceWorkerSlot.Waiting, null);
         QueueState(worker, ServiceWorkerState.Activating);
+
+        // Every client of the previous worker now uses the new one.
+        if (previous is not null)
+        {
+            foreach (var (window, controller) in Clients(registration.StorageKey))
+            {
+                if (ReferenceEquals(controller, previous))
+                {
+                    SetController(window, worker);
+                }
+            }
+        }
         foreach (var environment in Environments())
         {
             if (environment.Container is { } container)
@@ -433,6 +583,88 @@ internal sealed class ServiceWorkerJobs
         SetState(worker, ServiceWorkerState.Activated);
     }
 
+    private bool IsInUse(ServiceWorkerRecord? worker)
+    {
+        if (worker is null)
+        {
+            return false;
+        }
+
+        lock (_lock)
+        {
+            return _controllers.ContainsValue(worker);
+        }
+    }
+
+    // A client stopped using a worker of registration: a waiting worker may activate,
+    // and an unregistered registration that no client uses is cleared.
+    private async Task ReleasedAsync(ServiceWorkerRegistrationRecord registration)
+    {
+        ServiceWorkerRecord? active;
+        lock (Registry.Lock)
+        {
+            active = registration.Active;
+        }
+
+        if (IsInUse(active))
+        {
+            return;
+        }
+
+        bool clear;
+        lock (_lock)
+        {
+            clear = _uninstalling.Remove(registration);
+        }
+
+        if (clear)
+        {
+            await _queue.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                ClearRegistration(registration);
+            }
+            finally
+            {
+                _queue.Release();
+            }
+
+            return;
+        }
+
+        await TryActivateAsync(registration, start: null).ConfigureAwait(false);
+    }
+
+    private TaskCompletionSource Activation(ServiceWorkerRecord worker)
+    {
+        if (!_activated.TryGetValue(worker, out var activation))
+        {
+            activation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _activated.Add(worker, activation);
+        }
+
+        return activation;
+    }
+
+    // Service Workers "Notify Controller Change" for one window.
+    private void SetController(ServiceWorkerEnvironment window, ServiceWorkerRecord worker)
+    {
+        lock (_lock)
+        {
+            if (!_environments.Contains(window))
+            {
+                return;
+            }
+
+            _controllers[window] = worker;
+        }
+
+        if (window.Container is { } container)
+        {
+            window.Post(() => container.ChangeController(worker));
+        }
+    }
+
     // Service Workers "Unregister". No client uses a registration yet, so it is cleared at once.
     private void Unregister(ServiceWorkerJob job)
     {
@@ -445,8 +677,28 @@ internal sealed class ServiceWorkerJobs
 
         Registry.Remove(registration);
         Settle(job, () => PromiseCtor.Resolve(realm, job.Promise, JsValue.True));
+        ServiceWorkerRecord? active;
+        lock (Registry.Lock)
+        {
+            active = registration.Active;
+        }
 
-        // Service Workers "Clear Registration".
+        if (IsInUse(active))
+        {
+            lock (_lock)
+            {
+                _uninstalling.Add(registration);
+            }
+
+            return;
+        }
+
+        ClearRegistration(registration);
+    }
+
+    // Service Workers "Clear Registration".
+    private void ClearRegistration(ServiceWorkerRegistrationRecord registration)
+    {
         foreach (var slot in (ReadOnlySpan<ServiceWorkerSlot>)[ServiceWorkerSlot.Installing, ServiceWorkerSlot.Waiting, ServiceWorkerSlot.Active])
         {
             ServiceWorkerRecord? worker;
@@ -513,6 +765,14 @@ internal sealed class ServiceWorkerJobs
         lock (Registry.Lock)
         {
             worker.State = state;
+        }
+
+        if (state is ServiceWorkerState.Activated or ServiceWorkerState.Redundant)
+        {
+            lock (_lock)
+            {
+                Activation(worker).TrySetResult();
+            }
         }
 
         QueueState(worker, state);

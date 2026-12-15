@@ -82,7 +82,7 @@ internal sealed class DedicatedWorkerHandle
 
     /// <summary>Worker thread: fire <c>message</c> at the <c>Worker</c> object.</summary>
     public void PostToPage(SerializedMessage message) =>
-        ToPage(() => MessagingBinding.DispatchSerialized(_page, Target(), message));
+        ToPage(() => MessagingBinding.DispatchSerialized(_page, Target(), message, "", JsValue.Null));
 
     /// <summary>Worker thread: the script could not be fetched. Fire a plain
     /// <c>error</c> event at the <c>Worker</c> object.</summary>

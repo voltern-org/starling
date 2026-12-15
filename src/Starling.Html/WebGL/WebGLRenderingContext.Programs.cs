@@ -33,7 +33,7 @@ public sealed partial class WebGLRenderingContext
             return;
         }
 
-        shader.Compiled = GlslCompiler.Compile(shader.Source, shader.Type == GL.FRAGMENT_SHADER, out var log);
+        shader.Compiled = GlslCompiler.Compile(shader.Source, shader.Type == GL.FRAGMENT_SHADER, _shaderExtensions, out var log);
         shader.CompileStatus = shader.Compiled is not null;
         shader.InfoLog = log;
     }

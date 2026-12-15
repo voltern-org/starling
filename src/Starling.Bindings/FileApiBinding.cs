@@ -72,6 +72,12 @@ public static class FileApiBinding
         return urls.Store.Add(blob, urls.Origin(), realm);
     }
 
+    internal static string CreateObjectUrl(JsRealm realm, Dom.Media.MediaSource source)
+    {
+        var urls = Urls(realm);
+        return urls.Store.AddMediaSource(source, urls.Origin(), realm);
+    }
+
     internal static void RevokeObjectUrl(JsRealm realm, string url)
     {
         var urls = Urls(realm);
@@ -131,7 +137,11 @@ internal static partial class WebUrlBindings
 {
     private static partial JsValue URLStaticCreateObjectURL(JsRealm realm, JsValue[] args)
     {
-        // (Blob or MediaSource): Starling has no MediaSource.
+        if (IdlInterfaces.Unwrap<Dom.Media.MediaSource>(args[0]) is { } source)
+        {
+            return JsValue.String(FileApiBinding.CreateObjectUrl(realm, source));
+        }
+
         var blob = IdlMarshal.ToInterface<WebBlob>(realm, args[0], "Blob");
         return JsValue.String(FileApiBinding.CreateObjectUrl(realm, blob));
     }

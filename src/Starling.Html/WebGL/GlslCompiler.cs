@@ -63,14 +63,17 @@ internal sealed partial class GlslCompiler
     private bool _floatPrecision;
     private int _loopDepth;
     private bool _samples;
+    private bool _derivatives;
+    private readonly HashSet<string> _extensions;
     private readonly int _zero;
     private readonly int _one;
     private Variable? _depthRange;
 
-    private GlslCompiler(List<GlslToken> tokens, bool fragment)
+    private GlslCompiler(List<GlslToken> tokens, bool fragment, HashSet<string> extensions)
     {
         _tokens = tokens;
         _fragment = fragment;
+        _extensions = extensions;
         _eval = new GlslMachine(_memory);
         _zero = Alloc(1);
         _one = Alloc(1);
@@ -143,14 +146,16 @@ internal sealed partial class GlslCompiler
         public HashSet<Function> Calls { get; } = [];
     }
 
-    /// <summary>Compiles <paramref name="source"/>. Gives the shader, or null and
-    /// the log that says why it did not compile.</summary>
-    public static GlslShader? Compile(string source, bool fragment, out string log)
+    /// <summary>Compiles <paramref name="source"/>. <paramref name="extensions"/>
+    /// names the GLSL extensions the context enabled, such as
+    /// <c>GL_OES_standard_derivatives</c>. Gives the shader, or null and the log
+    /// that says why it did not compile.</summary>
+    public static GlslShader? Compile(string source, bool fragment, IReadOnlySet<string> extensions, out string log)
     {
         try
         {
-            var (tokens, _) = GlslPreprocessor.Run(source, fragment, static _ => false);
-            var compiler = new GlslCompiler(tokens, fragment);
+            var (tokens, enabled) = GlslPreprocessor.Run(source, fragment, extensions.Contains);
+            var compiler = new GlslCompiler(tokens, fragment, enabled);
             var shader = compiler.Run();
             log = "";
             return shader;
@@ -196,6 +201,7 @@ internal sealed partial class GlslCompiler
             PointCoord = output.PointCoord,
             DepthRange = _depthRange is { } depthRange && Reachable(main).Any(f => f.Uses.Contains(depthRange)) ? depthRange.Offset : -1,
             Samples = _samples,
+            Derivatives = _derivatives,
         };
     }
 

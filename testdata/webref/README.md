@@ -19,7 +19,7 @@ Conformance tests record coverage through Spec attributes and assertions.
 | Path | Source path in webref | Contents |
 |---|---|---|
 | `css/*.json` | `ed/css/*.json` | One file per CSSWG spec — properties, at-rules, value types, selectors, prose, anchor URLs. **123 files**. |
-| `idl/*.idl`  | `ed/idl/*.idl`, the files in the list under "Refreshing" | Web IDL for the CSS specs and the core web platform specs, unmodified. `dom.idl` and `html.idl` hold the interfaces that the bindings generator targets. **90 files**. |
+| `idl/*.idl`  | `ed/idl/*.idl`, the files in the list under "Refreshing" | Web IDL for the CSS specs and the core web platform specs, unmodified. `dom.idl` and `html.idl` hold the interfaces that the bindings generator targets. **97 files**. |
 | `elements/html.json` | `ed/elements/html.json` | The HTML elements with the interface of each, unmodified. The bindings generator reads it for the tag-to-interface table. |
 | `core-dom-surface.json` | Written by `tools/Starling.IdlGen` | The members of the 11 core DOM interfaces, with their descriptors. |
 
@@ -40,6 +40,8 @@ for spec in html fetch xhr url uievents encoding FileAPI hr-time selection-api \
     streams storage console requestidlecallback touch-events clipboard-apis fullscreen \
     navigation-timing resource-timing user-timing webcrypto SVG trusted-types web-locks notifications \
     IndexedDB websockets mediaqueries-5 wai-aria mathml-core CSP input-events webgpu webgl1 service-workers \
+    OES_standard_derivatives EXT_blend_minmax OES_element_index_uint OES_vertex_array_object \
+    ANGLE_instanced_arrays webrtc media-source \
     encrypted-media webauthn credential-management media-capabilities permissions-policy \
     mediacapture-streams mediacapture-fromelement image-capture; do
   cp ed/idl/$spec.idl $REPO/testdata/webref/idl/

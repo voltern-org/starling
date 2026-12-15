@@ -364,8 +364,9 @@ internal static class MessagingBinding
     /// <summary>HTML "message port post message steps", receiving side: take
     /// the transferred ports into <paramref name="realm"/>, deserialize the
     /// data and fire <c>message</c> at <paramref name="target"/>, or
-    /// <c>messageerror</c> when the data cannot be deserialized.</summary>
-    internal static void DispatchSerialized(JsRealm realm, EventTarget target, SerializedMessage message)
+    /// <c>messageerror</c> when the data cannot be deserialized. Both events
+    /// carry <paramref name="origin"/> and <paramref name="source"/>.</summary>
+    internal static void DispatchSerialized(JsRealm realm, EventTarget target, SerializedMessage message, string origin, JsValue source)
     {
         if (!States.TryGetValue(realm, out var state))
         {
@@ -379,12 +380,14 @@ internal static class MessagingBinding
             ev = new MessageEventHost("message", default, FrozenArray(realm, ports))
             {
                 Data = StructuredClone.Deserialize(realm, message.Data, ports),
+                Origin = origin,
+                Source = source,
                 IsTrusted = true,
             };
         }
         catch (JsThrow)
         {
-            ev = new MessageEventHost("messageerror", default, FrozenArray(realm, [])) { IsTrusted = true };
+            ev = new MessageEventHost("messageerror", default, FrozenArray(realm, [])) { Origin = origin, Source = source, IsTrusted = true };
         }
 
         EventTargetBinding.Track(realm, new JsEventWrapper(state.MessageEventPrototype, ev));
@@ -610,7 +613,7 @@ internal static class MessagingBinding
             }
         }
 
-        DispatchSerialized(realm, port, message);
+        DispatchSerialized(realm, port, message, "", JsValue.Null);
     }
 
     private static JsValue ToSource(JsRealm realm, JsValue source)

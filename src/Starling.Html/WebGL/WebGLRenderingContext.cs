@@ -19,14 +19,18 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
     private const int Rgba8 = 0x8058;
 
     private readonly CanvasHost _host;
-    private readonly WebGLAttribute[] _attributes = new WebGLAttribute[GlslLimits.MaxVertexAttribs];
+    private readonly WebGLVertexArrayObjectOES _defaultVertexArray;
+    private readonly float[][] _currentAttributes = new float[GlslLimits.MaxVertexAttribs][];
     private readonly WebGLTexture?[] _textures2D = new WebGLTexture?[GlslLimits.MaxCombinedTextureImageUnits];
     private readonly WebGLTexture?[] _texturesCube = new WebGLTexture?[GlslLimits.MaxCombinedTextureImageUnits];
     private PixelLease<WebGLImage>? _drawingBuffer;
     private DecodedImage? _snapshot;
+    private PixelLease<DecodedImage>? _presented;
+    private bool _drawnSincePresent;
+    private bool _presentQueued;
     private int _error;
     private WebGLBuffer? _arrayBuffer;
-    private WebGLBuffer? _elementArrayBuffer;
+    private WebGLVertexArrayObjectOES _vertexArray;
     private WebGLFramebuffer? _framebuffer;
     private WebGLRenderbuffer? _renderbuffer;
     private WebGLProgram? _program;
@@ -40,9 +44,10 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
         // No multisampling: antialias reads back as false. A stencil or depth
         // buffer is always 8 or 16 bits deep when asked for.
         Attributes = requested with { Antialias = false };
-        for (var i = 0; i < _attributes.Length; i++)
+        _vertexArray = _defaultVertexArray = new WebGLVertexArrayObjectOES(this);
+        for (var i = 0; i < _currentAttributes.Length; i++)
         {
-            _attributes[i] = new WebGLAttribute();
+            _currentAttributes[i] = [0, 0, 0, 1];
         }
     }
 
@@ -96,9 +101,24 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
     /// <summary>False: a CPU context is never lost.</summary>
     public bool IsContextLost() => false;
 
+    /// <summary>
+    /// Queues a step of HTML "update the rendering" on the page's event loop.
+    /// The host sets it for an element context. With it, a context whose
+    /// <c>preserveDrawingBuffer</c> is false presents and clears its drawing
+    /// buffer in the rendering update after a draw (WebGL 1.0 §2.2). Without
+    /// it, the buffer is never presented and keeps its contents.
+    /// </summary>
+    public Action<Action>? QueueRenderingStep { get; set; }
+
+    /// <summary>The image the page paints for the canvas: the drawing buffer
+    /// while it holds a frame that was not presented, else the last presented
+    /// frame.</summary>
+    public DecodedImage? Snapshot() => _drawnSincePresent || _presented?.Pixels is not { } presented ? DrawingBufferImage() : presented;
+
     /// <summary>The drawing buffer as straight-alpha pixels in top-down rows,
-    /// or null while it is gone.</summary>
-    public DecodedImage? Snapshot()
+    /// or null while it is gone. <c>toDataURL</c>, <c>toBlob</c> and
+    /// <c>drawImage</c> read it.</summary>
+    public DecodedImage? DrawingBufferImage()
     {
         if (_snapshot is { } cached)
         {
@@ -147,11 +167,20 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
     /// cleared. Null when it holds no pixels or the pixel budget has no room.</summary>
     internal ImageBitmap? TransferBitmap()
     {
-        if (Snapshot() is not { } image || _host.Pixels.TryLease(image, ImageBitmap.BytesOf(image)) is not { } lease)
+        if (DrawingBufferImage() is not { } image || _host.Pixels.TryLease(image, ImageBitmap.BytesOf(image)) is not { } lease)
         {
             return null;
         }
 
+        ClearDrawingBuffer();
+        Changed();
+        return ImageBitmap.Wrap(lease, originClean: true);
+    }
+
+    // Resets the color, depth and stencil of the drawing buffer to their
+    // initial values, whatever the masks and the scissor are.
+    private void ClearDrawingBuffer()
+    {
         if (_drawingBuffer?.Pixels is { } buffer)
         {
             var fresh = WebGLImage.ForDrawingBuffer(buffer.Width, buffer.Height, Attributes.Alpha, buffer.Depth is not null, buffer.Stencil is not null);
@@ -159,9 +188,42 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
             fresh.Depth?.AsSpan().CopyTo(buffer.Depth);
             fresh.Stencil?.AsSpan().CopyTo(buffer.Stencil);
         }
+    }
 
-        Changed();
-        return ImageBitmap.Wrap(lease, originClean: true);
+    // WebGL 1.0 §2.2: a draw to the drawing buffer makes the next compositing
+    // operation present it. The rendering update stands for that operation.
+    private void NoteDrawnFrame()
+    {
+        _drawnSincePresent = true;
+        if (Attributes.PreserveDrawingBuffer || _presentQueued || QueueRenderingStep is not { } queue)
+        {
+            return;
+        }
+
+        _presentQueued = true;
+        queue(Present);
+    }
+
+    private void Present()
+    {
+        _presentQueued = false;
+        if (!_drawnSincePresent)
+        {
+            return;
+        }
+
+        // The presented frame counts against the pixel budget. When it does
+        // not fit, the buffer stays as if preserveDrawingBuffer were true.
+        if (DrawingBufferImage() is not { } image || _host.Pixels.TryLease(image, ImageBitmap.BytesOf(image)) is not { } lease)
+        {
+            return;
+        }
+
+        _presented?.Release();
+        _presented = lease;
+        _drawnSincePresent = false;
+        ClearDrawingBuffer();
+        _snapshot = null;
     }
 
     /// <summary>HTML §4.12.5: a canvas size change replaces the drawing buffer.
@@ -190,6 +252,9 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
         _drawingBuffer?.Release();
         _drawingBuffer = null;
         _snapshot = null;
+        _presented?.Release();
+        _presented = null;
+        _drawnSincePresent = false;
         var (depth, stencil) = (Attributes.Depth, Attributes.Stencil);
         var lease = _host.Pixels.TryLease(WebGLImage.BytesFor(width, height, color: true, depth, stencil),
             () => WebGLImage.ForDrawingBuffer(width, height, Attributes.Alpha, depth, stencil));
@@ -266,11 +331,6 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
         return true;
     }
 
-    public IReadOnlyList<string> GetSupportedExtensions() => [];
-
-    /// <summary>Null: this context implements no extensions.</summary>
-    public object? GetExtension(string name) => null;
-
     public void Finish()
     {
     }
@@ -281,7 +341,8 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
 
     public void Hint(int target, int mode)
     {
-        if (target != GL.GENERATE_MIPMAP_HINT)
+        var derivativeHint = target == FragmentShaderDerivativeHint && _standardDerivatives is not null;
+        if (target != GL.GENERATE_MIPMAP_HINT && !derivativeHint)
         {
             Error(GL.INVALID_ENUM);
             return;
@@ -293,7 +354,14 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
             return;
         }
 
-        Gl.MipmapHint = mode;
+        if (derivativeHint)
+        {
+            Gl.DerivativeHint = mode;
+        }
+        else
+        {
+            Gl.MipmapHint = mode;
+        }
     }
 
     public void ActiveTexture(int texture)
@@ -360,7 +428,8 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
         (Gl.BlendEquationRgb, Gl.BlendEquationAlpha) = (modeRGB, modeAlpha);
     }
 
-    private static bool IsBlendEquation(int mode) => mode is GL.FUNC_ADD or GL.FUNC_SUBTRACT or GL.FUNC_REVERSE_SUBTRACT;
+    private bool IsBlendEquation(int mode) =>
+        mode is GL.FUNC_ADD or GL.FUNC_SUBTRACT or GL.FUNC_REVERSE_SUBTRACT || (_blendMinmax is not null && mode is BlendMin or BlendMax);
 
     public void BlendFunc(int sfactor, int dfactor) => BlendFuncSeparate(sfactor, dfactor, sfactor, dfactor);
 
@@ -628,7 +697,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
         }
         else
         {
-            _elementArrayBuffer = buffer;
+            _vertexArray.ElementArrayBuffer = buffer;
         }
     }
 
@@ -639,7 +708,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
             case GL.ARRAY_BUFFER:
                 return _arrayBuffer ?? Fail(GL.INVALID_OPERATION);
             case GL.ELEMENT_ARRAY_BUFFER:
-                return _elementArrayBuffer ?? Fail(GL.INVALID_OPERATION);
+                return _vertexArray.ElementArrayBuffer ?? Fail(GL.INVALID_OPERATION);
             default:
                 Error(GL.INVALID_ENUM);
                 return null;
@@ -750,12 +819,12 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
             _arrayBuffer = null;
         }
 
-        if (_elementArrayBuffer == buffer)
+        if (_vertexArray.ElementArrayBuffer == buffer)
         {
-            _elementArrayBuffer = null;
+            _vertexArray.ElementArrayBuffer = null;
         }
 
-        foreach (var attribute in _attributes)
+        foreach (var attribute in _vertexArray.Attributes)
         {
             if (attribute.Buffer == buffer)
             {
@@ -782,7 +851,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
     {
         if (CheckAttribute(index))
         {
-            _attributes[index].Enabled = true;
+            _vertexArray.Attributes[index].Enabled = true;
         }
     }
 
@@ -790,7 +859,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
     {
         if (CheckAttribute(index))
         {
-            _attributes[index].Enabled = false;
+            _vertexArray.Attributes[index].Enabled = false;
         }
     }
 
@@ -820,7 +889,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
     {
         if (CheckAttribute(index))
         {
-            _attributes[index].Current = value;
+            _currentAttributes[index] = value;
         }
     }
 
@@ -852,7 +921,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
             return;
         }
 
-        var attribute = _attributes[index];
+        var attribute = _vertexArray.Attributes[index];
         (attribute.Buffer, attribute.Size, attribute.Type, attribute.Normalized, attribute.Stride, attribute.Offset) =
             (_arrayBuffer, size, type, normalized, stride, offset);
     }
@@ -872,7 +941,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
             return null;
         }
 
-        var attribute = _attributes[index];
+        var attribute = _vertexArray.Attributes[index];
         switch (pname)
         {
             case GL.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING:
@@ -888,7 +957,9 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
             case GL.VERTEX_ATTRIB_ARRAY_NORMALIZED:
                 return attribute.Normalized;
             case GL.CURRENT_VERTEX_ATTRIB:
-                return attribute.Current.ToArray();
+                return _currentAttributes[index].ToArray();
+            case DivisorParameter when _instancedArrays is not null:
+                return attribute.Divisor;
             default:
                 Error(GL.INVALID_ENUM);
                 return null;
@@ -908,7 +979,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
             return 0;
         }
 
-        return _attributes[index].Offset;
+        return _vertexArray.Attributes[index].Offset;
     }
 
     /// <summary>The context state that <c>getParameter</c> reads.</summary>
@@ -975,6 +1046,8 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
         public int UnpackColorspaceConversion { get; set; } = GL.BROWSER_DEFAULT_WEBGL;
 
         public int MipmapHint { get; set; } = GL.DONT_CARE;
+
+        public int DerivativeHint { get; set; } = GL.DONT_CARE;
     }
 
     internal sealed record StencilState(int Func, int Ref, int ValueMask, int WriteMask, int Fail, int DepthFail, int Pass)
@@ -982,7 +1055,8 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
         public static readonly StencilState Initial = new(GL.ALWAYS, 0, -1, -1, GL.KEEP, GL.KEEP, GL.KEEP);
     }
 
-    private sealed class WebGLAttribute
+    /// <summary>The state of one vertex attribute array.</summary>
+    internal sealed class WebGLAttribute
     {
         public bool Enabled { get; set; }
 
@@ -998,6 +1072,7 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
 
         public long Offset { get; set; }
 
-        public float[] Current { get; set; } = [0, 0, 0, 1];
+        /// <summary>ANGLE_instanced_arrays: 0 advances per vertex, n per n instances.</summary>
+        public int Divisor { get; set; }
     }
 }

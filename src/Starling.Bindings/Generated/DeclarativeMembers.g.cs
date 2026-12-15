@@ -234,6 +234,11 @@ internal static class DeclarativeMembersGenerated
     {
         var m = new DeclarativeMembers(realm, onlyInterface);
 
+        if (m.Interface("ANGLE_instanced_arrays"))
+        {
+            m.Constant("VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE", 0x88FE);
+        }
+
         if (m.Interface("AbortSignal"))
         {
             m.Handler("abort", reflectWindow: false);
@@ -435,6 +440,12 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("DocumentType"))
         {
             m.Unscopables("before", "after", "replaceWith", "remove");
+        }
+
+        if (m.Interface("EXT_blend_minmax"))
+        {
+            m.Constant("MIN_EXT", 0x8007);
+            m.Constant("MAX_EXT", 0x8008);
         }
 
         if (m.Interface("Element"))
@@ -1426,6 +1437,17 @@ internal static class DeclarativeMembersGenerated
             m.Constant("DOM_KEY_LOCATION_NUMPAD", 0x03);
         }
 
+        if (m.Interface("ManagedMediaSource"))
+        {
+            m.Handler("startstreaming", reflectWindow: false);
+            m.Handler("endstreaming", reflectWindow: false);
+        }
+
+        if (m.Interface("ManagedSourceBuffer"))
+        {
+            m.Handler("bufferedchange", reflectWindow: false);
+        }
+
         if (m.Interface("MathMLAnchorElement"))
         {
             m.Str("target", "target");
@@ -1566,6 +1588,13 @@ internal static class DeclarativeMembersGenerated
             m.Handler("change", reflectWindow: false);
         }
 
+        if (m.Interface("MediaSource"))
+        {
+            m.Handler("sourceopen", reflectWindow: false);
+            m.Handler("sourceended", reflectWindow: false);
+            m.Handler("sourceclose", reflectWindow: false);
+        }
+
         if (m.Interface("MediaStream"))
         {
             m.Handler("addtrack", reflectWindow: false);
@@ -1627,6 +1656,16 @@ internal static class DeclarativeMembersGenerated
             m.Handler("close", reflectWindow: false);
         }
 
+        if (m.Interface("OES_standard_derivatives"))
+        {
+            m.Constant("FRAGMENT_SHADER_DERIVATIVE_HINT_OES", 0x8B8B);
+        }
+
+        if (m.Interface("OES_vertex_array_object"))
+        {
+            m.Constant("VERTEX_ARRAY_BINDING_OES", 0x85B5);
+        }
+
         if (m.Interface("OffscreenCanvas"))
         {
             m.Handler("contextlost", reflectWindow: false);
@@ -1649,6 +1688,51 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("PreferenceObject") && m.IsSecureContext)
         {
             m.Handler("change", reflectWindow: false);
+        }
+
+        if (m.Interface("RTCDTMFSender"))
+        {
+            m.Handler("tonechange", reflectWindow: false);
+        }
+
+        if (m.Interface("RTCDataChannel"))
+        {
+            m.Handler("open", reflectWindow: false);
+            m.Handler("bufferedamountlow", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+            m.Handler("closing", reflectWindow: false);
+            m.Handler("close", reflectWindow: false);
+        }
+
+        if (m.Interface("RTCDtlsTransport"))
+        {
+            m.Handler("statechange", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+        }
+
+        if (m.Interface("RTCIceTransport"))
+        {
+            m.Handler("statechange", reflectWindow: false);
+            m.Handler("gatheringstatechange", reflectWindow: false);
+            m.Handler("selectedcandidatepairchange", reflectWindow: false);
+        }
+
+        if (m.Interface("RTCPeerConnection"))
+        {
+            m.Handler("negotiationneeded", reflectWindow: false);
+            m.Handler("icecandidate", reflectWindow: false);
+            m.Handler("icecandidateerror", reflectWindow: false);
+            m.Handler("signalingstatechange", reflectWindow: false);
+            m.Handler("iceconnectionstatechange", reflectWindow: false);
+            m.Handler("icegatheringstatechange", reflectWindow: false);
+            m.Handler("connectionstatechange", reflectWindow: false);
+            m.Handler("track", reflectWindow: false);
+            m.Handler("datachannel", reflectWindow: false);
+        }
+
+        if (m.Interface("RTCSctpTransport"))
+        {
+            m.Handler("statechange", reflectWindow: false);
         }
 
         if (m.Interface("Range"))
@@ -1918,6 +2002,21 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("SharedWorker"))
         {
             m.Handler("error", reflectWindow: false);
+        }
+
+        if (m.Interface("SourceBuffer"))
+        {
+            m.Handler("updatestart", reflectWindow: false);
+            m.Handler("update", reflectWindow: false);
+            m.Handler("updateend", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+            m.Handler("abort", reflectWindow: false);
+        }
+
+        if (m.Interface("SourceBufferList"))
+        {
+            m.Handler("addsourcebuffer", reflectWindow: false);
+            m.Handler("removesourcebuffer", reflectWindow: false);
         }
 
         if (m.Interface("TextTrack"))
@@ -2702,6 +2801,26 @@ internal static class DeclarativeMembersGenerated
         "PreferenceObject",
         "ProcessingInstruction",
         "PublicKeyCredential",
+        "RTCCertificate",
+        "RTCDTMFSender",
+        "RTCDTMFToneChangeEvent",
+        "RTCDataChannelEvent",
+        "RTCDtlsTransport",
+        "RTCError",
+        "RTCErrorEvent",
+        "RTCIceCandidate",
+        "RTCIceCandidatePair",
+        "RTCIceTransport",
+        "RTCPeerConnection",
+        "RTCPeerConnectionIceErrorEvent",
+        "RTCPeerConnectionIceEvent",
+        "RTCRtpReceiver",
+        "RTCRtpSender",
+        "RTCRtpTransceiver",
+        "RTCSctpTransport",
+        "RTCSessionDescription",
+        "RTCStatsReport",
+        "RTCTrackEvent",
         "RadioNodeList",
         "Range",
         "ResizeObserver",
@@ -2823,6 +2942,11 @@ internal static class DeclarativeMembersGenerated
     {
         var m = new DeclarativeMembers(realm, null);
 
+        if (m.Interface("ANGLE_instanced_arrays"))
+        {
+            m.Constant("VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE", 0x88FE);
+        }
+
         if (m.Interface("AbortSignal"))
         {
             m.Handler("abort", reflectWindow: false);
@@ -2867,6 +2991,12 @@ internal static class DeclarativeMembersGenerated
         {
             m.Handler("message", reflectWindow: false);
             m.Handler("messageerror", reflectWindow: false);
+        }
+
+        if (m.Interface("EXT_blend_minmax"))
+        {
+            m.Constant("MIN_EXT", 0x8007);
+            m.Constant("MAX_EXT", 0x8008);
         }
 
         if (m.Interface("Event"))
@@ -2939,6 +3069,24 @@ internal static class DeclarativeMembersGenerated
             m.Handler("error", reflectWindow: false);
         }
 
+        if (m.Interface("ManagedMediaSource"))
+        {
+            m.Handler("startstreaming", reflectWindow: false);
+            m.Handler("endstreaming", reflectWindow: false);
+        }
+
+        if (m.Interface("ManagedSourceBuffer"))
+        {
+            m.Handler("bufferedchange", reflectWindow: false);
+        }
+
+        if (m.Interface("MediaSource"))
+        {
+            m.Handler("sourceopen", reflectWindow: false);
+            m.Handler("sourceended", reflectWindow: false);
+            m.Handler("sourceclose", reflectWindow: false);
+        }
+
         if (m.Interface("MessagePort"))
         {
             m.Handler("close", reflectWindow: false);
@@ -2954,6 +3102,16 @@ internal static class DeclarativeMembersGenerated
             m.Handler("close", reflectWindow: false);
         }
 
+        if (m.Interface("OES_standard_derivatives"))
+        {
+            m.Constant("FRAGMENT_SHADER_DERIVATIVE_HINT_OES", 0x8B8B);
+        }
+
+        if (m.Interface("OES_vertex_array_object"))
+        {
+            m.Constant("VERTEX_ARRAY_BINDING_OES", 0x85B5);
+        }
+
         if (m.Interface("OffscreenCanvas"))
         {
             m.Handler("contextlost", reflectWindow: false);
@@ -2963,6 +3121,16 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("Performance"))
         {
             m.Handler("resourcetimingbufferfull", reflectWindow: false);
+        }
+
+        if (m.Interface("RTCDataChannel"))
+        {
+            m.Handler("open", reflectWindow: false);
+            m.Handler("bufferedamountlow", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+            m.Handler("closing", reflectWindow: false);
+            m.Handler("close", reflectWindow: false);
+            m.Handler("message", reflectWindow: false);
         }
 
         if (m.Interface("ServiceWorker") && m.IsSecureContext)
@@ -2981,6 +3149,21 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("ServiceWorkerRegistration") && m.IsSecureContext)
         {
             m.Handler("updatefound", reflectWindow: false);
+        }
+
+        if (m.Interface("SourceBuffer"))
+        {
+            m.Handler("updatestart", reflectWindow: false);
+            m.Handler("update", reflectWindow: false);
+            m.Handler("updateend", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+            m.Handler("abort", reflectWindow: false);
+        }
+
+        if (m.Interface("SourceBufferList"))
+        {
+            m.Handler("addsourcebuffer", reflectWindow: false);
+            m.Handler("removesourcebuffer", reflectWindow: false);
         }
 
         if (m.Interface("WebGLRenderingContext"))

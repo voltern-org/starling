@@ -35,15 +35,23 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
             return false;
         }
 
-        if (realm.GlobalObject.GetOwnPropertyDescriptor(name)?.Value is not { IsObject: true } interfaceObject
-            || interfaceObject.AsObject.GetOwnPropertyDescriptor("prototype")?.Value is not { IsObject: true } prototype)
+        if (realm.GlobalObject.GetOwnPropertyDescriptor(name)?.Value is { IsObject: true } interfaceObject
+            && interfaceObject.AsObject.GetOwnPropertyDescriptor("prototype")?.Value is { IsObject: true } prototype)
         {
-            return false;
+            _interfaceObject = interfaceObject.AsObject;
+            _target = prototype.AsObject;
+            return true;
         }
 
-        _interfaceObject = interfaceObject.AsObject;
-        _target = prototype.AsObject;
-        return true;
+        // An interface with [LegacyNoInterfaceObject] has no global.
+        if (IdlInterfaces.TryGetDefined(realm, name, out var hiddenObject, out var hiddenPrototype))
+        {
+            _interfaceObject = hiddenObject;
+            _target = hiddenPrototype;
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>True in a secure context, where the [SecureContext] members are installed.</summary>

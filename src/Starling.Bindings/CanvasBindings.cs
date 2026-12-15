@@ -103,7 +103,7 @@ internal static partial class CanvasBindings
         object? context = contextId switch
         {
             "2d" => CanvasRenderingContext2D.GetOrCreate(self, host, ToSettings(realm, options)),
-            "webgl" or "experimental-webgl" => WebGLRenderingContext.GetOrCreate(self, host, WebGLBindings.ToAttributes(realm, options)),
+            "webgl" or "experimental-webgl" => WebGLBindings.Attach(realm, WebGLRenderingContext.GetOrCreate(self, host, WebGLBindings.ToAttributes(realm, options))),
             _ => null,
         };
         return context is null ? JsValue.Null : IdlInterfaces.Wrap(realm, context);
@@ -631,7 +631,7 @@ internal static partial class CanvasBindings
 
     private static CanvasSource ToImageSource(JsRealm realm, JsValue value)
     {
-        if (DomWrappers.UnwrapAs<Element>(value) is { Namespace: Element.HtmlNamespace, LocalName: "img" or "canvas" } element)
+        if (DomWrappers.UnwrapAs<Element>(value) is { Namespace: Element.HtmlNamespace, LocalName: "img" or "canvas" or "video" } element)
         {
             return new CanvasSource.ElementSource(element);
         }
@@ -646,7 +646,7 @@ internal static partial class CanvasBindings
             return new CanvasSource.OffscreenSource(offscreen);
         }
 
-        throw new JsThrow(realm.NewTypeError("The provided value is not of type '(HTMLImageElement or HTMLCanvasElement or ImageBitmap or OffscreenCanvas)'."));
+        throw new JsThrow(realm.NewTypeError("The provided value is not of type '(HTMLImageElement or HTMLCanvasElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas)'."));
     }
 
     // HTML §8.10 createImageBitmap. The work happens now, and the promise

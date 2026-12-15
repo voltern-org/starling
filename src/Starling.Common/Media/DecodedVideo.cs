@@ -17,9 +17,11 @@ public sealed class DecodedVideo
     /// <summary>Holds a track whose frames <paramref name="decodeFrame"/> decodes on demand.</summary>
     /// <param name="frameCount">The number of frames. Must be positive.</param>
     /// <param name="frameDuration">The seconds each frame shows. Must be positive and finite.</param>
+    /// <param name="corsSameOrigin">False when the resource came from an opaque response, so its frames taint a
+    /// canvas.</param>
     /// <param name="decodeFrame">Decodes a frame by index, or gives null when its data does not decode. It runs on
     /// the thread that asks for the frame.</param>
-    public DecodedVideo(int frameCount, double frameDuration, Func<int, DecodedImage?> decodeFrame)
+    public DecodedVideo(int frameCount, double frameDuration, bool corsSameOrigin, Func<int, DecodedImage?> decodeFrame)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(frameCount);
         if (!double.IsFinite(frameDuration) || frameDuration <= 0)
@@ -30,6 +32,7 @@ public sealed class DecodedVideo
         ArgumentNullException.ThrowIfNull(decodeFrame);
         FrameCount = frameCount;
         FrameDuration = frameDuration;
+        CorsSameOrigin = corsSameOrigin;
         _decodeFrame = decodeFrame;
     }
 
@@ -37,6 +40,9 @@ public sealed class DecodedVideo
 
     /// <summary>The seconds each frame shows.</summary>
     public double FrameDuration { get; }
+
+    /// <summary>False when the resource came from an opaque response.</summary>
+    public bool CorsSameOrigin { get; }
 
     /// <summary>The track length in seconds.</summary>
     public double Duration => FrameCount * FrameDuration;

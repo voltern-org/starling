@@ -33,6 +33,30 @@ public sealed class WebGLBuffer : WebGLObject
     internal int Target { get; set; }
 }
 
+/// <summary>
+/// OES_vertex_array_object <c>WebGLVertexArrayObjectOES</c>: the attribute
+/// arrays and the element array buffer. The context's default vertex array
+/// is one too, which script never sees.
+/// </summary>
+public sealed class WebGLVertexArrayObjectOES : WebGLObject
+{
+    internal WebGLVertexArrayObjectOES(WebGLRenderingContext context)
+        : base(context)
+    {
+        for (var i = 0; i < Attributes.Length; i++)
+        {
+            Attributes[i] = new WebGLRenderingContext.WebGLAttribute();
+        }
+    }
+
+    internal WebGLRenderingContext.WebGLAttribute[] Attributes { get; } = new WebGLRenderingContext.WebGLAttribute[GlslLimits.MaxVertexAttribs];
+
+    internal WebGLBuffer? ElementArrayBuffer { get; set; }
+
+    /// <summary>True after the first bind, when the object becomes a vertex array.</summary>
+    internal bool Bound { get; set; }
+}
+
 /// <summary>WebGL 1.0 §5.6 <c>WebGLProgram</c>.</summary>
 public sealed class WebGLProgram : WebGLObject
 {

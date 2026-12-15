@@ -209,6 +209,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         _indexedDb = parent is null ? IndexedDbBinding.Install(_runtime, options.WindowState) : null;
         IdleCallbackBindings.Install(_runtime, _loop);
         FullscreenBindings.Install(_runtime, _loop);
+        WebGLBindings.InstallPresentation(_runtime.Realm, _loop);
 
         // HTML §8.1.5.2: a module script's descendants are fetched in cors mode,
         // with the nonce of the script element whose graph is being fetched.

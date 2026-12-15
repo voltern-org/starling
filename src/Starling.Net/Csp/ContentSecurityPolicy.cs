@@ -28,6 +28,7 @@ public enum CspDirective
     RequireTrustedTypesFor,
     TrustedTypes,
     Sandbox,
+    Webrtc,
 }
 
 public enum CspDisposition
@@ -121,6 +122,7 @@ public sealed class ContentSecurityPolicy
         ["require-trusted-types-for"] = CspDirective.RequireTrustedTypesFor,
         ["trusted-types"] = CspDirective.TrustedTypes,
         ["sandbox"] = CspDirective.Sandbox,
+        ["webrtc"] = CspDirective.Webrtc,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private readonly SourceList?[] _sourceLists = new SourceList?[(int)CspDirective.Sandbox + 1];
@@ -148,6 +150,10 @@ public sealed class ContentSecurityPolicy
     /// <summary>The value of the <c>sandbox</c> directive, which HTML parses
     /// into sandboxing flags, or null without one.</summary>
     public string? Sandbox { get; private set; }
+
+    /// <summary>CSP §6.2.1.1 "webrtc pre-connect check": false when the policy has a <c>webrtc</c>
+    /// directive whose value is not the single item <c>'allow'</c>. True without the directive.</summary>
+    public bool AllowsWebRtc { get; private set; } = true;
 
     /// <summary>True when the policy has no directive Starling enforces.</summary>
     public bool IsEmpty { get; private set; } = true;
@@ -235,6 +241,9 @@ public sealed class ContentSecurityPolicy
                 break;
             case CspDirective.Sandbox:
                 Sandbox = value.Trim(AsciiWhitespace).ToString();
+                break;
+            case CspDirective.Webrtc:
+                AllowsWebRtc = Tokens(value) is [var only] && value[only].Equals("'allow'", StringComparison.OrdinalIgnoreCase);
                 break;
             default:
                 var expressions = new List<SourceExpression>();

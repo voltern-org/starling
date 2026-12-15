@@ -74,9 +74,14 @@ public sealed class CanvasRenderingContext2D : CanvasContext2D, ICanvasElementCo
             return null;
         }
 
-        var image = context?.Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]);
+        var image = ReadableImage(context) ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]);
         return EncodeImage(host, image, type, quality);
     }
+
+    /// <summary>The pixels script reads from a canvas context: the 2D bitmap,
+    /// or the WebGL drawing buffer rather than the frame the page shows.</summary>
+    internal static DecodedImage? ReadableImage(ICanvasElementContext? context) =>
+        context is WebGL.WebGLRenderingContext webgl ? webgl.DrawingBufferImage() : context?.Snapshot();
 
     /// <summary>The bitmap size of the canvas's context: the 2D bitmap or the
     /// WebGL drawing buffer, or the size attributes give without a context.</summary>

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Starling.Common.Image;
 using Starling.Dom;
 using Starling.Html.WebGL;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
+using Starling.Loop;
 
 namespace Starling.Bindings;
 
@@ -15,6 +17,22 @@ namespace Starling.Bindings;
 /// </summary>
 internal static partial class WebGLBindings
 {
+    private static readonly ConditionalWeakTable<JsRealm, WebEventLoop> Loops = new();
+
+    /// <summary>Gives the WebGL contexts of the realm's canvas elements the
+    /// event loop that presents their drawing buffers.</summary>
+    internal static void InstallPresentation(JsRealm realm, WebEventLoop loop) => Loops.AddOrUpdate(realm, loop);
+
+    internal static WebGLRenderingContext? Attach(JsRealm realm, WebGLRenderingContext? context)
+    {
+        if (context is { QueueRenderingStep: null } && Loops.TryGetValue(realm, out var loop))
+        {
+            context.QueueRenderingStep = loop.QueueRenderingStep;
+        }
+
+        return context;
+    }
+
     /// <summary>WebGL 1.0 §5.2 <c>WebGLContextAttributes</c>, with the members
     /// read in the dictionary's lexicographic order.</summary>
     internal static WebGLContextAttributes ToAttributes(JsRealm realm, JsValue options)
@@ -168,6 +186,12 @@ internal static partial class WebGLBindings
     private static partial JsValue WebGLRenderingContextDrawElements(JsRealm realm, WebGLRenderingContext self, JsValue[] args)
     {
         self.DrawElements(Enum(realm, args, 0), Int(realm, args, 1), Enum(realm, args, 2), LongLong(realm, args, 3));
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue ANGLE_instanced_arraysDrawElementsInstancedANGLE(JsRealm realm, AngleInstancedArrays self, JsValue[] args)
+    {
+        self.DrawElementsInstancedANGLE(Enum(realm, args, 0), Int(realm, args, 1), Enum(realm, args, 2), LongLong(realm, args, 3), Int(realm, args, 4));
         return JsValue.Undefined;
     }
 

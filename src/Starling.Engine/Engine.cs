@@ -103,7 +103,8 @@ public sealed partial class StarlingEngine
     // CSP §2.2.2 and HTML's Content Security Policy pragma: the response's
     // policies, then each meta policy of the parsed head. The top-level
     // document's local file reads follow the host's choice.
-    private FetchClient OpenPolicyContainer(Document doc, StarlingUrl url, WindowState windowState, FetchedDocument fetched, LocalFileAccess localFiles)
+    private FetchClient OpenPolicyContainer(Document doc, StarlingUrl url, WindowState windowState, FetchedDocument fetched, LocalFileAccess localFiles,
+        Net.WebRtc.WebRtcNetworkAccess webRtc)
     {
         var csp = new CspList(CspSelfOrigin.Of(windowState.Origin, url), fetched.Policies);
         DocumentCsp.Set(doc, csp);
@@ -111,6 +112,7 @@ public sealed partial class StarlingEngine
         InlineCsp.Enforce(doc);
         var guard = new LocalFileGuard(localFiles.ForTopLevel(url), ReportConsoleError);
         DocumentLocalFiles.Set(doc, guard);
+        DocumentWebRtc.Set(doc, webRtc);
         DocumentReferrers.Open(doc, fetched.ReferrerPolicy, fetched.Referrer);
         DocumentEmbedderPolicies.Open(doc, fetched.EmbedderPolicy);
         DocumentPermissionsPolicies.Open(doc, container: null, windowState.Origin, fetched.PermissionsPolicy);
@@ -273,7 +275,7 @@ public sealed partial class StarlingEngine
             doc = CreateDocument(fetched.Source, u);
         }
 
-        var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
+        var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles, options.WebRtc);
         if (roz.Checkpoint(RenderStage.ParsedHtml) is { } parseErr)
         {
             return FailLimit(parseErr);
@@ -833,7 +835,7 @@ public sealed partial class StarlingEngine
             var doc = CreateDocument(fetched.Source, u);
             doc.InitializeVisibilityState(options.Visibility);
             HtmlFocus.InitializeSystemFocus(doc, !options.Unfocused);
-            var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
+            var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles, options.WebRtc);
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
             var defaultText = Task.CompletedTask;
             if (parallel && steps is not null && options.Rendering is null && !s_defaultText.IsValueCreated
@@ -2878,6 +2880,14 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// read the files beside it, and so lets a hostile one send them out.
     /// </summary>
     public LocalFileAccess LocalFiles { get; init; } = LocalFileAccess.Strict;
+
+    /// <summary>
+    /// Whether page script gets <c>RTCPeerConnection</c>. Denied by default: the
+    /// interfaces are absent. Allowing it lets the page send UDP to addresses it
+    /// or a remote peer chooses and reveals the machine's local IP addresses.
+    /// Frames inherit the top-level setting.
+    /// </summary>
+    public Net.WebRtc.WebRtcNetworkAccess WebRtc { get; init; }
 
     /// <summary>
     /// Roz safety budgets for render-time, memory, and DOM growth limits.

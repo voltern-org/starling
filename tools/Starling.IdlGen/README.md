@@ -464,6 +464,7 @@ becomes an array created in the callback's realm.
 | --- | --- |
 | `[Exposed]` | Selects the `Window` and dedicated worker surfaces. A group member exposed in only one of them is installed only there. |
 | `[Global]` | Extension members and declarative members go on the global object |
+| `[LegacyNoInterfaceObject]` | `IdlInterfaces.DefineWithoutInterfaceObject` defines the prototype only: no global property and no `constructor`. Script reaches it through wrappers, such as WebGL extension objects. `emit` rejects a constructor on such an interface. |
 | `[LegacyUnforgeable]` | Own property of each instance, except on a `[Global]` interface. `WindowBinding.cs` defines `window`, `document`, `location` and `top` as own non-configurable accessors of the global object. |
 | `[SecureContext]` | On an interface: not installed in a non-secure realm. On a member, its partial or an included mixin: installed only when `IdlInterfaces.IsSecureContext(realm)` is true. Declarative members follow the same rule. |
 | `[Replaceable]` | Assignment to the read-only attribute defines an own data property on the receiver. Applies to escape-hatch attributes too. |
@@ -520,6 +521,7 @@ Each file in `Data/interface-bindings/` is one group:
 | `indexed-db.json` | `IndexedDbBindings` | IndexedDB and `window.indexedDB` |
 | `intersection-observer.json` | `IntersectionObservationBindings` | `IntersectionObserver` |
 | `media-capabilities.json` | `MediaCapabilitiesBindings` | `MediaCapabilities` |
+| `media-source.json` | `MediaSourceBindings` | `MediaSource`, `SourceBuffer` and `SourceBufferList` |
 | `media-capture.json` | `MediaCaptureBindings` | `MediaStream`, `MediaStreamTrack`, canvas capture, `ImageCapture` and `navigator.mediaDevices` |
 | `mutation-observer.json` | `MutationObservationBindings` | `MutationObserver` and `MutationRecord` |
 | `navigation.json` | `NavigationBindings` | The Navigation API and `window.navigation` |

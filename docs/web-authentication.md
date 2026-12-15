@@ -39,6 +39,8 @@ Exceptions from WebAuthn steps reject the promise in a queued task, as the steps
 
 Both features default to `'self'` (WebAuthn §5.9). [Permissions Policy](permissions-policy.md) checks the `allow` attribute and `Permissions-Policy` header separately for creation and retrieval.
 
+A cross-origin frame can call `get()` once its container delegates `publickey-credentials-get`. Its `create()` also needs transient activation. Starling dispatches trusted input only to the top-level document, and activation reaches only same-origin frames, so `create()` in a cross-origin frame always rejects with `NotAllowedError`.
+
 `store()` rejects with `NotSupportedError` (WebAuthn §5.1.5). Its argument must be a `Credential`, which script cannot obtain.
 
 ## JSON option conversion

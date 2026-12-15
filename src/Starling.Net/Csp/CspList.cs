@@ -324,6 +324,8 @@ public sealed class CspList
         CspDirective.FormAction => "form-action",
         CspDirective.FrameAncestors => "frame-ancestors",
         CspDirective.RequireTrustedTypesFor => "require-trusted-types-for",
+        CspDirective.Sandbox => "sandbox",
+        CspDirective.Webrtc => "webrtc",
         _ => "trusted-types",
     };
 
@@ -425,6 +427,26 @@ public sealed class CspList
             }
 
             violations.Add(new CspViolation(policy, "script-src", new CspResource.WasmEval()));
+            blocked |= policy.Disposition == CspDisposition.Enforce;
+        }
+
+        return new CspVerdict(blocked, violations.ToImmutable());
+    }
+
+    /// <summary>CSP §4.3.1 "Should RTC connections be blocked for global?". Report-only
+    /// policies report violations without blocking.</summary>
+    public CspVerdict CheckWebRtc()
+    {
+        var blocked = false;
+        var violations = ImmutableArray.CreateBuilder<CspViolation>(0);
+        foreach (var policy in _policies)
+        {
+            if (policy.AllowsWebRtc)
+            {
+                continue;
+            }
+
+            violations.Add(new CspViolation(policy, "webrtc", new CspResource.WebRtc()));
             blocked |= policy.Disposition == CspDisposition.Enforce;
         }
 

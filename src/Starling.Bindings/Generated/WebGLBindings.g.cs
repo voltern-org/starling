@@ -31,6 +31,12 @@ internal static partial class WebGLBindings
         InstallWebGLActiveInfo(realm);
         InstallWebGLShaderPrecisionFormat(realm);
         InstallWebGLRenderingContext(realm);
+        InstallOES_standard_derivatives(realm);
+        InstallEXT_blend_minmax(realm);
+        InstallOES_element_index_uint(realm);
+        InstallWebGLVertexArrayObjectOES(realm);
+        InstallOES_vertex_array_object(realm);
+        InstallANGLE_instanced_arrays(realm);
     }
 
     private static void InstallWebGLObject(JsRealm realm)
@@ -1210,6 +1216,90 @@ internal static partial class WebGLBindings
         });
     }
 
+    private static void InstallOES_standard_derivatives(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<OesStandardDerivatives>(realm, "OES_standard_derivatives", null);
+    }
+
+    private static void InstallEXT_blend_minmax(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<ExtBlendMinmax>(realm, "EXT_blend_minmax", null);
+    }
+
+    private static void InstallOES_element_index_uint(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<OesElementIndexUint>(realm, "OES_element_index_uint", null);
+    }
+
+    private static void InstallWebGLVertexArrayObjectOES(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<WebGLVertexArrayObjectOES>(realm, "WebGLVertexArrayObjectOES", "WebGLObject");
+    }
+
+    private static void InstallOES_vertex_array_object(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineWithoutInterfaceObject<OesVertexArrayObject>(realm, "OES_vertex_array_object", null);
+        IdlInterfaces.Operation(realm, prototype, "createVertexArrayOES", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<OesVertexArrayObject>(realm, thisValue, "OES_vertex_array_object", "createVertexArrayOES");
+            return IdlInterfaces.Wrap(realm, self.CreateVertexArrayOES());
+        });
+        IdlInterfaces.Operation(realm, prototype, "deleteVertexArrayOES", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<OesVertexArrayObject>(realm, thisValue, "OES_vertex_array_object", "deleteVertexArrayOES");
+            IdlMarshal.RequireArguments(realm, args, 1, "OES_vertex_array_object", "deleteVertexArrayOES");
+            var arg0 = IdlMarshal.ToNullableInterface<WebGLVertexArrayObjectOES>(realm, IdlMarshal.Argument(args, 0), "WebGLVertexArrayObjectOES");
+            self.DeleteVertexArrayOES(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "isVertexArrayOES", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<OesVertexArrayObject>(realm, thisValue, "OES_vertex_array_object", "isVertexArrayOES");
+            IdlMarshal.RequireArguments(realm, args, 1, "OES_vertex_array_object", "isVertexArrayOES");
+            var arg0 = IdlMarshal.ToNullableInterface<WebGLVertexArrayObjectOES>(realm, IdlMarshal.Argument(args, 0), "WebGLVertexArrayObjectOES");
+            return JsValue.Boolean(self.IsVertexArrayOES(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "bindVertexArrayOES", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<OesVertexArrayObject>(realm, thisValue, "OES_vertex_array_object", "bindVertexArrayOES");
+            IdlMarshal.RequireArguments(realm, args, 1, "OES_vertex_array_object", "bindVertexArrayOES");
+            var arg0 = IdlMarshal.ToNullableInterface<WebGLVertexArrayObjectOES>(realm, IdlMarshal.Argument(args, 0), "WebGLVertexArrayObjectOES");
+            self.BindVertexArrayOES(arg0);
+            return JsValue.Undefined;
+        });
+    }
+
+    private static void InstallANGLE_instanced_arrays(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineWithoutInterfaceObject<AngleInstancedArrays>(realm, "ANGLE_instanced_arrays", null);
+        IdlInterfaces.Operation(realm, prototype, "drawArraysInstancedANGLE", 4, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<AngleInstancedArrays>(realm, thisValue, "ANGLE_instanced_arrays", "drawArraysInstancedANGLE");
+            IdlMarshal.RequireArguments(realm, args, 4, "ANGLE_instanced_arrays", "drawArraysInstancedANGLE");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            var arg1 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 1));
+            var arg2 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 2));
+            var arg3 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 3));
+            self.DrawArraysInstancedANGLE(arg0, arg1, arg2, arg3);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "drawElementsInstancedANGLE", 5, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<AngleInstancedArrays>(realm, thisValue, "ANGLE_instanced_arrays", "drawElementsInstancedANGLE");
+            IdlMarshal.RequireArguments(realm, args, 5, "ANGLE_instanced_arrays", "drawElementsInstancedANGLE");
+            return ANGLE_instanced_arraysDrawElementsInstancedANGLE(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "vertexAttribDivisorANGLE", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<AngleInstancedArrays>(realm, thisValue, "ANGLE_instanced_arrays", "vertexAttribDivisorANGLE");
+            IdlMarshal.RequireArguments(realm, args, 2, "ANGLE_instanced_arrays", "vertexAttribDivisorANGLE");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            var arg1 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 1));
+            self.VertexAttribDivisorANGLE(arg0, arg1);
+            return JsValue.Undefined;
+        });
+    }
+
     private static partial JsValue WebGLRenderingContextCanvas(JsRealm realm, WebGLRenderingContext self, JsObject wrapper);
 
     private static partial JsValue WebGLRenderingContextGetContextAttributes(JsRealm realm, WebGLRenderingContext self, JsObject wrapper);
@@ -1285,4 +1375,6 @@ internal static partial class WebGLBindings
     private static partial JsValue WebGLRenderingContextUniformMatrix3fv(JsRealm realm, WebGLRenderingContext self, JsValue[] args);
 
     private static partial JsValue WebGLRenderingContextUniformMatrix4fv(JsRealm realm, WebGLRenderingContext self, JsValue[] args);
+
+    private static partial JsValue ANGLE_instanced_arraysDrawElementsInstancedANGLE(JsRealm realm, AngleInstancedArrays self, JsValue[] args);
 }

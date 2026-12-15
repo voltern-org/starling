@@ -30,6 +30,18 @@ public static class HtmlVideoFrames
         return HtmlMediaElements.MediaOf(video)?.Video?.FrameAt(HtmlMediaElements.CurrentTime(video));
     }
 
+    /// <summary>
+    /// The frame at the current playback position as a canvas image source (HTML §4.12.5.1.15), whatever the
+    /// poster shows. Null while the element has no current data or no video track, so nothing draws.
+    /// </summary>
+    public static CanvasImage? CanvasImageOf(Element video)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        return Shown(video) is { } shown && shown.Track.FrameAt(HtmlMediaElements.CurrentTime(video)) is { } frame
+            ? new CanvasImage(frame, shown.Track.CorsSameOrigin)
+            : null;
+    }
+
     /// <summary>Advances whenever a <c>&lt;video&gt;</c> element of the document changes between its poster and
     /// its frames, or to another frame.</summary>
     public static int ContentVersion(Document document)

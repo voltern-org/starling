@@ -47,6 +47,30 @@
     {
       "name": "WebGLRenderingContext",
       "implementation": "WebGLRenderingContext"
+    },
+    {
+      "name": "OES_standard_derivatives",
+      "implementation": "OesStandardDerivatives"
+    },
+    {
+      "name": "EXT_blend_minmax",
+      "implementation": "ExtBlendMinmax"
+    },
+    {
+      "name": "OES_element_index_uint",
+      "implementation": "OesElementIndexUint"
+    },
+    {
+      "name": "WebGLVertexArrayObjectOES",
+      "implementation": "WebGLVertexArrayObjectOES"
+    },
+    {
+      "name": "OES_vertex_array_object",
+      "implementation": "OesVertexArrayObject"
+    },
+    {
+      "name": "ANGLE_instanced_arrays",
+      "implementation": "AngleInstancedArrays"
     }
   ],
   "extensions": [],
@@ -89,7 +113,8 @@
     "WebGLRenderingContext.uniform4iv",
     "WebGLRenderingContext.uniformMatrix2fv",
     "WebGLRenderingContext.uniformMatrix3fv",
-    "WebGLRenderingContext.uniformMatrix4fv"
+    "WebGLRenderingContext.uniformMatrix4fv",
+    "ANGLE_instanced_arrays.drawElementsInstancedANGLE"
   ],
   "notImplemented": [
     "WebGLRenderingContext.drawingBufferColorSpace",

@@ -46,6 +46,9 @@
 
     <PackageVersion Include="Wasmtime" Version="50.0.1" />
 
+    <!-- Managed MPEG audio decoder for HTML media (Starling.Codecs). MIT, no native code. -->
+    <PackageVersion Include="NLayer" Version="3.0.1" />
+
     <!-- Aspire orchestration (Starling.AppHost). -->
     <!-- YARP hosting integration: serves the repo-root sites/ directory at stable
          localhost paths for engine smoke-testing (Starling.AppHost "sites" resource). -->

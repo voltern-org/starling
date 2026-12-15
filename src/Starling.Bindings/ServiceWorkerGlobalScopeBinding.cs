@@ -18,7 +18,7 @@ namespace Starling.Bindings;
 internal sealed class ServiceWorkerGlobalScopeHost : WorkerGlobalScopeHost;
 
 /// <summary>Service Workers §4.4 <c>ExtendableEvent</c>: the event and its extend lifetime promises.</summary>
-internal sealed class ExtendableEventHost(string type, EventInit init) : Event(type, init)
+internal class ExtendableEventHost(string type, EventInit init) : Event(type, init)
 {
     /// <summary>The number of lifetime promises that have not settled.</summary>
     public int PendingPromises { get; set; }
@@ -94,8 +94,23 @@ internal sealed class ServiceWorkerInstance
         return done.Task;
     }
 
-    public void PostMessage(SerializedMessage message) =>
-        _thread.Post(() => _scope!.Receive(message), null);
+    public void PostMessage(SerializedMessage message, ServiceWorkerEnvironment source) =>
+        _thread.Post(() => _scope!.Receive(message, source), null);
+
+    /// <summary>Service Workers "Handle Fetch": fire <c>fetch</c> at the global and
+    /// complete with the handler's decision. A worker that ends first falls back to the network.</summary>
+    public Task<ServiceWorkerFetchOutcome> DispatchFetch(ServiceWorkerFetchRequest request)
+    {
+        var done = new TaskCompletionSource<ServiceWorkerFetchOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var registration = _thread.Termination.Register(() => done.TrySetResult(new ServiceWorkerFetchOutcome.Fallback()));
+        done.Task.ContinueWith(_ => registration.Dispose(), TaskScheduler.Default);
+        if (!_thread.Post(() => _scope!.FireFetch(request, done), null))
+        {
+            done.TrySetResult(new ServiceWorkerFetchOutcome.Fallback());
+        }
+
+        return done.Task;
+    }
 
     public void Terminate() => _thread.Terminate();
 
@@ -106,7 +121,7 @@ internal sealed class ServiceWorkerInstance
 /// One service worker's realm (Service Workers §4.1 <c>ServiceWorkerGlobalScope</c>).
 /// Every member runs on the worker's thread.
 /// </summary>
-internal sealed class ServiceWorkerScope
+internal sealed partial class ServiceWorkerScope
 {
     private readonly JsRuntime _runtime;
     private readonly WorkerThread _thread;
@@ -142,6 +157,7 @@ internal sealed class ServiceWorkerScope
             Policies = () => Policies.Snapshot(),
             Start = () => start,
             OwnWorker = record,
+            CreationUrl = _url,
         };
     }
 
@@ -193,9 +209,6 @@ internal sealed class ServiceWorkerScope
         ev.Settled = () => done.TrySetResult(!ev.AnyRejected);
     }
 
-    /// <summary>A message from a client or another worker: fire <c>message</c> at the global.</summary>
-    public void Receive(SerializedMessage message) =>
-        MessagingBinding.DispatchSerialized(Realm, _host, message);
 
     private void Guard(Action task)
     {
@@ -237,6 +250,7 @@ internal sealed class ServiceWorkerScope
             _start.Caches.ForKey(_registration.StorageKey), ImportScripts);
         ServiceWorkerBinding.InstallInterfaces(realm);
         InstallExtendableEvent(realm);
+        InstallClientInterfaces(realm);
 
         // ServiceWorkerGlobalScope is [Global], so its members are on the global object.
         IdlInterfaces.Getter(realm, global, "registration", thisValue =>

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.InteropServices;
+
 namespace Starling.Html.WebGL;
 
 internal enum GlslFlow
@@ -23,6 +25,82 @@ internal interface IGlslTextures
     void Sample(GlslMachine machine, int unit, bool cube, float s, float t, float r, float lod, bool explicitLod, Span<float> rgba);
 }
 
+/// <summary>
+/// The four invocations of a 2×2 pixel quad, run one after another. Each run
+/// records the values passed to derivative functions and implicit texture
+/// lookups, in call order. A run reads its neighbors' records from the run
+/// before, so the quad reruns until the records stop changing. Lane =
+/// (x &amp; 1) + 2 × (y &amp; 1) in window coordinates, where y points up.
+/// </summary>
+internal sealed class GlslQuad
+{
+    private List<float>[] _current = [[], [], [], []];
+    private List<float>[] _previous = [[], [], [], []];
+    private int _runs;
+
+    public int Lane { get; set; }
+
+    public int Runs => _runs;
+
+    public void Reset() => _runs = 0;
+
+    public void BeginRun()
+    {
+        if (_runs++ > 0)
+        {
+            (_previous, _current) = (_current, _previous);
+        }
+
+        foreach (var lane in _current)
+        {
+            lane.Clear();
+        }
+    }
+
+    /// <summary>True when the last run recorded what the run before it did.</summary>
+    public bool Stable()
+    {
+        if (_runs < 2)
+        {
+            return false;
+        }
+
+        for (var lane = 0; lane < 4; lane++)
+        {
+            if (!CollectionsMarshal.AsSpan(_previous[lane]).SequenceEqual(CollectionsMarshal.AsSpan(_current[lane])))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Records <paramref name="values"/> for this lane and writes the
+    /// differences across the quad's row and column, from the previous run.
+    /// A difference is zero in the first run and where a lane did not reach
+    /// the call, such as after <c>discard</c>.</summary>
+    public void Differentiate(ReadOnlySpan<float> values, Span<float> dx, Span<float> dy)
+    {
+        var record = _current[Lane];
+        var at = record.Count;
+        foreach (var value in values)
+        {
+            record.Add(value);
+        }
+
+        var (row, column) = (Lane & 2, Lane & 1);
+        for (var k = 0; k < values.Length; k++)
+        {
+            dx[k] = _runs > 1 ? Difference(_previous[row + 1], _previous[row], at + k) : 0;
+            dy[k] = _runs > 1 ? Difference(_previous[column + 2], _previous[column], at + k) : 0;
+        }
+    }
+
+    private static float Difference(List<float> to, List<float> from, int index) =>
+        index < to.Count && index < from.Count ? to[index] - from[index] : 0;
+}
+
 /// <summary>One shader invocation's state. Every variable, temporary and
 /// constant has a fixed slot in <see cref="M"/>: GLSL ES 1.00 forbids
 /// recursion, so no function needs two frames at once.</summary>
@@ -31,6 +109,10 @@ internal sealed class GlslMachine(float[] memory)
     public float[] M { get; set; } = memory;
 
     public IGlslTextures? Textures { get; set; }
+
+    /// <summary>The quad this fragment shader invocation belongs to, or null
+    /// when it runs alone and derivatives are zero.</summary>
+    public GlslQuad? Quad { get; set; }
 
     public bool Discarded { get; set; }
 
@@ -80,6 +162,10 @@ internal sealed class GlslShader
 
     /// <summary>True when the shader may call a texture function.</summary>
     public bool Samples { get; init; }
+
+    /// <summary>True when the fragment shader reads screen-space derivatives,
+    /// directly or through an implicit texture level of detail.</summary>
+    public bool Derivatives { get; init; }
 
     public bool PositionInvariant { get; init; }
 }

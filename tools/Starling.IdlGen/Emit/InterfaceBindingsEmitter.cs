@@ -262,7 +262,17 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         var constructors = iface.Members.OfType<IdlConstructor>()
             .DistinctBy(c => string.Join(",", c.Arguments.Select(a => $"{a.Type.Name}{(a.Optional ? "?" : "")}")))
             .ToList();
-        if (constructors.Count == 0)
+        bool noInterfaceObject = iface.ExtendedAttributes.Any(a => a.Name == "LegacyNoInterfaceObject");
+        if (noInterfaceObject && constructors.Count > 0)
+        {
+            throw new InvalidOperationException($"{bound.Name}: [LegacyNoInterfaceObject] interfaces have no constructor.");
+        }
+
+        if (noInterfaceObject)
+        {
+            Line($"        {assign}IdlInterfaces.DefineWithoutInterfaceObject<{bound.Implementation}>(realm, \"{bound.Name}\", {parent});");
+        }
+        else if (constructors.Count == 0)
         {
             Line($"        {assign}IdlInterfaces.Define<{bound.Implementation}>(realm, \"{bound.Name}\", {parent});");
         }
