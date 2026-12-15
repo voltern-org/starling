@@ -9,6 +9,7 @@ using Starling.Common.Image;
 using Starling.Engine;
 using Starling.Ipc;
 using Starling.Net;
+using Starling.Net.Fetch;
 using Starling.Net.WebRtc;
 using Starling.Url;
 
@@ -173,6 +174,12 @@ internal static class PageWorker
             case PageWorkerKind.Forward:
                 await NavigatedAsync(output, request, await session.ForwardAsync(ct));
                 break;
+            case PageWorkerKind.FollowCrossSite:
+                await NavigatedAsync(output, request, await session.FollowCrossSiteAsync(FromIpc(request.ReadPayload<PageCrossSiteNavigation>()), ct));
+                break;
+            case PageWorkerKind.Reload:
+                await NavigatedAsync(output, request, await session.ReloadAsync(ct));
+                break;
             case PageWorkerKind.SetDeviceScale:
                 await StateAsync(output, request, await session.SetDeviceScaleAsync(request.ReadPayload<PageScaleRequest>().Scale, ct));
                 break;
@@ -196,7 +203,18 @@ internal static class PageWorker
                 await StateAsync(output, request, await session.ResizeAsync(new ViewportSize(size.Width, size.Height), ct));
                 break;
             case PageWorkerKind.Present:
-                await PresentAsync(frames, output, request, ct);
+                await PresentAsync(frames, output, request, always: false, ct);
+                break;
+            case PageWorkerKind.SetFocus:
+                var focused = request.ReadPayload<PageFocusRequest>().Focused;
+                await StateAsync(output, request, await session.SetFocusAsync(focused ? PageFocus.Focused : PageFocus.Unfocused, ct));
+                break;
+            case PageWorkerKind.SetVisibility:
+                var visible = request.ReadPayload<PageVisibilityRequest>().Visible;
+                await StateAsync(output, request, await session.SetVisibilityAsync(visible ? PageVisibility.Visible : PageVisibility.Hidden, ct));
+                break;
+            case PageWorkerKind.PresentAlways:
+                await PresentAsync(frames, output, request, always: true, ct);
                 break;
             case PageWorkerKind.ReadAudio:
                 ct.ThrowIfCancellationRequested();
@@ -251,9 +269,9 @@ internal static class PageWorker
         }
     }
 
-    private static async Task PresentAsync(IFrameOutput<BitmapView> frames, Stream output, IpcEnvelope request, CancellationToken ct)
+    private static async Task PresentAsync(IFrameOutput<BitmapView> frames, Stream output, IpcEnvelope request, bool always, CancellationToken ct)
     {
-        if (!await frames.NeedsRenderAsync(ct))
+        if (!always && !await frames.NeedsRenderAsync(ct))
         {
             await WriteAsync(output, IpcFraming.CreateEnvelope(request.MessageId, null, PageWorkerKind.FrameUnchanged, new PageEmpty()));
             return;
@@ -276,6 +294,38 @@ internal static class PageWorker
         _ => throw new ArgumentOutOfRangeException(nameof(button), button, "Unknown mouse button."),
     };
 
+    private static PageCrossSiteNavigation ToIpc(CrossSiteNavigation handoff) => new(handoff.Url, handoff.Method)
+    {
+        Form = handoff.Form is { } form
+            ? new PageCrossSiteForm
+            {
+                Body = form.Body.ToArray(),
+                ContentType = form.ContentType,
+                Origin = form.Origin,
+                Referrer = form.Referrer,
+                ReferrerPolicy = form.ReferrerPolicy.ToString(),
+                UserActivation = form.UserActivation,
+            }
+            : null,
+    };
+
+    private static CrossSiteNavigation FromIpc(PageCrossSiteNavigation handoff) => new(handoff.Url, handoff.Method)
+    {
+        Form = handoff.Form is { } form
+            ? new CrossSiteForm
+            {
+                Body = form.Body ?? throw new ArgumentException("A POST handoff needs a body.", nameof(handoff)),
+                ContentType = form.ContentType,
+                Origin = form.Origin,
+                Referrer = form.Referrer,
+                ReferrerPolicy = Enum.TryParse<ReferrerPolicy>(form.ReferrerPolicy, out var policy) && Enum.IsDefined(policy)
+                    ? policy
+                    : throw new ArgumentException($"Unknown referrer policy '{form.ReferrerPolicy}'."),
+                UserActivation = form.UserActivation,
+            }
+            : null,
+    };
+
     private static bool Has(PageButtonRequest request, PageKeyModifiers modifier) => request.Modifiers.HasFlag(modifier);
 
     private static Task NavigatedAsync(Stream output, IpcEnvelope request, Result<PageState, RenderError> result) =>
@@ -286,7 +336,7 @@ internal static class PageWorker
                     PageWorkerErrorCode.CrossSite,
                     result.Error.Message,
                     refusal.Handoff is { } handoff
-                        ? JsonSerializer.Serialize(new PageCrossSiteNavigation(handoff.Url, handoff.Method), IpcJsonContext.Default.PageCrossSiteNavigation)
+                        ? JsonSerializer.Serialize(ToIpc(handoff), IpcJsonContext.Default.PageCrossSiteNavigation)
                         : null)))
                 : ErrorAsync(output, request, PageWorkerErrorCode.NavigationFailed, result.Error.Message);
 
@@ -304,8 +354,11 @@ internal static class PageWorker
             HttpStatus = state.HttpStatus,
             Loading = state.Loading,
             CrossSite = state.Navigation is NavigationResult.CrossSite { Navigation: var handoff }
-                ? new PageCrossSiteNavigation(handoff.Url, handoff.Method)
+                ? ToIpc(handoff)
                 : null,
+            HistoryIndex = state.HistoryIndex,
+            HistoryKeys = state.HistoryKeys,
+            PostResult = state.PostResult,
         }));
 
     private static Task ErrorAsync(Stream output, IpcEnvelope request, string code, string message) =>

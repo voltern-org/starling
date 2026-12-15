@@ -128,12 +128,40 @@ public sealed record FetchFailure(FetchFailureKind Kind, string Message)
     public CrossSiteNavigation? Handoff { get; init; }
 }
 
-/// <summary>A top-level navigation refused at another site, for the host to start elsewhere. It holds no body,
-/// referrer or initiator, so it carries nothing of the page or frame that started it beyond the URL it chose.</summary>
+/// <summary>A top-level navigation refused at another site, for the host to start elsewhere. Apart from
+/// <see cref="Form"/>, it carries nothing of the page or frame that started it beyond the URL it chose.</summary>
 /// <param name="Url">The HTTP(S) URL the navigation reached: its first URL or a redirect location.</param>
-/// <param name="Method">The method at that URL, <c>GET</c> or <c>POST</c>. A POST's body is not kept, so loading the URL
-/// with GET would be another request.</param>
-public sealed record CrossSiteNavigation(string Url, string Method);
+/// <param name="Method">The method at that URL, <c>GET</c> or <c>POST</c>. Loading the URL of a POST with GET would be
+/// another request.</param>
+public sealed record CrossSiteNavigation(string Url, string Method)
+{
+    /// <summary>For a POST that a page started and the session refused before any request, the request to send
+    /// instead. Null for a GET, for a POST refused at a redirect, whose body the session does not keep, and for a
+    /// submitter with an opaque origin, which another session cannot name.</summary>
+    public CrossSiteForm? Form { get; init; }
+}
+
+/// <summary>A form POST to send in a session bound to its URL's site. It holds what the destination would receive from
+/// the page that submitted it: the body, the initiator's origin and the referrer its policy allows there.</summary>
+public sealed record CrossSiteForm
+{
+    public required ReadOnlyMemory<byte> Body { get; init; }
+
+    /// <summary>The body's <c>Content-Type</c>, including any multipart boundary.</summary>
+    public required string ContentType { get; init; }
+
+    /// <summary>The serialized tuple origin of the document that submitted the form, as the <c>Origin</c> header.</summary>
+    public required string Origin { get; init; }
+
+    /// <summary>The referrer that the submitter's policy allows at the form's URL, or null for none. A redirect at the
+    /// destination applies <see cref="ReferrerPolicy"/> to it again.</summary>
+    public required string? Referrer { get; init; }
+
+    public required ReferrerPolicy ReferrerPolicy { get; init; }
+
+    /// <summary>True when the user started the submission, which the Fetch Metadata headers report.</summary>
+    public required bool UserActivation { get; init; }
+}
 
 /// <summary>The internal body of an opaque response, which script never reads.</summary>
 public abstract record OpaqueBody

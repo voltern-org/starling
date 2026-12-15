@@ -3,4 +3,7 @@
     <IsPackable>false</IsPackable>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Starling.Net\Starling.Net.csproj" />
+  </ItemGroup>
 </Project>

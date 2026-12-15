@@ -141,6 +141,23 @@ public sealed class IsolatedPageSession : IAsyncDisposable
     /// did not load.</exception>
     public Task<IsolatedPageState> ForwardAsync(CancellationToken ct) => StateAsync(PageWorkerKind.Forward, new PageEmpty(), ct);
 
+    /// <summary>Loads a navigation that a worker bound to another site handed off. A GET loads its URL as
+    /// <see cref="NavigateAsync"/> does. A form POST sends its body with the submitter's origin and referrer, and its
+    /// entry is a POST result. Pass only a handoff a worker returned.</summary>
+    /// <exception cref="IsolatedPageException">With <see cref="PageWorkerErrorCode.NavigationFailed"/> or
+    /// <see cref="PageWorkerErrorCode.CrossSite"/> as for <see cref="NavigateAsync"/>, or
+    /// <see cref="PageWorkerErrorCode.Failed"/> for a malformed form.</exception>
+    public Task<IsolatedPageState> FollowCrossSiteAsync(PageCrossSiteNavigation navigation, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(navigation);
+        return StateAsync(PageWorkerKind.FollowCrossSite, navigation, ct);
+    }
+
+    /// <summary>Loads the current entry again. An entry that came from a POST sends the POST again.</summary>
+    /// <exception cref="IsolatedPageException">With <see cref="PageWorkerErrorCode.NavigationFailed"/> when the entry
+    /// did not load.</exception>
+    public Task<IsolatedPageState> ReloadAsync(CancellationToken ct) => StateAsync(PageWorkerKind.Reload, new PageEmpty(), ct);
+
     /// <summary>Runs one rendering opportunity of the page at the worker's wall clock.</summary>
     public Task<IsolatedPageState> AdvanceAsync(CancellationToken ct) => StateAsync(PageWorkerKind.Advance, new PageEmpty(), ct);
 
@@ -159,17 +176,36 @@ public sealed class IsolatedPageSession : IAsyncDisposable
     public Task<IsolatedPageState> SetDeviceScaleAsync(double scale, CancellationToken ct) =>
         StateAsync(PageWorkerKind.SetDeviceScale, new PageScaleRequest(scale), ct);
 
-    /// <summary>The current frame when it changed since the last frame this method returned, otherwise null.</summary>
-    public async Task<IsolatedPageFrame?> PresentIfChangedAsync(CancellationToken ct)
+    /// <summary>Shows or hides the page. The page's <c>document.visibilityState</c> follows, and a change fires
+    /// <c>visibilitychange</c>. A hidden page keeps running.</summary>
+    public Task<IsolatedPageState> SetVisibilityAsync(bool visible, CancellationToken ct) =>
+        StateAsync(PageWorkerKind.SetVisibility, new PageVisibilityRequest(visible), ct);
+
+    /// <summary>Tells the page whether the host's view holds system focus. <c>document.hasFocus()</c> follows, and a
+    /// change fires <c>focus</c> or <c>blur</c> at the window and the focused element. Pages start focused. Before the
+    /// first navigation it sets the state the first page loads with.</summary>
+    public Task<IsolatedPageState> SetFocusAsync(bool focused, CancellationToken ct) =>
+        StateAsync(PageWorkerKind.SetFocus, new PageFocusRequest(focused), ct);
+
+    /// <summary>The current frame when it changed since the last frame this method or <see cref="PresentAsync"/>
+    /// returned, otherwise null.</summary>
+    public Task<IsolatedPageFrame?> PresentIfChangedAsync(CancellationToken ct) => PresentFrameAsync(PageWorkerKind.Present, ct);
+
+    /// <summary>The current frame, changed or not. Call it once a page is loaded.</summary>
+    public async Task<IsolatedPageFrame> PresentAsync(CancellationToken ct) =>
+        await PresentFrameAsync(PageWorkerKind.PresentAlways, ct).ConfigureAwait(false)
+        ?? throw new IsolatedPageException(PageWorkerErrorCode.WorkerExited, "page worker answered without a frame");
+
+    private async Task<IsolatedPageFrame?> PresentFrameAsync(string kind, CancellationToken ct)
     {
-        var answer = await SendAsync(PageWorkerKind.Present, new PageEmpty(), ct).ConfigureAwait(false);
+        var answer = await SendAsync(kind, new PageEmpty(), ct).ConfigureAwait(false);
         return answer.Envelope.Kind switch
         {
             PageWorkerKind.FrameUnchanged => null,
             PageWorkerKind.Frame when answer.Bytes is { } pixels => answer.Envelope.ReadPayload<PageFrame>() is var frame
                 ? new IsolatedPageFrame(frame.Width, frame.Height, pixels)
                 : null,
-            var kind => throw Unexpected(kind),
+            var other => throw Unexpected(other),
         };
     }
 

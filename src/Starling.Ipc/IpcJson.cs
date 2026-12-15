@@ -45,6 +45,8 @@ namespace Starling.Ipc;
 [JsonSerializable(typeof(PageNavigateRequest))]
 [JsonSerializable(typeof(PageResizeRequest))]
 [JsonSerializable(typeof(PageScaleRequest))]
+[JsonSerializable(typeof(PageVisibilityRequest))]
+[JsonSerializable(typeof(PageFocusRequest))]
 [JsonSerializable(typeof(PagePointRequest))]
 [JsonSerializable(typeof(PageButtonRequest))]
 [JsonSerializable(typeof(PageScrollRequest))]
@@ -55,6 +57,7 @@ namespace Starling.Ipc;
 [JsonSerializable(typeof(PageFrame))]
 [JsonSerializable(typeof(PageAudioBlock))]
 [JsonSerializable(typeof(PageCrossSiteNavigation))]
+[JsonSerializable(typeof(PageCrossSiteForm))]
 public partial class IpcJsonContext : JsonSerializerContext;
 
 public static class IpcJson

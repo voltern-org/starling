@@ -127,6 +127,9 @@ public sealed class SessionHistory
     public bool CanGoForward => Index + 1 < Count;
     public string? Current => Index < 0 ? null : _entries[Index].Url;
     public IReadOnlyList<string> Entries => _entries.ConvertAll(e => e.Url);
+
+    /// <summary>The navigation API keys of the entries, in the order of <see cref="Entries"/>.</summary>
+    public IReadOnlyList<string> Keys => _entries.ConvertAll(e => e.Key);
     public IReadOnlyList<SessionHistoryEntry> EntryList => _entries;
     public SessionHistoryEntry CurrentEntry => Index < 0 ? throw new InvalidOperationException("No current entry.") : _entries[Index];
     public SerializedValue State => _entries[Index].State;

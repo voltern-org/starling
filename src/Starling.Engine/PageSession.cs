@@ -12,6 +12,7 @@ using Starling.Engine.Accessibility;
 using Starling.Html;
 using Starling.Js.Hosting;
 using Starling.Net;
+using Starling.Net.Fetch;
 using Starling.Net.Http.Cookies;
 using Starling.Paint;
 
@@ -610,6 +611,65 @@ public sealed partial class PageSession : IAsyncDisposable
     /// Null paints no such frame. A load reads this property when it reaches its first frame.</summary>
     public Action<RenderedBitmap>? LoadFrame { get; set; }
 
+    // A refused POST of a tuple origin, with the referrer reduced as the destination would receive it. An opaque
+    // origin cannot be named in another process, so its POST gets no form.
+    private static CrossSiteForm? FormOf(Url.Url target, DocumentRequest request, bool userActivation) =>
+        request is DocumentRequest.Page { Post: { } post, Origin: { IsOpaque: false } origin } page
+            ? new CrossSiteForm
+            {
+                Body = post.Body,
+                ContentType = post.ContentType,
+                Origin = origin.Serialize(),
+                Referrer = Referrers.Determine(page.ReferrerPolicy, page.Referrer, target),
+                ReferrerPolicy = page.ReferrerPolicy,
+                UserActivation = userActivation,
+            }
+            : null;
+
+    /// <summary>Loads a navigation that a session bound to another site handed off. A GET loads its URL as
+    /// <see cref="NavigateAsync"/> does. A form POST sends its body with the submitter's origin and referrer, as the
+    /// page's own submission would have, and its entry is a POST result.</summary>
+    /// <remarks>The caller vouches for the form: pass only a <see cref="CrossSiteForm"/> that a session refused.</remarks>
+    /// <exception cref="ArgumentException">The URL or origin is not HTTP(S), or the handoff is neither a GET
+    /// without a form nor a POST with a form.</exception>
+    public Task<Result<PageState, RenderError>> FollowCrossSiteAsync(CrossSiteNavigation navigation, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(navigation);
+        if (Url.UrlParser.Parse(navigation.Url) is not { IsOk: true, Value: { IsHttp: true } or { IsHttps: true } } url)
+        {
+            throw new ArgumentException($"'{navigation.Url}' is not an HTTP(S) URL.", nameof(navigation));
+        }
+
+        return navigation switch
+        {
+            { Method: "GET", Form: null } => NavigateAsync(navigation.Url, ct),
+            { Method: "POST", Form: { } form } => SubmitCrossSiteAsync(url.Value, form, ct),
+            _ => throw new ArgumentException("Expected a GET without a form or a POST with a form.", nameof(navigation)),
+        };
+    }
+
+    private Task<Result<PageState, RenderError>> SubmitCrossSiteAsync(Url.Url url, CrossSiteForm form, CancellationToken ct)
+    {
+        if (Url.UrlParser.Parse(form.Origin) is not { IsOk: true, Value: { IsHttp: true } or { IsHttps: true } } originUrl)
+        {
+            throw new ArgumentException($"'{form.Origin}' is not an HTTP(S) origin.", nameof(form));
+        }
+
+        var origin = Url.Origin.Of(originUrl.Value);
+        var referrer = form.Referrer is { } value && Url.UrlParser.Parse(value) is { IsOk: true } parsed ? parsed.Value : null;
+        var request = new DocumentRequest.Page(origin, referrer, form.ReferrerPolicy)
+        {
+            Post = new PostResource(form.Body, form.ContentType),
+            Creator = new CreatorEnvironment(origin, url, url),
+        };
+        return NavigatingAsync(() =>
+        {
+            var pending = _history.Fork();
+            pending.Navigate(url.ToString(), request);
+            return LoadAsync(pending, DocumentContent.Fetched.Instance, form.UserActivation, ct);
+        }, ct);
+    }
+
     // Load a navigation the page asked for. The page has fired navigate already.
     private Task<Result<PageState, RenderError>> FollowPageNavigationAsync(DocumentNavigationRequest request, CancellationToken ct)
     {
@@ -628,17 +688,31 @@ public sealed partial class PageSession : IAsyncDisposable
             && !site.Contains(target.Value))
         {
             _page?.Scripting?.NavigationFailed();
-            return Task.FromResult(Result<PageState, RenderError>.Err(StarlingEngine.OutsideSite(target.Value, pending.CurrentEntry.Request, site)));
+            var refused = StarlingEngine.OutsideSite(target.Value, pending.CurrentEntry.Request, site);
+            if (refused.OutsideSite is { Handoff: { } handoff }
+                && FormOf(target.Value, pending.CurrentEntry.Request, plan.Value.UserActivation) is { } form)
+            {
+                refused = refused with { OutsideSite = new SiteRefusal { Handoff = handoff with { Form = form } } };
+            }
+
+            return Task.FromResult(Result<PageState, RenderError>.Err(refused));
         }
 
         return LoadAsync(pending, plan.Value.Content, plan.Value.UserActivation, ct);
     }
 
-    // HTML "create navigation params by fetching" with the pending entry's document state: a new entry, a reload
-    // and a traversal all send the request the entry keeps. userActivation is true when the user started the load.
+    // HTML "create navigation params by fetching" uses the pending entry's document state.
     private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, DocumentContent content,
         bool userActivation, CancellationToken ct)
     {
+        // HTML "updating the traversable": a traversal has no allowPOST. Same-document steps need no load.
+        if (_options.TopLevelSite is not null && pending.Activation?.NavigationType == NavigationType.Traverse
+            && pending.CurrentEntry.Request is DocumentRequest.Page { Post: not null })
+        {
+            _page?.Scripting?.NavigationFailed();
+            return Result<PageState, RenderError>.Err(new RenderError("History traversal would resubmit a POST."));
+        }
+
         await AbortLoadAsync().ConfigureAwait(false);
         var url = pending.Reload();
         var request = pending.CurrentEntry.Request;
@@ -919,6 +993,8 @@ public sealed partial class PageSession : IAsyncDisposable
             ScrollX = scroll?.OffsetX ?? 0,
             ScrollY = scroll?.OffsetY ?? 0,
             History = _history.Entries.ToArray(),
+            HistoryKeys = _history.Keys,
+            PostResult = _history.Index >= 0 && _history.CurrentEntry.Request is DocumentRequest.Page { Post: not null },
             HistoryIndex = _history.Index,
             CanGoBack = _history.CanGoBack,
             CanGoForward = _history.CanGoForward,
@@ -1386,6 +1462,13 @@ public sealed record PageState
 
     /// <summary>The URLs of the session history entries, oldest first.</summary>
     public required IReadOnlyList<string> History { get; init; }
+
+    /// <summary>The navigation API key of each entry in <see cref="History"/>, as <c>NavigationHistoryEntry.key</c>
+    /// reads it. A new entry gets a new key; an entry that a navigation replaces keeps its key.</summary>
+    public required IReadOnlyList<string> HistoryKeys { get; init; }
+
+    /// <summary>True when the current entry's document came from a POST, which a reload or traversal sends again.</summary>
+    public required bool PostResult { get; init; }
 
     /// <summary>The index of the current entry in <see cref="History"/>, or -1 before the first navigation.</summary>
     public required int HistoryIndex { get; init; }

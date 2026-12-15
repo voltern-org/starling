@@ -372,8 +372,8 @@ public static class HtmlFocus
         };
 
     /// <summary>True when <paramref name="document"/> has focus: a top-level document does while the host's view
-    /// holds system focus, and a frame's document does while its container element has focus in a document that
-    /// has focus.</summary>
+    /// holds system focus, and a frame's document does while it is the frame's active document and its container
+    /// element has focus in a document that has focus.</summary>
     public static bool HasFocus(Document document)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -384,7 +384,10 @@ public static class HtmlFocus
                 return !SystemUnfocused.TryGetValue(current, out _);
             }
 
-            if (container.OwnerDocument is not { } parent || !ReferenceEquals(parent.FocusedElement, container))
+            // [HTML] "has focus steps" walk from the top-level active document, so a document its frame has
+            // navigated away from is not on the path.
+            if (container.OwnerDocument is not { } parent || !ReferenceEquals(parent.FocusedElement, container)
+                || !ReferenceEquals(ContentDocument(container), current))
             {
                 return false;
             }
