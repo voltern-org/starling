@@ -17,6 +17,16 @@
 - The first frame must decode. Its size is `videoWidth` and `videoHeight`. A later frame that does not decode keeps the frame before it on screen.
 - A resource fails with `MEDIA_ERR_SRC_NOT_SUPPORTED` when it has no Motion JPEG stream, no frame, more than 216,000 frames, or a frame larger than the 256 MiB media budget as RGBA.
 
+## HTTP video plays while it loads
+
+An HTTP or HTTPS Motion JPEG AVI file without an audio stream plays before its fetch ends.
+
+- `Starling.Codecs.MotionJpegReader` parses each chunk once, when it is complete, so demux work grows linearly with the file. Once the first frame arrives and decodes, the element reaches `HAVE_METADATA`, takes the frame's size and shows the frame.
+- `buffered` runs from 0 to the end of the last complete frame. Playback waits there with `waiting` and continues when more frames arrive.
+- `duration` is the stream header's `dwLength` frames until the fetch ends, then the frames that arrived. Without `dwLength`, it is positive infinity until then, and a seek may land only in the frames that arrived.
+- A seek past the arrived frames waits for the download. Starling sends no HTTP range request for AVI.
+- An AVI file with an audio stream, a `blob:` or `data:` URL, and a file whose first frame does not arrive before the end still load whole, as before.
+
 ## Presentation
 
 - Starling holds the compressed file and decodes a frame when it first shows. It keeps one decoded frame per element.
@@ -63,5 +73,6 @@ A `<video>` whose `srcObject` stream is assigned through `HtmlMediaElements.SetS
 - No WebM, MP4, VP8, VP9, AV1 or H.264.
 - AVI audio other than PCM or float, such as MP3, does not play. The video plays without it.
 - AVI audio starts with the video. The stream header's start offset is not read.
-- The whole file loads before playback, as for audio.
+- An AVI file with audio loads whole before playback. Its PCM audio does not stream.
+- A progressive fetch holds the whole file in memory.
 - Hosts keep calling `AdvanceAsync` while media plays. `Engine.HasActiveAnimations` does not count playing video yet.

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using Starling.Codecs;
 using Starling.Common.Image;
@@ -85,7 +86,6 @@ internal sealed partial class ImageFetcher
         return await Task.Run(() => DecodeMedia(response.Bytes, response.CorsSameOrigin), ct).ConfigureAwait(false);
     }
 
-    // WAV, Ogg Vorbis, FLAC and MP3 can play before the fetch ends. Other formats buffer and decode whole.
     private async Task<MediaFetchResult> StreamMediaAsync(MediaFetch.FromUrl fetch, RequestMetadata metadata, ReferrerPolicy referrer,
         MediaLoad load, CancellationToken ct)
     {
@@ -125,6 +125,11 @@ internal sealed partial class ImageFetcher
                 var ranges = new MediaRangeFetch(_sharedHttp, range => SubresourceRequest(fetch.Url, fetch.Cors, referrer, metadata, "*/*", range),
                     load, maxSamples);
                 return await ranges.RunAsync(response, buffer, read, ct).ConfigureAwait(false);
+            }
+
+            if (AviDemuxer.IsAvi(buffer.AsSpan(0, read)))
+            {
+                return await StreamAviAsync(body, buffer, read, response.Type != ResponseType.Opaque, load, ct).ConfigureAwait(false);
             }
 
             if (read is >= 12 and < SniffBytes)
@@ -174,6 +179,71 @@ internal sealed partial class ImageFetcher
         }
 
         return load.HasData ? new MediaFetchResult.Completed() : new MediaFetchResult.Unsupported();
+    }
+
+    // Parses each read's new AVI chunks and queues the frames once the first one decodes. A file with an audio
+    // stream, or one whose first frame never arrives, decodes whole at the end instead.
+    private async Task<MediaFetchResult> StreamAviAsync(Stream body, byte[] buffer, int length, bool corsSameOrigin, MediaLoad load,
+        CancellationToken ct)
+    {
+        // The RIFF size sizes the buffer. A buffer that grows doubles, and queued frames keep slicing the old one.
+        var declared = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(4)) + 8L;
+        var file = new byte[Math.Clamp(declared, length, Math.Min(_limits.MaxResponseBytes, Array.MaxLength))];
+        var size = 0;
+        var reader = new MotionJpegReader();
+        var queued = 0;
+        var whole = false;
+        while (length > 0)
+        {
+            if (size + (long)length > _limits.MaxResponseBytes)
+            {
+                return new MediaFetchResult.NetworkError();
+            }
+
+            if (size + length > file.Length)
+            {
+                Array.Resize(ref file, (int)Math.Min(Math.Max(file.Length * 2L, size + length), Array.MaxLength));
+            }
+
+            buffer.AsSpan(0, length).CopyTo(file.AsSpan(size));
+            size += length;
+            if (!whole)
+            {
+                try
+                {
+                    reader.Read(file.AsMemory(0, size));
+                }
+                catch (MediaDecodeException) when (queued == 0)
+                {
+                    whole = true;
+                }
+                catch (MediaDecodeException)
+                {
+                    return new MediaFetchResult.Unsupported();
+                }
+
+                if (!whole && queued == 0 && reader.HasAudio)
+                {
+                    whole = true;
+                }
+                else if (!whole && reader.FrameCount > queued)
+                {
+                    DecodedImage? first = null;
+                    if (queued == 0
+                        && ((long)reader.Width * reader.Height * 4 > MaxDecodedMediaBytes || (first = DecodeVideoFrame(reader.Frame(0))) is null))
+                    {
+                        return new MediaFetchResult.Unsupported();
+                    }
+
+                    queued = reader.FrameCount;
+                    load.AddVideo(reader, queued, first, corsSameOrigin);
+                }
+            }
+
+            length = await body.ReadAsync(buffer, ct).ConfigureAwait(false);
+        }
+
+        return queued > 0 ? new MediaFetchResult.Completed() : DecodeMedia(file.AsSpan(0, size).ToArray(), corsSameOrigin);
     }
 
     // Reads the rest of a body after its first `length` bytes in `buffer`, then decodes it whole.
@@ -280,7 +350,7 @@ internal sealed partial class ImageFetcher
         }
     }
 
-    private static DecodedImage? DecodeVideoFrame(ReadOnlyMemory<byte> frame)
+    internal static DecodedImage? DecodeVideoFrame(ReadOnlyMemory<byte> frame)
     {
         // Only JPEG frames decode, so a frame of another image format is not shown.
         if (frame.Span is not [0xFF, 0xD8, ..])
@@ -299,8 +369,9 @@ internal sealed partial class ImageFetcher
     }
 
     /// <summary>
-    /// The decoded audio that a streaming media fetch hands from its fetch thread to the page thread, the element
-    /// resource that the page thread grows from it, and the seek requests that go back to the fetch thread.
+    /// The decoded audio or demuxed video that a streaming media fetch hands from its fetch thread to the page
+    /// thread, the element resource that the page thread grows from it, and the seek requests that go back to the
+    /// fetch thread.
     /// </summary>
     internal sealed class MediaLoad(MediaFetch fetch, CancellationTokenSource cancel, Action? signal)
     {
@@ -317,17 +388,21 @@ internal sealed partial class ImageFetcher
         private long? _requestedFrame;
         private CancellationTokenSource? _segment;
         private bool _linearOnly;
+        private PendingVideo? _video;
 
-        /// <summary>True once the fetch has queued decoded audio. Any thread.</summary>
+        /// <summary>True once the fetch has queued decoded audio or video frames. Any thread.</summary>
         public bool HasData => _hasData;
 
         /// <summary>The resource on the page thread, or null before the first audio arrives.</summary>
         public StreamingMedia? Resource { get; private set; }
 
-        /// <summary>True when the resource is attached and no audio waits, so the fetch holds up nothing.</summary>
-        public bool IsSettled => Resource is not null && _chunks.IsEmpty;
+        /// <summary>The video resource on the page thread, or null before the first frame arrives.</summary>
+        public StreamingVideo? VideoResource { get; private set; }
 
-        public bool HasQueued => !_chunks.IsEmpty;
+        /// <summary>True when the resource is attached and no data waits, so the fetch holds up nothing.</summary>
+        public bool IsSettled => (Resource is not null || VideoResource is not null) && !HasQueued;
+
+        public bool HasQueued => !_chunks.IsEmpty || Volatile.Read(ref _video) is not null;
 
         /// <summary>Completes when the fetch next queues audio.</summary>
         public Task Arrived => Volatile.Read(ref _arrived).Task;
@@ -346,6 +421,25 @@ internal sealed partial class ImageFetcher
         /// <summary>Fetch thread: a response of this load is opaque. The resource stays tainted from its next
         /// audio on.</summary>
         public void MarkOpaque() => _opaque = true;
+
+        /// <summary>Fetch thread: queues the first <paramref name="frameCount"/> frames of <paramref name="reader"/>,
+        /// which replace any count queued before. <paramref name="first"/> is the decoded first frame of the first
+        /// call, and null after it.</summary>
+        public void AddVideo(MotionJpegReader reader, int frameCount, DecodedImage? first, bool corsSameOrigin)
+        {
+            _hasData = true;
+            var previous = Volatile.Read(ref _video);
+            Volatile.Write(ref _video, new PendingVideo(reader, frameCount, first ?? previous?.First, corsSameOrigin));
+            Volatile.Read(ref _arrived).TrySetResult();
+            signal?.Invoke();
+        }
+
+        /// <summary>Page thread: the fetch ended with all its data.</summary>
+        public void Complete()
+        {
+            Resource?.Complete();
+            VideoResource?.Complete();
+        }
 
         /// <summary>Fetch thread: starts reading a part of the resource. A seek request cancels the returned
         /// source, also one that arrived before this call.</summary>
@@ -425,7 +519,26 @@ internal sealed partial class ImageFetcher
                 }
             }
 
-            if (moved && Resource is not null)
+            if (Interlocked.Exchange(ref _video, null) is { } video)
+            {
+                moved = true;
+                if (VideoResource is { } resource)
+                {
+                    resource.Update(video.FrameCount);
+                }
+                else
+                {
+                    VideoResource = new StreamingVideo(video.Reader, video.FrameCount, video.First!, video.CorsSameOrigin, DecodeVideoFrame,
+                        CancelFetch);
+                    HtmlMediaElements.AttachResource(fetch, VideoResource);
+                    if (!ReferenceEquals(HtmlMediaElements.MediaOf(fetch.Element), VideoResource))
+                    {
+                        CancelFetch();
+                    }
+                }
+            }
+
+            if (moved && (Resource is not null || VideoResource is not null))
             {
                 HtmlMediaElements.ResourceChanged(fetch.Element);
             }
@@ -464,6 +577,8 @@ internal sealed partial class ImageFetcher
         }
 
         private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private sealed record PendingVideo(MotionJpegReader Reader, int FrameCount, DecodedImage? First, bool CorsSameOrigin);
     }
 
     /// <summary>
@@ -806,7 +921,7 @@ internal sealed partial class ImageFetcher
                     var result = load.IsCompletedSuccessfully ? load.Result : new MediaFetchResult.NetworkError();
                     if (result is MediaFetchResult.Completed)
                     {
-                        stream.Resource?.Complete();
+                        stream.Complete();
                     }
 
                     HtmlMediaElements.Finish(fetch, result);

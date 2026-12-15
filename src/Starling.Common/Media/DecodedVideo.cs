@@ -11,6 +11,7 @@ public sealed class DecodedVideo
 {
     private readonly Func<int, DecodedImage?> _decodeFrame;
     private readonly Lock _gate = new();
+    private volatile int _frameCount;
     private int _shownIndex = -1;
     private DecodedImage? _shown;
 
@@ -30,13 +31,14 @@ public sealed class DecodedVideo
         }
 
         ArgumentNullException.ThrowIfNull(decodeFrame);
-        FrameCount = frameCount;
+        _frameCount = frameCount;
         FrameDuration = frameDuration;
         CorsSameOrigin = corsSameOrigin;
         _decodeFrame = decodeFrame;
     }
 
-    public int FrameCount { get; }
+    /// <summary>The number of frames. It grows while a progressive fetch adds frames.</summary>
+    public int FrameCount => _frameCount;
 
     /// <summary>The seconds each frame shows.</summary>
     public double FrameDuration { get; }
@@ -56,8 +58,22 @@ public sealed class DecodedVideo
         }
 
         // A position at a frame's start time selects that frame, even when the division rounds just below it.
+        var count = FrameCount;
         var index = Math.Floor((seconds / FrameDuration) + 1e-9);
-        return index >= FrameCount ? FrameCount - 1 : (int)index;
+        return index >= count ? count - 1 : (int)index;
+    }
+
+    /// <summary>Raises <see cref="FrameCount"/> to <paramref name="frameCount"/> once the frames before it can
+    /// decode, as a fetch that is still running delivers them. A smaller count changes nothing.</summary>
+    public void Extend(int frameCount)
+    {
+        lock (_gate)
+        {
+            if (frameCount > _frameCount)
+            {
+                _frameCount = frameCount;
+            }
+        }
     }
 
     /// <summary>
