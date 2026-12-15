@@ -58,7 +58,9 @@ public sealed partial class StarlingEngine
 
         if (url.IsHttp || url.IsHttps || url.IsData || url.IsBlob)
         {
-            var fetch = FetchNavigationAsync(url, request, userActivation, http, ct);
+            var clientId = Guid.NewGuid().ToString();
+            var fetch = FetchNavigationAsync(url, request, userActivation, http,
+                Bindings.ServiceWorkerFetch.ForNavigation(_serviceWorkers, clientId), clientId, ct);
             if ((url.IsHttp || url.IsHttps) && !fetch.IsCompleted)
             {
                 Starling.Css.Cascade.StyleEngine.PrepareUserAgentStyleSheet(_loggerFactory);
@@ -95,6 +97,7 @@ public sealed partial class StarlingEngine
                 ReferrerPolicy = ReferrerPolicy.Unset,
                 Referrer = null,
                 Request = request,
+                ClientId = Guid.NewGuid().ToString(),
                 Creator = null,
             }));
     }
@@ -118,6 +121,7 @@ public sealed partial class StarlingEngine
             ReferrerPolicy = ReferrerPolicy.Unset,
             Referrer = null,
             Request = request,
+            ClientId = Guid.NewGuid().ToString(),
             Creator = (request as DocumentRequest.Page)?.Creator,
         };
 
@@ -134,6 +138,7 @@ public sealed partial class StarlingEngine
             ReferrerPolicy = ReferrerPolicy.Unset,
             Referrer = null,
             Request = request,
+            ClientId = Guid.NewGuid().ToString(),
             Creator = result.Creator,
         };
 
@@ -151,7 +156,8 @@ public sealed partial class StarlingEngine
     /// or a download. Only a network error, a blocked request or a refused redirect fails.
     /// </summary>
     private static async Task<Result<NavigationResponse, RenderError>> FetchNavigationAsync(
-        StarlingUrl url, DocumentRequest documentRequest, bool userActivation, StarlingHttpClient http, CancellationToken ct)
+        StarlingUrl url, DocumentRequest documentRequest, bool userActivation, StarlingHttpClient http, ServiceWorkerFetchHandler serviceWorker,
+        string clientId, CancellationToken ct)
     {
         var page = documentRequest as DocumentRequest.Page;
         var post = page?.Post;
@@ -186,10 +192,12 @@ public sealed partial class StarlingEngine
             Cache = RequestCache.Default,
             Integrity = "",
             UnsafeRequest = false,
+            Keepalive = false,
             Metadata = RequestMetadata.ScriptApi(RequestDestination.Document),
             // CSP governs no top-level document request.
             Csp = new CspList(CspSelfOrigin.Of(origin, url), []),
             LocalFiles = NoNavigationFiles,
+            ServiceWorker = serviceWorker,
         };
         var fetched = await http.FetchDocumentAsync(request, GuardedFetch.MaxResponseBytes, ct).ConfigureAwait(false);
         if (fetched.IsErr)
@@ -199,11 +207,11 @@ public sealed partial class StarlingEngine
 
         // HTML "create navigation params by fetching": a redirect that turns the POST into a GET drops the POST resource.
         var sent = page is { Post: not null } && fetched.Value.Method != "POST" ? page with { Post = null } : documentRequest;
-        return Result<NavigationResponse, RenderError>.Ok(Classify(fetched.Value, sent));
+        return Result<NavigationResponse, RenderError>.Ok(Classify(fetched.Value, sent, clientId));
     }
 
     /// <summary>Sorts a navigation response with the classification frames share.</summary>
-    private static NavigationResponse Classify(DocumentResponse response, DocumentRequest request)
+    private static NavigationResponse Classify(DocumentResponse response, DocumentRequest request, string clientId)
     {
         var headers = response.Headers;
         var isHttp = response.Url.IsHttp || response.Url.IsHttps;
@@ -224,6 +232,7 @@ public sealed partial class StarlingEngine
                 Referrer = response.Referrer,
                 Request = request,
                 Creator = null,
+                ClientId = clientId,
             }),
             var other => throw new InvalidOperationException($"Unknown navigation outcome {other}."),
         };
@@ -303,6 +312,10 @@ internal sealed record FetchedDocument(NavigationContent Source, StarlingUrl Fin
     /// <summary>The document whose origin an about:blank or javascript: result document takes, or null when the
     /// document's origin comes from its URL.</summary>
     public required CreatorEnvironment? Creator { get; init; }
+
+    /// <summary>The client id the window of this document takes: the id the navigation
+    /// reserved, which a service worker saw as <c>resultingClientId</c>.</summary>
+    public required string ClientId { get; init; }
 }
 
 /// <summary>What a top-level navigation loads.</summary>

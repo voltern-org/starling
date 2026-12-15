@@ -61,16 +61,19 @@ internal sealed class ServiceWorkerEnvironment
     public ServiceWorkerRecord? OwnWorker { get; init; }
 
     /// <summary>Service Workers client id: a UUID that names the environment.</summary>
-    public string Id { get; } = Guid.NewGuid().ToString();
+    public required string Id { get; init; }
 
     /// <summary>HTML environment "creation URL", which <c>Client.url</c> reports and
     /// which selects the registration that controls a window.</summary>
     public required StarlingUrl CreationUrl { get; init; }
 
-    /// <summary>True for the window of a child navigable, such as an iframe.</summary>
-    public bool IsNested { get; init; }
+    /// <summary>Nearest first. Empty for top-level windows and workers.</summary>
+    public required IReadOnlyList<string> AncestorOrigins { get; init; }
 
-    /// <summary>A window's container, or null in a service worker.</summary>
+    /// <summary>The dedicated worker whose global this environment is, or null.</summary>
+    public DedicatedWorkerServiceWorkers? DedicatedWorker { get; init; }
+
+    /// <summary>A window's or a dedicated worker's container, or null in a service worker.</summary>
     public ServiceWorkerContainerHandle? Container { get; set; }
 
     /// <summary>Queue a task on the environment's event loop. Any thread.</summary>
@@ -238,17 +241,17 @@ internal sealed class ServiceWorkerRegistrationHandle(ServiceWorkerRegistrationR
     }
 }
 
-/// <summary>Service Workers §3.4: a window's <c>navigator.serviceWorker</c>.</summary>
+/// <summary>Service Workers §3.4: a window's or a dedicated worker's <c>navigator.serviceWorker</c>.</summary>
 internal sealed class ServiceWorkerContainerHandle(ServiceWorkerEnvironment environment, Func<StarlingUrl?> clientUrl, Func<StarlingUrl?> baseUrl)
 {
     private JsPromise? _ready;
 
     public ServiceWorkerEnvironment Environment { get; } = environment;
 
-    /// <summary>The window's creation URL.</summary>
+    /// <summary>The client's creation URL.</summary>
     public StarlingUrl? ClientUrl => clientUrl();
 
-    /// <summary>The window's API base URL.</summary>
+    /// <summary>The client's API base URL.</summary>
     public StarlingUrl? BaseUrl => baseUrl();
 
     private readonly List<(SerializedMessage Message, ServiceWorkerRecord Sender, string Origin)> _queuedMessages = [];
@@ -367,6 +370,7 @@ internal sealed class ServiceWorkerContainerHandle(ServiceWorkerEnvironment envi
 internal static class ServiceWorkerBinding
 {
     private static readonly ConditionalWeakTable<JsRealm, ServiceWorkerContainerHandle> Containers = [];
+    private static readonly ConditionalWeakTable<Document, ServiceWorkerContainerHandle> DocumentContainers = [];
 
     /// <summary>Defines the service worker interfaces in a secure realm and
     /// gives the window its container.</summary>
@@ -379,21 +383,7 @@ internal static class ServiceWorkerBinding
         }
 
         InstallInterfaces(realm);
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "ServiceWorkerContainer");
-        EventTargetBinding.DefineEventHandlerAccessor(realm, prototype, "message", reflectWindow: false);
-        EventTargetBinding.DefineEventHandlerAccessor(realm, prototype, "messageerror", reflectWindow: false);
-
-        // Setting onmessage enables the client message queue.
-        var handler = prototype.GetOwnPropertyDescriptor("onmessage")!.Value;
-        EventTargetBinding.DefineAccessor(realm, prototype, "onmessage",
-            (thisV, args) => AbstractOperations.Call(realm.ActiveVm, JsValue.Object(handler.Getter!), thisV, args),
-            (thisV, args) =>
-            {
-                AbstractOperations.Call(realm.ActiveVm, JsValue.Object(handler.Setter!), thisV, args);
-                IdlInterfaces.Unwrap<ServiceWorkerContainerHandle>(thisV)?.StartMessages();
-                return JsValue.Undefined;
-            });
-
+        DefineMessageHandlers(realm);
         var jobs = ServiceWorkerJobs.For(state.ServiceWorkers);
         ServiceWorkerContainerHandle? container = null;
         var environment = new ServiceWorkerEnvironment(realm, jobs, task => WindowEventLoop.Post(realm, () =>
@@ -404,10 +394,11 @@ internal static class ServiceWorkerBinding
             }
         }))
         {
+            Id = state.ClientId,
             StorageKey = state.StorageKey,
             Origin = state.Origin,
             CreationUrl = UrlParser.Parse(WindowBinding.UrlFor(realm, document)) is { IsOk: true } creation ? creation.Value : document.BaseUrl!,
-            IsNested = state.IsNested,
+            AncestorOrigins = state.IsNested ? FrameContext.AncestorOrigins(document) : [],
             Policies = () => EnvironmentPolicies.ForRequest(realm, document),
             Start = () => http is not null && WindowBinding.NavigatorFor(realm) is { } navigator
                 ? new ServiceWorkerStart(http, new WorkerNavigator(navigator), state.Caches)
@@ -418,8 +409,70 @@ internal static class ServiceWorkerBinding
             () => document.BaseUrl);
         environment.Container = container;
         Containers.Add(realm, container);
+        DocumentContainers.AddOrUpdate(document, container);
         jobs.AddClient(environment);
         jobs.ControlAtCreation(environment);
+    }
+
+    /// <summary>Gives a dedicated worker's realm the service worker interfaces
+    /// and <c>navigator.serviceWorker</c>, and returns the container. Runs on the
+    /// worker's thread after the worker's declarative members.</summary>
+    /// <param name="realm">The worker's realm.</param>
+    /// <param name="worker">The worker as a service worker client.</param>
+    /// <param name="origin">The worker's origin.</param>
+    /// <param name="policies">The policies of the worker's requests.</param>
+    /// <param name="baseUrl">The worker's URL after redirects.</param>
+    /// <param name="post">Queues a task on the worker's event loop from any thread.</param>
+    public static ServiceWorkerContainerHandle InstallWorker(JsRealm realm, DedicatedWorkerServiceWorkers worker, Origin origin,
+        Func<CspList> policies, Func<StarlingUrl> baseUrl, Action<Action> post)
+    {
+        InstallInterfaces(realm);
+        DefineMessageHandlers(realm);
+        ServiceWorkerContainerHandle? container = null;
+        var environment = new ServiceWorkerEnvironment(realm, worker.Jobs, task => post(() =>
+        {
+            if (container is { Closed: false })
+            {
+                task();
+            }
+        }))
+        {
+            Id = worker.ClientId,
+            StorageKey = worker.StorageKey,
+            Origin = origin,
+            CreationUrl = worker.Url,
+            AncestorOrigins = [],
+            Policies = policies,
+            Start = worker.Start,
+            DedicatedWorker = worker,
+        };
+        container = new ServiceWorkerContainerHandle(environment, () => worker.Url, baseUrl);
+        environment.Container = container;
+        var wrapper = IdlInterfaces.Wrap(realm, container);
+        var navigatorProto = IdlInterfaces.ExistingPrototype(realm, "WorkerNavigator");
+        IdlInterfaces.Getter(realm, navigatorProto, "serviceWorker", thisValue =>
+        {
+            IdlMarshal.Receiver<WorkerNavigator>(realm, thisValue, "WorkerNavigator", "serviceWorker");
+            return wrapper;
+        });
+        return container;
+    }
+
+    // The container's message handlers. Setting onmessage enables the client message queue.
+    private static void DefineMessageHandlers(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "ServiceWorkerContainer");
+        EventTargetBinding.DefineEventHandlerAccessor(realm, prototype, "message", reflectWindow: false);
+        EventTargetBinding.DefineEventHandlerAccessor(realm, prototype, "messageerror", reflectWindow: false);
+        var handler = prototype.GetOwnPropertyDescriptor("onmessage")!.Value;
+        EventTargetBinding.DefineAccessor(realm, prototype, "onmessage",
+            (thisV, args) => AbstractOperations.Call(realm.ActiveVm, JsValue.Object(handler.Getter!), thisV, args),
+            (thisV, args) =>
+            {
+                AbstractOperations.Call(realm.ActiveVm, JsValue.Object(handler.Setter!), thisV, args);
+                IdlInterfaces.Unwrap<ServiceWorkerContainerHandle>(thisV)?.StartMessages();
+                return JsValue.Undefined;
+            });
     }
 
     /// <summary>The window's document is gone: its container takes no more
@@ -435,6 +488,9 @@ internal static class ServiceWorkerBinding
 
     internal static ServiceWorkerContainerHandle? ContainerFor(JsRealm realm) =>
         Containers.TryGetValue(realm, out var container) ? container : null;
+
+    internal static ServiceWorkerContainerHandle? ContainerFor(Document document) =>
+        DocumentContainers.TryGetValue(document, out var container) ? container : null;
 
     /// <summary>Defines <c>ServiceWorker</c>, <c>ServiceWorkerRegistration</c>
     /// and <c>ServiceWorkerContainer</c> with their event handlers.</summary>

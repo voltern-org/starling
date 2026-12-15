@@ -4,6 +4,7 @@ using Starling.Js.Hosting;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
+using Starling.Net.Fetch;
 using Starling.Net.Csp;
 using StarlingUrl = global::Starling.Url.Url;
 using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
@@ -69,6 +70,9 @@ internal sealed class ServiceWorkerJobs
 
     // Completes when the worker becomes activated or redundant.
     private readonly Dictionary<ServiceWorkerRecord, TaskCompletionSource> _activated = [];
+
+    // Running dedicated workers, which clients.matchAll() lists as worker clients.
+    private readonly List<DedicatedWorkerServiceWorkers> _workerClients = [];
 
     // Registrations removed from the map that a client still uses.
     private readonly HashSet<ServiceWorkerRegistrationRecord> _uninstalling = [];
@@ -228,14 +232,9 @@ internal sealed class ServiceWorkerJobs
     }
 
     /// <summary>Service Workers <c>Client.postMessage()</c>: queue the message on
-    /// the window's container, from <paramref name="sender"/>.</summary>
-    public static void PostToClient(ServiceWorkerEnvironment window, ServiceWorkerRecord sender, SerializedMessage message, string origin)
-    {
-        if (window.Container is { } container)
-        {
-            window.Post(() => container.DeliverMessage(message, sender, origin));
-        }
-    }
+    /// the client's container, from <paramref name="sender"/>.</summary>
+    public static void PostToClient(ServiceWorkerContainerHandle client, ServiceWorkerRecord sender, SerializedMessage message, string origin) =>
+        client.Environment.Post(() => client.DeliverMessage(message, sender, origin));
 
     /// <summary>The windows of <paramref name="storageKey"/>, oldest first, with
     /// the worker that controls each, or null.</summary>
@@ -246,7 +245,7 @@ internal sealed class ServiceWorkerJobs
             var clients = new List<(ServiceWorkerEnvironment, ServiceWorkerRecord?)>();
             foreach (var environment in _environments)
             {
-                if (environment.Container is { Closed: false } && environment.StorageKey is { } key && key.Equals(storageKey))
+                if (environment is { Container.Closed: false, DedicatedWorker: null } && environment.StorageKey is { } key && key.Equals(storageKey))
                 {
                     clients.Add((environment, _controllers.GetValueOrDefault(environment)));
                 }
@@ -256,8 +255,56 @@ internal sealed class ServiceWorkerJobs
         }
     }
 
+    /// <summary>A dedicated worker started. Runs on the worker's thread.</summary>
+    public void AddWorkerClient(DedicatedWorkerServiceWorkers worker)
+    {
+        lock (_lock)
+        {
+            _workerClients.Add(worker);
+            if (worker.Container is { } container)
+            {
+                _environments.Add(container.Environment);
+            }
+        }
+    }
+
+    /// <summary>A dedicated worker ended. Runs on the worker's thread. As for a
+    /// window, its controller's registration may now activate a waiting worker
+    /// or finish unregistering.</summary>
+    public void RemoveWorkerClient(DedicatedWorkerServiceWorkers worker)
+    {
+        ServiceWorkerRegistrationRecord? released = null;
+        lock (_lock)
+        {
+            _workerClients.Remove(worker);
+            if (worker.Container is { } container)
+            {
+                _environments.Remove(container.Environment);
+            }
+
+            if (worker.Controller is { } controller)
+            {
+                _containing.TryGetValue(controller, out released);
+            }
+        }
+
+        if (released is not null)
+        {
+            _ = Task.Run(() => ReleasedAsync(released));
+        }
+    }
+
+    /// <summary>The running dedicated workers of <paramref name="storageKey"/>, oldest first.</summary>
+    public List<DedicatedWorkerServiceWorkers> WorkerClients(StorageKey storageKey)
+    {
+        lock (_lock)
+        {
+            return [.. _workerClients.Where(w => w.StorageKey is { } key && key.Equals(storageKey))];
+        }
+    }
+
     /// <summary>Service Workers <c>clients.claim()</c>: <paramref name="worker"/>
-    /// controls every window of its registration's scope.</summary>
+    /// controls every window and dedicated worker of its registration's scope.</summary>
     public void Claim(ServiceWorkerRecord worker)
     {
         ServiceWorkerRegistrationRecord? registration;
@@ -276,6 +323,14 @@ internal sealed class ServiceWorkerJobs
             if (!ReferenceEquals(controller, worker) && ReferenceEquals(Registry.Match(registration.StorageKey, window.CreationUrl), registration))
             {
                 SetController(window, worker);
+            }
+        }
+
+        foreach (var client in WorkerClients(registration.StorageKey))
+        {
+            if (!ReferenceEquals(client.Controller, worker) && ReferenceEquals(Registry.Match(registration.StorageKey, client.Url), registration))
+            {
+                client.SetController(worker);
             }
         }
     }
@@ -316,12 +371,42 @@ internal sealed class ServiceWorkerJobs
         return await instance.DispatchFetch(request).ConfigureAwait(false);
     }
 
+    /// <summary>Service Workers "Handle Fetch" for a navigation request: fire
+    /// <c>fetch</c> at the active worker of <paramref name="registration"/>. A stopped
+    /// worker starts with the resources of an open window of the host; without one,
+    /// the navigation goes to the network.</summary>
+    public Task<ServiceWorkerFetchOutcome> HandleNavigationAsync(ServiceWorkerRegistrationRecord registration, ServiceWorkerFetchRequest request)
+    {
+        ServiceWorkerRecord? active;
+        lock (Registry.Lock)
+        {
+            active = registration.Active;
+        }
+
+        if (active is null)
+        {
+            return Task.FromResult<ServiceWorkerFetchOutcome>(new ServiceWorkerFetchOutcome.Fallback());
+        }
+
+        ServiceWorkerStart? start = null;
+        foreach (var environment in Environments())
+        {
+            if (environment.Container is { Closed: false } && environment.Start() is { } windowStart)
+            {
+                start = windowStart;
+                break;
+            }
+        }
+
+        return HandleFetchAsync(active, start, request);
+    }
+
     /// <summary>A console line from a service worker, for every window.</summary>
     public void Console(ConsoleLevel level, string text)
     {
         foreach (var environment in Environments())
         {
-            if (environment.Container is not null)
+            if (environment is { Container: not null, DedicatedWorker: null })
             {
                 environment.Post(() => environment.Realm.ConsoleSink(level, text));
             }
@@ -566,6 +651,14 @@ internal sealed class ServiceWorkerJobs
                     SetController(window, worker);
                 }
             }
+
+            foreach (var client in WorkerClients(registration.StorageKey))
+            {
+                if (ReferenceEquals(client.Controller, previous))
+                {
+                    client.SetController(worker);
+                }
+            }
         }
         foreach (var environment in Environments())
         {
@@ -583,6 +676,7 @@ internal sealed class ServiceWorkerJobs
         SetState(worker, ServiceWorkerState.Activated);
     }
 
+    // A worker is in use while a window or a dedicated worker has it as controller.
     private bool IsInUse(ServiceWorkerRecord? worker)
     {
         if (worker is null)
@@ -592,7 +686,7 @@ internal sealed class ServiceWorkerJobs
 
         lock (_lock)
         {
-            return _controllers.ContainsValue(worker);
+            return _controllers.ContainsValue(worker) || _workerClients.Exists(client => ReferenceEquals(client.Controller, worker));
         }
     }
 

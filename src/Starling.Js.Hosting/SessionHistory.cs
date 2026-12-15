@@ -318,6 +318,11 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     /// <summary>The host's service worker registrations.</summary>
     public ServiceWorkerRegistry ServiceWorkers { get; } = serviceWorkers ?? throw new ArgumentNullException(nameof(serviceWorkers));
 
+    /// <summary>Service Workers client id of the window's environment. A navigation that a
+    /// service worker saw sets the id it reserved, which the fetch event reported as
+    /// <c>resultingClientId</c>. Any other window gets a new id.</summary>
+    public string ClientId { get; init; } = Guid.NewGuid().ToString();
+
     /// <summary>The window document's origin. Every same-origin decision for the
     /// document uses this one value. A nested about:blank or about:srcdoc window
     /// has its parent's origin.</summary>
@@ -399,8 +404,10 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     /// <summary>The state of the window of the document <paramref name="frame"/> shows.
     /// A document sandboxed into an opaque origin has that origin and no storage key.
     /// <paramref name="requestNavigation"/> loads the documents the frame's own page navigates to.</summary>
-    public WindowState ForFrame(FrameContext frame, Action<DocumentNavigationRequest> requestNavigation)
+    /// <paramref name="clientId"/> is the window's client id.
+    public WindowState ForFrame(FrameContext frame, Action<DocumentNavigationRequest> requestNavigation, string clientId)
     {
+        ArgumentNullException.ThrowIfNull(clientId);
         ArgumentNullException.ThrowIfNull(frame);
         ArgumentNullException.ThrowIfNull(requestNavigation);
         var url = frame.DocumentUrl;
@@ -413,6 +420,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
             return new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Caches, Clipboard, timing, ServiceWorkers)
             {
                 Identity = new DocumentIdentity(sandboxed, null),
+                ClientId = clientId,
                 IsNested = true,
                 TopLevel = TopLevel,
                 RequestNavigation = requestNavigation,
@@ -427,13 +435,14 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
                 Identity = Identity,
                 LocalStorageArea = LocalStorageArea,
                 SessionStorageArea = SessionStorageArea,
+                ClientId = clientId,
                 IsNested = true,
                 TopLevel = TopLevel,
                 RequestNavigation = requestNavigation,
                 Keepalive = keepalive,
                 WebAuthn = WebAuthn,
             }
-            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Caches, Clipboard, timing, ServiceWorkers) { IsNested = true, TopLevel = TopLevel, RequestNavigation = requestNavigation, Keepalive = keepalive, WebAuthn = WebAuthn };
+            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Caches, Clipboard, timing, ServiceWorkers) { ClientId = clientId, IsNested = true, TopLevel = TopLevel, RequestNavigation = requestNavigation, Keepalive = keepalive, WebAuthn = WebAuthn };
     }
 
     public static WindowState Create(string url)

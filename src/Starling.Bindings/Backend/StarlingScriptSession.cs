@@ -218,7 +218,10 @@ internal sealed class StarlingScriptSession : IScriptSession
             options.Http,
             () => new Net.FetchClient(_baseUrl, WindowProxies.OriginOf(_runtime.Realm),
                 EnvironmentPolicies.Of(_runtime.Realm, _document).Snapshot(), EnvironmentLocalFiles.Of(_runtime.Realm, _document),
-                DocumentReferrers.LivePolicyOf(_document)));
+                DocumentReferrers.LivePolicyOf(_document))
+            {
+                ServiceWorker = ServiceWorkerFetch.ForDocument(_document),
+            });
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost)
         {
             // [HTML] Each finished fetch is a networking task on this window's event loop.
@@ -327,7 +330,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             Document = context.Document,
             BaseUrl = url,
             LayoutHost = _options.LayoutHost?.ForFrame(context.Frame, context.Document),
-            WindowState = _options.WindowState.ForFrame(context.Context, IFrameBinding.NavigatorFor(context)),
+            WindowState = _options.WindowState.ForFrame(context.Context, IFrameBinding.NavigatorFor(context), IFrameBinding.TakeClientId(context)),
             ViewportWidth = width,
             ViewportHeight = height,
             CanvasHost = _options.CanvasHost is { } canvasHost ? canvasHost with { Pixels = canvasHost.Pixels.CreateChild() } : null,

@@ -1,21 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Hosting.Caches;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
+using Starling.Net.Fetch;
 using Starling.Net.Http;
 
 namespace Starling.Bindings;
 
-/// <summary>Service Workers §4.2 <c>Client</c>: a window that a service worker sees.</summary>
-internal abstract class ServiceWorkerClientHandle(ServiceWorkerEnvironment window)
+/// <summary>Service Workers §4.2 <c>Client</c>: a window or dedicated worker that a service worker sees.</summary>
+internal abstract class ServiceWorkerClientHandle
 {
-    public ServiceWorkerEnvironment Window { get; } = window;
+    public abstract string Id { get; }
+
+    public abstract string Url { get; }
+
+    /// <summary>The <c>ClientType</c> value: <c>window</c> or <c>worker</c>.</summary>
+    public abstract string Type { get; }
+
+    /// <summary>The <c>FrameType</c> value. A worker is <c>none</c>.</summary>
+    public abstract string FrameType { get; }
 }
 
 /// <summary>Service Workers §4.2.10 <c>WindowClient</c>.</summary>
-internal sealed class WindowClientHandle(ServiceWorkerEnvironment window) : ServiceWorkerClientHandle(window);
+internal sealed class WindowClientHandle : ServiceWorkerClientHandle
+{
+    public WindowClientHandle(ServiceWorkerEnvironment window)
+    {
+        Window = window;
+        var document = WindowBinding.AssociatedDocument(window.Realm);
+        Hidden = document.Hidden;
+        Focused = HtmlFocus.HasFocus(document);
+    }
+
+    public ServiceWorkerEnvironment Window { get; }
+
+    public bool Hidden { get; }
+
+    public bool Focused { get; }
+
+    public override string Id => Window.Id;
+
+    public override string Url => Window.CreationUrl.ToString();
+
+    public override string Type => "window";
+
+    public override string FrameType => Window.AncestorOrigins.Count > 0 ? "nested" : "top-level";
+}
+
+/// <summary>A dedicated worker as a service worker's <c>Client</c>.</summary>
+internal sealed class WorkerClientHandle(DedicatedWorkerServiceWorkers worker) : ServiceWorkerClientHandle
+{
+    public DedicatedWorkerServiceWorkers Worker { get; } = worker;
+
+    public override string Id => Worker.ClientId;
+
+    public override string Url => Worker.Url.ToString();
+
+    public override string Type => "worker";
+
+    public override string FrameType => "none";
+}
 
 /// <summary>Service Workers §4.3 <c>Clients</c>.</summary>
 internal sealed class ServiceWorkerClientsHandle;
@@ -26,6 +73,8 @@ internal sealed class FetchEventHost(string type, EventInit init) : ExtendableEv
     public JsValue Request { get; init; } = JsValue.Null;
 
     public string ClientId { get; init; } = "";
+
+    public string ResultingClientId { get; init; } = "";
 
     public required JsPromise Handled { get; init; }
 
@@ -62,9 +111,12 @@ internal sealed partial class ServiceWorkerScope
     public void Receive(SerializedMessage message, ServiceWorkerEnvironment from)
     {
         var realm = Realm;
-        var source = from.Container is not null
-            ? IdlInterfaces.Wrap(realm, new WindowClientHandle(from))
-            : IdlInterfaces.Wrap(realm, Environment.Worker(from.OwnWorker));
+        var source = from switch
+        {
+            { DedicatedWorker: { } worker } => IdlInterfaces.Wrap(realm, new WorkerClientHandle(worker)),
+            { Container: not null } => IdlInterfaces.Wrap(realm, new WindowClientHandle(from)),
+            _ => IdlInterfaces.Wrap(realm, Environment.Worker(from.OwnWorker)),
+        };
         var origin = from.Origin.Serialize();
         var ports = MessagingBinding.Adopt(realm, message.Ports);
         ExtendableMessageEventHost ev;
@@ -111,6 +163,7 @@ internal sealed partial class ServiceWorkerScope
         {
             Request = WebFetchBindings.WrapRequest(realm, copy, AbortSignalObject.Create(realm)),
             ClientId = request.ClientId,
+            ResultingClientId = request.ResultingClientId,
             Handled = new JsPromise(realm.PromisePrototype),
             PreloadResponse = preload,
             Outcome = done,
@@ -158,35 +211,46 @@ internal sealed partial class ServiceWorkerScope
         InstallExtendableMessageEvent(realm);
 
         var clientProto = IdlInterfaces.Define<ServiceWorkerClientHandle>(realm, "Client", null);
-        ClientGetter(realm, clientProto, "url", c => JsValue.String(c.Window.CreationUrl.ToString()));
-        ClientGetter(realm, clientProto, "frameType", c => JsValue.String(c.Window.IsNested ? "nested" : "top-level"));
-        ClientGetter(realm, clientProto, "id", c => JsValue.String(c.Window.Id));
-        ClientGetter(realm, clientProto, "type", _ => JsValue.String("window"));
+        ClientGetter(realm, clientProto, "url", c => JsValue.String(c.Url));
+        ClientGetter(realm, clientProto, "frameType", c => JsValue.String(c.FrameType));
+        ClientGetter(realm, clientProto, "id", c => JsValue.String(c.Id));
+        ClientGetter(realm, clientProto, "type", c => JsValue.String(c.Type));
         IdlInterfaces.Operation(realm, clientProto, "postMessage", 1, (thisValue, args) =>
         {
             var client = ClientOf(realm, thisValue, "postMessage");
             IdlMarshal.RequireArguments(realm, args, 1, "Client", "postMessage");
             var message = MessagingBinding.Serialize(realm, args[0], MessagingBinding.ReadTransfer(realm, IdlMarshal.Argument(args, 1)), source: null);
-            ServiceWorkerJobs.PostToClient(client.Window, _record, message, _origin.Serialize());
+            var container = client switch
+            {
+                WindowClientHandle window => window.Window.Container,
+                WorkerClientHandle worker => worker.Worker.Container,
+                _ => null,
+            };
+            if (container is not null)
+            {
+                ServiceWorkerJobs.PostToClient(container, _record, message, _origin.Serialize());
+            }
+
             return JsValue.Undefined;
         });
 
         var windowProto = IdlInterfaces.Define<WindowClientHandle>(realm, "WindowClient", "Client");
-        ClientGetter(realm, windowProto, "visibilityState", _ => JsValue.String("visible"));
-        ClientGetter(realm, windowProto, "focused", _ => JsValue.False);
+        IdlInterfaces.Getter(realm, windowProto, "visibilityState", thisValue =>
+            JsValue.String(WindowClientOf(realm, thisValue, "visibilityState").Hidden ? "hidden" : "visible"));
+        IdlInterfaces.Getter(realm, windowProto, "focused", thisValue => JsValue.Boolean(WindowClientOf(realm, thisValue, "focused").Focused));
         IdlInterfaces.Getter(realm, windowProto, "ancestorOrigins", IdlInterfaces.SameObject(thisValue =>
         {
-            ClientOf(realm, thisValue, "ancestorOrigins");
-            return IdlMarshal.FrozenArray(realm, []);
+            var origins = WindowClientOf(realm, thisValue, "ancestorOrigins").Window.AncestorOrigins;
+            return IdlMarshal.FrozenArray(realm, [.. origins.Select(JsValue.String)]);
         }));
         IdlInterfaces.PromiseOperation(realm, windowProto, "focus", 0, (thisValue, _) =>
         {
-            ClientOf(realm, thisValue, "focus");
+            WindowClientOf(realm, thisValue, "focus");
             throw DomExceptionBinding.Throw(realm, "InvalidAccessError", "Failed to execute 'focus' on 'WindowClient': the worker has no transient activation.");
         });
         IdlInterfaces.PromiseOperation(realm, windowProto, "navigate", 1, (thisValue, _) =>
         {
-            ClientOf(realm, thisValue, "navigate");
+            WindowClientOf(realm, thisValue, "navigate");
             throw new JsThrow(realm.NewTypeError("Failed to execute 'navigate' on 'WindowClient': Starling cannot navigate a client."));
         });
 
@@ -201,6 +265,14 @@ internal sealed partial class ServiceWorkerScope
                 if (window.Id == id)
                 {
                     return IdlInterfaces.Wrap(realm, new WindowClientHandle(window));
+                }
+            }
+
+            foreach (var worker in _jobs.WorkerClients(_registration.StorageKey))
+            {
+                if (worker.ClientId == id)
+                {
+                    return IdlInterfaces.Wrap(realm, new WorkerClientHandle(worker));
                 }
             }
 
@@ -226,6 +298,17 @@ internal sealed partial class ServiceWorkerScope
                     if (includeUncontrolled || ReferenceEquals(controller, _record))
                     {
                         found.Add(IdlInterfaces.Wrap(realm, new WindowClientHandle(window)));
+                    }
+                }
+            }
+
+            if (type is "worker" or "all")
+            {
+                foreach (var worker in _jobs.WorkerClients(_registration.StorageKey))
+                {
+                    if (includeUncontrolled || ReferenceEquals(worker.Controller, _record))
+                    {
+                        found.Add(IdlInterfaces.Wrap(realm, new WorkerClientHandle(worker)));
                     }
                 }
             }
@@ -267,6 +350,9 @@ internal sealed partial class ServiceWorkerScope
         IdlInterfaces.Unwrap<ServiceWorkerClientHandle>(thisValue)
         ?? throw new JsThrow(realm.NewTypeError($"Illegal invocation: '{member}' called on an object that is not a Client."));
 
+    private static WindowClientHandle WindowClientOf(JsRealm realm, JsValue thisValue, string member) =>
+        IdlMarshal.Receiver<WindowClientHandle>(realm, thisValue, "WindowClient", member);
+
     private static void RequireClients(JsRealm realm, JsValue thisValue, string member)
     {
         if (IdlInterfaces.Unwrap<ServiceWorkerClientsHandle>(thisValue) is null)
@@ -288,6 +374,7 @@ internal sealed partial class ServiceWorkerScope
             }
 
             var clientId = init.AsObject.Get("clientId");
+            var resultingClientId = init.AsObject.Get("resultingClientId");
             var handled = new JsPromise(realm.PromisePrototype);
             var preload = new JsPromise(realm.PromisePrototype);
             PromiseCtor.Resolve(realm, preload, JsValue.Undefined);
@@ -295,13 +382,14 @@ internal sealed partial class ServiceWorkerScope
             {
                 Request = request,
                 ClientId = clientId.IsUndefined ? "" : IdlMarshal.ToDomString(realm, clientId),
+                ResultingClientId = resultingClientId.IsUndefined ? "" : IdlMarshal.ToDomString(realm, resultingClientId),
                 Handled = handled,
                 PreloadResponse = preload,
             };
         });
         FetchGetter(realm, proto, "request", e => e.Request);
         FetchGetter(realm, proto, "clientId", e => JsValue.String(e.ClientId));
-        FetchGetter(realm, proto, "resultingClientId", _ => JsValue.String(""));
+        FetchGetter(realm, proto, "resultingClientId", e => JsValue.String(e.ResultingClientId));
         FetchGetter(realm, proto, "replacesClientId", _ => JsValue.String(""));
         FetchGetter(realm, proto, "handled", e => JsValue.Object(e.Handled));
         FetchGetter(realm, proto, "preloadResponse", e => JsValue.Object(e.PreloadResponse));

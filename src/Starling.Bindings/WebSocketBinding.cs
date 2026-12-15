@@ -261,7 +261,7 @@ internal static partial class ServerSentEventsBindings
             var referrer = WindowBinding.ReferrerSource(realm, page.Document);
             source.Connect(page.Host, EnvironmentOrigins.Of(realm, page.Document), EnvironmentPolicies.ForRequest(realm, page.Document),
                 EnvironmentLocalFiles.Of(realm, page.Document), new Net.Fetch.FetchReferrer(referrer, Js.Hosting.DocumentReferrers.PolicyOf(page.Document)),
-                ev => Dispatch(realm, source, ev));
+                ServiceWorkerFetch.ForRealm(realm), ev => Dispatch(realm, source, ev));
             return source;
         };
     }

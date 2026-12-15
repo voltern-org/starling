@@ -129,6 +129,7 @@ internal static class FontFaceBinding
         }
 
         var accepts = page.Document.Fonts.AcceptsFontData;
+        var serviceWorker = ServiceWorkerFetch.ForDocument(page.Document);
         var pending = FetchBinding.TrackLoadWork(page.Runtime);
         _ = Task.Run(async () =>
         {
@@ -137,7 +138,7 @@ internal static class FontFaceBinding
             {
                 foreach (var request in requests)
                 {
-                    if (await FetchAsync(request, page.Http, origin, referrer, referrerPolicy, csp, localFiles).ConfigureAwait(false) is { } bytes && accepts(bytes))
+                    if (await FetchAsync(request, page.Http, origin, referrer, referrerPolicy, csp, localFiles, serviceWorker).ConfigureAwait(false) is { } bytes && accepts(bytes))
                     {
                         font = bytes;
                         break;
@@ -162,7 +163,7 @@ internal static class FontFaceBinding
 
     private static async Task<byte[]?> FetchAsync(
         Net.Http.HttpRequest request, StarlingHttpClient? http, Origin origin, Url.Url? referrer, Net.Fetch.ReferrerPolicy referrerPolicy,
-        Net.Csp.CspList csp, LocalFileGuard localFiles)
+        Net.Csp.CspList csp, LocalFileGuard localFiles, Net.Fetch.ServiceWorkerFetchHandler serviceWorker)
     {
         var url = request.Url;
         var metadata = Net.Csp.RequestMetadata.ScriptApi(Net.Csp.RequestDestination.Font);
@@ -200,9 +201,11 @@ internal static class FontFaceBinding
                         Cache = Net.Fetch.RequestCache.Default,
                         Integrity = "",
                         UnsafeRequest = false,
+                        Keepalive = false,
                         Metadata = metadata,
                         Csp = csp,
                         LocalFiles = localFiles,
+                        ServiceWorker = serviceWorker,
                     },
                     MaxFontBytes,
                     CancellationToken.None).ConfigureAwait(false);

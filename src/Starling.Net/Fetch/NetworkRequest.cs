@@ -56,6 +56,8 @@ public sealed record NetworkRequest
     /// <c>XMLHttpRequest</c>, which may need a CORS preflight.</summary>
     public required bool UnsafeRequest { get; init; }
 
+    public required bool Keepalive { get; init; }
+
     /// <summary>The destination, nonce and parser metadata the Content Security Policy checks read.</summary>
     public required RequestMetadata Metadata { get; init; }
 
@@ -66,6 +68,10 @@ public sealed record NetworkRequest
     /// <summary>The local file guard of the request's client. A request for a
     /// <c>file:</c> URL reads through it.</summary>
     public required LocalFileGuard LocalFiles { get; init; }
+
+    /// <summary>Asks a service worker for the response before the first HTTP(S) hop
+    /// goes to the network, or null when no service worker sees the request.</summary>
+    public required ServiceWorkerFetchHandler? ServiceWorker { get; init; }
 }
 
 /// <summary>What started a request. Fetch Metadata reports it in

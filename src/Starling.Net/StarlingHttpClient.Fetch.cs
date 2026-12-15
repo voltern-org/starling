@@ -266,7 +266,10 @@ public sealed partial class StarlingHttpClient
 
         // The internal response's URL. An opaque response hides its URL list,
         // but the element still resolves the body's relative URLs against it.
-        public StarlingUrl InternalUrl => Current;
+        public StarlingUrl InternalUrl => _servedUrl ?? Current;
+
+        // The URL of a subresource response a service worker gave, when it differs from the request's.
+        private StarlingUrl? _servedUrl;
 
         // Only FetchAsync exposes a stream. The other entry points take ownership
         // of the array directly for file, blob, data and integrity-checked responses.
@@ -328,6 +331,13 @@ public sealed partial class StarlingHttpClient
                     // [Fetch] main fetch determines the request's referrer whatever the scheme.
                     Referrer = Referrers.Determine(_referrerPolicy, request.Referrer, Current);
                     return Current.IsData ? DataResponse() : BlobResponse();
+                }
+
+                // [Fetch] "HTTP fetch" step 5: a service worker answers the first hop before the network does.
+                if (_urlList.Count == 1 && request.ServiceWorker is { } serviceWorker
+                    && await ServiceWorkerResponseAsync(serviceWorker, ct).ConfigureAwait(false) is { } served)
+                {
+                    return served;
                 }
 
                 if (_tainting == Tainting.Cors && NeedsPreflight(out var unsafeNames)
@@ -806,6 +816,67 @@ public sealed partial class StarlingHttpClient
                     [.. _urlList], body, owner, opaque: null),
             };
             return Result<NetworkResponse, FetchFailure>.Ok(result);
+        }
+
+        // The response a service worker gave for the request, checked as Fetch "HTTP fetch"
+        // and "main fetch" check one from the network; null when the worker falls back.
+        private async Task<Result<NetworkResponse, FetchFailure>?> ServiceWorkerResponseAsync(ServiceWorkerFetchHandler serviceWorker, CancellationToken ct)
+        {
+            var headers = _headers.Clone();
+            headers.Guard = HeadersGuard.Immutable;
+            var sent = new FetchRequest
+            {
+                Method = _method,
+                ParsedUrl = Current,
+                Headers = headers,
+                ReferrerValue = request.Referrer is { } referrer ? new RequestReferrer.Url(referrer) : new RequestReferrer.NoReferrer(),
+                ReferrerPolicy = request.ReferrerPolicy,
+                Mode = request.Mode,
+                Destination = request.Metadata.Destination,
+                Credentials = request.Credentials,
+                Cache = request.Cache,
+                Redirect = request.Redirect,
+                Integrity = request.Integrity,
+                Keepalive = request.Keepalive,
+            };
+            var outcome = await serviceWorker(sent, _body).WaitAsync(ct).ConfigureAwait(false);
+            if (outcome is ServiceWorkerFetchOutcome.Fallback)
+            {
+                return null;
+            }
+
+            if (outcome is ServiceWorkerFetchOutcome.NetworkError error)
+            {
+                return Blocked($"The service worker failed the request: {error.Message}.");
+            }
+
+            var respond = (ServiceWorkerFetchOutcome.Respond)outcome;
+            var served = ServiceWorkerFetchOutcome.ToClientResponse(sent, respond, request.Origin, request.EmbedderPolicy);
+            if (served.IsErr)
+            {
+                return Blocked($"Fetch cannot use the service worker's response: {served.Error}.");
+            }
+
+            var response = served.Value;
+            var bytes = respond.Body?.ToArray() ?? [];
+            if (response.Type != ResponseType.Opaque && MimeTypeBlocks(response.Headers) is { } mimeBlocked)
+            {
+                return Blocked(mimeBlocked);
+            }
+
+            if (request.Integrity.Length > 0 && (response.Type == ResponseType.Opaque || !Integrity.Matches(bytes, request.Integrity)))
+            {
+                return Blocked("The response does not match the request's integrity metadata.");
+            }
+
+            // The document or element resolves relative URLs against the response's URL.
+            var urls = response.Opaque?.UrlList ?? response.UrlList;
+            _servedUrl = urls.Count > 0 ? urls[^1] : null;
+            Referrer = Referrers.Determine(_referrerPolicy, request.Referrer, Current);
+
+            Stream? body = respond.Body is null ? null : OpenBufferedBody(bytes);
+            return Result<NetworkResponse, FetchFailure>.Ok(
+                new NetworkResponse(response.Type, response.Status, response.StatusText, response.Headers, response.UrlList, body, owner: null, response.Opaque));
         }
 
         private Result<NetworkResponse, FetchFailure> DataResponse()

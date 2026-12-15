@@ -227,10 +227,15 @@ public static class WorkerBinding
         var client = UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document));
         var clientUrl = client.IsOk ? client.Value : parsed.Value;
         var navigator = new WorkerNavigator(WindowBinding.NavigatorFor(realm) ?? throw new InvalidOperationException("Worker needs a window."));
+        var serviceWorkers = ServiceWorkerBinding.ContainerFor(realm) is { Closed: false } container
+            ? new DedicatedWorkerServiceWorkers(container.Environment, parsed.Value.IsBlob ? container.ControllerRecord : null, parsed.Value,
+                parsed.Value.IsData ? null : container.Environment.StorageKey)
+            : null;
         var creator = new FetchClient(clientUrl, EnvironmentOrigins.Of(realm, page.Document), EnvironmentPolicies.ForRequest(realm, page.Document),
             EnvironmentLocalFiles.Of(realm, page.Document), Js.Hosting.DocumentReferrers.LivePolicyOf(page.Document))
         {
             EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(page.Document),
+            ServiceWorker = serviceWorkers is null ? null : serviceWorkers.MainScript,
         };
         var start = new WorkerStart(parsed.Value, creator, name, isModule, navigator)
         {
@@ -239,6 +244,7 @@ public static class WorkerBinding
             SourceCache = realm.OwnerRuntime?.SourceCache ?? ParsedSourceCache.Shared.NewPartition(),
             // [HTML] A data: worker has an opaque origin, so it has no storage key.
             Caches = parsed.Value.IsData ? null : CachesBindings.WindowMap(realm),
+            ServiceWorkers = serviceWorkers,
         };
         return () =>
         {

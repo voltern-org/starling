@@ -132,6 +132,16 @@ public static class WorkerScriptFetch
             return Fail($"Unsupported URL scheme: {url.Scheme}");
         }
 
+        // [Fetch] "HTTP fetch" step 5: a service worker answers the script before the network does.
+        if (client.ServiceWorker is { } serviceWorker)
+        {
+            var mode = kind is WorkerScriptKind.ClassicWorker or WorkerScriptKind.ModuleWorker ? RequestMode.SameOrigin : RequestMode.Cors;
+            if (await ServiceWorkerScriptAsync(serviceWorker, url, client, mode, metadata.Destination, ct).ConfigureAwait(false) is { } served)
+            {
+                return served.IsErr ? Fail(served.Error) : Checked(served.Value.Url, served.Value.ContentType, served.Value.Bytes, kind, served.Value.Headers);
+            }
+        }
+
         var current = url;
         for (var hop = 0; hop <= MaxRedirects; hop++)
         {
@@ -180,6 +190,57 @@ public static class WorkerScriptFetch
         }
 
         return Fail($"Too many redirects for {url}");
+    }
+
+    private sealed record ServedScript(StarlingUrl Url, string? ContentType, byte[] Bytes, HttpHeaders Headers);
+
+    // The response a service worker gave for a script request; null when the worker falls back.
+    private static async Task<Result<ServedScript, string>?> ServiceWorkerScriptAsync(
+        ServiceWorkerFetchHandler serviceWorker, StarlingUrl url, FetchClient client, RequestMode mode, RequestDestination destination,
+        CancellationToken ct)
+    {
+        var headers = new HttpHeaders();
+        headers.Set("Accept", "*/*");
+        headers.Guard = HeadersGuard.Immutable;
+        var request = new FetchRequest
+        {
+            Method = "GET",
+            ParsedUrl = url,
+            Headers = headers,
+            ReferrerValue = client.Url is { IsHttp: true } or { IsHttps: true } ? new RequestReferrer.Url(client.Url) : new RequestReferrer.NoReferrer(),
+            ReferrerPolicy = client.ReferrerPolicy.Value,
+            Mode = mode,
+            Destination = destination,
+            Credentials = RequestCredentials.SameOrigin,
+            Cache = RequestCache.Default,
+            Redirect = RequestRedirect.Follow,
+            Integrity = "",
+            Keepalive = false,
+        };
+        var outcome = await serviceWorker(request, null).WaitAsync(ct).ConfigureAwait(false);
+        switch (outcome)
+        {
+            case ServiceWorkerFetchOutcome.Fallback:
+                return null;
+            case ServiceWorkerFetchOutcome.NetworkError error:
+                return Result<ServedScript, string>.Err($"The service worker failed the request for {url}: {error.Message}");
+        }
+
+        var respond = (ServiceWorkerFetchOutcome.Respond)outcome;
+        var served = ServiceWorkerFetchOutcome.ToClientResponse(request, respond, client.Origin, client.EmbedderPolicy);
+        if (served.IsErr)
+        {
+            return Result<ServedScript, string>.Err($"The service worker's response for {url} cannot be used: {served.Error}");
+        }
+
+        var response = served.Value;
+        if (response.Status is < 200 or > 299)
+        {
+            return Result<ServedScript, string>.Err($"HTTP {response.Status} for {url}");
+        }
+
+        return Result<ServedScript, string>.Ok(new ServedScript(response.UrlList[^1], response.Headers.GetFirst("Content-Type"),
+            respond.Body?.ToArray() ?? [], response.Headers));
     }
 
     /// <summary>MIME Sniffing §4.6: whether the essence of a

@@ -92,6 +92,7 @@ public static partial class IFrameBinding
                 new LiveReferrerPolicy(Js.Hosting.DocumentReferrers.ForElement(frame)))
             {
                 EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(frame.OwnerDocument),
+                ServiceWorker = null,
             }
             : null;
 
@@ -103,15 +104,18 @@ public static partial class IFrameBinding
             new LiveReferrerPolicy(initiator.ReferrerPolicy))
         {
             EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(frame.OwnerDocument),
+            ServiceWorker = null,
         };
 
     // frame-src checks the URL and every redirect hop inside the guarded fetch.
     // blob is the entry a blob: URL named when the container parsed it. post is the
     // form data of a submission that targets the frame.
     private static Task<Result<DocumentBody, string>> FetchFrameDocumentAsync(
-        FetchClient? client, ParentEnv parent, string url, BlobUrlEntry? blob, DocumentPost? post, Element frame, CancellationToken ct) =>
+        FetchClient? client, ParentEnv parent, string url, BlobUrlEntry? blob, DocumentPost? post, Element frame, string resultingClientId,
+        CancellationToken ct) =>
         client is not null && ParseUrl(url) is { } target
-            ? GuardedFetch.FetchDocumentAsync(parent.Http, target, blob, post, client, FrameDestination(frame), ct)
+            ? GuardedFetch.FetchDocumentAsync(parent.Http, target, blob, post, client, FrameDestination(frame),
+                ServiceWorkerFetch.ForNavigation(parent.State.ServiceWorkers, resultingClientId), ct)
             : Task.FromResult(Result<DocumentBody, string>.Err($"'{url}' is not a URL."));
 
     // A script of a frame document that no fetch started before its turn: a
@@ -139,6 +143,7 @@ public static partial class IFrameBinding
             Js.Hosting.DocumentReferrers.LivePolicyOf(ctx.Document))
         {
             EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(ctx.Document),
+            ServiceWorker = ServiceWorkerFetch.ForDocument(ctx.Document),
         };
         var fetched = await GuardedFetch.FetchSubresourceAsync(
             () => parent.Http ?? throw new InvalidOperationException("The page has no HTTP client."),

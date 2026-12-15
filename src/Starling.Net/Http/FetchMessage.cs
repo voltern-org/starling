@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using StarlingUrl = global::Starling.Url.Url;
 
@@ -46,6 +47,10 @@ public sealed class FetchRequest
     public required ReferrerPolicy ReferrerPolicy { get; init; }
 
     public required RequestMode Mode { get; init; }
+
+    /// <summary>What the response is for: <see cref="RequestDestination.Empty"/> for
+    /// <c>fetch()</c> and XHR, or the element or navigation that asked for it.</summary>
+    public required RequestDestination Destination { get; init; }
 
     public required RequestCredentials Credentials { get; init; }
 

@@ -45,6 +45,10 @@ internal sealed record WorkerStart(StarlingUrl ScriptUrl, FetchClient Creator, s
     /// <summary>The Cache API map the worker shares with the window that creates it.
     /// Null when the worker has no storage key: a <c>data:</c> worker, or a creator without one.</summary>
     public required CacheNameMap? Caches { get; init; }
+
+    /// <summary>The service workers that see the worker's requests, or null when the
+    /// creating window has no service worker container.</summary>
+    public required DedicatedWorkerServiceWorkers? ServiceWorkers { get; init; }
 }
 
 /// <summary>
@@ -137,6 +141,7 @@ internal sealed class DedicatedWorkerScope
     private FetchClient WorkerClient() => new(_url, _origin, Policies, LocalFiles, new LiveReferrerPolicy(ReferrerPolicy.Unset))
     {
         EmbedderPolicy = DocumentEmbedderPolicies.Of(_clientDocument),
+        ServiceWorker = _start.ServiceWorkers is { } serviceWorkers ? serviceWorkers.Subresource : null,
     };
 
     private LocalFileGuard LocalFiles => DocumentLocalFiles.For(_clientDocument) ?? throw new InvalidOperationException("The worker has no local file guard.");
@@ -199,6 +204,13 @@ internal sealed class DedicatedWorkerScope
             ? _start.Creator.Csp.Clone()
             : new CspList(CspSelfOrigin.Of(_origin, _url), script.Policies));
         _location = new WorkerLocation(_url);
+
+        // The main script's fetch decided the worker's controller.
+        if (_start.ServiceWorkers is { Container: { } container } serviceWorkers)
+        {
+            container.ControllerRecord = serviceWorkers.Controller;
+        }
+
         if (_start.IsModule)
         {
             RunModule(script);
@@ -206,6 +218,7 @@ internal sealed class DedicatedWorkerScope
         else
         {
             RunClassic(script.Source, _url.ToString(), rethrow: false, _scriptCompile.GetAwaiter().GetResult());
+            _start.ServiceWorkers?.Container?.StartMessages();
         }
     }
 
@@ -230,6 +243,13 @@ internal sealed class DedicatedWorkerScope
     {
         _bootHold?.Dispose();
         _bootHold = null;
+        if (_start.ServiceWorkers is { } serviceWorkers)
+        {
+            serviceWorkers.Jobs.RemoveWorkerClient(serviceWorkers);
+            serviceWorkers.Container?.Closed = true;
+        }
+
+        ScriptFetchStops.CancelAll(_runtime);
         WebSocketBinding.Shutdown(_runtime);
         FileApiBinding.Shutdown(_runtime);
     }
@@ -264,8 +284,16 @@ internal sealed class DedicatedWorkerScope
             HoldOwner = _owner.HoldPage,
         });
         InstallGlobalScope();
+        XhrBinding.Install(_runtime, _owner.Http, _clientDocument);
         WorkerRealms.RemoveWindowOnlyInterfaces(Realm);
         Generated.DeclarativeMembersGenerated.InstallDedicatedWorker(Realm);
+        if (_start.ServiceWorkers is { } serviceWorkers)
+        {
+            ServiceWorkerFetch.AddWorker(Realm, serviceWorkers);
+            serviceWorkers.Container = ServiceWorkerBinding.InstallWorker(Realm, serviceWorkers, _origin, () => Policies, () => _url,
+                task => _thread.Post(task, null));
+            serviceWorkers.Jobs.AddWorkerClient(serviceWorkers);
+        }
     }
 
     private void InstallGlobalScope()
@@ -384,10 +412,11 @@ internal sealed class DedicatedWorkerScope
         EndBoot();
     }
 
-    // Enables the message queue: each held message becomes a task, and the
+    // Enables the message queues: each held message becomes a task, and the
     // page is released after them.
     private void EndBoot()
     {
+        _start.ServiceWorkers?.Container?.StartMessages();
         var held = _heldMessages ?? [];
         _heldMessages = null;
         foreach (var message in held)
@@ -489,6 +518,7 @@ internal static class WorkerRealms
         MessagingBinding.InstallChannel(runtime);
         PerformanceBinding.InstallWorker(runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => thread.NowMilliseconds, setup.Url);
+        WebSocketBinding.Install(runtime, setup.Http, setup.ClientDocument);
         CryptoBinding.Install(runtime);
         var origin = setup.Origin;
         FileApiBinding.UseBlobUrls(realm, setup.Http.BlobUrls, () => origin);

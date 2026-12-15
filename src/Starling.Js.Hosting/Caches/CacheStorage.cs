@@ -127,6 +127,7 @@ public sealed class CacheItem
         ReferrerValue = request.ReferrerValue,
         ReferrerPolicy = request.ReferrerPolicy,
         Mode = request.Mode,
+        Destination = request.Destination,
         Credentials = request.Credentials,
         Cache = request.Cache,
         Redirect = request.Redirect,

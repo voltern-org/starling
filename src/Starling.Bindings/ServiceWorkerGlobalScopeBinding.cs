@@ -152,12 +152,14 @@ internal sealed partial class ServiceWorkerScope
         _trustedTypes = new TrustedTypePolicyFactory(() => Policies, static _ => { });
         Environment = new ServiceWorkerEnvironment(Realm, jobs, task => thread.Post(task, null))
         {
+            Id = Guid.NewGuid().ToString(),
             StorageKey = registration.StorageKey,
             Origin = _origin,
             Policies = () => Policies.Snapshot(),
             Start = () => start,
             OwnWorker = record,
             CreationUrl = _url,
+            AncestorOrigins = [],
         };
     }
 
@@ -391,7 +393,10 @@ internal sealed partial class ServiceWorkerScope
                         $"Failed to execute 'importScripts': {key} was not imported while the service worker installed.");
                 }
 
-                var client = new FetchClient(_url, _origin, Policies, EnvironmentLocalFiles.Of(realm, _clientDocument), new LiveReferrerPolicy(ReferrerPolicy.Unset));
+                var client = new FetchClient(_url, _origin, Policies, EnvironmentLocalFiles.Of(realm, _clientDocument), new LiveReferrerPolicy(ReferrerPolicy.Unset))
+                {
+                    ServiceWorker = null,
+                };
                 var fetched = WorkerScriptFetch.FetchAsync(_start.Http, url, null, client, WorkerScriptKind.ImportedScript, _thread.Termination)
                     .GetAwaiter().GetResult();
                 if (fetched.IsErr)

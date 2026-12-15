@@ -18,6 +18,10 @@ namespace Starling.Net;
 public sealed record FetchClient(StarlingUrl Url, Origin Origin, CspList Csp, LocalFileGuard LocalFiles, LiveReferrerPolicy ReferrerPolicy)
 {
     public EmbedderPolicy EmbedderPolicy { get; init; }
+
+    /// <summary>The service worker that answers the document's subresource requests, or
+    /// null when none can. It decides at each request whether a worker controls the document.</summary>
+    public required ServiceWorkerFetchHandler? ServiceWorker { get; init; }
 }
 
 /// <summary>A subresource response body.</summary>
@@ -129,10 +133,11 @@ public static class GuardedFetch
     /// <param name="post">The form data an HTTP(S) request sends by POST, or null for a GET.</param>
     /// <param name="client">The document that contains the frame, whose policies check every hop.</param>
     /// <param name="destination">The frame's request destination: <c>iframe</c> or <c>frame</c>.</param>
+    /// <param name="serviceWorker">Asks a service worker for the document, or null when none can answer it.</param>
     /// <param name="ct">Cancels the fetch, which then throws <see cref="OperationCanceledException"/>.</param>
     public static async Task<Result<DocumentBody, string>> FetchDocumentAsync(
         StarlingHttpClient? http, StarlingUrl url, BlobUrlEntry? blobEntry, DocumentPost? post, FetchClient client, RequestDestination destination,
-        CancellationToken ct)
+        ServiceWorkerFetchHandler? serviceWorker, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(client);
@@ -162,7 +167,7 @@ public static class GuardedFetch
 
         var request = Request(url, client, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             RequestMode.Navigate, RequestCredentials.Include, metadata) with
-        { BlobUrlEntry = blobEntry };
+        { BlobUrlEntry = blobEntry, ServiceWorker = serviceWorker };
         if (post is not null && (url.IsHttp || url.IsHttps))
         {
             request.Headers.Set("Content-Type", post.ContentType);
@@ -265,9 +270,11 @@ public static class GuardedFetch
             Cache = RequestCache.Default,
             Integrity = "",
             UnsafeRequest = false,
+            Keepalive = false,
             Metadata = metadata,
             Csp = client.Csp,
             LocalFiles = client.LocalFiles,
+            ServiceWorker = mode == RequestMode.Navigate ? null : client.ServiceWorker,
         };
     }
 

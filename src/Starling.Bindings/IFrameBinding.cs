@@ -68,6 +68,10 @@ public static partial class IFrameBinding
     public sealed class BrowsingContext
     {
         internal FrameContext Context { get; }
+
+        /// <summary>The client id that the frame's navigation in progress reserved for the
+        /// window it creates; null when no navigation reserved one.</summary>
+        internal string? ReservedClientId { get; set; }
         public Element Frame => Context.Frame;
         public Document Document => Context.Document;
         public JsRuntime? Runtime { get; internal set; }
@@ -322,6 +326,15 @@ public static partial class IFrameBinding
         return ctx.WindowObject!;
     }
 
+    /// <summary>The client id of the frame's next window: the one its navigation
+    /// reserved, or a new one. A reserved id is used once.</summary>
+    internal static string TakeClientId(BrowsingContext ctx)
+    {
+        var id = ctx.ReservedClientId ?? Guid.NewGuid().ToString();
+        ctx.ReservedClientId = null;
+        return id;
+    }
+
     private static void EnsureRuntime(BrowsingContext ctx, ParentEnv parent)
     {
         if (ctx.Runtime is not null)
@@ -329,14 +342,18 @@ public static partial class IFrameBinding
             return;
         }
 
-        var state = parent.State.ForFrame(ctx.Context, NavigatorFor(ctx));
         JsRuntime runtime;
+        Js.Hosting.WindowState state;
         if (WindowFactories.TryGetValue(parent.Realm, out var create))
         {
+            // The session's frame window takes the reserved client id. This state only
+            // carries the storage and registrations that nested frames reach through it.
             runtime = create(ctx);
+            state = parent.State.ForFrame(ctx.Context, NavigatorFor(ctx), Guid.NewGuid().ToString());
         }
         else
         {
+            state = parent.State.ForFrame(ctx.Context, NavigatorFor(ctx), TakeClientId(ctx));
             runtime = parent.State.Origin == state.Origin && parent.Realm.OwnerRuntime is { } owner
                 ? owner.CreateRuntimeInSameAgent()
                 : new JsRuntime { SourceCache = ScriptCachePartitions.For(parent.Realm.OwnerRuntime?.SourceCache ?? ParsedSourceCache.Shared, state) };
@@ -527,6 +544,8 @@ public static partial class IFrameBinding
         }
 
         var ctx = EnsureContext(frame);
+        var resultingClientId = Guid.NewGuid().ToString();
+        ctx.ReservedClientId = resultingClientId;
         var parentRuntime = WindowBinding.RuntimeForRealm(parentRealm);
         var loop = WindowEventLoop.For(parentRealm);
         var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
@@ -544,7 +563,7 @@ public static partial class IFrameBinding
             var fetched = Result<DocumentBody, string>.Err("The fetch was aborted.");
             try
             {
-                fetched = await FetchFrameDocumentAsync(client, parentEnv, resolved, blob, post, frame, token).ConfigureAwait(false);
+                fetched = await FetchFrameDocumentAsync(client, parentEnv, resolved, blob, post, frame, resultingClientId, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {

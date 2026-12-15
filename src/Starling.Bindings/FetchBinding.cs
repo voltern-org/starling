@@ -171,9 +171,12 @@ public static class FetchBinding
             Cache = request.Cache,
             Integrity = request.Integrity,
             UnsafeRequest = true,
+            Keepalive = request.Keepalive,
             Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
             Csp = EnvironmentPolicies.ForRequest(realm, document),
             LocalFiles = EnvironmentLocalFiles.Of(realm, document),
+            // The request already went to the service worker before it reached the network.
+            ServiceWorker = null,
         };
 
         // Fetch §2.2.5: a keepalive request is not aborted when its document unloads.
@@ -314,7 +317,7 @@ public static class FetchBinding
 
             settled = true;
             var response = outcome is ServiceWorkerFetchOutcome.Respond respond
-                ? ServiceWorkerFetch.ToWindowResponse(request, respond, clientOrigin, clientPolicy)
+                ? ServiceWorkerFetchOutcome.ToClientResponse(request, respond, clientOrigin, clientPolicy)
                 : Result<FetchResponse, string>.Err(((ServiceWorkerFetchOutcome.NetworkError)outcome).Message);
             if (response.IsErr)
             {

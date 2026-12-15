@@ -229,6 +229,8 @@ internal static partial class WebFetchBindings
             ReferrerValue = referrer,
             ReferrerPolicy = referrerPolicy,
             Mode = mode,
+            // [Fetch] new Request() keeps the destination of an input Request; a URL gives the empty string.
+            Destination = inputRequest?.Destination ?? Net.Csp.RequestDestination.Empty,
             Credentials = credentials,
             Cache = cache,
             Redirect = redirect,
@@ -486,7 +488,27 @@ internal static partial class WebFetchBindings
         return IdlInterfaces.Wrap(realm, InitializeResponse(realm, init, (body, "application/json")));
     }
 
-    private static partial JsValue RequestDestination(JsRealm realm, FetchRequest self, JsObject wrapper) => JsValue.String("");
+    private static partial JsValue RequestDestination(JsRealm realm, FetchRequest self, JsObject wrapper) => JsValue.String(self.Destination switch
+    {
+        Net.Csp.RequestDestination.Empty => "",
+        Net.Csp.RequestDestination.Audio => "audio",
+        Net.Csp.RequestDestination.Embed => "embed",
+        Net.Csp.RequestDestination.Font => "font",
+        Net.Csp.RequestDestination.Frame => "frame",
+        Net.Csp.RequestDestination.IFrame => "iframe",
+        Net.Csp.RequestDestination.Image => "image",
+        Net.Csp.RequestDestination.Manifest => "manifest",
+        Net.Csp.RequestDestination.Object => "object",
+        Net.Csp.RequestDestination.Script => "script",
+        Net.Csp.RequestDestination.SharedWorker => "sharedworker",
+        Net.Csp.RequestDestination.Style => "style",
+        Net.Csp.RequestDestination.Track => "track",
+        Net.Csp.RequestDestination.Video => "video",
+        Net.Csp.RequestDestination.Worker => "worker",
+        Net.Csp.RequestDestination.Document => "document",
+        Net.Csp.RequestDestination.Json => "json",
+        _ => throw new InvalidOperationException($"Unknown request destination {self.Destination}."),
+    });
 
     private static partial JsValue RequestReferrerPolicy(JsRealm realm, FetchRequest self, JsObject wrapper) =>
         JsValue.String(FetchKeywords.Of(self.ReferrerPolicy));
@@ -518,6 +540,7 @@ internal static partial class WebFetchBindings
             ReferrerValue = self.ReferrerValue,
             ReferrerPolicy = self.ReferrerPolicy,
             Mode = self.Mode,
+            Destination = self.Destination,
             Credentials = self.Credentials,
             Cache = self.Cache,
             Redirect = self.Redirect,

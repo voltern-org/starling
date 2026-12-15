@@ -642,6 +642,45 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     internal void UseDocumentResponse(StarlingUrl url, byte[] body) => _documentResponse = (url, body);
 
     // metadata gives the request destination that CSP and the network see; accept is the Accept header.
+    // The request of an element's subresource fetch over the network. `range` is a `Range` header value, which
+    // [Fetch] lets a user agent add to a no-cors request too, or null for the whole resource.
+    private NetworkRequest SubresourceRequest(StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, RequestMetadata metadata,
+        string accept, string? range)
+    {
+        var headers = new HttpHeaders();
+        headers.Set("Accept", accept);
+        if (range is not null)
+        {
+            headers.Set("Range", range);
+        }
+
+        return new NetworkRequest
+        {
+            Method = "GET",
+            Url = url,
+            BlobUrlEntry = null,
+            Headers = headers,
+            Body = null,
+            Origin = _client.Origin,
+            Referrer = _client.Url is { IsHttp: true } or { IsHttps: true } ? _client.Url : null,
+            ReferrerPolicy = referrerPolicy,
+            EmbedderPolicy = _client.EmbedderPolicy,
+            // HTML §2.5.4 "create a potential-CORS request".
+            Mode = cors == ImageCorsMode.NoCors ? RequestMode.NoCors : RequestMode.Cors,
+            Trigger = RequestTrigger.Page,
+            Credentials = cors == ImageCorsMode.Anonymous ? RequestCredentials.SameOrigin : RequestCredentials.Include,
+            Redirect = RequestRedirect.Follow,
+            Cache = RequestCache.Default,
+            Integrity = "",
+            UnsafeRequest = false,
+            Keepalive = false,
+            Metadata = metadata,
+            Csp = _client.Csp,
+            LocalFiles = _client.LocalFiles,
+            ServiceWorker = _client.ServiceWorker,
+        };
+    }
+
     private async Task<(byte[] Bytes, bool CorsSameOrigin, StarlingUrl ResponseUrl)?> ReadAsync(
         StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, RequestMetadata metadata, string accept, CancellationToken ct)
     {
@@ -694,31 +733,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         }
 
         _sharedHttp ??= _httpFactory();
-        var headers = new HttpHeaders();
-        headers.Set("Accept", accept);
-        var request = new NetworkRequest
-        {
-            Method = "GET",
-            Url = url,
-            BlobUrlEntry = null,
-            Headers = headers,
-            Body = null,
-            Origin = _client.Origin,
-            Referrer = _client.Url is { IsHttp: true } or { IsHttps: true } ? _client.Url : null,
-            ReferrerPolicy = referrerPolicy,
-            EmbedderPolicy = _client.EmbedderPolicy,
-            // HTML §2.5.4 "create a potential-CORS request".
-            Mode = cors == ImageCorsMode.NoCors ? RequestMode.NoCors : RequestMode.Cors,
-            Trigger = RequestTrigger.Page,
-            Credentials = cors == ImageCorsMode.Anonymous ? RequestCredentials.SameOrigin : RequestCredentials.Include,
-            Redirect = RequestRedirect.Follow,
-            Cache = RequestCache.Default,
-            Integrity = "",
-            UnsafeRequest = false,
-            Metadata = metadata,
-            Csp = _client.Csp,
-            LocalFiles = _client.LocalFiles,
-        };
+        var request = SubresourceRequest(url, cors, referrerPolicy, metadata, accept, range: null);
         var response = await _sharedHttp.FetchSubresourceAsync(request, _limits.MaxResponseBytes, ct).ConfigureAwait(false);
         if (response.IsErr)
         {

@@ -448,9 +448,11 @@ internal static partial class WebXhrBindings
             Cache = RequestCache.Default,
             Integrity = "",
             UnsafeRequest = true,
+            Keepalive = false,
             Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
             Csp = EnvironmentPolicies.ForRequest(realm, x.Document),
             LocalFiles = EnvironmentLocalFiles.Of(realm, x.Document),
+            ServiceWorker = ServiceWorkerFetch.ForRealm(realm),
         };
 
         var cts = new CancellationTokenSource();

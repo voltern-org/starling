@@ -17,6 +17,7 @@ public sealed class FrameContext
         TargetName = frame.GetAttribute("name") ?? "";
         Document = BuildBlankDocument();
         Document.ApplySandboxingFlags(sandboxingFlags);
+        Document.InitializeVisibilityState(frame.OwnerDocument?.VisibilityState ?? DocumentVisibilityState.Visible);
         DocumentUrl = "about:blank";
         Document.SetUrl(AboutBlank, frame.OwnerDocument?.BaseUrl);
         Containers.AddOrUpdate(Document, this);
@@ -76,6 +77,7 @@ public sealed class FrameContext
 
         OpaqueOrigin = opaqueOrigin;
         document.ApplySandboxingFlags(sandboxingFlags);
+        document.InitializeVisibilityState(Frame.OwnerDocument?.VisibilityState ?? DocumentVisibilityState.Visible);
         // An about:blank or about:srcdoc document takes the container's base URL as its about base URL.
         document.SetUrl(Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : AboutBlank, Frame.OwnerDocument?.BaseUrl);
         Document = document;

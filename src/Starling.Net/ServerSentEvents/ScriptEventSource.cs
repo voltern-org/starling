@@ -47,6 +47,7 @@ public sealed class ScriptEventSource
     private readonly StarlingUrl _url;
     private readonly CancellationTokenSource _closed = new();
     private FetchReferrer _referrer = new(null, ReferrerPolicy.Unset);
+    private ServiceWorkerFetchHandler? _serviceWorker;
     private EventSourceReadyState _state = EventSourceReadyState.Connecting;
 
     // Read and written only by the network loop.
@@ -82,9 +83,12 @@ public sealed class ScriptEventSource
     /// <paramref name="localFiles"/> its local file guard and <paramref name="referrer"/>
     /// its URL and referrer policy. <paramref name="dispatch"/> runs in posted tasks and fires the event on
     /// the script object.</summary>
-    public void Connect(ScriptTaskHost host, Origin origin, CspList csp, LocalFileGuard localFiles, FetchReferrer referrer, Action<EventSourceEvent> dispatch)
+    public void Connect(ScriptTaskHost host, Origin origin, CspList csp, LocalFileGuard localFiles, FetchReferrer referrer,
+        ServiceWorkerFetchHandler serviceWorker, Action<EventSourceEvent> dispatch)
     {
         ArgumentNullException.ThrowIfNull(referrer);
+        ArgumentNullException.ThrowIfNull(serviceWorker);
+        _serviceWorker = serviceWorker;
         _referrer = referrer;
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(origin);
@@ -313,9 +317,11 @@ public sealed class ScriptEventSource
             Cache = RequestCache.NoStore,
             Integrity = "",
             UnsafeRequest = false,
+            Keepalive = false,
             Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
             Csp = csp,
             LocalFiles = localFiles,
+            ServiceWorker = _serviceWorker,
         }, ct).ConfigureAwait(false);
         if (result.IsErr)
         {

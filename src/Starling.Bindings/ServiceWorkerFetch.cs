@@ -1,103 +1,176 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using Starling.Dom;
+using Starling.Js.Hosting;
 using Starling.Js.Hosting.Caches;
+using Starling.Js.Hosting.Workers;
 using Starling.Js.Runtime;
-using Starling.Net;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Url;
 
+using StarlingUrl = global::Starling.Url.Url;
+
 namespace Starling.Bindings;
 
-/// <summary>A controlled window's request on its way to a service worker: a copy
-/// of the request with immutable headers, its body, and the window's client id.</summary>
-internal sealed record ServiceWorkerFetchRequest(FetchRequest Request, ReadOnlyMemory<byte>? Body, string ClientId);
+/// <summary>A request on its way to a service worker: a copy of the request with
+/// immutable headers, its body, the id of the client that made it, and the id
+/// reserved for the client a navigation or worker script creates. Each id is empty
+/// when there is none.</summary>
+internal sealed record ServiceWorkerFetchRequest(FetchRequest Request, ReadOnlyMemory<byte>? Body, string ClientId, string ResultingClientId);
 
-/// <summary>What a service worker's <c>fetch</c> handler decided (Service Workers "Handle Fetch").</summary>
-internal abstract record ServiceWorkerFetchOutcome
+/// <summary>The client side of fetch interception: the handlers that send a
+/// window's requests and a host's navigations to service workers.</summary>
+public static class ServiceWorkerFetch
 {
-    private ServiceWorkerFetchOutcome()
+    private static readonly Task<ServiceWorkerFetchOutcome> NotHandled = Task.FromResult<ServiceWorkerFetchOutcome>(new ServiceWorkerFetchOutcome.Fallback());
+    private static readonly ConditionalWeakTable<JsRealm, DedicatedWorkerServiceWorkers> Workers = [];
+
+    /// <summary>The handler for subresource requests of <paramref name="document"/>'s
+    /// window. It sends a request to the window's controller, if the window has one
+    /// when the request starts.</summary>
+    public static ServiceWorkerFetchHandler ForDocument(Document document)
     {
+        ArgumentNullException.ThrowIfNull(document);
+        return (request, body) => Intercept(ServiceWorkerBinding.ContainerFor(document), request, body);
     }
 
-    /// <summary>No handler called <c>respondWith()</c>: the request goes to the network.</summary>
-    public sealed record Fallback : ServiceWorkerFetchOutcome;
+    /// <summary>The handler for requests of the window <paramref name="realm"/>, such
+    /// as <c>XMLHttpRequest</c>. A realm without a container never has a controller.</summary>
+    internal static ServiceWorkerFetchHandler ForRealm(JsRealm realm) =>
+        (request, body) => Intercept(realm, request, body);
 
-    /// <summary>The handler canceled the event or its response promise failed.</summary>
-    public sealed record NetworkError(string Message) : ServiceWorkerFetchOutcome;
+    /// <summary>Sends the requests of the dedicated worker <paramref name="realm"/> to
+    /// the service worker that <paramref name="client"/> names.</summary>
+    internal static void AddWorker(JsRealm realm, DedicatedWorkerServiceWorkers client) => Workers.AddOrUpdate(realm, client);
 
-    /// <summary>The response the handler gave, with immutable headers and its whole body.</summary>
-    public sealed record Respond(FetchResponse Response, ReadOnlyMemory<byte>? Body) : ServiceWorkerFetchOutcome;
-}
-
-/// <summary>The window side of fetch interception.</summary>
-internal static class ServiceWorkerFetch
-{
-    private static readonly Task<ServiceWorkerFetchOutcome> NotControlled = Task.FromResult<ServiceWorkerFetchOutcome>(new ServiceWorkerFetchOutcome.Fallback());
-
-    /// <summary>Starts Service Workers "Handle Fetch" for a request of
-    /// <paramref name="realm"/>. Falls back at once when no service worker
-    /// controls the window or the request does not go to HTTP(S).</summary>
-    public static Task<ServiceWorkerFetchOutcome> Intercept(JsRealm realm, FetchRequest request, ReadOnlyMemory<byte>? body)
+    /// <summary>The handler for the top-level navigations of a host whose service
+    /// worker registrations are <paramref name="registry"/>. A navigation goes to the
+    /// active worker of the registration whose scope matches its URL.
+    /// <paramref name="resultingClientId"/> is the id the navigation reserved for the
+    /// window it creates.</summary>
+    public static ServiceWorkerFetchHandler ForNavigation(ServiceWorkerRegistry registry, string resultingClientId)
     {
-        if (ServiceWorkerBinding.ContainerFor(realm) is not { Closed: false, ControllerRecord: { } controller } container
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(resultingClientId);
+        return (request, body) =>
+        {
+            var url = request.ParsedUrl;
+            if ((!url.IsHttp && !url.IsHttps) || StorageKey.For(Origin.Of(url), url) is not { } key || registry.Match(key, url) is not { } registration)
+            {
+                return NotHandled;
+            }
+
+            var copy = new ServiceWorkerFetchRequest(CacheItem.CopyOf(request), body?.ToArray(), "", resultingClientId);
+            return Task.Run(() => ServiceWorkerJobs.For(registry).HandleNavigationAsync(registration, copy));
+        };
+    }
+
+    /// <summary>Starts Service Workers "Handle Fetch" for a request of the window
+    /// <paramref name="realm"/>. Falls back at once when no service worker
+    /// controls the window.</summary>
+    internal static Task<ServiceWorkerFetchOutcome> Intercept(JsRealm realm, FetchRequest request, ReadOnlyMemory<byte>? body) =>
+        Workers.TryGetValue(realm, out var worker)
+            ? worker.Subresource(request, body)
+            : Intercept(ServiceWorkerBinding.ContainerFor(realm), request, body);
+
+    private static Task<ServiceWorkerFetchOutcome> Intercept(ServiceWorkerContainerHandle? container, FetchRequest request, ReadOnlyMemory<byte>? body)
+    {
+        if (container is not { Closed: false, ControllerRecord: { } controller }
             || (!request.ParsedUrl.IsHttp && !request.ParsedUrl.IsHttps))
         {
-            return NotControlled;
+            return NotHandled;
         }
 
         var environment = container.Environment;
-        var copy = new ServiceWorkerFetchRequest(CacheItem.CopyOf(request), body?.ToArray(), environment.Id);
+        var copy = new ServiceWorkerFetchRequest(CacheItem.CopyOf(request), body?.ToArray(), environment.Id, "");
         var start = environment.Start();
         return Task.Run(() => environment.Jobs.HandleFetchAsync(controller, start, copy));
     }
+}
 
-    /// <summary>Fetch "HTTP fetch" step 5, after a service worker responded: the
-    /// response the window's script gets, or the reason it is a network error.
-    /// <paramref name="origin"/> and <paramref name="policy"/> are the window's, for
-    /// the cross-origin resource policy check of an opaque response.</summary>
-    public static Common.Result<FetchResponse, string> ToWindowResponse(FetchRequest request, ServiceWorkerFetchOutcome.Respond outcome,
-        Origin origin, EmbedderPolicy policy)
+/// <summary>The service worker side of one dedicated worker client. Its script
+/// request goes to the registration whose scope matches the script URL, whose
+/// active worker then controls the worker. A <c>blob:</c> worker keeps its
+/// owner's controller.</summary>
+/// <param name="owner">The environment of the window that creates the worker. A stopped
+/// service worker starts with the window's resources.</param>
+/// <param name="inherited">The owner's controller, for a <c>blob:</c> worker; null otherwise.</param>
+/// <param name="url">The worker's script URL, which <c>Client.url</c> reports.</param>
+/// <param name="storageKey">The worker's storage key; null for a <c>data:</c> worker, which no service worker lists.</param>
+internal sealed class DedicatedWorkerServiceWorkers(ServiceWorkerEnvironment owner, ServiceWorkerRecord? inherited, StarlingUrl url,
+    StorageKey? storageKey)
+{
+    private ServiceWorkerRecord? _controller = inherited;
+
+    /// <summary>The worker's client id, which its fetch events carry.</summary>
+    public string ClientId { get; } = Guid.NewGuid().ToString();
+
+    public StarlingUrl Url { get; } = url;
+
+    public StorageKey? StorageKey { get; } = storageKey;
+
+    public ServiceWorkerJobs Jobs => owner.Jobs;
+
+    /// <summary>The service worker that controls the worker, or null.</summary>
+    public ServiceWorkerRecord? Controller => Volatile.Read(ref _controller);
+
+    /// <summary>The worker's <c>navigator.serviceWorker</c>. Set on the worker's
+    /// thread before the worker becomes a client.</summary>
+    public ServiceWorkerContainerHandle? Container { get; set; }
+
+    /// <summary>What starts a service worker that the worker needs: its owner's.</summary>
+    public ServiceWorkerStart? Start() => owner.Start();
+
+    /// <summary>Service Workers "Claim" or activation: <paramref name="worker"/>
+    /// controls the worker, which fires <c>controllerchange</c>.</summary>
+    public void SetController(ServiceWorkerRecord worker)
     {
-        var response = outcome.Response;
-        if (response.Type == ResponseType.Error)
+        Volatile.Write(ref _controller, worker);
+        if (Container is { } container)
         {
-            return Fail("the service worker responded with Response.error()");
+            container.Environment.Post(() => container.ChangeController(worker));
         }
-
-        if (request.Mode != RequestMode.NoCors && response.Type == ResponseType.Opaque)
-        {
-            return Fail($"the service worker responded with an opaque response to a {request.Mode} request");
-        }
-
-        if (request.Redirect != RequestRedirect.Manual && response.Type == ResponseType.OpaqueRedirect)
-        {
-            return Fail("the service worker responded with an opaque redirect to a request that does not use manual redirects");
-        }
-
-        if (request.Redirect != RequestRedirect.Follow && response.UrlList.Count > 1)
-        {
-            return Fail("the service worker responded with a redirected response to a request that does not follow redirects");
-        }
-
-        if (response.Opaque is { } opaque && opaque.UrlList.Count > 0
-            && !StarlingHttpClient.AllowsResource(origin, opaque.UrlList[^1], opaque.Headers, policy, opaque.RequestIncludesCredentials))
-        {
-            return Fail("the Cross-Origin-Resource-Policy of the service worker's response blocks this page");
-        }
-
-        // Fetch "main fetch": a response without URLs takes the request's URL.
-        var headers = response.Headers.Clone();
-        headers.Guard = HeadersGuard.Immutable;
-        return Common.Result<FetchResponse, string>.Ok(new FetchResponse
-        {
-            Type = response.Type,
-            Status = response.Status,
-            StatusText = response.StatusText,
-            Headers = headers,
-            UrlList = response.UrlList.Count == 0 ? [request.ParsedUrl] : response.UrlList,
-            Opaque = response.Opaque,
-        });
     }
 
-    private static Common.Result<FetchResponse, string> Fail(string message) => Common.Result<FetchResponse, string>.Err(message);
+    /// <summary>Service Workers "Handle Fetch" for the worker's script: a non-subresource
+    /// request, matched by its URL.</summary>
+    public Task<ServiceWorkerFetchOutcome> MainScript(FetchRequest request, ReadOnlyMemory<byte>? body)
+    {
+        var url = request.ParsedUrl;
+        if ((!url.IsHttp && !url.IsHttps) || StorageKey.For(Origin.Of(url), url) is not { } key
+            || owner.Jobs.Registry.Match(key, url) is not { } registration)
+        {
+            return Task.FromResult<ServiceWorkerFetchOutcome>(new ServiceWorkerFetchOutcome.Fallback());
+        }
+
+        ServiceWorkerRecord? active;
+        lock (owner.Jobs.Registry.Lock)
+        {
+            active = registration.Active;
+        }
+
+        if (active is null)
+        {
+            return Task.FromResult<ServiceWorkerFetchOutcome>(new ServiceWorkerFetchOutcome.Fallback());
+        }
+
+        Volatile.Write(ref _controller, active);
+        return Send(active, request, body, "", ClientId);
+    }
+
+    /// <summary>Service Workers "Handle Fetch" for the worker's own requests, such as
+    /// <c>fetch()</c> and <c>importScripts()</c>: they go to its controller.</summary>
+    public Task<ServiceWorkerFetchOutcome> Subresource(FetchRequest request, ReadOnlyMemory<byte>? body) =>
+        Volatile.Read(ref _controller) is { } controller && (request.ParsedUrl.IsHttp || request.ParsedUrl.IsHttps)
+            ? Send(controller, request, body, ClientId, "")
+            : Task.FromResult<ServiceWorkerFetchOutcome>(new ServiceWorkerFetchOutcome.Fallback());
+
+    private Task<ServiceWorkerFetchOutcome> Send(ServiceWorkerRecord worker, FetchRequest request, ReadOnlyMemory<byte>? body, string clientId,
+        string resultingClientId)
+    {
+        var copy = new ServiceWorkerFetchRequest(CacheItem.CopyOf(request), body?.ToArray(), clientId, resultingClientId);
+        var start = Start();
+        return Task.Run(() => owner.Jobs.HandleFetchAsync(worker, start, copy));
+    }
 }

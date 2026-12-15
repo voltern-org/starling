@@ -84,6 +84,7 @@ public sealed partial class StarlingEngine
             _locks, history, _indexedDb, _caches, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetched.Timing },
             _serviceWorkers)
         {
+            ClientId = fetched.ClientId,
             RequestNavigation = options.NavigationRequested,
             RequestTab = options.OpenTab is { } open ? (name, load, background) =>
             {
@@ -122,6 +123,7 @@ public sealed partial class StarlingEngine
         return new FetchClient(url, windowState.Origin, csp, guard, DocumentReferrers.LivePolicyOf(doc))
         {
             EmbedderPolicy = fetched.EmbedderPolicy,
+            ServiceWorker = Bindings.ServiceWorkerFetch.ForDocument(doc),
         };
     }
 

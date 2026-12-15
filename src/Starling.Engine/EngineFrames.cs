@@ -376,6 +376,7 @@ public sealed partial class StarlingEngine
                     Js.Hosting.DocumentReferrers.LivePolicyOf(document))
                 {
                     EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(document),
+                    ServiceWorker = Bindings.ServiceWorkerFetch.ForDocument(document),
                 };
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
                     engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1, owner._pixels), owner._pixels);
