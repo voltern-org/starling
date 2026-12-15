@@ -3016,6 +3016,8 @@ internal static class DeclarativeMembersGenerated
         "TreeWalker",
         "UIEvent",
         "UserActivation",
+        "VTTCue",
+        "VTTRegion",
         "ValidityState",
         "VideoTrack",
         "VideoTrackList",

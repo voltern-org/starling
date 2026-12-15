@@ -210,6 +210,13 @@ public static partial class HtmlMediaElements
         public (double Ms, double Position)? Clock { get; set; }
 
         public double LastTimeUpdateMs { get; set; }
+
+        // The position at the last run of "time marches on", or null before the first run.
+        public double? LastCueTime { get; set; }
+
+        public bool PendingTextTrackChange { get; set; }
+
+        public List<TextTrackCue> NewlyIntroducedCues { get; } = [];
     }
 
     /// <summary>Installs the host for media elements of <paramref name="document"/>, or removes it when
@@ -426,6 +433,7 @@ public static partial class HtmlMediaElements
             AddPlayed(state, state.Position, next);
             state.Position = next;
             changed = true;
+            TimeMarchesOn(element, state, host, state.PlaybackRate > 0);
             if (media.IsComplete && next >= media.Duration && state.PlaybackRate > 0)
             {
                 ReachEnd(element, state, host);
@@ -724,7 +732,7 @@ public static partial class HtmlMediaElements
             if (state.Paused && state.CanAutoplay && element.HasAttribute("autoplay"))
             {
                 state.Paused = false;
-                state.ShowPoster = false;
+                ShowPosterOff(element, state, host);
                 Queue(host, element, "play");
                 NotifyPlaying(element, state, host);
             }
@@ -882,6 +890,7 @@ public static partial class HtmlMediaElements
             SetMedia(element, state, null);
             ForgetTracks(element);
             state.ReadyState = HaveNothing;
+            DeactivateCues(element, state);
             if (!state.Paused)
             {
                 state.Paused = true;
@@ -1211,7 +1220,7 @@ public static partial class HtmlMediaElements
         if (state.Paused)
         {
             state.Paused = false;
-            state.ShowPoster = false;
+            ShowPosterOff(element, state, host);
             Queue(host, element, "play");
             if (state.ReadyState <= HaveCurrentData)
             {
@@ -1289,6 +1298,7 @@ public static partial class HtmlMediaElements
             media.RequestData(target);
         }
 
+        TimeMarchesOn(element, state, host, monotonic: false);
         UpdateReadiness(element, state, host);
     }
 
@@ -1301,6 +1311,7 @@ public static partial class HtmlMediaElements
         }
 
         state.SeekPending = false;
+        TimeMarchesOn(element, state, host, monotonic: false);
         var generation = state.Generation;
         host.Tasks.Enqueue(new MediaTask(element, "timeupdate", () =>
         {
@@ -1482,6 +1493,8 @@ public static class HtmlMediaElementMembers
         public MediaError? MediaElementError => HtmlMediaElements.ErrorOf(element);
 
         public AudioTrackList MediaAudioTracks => HtmlMediaElements.AudioTracks(element);
+
+        public TextTrackList MediaTextTracks => HtmlMediaElements.TextTracks(element);
 
         public string MediaCurrentSrc => HtmlMediaElements.CurrentSrc(element);
 

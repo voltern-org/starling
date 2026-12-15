@@ -25,9 +25,17 @@ internal static partial class MediaBindings
         InstallAudioTrack(realm);
         InstallAudioTrackList(realm);
         InstallTrackEvent(realm);
+        InstallTextTrackList(realm);
+        InstallTextTrack(realm);
+        InstallTextTrackCueList(realm);
+        InstallTextTrackCue(realm);
+        InstallVTTCue(realm);
+        InstallVTTRegion(realm);
         InstallHTMLMediaElement(realm);
         InstallHTMLVideoElement(realm);
         IdlInterfaces.RegisterWrapper<AudioTrackList>(realm, (proto, self) => AudioTrackListProperties.Wrap(realm, proto, self));
+        IdlInterfaces.RegisterWrapper<TextTrackList>(realm, (proto, self) => TextTrackListProperties.Wrap(realm, proto, self));
+        IdlInterfaces.RegisterWrapper<TextTrackCueList>(realm, (proto, self) => TextTrackCueListProperties.Wrap(realm, proto, self));
     }
 
     private static void InstallMediaError(JsRealm realm)
@@ -97,6 +105,195 @@ internal static partial class MediaBindings
         var prototype = IdlInterfaces.DefineConstructible<TrackEvent>(realm, "TrackEvent", "Event", 1, args => ConstructTrackEvent(realm, args));
         IdlInterfaces.Getter(realm, prototype, "track", thisValue =>
             TrackEventTrack(realm, IdlMarshal.Receiver<TrackEvent>(realm, thisValue, "TrackEvent", "track"), thisValue.AsObject));
+    }
+
+    private static void InstallTextTrackList(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<TextTrackList>(realm, "TextTrackList", IdlInterfaces.OptionalParent(realm, "EventTarget"));
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<TextTrackList>(realm, thisValue, "TextTrackList", "length").Length)));
+        IdlInterfaces.Operation(realm, prototype, "getTrackById", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<TextTrackList>(realm, thisValue, "TextTrackList", "getTrackById");
+            IdlMarshal.RequireArguments(realm, args, 1, "TextTrackList", "getTrackById");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.GetTrackById(arg0));
+        });
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallTextTrack(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<TextTrack>(realm, "TextTrack", IdlInterfaces.OptionalParent(realm, "EventTarget"));
+        IdlInterfaces.Getter(realm, prototype, "kind", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<TextTrack>(realm, thisValue, "TextTrack", "kind").Kind switch { TextTrackKind.Subtitles => "subtitles", TextTrackKind.Captions => "captions", TextTrackKind.Descriptions => "descriptions", TextTrackKind.Chapters => "chapters", TextTrackKind.Metadata => "metadata", _ => throw new InvalidOperationException("Invalid TextTrackKind.") }));
+        IdlInterfaces.Getter(realm, prototype, "label", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<TextTrack>(realm, thisValue, "TextTrack", "label").Label));
+        IdlInterfaces.Getter(realm, prototype, "language", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<TextTrack>(realm, thisValue, "TextTrack", "language").Language));
+        IdlInterfaces.Getter(realm, prototype, "id", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<TextTrack>(realm, thisValue, "TextTrack", "id").TextTrackId));
+        IdlInterfaces.Getter(realm, prototype, "inBandMetadataTrackDispatchType", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<TextTrack>(realm, thisValue, "TextTrack", "inBandMetadataTrackDispatchType").InBandMetadataTrackDispatchType));
+        IdlInterfaces.Accessor(realm, prototype, "mode", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<TextTrack>(realm, thisValue, "TextTrack", "mode").Mode switch { TextTrackMode.Disabled => "disabled", TextTrackMode.Hidden => "hidden", TextTrackMode.Showing => "showing", _ => throw new InvalidOperationException("Invalid TextTrackMode.") }), (thisValue, value) =>
+        {
+            var self = IdlMarshal.Receiver<TextTrack>(realm, thisValue, "TextTrack", "mode");
+            switch (IdlMarshal.ToDomString(realm, value))
+            {
+                case "disabled":
+                    self.Mode = TextTrackMode.Disabled;
+                    break;
+                case "hidden":
+                    self.Mode = TextTrackMode.Hidden;
+                    break;
+                case "showing":
+                    self.Mode = TextTrackMode.Showing;
+                    break;
+            }
+        });
+        IdlInterfaces.Getter(realm, prototype, "cues", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<TextTrack>(realm, thisValue, "TextTrack", "cues").CueList));
+        IdlInterfaces.Getter(realm, prototype, "activeCues", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<TextTrack>(realm, thisValue, "TextTrack", "activeCues").ActiveCues));
+        IdlInterfaces.Operation(realm, prototype, "addCue", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<TextTrack>(realm, thisValue, "TextTrack", "addCue");
+            IdlMarshal.RequireArguments(realm, args, 1, "TextTrack", "addCue");
+            var arg0 = IdlMarshal.ToInterface<TextTrackCue>(realm, IdlMarshal.Argument(args, 0), "TextTrackCue");
+            self.AddCue(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "removeCue", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<TextTrack>(realm, thisValue, "TextTrack", "removeCue");
+            IdlMarshal.RequireArguments(realm, args, 1, "TextTrack", "removeCue");
+            var arg0 = IdlMarshal.ToInterface<TextTrackCue>(realm, IdlMarshal.Argument(args, 0), "TextTrackCue");
+            self.RemoveCue(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Getter(realm, prototype, "sourceBuffer", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<TextTrack>(realm, thisValue, "TextTrack", "sourceBuffer").SourceBuffer));
+    }
+
+    private static void InstallTextTrackCueList(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<TextTrackCueList>(realm, "TextTrackCueList", null);
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<TextTrackCueList>(realm, thisValue, "TextTrackCueList", "length").Length)));
+        IdlInterfaces.Operation(realm, prototype, "getCueById", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<TextTrackCueList>(realm, thisValue, "TextTrackCueList", "getCueById");
+            IdlMarshal.RequireArguments(realm, args, 1, "TextTrackCueList", "getCueById");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.GetCueById(arg0));
+        });
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallTextTrackCue(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<TextTrackCue>(realm, "TextTrackCue", IdlInterfaces.OptionalParent(realm, "EventTarget"));
+        IdlInterfaces.Getter(realm, prototype, "track", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<TextTrackCue>(realm, thisValue, "TextTrackCue", "track").Track));
+        IdlInterfaces.Accessor(realm, prototype, "id", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<TextTrackCue>(realm, thisValue, "TextTrackCue", "id").CueId), (thisValue, value) => IdlMarshal.Receiver<TextTrackCue>(realm, thisValue, "TextTrackCue", "id").CueId = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "startTime", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<TextTrackCue>(realm, thisValue, "TextTrackCue", "startTime").StartTime), (thisValue, value) => IdlMarshal.Receiver<TextTrackCue>(realm, thisValue, "TextTrackCue", "startTime").StartTime = IdlMarshal.ToDouble(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "endTime", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<TextTrackCue>(realm, thisValue, "TextTrackCue", "endTime").EndTime), (thisValue, value) => IdlMarshal.Receiver<TextTrackCue>(realm, thisValue, "TextTrackCue", "endTime").EndTime = AbstractOperations.ToNumber(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "pauseOnExit", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<TextTrackCue>(realm, thisValue, "TextTrackCue", "pauseOnExit").PauseOnExit), (thisValue, value) => IdlMarshal.Receiver<TextTrackCue>(realm, thisValue, "TextTrackCue", "pauseOnExit").PauseOnExit = JsValue.ToBoolean(value));
+    }
+
+    private static void InstallVTTCue(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<VttCue>(realm, "VTTCue", "TextTrackCue", 3, args => ConstructVTTCue(realm, args));
+        IdlInterfaces.Accessor(realm, prototype, "region", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "region").Region), (thisValue, value) => IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "region").Region = IdlMarshal.ToNullableInterface<VttRegion>(realm, value, "VTTRegion"));
+        IdlInterfaces.Accessor(realm, prototype, "vertical", thisValue =>
+            GetVTTCueVertical(realm, IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "vertical"), thisValue.AsObject), (thisValue, value) =>
+            SetVTTCueVertical(realm, IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "vertical"), thisValue.AsObject, value));
+        IdlInterfaces.Accessor(realm, prototype, "snapToLines", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "snapToLines").SnapToLines), (thisValue, value) => IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "snapToLines").SnapToLines = JsValue.ToBoolean(value));
+        IdlInterfaces.Accessor(realm, prototype, "line", thisValue =>
+            GetVTTCueLine(realm, IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "line"), thisValue.AsObject), (thisValue, value) =>
+            SetVTTCueLine(realm, IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "line"), thisValue.AsObject, value));
+        IdlInterfaces.Accessor(realm, prototype, "lineAlign", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "lineAlign").LineAlign switch { LineAlignSetting.Start => "start", LineAlignSetting.Center => "center", LineAlignSetting.End => "end", _ => throw new InvalidOperationException("Invalid LineAlignSetting.") }), (thisValue, value) =>
+        {
+            var self = IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "lineAlign");
+            switch (IdlMarshal.ToDomString(realm, value))
+            {
+                case "start":
+                    self.LineAlign = LineAlignSetting.Start;
+                    break;
+                case "center":
+                    self.LineAlign = LineAlignSetting.Center;
+                    break;
+                case "end":
+                    self.LineAlign = LineAlignSetting.End;
+                    break;
+            }
+        });
+        IdlInterfaces.Accessor(realm, prototype, "position", thisValue =>
+            GetVTTCuePosition(realm, IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "position"), thisValue.AsObject), (thisValue, value) =>
+            SetVTTCuePosition(realm, IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "position"), thisValue.AsObject, value));
+        IdlInterfaces.Accessor(realm, prototype, "positionAlign", thisValue =>
+            GetVTTCuePositionAlign(realm, IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "positionAlign"), thisValue.AsObject), (thisValue, value) =>
+            SetVTTCuePositionAlign(realm, IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "positionAlign"), thisValue.AsObject, value));
+        IdlInterfaces.Accessor(realm, prototype, "size", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "size").Size), (thisValue, value) => IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "size").Size = IdlMarshal.ToDouble(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "align", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "align").Align switch { AlignSetting.Start => "start", AlignSetting.Center => "center", AlignSetting.End => "end", AlignSetting.Left => "left", AlignSetting.Right => "right", _ => throw new InvalidOperationException("Invalid AlignSetting.") }), (thisValue, value) =>
+        {
+            var self = IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "align");
+            switch (IdlMarshal.ToDomString(realm, value))
+            {
+                case "start":
+                    self.Align = AlignSetting.Start;
+                    break;
+                case "center":
+                    self.Align = AlignSetting.Center;
+                    break;
+                case "end":
+                    self.Align = AlignSetting.End;
+                    break;
+                case "left":
+                    self.Align = AlignSetting.Left;
+                    break;
+                case "right":
+                    self.Align = AlignSetting.Right;
+                    break;
+            }
+        });
+        IdlInterfaces.Accessor(realm, prototype, "text", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "text").Text), (thisValue, value) => IdlMarshal.Receiver<VttCue>(realm, thisValue, "VTTCue", "text").Text = IdlMarshal.ToDomString(realm, value));
+    }
+
+    private static void InstallVTTRegion(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<VttRegion>(realm, "VTTRegion", null, 0, args =>
+        {
+            return () => new VttRegion();
+        });
+        IdlInterfaces.Accessor(realm, prototype, "id", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "id").RegionId), (thisValue, value) => IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "id").RegionId = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "width", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "width").Width), (thisValue, value) => IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "width").Width = IdlMarshal.ToDouble(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "lines", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "lines").Lines)), (thisValue, value) => IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "lines").Lines = IdlMarshal.ToUnsignedLong(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "regionAnchorX", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "regionAnchorX").RegionAnchorX), (thisValue, value) => IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "regionAnchorX").RegionAnchorX = IdlMarshal.ToDouble(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "regionAnchorY", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "regionAnchorY").RegionAnchorY), (thisValue, value) => IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "regionAnchorY").RegionAnchorY = IdlMarshal.ToDouble(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "viewportAnchorX", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "viewportAnchorX").ViewportAnchorX), (thisValue, value) => IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "viewportAnchorX").ViewportAnchorX = IdlMarshal.ToDouble(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "viewportAnchorY", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "viewportAnchorY").ViewportAnchorY), (thisValue, value) => IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "viewportAnchorY").ViewportAnchorY = IdlMarshal.ToDouble(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "scroll", thisValue =>
+            GetVTTRegionScroll(realm, IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "scroll"), thisValue.AsObject), (thisValue, value) =>
+            SetVTTRegionScroll(realm, IdlMarshal.Receiver<VttRegion>(realm, thisValue, "VTTRegion", "scroll"), thisValue.AsObject, value));
     }
 
     private static void InstallHTMLMediaElement(JsRealm realm)
@@ -170,6 +367,14 @@ internal static partial class MediaBindings
             JsValue.Number(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "volume").MediaVolume), (thisValue, value) => IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "volume").MediaVolume = IdlMarshal.ToDouble(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "muted", thisValue =>
             JsValue.Boolean(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "muted").MediaMuted), (thisValue, value) => IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "muted").MediaMuted = JsValue.ToBoolean(value));
+        IdlInterfaces.Getter(realm, prototype, "textTracks", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "textTracks").MediaTextTracks)));
+        IdlInterfaces.Operation(realm, prototype, "addTextTrack", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMediaElement", "addTextTrack");
+            IdlMarshal.RequireArguments(realm, args, 1, "HTMLMediaElement", "addTextTrack");
+            return HTMLMediaElementAddTextTrack(realm, self, args);
+        });
     }
 
     private static void InstallHTMLVideoElement(JsRealm realm)
@@ -197,13 +402,43 @@ internal static partial class MediaBindings
     internal static readonly IdlLegacyObject<AudioTrackList>.Indexed AudioTrackListProperties = new(
         self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.Item(index)) : JsValue.Null, null);
 
+    internal static readonly IdlLegacyObject<TextTrackList>.Indexed TextTrackListProperties = new(
+        self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.Item(index)) : JsValue.Null, null);
+
+    internal static readonly IdlLegacyObject<TextTrackCueList>.Indexed TextTrackCueListProperties = new(
+        self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.Item(index)) : JsValue.Null, null);
+
     private static partial JsValue TrackEventTrack(JsRealm realm, TrackEvent self, JsObject wrapper);
 
     private static partial Func<TrackEvent> ConstructTrackEvent(JsRealm realm, JsValue[] args);
 
+    private static partial JsValue GetVTTCueVertical(JsRealm realm, VttCue self, JsObject wrapper);
+
+    private static partial void SetVTTCueVertical(JsRealm realm, VttCue self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue GetVTTCueLine(JsRealm realm, VttCue self, JsObject wrapper);
+
+    private static partial void SetVTTCueLine(JsRealm realm, VttCue self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue GetVTTCuePosition(JsRealm realm, VttCue self, JsObject wrapper);
+
+    private static partial void SetVTTCuePosition(JsRealm realm, VttCue self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue GetVTTCuePositionAlign(JsRealm realm, VttCue self, JsObject wrapper);
+
+    private static partial void SetVTTCuePositionAlign(JsRealm realm, VttCue self, JsObject wrapper, JsValue value);
+
+    private static partial Func<VttCue> ConstructVTTCue(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue GetVTTRegionScroll(JsRealm realm, VttRegion self, JsObject wrapper);
+
+    private static partial void SetVTTRegionScroll(JsRealm realm, VttRegion self, JsObject wrapper, JsValue value);
+
     private static partial JsValue HTMLMediaElementCanPlayType(JsRealm realm, Element self, JsObject wrapper, string @type);
 
     private static partial JsValue HTMLMediaElementPlay(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue HTMLMediaElementAddTextTrack(JsRealm realm, Element self, JsValue[] args);
 
     private static partial JsValue HTMLVideoElementRequestVideoFrameCallback(JsRealm realm, Element self, JsValue[] args);
 
