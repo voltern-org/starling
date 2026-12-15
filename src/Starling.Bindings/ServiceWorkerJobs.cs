@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
 using Starling.Js.Hosting;
+using Starling.Js.Hosting.Caches;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
+using Starling.Net;
 using Starling.Net.Csp;
 using Starling.Net.Fetch;
+using Starling.Net.Http;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
 using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
@@ -378,12 +381,16 @@ internal sealed class ServiceWorkerJobs
             await activated.ConfigureAwait(false);
         }
 
-        if (Run(worker, start) is not { } instance)
+        var outcome = Route(worker, start, request);
+        if (outcome is null)
         {
-            return new ServiceWorkerFetchOutcome.Fallback();
-        }
+            if (Run(worker, start) is not { } instance)
+            {
+                return new ServiceWorkerFetchOutcome.Fallback();
+            }
 
-        var outcome = await instance.DispatchFetch(request).ConfigureAwait(false);
+            outcome = await instance.DispatchFetch(request).ConfigureAwait(false);
+        }
 
         // Service Workers "Handle Fetch": a request of a stale registration invokes Soft Update.
         // A navigation always does, in HandleNavigationAsync.
@@ -393,6 +400,94 @@ internal sealed class ServiceWorkerJobs
         }
 
         return outcome;
+    }
+
+    // Service Workers “Get Router Source”. A null result goes to the handler; a cache miss goes to the network.
+    private ServiceWorkerFetchOutcome? Route(ServiceWorkerRecord worker, ServiceWorkerStart? start, ServiceWorkerFetchRequest fetch)
+    {
+        if (worker.Routes.IsEmpty && fetch.NavigationPreload is null)
+        {
+            return worker.HandlesFetch ? null : new ServiceWorkerFetchOutcome.Fallback();
+        }
+
+        ServiceWorkerRegistrationRecord? registration;
+        bool running;
+        lock (_lock)
+        {
+            _containing.TryGetValue(worker, out registration);
+            running = _running.ContainsKey(worker);
+        }
+
+        if (registration is null)
+        {
+            return new ServiceWorkerFetchOutcome.Fallback();
+        }
+
+        foreach (var route in worker.Routes)
+        {
+            if (!route.Condition.Matches(fetch.Request, running))
+            {
+                continue;
+            }
+
+            if (route.Source is RouteSource.Race && fetch.Request.Method == "GET")
+            {
+                return Run(worker, start) is { } instance
+                    ? new ServiceWorkerFetchOutcome.Race(instance.DispatchFetch(fetch))
+                    : new ServiceWorkerFetchOutcome.Fallback();
+            }
+
+            if (route.Source is RouteSource.FetchEvent or RouteSource.Race)
+            {
+                break;
+            }
+
+            if (route.Source is RouteSource.Cache cache && start is not null)
+            {
+                var map = start.Caches.ForKey(registration.StorageKey);
+                var cached = QueryCache(map, cache.Name, fetch.Request);
+                if (cached is not null)
+                {
+                    if (cached.Response.Opaque is { UrlList: [.., var url] } opaque
+                        && !StarlingHttpClient.AllowsResource(Origin.Of(worker.ScriptUrl), url, opaque.Headers,
+                            EmbedderPolicy.UnsafeNone, opaque.RequestIncludesCredentials))
+                    {
+                        return new ServiceWorkerFetchOutcome.Fallback();
+                    }
+
+                    return new ServiceWorkerFetchOutcome.Respond(CacheItem.CopyOf(cached.Response),
+                        cached.Body is { } bytes ? new MemoryStream(bytes.ToArray(), writable: false) : null);
+                }
+            }
+
+            return new ServiceWorkerFetchOutcome.Fallback();
+        }
+
+        if (!worker.HandlesFetch)
+        {
+            return new ServiceWorkerFetchOutcome.Fallback();
+        }
+
+        fetch.StartPreload(Registry, registration);
+        return null;
+    }
+
+    private static CachedResponse? QueryCache(CacheNameMap map, string? name, FetchRequest request)
+    {
+        if (name is not null)
+        {
+            return map.Find(name)?.Query(request, default).FirstOrDefault()?.Response;
+        }
+
+        foreach (var cache in map.Caches())
+        {
+            if (cache.Query(request, default) is [var first, ..])
+            {
+                return first.Response;
+            }
+        }
+
+        return null;
     }
 
     private ServiceWorkerRegistrationRecord? StaleRegistration(ServiceWorkerRecord worker, ServiceWorkerStart? start)

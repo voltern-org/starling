@@ -134,16 +134,18 @@ public static class WorkerScriptFetch
             return Fail($"Unsupported URL scheme: {url.Scheme}");
         }
 
-        // [Fetch] "HTTP fetch" step 5: a service worker answers the script before the network does.
-        if (client.ServiceWorker is { } serviceWorker)
-        {
-            var mode = kind is WorkerScriptKind.ClassicWorker or WorkerScriptKind.ModuleWorker ? RequestMode.SameOrigin : RequestMode.Cors;
-            if (await ServiceWorkerScriptAsync(serviceWorker, url, client, mode, metadata.Destination, ct).ConfigureAwait(false) is { } served)
-            {
-                return served.IsErr ? Fail(served.Error) : Checked(served.Value.Url, served.Value.ContentType, served.Value.Bytes, kind, served.Value.Headers);
-            }
-        }
+        var served = await HttpScriptAsync(http, url, client, kind, metadata, cache, ct).ConfigureAwait(false);
+        return served.IsErr ? Fail(served.Error) : Checked(served.Value.Url, served.Value.ContentType, served.Value.Bytes, kind, served.Value.Headers);
+    }
 
+    private static async Task<Result<ServedScript, string>> NetworkAsync(
+        StarlingHttpClient http, StarlingUrl url, FetchClient client, WorkerScriptKind kind, RequestMetadata metadata, RequestCache cache,
+        CancellationToken ct)
+    {
+        static Result<ServedScript, string> Fail(string message) => Result<ServedScript, string>.Err(message);
+
+        var csp = client.Csp;
+        var clientOrigin = client.Origin;
         var current = url;
         for (var hop = 0; hop <= MaxRedirects; hop++)
         {
@@ -190,7 +192,7 @@ public static class WorkerScriptFetch
                 return Fail($"{current} is cross-origin and its response does not allow {clientOrigin}");
             }
 
-            return Checked(current, response.Headers.Get("content-type"), response.Body.ToArray(), kind, response.Headers);
+            return Result<ServedScript, string>.Ok(new ServedScript(current, response.Headers.Get("content-type"), response.Body.ToArray(), response.Headers));
         }
 
         return Fail($"Too many redirects for {url}");
@@ -211,11 +213,15 @@ public static class WorkerScriptFetch
 
     private sealed record ServedScript(StarlingUrl Url, string? ContentType, byte[] Bytes, HttpHeaders Headers);
 
-    // The response a service worker gave for a script request; null when the worker falls back.
-    private static async Task<Result<ServedScript, string>?> ServiceWorkerScriptAsync(
-        ServiceWorkerFetchHandler serviceWorker, StarlingUrl url, FetchClient client, RequestMode mode, RequestDestination destination,
+    private static async Task<Result<ServedScript, string>> HttpScriptAsync(
+        StarlingHttpClient http, StarlingUrl url, FetchClient client, WorkerScriptKind kind, RequestMetadata metadata, RequestCache cache,
         CancellationToken ct)
     {
+        if (client.ServiceWorker is not { } serviceWorker)
+        {
+            return await NetworkAsync(http, url, client, kind, metadata, cache, ct).ConfigureAwait(false);
+        }
+
         var headers = new HttpHeaders();
         headers.Set("Accept", "*/*");
         headers.Guard = HeadersGuard.Immutable;
@@ -226,24 +232,43 @@ public static class WorkerScriptFetch
             Headers = headers,
             ReferrerValue = client.Url is { IsHttp: true } or { IsHttps: true } ? new RequestReferrer.Url(client.Url) : new RequestReferrer.NoReferrer(),
             ReferrerPolicy = client.ReferrerPolicy.Value,
-            Mode = mode,
-            Destination = destination,
+            Mode = kind is WorkerScriptKind.ClassicWorker or WorkerScriptKind.ModuleWorker ? RequestMode.SameOrigin : RequestMode.Cors,
+            Destination = metadata.Destination,
             Credentials = RequestCredentials.SameOrigin,
             Cache = RequestCache.Default,
             Redirect = RequestRedirect.Follow,
             Integrity = "",
             Keepalive = false,
         };
-        var outcome = await serviceWorker(request, null).WaitAsync(ct).ConfigureAwait(false);
+        var outcome = await ServiceWorkerFetchOutcome.ReceiveAsync(serviceWorker(request, null), ct).ConfigureAwait(false);
+        if (outcome is ServiceWorkerFetchOutcome.Race race)
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var network = NetworkAsync(http, url, client, kind, metadata, cache, stop.Token);
+            try
+            {
+                outcome = await race.SelectAsync(network, static result => result.IsOk, ct).ConfigureAwait(false);
+                if (outcome is ServiceWorkerFetchOutcome.Fallback)
+                {
+                    return await network.ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                stop.Cancel();
+            }
+        }
+
         switch (outcome)
         {
             case ServiceWorkerFetchOutcome.Fallback:
-                return null;
+                return await NetworkAsync(http, url, client, kind, metadata, cache, ct).ConfigureAwait(false);
             case ServiceWorkerFetchOutcome.NetworkError error:
                 return Result<ServedScript, string>.Err($"The service worker failed the request for {url}: {error.Message}");
         }
 
         var respond = (ServiceWorkerFetchOutcome.Respond)outcome;
+        await using var body = respond.Body;
         var served = ServiceWorkerFetchOutcome.ToClientResponse(request, respond, client.Origin, client.EmbedderPolicy);
         if (served.IsErr)
         {
@@ -256,8 +281,17 @@ public static class WorkerScriptFetch
             return Result<ServedScript, string>.Err($"HTTP {response.Status} for {url}");
         }
 
-        return Result<ServedScript, string>.Ok(new ServedScript(response.UrlList[^1], response.Headers.GetFirst("Content-Type"),
-            respond.Body?.ToArray() ?? [], response.Headers));
+        try
+        {
+            var bytes = await respond.ReadBodyAsync(MaxScriptBytes, ct).ConfigureAwait(false);
+            return bytes is null
+                ? Result<ServedScript, string>.Err($"The script at {url} exceeds {MaxScriptBytes} bytes.")
+                : Result<ServedScript, string>.Ok(new ServedScript(response.UrlList[^1], response.Headers.GetFirst("Content-Type"), bytes, response.Headers));
+        }
+        catch (IOException ex)
+        {
+            return Result<ServedScript, string>.Err(ex.Message);
+        }
     }
 
     /// <summary>MIME Sniffing §4.6: whether the essence of a

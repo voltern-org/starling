@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
+using Starling.Net.Csp;
 
 namespace Starling.Net.Fetch;
 
@@ -69,6 +70,28 @@ public enum ResponseType
 /// <summary>The Web IDL keywords of the fetch enumerations.</summary>
 public static class FetchKeywords
 {
+    public static string Of(RequestDestination value) => value switch
+    {
+        RequestDestination.Empty => "",
+        RequestDestination.Audio => "audio",
+        RequestDestination.Embed => "embed",
+        RequestDestination.Font => "font",
+        RequestDestination.Frame => "frame",
+        RequestDestination.IFrame => "iframe",
+        RequestDestination.Image => "image",
+        RequestDestination.Manifest => "manifest",
+        RequestDestination.Object => "object",
+        RequestDestination.Script => "script",
+        RequestDestination.SharedWorker => "sharedworker",
+        RequestDestination.Style => "style",
+        RequestDestination.Track => "track",
+        RequestDestination.Video => "video",
+        RequestDestination.Worker => "worker",
+        RequestDestination.Document => "document",
+        RequestDestination.Json => "json",
+        _ => throw new ArgumentOutOfRangeException(nameof(value)),
+    };
+
     public static string Of(RequestMode value) => value switch
     {
         RequestMode.Cors => "cors",
@@ -130,6 +153,7 @@ public static class FetchKeywords
         _ => throw new ArgumentOutOfRangeException(nameof(value)),
     };
 
+    private static readonly FrozenDictionary<string, RequestDestination> Destinations = Keywords<RequestDestination>(Of);
     private static readonly FrozenDictionary<string, RequestMode> Modes = Keywords<RequestMode>(Of);
     private static readonly FrozenDictionary<string, RequestCredentials> Credentials = Keywords<RequestCredentials>(Of);
     private static readonly FrozenDictionary<string, RequestCache> Caches = Keywords<RequestCache>(Of);
@@ -138,6 +162,8 @@ public static class FetchKeywords
 
     private static FrozenDictionary<string, T> Keywords<T>(Func<T, string> of) where T : struct, Enum =>
         Enum.GetValues<T>().ToFrozenDictionary(of, StringComparer.Ordinal);
+
+    public static bool TryParse(string keyword, out RequestDestination value) => TryParse(keyword, Destinations, out value);
 
     public static bool TryParse(string keyword, out RequestMode value) => TryParse(keyword, Modes, out value);
 

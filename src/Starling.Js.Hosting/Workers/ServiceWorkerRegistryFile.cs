@@ -2,6 +2,7 @@
 using System.Collections.Immutable;
 using System.Text;
 using Starling.Net.Csp;
+using Starling.Net.Fetch;
 using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Js.Hosting.Workers;
@@ -13,10 +14,9 @@ namespace Starling.Js.Hosting.Workers;
 internal sealed class ServiceWorkerRegistryFile(string path)
 {
     private const int Magic = 0x53575247;
-    private const int Version = 3;
+    private const int Version = 4;
 
-    // Version 2 files have no last update check time. Version 1 files also have no
-    // navigation preload state and no module scripts.
+    private const int CheckTimeVersion = 3;
     private const int PreloadVersion = 2;
     private const int FirstVersion = 1;
 
@@ -34,7 +34,7 @@ internal sealed class ServiceWorkerRegistryFile(string path)
             }
 
             var version = reader.ReadInt32();
-            if (version is not (Version or PreloadVersion or FirstVersion))
+            if (version is < FirstVersion or > Version)
             {
                 return registrations;
             }
@@ -46,7 +46,7 @@ internal sealed class ServiceWorkerRegistryFile(string path)
                 var updateViaCache = ReadEnum<ServiceWorkerUpdateViaCache>(reader);
                 var preloadEnabled = version >= PreloadVersion && reader.ReadBoolean();
                 var preloadHeaderValue = version >= PreloadVersion ? reader.ReadString() : "true";
-                DateTimeOffset? lastUpdateCheck = version >= Version && reader.ReadBoolean()
+                DateTimeOffset? lastUpdateCheck = version >= CheckTimeVersion && reader.ReadBoolean()
                     ? new DateTimeOffset(reader.ReadInt64(), TimeSpan.Zero)
                     : null;
                 var scriptUrl = ParseUrl(reader.ReadString());
@@ -68,6 +68,12 @@ internal sealed class ServiceWorkerRegistryFile(string path)
                 for (var moduleCount = version >= PreloadVersion ? reader.ReadInt32() : 0; moduleCount > 0; moduleCount--)
                 {
                     worker.ModuleScripts[reader.ReadString()] = reader.ReadString();
+                }
+
+                if (version >= Version)
+                {
+                    worker.HandlesFetch = reader.ReadBoolean();
+                    worker.Routes = ReadRoutes(reader, scriptUrl);
                 }
 
                 // A key is rebuilt from the scope, so a file never grants another key's registration.
@@ -140,6 +146,26 @@ internal sealed class ServiceWorkerRegistryFile(string path)
                     writer.Write(url);
                     writer.Write(script);
                 }
+
+                writer.Write(active.HandlesFetch);
+                writer.Write(active.Routes.Length);
+                foreach (var route in active.Routes)
+                {
+                    WriteCondition(writer, route.Condition);
+                    writer.Write(route.Source switch
+                    {
+                        RouteSource.Network => "network",
+                        RouteSource.FetchEvent => "fetch-event",
+                        RouteSource.Race => "race-network-and-fetch-handler",
+                        RouteSource.Cache { Name: null } => "cache",
+                        RouteSource.Cache => "named-cache",
+                        _ => throw new InvalidDataException(),
+                    });
+                    if (route.Source is RouteSource.Cache { Name: { } name })
+                    {
+                        writer.Write(name);
+                    }
+                }
             }
         }
 
@@ -154,6 +180,133 @@ internal sealed class ServiceWorkerRegistryFile(string path)
         {
             throw new IOException(ex.Message, ex);
         }
+    }
+
+    private static void WriteCondition(BinaryWriter writer, RouteCondition condition)
+    {
+        switch (condition)
+        {
+            case RouteCondition.Not not:
+                writer.Write("not");
+                WriteCondition(writer, not.Inner);
+                break;
+            case RouteCondition.Or or:
+                writer.Write("or");
+                writer.Write(or.Alternatives.Length);
+                foreach (var inner in or.Alternatives)
+                {
+                    WriteCondition(writer, inner);
+                }
+
+                break;
+            case RouteCondition.Request request:
+                writer.Write("request");
+                writer.Write(request.UrlPattern is not null);
+                if (request.UrlPattern is { Pattern: var pattern })
+                {
+                    WriteString(pattern.BaseUrl);
+                    WriteString(pattern.Protocol);
+                    WriteString(pattern.Username);
+                    WriteString(pattern.Password);
+                    WriteString(pattern.Hostname);
+                    WriteString(pattern.Port);
+                    WriteString(pattern.Pathname);
+                    WriteString(pattern.Search);
+                    WriteString(pattern.Hash);
+                }
+
+                writer.Write(request.Method ?? "");
+                writer.Write(request.Mode is { } mode ? FetchKeywords.Of(mode) : "");
+                WriteString(request.Destination);
+                writer.Write(request.Running.HasValue);
+                if (request.Running is { } running)
+                {
+                    writer.Write(running);
+                }
+
+                break;
+        }
+
+        void WriteString(string? value)
+        {
+            writer.Write(value is not null);
+            if (value is not null)
+            {
+                writer.Write(value);
+            }
+        }
+    }
+
+    private static ImmutableArray<ServiceWorkerRoute> ReadRoutes(BinaryReader reader, StarlingUrl scriptUrl)
+    {
+        string? ReadString() => reader.ReadBoolean() ? reader.ReadString() : null;
+
+        var remaining = RouteCondition.CountLimit;
+        RouteCondition ReadCondition(int depth)
+        {
+            if (depth == 0 || --remaining == 0)
+            {
+                throw new InvalidDataException();
+            }
+
+            switch (reader.ReadString())
+            {
+                case "not":
+                    return new RouteCondition.Not(ReadCondition(depth - 1));
+                case "or":
+                    var choices = ImmutableArray.CreateBuilder<RouteCondition>();
+                    for (int i = reader.ReadInt32(); i > 0; i--)
+                    {
+                        choices.Add(ReadCondition(depth - 1));
+                    }
+
+                    return new RouteCondition.Or(choices.ToImmutable());
+                case "request":
+                    var pattern = reader.ReadBoolean() ? Url.RouteUrlPattern.Parse(new Url.UrlPatternInit
+                    {
+                        BaseUrl = ReadString(),
+                        Protocol = ReadString(),
+                        Username = ReadString(),
+                        Password = ReadString(),
+                        Hostname = ReadString(),
+                        Port = ReadString(),
+                        Pathname = ReadString(),
+                        Search = ReadString(),
+                        Hash = ReadString(),
+                    }, scriptUrl) ?? throw new InvalidDataException() : null;
+                    var method = reader.ReadString();
+                    var mode = reader.ReadString();
+                    return new RouteCondition.Request
+                    {
+                        UrlPattern = pattern,
+                        Method = method.Length == 0 ? null : method,
+                        Mode = mode.Length == 0 ? null : FetchKeywords.TryParse(mode, out RequestMode parsed)
+                            ? parsed : throw new InvalidDataException(),
+                        Destination = ReadString(),
+                        Running = reader.ReadBoolean() ? reader.ReadBoolean() : null,
+                    };
+                default:
+                    throw new InvalidDataException();
+            }
+        }
+
+        var routes = ImmutableArray.CreateBuilder<ServiceWorkerRoute>();
+        for (int count = reader.ReadInt32(); count > 0; count--)
+        {
+            var condition = ReadCondition(RouteCondition.MaxDepth);
+            RouteSource source = reader.ReadString() switch
+            {
+                "network" => new RouteSource.Network(),
+                "fetch-event" => new RouteSource.FetchEvent(),
+                "race-network-and-fetch-handler" => new RouteSource.Race(),
+                "cache" => new RouteSource.Cache(null),
+                "named-cache" => new RouteSource.Cache(reader.ReadString()),
+                _ => throw new InvalidDataException(),
+            };
+            routes.Add(new ServiceWorkerRoute(condition, source));
+        }
+
+        return routes.ToImmutable();
     }
 
     private static T ReadEnum<T>(BinaryReader reader)

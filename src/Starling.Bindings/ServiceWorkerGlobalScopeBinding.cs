@@ -238,16 +238,30 @@ internal sealed partial class ServiceWorkerScope
     /// false when the script or its module graph did not load, did not parse or threw.</summary>
     public void Boot(TaskCompletionSource<bool> evaluated)
     {
+        void FinishEvaluation(bool success)
+        {
+            // Run Service Worker records the initial listeners before the install event can change them.
+            lock (_jobs.Registry.Lock)
+            {
+                if (_record.State == ServiceWorkerState.Parsed)
+                {
+                    _record.HandlesFetch = _host.HasEventListener("fetch");
+                }
+            }
+
+            evaluated.TrySetResult(success);
+        }
+
         if (!_record.IsModule)
         {
-            evaluated.TrySetResult(WorkerRealms.RunClassic(_runtime, _record.Source, _url.ToString(), rethrow: false, compile: null));
+            FinishEvaluation(WorkerRealms.RunClassic(_runtime, _record.Source, _url.ToString(), rethrow: false, compile: null));
             return;
         }
 
         // The graph's fetches finish as tasks of the worker's event loop.
         _moduleHost.PrimeSource(_url.ToString(), _record.Source);
         var graph = _modules.FetchScriptGraph(_url.ToString(), hostDefined: null);
-        graph.Loaded.ContinueWith(_ => _thread.Post(() => evaluated.TrySetResult(RunModuleGraph(graph)), null),
+        graph.Loaded.ContinueWith(_ => _thread.Post(() => FinishEvaluation(RunModuleGraph(graph)), null),
             CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
@@ -327,8 +341,10 @@ internal sealed partial class ServiceWorkerScope
     /// <summary>Service Workers "Fire Functional Event" for <c>install</c> and <c>activate</c>.</summary>
     public void FireLifecycle(string type, TaskCompletionSource<bool> done)
     {
-        var ev = new ExtendableEventHost(type, default) { IsTrusted = true };
-        EventTargetBinding.Track(Realm, new JsEventWrapper(_extendableEventPrototype!, ev));
+        var ev = type == "install" ? new InstallEventHost(type, default) { IsTrusted = true }
+            : new ExtendableEventHost(type, default) { IsTrusted = true };
+        var prototype = ev is InstallEventHost ? _installEventPrototype : _extendableEventPrototype;
+        EventTargetBinding.Track(Realm, new JsEventWrapper(prototype!, ev));
         _host.DispatchEvent(ev);
         if (ev.PendingPromises == 0)
         {
@@ -380,6 +396,7 @@ internal sealed partial class ServiceWorkerScope
             _start.Caches.ForKey(_registration.StorageKey), ImportScripts);
         ServiceWorkerBinding.InstallWorkerContainer(Environment, () => _url);
         InstallExtendableEvent(realm);
+        InstallInstallEvent(realm);
         InstallClientInterfaces(realm);
 
         // ServiceWorkerGlobalScope is [Global], so its members are on the global object.

@@ -175,8 +175,7 @@ public static class FetchBinding
             Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
             Csp = EnvironmentPolicies.ForRequest(realm, document),
             LocalFiles = EnvironmentLocalFiles.Of(realm, document),
-            // The request already went to the service worker before it reached the network.
-            ServiceWorker = null,
+            ServiceWorker = ServiceWorkerFetch.ForRealm(realm),
         };
 
         // Fetch §2.2.5: a keepalive request is not aborted when its document unloads.
@@ -198,10 +197,6 @@ public static class FetchBinding
             }
         });
 
-        // [Fetch] "HTTP fetch" step 5: a controlled window's request goes to its service worker first.
-        var intercepted = ServiceWorkerFetch.Intercept(realm, request, requestBody?.Source);
-        var clientOrigin = networkRequest.Origin;
-        var clientPolicy = networkRequest.EmbedderPolicy;
         var pending = TrackFetch(runtime);
         // HTML "abort a document" cancels the fetch and errors a body still arriving. A keepalive request
         // outlives the document, so a stop leaves it.
@@ -217,14 +212,6 @@ public static class FetchBinding
 
         async Task RunAsync()
         {
-            var outcome = await intercepted.ConfigureAwait(false);
-            if (outcome is not ServiceWorkerFetchOutcome.Fallback)
-            {
-                WindowEventLoop.Post(realm, () => runtime.WithActiveVm(() => SettleFromServiceWorker(outcome)));
-                pending.Dispose();
-                return;
-            }
-
             Result<NetworkResponse, FetchFailure> result;
             try
             {
@@ -304,34 +291,6 @@ public static class FetchBinding
                 StreamPromises.Resolve(realm, promise, IdlInterfaces.Wrap(realm, response));
             }));
             pending.Dispose();
-        }
-
-        void SettleFromServiceWorker(ServiceWorkerFetchOutcome outcome)
-        {
-            stop?.Dispose();
-            abortAlgorithm?.Remove();
-            if (settled)
-            {
-                return;
-            }
-
-            settled = true;
-            var response = outcome is ServiceWorkerFetchOutcome.Respond respond
-                ? ServiceWorkerFetchOutcome.ToClientResponse(request, respond, clientOrigin, clientPolicy)
-                : Result<FetchResponse, string>.Err(((ServiceWorkerFetchOutcome.NetworkError)outcome).Message);
-            if (response.IsErr)
-            {
-                realm.ConsoleSink(ConsoleLevel.Error, $"Fetch API cannot load {request.Url}. {response.Error}");
-                StreamPromises.Reject(realm, promise, realm.NewTypeError("Failed to fetch"));
-                return;
-            }
-
-            if (outcome is ServiceWorkerFetchOutcome.Respond { Body: { } bytes })
-            {
-                FetchBodies.Set(response.Value, FetchBody.FromBytes(bytes));
-            }
-
-            StreamPromises.Resolve(realm, promise, IdlInterfaces.Wrap(realm, response.Value));
         }
 
         if (keepalive is null)

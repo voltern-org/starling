@@ -63,6 +63,7 @@ public sealed partial class StarlingHttpClient
         ObjectDisposedException.ThrowIf(_disposed, this);
         var run = new FetchRun(this, request, keepOpaqueBody: true, navigation: false);
         var fetched = await run.RunAsync(ct).ConfigureAwait(false);
+        run = run.Winner;
         if (fetched.IsErr)
         {
             return Result<SubresourceResponse, FetchFailure>.Err(fetched.Error);
@@ -90,6 +91,7 @@ public sealed partial class StarlingHttpClient
         ObjectDisposedException.ThrowIf(_disposed, this);
         var run = new FetchRun(this, request, keepOpaqueBody: true, navigation: false);
         var fetched = await run.RunAsync(ct).ConfigureAwait(false);
+        run = run.Winner;
         if (fetched.IsErr || run.BufferedBody is not { } bytes)
         {
             return fetched;
@@ -123,6 +125,7 @@ public sealed partial class StarlingHttpClient
 
         var run = new FetchRun(this, request, keepOpaqueBody: false, navigation: true);
         var fetched = await run.RunAsync(ct).ConfigureAwait(false);
+        run = run.Winner;
         if (fetched.IsErr)
         {
             return Result<DocumentResponse, FetchFailure>.Err(fetched.Error);
@@ -171,6 +174,10 @@ public sealed partial class StarlingHttpClient
         {
             var body = await ReadBodyAsync(stream, declared, maxBodyBytes, deadline.Token).ConfigureAwait(false);
             return body is null ? TooLarge(maxBodyBytes) : Result<byte[], FetchFailure>.Ok(body);
+        }
+        catch (IOException ex)
+        {
+            return Result<byte[], FetchFailure>.Err(new FetchFailure(FetchFailureKind.Transport, ex.Message));
         }
         catch (OperationCanceledException ex)
         {
@@ -252,18 +259,23 @@ public sealed partial class StarlingHttpClient
     {
         private readonly HttpHeaders _headers = request.Headers.Clone();
         private readonly List<StarlingUrl> _urlList = [request.Url];
+        private ServiceWorkerFetchHandler? _serviceWorker = request.ServiceWorker;
         private string _method = request.Method;
         private ReadOnlyMemory<byte>? _body = request.Body;
         private ReferrerPolicy _referrerPolicy = request.ReferrerPolicy == ReferrerPolicy.Unset ? Referrers.DefaultPolicy : request.ReferrerPolicy;
         private Tainting _tainting = Tainting.Basic;
         private bool _taintedOrigin;
-        private readonly long _firstFetchStart = Stopwatch.GetTimestamp();
+        private long _firstFetchStart = Stopwatch.GetTimestamp();
         private long _hopStart;
         private long _redirectEnd;
         private bool _crossOriginRedirect;
         private long _requestStart;
         private long _responseStart;
         private ConnectionTiming? _connection;
+
+        // A network win carries its own redirects, timing, connection and buffered body.
+        private FetchRun? _networkWinner;
+        public FetchRun Winner => _networkWinner ?? this;
 
         /// <summary>The <c>Referer</c> value of the last request, or null when it sent none.</summary>
         public string? Referrer { get; private set; }
@@ -367,11 +379,18 @@ public sealed partial class StarlingHttpClient
                     return Current.IsData ? DataResponse() : BlobResponse();
                 }
 
-                // [Fetch] "HTTP fetch" step 5: a service worker answers the first hop before the network does.
-                if (_urlList.Count == 1 && request.ServiceWorker is { } serviceWorker
-                    && await ServiceWorkerResponseAsync(serviceWorker, ct).ConfigureAwait(false) is { } served)
+                if (_serviceWorker is { } serviceWorker)
                 {
-                    return served;
+                    if (await ServiceWorkerResponseAsync(serviceWorker, ct).ConfigureAwait(false) is { } served)
+                    {
+                        return served;
+                    }
+
+                    // Fetch §4.4: only a fallback to the network disables further interception.
+                    if (_serviceWorker is not null)
+                    {
+                        continue;
+                    }
                 }
 
                 if (_tainting == Tainting.Cors && NeedsPreflight(out var unsafeNames)
@@ -401,8 +420,7 @@ public sealed partial class StarlingHttpClient
                     return Blocked("Cross-Origin-Resource-Policy blocked the response.");
                 }
 
-                if (!FetchHeaderRules.IsRedirectStatus(response.StatusCode)
-                    || response.Headers.GetSingle("Location") is not { } location)
+                if (!IsRedirect(response.StatusCode, response.Headers))
                 {
                     // A child navigation uses its container's origin even when another window initiated it.
                     if (navigation && request.EmbedderPolicy != EmbedderPolicy.UnsafeNone
@@ -415,25 +433,13 @@ public sealed partial class StarlingHttpClient
                     return await FinalAsync(response, ResponseTypeFor(_tainting), ct).ConfigureAwait(false);
                 }
 
-                if (UrlParser.Parse(location, Current) is not { IsOk: true } parsed)
+                if (request.Redirect == RequestRedirect.Manual)
                 {
-                    await response.DisposeAsync().ConfigureAwait(false);
-                    return Blocked($"The redirect location '{location}' is not a valid URL.");
+                    return await FinalAsync(response, ResponseType.OpaqueRedirect, ct).ConfigureAwait(false);
                 }
 
-                var locationUrl = parsed.Value.Fragment is null ? parsed.Value with { Fragment = Current.Fragment } : parsed.Value;
-                switch (request.Redirect)
-                {
-                    case RequestRedirect.Error:
-                        await response.DisposeAsync().ConfigureAwait(false);
-                        return Blocked("The request's redirect mode is 'error' and the response redirects.");
-                    case RequestRedirect.Manual:
-                        return await FinalAsync(response, ResponseType.OpaqueRedirect, ct).ConfigureAwait(false);
-                }
-
-                var redirectRefusal = Redirect(response.StatusCode, locationUrl, response.Headers);
+                var redirectRefusal = Redirect(response.StatusCode, Current, response.Headers);
                 await response.DisposeAsync().ConfigureAwait(false);
-                _redirectEnd = Stopwatch.GetTimestamp();
                 if (redirectRefusal is not null)
                 {
                     return Blocked(redirectRefusal);
@@ -734,10 +740,24 @@ public sealed partial class StarlingHttpClient
             return null;
         }
 
+        private bool IsRedirect(int status, HttpHeaders headers) => FetchHeaderRules.IsRedirectStatus(status)
+            && (request.Redirect != RequestRedirect.Follow || headers.Contains("Location"));
+
         /// <summary>"HTTP-redirect fetch" steps that change the request before
         /// the next hop. Returns why the redirect is refused, or null.</summary>
-        private string? Redirect(int status, StarlingUrl location, HttpHeaders responseHeaders)
+        private string? Redirect(int status, StarlingUrl? responseUrl, HttpHeaders responseHeaders)
         {
+            if (request.Redirect == RequestRedirect.Error)
+            {
+                return "The request's redirect mode is 'error' and the response redirects.";
+            }
+
+            if (responseHeaders.GetSingle("Location") is not { } value || UrlParser.Parse(value, responseUrl) is not { IsOk: true } parsed)
+            {
+                return "The redirect response has no single valid Location URL.";
+            }
+
+            var location = parsed.Value.Fragment is null ? parsed.Value with { Fragment = Current.Fragment } : parsed.Value;
             if (!location.IsHttp && !location.IsHttps)
             {
                 return $"The redirect to '{location.Scheme}:' is not an HTTP(S) URL.";
@@ -784,6 +804,7 @@ public sealed partial class StarlingHttpClient
             }
 
             _urlList.Add(location);
+            _redirectEnd = Stopwatch.GetTimestamp();
             if (Referrers.ParseHeader(responseHeaders) is not ReferrerPolicy.Unset and var policy)
             {
                 _referrerPolicy = policy;
@@ -854,17 +875,36 @@ public sealed partial class StarlingHttpClient
             return Result<NetworkResponse, FetchFailure>.Ok(result);
         }
 
-        // The response a service worker gave for the request, checked as Fetch "HTTP fetch"
-        // and "main fetch" check one from the network; null when the worker falls back.
+        // Navigation preload and a network race start at this hop, including any worker redirects.
+        private FetchRun NetworkRun(RequestRedirect redirect, bool keepBody)
+        {
+            var clone = request with { ServiceWorker = null, Headers = _headers, Method = _method, Body = _body, Redirect = redirect };
+            var run = new FetchRun(client, clone, keepBody, navigation)
+            {
+                _referrerPolicy = _referrerPolicy,
+                _tainting = _tainting,
+                _taintedOrigin = _taintedOrigin,
+                _crossOriginRedirect = _crossOriginRedirect,
+                _firstFetchStart = _firstFetchStart,
+                _redirectEnd = _redirectEnd,
+            };
+
+            for (var i = 1; i < _urlList.Count; i++)
+            {
+                run._urlList.Add(_urlList[i]);
+            }
+
+            return run;
+        }
+
+        // Null continues HTTP fetch at the redirect target or, on fallback, at the network.
         private async Task<Result<NetworkResponse, FetchFailure>?> ServiceWorkerResponseAsync(ServiceWorkerFetchHandler serviceWorker, CancellationToken ct)
         {
             Task<Result<NetworkResponse, FetchFailure>> Preload(string value)
             {
-                // Preserve the navigation's initiator, destination, credentials and policy. A redirect
-                // must stay opaque to the worker even when the navigation would follow it.
-                var clone = request with { Headers = request.Headers.Clone(), ServiceWorker = null, Redirect = RequestRedirect.Manual };
-                clone.Headers.Set("Service-Worker-Navigation-Preload", value);
-                return new FetchRun(client, clone, keepOpaqueBody: false, navigation: true).RunAsync(ct);
+                var preload = NetworkRun(RequestRedirect.Manual, keepBody: false);
+                preload._headers.Set("Service-Worker-Navigation-Preload", value);
+                return preload.RunAsync(ct);
             }
 
             var headers = _headers.Clone();
@@ -875,7 +915,7 @@ public sealed partial class StarlingHttpClient
                 ParsedUrl = Current,
                 Headers = headers,
                 ReferrerValue = request.Referrer is { } referrer ? new RequestReferrer.Url(referrer) : new RequestReferrer.NoReferrer(),
-                ReferrerPolicy = request.ReferrerPolicy,
+                ReferrerPolicy = _urlList.Count == 1 ? request.ReferrerPolicy : _referrerPolicy,
                 Mode = request.Mode,
                 Destination = request.Metadata.Destination,
                 Credentials = request.Credentials,
@@ -885,9 +925,36 @@ public sealed partial class StarlingHttpClient
                 Keepalive = request.Keepalive,
                 StartNavigationPreload = navigation && _method == "GET" ? Preload : null,
             };
-            var outcome = await serviceWorker(sent, _body).WaitAsync(ct).ConfigureAwait(false);
+            var outcome = await ServiceWorkerFetchOutcome.ReceiveAsync(serviceWorker(sent, _body), ct).ConfigureAwait(false);
+            if (outcome is ServiceWorkerFetchOutcome.Race race)
+            {
+                using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var run = NetworkRun(request.Redirect, keepOpaqueBody);
+                var network = run.RunAsync(stop.Token);
+                try
+                {
+                    outcome = await race.SelectAsync(network, static result => result.IsOk
+                        && (result.Value.Opaque?.Status ?? result.Value.Status) is >= 200 and <= 299, ct).ConfigureAwait(false);
+                    if (outcome is ServiceWorkerFetchOutcome.Fallback)
+                    {
+                        var fallback = await network.ConfigureAwait(false);
+                        _networkWinner = run;
+                        return fallback;
+                    }
+                }
+                finally
+                {
+                    if (_networkWinner is null)
+                    {
+                        stop.Cancel();
+                        _ = ReleaseRaceResponseAsync(network);
+                    }
+                }
+            }
+
             if (outcome is ServiceWorkerFetchOutcome.Fallback)
             {
+                _serviceWorker = null;
                 return null;
             }
 
@@ -900,34 +967,99 @@ public sealed partial class StarlingHttpClient
             var served = ServiceWorkerFetchOutcome.ToClientResponse(sent, respond, request.Origin, request.EmbedderPolicy);
             if (served.IsErr)
             {
+                respond.Body?.Dispose();
                 return Blocked($"Fetch cannot use the service worker's response: {served.Error}.");
             }
 
             var response = served.Value;
-            // An element renders an opaque response with its internal status and body.
-            var bytes = response.Opaque is { } opaque
-                ? await opaque.Body.WaitAsync(ct).ConfigureAwait(false) is OpaqueBody.Buffered buffered ? buffered.Bytes.ToArray() : []
-                : respond.Body?.ToArray() ?? [];
+            var status = response.Opaque?.Status ?? response.Status;
+            var internalHeaders = response.Opaque?.Headers ?? response.Headers;
+            var originalUrls = response.Opaque?.UrlList ?? respond.Response.UrlList;
+            var urls = originalUrls.Count > 0 ? originalUrls : response.UrlList;
+            if (IsRedirect(status, internalHeaders))
+            {
+                respond.Body?.Dispose();
+                if (request.Redirect == RequestRedirect.Manual)
+                {
+                    if (request.Integrity.Length > 0)
+                    {
+                        return Blocked("An opaque response cannot be checked against the request's integrity metadata.");
+                    }
+
+                    return Result<NetworkResponse, FetchFailure>.Ok(new NetworkResponse(ResponseType.OpaqueRedirect,
+                        0, "", new HttpHeaders(), urls, null, null, opaque: null));
+                }
+
+                // Fetch §2.2.6: a constructed response has no base URL for a relative Location.
+                var refusal = Redirect(status, originalUrls.Count == 0 ? null : originalUrls[^1], internalHeaders);
+                return refusal is null ? null : Blocked(refusal);
+            }
+
             if (response.Type != ResponseType.Opaque && MimeTypeBlocks(response.Headers) is { } mimeBlocked)
             {
+                respond.Body?.Dispose();
                 return Blocked(mimeBlocked);
             }
 
-            if (request.Integrity.Length > 0 && (response.Type == ResponseType.Opaque || !Integrity.Matches(bytes, request.Integrity)))
+            var body = respond.Body;
+            if (_method == "HEAD" || FetchHeaderRules.IsNullBodyStatus(response.Status))
             {
-                return Blocked("The response does not match the request's integrity metadata.");
+                body?.Dispose();
+                body = null;
+            }
+
+            if (request.Integrity.Length > 0)
+            {
+                await using var source = body;
+                try
+                {
+                    var bytes = source is null ? [] : await respond.ReadBodyAsync(Array.MaxLength, ct).ConfigureAwait(false);
+                    if (response.Type == ResponseType.Opaque || bytes is null || !Integrity.Matches(bytes, request.Integrity))
+                    {
+                        return Blocked("The response does not match the request's integrity metadata.");
+                    }
+
+                    body = source is null ? null : OpenBufferedBody(bytes);
+                }
+                catch (IOException ex)
+                {
+                    return Result<NetworkResponse, FetchFailure>.Err(new FetchFailure(FetchFailureKind.Transport, ex.Message));
+                }
             }
 
             // The document or element resolves relative URLs against the response's URL.
-            var urls = response.Opaque?.UrlList ?? response.UrlList;
-            _servedUrl = urls.Count > 0 ? urls[^1] : null;
+            _servedUrl = urls[^1];
             Referrer = Referrers.Determine(_referrerPolicy, request.Referrer, Current);
 
-            var keepsInternal = keepOpaqueBody && response.Opaque is not null;
-            Stream? body = respond.Body is null && !keepsInternal ? null : OpenBufferedBody(bytes);
-            var status = keepsInternal ? response.Opaque!.Status : response.Status;
+            if (keepOpaqueBody && response.Opaque is { } opaque && _method != "HEAD"
+                && await opaque.Body.WaitAsync(ct).ConfigureAwait(false) is OpaqueBody.Buffered buffered)
+            {
+                body = OpenBufferedBody(buffered.Bytes.ToArray());
+            }
+
+            if (originalUrls.Count == 0 && _urlList.Count > 1)
+            {
+                urls = [.. _urlList];
+            }
+
             return Result<NetworkResponse, FetchFailure>.Ok(
-                new NetworkResponse(response.Type, status, response.StatusText, response.Headers, response.UrlList, body, owner: null, response.Opaque));
+                new NetworkResponse(response.Type, keepOpaqueBody ? status : response.Status, response.StatusText, response.Headers,
+                    response.Type == ResponseType.Opaque ? [] : urls, body, owner: null, response.Opaque));
+        }
+
+        private static async Task ReleaseRaceResponseAsync(Task<Result<NetworkResponse, FetchFailure>> network)
+        {
+            try
+            {
+                if (await network.ConfigureAwait(false) is { IsOk: true } unused)
+                {
+                    await unused.Value.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // The handler won before the network sent its headers.
+            }
         }
 
         private OpaqueResponseInternals Internals(HttpStreamResponse response, Task<OpaqueBody> body) =>

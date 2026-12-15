@@ -23,7 +23,7 @@ The script request carries `Service-Worker: script` and follows the page's `work
 
 A registration's workers move through `parsed`, `installing`, `installed`, `activating` and `activated`. Each change is a task in every window and service worker that holds the objects: it updates `installing`, `waiting`, `active` and `state`, then fires `statechange`. A new worker also fires `updatefound` at the registration.
 
-- **Install.** The worker receives an `install` `ExtendableEvent`. If a promise passed to `waitUntil()` rejects, the worker becomes `redundant`. A first registration is then removed.
+- **Install.** The worker receives an `InstallEvent`. If a promise passed to `waitUntil()` rejects, the worker becomes `redundant`. A first registration is then removed.
 - **Activate.** A waiting worker activates when no page or dedicated worker uses the active worker, or at once after `skipWaiting()`. It then takes over the pages of the previous worker, which stops and becomes `redundant`. The `activate` event can extend its lifetime with `waitUntil()`.
 - **Ready.** `navigator.serviceWorker.ready` resolves with the registration that matches the page once it has an active worker.
 - **Update.** After a navigation in scope that the active worker handles, a soft update runs the same check with no page promise. A soft update also follows any other request that the worker handles when its last successful check is more than 24 hours old, by the clock of the page's HTTP client. `registration.update()` and a repeated `register()` fetch the script again, and every script the worker stored from `importScripts()` or a module import. When all are identical, the current worker stays. Otherwise a new worker installs, and an import that no longer loads makes that install fail.
@@ -41,6 +41,19 @@ A registration's workers move through `parsed`, `installing`, `installed`, `acti
 
 A page is controlled from creation when a registration matches its URL and has an active worker. `clients.claim()` in an active worker controls the matching pages of its storage key now. Each change of controller updates `navigator.serviceWorker.controller` and fires `controllerchange`.
 
+`InstallEvent.addRoutes()` registers one rule or a sequence of rules. Starling checks the rules in order before starting the worker or a navigation preload. A condition can combine `urlPattern`, `requestMethod`, `requestDestination`, `requestMode` and `runningStatus`. Use `or` or `not` alone to combine or negate conditions. An invalid batch rejects with `TypeError` and adds no rules.
+
+`urlPattern` accepts a string or a [URLPatternInit dictionary](https://urlpattern.spec.whatwg.org/#dictdef-urlpatterninit). A relative pattern such as `items/:id` matches one segment under `items/` in the worker script's directory. The dictionary can override that base with an absolute `baseURL`. Service Workers prohibits custom regular expression groups.
+
+| First matching source | Result |
+|---|---|
+| `network` | Fetch directly from the network. |
+| `cache` or `{ cacheName }` | Search all caches in creation order or just the named cache. A miss goes to the network. |
+| `race-network-and-fetch-handler` | For `GET`, race the handler against the network without a navigation preload. Only a 2xx network response can win before the handler settles. If the handler falls back, use the same network request. Other methods use the handler alone. |
+| `fetch-event` or no match | Use the normal fetch event path below. |
+
+Starling records whether a fetch listener exists when the worker script first finishes evaluation. Without a listener at that point, `fetch-event` and race rules reject. Unmatched requests then go to the network without starting the worker or a preload.
+
 A controlled page's requests to `http:` or `https:` URLs fire a `FetchEvent` at the controller: `fetch()`, `XMLHttpRequest`, `sendBeacon()`, `EventSource`, and the images, scripts, module scripts, style sheets and fonts of the page and its frames. The worker starts first if it is stopped, and the event waits until the worker is `activated`.
 
 A top-level or frame navigation fires a `FetchEvent` at the active worker of the registration whose scope matches the new URL. The engine can start the worker before it opens a window. It keeps the worker and its update alive between the outgoing and incoming documents.
@@ -56,7 +69,7 @@ When preload is on, Starling starts a copy of the `GET` navigation before starti
 | Handler action | What `fetch()` gets |
 |---|---|
 | No `respondWith()` call | The network response |
-| `respondWith()` with a `Response` | That response, with its whole body |
+| `respondWith()` with a `Response` | The response headers, then the body as its chunks arrive. Integrity checks require the whole body first. |
 | `preventDefault()` without `respondWith()`, a rejected promise, or a value that is not a `Response` | `TypeError` |
 | `Response.error()`, an opaque response to a request that is not `no-cors`, an opaque redirect without `redirect: 'manual'`, or a redirected response without `redirect: 'follow'` | `TypeError` |
 | An opaque response that the `Cross-Origin-Resource-Policy` header blocks for the page | `TypeError` |
@@ -65,7 +78,9 @@ When preload is on, Starling starts a copy of the `GET` navigation before starti
 
 For a navigation, `replacesClientId` names the outgoing window in the tab or frame. It is empty when there is no previous client and for requests other than navigations.
 
-The checks follow the Fetch Standard "HTTP fetch" step 5. A response without a URL takes the request URL. Images, scripts and documents resolve relative URLs against the response URL. A script or style sheet response also passes the `X-Content-Type-Options: nosniff` check, and a request with integrity metadata rejects an opaque or mismatched response. `respondWith(caches.match(request))` gives the page the stored response, including an opaque one, without a network request.
+Worker redirects follow the [Fetch Standard, §§4.4–4.5](https://fetch.spec.whatwg.org/#http-fetch). With `redirect: 'follow'`, the worker can intercept the target of its own redirect. Once the request goes to the network, further redirects bypass the worker. With `redirect: 'error'`, `fetch()` rejects with `TypeError`. With `redirect: 'manual'`, it returns an opaque redirect.
+
+A response without a URL takes the request URL after redirect processing. Images, scripts and documents resolve relative URLs against the response URL. A script or style sheet response also passes the `X-Content-Type-Options: nosniff` check, and a request with integrity metadata rejects an opaque or mismatched response. `respondWith(caches.match(request))` gives the page the stored response, including an opaque one, without a network request.
 
 ## Clients and messages
 
@@ -92,7 +107,7 @@ When the host's last page closes outside a navigation, a waiting update can run 
 ## A host can keep registrations on disk
 
 - Set `StarlingEngine.ServiceWorkerPersistence`, `RenderOptions.ServiceWorkerPersistence` for a `PageSession`, or `BrowserSession.ServiceWorkerPersistence` to `ServiceWorkerPersistence.Directory(path)`. Set [`CachePersistence`](cache-storage.md#a-host-can-keep-caches-on-disk) as well, so the worker's caches survive with it.
-- The registry writes every registration whose active worker is activated: its scope, `updateViaCache`, navigation preload state, last update check time, script URL and type, script source, CSP policies, every `importScripts()` script and a module worker's static imports. It writes again after each activation, registration, removal, update check and navigation preload change. A write goes through a temporary file. A failed write keeps the old file, and the registry keeps working in memory.
+- The registry writes every registration whose active worker is activated: its scope, `updateViaCache`, navigation preload state, last update check time, router rules, whether the worker handles fetch, script URL and type, script source, CSP policies, every `importScripts()` script and a module worker's static imports. It writes again after each activation, registration, removal, update check and navigation preload change. A write goes through a temporary file. A failed write keeps the old file, and the registry keeps working in memory.
 - A later engine with the same path starts with those registrations, each with an activated worker. Installing and waiting workers are not kept. An entry whose storage key does not match its scope is skipped.
 - A navigation into a saved scope goes to the saved worker before any page of the engine is open. The worker then starts with the engine's HTTP client and caches, so a page whose worker answers from Cache Storage loads with no network.
 - A worker started this way stops 30 seconds after its navigation's fetch ends if no window has become its client, for example when the navigation fails or the worker answers with an error. Disposing the `PageSession` or `BrowserSession` stops it at once.
@@ -102,6 +117,6 @@ When the host's last page closes outside a navigation, a waiting update can run 
 
 - Starling has no shared workers and no nested dedicated workers, so neither is controlled.
 - `clients.openWindow()` and `WindowClient.focus()` reject because the worker has no transient activation.
-- A `respondWith()` response body is read in full before the page gets it. Streamed bodies are not passed through.
-- No router rules. A soft update uses no policies of the navigating page. `importScripts()` and module imports fetched while a new worker installs ignore `updateViaCache`.
+- In a race, a handler's own `fetch(event.request)` starts another request. A dedicated worker script can win from the network only after its bounded download completes. URL patterns that exceed the non-backtracking matcher’s size limit reject.
+- A soft update uses no policies of the navigating page.
 - By default registrations live in memory for the life of the host engine.

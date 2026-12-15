@@ -26,8 +26,61 @@ public abstract record ServiceWorkerFetchOutcome
     /// <summary>The handler canceled the event or its response promise failed.</summary>
     public sealed record NetworkError(string Message) : ServiceWorkerFetchOutcome;
 
-    /// <summary>The response the handler gave, with immutable headers and its whole body.</summary>
-    public sealed record Respond(FetchResponse Response, ReadOnlyMemory<byte>? Body) : ServiceWorkerFetchOutcome;
+    /// <summary>For a routed GET, the first successful network response can win before the handler settles.</summary>
+    public sealed record Race(Task<ServiceWorkerFetchOutcome> Handler) : ServiceWorkerFetchOutcome
+    {
+        /// <summary>A fallback uses the network request already in flight. The caller cancels a losing request.</summary>
+        public async Task<ServiceWorkerFetchOutcome> SelectAsync<T>(Task<T> network, Func<T, bool> isSuccessful, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(isSuccessful);
+            var first = await Task.WhenAny(Handler, network).ConfigureAwait(false);
+            if (first == network && network.IsCompletedSuccessfully && isSuccessful(network.Result))
+            {
+                Discard(Handler);
+                return new Fallback();
+            }
+
+            return await ReceiveAsync(Handler, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The caller owns the body stream. Disposing it cancels an unfinished worker response.</summary>
+    public sealed record Respond(FetchResponse Response, Stream? Body) : ServiceWorkerFetchOutcome
+    {
+        /// <summary>Returns null for an oversized body and an empty array for no body.</summary>
+        public async ValueTask<byte[]?> ReadBodyAsync(int maxBytes, CancellationToken ct) =>
+            Body is null ? [] : await StarlingHttpClient.ReadRemainingAsync(Body, maxBytes, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A caller can leave before respondWith settles. Cancel any stream it can no longer consume.</summary>
+    public static async Task<ServiceWorkerFetchOutcome> ReceiveAsync(Task<ServiceWorkerFetchOutcome> pending, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(pending);
+        try
+        {
+            return await pending.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            Discard(pending);
+            throw;
+        }
+    }
+
+    private static void Discard(Task<ServiceWorkerFetchOutcome> pending)
+    {
+        _ = pending.ContinueWith(static task =>
+        {
+            if (task.Result is Race race)
+            {
+                Discard(race.Handler);
+            }
+            else if (task.Result is Respond response)
+            {
+                response.Body?.Dispose();
+            }
+        }, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+    }
 
     /// <summary>Fetch "HTTP fetch" step 5, after a service worker responded: the
     /// response the client gets, or the reason it is a network error.

@@ -322,7 +322,7 @@ public sealed partial class StarlingHttpClient : IDisposable
         }
     }
 
-    private static async ValueTask<byte[]?> ReadRemainingAsync(Stream stream, int maxBodyBytes, CancellationToken ct,
+    internal static async ValueTask<byte[]?> ReadRemainingAsync(Stream stream, int maxBodyBytes, CancellationToken ct,
         byte[]? prefix = null, byte extra = 0)
     {
         var offset = prefix is null ? 0 : prefix.Length + 1;

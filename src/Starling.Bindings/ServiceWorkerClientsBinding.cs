@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Bindings.Streams;
 using Starling.Common;
 using Starling.Dom;
 using Starling.Dom.Events;
@@ -254,6 +255,7 @@ internal sealed partial class ServiceWorkerScope
     {
         if (ev.Outcome is { } done && !done.TrySetResult(outcome))
         {
+            (outcome as ServiceWorkerFetchOutcome.Respond)?.Body?.Dispose();
             return;
         }
 
@@ -578,9 +580,17 @@ internal sealed partial class ServiceWorkerScope
             return;
         }
 
+        if (body.Source is null)
+        {
+            var reader = ReadableStreamOps.AcquireReadableStreamDefaultReader(body.Stream(realm));
+            var stream = new ServiceWorkerResponseStream(_thread, reader, WebSocketBinding.Lifetime(_runtime));
+            Finish(ev, new ServiceWorkerFetchOutcome.Respond(copy, stream));
+            return;
+        }
+
         var read = FetchBodies.Consume(realm, response, bytes =>
         {
-            Finish(ev, new ServiceWorkerFetchOutcome.Respond(copy, bytes.Span.ToArray()));
+            Finish(ev, new ServiceWorkerFetchOutcome.Respond(copy, new MemoryStream(bytes.Span.ToArray(), writable: false)));
             return JsValue.Undefined;
         });
         PromiseCtor.PerformPromiseThen(realm, read, JsValue.Undefined, JsValue.Object(new JsNativeFunction(realm, "", 1, (_, _) =>

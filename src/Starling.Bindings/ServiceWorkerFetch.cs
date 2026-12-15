@@ -22,9 +22,11 @@ internal sealed record ServiceWorkerFetchRequest(FetchRequest Request, ReadOnlyM
 {
     private Task<Result<NetworkResponse, FetchFailure>>? _preload;
 
-    public void StartPreload(FetchRequest navigation, ServiceWorkerRegistry registry, ServiceWorkerRegistrationRecord registration)
+    public Func<string, Task<Result<NetworkResponse, FetchFailure>>>? NavigationPreload { get; init; }
+
+    public void StartPreload(ServiceWorkerRegistry registry, ServiceWorkerRegistrationRecord registration)
     {
-        if (navigation.StartNavigationPreload is not { } start)
+        if (NavigationPreload is not { } start)
         {
             return;
         }
@@ -91,8 +93,11 @@ public static class ServiceWorkerFetch
                 return NotHandled;
             }
 
-            var copy = new ServiceWorkerFetchRequest(CacheItem.CopyOf(request), body?.ToArray(), "", resultingClientId, replacesClientId);
-            copy.StartPreload(request, registry, registration);
+            // Keep the navigation's preload callback until the router selects the fetch handler.
+            var copy = new ServiceWorkerFetchRequest(CacheItem.CopyOf(request), body?.ToArray(), "", resultingClientId, replacesClientId)
+            {
+                NavigationPreload = request.StartNavigationPreload,
+            };
             return Task.Run(async () =>
             {
                 try
@@ -128,7 +133,7 @@ public static class ServiceWorkerFetch
     /// <summary>Starts Service Workers "Handle Fetch" for a request of the window
     /// <paramref name="realm"/>. Falls back at once when no service worker
     /// controls the window.</summary>
-    internal static Task<ServiceWorkerFetchOutcome> Intercept(JsRealm realm, FetchRequest request, ReadOnlyMemory<byte>? body) =>
+    private static Task<ServiceWorkerFetchOutcome> Intercept(JsRealm realm, FetchRequest request, ReadOnlyMemory<byte>? body) =>
         Workers.TryGetValue(realm, out var worker)
             ? worker.Subresource(request, body)
             : Intercept(ServiceWorkerBinding.ContainerFor(realm), request, body);

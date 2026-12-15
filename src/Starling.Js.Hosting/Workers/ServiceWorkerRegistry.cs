@@ -52,6 +52,12 @@ public sealed class ServiceWorkerRecord(StarlingUrl scriptUrl, bool isModule, st
     /// loads its imports only from here.</summary>
     public ConcurrentDictionary<string, string> ModuleScripts { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Only the install event can add routes. Activation publishes the list to fetch clients.</summary>
+    public ImmutableArray<ServiceWorkerRoute> Routes { get; set; } = [];
+
+    /// <summary>Whether the initial script installed a fetch listener. Older registrations default to dispatch.</summary>
+    public bool HandlesFetch { get; set; } = true;
+
     public ServiceWorkerState State { get; set; } = ServiceWorkerState.Parsed;
 
     public bool SkipWaiting { get; set; }
