@@ -19,9 +19,8 @@ internal static partial class EncryptedMediaBindings
     // EME §7.1: the attribute holds the MediaKeys that setMediaKeys() attached.
     private static partial JsValue HTMLMediaElementMediaKeys(JsRealm realm, Element self, JsObject wrapper) => JsValue.Null;
 
-    // EME §7.2 setMediaKeys(). Web IDL conversion of the MediaKeys? argument
-    // accepts only null here. Step 2 then resolves, because the mediaKeys
-    // attribute is null as well.
+    // EME §7.2 step 2 resolves because both null and undefined convert
+    // to null, which matches the mediaKeys attribute.
     private static partial JsValue HTMLMediaElementSetMediaKeys(JsRealm realm, Element self, JsValue[] args)
     {
         if (!args[0].IsNullish)
