@@ -37,9 +37,16 @@ public static class WebRtcBinding
         var realm = runtime.Realm;
         IdlInterfaces.RegisterWrapper<RtcPeerConnection>(realm, NewEventTargetWrapper);
         IdlInterfaces.RegisterWrapper<RtcDataChannel>(realm, NewEventTargetWrapper);
+        IdlInterfaces.RegisterWrapper<RtcIceTransport>(realm, NewEventTargetWrapper);
+        IdlInterfaces.RegisterWrapper<RtcDtlsTransport>(realm, NewEventTargetWrapper);
+        IdlInterfaces.RegisterWrapper<RtcSctpTransport>(realm, NewEventTargetWrapper);
         WebRtcBindings.Install(realm);
+        RtcErrorInterface.Install(realm);
         Generated.DeclarativeMembersGenerated.Install(realm, "RTCPeerConnection");
         Generated.DeclarativeMembersGenerated.Install(realm, "RTCDataChannel");
+        Generated.DeclarativeMembersGenerated.Install(realm, "RTCIceTransport");
+        Generated.DeclarativeMembersGenerated.Install(realm, "RTCDtlsTransport");
+        Generated.DeclarativeMembersGenerated.Install(realm, "RTCSctpTransport");
         EventTargetBinding.DefineEventHandlerAccessor(realm, IdlInterfaces.ExistingPrototype(realm, "RTCDataChannel"), "message", reflectWindow: false);
 
         IdlInterfaces.PlatformObject NewEventTargetWrapper(JsObject prototype, object implementation)
@@ -320,6 +327,294 @@ internal static partial class WebRtcBindings
         return () => new RtcDataChannelEvent(type, eventInit, channel);
     }
 
+    private static partial Func<RtcErrorEvent> ConstructRTCErrorEvent(JsRealm realm, JsValue[] args)
+    {
+        var type = IdlMarshal.ToDomString(realm, args[0]);
+        var init = IdlMarshal.ToDictionary(realm, args[1], "RTCErrorEventInit");
+        var eventInit = EventTargetBinding.ReadInit(init is null ? JsValue.Undefined : JsValue.Object(init));
+        var error = IdlMarshal.RequiredMember(realm, init, "RTCErrorEventInit", "error");
+        if (!RtcErrorInterface.Is(error))
+        {
+            throw new JsThrow(realm.NewTypeError("error is not of type 'RTCError'."));
+        }
+
+        return () => new RtcErrorEvent(type, eventInit, error.AsObject);
+    }
+
+    private static partial JsValue RTCIceTransportGetLocalCandidates(JsRealm realm, RtcIceTransport self, JsObject wrapper) =>
+        Candidates(realm, self.LocalCandidates);
+
+    private static partial JsValue RTCIceTransportGetRemoteCandidates(JsRealm realm, RtcIceTransport self, JsObject wrapper) =>
+        Candidates(realm, self.RemoteCandidates);
+
+    private static partial JsValue RTCIceTransportGetSelectedCandidatePair(JsRealm realm, RtcIceTransport self, JsObject wrapper) =>
+        self.SelectedCandidatePair is { } pair ? IdlInterfaces.Wrap(realm, pair) : JsValue.Null;
+
+    private static partial JsValue RTCIceTransportGetLocalParameters(JsRealm realm, RtcIceTransport self, JsObject wrapper) =>
+        Parameters(realm, self.LocalParameters);
+
+    private static partial JsValue RTCIceTransportGetRemoteParameters(JsRealm realm, RtcIceTransport self, JsObject wrapper) =>
+        Parameters(realm, self.RemoteParameters);
+
+    private static partial JsValue RTCDtlsTransportGetRemoteCertificates(JsRealm realm, RtcDtlsTransport self, JsObject wrapper)
+    {
+        var buffers = new List<JsValue>(self.RemoteCertificates.Count);
+        foreach (var der in self.RemoteCertificates)
+        {
+            buffers.Add(JsValue.Object(ArrayBufferCtor.FromBytes(realm, der)));
+        }
+
+        return NodeBindings.MakeArray(realm, buffers);
+    }
+
+    private static JsValue Candidates(JsRealm realm, IReadOnlyList<RtcIceCandidate> candidates)
+    {
+        var items = new List<JsValue>(candidates.Count);
+        foreach (var candidate in candidates)
+        {
+            items.Add(IdlInterfaces.Wrap(realm, candidate));
+        }
+
+        return NodeBindings.MakeArray(realm, items);
+    }
+
+    private static JsValue Parameters(JsRealm realm, RtcIceParameters? parameters) =>
+        parameters is null
+            ? JsValue.Null
+            : Dictionary(realm, [("usernameFragment", JsValue.String(parameters.UsernameFragment)), ("password", JsValue.String(parameters.Password))]);
+
+    private static partial JsValue RTCPeerConnectionGetStats(JsRealm realm, RtcPeerConnection self, JsObject wrapper, Html.MediaCapture.MediaStreamTrack? selector)
+    {
+        if (selector is not null)
+        {
+            // WebRTC §8.2: data-only connections have no sender or receiver for a track.
+            throw DomExceptionBinding.Throw(realm, "InvalidAccessError", "No RTCRtpSender or RTCRtpReceiver sends or receives this track.");
+        }
+
+        return Chain(realm, () => Report(realm, self.GetStats()));
+    }
+
+    private static partial void InstallRTCStatsReportMaplike(JsRealm realm, JsObject prototype)
+    {
+        // Web IDL §3.7.11: the iterators are Map iterators over a backing Map.
+        RtcStatsReport Self(JsValue thisValue, string name) => IdlMarshal.Receiver<RtcStatsReport>(realm, thisValue, "RTCStatsReport", name);
+
+        JsValue Iterate(JsValue thisValue, string name, MapIteratorKind kind) =>
+            JsValue.Object(new JsMapIterator(realm, Self(thisValue, name).Entries, kind));
+
+        IdlInterfaces.Getter(realm, prototype, "size", thisValue => JsValue.Number(Self(thisValue, "size").Entries.Count));
+        var entries = new JsNativeFunction(realm, "entries", 0, (thisValue, _) => Iterate(thisValue, "entries", MapIteratorKind.KeyAndValue));
+        prototype.DefineOwnProperty("entries", PropertyDescriptor.Data(JsValue.Object(entries), writable: true, enumerable: true, configurable: true));
+        prototype.DefineOwnProperty(SymbolCtor.Iterator, PropertyDescriptor.Data(JsValue.Object(entries), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.Operation(realm, prototype, "keys", 0, (thisValue, _) => Iterate(thisValue, "keys", MapIteratorKind.Key));
+        IdlInterfaces.Operation(realm, prototype, "values", 0, (thisValue, _) => Iterate(thisValue, "values", MapIteratorKind.Value));
+        IdlInterfaces.Operation(realm, prototype, "forEach", 1, (thisValue, args) =>
+        {
+            var self = Self(thisValue, "forEach");
+            var callback = IdlMarshal.Argument(args, 0);
+            if (!AbstractOperations.IsCallable(callback))
+            {
+                throw new JsThrow(realm.NewTypeError("RTCStatsReport.forEach: the callback is not a function."));
+            }
+
+            var thisArg = IdlMarshal.Argument(args, 1);
+            foreach (var (key, value) in self.Entries.LiveEntries().ToArray())
+            {
+                AbstractOperations.Call(realm.ActiveVm, callback, thisArg, [value, key, thisValue]);
+            }
+
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "get", 1, (thisValue, args) =>
+        {
+            var self = Self(thisValue, "get");
+            IdlMarshal.RequireArguments(realm, args, 1, "RTCStatsReport", "get");
+            return self.Entries.Get(JsValue.String(IdlMarshal.ToDomString(realm, args[0])));
+        });
+        IdlInterfaces.Operation(realm, prototype, "has", 1, (thisValue, args) =>
+        {
+            var self = Self(thisValue, "has");
+            IdlMarshal.RequireArguments(realm, args, 1, "RTCStatsReport", "has");
+            return JsValue.Boolean(self.Entries.Has(JsValue.String(IdlMarshal.ToDomString(realm, args[0]))));
+        });
+    }
+
+    private static JsValue Report(JsRealm realm, IReadOnlyList<RtcStats> stats)
+    {
+        ((JsGlobalObject)realm.GlobalObject).EnsureInstalled("Map");
+        var map = new JsMap(realm);
+        foreach (var entry in stats)
+        {
+            map.Set(JsValue.String(entry.Id), StatsObject(realm, entry));
+        }
+
+        return IdlInterfaces.Wrap(realm, new RtcStatsReport(map));
+    }
+
+    /// <summary>Converts one stats dictionary to a JS object: the <c>RTCStats</c> members,
+    /// then the derived members in lexicographic order (Web IDL §3.2.18). Absent members are omitted.</summary>
+    private static JsValue StatsObject(JsRealm realm, RtcStats stats)
+    {
+        var members = new List<(string Name, JsValue Value)>
+        {
+            ("id", JsValue.String(stats.Id)),
+            ("timestamp", JsValue.Number(stats.Timestamp)),
+            ("type", JsValue.String(stats.Type)),
+        };
+        switch (stats)
+        {
+            case RtcPeerConnectionStats connection:
+                members.Add(("dataChannelsClosed", JsValue.Number(connection.DataChannelsClosed)));
+                members.Add(("dataChannelsOpened", JsValue.Number(connection.DataChannelsOpened)));
+                break;
+            case RtcDataChannelStats channel:
+                members.Add(("bytesReceived", JsValue.Number(channel.BytesReceived)));
+                members.Add(("bytesSent", JsValue.Number(channel.BytesSent)));
+                if (channel.DataChannelIdentifier is { } identifier)
+                {
+                    members.Add(("dataChannelIdentifier", JsValue.Number(identifier)));
+                }
+
+                members.Add(("label", JsValue.String(channel.Label)));
+                members.Add(("messagesReceived", JsValue.Number(channel.MessagesReceived)));
+                members.Add(("messagesSent", JsValue.Number(channel.MessagesSent)));
+                members.Add(("protocol", JsValue.String(channel.Protocol)));
+                members.Add(("state", JsValue.String(ChannelStateName(channel.State))));
+                break;
+            case RtcTransportStats transport:
+                members.Add(("bytesReceived", JsValue.Number(transport.BytesReceived)));
+                members.Add(("bytesSent", JsValue.Number(transport.BytesSent)));
+                if (transport.Negotiated is { } negotiated)
+                {
+                    members.Add(("dtlsCipher", JsValue.String(negotiated.DtlsCipher)));
+                }
+
+                members.Add(("dtlsRole", JsValue.String(transport.DtlsRole)));
+                members.Add(("dtlsState", JsValue.String(DtlsStateName(transport.DtlsState))));
+                members.Add(("iceLocalUsernameFragment", JsValue.String(transport.IceLocalUsernameFragment)));
+                members.Add(("iceRole", JsValue.String(IceRoleName(transport.IceRole))));
+                members.Add(("iceState", JsValue.String(IceStateName(transport.IceState))));
+                members.Add(("localCertificateId", JsValue.String(transport.LocalCertificateId)));
+                members.Add(("packetsReceived", JsValue.Number(transport.PacketsReceived)));
+                members.Add(("packetsSent", JsValue.Number(transport.PacketsSent)));
+                if (transport.RemoteCertificateId is { } remoteCertificate)
+                {
+                    members.Add(("remoteCertificateId", JsValue.String(remoteCertificate)));
+                }
+
+                members.Add(("selectedCandidatePairChanges", JsValue.Number(transport.SelectedCandidatePairChanges)));
+                if (transport.SelectedCandidatePairId is { } selected)
+                {
+                    members.Add(("selectedCandidatePairId", JsValue.String(selected)));
+                }
+
+                if (transport.Negotiated is { } version)
+                {
+                    members.Add(("tlsGroup", JsValue.Number(version.TlsGroup)));
+                    members.Add(("tlsVersion", JsValue.String(version.TlsVersion)));
+                }
+
+                break;
+            case RtcIceCandidatePairStats pair:
+                members.Add(("bytesReceived", JsValue.Number(pair.BytesReceived)));
+                members.Add(("bytesSent", JsValue.Number(pair.BytesSent)));
+                if (pair.CurrentRoundTripTime is { } current)
+                {
+                    members.Add(("currentRoundTripTime", JsValue.Number(current)));
+                }
+
+                members.Add(("localCandidateId", JsValue.String(pair.LocalCandidateId)));
+                members.Add(("nominated", JsValue.Boolean(pair.Nominated)));
+                members.Add(("packetsReceived", JsValue.Number(pair.PacketsReceived)));
+                members.Add(("packetsSent", JsValue.Number(pair.PacketsSent)));
+                members.Add(("remoteCandidateId", JsValue.String(pair.RemoteCandidateId)));
+                members.Add(("requestsReceived", JsValue.Number(pair.RequestsReceived)));
+                members.Add(("requestsSent", JsValue.Number(pair.RequestsSent)));
+                members.Add(("responsesReceived", JsValue.Number(pair.ResponsesReceived)));
+                members.Add(("responsesSent", JsValue.Number(pair.ResponsesSent)));
+                members.Add(("state", JsValue.String(pair.State)));
+                members.Add(("totalRoundTripTime", JsValue.Number(pair.TotalRoundTripTime)));
+                members.Add(("transportId", JsValue.String(pair.TransportId)));
+                break;
+            case RtcIceCandidateStats candidate:
+                members.Add(("address", JsValue.String(candidate.Address)));
+                members.Add(("candidateType", JsValue.String(CandidateTypeName(candidate.CandidateType))));
+                members.Add(("foundation", JsValue.String(candidate.Foundation)));
+                members.Add(("port", JsValue.Number(candidate.Port)));
+                members.Add(("priority", JsValue.Number(candidate.Priority)));
+                members.Add(("protocol", JsValue.String(candidate.Protocol)));
+                if (candidate.RelatedAddress is { } relatedAddress)
+                {
+                    members.Add(("relatedAddress", JsValue.String(relatedAddress)));
+                }
+
+                if (candidate.RelatedPort is { } relatedPort)
+                {
+                    members.Add(("relatedPort", JsValue.Number(relatedPort)));
+                }
+
+                members.Add(("transportId", JsValue.String(candidate.TransportId)));
+                if (candidate.UsernameFragment is { } usernameFragment)
+                {
+                    members.Add(("usernameFragment", JsValue.String(usernameFragment)));
+                }
+
+                break;
+            case RtcCertificateStats certificate:
+                members.Add(("base64Certificate", JsValue.String(certificate.Base64Certificate)));
+                members.Add(("fingerprint", JsValue.String(certificate.Fingerprint)));
+                members.Add(("fingerprintAlgorithm", JsValue.String(certificate.FingerprintAlgorithm)));
+                break;
+        }
+
+        return Dictionary(realm, members);
+    }
+
+    private static string ChannelStateName(RTCDataChannelState state) => state switch
+    {
+        RTCDataChannelState.Open => "open",
+        RTCDataChannelState.Closing => "closing",
+        RTCDataChannelState.Closed => "closed",
+        _ => "connecting",
+    };
+
+    private static string DtlsStateName(RTCDtlsTransportState state) => state switch
+    {
+        RTCDtlsTransportState.Connecting => "connecting",
+        RTCDtlsTransportState.Connected => "connected",
+        RTCDtlsTransportState.Closed => "closed",
+        RTCDtlsTransportState.Failed => "failed",
+        _ => "new",
+    };
+
+    private static string IceRoleName(RTCIceRole role) => role switch
+    {
+        RTCIceRole.Controlling => "controlling",
+        RTCIceRole.Controlled => "controlled",
+        _ => "unknown",
+    };
+
+    private static string IceStateName(RTCIceTransportState state) => state switch
+    {
+        RTCIceTransportState.Checking => "checking",
+        RTCIceTransportState.Connected => "connected",
+        RTCIceTransportState.Completed => "completed",
+        RTCIceTransportState.Disconnected => "disconnected",
+        RTCIceTransportState.Failed => "failed",
+        RTCIceTransportState.Closed => "closed",
+        _ => "new",
+    };
+
+    private static string CandidateTypeName(Net.WebRtc.RTCIceCandidateType type) => type switch
+    {
+        Net.WebRtc.RTCIceCandidateType.Srflx => "srflx",
+        Net.WebRtc.RTCIceCandidateType.Prflx => "prflx",
+        Net.WebRtc.RTCIceCandidateType.Relay => "relay",
+        _ => "host",
+    };
+
+    private static partial JsValue RTCErrorEventError(JsRealm realm, RtcErrorEvent self, JsObject wrapper) => JsValue.Object(self.Error);
+
     private static void Dispatch(JsRealm realm, RtcPeerConnection connection, string origin, RtcPeerEvent ev)
     {
         switch (ev)
@@ -362,6 +657,27 @@ internal static partial class WebRtcBindings
                 break;
             case RtcPeerEvent.ChannelClosing closing:
                 Fire(realm, closing.Channel, new Event("closing"));
+                break;
+            case RtcPeerEvent.IceTransportStateChanged ice:
+                Fire(realm, ice.Transport, new Event("statechange"));
+                break;
+            case RtcPeerEvent.IceTransportGatheringStateChanged gathering:
+                Fire(realm, gathering.Transport, new Event("gatheringstatechange"));
+                break;
+            case RtcPeerEvent.SelectedCandidatePairChanged selected:
+                Fire(realm, selected.Transport, new Event("selectedcandidatepairchange"));
+                break;
+            case RtcPeerEvent.DtlsStateChanged dtls:
+                Fire(realm, dtls.Transport, new Event("statechange"));
+                break;
+            case RtcPeerEvent.DtlsError dtlsError:
+                Fire(realm, dtlsError.Transport, new RtcErrorEvent("error", default, RtcErrorInterface.Of(realm, dtlsError.Failure)));
+                break;
+            case RtcPeerEvent.SctpStateChanged sctp:
+                Fire(realm, sctp.Transport, new Event("statechange"));
+                break;
+            case RtcPeerEvent.ChannelError failed:
+                Fire(realm, failed.Channel, new RtcErrorEvent("error", default, RtcErrorInterface.Of(realm, failed.Failure)));
                 break;
             case RtcPeerEvent.ChannelClose close:
                 Fire(realm, close.Channel, new Event("close"));
@@ -567,4 +883,121 @@ internal static partial class WebRtcBindings
         number = Math.Truncate(number);
         return number < 0 || number > max ? throw new JsThrow(realm.NewTypeError($"The value is outside the range 0 to {max}.")) : (int)number;
     }
+}
+
+/// <summary>The <c>RTCError</c> interface (WebRTC §11.1): an <c>OperationError</c>
+/// <c>DOMException</c> with WebRTC details. It derives from the hand-written
+/// <c>DOMException</c>, so the binding generator does not emit it.</summary>
+internal static class RtcErrorInterface
+{
+    private const string Name = "RTCError";
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsRealm, JsObject> Prototypes = new();
+
+    private static readonly string[] DetailTypes =
+    [
+        "data-channel-failure", "dtls-failure", "fingerprint-failure", "sctp-failure", "sdp-syntax-error",
+        "hardware-encoder-not-available", "hardware-encoder-error",
+    ];
+
+    public static void Install(JsRealm realm)
+    {
+        DomExceptionBinding.Install(realm);
+        var domExceptionPrototype = realm.DomExceptionPrototype!;
+        var proto = new JsObject(domExceptionPrototype);
+        Prototypes.AddOrUpdate(realm, proto);
+        var ctor = new JsNativeFunction(realm, Name, 1, (newTarget, args) =>
+        {
+            IdlInterfaces.RequireNew(realm, newTarget, Name);
+            var init = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "RTCErrorInit");
+            var detail = IdlMarshal.ToDomString(realm, IdlMarshal.RequiredMember(realm, init, "RTCErrorInit", "errorDetail"));
+            if (Array.IndexOf(DetailTypes, detail) < 0)
+            {
+                throw new JsThrow(realm.NewTypeError($"'{detail}' is not a valid value for RTCErrorDetailType."));
+            }
+
+            var receivedAlert = Member(init, "receivedAlert", v => (double)(uint)IdlMarshal.ToUnsignedLong(realm, v));
+            var sctpCauseCode = Member(init, "sctpCauseCode", v => AbstractOperations.ToInt32(realm, v));
+            var sdpLineNumber = Member(init, "sdpLineNumber", v => AbstractOperations.ToInt32(realm, v));
+            var sentAlert = Member(init, "sentAlert", v => (double)(uint)IdlMarshal.ToUnsignedLong(realm, v));
+            var message = args.Length > 1 && !args[1].IsUndefined ? IdlMarshal.ToDomString(realm, args[1]) : "";
+            return JsValue.Object(new RtcErrorObject(IdlInterfaces.NewTargetPrototype(realm, newTarget, Name, proto), message, detail)
+            {
+                SdpLineNumber = sdpLineNumber,
+                SctpCauseCode = sctpCauseCode,
+                ReceivedAlert = receivedAlert,
+                SentAlert = sentAlert,
+            });
+        }, isConstructor: true);
+        ctor.SetPrototypeOf(domExceptionPrototype.Get("constructor").AsObject);
+        ctor.DefineOwnProperty("prototype",
+            PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
+        proto.DefineOwnProperty("constructor",
+            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
+        proto.DefineOwnProperty(SymbolCtor.ToStringTag,
+            PropertyDescriptor.Data(JsValue.String(Name), writable: false, enumerable: false, configurable: true));
+        IdlInterfaces.Getter(realm, proto, "errorDetail", thisValue => JsValue.String(Receiver(thisValue, "errorDetail").ErrorDetail));
+        IdlInterfaces.Getter(realm, proto, "sdpLineNumber", thisValue => Nullable(Receiver(thisValue, "sdpLineNumber").SdpLineNumber));
+        IdlInterfaces.Getter(realm, proto, "sctpCauseCode", thisValue => Nullable(Receiver(thisValue, "sctpCauseCode").SctpCauseCode));
+        IdlInterfaces.Getter(realm, proto, "receivedAlert", thisValue => Nullable(Receiver(thisValue, "receivedAlert").ReceivedAlert));
+        IdlInterfaces.Getter(realm, proto, "sentAlert", thisValue => Nullable(Receiver(thisValue, "sentAlert").SentAlert));
+        realm.GlobalObject.DefineOwnProperty(Name,
+            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
+
+        double? Member(JsObject? init, string member, Func<JsValue, double> convert)
+        {
+            var value = IdlMarshal.DictionaryMember(realm, init, member);
+            return value.IsUndefined ? null : convert(value);
+        }
+
+        RtcErrorObject Receiver(JsValue thisValue, string member) =>
+            thisValue.IsObject && thisValue.AsObject is RtcErrorObject error
+                ? error
+                : throw new JsThrow(realm.NewTypeError($"RTCError.{member}: illegal invocation."));
+
+        static JsValue Nullable(double? value) => value is { } number ? JsValue.Number(number) : JsValue.Null;
+    }
+
+    /// <summary>The <c>RTCError</c> of a failed data channel or DTLS transport.</summary>
+    public static JsObject Of(JsRealm realm, RtcFailure failure) =>
+        new RtcErrorObject(Prototypes.TryGetValue(realm, out var proto) ? proto : realm.DomExceptionPrototype!, failure.Message,
+            failure.Detail switch
+            {
+                RtcErrorDetail.DataChannelFailure => "data-channel-failure",
+                RtcErrorDetail.DtlsFailure => "dtls-failure",
+                RtcErrorDetail.FingerprintFailure => "fingerprint-failure",
+                _ => "sctp-failure",
+            })
+        {
+            SctpCauseCode = failure.SctpCauseCode,
+            ReceivedAlert = failure.ReceivedAlert,
+            SentAlert = failure.SentAlert,
+        };
+
+    internal static bool Is(JsValue value) => value.IsObject && value.AsObject is RtcErrorObject;
+
+    private sealed class RtcErrorObject(JsObject prototype, string message, string errorDetail)
+        : DomExceptionBinding.DomExceptionObject(prototype, "OperationError", message)
+    {
+        public string ErrorDetail { get; } = errorDetail;
+
+        public double? SdpLineNumber { get; init; }
+
+        public double? SctpCauseCode { get; init; }
+
+        public double? ReceivedAlert { get; init; }
+
+        public double? SentAlert { get; init; }
+    }
+}
+
+/// <summary>The <c>RTCStatsReport</c> interface: a read-only map from stats id to stats object.</summary>
+internal sealed class RtcStatsReport(JsMap entries)
+{
+    public JsMap Entries { get; } = entries;
+}
+
+/// <summary>The <c>RTCErrorEvent</c> interface. <see cref="Error"/> is the <c>RTCError</c> object.</summary>
+internal sealed class RtcErrorEvent(string type, EventInit init, JsObject error) : Event(type, init)
+{
+    public JsObject Error { get; } = error;
 }

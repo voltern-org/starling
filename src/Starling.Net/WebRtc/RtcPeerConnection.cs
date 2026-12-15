@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Starling.Common;
@@ -64,21 +65,37 @@ public sealed class RtcPeerConnection
     private DtlsState _dtlsState = DtlsState.New;
     private RtcIceConnectionState _postedIce = RtcIceConnectionState.New;
     private RtcPeerConnectionState _postedConnection = RtcPeerConnectionState.New;
+    private RTCDtlsTransportState _postedDtls = RTCDtlsTransportState.New;
+    private RtcFailure? _dtlsFailure;
+
+    // Script state of the transports.
+    private readonly RtcIceTransport _iceTransport = new();
+    private readonly RtcDtlsTransport _dtlsTransport;
+    private RtcSctpTransport? _lastStableSctp;
+
+    // Stats.
+    private readonly TimeProvider _time;
+    private readonly byte[] _statsSalt = RandomNumberGenerator.GetBytes(16);
+    private long _channelStatsKeys;
 
     private RtcPeerConnection(RtcConfiguration configuration, ScriptTaskHost host, TimeProvider time, Func<bool> allCandidatesProhibited, Action<RtcPeerEvent> dispatch)
     {
         _configuration = configuration;
+        _time = time;
         _allCandidatesProhibited = allCandidatesProhibited;
         _postTask = host.PostTask;
         _dispatch = dispatch;
         _certificate = DtlsCertificate.Generate(time, TimeSpan.FromDays(30));
-        _loop = new TransportLoop(time, host.Lifetime, _ => FailTransport());
+        _dtlsTransport = new RtcDtlsTransport(_iceTransport);
+        _loop = new TransportLoop(time, host.Lifetime, _ => FailTransport(new RtcFailure(RtcErrorDetail.DtlsFailure, "The transport stopped after an internal error.")));
         _ice = new IceAgent(_loop, controlling: true)
         {
             CandidateGathered = OnCandidateGathered,
             GatheringComplete = OnGatheringComplete,
             StateChanged = OnIceStateChanged,
             PacketReceived = OnIcePacket,
+            RoleChanged = controlling => Post(() => _iceTransport.Role = controlling ? RTCIceRole.Controlling : RTCIceRole.Controlled),
+            SelectedPairChanged = OnSelectedPairChanged,
         };
         host.Lifetime.Register(_ice.ReleaseSockets);
     }
@@ -95,6 +112,15 @@ public sealed class RtcPeerConnection
     public bool? CanTrickleIceCandidates { get; private set; }
 
     public RtcConfiguration Configuration => _configuration;
+
+    internal uint DataChannelsOpened { get; set; }
+
+    internal uint DataChannelsClosed { get; set; }
+
+    internal long NextChannelStatsKey() => ++_channelStatsKeys;
+
+    /// <summary>The <c>sctp</c> attribute: null until a description with a data channel section is set.</summary>
+    public RtcSctpTransport? Sctp { get; private set; }
 
     /// <summary>The SHA-256 fingerprint of this connection's DTLS certificate.</summary>
     public string CertificateFingerprint => _certificate.Sha256Fingerprint;
@@ -224,6 +250,7 @@ public sealed class RtcPeerConnection
                 }
 
                 _pendingLocal = null;
+                Sctp = _lastStableSctp;
                 SetSignalingState(RtcSignalingState.Stable);
                 return null;
             case RTCSdpType.Offer:
@@ -242,8 +269,20 @@ public sealed class RtcPeerConnection
                     return new RtcError("InvalidModificationError", "The SDP does not match the last offer this connection created.");
                 }
 
+                if (SignalingState == RtcSignalingState.Stable)
+                {
+                    _lastStableSctp = Sctp;
+                }
+
                 _pendingLocal = _lastOffer;
                 _loop.Post(() => _ice.SetRole(controlling: true));
+                if (_pendingLocal!.DataMid is not null)
+                {
+                    Sctp ??= new RtcSctpTransport(_dtlsTransport);
+                }
+
+                SetIceRole(RTCIceRole.Controlling);
+                _iceTransport.LocalParameters = new RtcIceParameters(_ice.LocalUfrag, _ice.LocalPassword);
                 StartGathering(_pendingLocal!);
                 SetSignalingState(RtcSignalingState.HaveLocalOffer);
                 return null;
@@ -264,6 +303,7 @@ public sealed class RtcPeerConnection
                 }
 
                 var answer = _lastAnswer! with { Type = kind };
+                _iceTransport.LocalParameters = new RtcIceParameters(_ice.LocalUfrag, _ice.LocalPassword);
                 StartGathering(answer);
                 if (_pendingRemote!.DataSection is { } remoteData && answer.DataMid is not null)
                 {
@@ -305,6 +345,7 @@ public sealed class RtcPeerConnection
             }
 
             _pendingRemote = null;
+            Sctp = _lastStableSctp;
             SetSignalingState(RtcSignalingState.Stable);
             return null;
         }
@@ -332,6 +373,7 @@ public sealed class RtcPeerConnection
             {
                 // Implicit rollback of the local offer (perfect negotiation).
                 _pendingLocal = null;
+                Sctp = _lastStableSctp;
                 SetSignalingState(RtcSignalingState.Stable);
             }
 
@@ -340,8 +382,19 @@ public sealed class RtcPeerConnection
                 return new RtcError("InvalidStateError", $"Cannot set a remote offer in state {RtcStateNames.Of(SignalingState)}.");
             }
 
+            if (SignalingState == RtcSignalingState.Stable)
+            {
+                _lastStableSctp = Sctp;
+            }
+
             _pendingRemote = remote;
             _loop.Post(() => _ice.SetRole(controlling: parsed.IceLite));
+            if (data is not null)
+            {
+                Sctp ??= new RtcSctpTransport(_dtlsTransport);
+            }
+
+            SetIceRole(parsed.IceLite ? RTCIceRole.Controlling : RTCIceRole.Controlled);
             ApplyRemoteIce(remote);
             SetSignalingState(RtcSignalingState.HaveRemoteOffer);
             return null;
@@ -423,6 +476,7 @@ public sealed class RtcPeerConnection
 
         if (section == remote.DataSection)
         {
+            _iceTransport.AddRemote(new RtcIceCandidate(text, section.Mid, sdpMLineIndex, usernameFragment ?? section.IceUfrag));
             _loop.Post(() => _ice.AddRemoteCandidate(line));
         }
 
@@ -464,6 +518,11 @@ public sealed class RtcPeerConnection
             return Result<RtcDataChannel, RtcError>.Err(new RtcError("OperationError", $"Data channel id {id} is in use."));
         }
 
+        if (channel.Id is { } requested && Sctp is { State: RTCSctpTransportState.Connected, MaxChannels: { } max } && requested >= max)
+        {
+            return Result<RtcDataChannel, RtcError>.Err(new RtcError("OperationError", $"Data channel id {requested} is not below the {max} negotiated SCTP streams."));
+        }
+
         if (channel.Id is null && _dtlsClient is { } client)
         {
             if (FreeId(client) is not { } free)
@@ -495,6 +554,182 @@ public sealed class RtcPeerConnection
         return Result<RtcDataChannel, RtcError>.Ok(channel);
     }
 
+    /// <summary>The stats of <c>getStats()</c> with a null selector (WebRTC §8.5): the
+    /// connection, every data channel, and, once a data section is negotiated, the
+    /// transport, its candidates, candidate pairs and certificates. Works after <c>close()</c>.</summary>
+    public IReadOnlyList<RtcStats> GetStats()
+    {
+        var timestamp = (_time.GetUtcNow() - DateTimeOffset.UnixEpoch).TotalMilliseconds;
+        var stats = new List<RtcStats>
+        {
+            new RtcPeerConnectionStats
+            {
+                Id = StatsId("P", "connection"),
+                Timestamp = timestamp,
+                DataChannelsOpened = DataChannelsOpened,
+                DataChannelsClosed = DataChannelsClosed,
+            },
+        };
+        foreach (var channel in _channels)
+        {
+            stats.Add(new RtcDataChannelStats
+            {
+                Id = StatsId("D", channel.StatsKey.ToString(CultureInfo.InvariantCulture)),
+                Timestamp = timestamp,
+                Label = channel.Label,
+                Protocol = channel.Protocol,
+                DataChannelIdentifier = channel.Id,
+                State = channel.ReadyState,
+                MessagesSent = channel.MessagesSent,
+                BytesSent = channel.BytesSent,
+                MessagesReceived = channel.MessagesReceived,
+                BytesReceived = channel.BytesReceived,
+            });
+        }
+
+        if (Sctp is null)
+        {
+            return stats;
+        }
+
+        var transportId = StatsId("T", "transport");
+        var ice = _ice.Snapshot();
+        var localIds = new Dictionary<string, string>(StringComparer.Ordinal);
+        var remoteIds = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var line in ice.Local)
+        {
+            stats.Add(CandidateStats(line, isRemote: false, transportId, timestamp, localIds));
+        }
+
+        foreach (var line in ice.Remote)
+        {
+            stats.Add(CandidateStats(line, isRemote: true, transportId, timestamp, remoteIds));
+        }
+
+        string? selectedId = null;
+        ulong packetsSent = 0, packetsReceived = 0, bytesSent = 0, bytesReceived = 0;
+        foreach (var pair in ice.Pairs)
+        {
+            var local = localIds.TryGetValue(pair.Local.ToString(), out var l) ? l : StatsId("I", "local " + pair.Local);
+            var remote = remoteIds.TryGetValue(pair.Remote.ToString(), out var r) ? r : StatsId("I", "remote " + pair.Remote);
+            var id = StatsId("CP", local + " " + remote);
+            if (pair.Selected)
+            {
+                selectedId = id;
+            }
+
+            packetsSent += (ulong)pair.PacketsSent;
+            packetsReceived += (ulong)pair.PacketsReceived;
+            bytesSent += (ulong)pair.BytesSent;
+            bytesReceived += (ulong)pair.BytesReceived;
+            stats.Add(new RtcIceCandidatePairStats
+            {
+                Id = id,
+                Timestamp = timestamp,
+                TransportId = transportId,
+                LocalCandidateId = local,
+                RemoteCandidateId = remote,
+                State = pair.State,
+                Nominated = pair.Nominated,
+                PacketsSent = (ulong)pair.PacketsSent,
+                PacketsReceived = (ulong)pair.PacketsReceived,
+                BytesSent = (ulong)pair.BytesSent,
+                BytesReceived = (ulong)pair.BytesReceived,
+                TotalRoundTripTime = pair.TotalRoundTripTime,
+                CurrentRoundTripTime = pair.CurrentRoundTripTime,
+                RequestsSent = (ulong)pair.RequestsSent,
+                RequestsReceived = (ulong)pair.RequestsReceived,
+                ResponsesSent = (ulong)pair.ResponsesSent,
+                ResponsesReceived = (ulong)pair.ResponsesReceived,
+            });
+        }
+
+        var localCertificate = CertificateStats(_certificate.Der, timestamp);
+        stats.Add(localCertificate);
+        string? remoteCertificateId = null;
+        if (_dtlsTransport.RemoteCertificates is [var der, ..])
+        {
+            var remoteCertificate = CertificateStats(der, timestamp);
+            remoteCertificateId = remoteCertificate.Id;
+            stats.Add(remoteCertificate);
+        }
+
+        stats.Add(new RtcTransportStats
+        {
+            Id = transportId,
+            Timestamp = timestamp,
+            PacketsSent = packetsSent,
+            PacketsReceived = packetsReceived,
+            BytesSent = bytesSent,
+            BytesReceived = bytesReceived,
+            IceRole = _iceTransport.Role,
+            IceLocalUsernameFragment = _ice.LocalUfrag,
+            DtlsState = _dtlsTransport.State,
+            IceState = _iceTransport.State,
+            SelectedCandidatePairId = selectedId,
+            LocalCertificateId = localCertificate.Id,
+            RemoteCertificateId = remoteCertificateId,
+            DtlsRole = _dtlsClient switch
+            {
+                true => "client",
+                false => "server",
+                null => "unknown",
+            },
+
+            // DTLS 1.2 is 0xFEFD; the only suite and group are ECDHE-ECDSA AES-128-GCM on secp256r1 (23).
+            Negotiated = remoteCertificateId is null ? null : ("FEFD", "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", 23),
+            SelectedCandidatePairChanges = (uint)ice.SelectedChanges,
+        });
+        return stats;
+    }
+
+    private RtcIceCandidateStats CandidateStats(IceCandidateLine line, bool isRemote, string transportId, double timestamp, Dictionary<string, string> ids)
+    {
+        var key = line.ToString();
+        var id = StatsId("I", (isRemote ? "remote " : "local ") + key);
+        ids[key] = id;
+        return new RtcIceCandidateStats
+        {
+            Id = id,
+            Timestamp = timestamp,
+            IsRemote = isRemote,
+            TransportId = transportId,
+            Address = line.Address,
+            Port = line.Port,
+            Protocol = line.Protocol,
+            CandidateType = line.Kind switch
+            {
+                IceCandidateKind.ServerReflexive => RTCIceCandidateType.Srflx,
+                IceCandidateKind.PeerReflexive => RTCIceCandidateType.Prflx,
+                IceCandidateKind.Relay => RTCIceCandidateType.Relay,
+                _ => RTCIceCandidateType.Host,
+            },
+            Priority = line.Priority,
+            Foundation = line.Foundation,
+            RelatedAddress = line.RelatedAddress,
+            RelatedPort = line.RelatedPort,
+            UsernameFragment = isRemote ? line.UsernameFragment ?? _remoteUfrag : _ice.LocalUfrag,
+        };
+    }
+
+    private RtcCertificateStats CertificateStats(byte[] der, double timestamp)
+    {
+        var fingerprint = DtlsCertificate.FormatFingerprint(SHA256.HashData(der));
+        return new RtcCertificateStats
+        {
+            Id = StatsId("CF", fingerprint),
+            Timestamp = timestamp,
+            Fingerprint = fingerprint,
+            FingerprintAlgorithm = "sha-256",
+            Base64Certificate = Convert.ToBase64String(der),
+        };
+    }
+
+    /// <summary>WebRTC §8.5: ids are stable for the same object and unpredictable,
+    /// so a salted hash of an internal key, unique to this connection.</summary>
+    private string StatsId(string prefix, string key) =>
+        prefix + Convert.ToHexString(HMACSHA256.HashData(_statsSalt, Encoding.UTF8.GetBytes(prefix + " " + key)), 0, 8);
+
     /// <summary><c>close()</c>: stops every transport and channel without firing events.</summary>
     public void Close()
     {
@@ -511,6 +746,14 @@ public sealed class RtcPeerConnection
         {
             channel.ReadyState = RTCDataChannelState.Closed;
         }
+
+        if (Sctp is { } sctp)
+        {
+            sctp.State = RTCSctpTransportState.Closed;
+        }
+
+        _dtlsTransport.State = RTCDtlsTransportState.Closed;
+        _iceTransport.State = RTCIceTransportState.Closed;
 
         _loop.Post(() =>
         {
@@ -539,6 +782,8 @@ public sealed class RtcPeerConnection
         }
 
         channel.BufferedAmount += (uint)data.Length;
+        channel.MessagesSent++;
+        channel.BytesSent += (ulong)data.Length;
         var stream = channel.Id!.Value;
         uint ppid = (binary, data.Length) switch
         {
@@ -586,7 +831,7 @@ public sealed class RtcPeerConnection
                 _links.Remove(unlinked);
             }
 
-            Post(() => FinishClose(channel));
+            Post(() => FinishClose(channel, null));
         });
     }
 
@@ -602,6 +847,8 @@ public sealed class RtcPeerConnection
         var servers = _configuration.StunServers();
         Post(() =>
         {
+            _iceTransport.GatheringState = RTCIceGathererState.Gathering;
+            _dispatch(new RtcPeerEvent.IceTransportGatheringStateChanged(_iceTransport));
             IceGatheringState = RtcIceGatheringState.Gathering;
             _dispatch(new RtcPeerEvent.IceGatheringStateChanged());
         });
@@ -633,6 +880,7 @@ public sealed class RtcPeerConnection
         }
 
         _remoteUfrag = data.IceUfrag;
+        _iceTransport.RemoteParameters = new RtcIceParameters(data.IceUfrag!, data.IcePassword!);
         CheckProhibited();
         var ufrag = data.IceUfrag!;
         var password = data.IcePassword!;
@@ -661,10 +909,20 @@ public sealed class RtcPeerConnection
         var remoteMax = remoteData.MaxMessageSize ?? DefaultRemoteMaxMessageSize;
         _maxMessageSize = remoteMax == 0 ? SendBufferSize : Math.Min(remoteMax, SendBufferSize);
         _maxBufferSize = Math.Max(remoteMax, SendBufferSize);
+        if (Sctp is { } sctpTransport)
+        {
+            sctpTransport.MaxMessageSize = _maxMessageSize;
+        }
         foreach (var channel in _channels)
         {
-            if (channel.Id is null && channel.ReadyState == RTCDataChannelState.Connecting && FreeId(isDtlsClient) is { } free)
+            if (channel.Id is null && channel.ReadyState == RTCDataChannelState.Connecting)
             {
+                if (FreeId(isDtlsClient) is not { } free)
+                {
+                    Post(() => FinishClose(channel, new RtcFailure(RtcErrorDetail.DataChannelFailure, "No data channel id is free.")));
+                    continue;
+                }
+
                 channel.Id = free;
             }
 
@@ -684,7 +942,8 @@ public sealed class RtcPeerConnection
                 IncomingStreamsReset = OnIncomingReset,
                 OutgoingStreamsReset = OnOutgoingReset,
                 BytesSent = OnBytesSent,
-                Aborted = _ => CloseLinks(),
+                Aborted = (cause, message) => CloseLinks(new RtcFailure(RtcErrorDetail.SctpFailure, message) { SctpCauseCode = cause }),
+                ShutDown = () => CloseLinks(null),
             };
             _dtls = new DtlsConnection(_loop, _certificate, isDtlsClient, fingerprint, packet => _ice.Send(packet))
             {
@@ -698,10 +957,10 @@ public sealed class RtcPeerConnection
                 Closed = () =>
                 {
                     _dtlsState = DtlsState.Closed;
-                    CloseLinks();
+                    CloseLinks(null);
                     UpdateStates();
                 },
-                Failed = _ => FailTransport(),
+                Failed = FailTransport,
             };
             if (_iceState is IceState.Connected or IceState.Disconnected)
             {
@@ -735,8 +994,30 @@ public sealed class RtcPeerConnection
     {
         _localCandidates.Add(line);
         var local = _pendingLocal ?? _currentLocal;
-        _dispatch(new RtcPeerEvent.IceCandidate(new RtcIceCandidate(line.ToString(), local?.DataMid ?? "0", (ushort)(local?.DataIndex ?? 0), _ice.LocalUfrag)));
+        var candidate = new RtcIceCandidate(line.ToString(), local?.DataMid ?? "0", (ushort)(local?.DataIndex ?? 0), _ice.LocalUfrag);
+        _iceTransport.AddLocal(candidate);
+        _dispatch(new RtcPeerEvent.IceCandidate(candidate));
     });
+
+    private void OnSelectedPairChanged(IceCandidateLine local, IceCandidateLine remote) => Post(() =>
+    {
+        var description = _pendingLocal ?? _currentLocal;
+        var mid = description?.DataMid ?? "0";
+        var index = (ushort)Math.Max(0, description?.DataIndex ?? 0);
+        _iceTransport.SelectedCandidatePair = new RtcIceCandidatePair(
+            new RtcIceCandidate(local.ToString(), mid, index, _ice.LocalUfrag),
+            new RtcIceCandidate(remote.ToString(), mid, index, _remoteUfrag));
+        _dispatch(new RtcPeerEvent.SelectedCandidatePairChanged(_iceTransport));
+    });
+
+    /// <summary>WebRTC §4.4.1.5: the first offer decides the role; later offers keep it.</summary>
+    private void SetIceRole(RTCIceRole role)
+    {
+        if (_iceTransport.Role == RTCIceRole.Unknown)
+        {
+            _iceTransport.Role = role;
+        }
+    }
 
     private void OnGatheringComplete() => Post(OnScriptGatheringComplete);
 
@@ -747,6 +1028,8 @@ public sealed class RtcPeerConnection
         _gatheringComplete = true;
         var local = _pendingLocal ?? _currentLocal;
         _dispatch(new RtcPeerEvent.IceCandidate(new RtcIceCandidate("", local?.DataMid ?? "0", (ushort)Math.Max(0, local?.DataIndex ?? 0), _ice.LocalUfrag)));
+        _iceTransport.GatheringState = RTCIceGathererState.Complete;
+        _dispatch(new RtcPeerEvent.IceTransportGatheringStateChanged(_iceTransport));
         IceGatheringState = RtcIceGatheringState.Complete;
         _dispatch(new RtcPeerEvent.IceGatheringStateChanged());
         _dispatch(new RtcPeerEvent.IceCandidate(null));
@@ -773,6 +1056,7 @@ public sealed class RtcPeerConnection
         }
 
         _earlyPackets.Clear();
+        UpdateStates();
     }
 
     private void OnIcePacket(byte[] packet)
@@ -793,11 +1077,12 @@ public sealed class RtcPeerConnection
         }
     }
 
-    private void FailTransport()
+    private void FailTransport(RtcFailure failure)
     {
+        _dtlsFailure ??= failure;
         _dtlsState = DtlsState.Failed;
         _sctp?.Close();
-        CloseLinks();
+        CloseLinks(new RtcFailure(RtcErrorDetail.SctpFailure, "The DTLS transport failed."));
         UpdateStates();
     }
 
@@ -836,19 +1121,58 @@ public sealed class RtcPeerConnection
             connection = RtcPeerConnectionState.Connected;
         }
 
+        var dtls = _dtlsState switch
+        {
+            DtlsState.Connecting => RTCDtlsTransportState.Connecting,
+            DtlsState.Connected => RTCDtlsTransportState.Connected,
+            DtlsState.Closed => RTCDtlsTransportState.Closed,
+            DtlsState.Failed => RTCDtlsTransportState.Failed,
+            _ => RTCDtlsTransportState.New,
+        };
         var iceChanged = ice != _postedIce;
         var connectionChanged = connection != _postedConnection;
+        var dtlsChanged = dtls != _postedDtls;
         _postedIce = ice;
         _postedConnection = connection;
-        if (!iceChanged && !connectionChanged)
+        _postedDtls = dtls;
+        if (!iceChanged && !connectionChanged && !dtlsChanged)
         {
             return;
         }
 
+        var certificate = dtls == RTCDtlsTransportState.Connected ? _dtls?.RemoteCertificate : null;
+        var failure = dtls == RTCDtlsTransportState.Failed ? _dtlsFailure : null;
         Post(() =>
         {
+            if (dtlsChanged)
+            {
+                _dtlsTransport.State = dtls;
+                if (certificate is not null)
+                {
+                    _dtlsTransport.RemoteCertificates = [certificate];
+                }
+
+                if (failure is not null)
+                {
+                    _dispatch(new RtcPeerEvent.DtlsError(_dtlsTransport, failure));
+                }
+
+                _dispatch(new RtcPeerEvent.DtlsStateChanged(_dtlsTransport));
+            }
+
             if (iceChanged)
             {
+                _iceTransport.State = ice switch
+                {
+                    RtcIceConnectionState.Checking => RTCIceTransportState.Checking,
+                    RtcIceConnectionState.Connected => RTCIceTransportState.Connected,
+                    RtcIceConnectionState.Completed => RTCIceTransportState.Completed,
+                    RtcIceConnectionState.Disconnected => RTCIceTransportState.Disconnected,
+                    RtcIceConnectionState.Failed => RTCIceTransportState.Failed,
+                    RtcIceConnectionState.Closed => RTCIceTransportState.Closed,
+                    _ => RTCIceTransportState.New,
+                };
+                _dispatch(new RtcPeerEvent.IceTransportStateChanged(_iceTransport));
                 IceConnectionState = ice;
                 _dispatch(new RtcPeerEvent.IceConnectionStateChanged());
             }
@@ -861,10 +1185,31 @@ public sealed class RtcPeerConnection
         });
     }
 
+    /// <summary>WebRTC "RTCSctpTransport connected procedure": the transport
+    /// becomes connected before any channel opens, and a channel whose id is
+    /// not below the negotiated stream count fails.</summary>
     private void OnSctpEstablished()
     {
-        foreach (var (stream, link) in _links)
+        var maxChannels = _sctp!.NegotiatedStreams;
+        Post(() =>
         {
+            if (Sctp is { } transport)
+            {
+                transport.MaxChannels = maxChannels;
+                transport.State = RTCSctpTransportState.Connected;
+                _dispatch(new RtcPeerEvent.SctpStateChanged(transport));
+            }
+        });
+        foreach (var (stream, link) in _links.ToArray())
+        {
+            if (stream >= maxChannels)
+            {
+                _links.Remove(stream);
+                var channel = link.Channel;
+                Post(() => FinishClose(channel, new RtcFailure(RtcErrorDetail.DataChannelFailure, $"Data channel id {stream} is not below the {maxChannels} negotiated SCTP streams.")));
+                continue;
+            }
+
             OpenLink(stream, link);
         }
     }
@@ -924,6 +1269,9 @@ public sealed class RtcPeerConnection
         {
             if (channel.ReadyState == RTCDataChannelState.Open)
             {
+                channel.MessagesReceived++;
+                // PPIDs 56 and 57 carry an empty message as one padding byte (RFC 8831 §6.6).
+                channel.BytesReceived += ppid is 56 or 57 ? 0ul : (ulong)payload.Length;
                 _dispatch(message);
             }
         });
@@ -1032,24 +1380,34 @@ public sealed class RtcPeerConnection
 
         _links.Remove(stream);
         var channel = link.Channel;
-        Post(() => FinishClose(channel));
+        Post(() => FinishClose(channel, null));
     }
 
-    private void CloseLinks()
+    /// <summary>Closes every channel. With a <paramref name="failure"/>, each
+    /// open channel fires <c>error</c> before <c>close</c>.</summary>
+    private void CloseLinks(RtcFailure? failure)
     {
         _links.Clear();
         Post(() =>
         {
             foreach (var channel in _channels)
             {
-                FinishClose(channel);
+                FinishClose(channel, failure);
+            }
+
+            if (Sctp is { State: not RTCSctpTransportState.Closed } transport)
+            {
+                transport.State = RTCSctpTransportState.Closed;
+                _dispatch(new RtcPeerEvent.SctpStateChanged(transport));
             }
         });
     }
 
     // Script thread.
 
-    private void FinishClose(RtcDataChannel channel)
+    /// <summary>WebRTC "announce the data channel as closed", or with a data-channel-failure,
+    /// "error on creating data channels".</summary>
+    private void FinishClose(RtcDataChannel channel, RtcFailure? failure)
     {
         if (channel.ReadyState == RTCDataChannelState.Closed)
         {
@@ -1057,6 +1415,11 @@ public sealed class RtcPeerConnection
         }
 
         channel.ReadyState = RTCDataChannelState.Closed;
+        if (failure is not null)
+        {
+            _dispatch(new RtcPeerEvent.ChannelError(channel, failure));
+        }
+
         _dispatch(new RtcPeerEvent.ChannelClose(channel));
     }
 
@@ -1087,7 +1450,8 @@ public sealed class RtcPeerConnection
     /// <summary>RFC 8832 section 6: the DTLS client uses even stream ids and the server odd ones.</summary>
     private ushort? FreeId(bool dtlsClient)
     {
-        for (var id = dtlsClient ? 0 : 1; id < ushort.MaxValue; id += 2)
+        var limit = Sctp?.MaxChannels ?? ushort.MaxValue;
+        for (var id = dtlsClient ? 0 : 1; id < limit; id += 2)
         {
             if (!IdInUse((ushort)id))
             {

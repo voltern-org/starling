@@ -6,8 +6,14 @@
     { "name": "RTCIceCandidate", "implementation": "RtcIceCandidate" },
     { "name": "RTCPeerConnectionIceEvent", "implementation": "RtcPeerConnectionIceEvent" },
     { "name": "RTCDataChannelEvent", "implementation": "RtcDataChannelEvent" },
+    { "name": "RTCErrorEvent", "implementation": "RtcErrorEvent" },
     { "name": "RTCPeerConnection", "implementation": "RtcPeerConnection", "parent": "EventTarget", "allowMissingParent": true },
-    { "name": "RTCDataChannel", "implementation": "RtcDataChannel", "parent": "EventTarget", "allowMissingParent": true }
+    { "name": "RTCDataChannel", "implementation": "RtcDataChannel", "parent": "EventTarget", "allowMissingParent": true },
+    { "name": "RTCIceCandidatePair", "implementation": "RtcIceCandidatePair" },
+    { "name": "RTCIceTransport", "implementation": "RtcIceTransport", "parent": "EventTarget", "allowMissingParent": true },
+    { "name": "RTCDtlsTransport", "implementation": "RtcDtlsTransport", "parent": "EventTarget", "allowMissingParent": true },
+    { "name": "RTCSctpTransport", "implementation": "RtcSctpTransport", "parent": "EventTarget", "allowMissingParent": true },
+    { "name": "RTCStatsReport", "implementation": "RtcStatsReport" }
   ],
   "extensions": [],
   "associatedDocumentConstructors": [],
@@ -17,12 +23,17 @@
     "RTCIceCandidate.type", "RTCIceCandidate.tcpType", "RTCIceCandidate.relayProtocol",
     "RTCPeerConnectionIceEvent.constructor",
     "RTCDataChannelEvent.constructor",
+    "RTCErrorEvent.constructor", "RTCErrorEvent.error",
     "RTCPeerConnection.constructor", "RTCPeerConnection.createOffer", "RTCPeerConnection.createAnswer",
     "RTCPeerConnection.setLocalDescription", "RTCPeerConnection.setRemoteDescription", "RTCPeerConnection.addIceCandidate",
     "RTCPeerConnection.signalingState", "RTCPeerConnection.iceGatheringState", "RTCPeerConnection.iceConnectionState",
     "RTCPeerConnection.connectionState", "RTCPeerConnection.canTrickleIceCandidates", "RTCPeerConnection.getConfiguration", "RTCPeerConnection.setConfiguration",
     "RTCPeerConnection.createDataChannel",
-    "RTCDataChannel.send", "RTCDataChannel.bufferedAmountLowThreshold"
+    "RTCDataChannel.send", "RTCDataChannel.bufferedAmountLowThreshold",
+    "RTCIceTransport.getLocalCandidates", "RTCIceTransport.getRemoteCandidates", "RTCIceTransport.getSelectedCandidatePair",
+    "RTCIceTransport.getLocalParameters", "RTCIceTransport.getRemoteParameters",
+    "RTCDtlsTransport.getRemoteCertificates",
+    "RTCPeerConnection.getStats", "RTCStatsReport.maplike"
   ],
   "notImplemented": [
     "RTCPeerConnection.onnegotiationneeded", "RTCPeerConnection.onicecandidate", "RTCPeerConnection.onicecandidateerror",
@@ -31,8 +42,9 @@
     "RTCPeerConnection.ontrack", "RTCPeerConnection.restartIce", "RTCPeerConnection.static.generateCertificate",
     "RTCPeerConnection.getSenders", "RTCPeerConnection.getReceivers", "RTCPeerConnection.getTransceivers",
     "RTCPeerConnection.addTrack", "RTCPeerConnection.removeTrack", "RTCPeerConnection.addTransceiver",
-    "RTCPeerConnection.sctp", "RTCPeerConnection.getStats",
     "RTCDataChannel.onopen", "RTCDataChannel.onbufferedamountlow", "RTCDataChannel.onerror", "RTCDataChannel.onclosing",
-    "RTCDataChannel.onclose", "RTCDataChannel.onmessage"
+    "RTCDataChannel.onclose", "RTCDataChannel.onmessage",
+    "RTCIceTransport.onstatechange", "RTCIceTransport.ongatheringstatechange", "RTCIceTransport.onselectedcandidatepairchange",
+    "RTCDtlsTransport.onstatechange", "RTCDtlsTransport.onerror", "RTCSctpTransport.onstatechange"
   ]
 }

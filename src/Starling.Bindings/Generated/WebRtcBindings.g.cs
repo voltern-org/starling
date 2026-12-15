@@ -25,8 +25,14 @@ internal static partial class WebRtcBindings
         InstallRTCIceCandidate(realm);
         InstallRTCPeerConnectionIceEvent(realm);
         InstallRTCDataChannelEvent(realm);
+        InstallRTCErrorEvent(realm);
         InstallRTCPeerConnection(realm);
         InstallRTCDataChannel(realm);
+        InstallRTCIceCandidatePair(realm);
+        InstallRTCIceTransport(realm);
+        InstallRTCDtlsTransport(realm);
+        InstallRTCSctpTransport(realm);
+        InstallRTCStatsReport(realm);
     }
 
     private static void InstallRTCSessionDescription(JsRealm realm)
@@ -101,6 +107,13 @@ internal static partial class WebRtcBindings
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<RtcDataChannelEvent>(realm, thisValue, "RTCDataChannelEvent", "channel").Channel));
     }
 
+    private static void InstallRTCErrorEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<RtcErrorEvent>(realm, "RTCErrorEvent", "Event", 2, args => ConstructRTCErrorEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "error", IdlInterfaces.SameObject(thisValue =>
+            RTCErrorEventError(realm, IdlMarshal.Receiver<RtcErrorEvent>(realm, thisValue, "RTCErrorEvent", "error"), thisValue.AsObject)));
+    }
+
     private static void InstallRTCPeerConnection(JsRealm realm)
     {
         var prototype = IdlInterfaces.DefineConstructible<RtcPeerConnection>(realm, "RTCPeerConnection", IdlInterfaces.OptionalParent(realm, "EventTarget"), 0, args => ConstructRTCPeerConnection(realm, args));
@@ -168,11 +181,20 @@ internal static partial class WebRtcBindings
             self.Close();
             return JsValue.Undefined;
         });
+        IdlInterfaces.Getter(realm, prototype, "sctp", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<RtcPeerConnection>(realm, thisValue, "RTCPeerConnection", "sctp").Sctp));
         IdlInterfaces.Operation(realm, prototype, "createDataChannel", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<RtcPeerConnection>(realm, thisValue, "RTCPeerConnection", "createDataChannel");
             IdlMarshal.RequireArguments(realm, args, 1, "RTCPeerConnection", "createDataChannel");
             return RTCPeerConnectionCreateDataChannel(realm, self, args);
+        });
+        IdlInterfaces.RejectingOperation(realm, prototype, "getStats", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<RtcPeerConnection>(realm, thisValue, "RTCPeerConnection", "getStats");
+            var value0 = IdlMarshal.Argument(args, 0);
+            var arg0 = value0.IsUndefined ? null : IdlMarshal.ToNullableInterface<Starling.Html.MediaCapture.MediaStreamTrack>(realm, value0, "MediaStreamTrack");
+            return RTCPeerConnectionGetStats(realm, self, thisValue.AsObject, arg0);
         });
     }
 
@@ -228,6 +250,86 @@ internal static partial class WebRtcBindings
         });
     }
 
+    private static void InstallRTCIceCandidatePair(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<RtcIceCandidatePair>(realm, "RTCIceCandidatePair", null);
+        IdlInterfaces.Getter(realm, prototype, "local", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<RtcIceCandidatePair>(realm, thisValue, "RTCIceCandidatePair", "local").Local)));
+        IdlInterfaces.Getter(realm, prototype, "remote", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<RtcIceCandidatePair>(realm, thisValue, "RTCIceCandidatePair", "remote").Remote)));
+    }
+
+    private static void InstallRTCIceTransport(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<RtcIceTransport>(realm, "RTCIceTransport", IdlInterfaces.OptionalParent(realm, "EventTarget"));
+        IdlInterfaces.Getter(realm, prototype, "role", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<RtcIceTransport>(realm, thisValue, "RTCIceTransport", "role").Role switch { RTCIceRole.Unknown => "unknown", RTCIceRole.Controlling => "controlling", RTCIceRole.Controlled => "controlled", _ => throw new InvalidOperationException("Invalid RTCIceRole.") }));
+        IdlInterfaces.Getter(realm, prototype, "component", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<RtcIceTransport>(realm, thisValue, "RTCIceTransport", "component").Component switch { RTCIceComponent.Rtp => "rtp", RTCIceComponent.Rtcp => "rtcp", _ => throw new InvalidOperationException("Invalid RTCIceComponent.") }));
+        IdlInterfaces.Getter(realm, prototype, "state", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<RtcIceTransport>(realm, thisValue, "RTCIceTransport", "state").State switch { RTCIceTransportState.Closed => "closed", RTCIceTransportState.Failed => "failed", RTCIceTransportState.Disconnected => "disconnected", RTCIceTransportState.New => "new", RTCIceTransportState.Checking => "checking", RTCIceTransportState.Completed => "completed", RTCIceTransportState.Connected => "connected", _ => throw new InvalidOperationException("Invalid RTCIceTransportState.") }));
+        IdlInterfaces.Getter(realm, prototype, "gatheringState", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<RtcIceTransport>(realm, thisValue, "RTCIceTransport", "gatheringState").GatheringState switch { RTCIceGathererState.New => "new", RTCIceGathererState.Gathering => "gathering", RTCIceGathererState.Complete => "complete", _ => throw new InvalidOperationException("Invalid RTCIceGathererState.") }));
+        IdlInterfaces.Operation(realm, prototype, "getLocalCandidates", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<RtcIceTransport>(realm, thisValue, "RTCIceTransport", "getLocalCandidates");
+            return RTCIceTransportGetLocalCandidates(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getRemoteCandidates", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<RtcIceTransport>(realm, thisValue, "RTCIceTransport", "getRemoteCandidates");
+            return RTCIceTransportGetRemoteCandidates(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getSelectedCandidatePair", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<RtcIceTransport>(realm, thisValue, "RTCIceTransport", "getSelectedCandidatePair");
+            return RTCIceTransportGetSelectedCandidatePair(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getLocalParameters", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<RtcIceTransport>(realm, thisValue, "RTCIceTransport", "getLocalParameters");
+            return RTCIceTransportGetLocalParameters(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getRemoteParameters", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<RtcIceTransport>(realm, thisValue, "RTCIceTransport", "getRemoteParameters");
+            return RTCIceTransportGetRemoteParameters(realm, self, thisValue.AsObject);
+        });
+    }
+
+    private static void InstallRTCDtlsTransport(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<RtcDtlsTransport>(realm, "RTCDtlsTransport", IdlInterfaces.OptionalParent(realm, "EventTarget"));
+        IdlInterfaces.Getter(realm, prototype, "iceTransport", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<RtcDtlsTransport>(realm, thisValue, "RTCDtlsTransport", "iceTransport").IceTransport)));
+        IdlInterfaces.Getter(realm, prototype, "state", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<RtcDtlsTransport>(realm, thisValue, "RTCDtlsTransport", "state").State switch { RTCDtlsTransportState.New => "new", RTCDtlsTransportState.Connecting => "connecting", RTCDtlsTransportState.Connected => "connected", RTCDtlsTransportState.Closed => "closed", RTCDtlsTransportState.Failed => "failed", _ => throw new InvalidOperationException("Invalid RTCDtlsTransportState.") }));
+        IdlInterfaces.Operation(realm, prototype, "getRemoteCertificates", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<RtcDtlsTransport>(realm, thisValue, "RTCDtlsTransport", "getRemoteCertificates");
+            return RTCDtlsTransportGetRemoteCertificates(realm, self, thisValue.AsObject);
+        });
+    }
+
+    private static void InstallRTCSctpTransport(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<RtcSctpTransport>(realm, "RTCSctpTransport", IdlInterfaces.OptionalParent(realm, "EventTarget"));
+        IdlInterfaces.Getter(realm, prototype, "transport", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<RtcSctpTransport>(realm, thisValue, "RTCSctpTransport", "transport").Transport));
+        IdlInterfaces.Getter(realm, prototype, "state", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<RtcSctpTransport>(realm, thisValue, "RTCSctpTransport", "state").State switch { RTCSctpTransportState.Connecting => "connecting", RTCSctpTransportState.Connected => "connected", RTCSctpTransportState.Closed => "closed", _ => throw new InvalidOperationException("Invalid RTCSctpTransportState.") }));
+        IdlInterfaces.Getter(realm, prototype, "maxMessageSize", thisValue =>
+            (IdlMarshal.Receiver<RtcSctpTransport>(realm, thisValue, "RTCSctpTransport", "maxMessageSize").MaxMessageSize is { } number ? JsValue.Number(number) : JsValue.Null));
+        IdlInterfaces.Getter(realm, prototype, "maxChannels", thisValue =>
+            (IdlMarshal.Receiver<RtcSctpTransport>(realm, thisValue, "RTCSctpTransport", "maxChannels").MaxChannels is { } number ? JsValue.Number(number) : JsValue.Null));
+    }
+
+    private static void InstallRTCStatsReport(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<RtcStatsReport>(realm, "RTCStatsReport", null);
+        InstallRTCStatsReportMaplike(realm, prototype);
+    }
+
     private static partial JsValue RTCSessionDescriptionToJSON(JsRealm realm, RtcSessionDescription self, JsObject wrapper);
 
     private static partial Func<RtcSessionDescription> ConstructRTCSessionDescription(JsRealm realm, JsValue[] args);
@@ -249,6 +351,10 @@ internal static partial class WebRtcBindings
     private static partial Func<RtcPeerConnectionIceEvent> ConstructRTCPeerConnectionIceEvent(JsRealm realm, JsValue[] args);
 
     private static partial Func<RtcDataChannelEvent> ConstructRTCDataChannelEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue RTCErrorEventError(JsRealm realm, RtcErrorEvent self, JsObject wrapper);
+
+    private static partial Func<RtcErrorEvent> ConstructRTCErrorEvent(JsRealm realm, JsValue[] args);
 
     private static partial JsValue RTCPeerConnectionCreateOffer(JsRealm realm, RtcPeerConnection self, JsValue[] args);
 
@@ -276,6 +382,8 @@ internal static partial class WebRtcBindings
 
     private static partial JsValue RTCPeerConnectionCreateDataChannel(JsRealm realm, RtcPeerConnection self, JsValue[] args);
 
+    private static partial JsValue RTCPeerConnectionGetStats(JsRealm realm, RtcPeerConnection self, JsObject wrapper, Starling.Html.MediaCapture.MediaStreamTrack? @selector);
+
     private static partial Func<RtcPeerConnection> ConstructRTCPeerConnection(JsRealm realm, JsValue[] args);
 
     private static partial JsValue GetRTCDataChannelBufferedAmountLowThreshold(JsRealm realm, RtcDataChannel self, JsObject wrapper);
@@ -283,4 +391,18 @@ internal static partial class WebRtcBindings
     private static partial void SetRTCDataChannelBufferedAmountLowThreshold(JsRealm realm, RtcDataChannel self, JsObject wrapper, JsValue value);
 
     private static partial JsValue RTCDataChannelSend(JsRealm realm, RtcDataChannel self, JsValue[] args);
+
+    private static partial JsValue RTCIceTransportGetLocalCandidates(JsRealm realm, RtcIceTransport self, JsObject wrapper);
+
+    private static partial JsValue RTCIceTransportGetRemoteCandidates(JsRealm realm, RtcIceTransport self, JsObject wrapper);
+
+    private static partial JsValue RTCIceTransportGetSelectedCandidatePair(JsRealm realm, RtcIceTransport self, JsObject wrapper);
+
+    private static partial JsValue RTCIceTransportGetLocalParameters(JsRealm realm, RtcIceTransport self, JsObject wrapper);
+
+    private static partial JsValue RTCIceTransportGetRemoteParameters(JsRealm realm, RtcIceTransport self, JsObject wrapper);
+
+    private static partial JsValue RTCDtlsTransportGetRemoteCertificates(JsRealm realm, RtcDtlsTransport self, JsObject wrapper);
+
+    private static partial void InstallRTCStatsReportMaplike(JsRealm realm, JsObject prototype);
 }

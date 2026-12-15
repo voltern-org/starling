@@ -216,6 +216,11 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                     body.Add($"        Install{bound.Name}Iterable(realm, prototype);");
                     _escapeHatchDeclarations.Add($"private static partial void Install{bound.Name}Iterable(JsRealm realm, JsObject prototype);");
                     break;
+                case IdlMaplike when Listed(group.EscapeHatches, $"{bound.Name}.maplike"):
+                    Record(bound.Name, "maplike", BindingKind.EscapeHatch);
+                    body.Add($"        Install{bound.Name}Maplike(realm, prototype);");
+                    _escapeHatchDeclarations.Add($"private static partial void Install{bound.Name}Maplike(JsRealm realm, JsObject prototype);");
+                    break;
                 case IdlSetlike when Listed(group.EscapeHatches, $"{bound.Name}.setlike"):
                     Record(bound.Name, "setlike", BindingKind.EscapeHatch);
                     body.Add($"        Install{bound.Name}Setlike(realm, prototype);");

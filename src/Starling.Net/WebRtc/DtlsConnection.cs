@@ -40,6 +40,7 @@ internal sealed class DtlsConnection
     private const int HandshakeHeader = 12;
     private const byte ChangeCipherSpec = 20;
     private const byte Alert = 21;
+    private const byte HandshakeFailureAlert = 40;
     private const byte Handshake = 22;
     private const byte ApplicationDataType = 23;
     private static readonly TimeSpan InitialRetransmit = TimeSpan.FromSeconds(1);
@@ -107,7 +108,7 @@ internal sealed class DtlsConnection
     /// <summary>The remote sent close_notify.</summary>
     public Action? Closed { get; set; }
 
-    public Action<string>? Failed { get; set; }
+    public Action<RtcFailure>? Failed { get; set; }
 
     public void Start()
     {
@@ -246,7 +247,7 @@ internal sealed class DtlsConnection
         }
         else if (level == 2)
         {
-            Fail($"The remote sent DTLS alert {description}.");
+            Fail(new RtcFailure(RtcErrorDetail.DtlsFailure, $"The remote sent DTLS alert {description}.") { ReceivedAlert = description });
         }
     }
 
@@ -616,7 +617,7 @@ internal sealed class DtlsConnection
         var der = reader.Bytes(reader.UInt24());
         if (!reader.Ok || !_expected.Matches(der))
         {
-            Fail("The remote DTLS certificate does not match the SDP fingerprint.");
+            Fail(new RtcFailure(RtcErrorDetail.FingerprintFailure, "The remote DTLS certificate does not match the SDP fingerprint."));
             return;
         }
 
@@ -760,7 +761,9 @@ internal sealed class DtlsConnection
         Connected?.Invoke();
     }
 
-    private void Fail(string reason)
+    private void Fail(string reason) => Fail(new RtcFailure(RtcErrorDetail.DtlsFailure, reason));
+
+    private void Fail(RtcFailure failure)
     {
         if (_state is DtlsState.Failed or DtlsState.Closed)
         {
@@ -770,11 +773,12 @@ internal sealed class DtlsConnection
         if (_state == DtlsState.Connecting || _state == DtlsState.Connected)
         {
             // handshake_failure (40) as a fatal alert, best effort.
-            _sendDatagram(EncodeRecord(Alert, _writeEpoch, [2, 40]));
+            _sendDatagram(EncodeRecord(Alert, _writeEpoch, [2, HandshakeFailureAlert]));
+            failure = failure with { SentAlert = HandshakeFailureAlert };
         }
 
         Stop(DtlsState.Failed);
-        Failed?.Invoke(reason);
+        Failed?.Invoke(failure);
     }
 
     private void Stop(DtlsState state)

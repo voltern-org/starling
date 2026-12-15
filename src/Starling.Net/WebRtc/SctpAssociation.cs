@@ -115,6 +115,9 @@ internal sealed class SctpAssociation
 
     public SctpState State => _state;
 
+    /// <summary>The smaller of the negotiated inbound and outbound stream counts, known once the peer's INIT arrives.</summary>
+    public ushort NegotiatedStreams { get; private set; }
+
     public Action? Established { get; set; }
 
     /// <summary>A complete user message: stream, payload protocol identifier and payload.</summary>
@@ -129,7 +132,12 @@ internal sealed class SctpAssociation
     /// <summary>The first transmission of user data on a stream: stream and byte count.</summary>
     public Action<ushort, int>? BytesSent { get; set; }
 
-    public Action<string>? Aborted { get; set; }
+    /// <summary>The association ended with an error: the first SCTP cause code
+    /// the remote gave, or null, and a description.</summary>
+    public Action<ushort?, string>? Aborted { get; set; }
+
+    /// <summary>The remote shut the association down gracefully.</summary>
+    public Action? ShutDown { get; set; }
 
     public void Start()
     {
@@ -275,7 +283,9 @@ internal sealed class SctpAssociation
                     break;
                 case Abort:
                     Stop(SctpState.Aborted);
-                    Aborted?.Invoke("The remote aborted the SCTP association.");
+                    // RFC 9260 §3.3.7: the error causes follow the chunk header.
+                    ushort? cause = value.Length >= 4 ? BinaryPrimitives.ReadUInt16BigEndian(value) : null;
+                    Aborted?.Invoke(cause, "The remote aborted the SCTP association.");
                     return;
                 case Shutdown:
                     SendChunks(_peerTag, [Chunk(ShutdownAck, 0, [])]);
@@ -283,11 +293,11 @@ internal sealed class SctpAssociation
                 case ShutdownAck:
                     SendChunks(_peerTag, [Chunk(ShutdownComplete, 0, [])]);
                     Stop(SctpState.Closed);
-                    Aborted?.Invoke("The remote shut down the SCTP association.");
+                    ShutDown?.Invoke();
                     return;
                 case ShutdownComplete:
                     Stop(SctpState.Closed);
-                    Aborted?.Invoke("The remote shut down the SCTP association.");
+                    ShutDown?.Invoke();
                     return;
                 case ReConfig when _state == SctpState.Established:
                     HandleReconfig(value);
@@ -323,7 +333,7 @@ internal sealed class SctpAssociation
         if (++_initAttempts > MaxInitAttempts)
         {
             Stop(SctpState.Aborted);
-            Aborted?.Invoke("The SCTP association did not start.");
+            Aborted?.Invoke(null, "The SCTP association did not start.");
             return;
         }
 
@@ -412,6 +422,10 @@ internal sealed class SctpAssociation
         _peerTag = BinaryPrimitives.ReadUInt32BigEndian(value);
         _peerWindow = BinaryPrimitives.ReadUInt32BigEndian(value.AsSpan(4));
         var peerInitialTsn = BinaryPrimitives.ReadUInt32BigEndian(value.AsSpan(12));
+
+        // RFC 9260 §5.1.1: each direction gets the smaller of the sender's
+        // outbound and the receiver's inbound count. Starling offers 65535 both ways.
+        NegotiatedStreams = Math.Min(BinaryPrimitives.ReadUInt16BigEndian(value.AsSpan(8)), BinaryPrimitives.ReadUInt16BigEndian(value.AsSpan(10)));
         _peerCumTsn = peerInitialTsn - 1;
         _expectedPeerRequestSeq = peerInitialTsn;
         _lastCumAck = _initialTsn - 1;

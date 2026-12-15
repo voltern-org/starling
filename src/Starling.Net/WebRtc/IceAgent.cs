@@ -40,8 +40,13 @@ internal sealed class IceAgent
 
     private readonly TransportLoop _loop;
     private readonly List<LocalSocket> _sockets = [];
-    private readonly List<IceCandidateLine> _remoteCandidates = [];
+    private readonly List<(IceCandidateLine Line, IceCandidateLine Signaled)> _remoteCandidates = [];
     private readonly List<CandidatePair> _pairs = [];
+    private readonly List<IceCandidateLine> _localLines = [];
+
+    // Guards additions to the pair and candidate lists, which the script thread reads for stats.
+    private readonly Lock _statsLock = new();
+    private int _selectedChanges;
     private readonly Queue<CandidatePair> _triggered = new();
     private readonly Dictionary<string, PendingServerRequest> _serverRequests = new(StringComparer.Ordinal);
     private readonly ulong _tieBreaker = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8));
@@ -77,6 +82,12 @@ internal sealed class IceAgent
 
     public Action<IceState>? StateChanged { get; set; }
 
+    /// <summary>A role conflict (RFC 8445 §7.3.1.1) switched the role: true for controlling.</summary>
+    public Action<bool>? RoleChanged { get; set; }
+
+    /// <summary>A new pair was selected: its local candidate and the remote candidate as signaled.</summary>
+    public Action<IceCandidateLine, IceCandidateLine>? SelectedPairChanged { get; set; }
+
     /// <summary>Receives each datagram from the selected remote that is not STUN.</summary>
     public Action<byte[]>? PacketReceived { get; set; }
 
@@ -94,8 +105,12 @@ internal sealed class IceAgent
     {
         AllProhibited = true;
         ReleaseSockets();
-        _pairs.Clear();
-        _remoteCandidates.Clear();
+        lock (_statsLock)
+        {
+            _pairs.Clear();
+            _remoteCandidates.Clear();
+        }
+
         _triggered.Clear();
     }
 
@@ -138,10 +153,10 @@ internal sealed class IceAgent
             var local = new LocalSocket(socket, candidate);
             _sockets.Add(local);
             _ = ReceiveAsync(local);
-            CandidateGathered?.Invoke(candidate);
-            foreach (var remote in _remoteCandidates)
+            ReportGathered(candidate);
+            foreach (var (remote, signaled) in _remoteCandidates)
             {
-                AddPair(local, remote);
+                AddPair(local, remote, signaled);
             }
         }
 
@@ -172,7 +187,11 @@ internal sealed class IceAgent
         StartChecks();
     }
 
-    public void AddRemoteCandidate(IceCandidateLine candidate)
+    public void AddRemoteCandidate(IceCandidateLine candidate) => AddRemoteCandidate(candidate, candidate);
+
+    /// <summary>Pairs <paramref name="candidate"/>, whose address is an IP address, and reports
+    /// <paramref name="signaled"/>, such as the mDNS name it was resolved from, as the remote of a selected pair.</summary>
+    private void AddRemoteCandidate(IceCandidateLine candidate, IceCandidateLine signaled)
     {
         if (AllProhibited || !string.Equals(candidate.Protocol, "udp", StringComparison.Ordinal) || candidate.Component != 1
             || Fetch.BadPorts.Contains(candidate.Port))
@@ -186,10 +205,14 @@ internal sealed class IceAgent
             return;
         }
 
-        _remoteCandidates.Add(candidate);
+        lock (_statsLock)
+        {
+            _remoteCandidates.Add((candidate, signaled));
+        }
+
         foreach (var local in _sockets)
         {
-            AddPair(local, candidate);
+            AddPair(local, candidate, signaled);
         }
 
         StartChecks();
@@ -206,6 +229,8 @@ internal sealed class IceAgent
         try
         {
             pair.Local.Socket.SendTo(packet, SocketFlags.None, pair.Remote);
+            pair.PacketsSent++;
+            pair.BytesSent += packet.Length;
         }
         catch (SocketException)
         {
@@ -331,6 +356,7 @@ internal sealed class IceAgent
         }
 
         pair.TransactionId = StunMessage.NewTransactionId();
+        pair.RequestsSent++;
         pair.NominationSent = nominate;
         pair.Attempts++;
         pair.LastSent = now;
@@ -416,6 +442,8 @@ internal sealed class IceAgent
             }
 
             _lastReceived = _loop.Time.GetTimestamp();
+            source.PacketsReceived++;
+            source.BytesReceived += packet.Length;
             PacketReceived?.Invoke(packet);
 
             return;
@@ -459,13 +487,13 @@ internal sealed class IceAgent
                 return;
             }
 
-            Controlling = false;
+            SwitchRole(controlling: false);
         }
         else if (!Controlling && request.IceControlled is { } theirsControlled)
         {
             if (_tieBreaker >= theirsControlled)
             {
-                Controlling = true;
+                SwitchRole(controlling: true);
             }
             else
             {
@@ -491,8 +519,12 @@ internal sealed class IceAgent
                 Port = from.Port,
                 Kind = IceCandidateKind.PeerReflexive,
             };
-            _remoteCandidates.Add(peerReflexive);
-            pair = AddPair(local, peerReflexive);
+            lock (_statsLock)
+            {
+                _remoteCandidates.Add((peerReflexive, peerReflexive));
+            }
+
+            pair = AddPair(local, peerReflexive, peerReflexive);
         }
 
         if (pair is null)
@@ -501,6 +533,8 @@ internal sealed class IceAgent
         }
 
         pair.RemoteChecked = true;
+        pair.RequestsReceived++;
+        pair.ResponsesSent++;
         if (request.UseCandidate && !Controlling)
         {
             pair.Nominated = true;
@@ -545,7 +579,7 @@ internal sealed class IceAgent
         {
             if (response.ErrorCode == 487)
             {
-                Controlling = !Controlling;
+                SwitchRole(!Controlling);
                 pair.State = PairState.Waiting;
                 pair.Attempts = 0;
                 return;
@@ -556,6 +590,10 @@ internal sealed class IceAgent
         }
 
         _lastReceived = _loop.Time.GetTimestamp();
+        var roundTrip = _loop.Time.GetElapsedTime(pair.LastSent).TotalSeconds;
+        pair.ResponsesReceived++;
+        pair.TotalRoundTripTime += roundTrip;
+        pair.CurrentRoundTripTime = roundTrip;
         pair.State = PairState.Succeeded;
         if (Controlling)
         {
@@ -579,8 +617,78 @@ internal sealed class IceAgent
 
     private void Select(CandidatePair pair)
     {
-        _selected = pair;
+        if (_selected != pair)
+        {
+            _selected = pair;
+            _selectedChanges++;
+            SelectedPairChanged?.Invoke(pair.Local.Candidate, pair.RemoteCandidate);
+        }
+
         SetState(IceState.Connected);
+    }
+
+    private void ReportGathered(IceCandidateLine candidate)
+    {
+        lock (_statsLock)
+        {
+            _localLines.Add(candidate);
+        }
+
+        CandidateGathered?.Invoke(candidate);
+    }
+
+    /// <summary>The candidates, pairs and counters for <c>getStats()</c>. Safe from any thread,
+    /// also after the agent closed; the counters may be one datagram behind the loop.</summary>
+    public IceSnapshot Snapshot()
+    {
+        lock (_statsLock)
+        {
+            var remote = new List<IceCandidateLine>(_remoteCandidates.Count);
+            foreach (var (_, signaled) in _remoteCandidates)
+            {
+                if (!remote.Contains(signaled))
+                {
+                    remote.Add(signaled);
+                }
+            }
+
+            var pairs = new List<IcePairSnapshot>(_pairs.Count);
+            foreach (var pair in _pairs)
+            {
+                pairs.Add(new IcePairSnapshot
+                {
+                    Local = pair.Local.Candidate,
+                    Remote = pair.RemoteCandidate,
+                    State = pair.State switch
+                    {
+                        PairState.InProgress => "in-progress",
+                        PairState.Succeeded => "succeeded",
+                        PairState.Failed => "failed",
+                        _ => "waiting",
+                    },
+                    Nominated = pair.Nominated,
+                    Selected = pair == _selected,
+                    PacketsSent = pair.PacketsSent,
+                    PacketsReceived = pair.PacketsReceived,
+                    BytesSent = pair.BytesSent,
+                    BytesReceived = pair.BytesReceived,
+                    RequestsSent = pair.RequestsSent,
+                    RequestsReceived = pair.RequestsReceived,
+                    ResponsesSent = pair.ResponsesSent,
+                    ResponsesReceived = pair.ResponsesReceived,
+                    TotalRoundTripTime = pair.TotalRoundTripTime,
+                    CurrentRoundTripTime = pair.CurrentRoundTripTime,
+                });
+            }
+
+            return new IceSnapshot([.. _localLines], remote, pairs, _selectedChanges);
+        }
+    }
+
+    private void SwitchRole(bool controlling)
+    {
+        Controlling = controlling;
+        RoleChanged?.Invoke(controlling);
     }
 
     private void SetState(IceState state)
@@ -607,7 +715,7 @@ internal sealed class IceAgent
         return null;
     }
 
-    private CandidatePair? AddPair(LocalSocket local, IceCandidateLine remote)
+    private CandidatePair? AddPair(LocalSocket local, IceCandidateLine remote, IceCandidateLine signaled)
     {
         if (!IPAddress.TryParse(remote.Address, out var address) || address.AddressFamily != local.Socket.AddressFamily)
         {
@@ -620,8 +728,12 @@ internal sealed class IceAgent
             return existing;
         }
 
-        var pair = new CandidatePair(local, endPoint, remote.Priority);
-        _pairs.Add(pair);
+        var pair = new CandidatePair(local, endPoint, remote.Priority, signaled);
+        lock (_statsLock)
+        {
+            _pairs.Add(pair);
+        }
+
         return pair;
     }
 
@@ -651,7 +763,7 @@ internal sealed class IceAgent
         foreach (var address in addresses)
         {
             var resolved = candidate with { Address = address.ToString() };
-            _loop.Post(() => AddRemoteCandidate(resolved));
+            _loop.Post(() => AddRemoteCandidate(resolved, candidate));
         }
     }
 
@@ -704,7 +816,7 @@ internal sealed class IceAgent
                 RelatedAddress = local.Candidate.Address,
                 RelatedPort = local.Candidate.Port,
             };
-            CandidateGathered?.Invoke(candidate);
+            ReportGathered(candidate);
         }
 
         if (_serverRequests.Count == 0)
@@ -788,9 +900,11 @@ internal sealed class IceAgent
         Failed = 4,
     }
 
-    private sealed class CandidatePair(LocalSocket local, IPEndPoint remote, uint remotePriority)
+    private sealed class CandidatePair(LocalSocket local, IPEndPoint remote, uint remotePriority, IceCandidateLine remoteCandidate)
     {
         public LocalSocket Local { get; } = local;
+
+        public IceCandidateLine RemoteCandidate { get; } = remoteCandidate;
 
         public IPEndPoint Remote { get; } = remote;
 
@@ -810,7 +924,67 @@ internal sealed class IceAgent
         public int Attempts { get; set; }
 
         public long LastSent { get; set; }
+
+        public long PacketsSent { get; set; }
+
+        public long PacketsReceived { get; set; }
+
+        public long BytesSent { get; set; }
+
+        public long BytesReceived { get; set; }
+
+        public long RequestsSent { get; set; }
+
+        public long RequestsReceived { get; set; }
+
+        public long ResponsesSent { get; set; }
+
+        public long ResponsesReceived { get; set; }
+
+        public double TotalRoundTripTime { get; set; }
+
+        /// <summary>Seconds; null until a check response arrives.</summary>
+        public double? CurrentRoundTripTime { get; set; }
     }
 
     private sealed record PendingServerRequest(LocalSocket Local);
+}
+
+/// <summary>The ICE agent's candidates and pairs at one moment, for <c>getStats()</c>.</summary>
+internal sealed record IceSnapshot(IReadOnlyList<IceCandidateLine> Local, IReadOnlyList<IceCandidateLine> Remote, IReadOnlyList<IcePairSnapshot> Pairs, int SelectedChanges);
+
+/// <summary>One candidate pair and its counters. Data counters exclude STUN.</summary>
+internal sealed record IcePairSnapshot
+{
+    public required IceCandidateLine Local { get; init; }
+
+    /// <summary>The remote candidate as signaled, such as an mDNS name.</summary>
+    public required IceCandidateLine Remote { get; init; }
+
+    /// <summary>The <c>RTCStatsIceCandidatePairState</c> string.</summary>
+    public required string State { get; init; }
+
+    public required bool Nominated { get; init; }
+
+    public required bool Selected { get; init; }
+
+    public required long PacketsSent { get; init; }
+
+    public required long PacketsReceived { get; init; }
+
+    public required long BytesSent { get; init; }
+
+    public required long BytesReceived { get; init; }
+
+    public required long RequestsSent { get; init; }
+
+    public required long RequestsReceived { get; init; }
+
+    public required long ResponsesSent { get; init; }
+
+    public required long ResponsesReceived { get; init; }
+
+    public required double TotalRoundTripTime { get; init; }
+
+    public required double? CurrentRoundTripTime { get; init; }
 }

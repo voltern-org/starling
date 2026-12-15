@@ -33,6 +33,18 @@ In every prohibited case, gathering still completes: the connection fires the en
 
 Each channel can buffer 16 MiB. `send()` throws `OperationError` when the message would take `bufferedAmount` above the limit. The largest message is the remote `max-message-size`, at most 16 MiB; a remote value of 0 leaves 16 MiB. `bufferedAmount` decreases when SCTP first transmits the data, and `bufferedamountlow` fires when it falls from above `bufferedAmountLowThreshold` to the threshold or below.
 
+## Transport objects
+
+`pc.sctp` is null until a description with a data channel section is set, and rollback restores the previous value. Its `transport` is the connection's single `RTCDtlsTransport`, whose `iceTransport` is the single bundled `RTCIceTransport` (component `rtp`). `sctp` becomes `connected` and fires `statechange` before any channel fires `open`. `maxChannels` is the smaller negotiated SCTP stream count, and a channel whose id is not below it fails with `data-channel-failure`. `maxMessageSize` follows the send limits below. The ICE transport reports its role, state, gathering state, candidates, ICE parameters and selected pair. A remote candidate signaled with an mDNS name keeps that name in the selected pair. A DTLS failure fires `error` on the DTLS transport with `dtls-failure`, or `fingerprint-failure` when the certificate does not match the SDP fingerprint, then `statechange`.
+
+## Statistics
+
+`getStats()` resolves an `RTCStatsReport` with the mandatory data channel stats of WebRTC §8.6: `peer-connection`, one `data-channel` per channel, and, once a data section is negotiated, `transport`, every `candidate-pair`, `local-candidate` and `remote-candidate`, and the local and remote `certificate`. Byte counts on `transport` and `candidate-pair` cover DTLS datagrams, not ICE checks. Round-trip times come from ICE check responses. Ids are stable for the same object and salted per connection. Stats stay available after `close()`. A `MediaStreamTrack` selector rejects with `InvalidAccessError`, because Starling negotiates no media.
+
+## Channel errors
+
+When the SCTP association aborts or DTLS fails, each open channel fires `error` with an `RTCErrorEvent` whose `error` is an `RTCError` with `errorDetail` `"sctp-failure"`, then `close`. `sctpCauseCode` is the first cause code in the remote ABORT, or null. A channel that gets no stream id when the transport starts fires `error` with `"data-channel-failure"`, then `close`. A graceful SCTP shutdown or a channel `close()` fires only `close`.
+
 ## Partial reliability
 
 A channel with `maxRetransmits` abandons a message when it would need more retransmissions than the limit, so `0` sends it once. A channel with `maxPacketLifeTime` abandons a message that is still unacknowledged when the lifetime has passed since `send()`. An abandoned message counts as sent for `bufferedAmount`. A peer that does not advertise FORWARD-TSN support gets every message reliably.
