@@ -76,6 +76,25 @@ public sealed class WebglDepthTexture;
 /// <summary>The <c>EXT_texture_filter_anisotropic</c> extension object.</summary>
 public sealed class ExtTextureFilterAnisotropic;
 
+/// <summary>The <c>EXT_shader_texture_lod</c> extension object.</summary>
+public sealed class ExtShaderTextureLod;
+
+/// <summary>The <c>EXT_frag_depth</c> extension object.</summary>
+public sealed class ExtFragDepth;
+
+/// <summary>The <c>WEBGL_draw_buffers</c> extension object.</summary>
+public sealed class WebglDrawBuffers
+{
+    private readonly WebGLRenderingContext _context;
+
+    internal WebglDrawBuffers(WebGLRenderingContext context)
+    {
+        _context = context;
+    }
+
+    public void DrawBuffersWEBGL(IReadOnlyList<int> buffers) => _context.DrawBuffers(buffers);
+}
+
 /// <summary>The enum values of the WebGL 1.0 extensions that other files use.</summary>
 internal static class GLExt
 {
@@ -88,6 +107,9 @@ internal static class GLExt
     public const int UNSIGNED_INT_24_8_WEBGL = 0x84FA;
     public const int TEXTURE_MAX_ANISOTROPY_EXT = 0x84FE;
     public const int MAX_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FF;
+    public const int MAX_DRAW_BUFFERS_WEBGL = 0x8824;
+    public const int DRAW_BUFFER0_WEBGL = 0x8825;
+    public const int MAX_COLOR_ATTACHMENTS_WEBGL = 0x8CDF;
 }
 
 public sealed partial class WebGLRenderingContext
@@ -108,6 +130,8 @@ public sealed partial class WebGLRenderingContext
         "EXT_blend_minmax",
         "EXT_color_buffer_half_float",
         "EXT_float_blend",
+        "EXT_frag_depth",
+        "EXT_shader_texture_lod",
         "EXT_texture_filter_anisotropic",
         "OES_element_index_uint",
         "OES_standard_derivatives",
@@ -118,6 +142,7 @@ public sealed partial class WebGLRenderingContext
         "OES_vertex_array_object",
         "WEBGL_color_buffer_float",
         "WEBGL_depth_texture",
+        "WEBGL_draw_buffers",
     ];
 
     private readonly HashSet<string> _shaderExtensions = new(StringComparer.Ordinal);
@@ -135,6 +160,12 @@ public sealed partial class WebGLRenderingContext
     private ExtColorBufferHalfFloat? _colorBufferHalfFloat;
     private WebglDepthTexture? _depthTexture;
     private ExtTextureFilterAnisotropic? _anisotropic;
+    private ExtShaderTextureLod? _shaderTextureLod;
+    private ExtFragDepth? _fragDepth;
+    private WebglDrawBuffers? _drawBuffers;
+
+    // WEBGL_draw_buffers: the default framebuffer's draw buffer, BACK or NONE.
+    private int _defaultDrawBuffer = GL.BACK;
 
     // WEBGL_color_buffer_float and EXT_color_buffer_half_float: clearColor and
     // blendColor keep values outside [0, 1]; fixed-point buffers clamp at use.
@@ -225,6 +256,24 @@ public sealed partial class WebGLRenderingContext
             return _anisotropic ??= new ExtTextureFilterAnisotropic();
         }
 
+        if (name.Equals("EXT_shader_texture_lod", StringComparison.OrdinalIgnoreCase))
+        {
+            _shaderExtensions.Add("GL_EXT_shader_texture_lod");
+            return _shaderTextureLod ??= new ExtShaderTextureLod();
+        }
+
+        if (name.Equals("EXT_frag_depth", StringComparison.OrdinalIgnoreCase))
+        {
+            _shaderExtensions.Add("GL_EXT_frag_depth");
+            return _fragDepth ??= new ExtFragDepth();
+        }
+
+        if (name.Equals("WEBGL_draw_buffers", StringComparison.OrdinalIgnoreCase))
+        {
+            _shaderExtensions.Add("GL_EXT_draw_buffers");
+            return _drawBuffers ??= new WebglDrawBuffers(this);
+        }
+
         return null;
     }
 
@@ -253,6 +302,45 @@ public sealed partial class WebGLRenderingContext
             _vertexArray = _defaultVertexArray;
         }
     }
+
+    // EXT_draw_buffers: the default framebuffer takes one buffer, BACK or
+    // NONE; a framebuffer object takes COLOR_ATTACHMENTi or NONE at index i.
+    internal void DrawBuffers(IReadOnlyList<int> buffers)
+    {
+        if (_framebuffer is null)
+        {
+            if (buffers.Count != 1 || buffers[0] is not (GL.BACK or GL.NONE))
+            {
+                Error(GL.INVALID_OPERATION);
+                return;
+            }
+
+            _defaultDrawBuffer = buffers[0];
+            return;
+        }
+
+        if (buffers.Count > GlslLimits.MaxDrawBuffersWebGL)
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        var state = new int[GlslLimits.MaxDrawBuffersWebGL];
+        for (var i = 0; i < buffers.Count; i++)
+        {
+            if (buffers[i] != GL.NONE && buffers[i] != GL.COLOR_ATTACHMENT0 + i)
+            {
+                Error(GL.INVALID_OPERATION);
+                return;
+            }
+
+            state[i] = buffers[i];
+        }
+
+        _framebuffer.DrawBuffers = state;
+    }
+
+    private int DrawBuffer(int index) => _framebuffer is null ? (index == 0 ? _defaultDrawBuffer : GL.NONE) : _framebuffer.DrawBuffers[index];
 
     internal void VertexAttribDivisor(int index, int divisor)
     {

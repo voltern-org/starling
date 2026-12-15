@@ -128,6 +128,12 @@ internal sealed partial class GlslCompiler
             "texture2DProjLod" => TextureCall(a, line, GlslType.Sampler2D, coordinates: a.Length > 1 && a[1].Type.Equals(GlslType.Vec4) ? 4 : 3, lod: LodArgument.Explicit),
             "textureCube" => TextureCall(a, line, GlslType.SamplerCube, coordinates: 3, lod: LodArgument.Bias),
             "textureCubeLod" => TextureCall(a, line, GlslType.SamplerCube, coordinates: 3, lod: LodArgument.Explicit),
+            "texture2DLodEXT" when TextureLod => TextureCall(a, line, GlslType.Sampler2D, coordinates: 2, lod: LodArgument.ExplicitInFragment),
+            "texture2DProjLodEXT" when TextureLod => TextureCall(a, line, GlslType.Sampler2D, coordinates: ProjectiveCoordinates(a), lod: LodArgument.ExplicitInFragment),
+            "textureCubeLodEXT" when TextureLod => TextureCall(a, line, GlslType.SamplerCube, coordinates: 3, lod: LodArgument.ExplicitInFragment),
+            "texture2DGradEXT" when TextureLod => TextureCall(a, line, GlslType.Sampler2D, coordinates: 2, lod: LodArgument.Gradient),
+            "texture2DProjGradEXT" when TextureLod => TextureCall(a, line, GlslType.Sampler2D, coordinates: ProjectiveCoordinates(a), lod: LodArgument.Gradient),
+            "textureCubeGradEXT" when TextureLod => TextureCall(a, line, GlslType.SamplerCube, coordinates: 3, lod: LodArgument.Gradient),
             _ => null,
         };
     }
@@ -171,7 +177,17 @@ internal sealed partial class GlslCompiler
     {
         Bias,
         Explicit,
+
+        // EXT_shader_texture_lod: an explicit level in a fragment shader.
+        ExplicitInFragment,
+
+        // EXT_shader_texture_lod: the level comes from explicit gradients.
+        Gradient,
     }
+
+    private bool TextureLod => _fragment && _extensions.Contains("GL_EXT_shader_texture_lod");
+
+    private static int ProjectiveCoordinates(Expr[] a) => a.Length > 1 && a[1].Type.Equals(GlslType.Vec4) ? 4 : 3;
 
     private delegate void Reduction(float[] memory, int[] offsets, int size, int target);
 
@@ -263,9 +279,16 @@ internal sealed partial class GlslCompiler
     private Expr? TextureCall(Expr[] a, int line, GlslType sampler, int coordinates, LodArgument lod)
     {
         var coordinateType = GlslType.Vector(GlslKind.Float, coordinates);
-        var count = lod == LodArgument.Explicit ? 3 : a.Length;
-        if (a.Length != count || a.Length is < 2 or > 3 || !a[0].Type.Equals(sampler) || !a[1].Type.Equals(coordinateType)
-            || (a.Length == 3 && !a[2].Type.Equals(GlslType.Float)))
+        var cube = sampler.Equals(GlslType.SamplerCube);
+        var gradientType = GlslType.Vector(GlslKind.Float, cube ? 3 : 2);
+        var valid = lod switch
+        {
+            LodArgument.Bias => a.Length is 2 or 3,
+            LodArgument.Gradient => a.Length == 4 && a[2].Type.Equals(gradientType) && a[3].Type.Equals(gradientType),
+            _ => a.Length == 3,
+        };
+        if (!valid || !a[0].Type.Equals(sampler) || !a[1].Type.Equals(coordinateType)
+            || (lod != LodArgument.Gradient && a.Length == 3 && !a[2].Type.Equals(GlslType.Float)))
         {
             return null;
         }
@@ -286,11 +309,37 @@ internal sealed partial class GlslCompiler
         var (coordinateCode, coordinateOffset) = Materialize(a[1]);
         var (lodCode, lodOffset) = a.Length == 3 ? Materialize(a[2]) : (null, -1);
         var code = Seq(Seq(samplerCode, coordinateCode), lodCode);
-        var cube = sampler.Equals(GlslType.SamplerCube);
         var projective = coordinates == 4 || (coordinates == 3 && !cube);
         var divisor = coordinateOffset + coordinates - 1;
-        var explicitLod = lod == LodArgument.Explicit;
+        var explicitLod = lod is LodArgument.Explicit or LodArgument.ExplicitInFragment;
         var target = Alloc(4);
+        if (lod == LodArgument.Gradient)
+        {
+            var (dxCode, dxOffset) = Materialize(a[2]);
+            var (dyCode, dyOffset) = Materialize(a[3]);
+            var gradientCode = Seq(Seq(code, dxCode), dyCode);
+            var size = gradientType.Slots;
+            return new Expr
+            {
+                Type = GlslType.Vec4,
+                Offset = target,
+                Code = m =>
+                {
+                    gradientCode?.Invoke(m);
+                    var M = m.M;
+                    Span<float> coordinate = stackalloc float[3];
+                    M.AsSpan(coordinateOffset, cube ? 3 : 2).CopyTo(coordinate);
+                    if (projective)
+                    {
+                        coordinate[0] /= M[divisor];
+                        coordinate[1] /= M[divisor];
+                    }
+
+                    m.Textures!.SampleGrad((int)M[samplerOffset], cube, coordinate, M.AsSpan(dxOffset, size), M.AsSpan(dyOffset, size), M.AsSpan(target, 4));
+                },
+            };
+        }
+
         return new Expr
         {
             Type = GlslType.Vec4,

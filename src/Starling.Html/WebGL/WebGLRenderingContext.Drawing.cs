@@ -28,44 +28,47 @@ public sealed partial class WebGLRenderingContext
             (x1, y1) = ((int)Math.Min(width, (long)scissor.X + scissor.Width), (int)Math.Min(height, (long)scissor.Y + scissor.Height));
         }
 
-        if ((mask & GL.COLOR_BUFFER_BIT) != 0 && ColorTarget() is { Floats: { } floats } floatImage)
+        Span<byte> clearValue = stackalloc byte[4];
+        foreach (var (target, _) in (mask & GL.COLOR_BUFFER_BIT) != 0 ? DrawTargets() : [])
         {
-            var write = WriteMask(floatImage);
-            for (var y = y0; y < y1; y++)
+            if (target is { Floats: { } floats } floatImage)
             {
-                for (var x = x0; x < x1; x++)
+                var write = WriteMask(floatImage);
+                for (var y = y0; y < y1; y++)
                 {
-                    for (var c = 0; c < 4; c++)
+                    for (var x = x0; x < x1; x++)
                     {
-                        if (write[c])
+                        for (var c = 0; c < 4; c++)
                         {
-                            floats[(y * width + x) * 4 + c] = floatImage.Store(Gl.ClearColor[c]);
+                            if (write[c])
+                            {
+                                floats[(y * width + x) * 4 + c] = floatImage.Store(Gl.ClearColor[c]);
+                            }
                         }
                     }
                 }
             }
-        }
 
-        if ((mask & GL.COLOR_BUFFER_BIT) != 0 && ColorTarget() is { Color: { } color } image)
-        {
-            Span<byte> value = stackalloc byte[4];
-            for (var c = 0; c < 4; c++)
+            if (target is { Color: { } color } image)
             {
-                value[c] = ToByte(Gl.ClearColor[c]);
-            }
-
-            Encode(value, image.Format == GL.RGBA4 || image.Format == GL.RGB5_A1 || image.Format == GL.RGB565 ? GL.RGBA : image.Format, ColorType(image));
-            var write = WriteMask(image);
-            for (var y = y0; y < y1; y++)
-            {
-                for (var x = x0; x < x1; x++)
+                for (var c = 0; c < 4; c++)
                 {
-                    var at = (y * width + x) * 4;
-                    for (var c = 0; c < 4; c++)
+                    clearValue[c] = ToByte(Gl.ClearColor[c]);
+                }
+
+                Encode(clearValue, image.Format == GL.RGBA4 || image.Format == GL.RGB5_A1 || image.Format == GL.RGB565 ? GL.RGBA : image.Format, ColorType(image));
+                var write = WriteMask(image);
+                for (var y = y0; y < y1; y++)
+                {
+                    for (var x = x0; x < x1; x++)
                     {
-                        if (write[c])
+                        var at = (y * width + x) * 4;
+                        for (var c = 0; c < 4; c++)
                         {
-                            color[at + c] = value[c];
+                            if (write[c])
+                            {
+                                color[at + c] = clearValue[c];
+                            }
                         }
                     }
                 }
@@ -273,7 +276,16 @@ public sealed partial class WebGLRenderingContext
 
         // EXT_float_blend: without it, blending into a 32-bit float color
         // buffer is an INVALID_OPERATION error.
-        if (Gl.Enabled.Contains(GL.BLEND) && ColorTarget() is { Floats: not null, Type: GL.FLOAT } && _floatBlend is null)
+        if (Gl.Enabled.Contains(GL.BLEND) && DrawTargets().Exists(static t => t.Image is { Floats: not null, Type: GL.FLOAT }) && _floatBlend is null)
+        {
+            Error(GL.INVALID_OPERATION);
+            return null;
+        }
+
+        // WEBGL_draw_buffers: without #extension GL_EXT_draw_buffers,
+        // gl_FragColor reaches only draw buffer 0, so other draw buffers are
+        // an error unless no color channel is written.
+        if (_framebuffer is { } bound && !program.Fragment.DrawBuffers && bound.DrawBuffers.AsSpan(1).ContainsAnyExcept(GL.NONE) && Gl.ColorMask.Any(static c => c))
         {
             Error(GL.INVALID_OPERATION);
             return null;
@@ -366,13 +378,20 @@ public sealed partial class WebGLRenderingContext
     {
         // A framebuffer without a color attachment still takes depth and
         // stencil writes; its first attachment gives the size.
-        var target = ColorTarget() ?? _framebuffer?.Attachments.Values.Select(static a => a.Image).OfType<WebGLImage>().FirstOrDefault();
-        if (target is null)
+        var size = ColorTarget() ?? _framebuffer?.Attachments.Values.Select(static a => a.Image).OfType<WebGLImage>().FirstOrDefault();
+        if (size is null)
         {
             return;
         }
 
-        var pipeline = new WebGLPipeline(this, program, target, DepthTarget(), StencilTarget());
+        // WEBGL_draw_buffers: draw buffer i takes gl_FragData[i]; a shader with
+        // the directive that writes gl_FragColor sends it to every draw buffer.
+        var shader = program.Fragment;
+        var colors = DrawTargets()
+            .Where(t => (t.Image.Color is not null || t.Image.Floats is not null) && (shader.DrawBuffers || t.Buffer == 0))
+            .Select(t => (t.Image, shader.DrawBuffers && shader.WritesFragData ? t.Buffer : 0))
+            .ToArray();
+        var pipeline = new WebGLPipeline(this, program, size, colors, DepthTarget(), StencilTarget());
         var vertices = new Dictionary<int, WebGLVertex>();
         for (var instance = 0; instance < instances; instance++)
         {
@@ -547,39 +566,32 @@ public sealed partial class WebGLRenderingContext
     {
         private readonly WebGLRenderingContext _context;
         private readonly GlslProgram _program;
-        private readonly WebGLImage _color;
+        private readonly ColorOutput[] _targets;
+        private readonly int _outputSlots;
         private readonly float[]? _depth;
         private readonly byte[]? _stencil;
         private readonly float[] _vertexBase;
         private readonly float[] _fragmentBase;
         private readonly GlslMachine _vertex;
-        private readonly GlslMachine _fragment;
+        private readonly List<FragmentWorker> _workers = [];
         private readonly WebGLTexture?[] _units2D;
         private readonly WebGLTexture?[] _unitsCube;
         private readonly int _varyingSlots;
         private readonly int _width;
         private readonly int _height;
         private readonly (int X0, int Y0, int X1, int Y1) _bounds;
-        private readonly bool[] _writeMask;
-        private readonly int _colorType;
         private readonly bool _depthTest;
         private readonly bool _stencilTest;
         private readonly bool _blend;
-        private readonly float[] _blendConstant;
-        private readonly float[] _varyings;
-        private readonly GlslQuad? _quad;
-        private readonly float[] _laneOutputs = new float[16];
-        private readonly FragmentInput[] _laneInputs = new FragmentInput[4];
-        private readonly bool[] _laneDiscarded = new bool[4];
+        private readonly bool _quads;
 
-        public WebGLPipeline(WebGLRenderingContext context, GlslProgram program, WebGLImage color, float[]? depth, byte[]? stencil)
+        public WebGLPipeline(WebGLRenderingContext context, GlslProgram program, WebGLImage size, (WebGLImage Image, int Source)[] colors, float[]? depth, byte[]? stencil)
         {
             _context = context;
             _program = program;
-            _color = color;
             _depth = depth;
             _stencil = stencil;
-            (_width, _height) = (color.Width, color.Height);
+            (_width, _height) = (size.Width, size.Height);
             _vertexBase = program.Vertex.Memory.ToArray();
             _fragmentBase = program.Fragment.Memory.ToArray();
             foreach (var uniform in program.ActiveUniforms)
@@ -606,13 +618,11 @@ public sealed partial class WebGLRenderingContext
                 }
             }
 
-            _vertex = new GlslMachine(new float[_vertexBase.Length]) { Textures = this };
-            _fragment = new GlslMachine(new float[_fragmentBase.Length]) { Textures = this };
+            _vertex = new GlslMachine(_vertexBase.ToArray()) { Textures = this };
             var (floatLinear, halfLinear) = (context._textureFloatLinear is not null, context._textureHalfFloatLinear is not null);
             _units2D = context._textures2D.Select(t => t is not null && IsComplete(t, floatLinear, halfLinear) ? t : null).ToArray();
             _unitsCube = context._texturesCube.Select(t => t is not null && IsComplete(t, floatLinear, halfLinear) ? t : null).ToArray();
             _varyingSlots = program.Varyings.Sum(static v => v.Slots);
-            _varyings = new float[_varyingSlots];
             var viewport = gl.Viewport;
             var bounds = (X0: Math.Max(0, viewport.X), Y0: Math.Max(0, viewport.Y), X1: (int)Math.Min(_width, (long)viewport.X + viewport.Width), Y1: (int)Math.Min(_height, (long)viewport.Y + viewport.Height));
             if (gl.Enabled.Contains(GL.SCISSOR_TEST))
@@ -623,20 +633,45 @@ public sealed partial class WebGLRenderingContext
             }
 
             _bounds = bounds;
-            _writeMask = context.WriteMask(color);
-            _colorType = ColorType(color);
+            _targets = colors.Select(c => new ColorOutput(c.Image, c.Source, context.WriteMask(c.Image), ColorType(c.Image),
+                c.Image.Floats is null ? gl.BlendColor.Select(static v => Math.Clamp(v, 0, 1)).ToArray() : gl.BlendColor.ToArray())).ToArray();
+            _outputSlots = 4 * (colors.Length == 0 ? 1 : colors.Max(static c => c.Source) + 1);
             _depthTest = depth is not null && gl.Enabled.Contains(GL.DEPTH_TEST);
             _stencilTest = stencil is not null && gl.Enabled.Contains(GL.STENCIL_TEST);
             _blend = gl.Enabled.Contains(GL.BLEND);
-            _blendConstant = color.Floats is null ? gl.BlendColor.Select(static c => Math.Clamp(c, 0, 1)).ToArray() : gl.BlendColor.ToArray();
             // The implicit level of detail changes a sample only when the
             // minification and magnification filters differ.
             var lodMatters = program.Fragment.Samples && _units2D.Concat(_unitsCube).Any(static t => t is not null && (t.MinFilter != t.MagFilter || t.MaxAnisotropy > 1));
-            if (program.Fragment.Derivatives || lodMatters)
-            {
-                _quad = new GlslQuad();
-                _fragment.Quad = _quad;
-            }
+            _quads = program.Fragment.Derivatives || lodMatters;
+            _workers.Add(NewWorker());
+        }
+
+        /// <summary>The state one thread needs to shade fragments.</summary>
+        /// <summary>A color image a draw writes, the gl_FragData element it
+        /// takes, and its write mask, quantizing type and blend constant.</summary>
+        private sealed record ColorOutput(WebGLImage Image, int Source, bool[] WriteMask, int ColorType, float[] BlendConstant);
+
+        private sealed class FragmentWorker(GlslMachine machine, float[] varyings, GlslQuad? quad, int outputSlots)
+        {
+            public GlslMachine Machine { get; } = machine;
+
+            public float[] Varyings { get; } = varyings;
+
+            public GlslQuad? Quad { get; } = quad;
+
+            public float[] LaneOutputs { get; } = new float[4 * outputSlots];
+
+            public FragmentInput[] LaneInputs { get; } = new FragmentInput[4];
+
+            public bool[] LaneDiscarded { get; } = new bool[4];
+
+            public float[] LaneDepths { get; } = new float[4];
+        }
+
+        private FragmentWorker NewWorker()
+        {
+            var quad = _quads ? new GlslQuad() : null;
+            return new FragmentWorker(new GlslMachine(_fragmentBase.ToArray()) { Textures = this, Quad = quad }, new float[_varyingSlots], quad, _outputSlots);
         }
 
         /// <summary>The fixed inputs of one fragment. <see cref="Covered"/> is
@@ -652,7 +687,7 @@ public sealed partial class WebGLRenderingContext
         {
             var shader = _program.Vertex;
             var machine = _vertex;
-            Array.Copy(_vertexBase, machine.M, _vertexBase.Length);
+            Restore(_vertexBase, machine.M, shader.Writable);
             Span<float> value = stackalloc float[4];
             foreach (var (variable, location) in _program.Attributes)
             {
@@ -742,7 +777,8 @@ public sealed partial class WebGLRenderingContext
                 return;
             }
 
-            var varyings = _varyings;
+            var worker = _workers[0];
+            var varyings = worker.Varyings;
             var (start, end) = xMajor ? (wa.X, wb.X) : (wa.Y, wb.Y);
             var step = Math.Sign(length);
             // OpenGL ES 2.0 §3.4.1, approximated: one pixel per column (or row)
@@ -766,7 +802,7 @@ public sealed partial class WebGLRenderingContext
                     varyings[k] = ((1 - t) * a.Varyings[k] * ia + t * b.Varyings[k] * ib) / w;
                 }
 
-                Shade(x, y, new FragmentInput(true, wa.Z + t * (wb.Z - wa.Z), w, 0, 0), true, varyings);
+                Shade(worker, x, y, new FragmentInput(true, wa.Z + t * (wb.Z - wa.Z), w, 0, 0), true);
             }
         }
 
@@ -911,33 +947,55 @@ public sealed partial class WebGLRenderingContext
         // OES_standard_derivatives).
         private void Cover(int minX, int minY, int maxX, int maxY, bool front, Interpolate interpolate)
         {
-            var varyings = _varyings;
-            if (_quad is not { } quad)
+            // Bands of whole quad rows shade in parallel. A triangle writes each
+            // pixel once, so the bands never touch the same pixel.
+            var quadRows = ((maxY - (minY & ~1)) >> 1) + 1;
+            var bands = Math.Min(Math.Min(Environment.ProcessorCount, MaxWorkers), quadRows);
+            if (bands < 2 || (long)(maxX - minX + 1) * (maxY - minY + 1) < ParallelPixels)
             {
-                for (var y = minY; y <= maxY; y++)
-                {
-                    for (var x = minX; x <= maxX; x++)
-                    {
-                        var input = interpolate(x, y, varyings);
-                        if (input.Covered)
-                        {
-                            Shade(x, y, input, front, varyings);
-                        }
-                    }
-                }
-
+                CoverBand(_workers[0], minX, minY, maxX, maxY, 0, 1, front, interpolate);
                 return;
             }
 
-            for (var qy = minY & ~1; qy <= maxY; qy += 2)
+            while (_workers.Count < bands)
             {
+                _workers.Add(NewWorker());
+            }
+
+            Parallel.For(0, bands, band => CoverBand(_workers[band], minX, minY, maxX, maxY, band, bands, front, interpolate));
+        }
+
+        // Shades the quad rows band, band + bands, … of the rectangle.
+        private void CoverBand(FragmentWorker worker, int minX, int minY, int maxX, int maxY, int band, int bands, bool front, Interpolate interpolate)
+        {
+            var varyings = worker.Varyings;
+            var (inputs, outputs, discarded) = (worker.LaneInputs, worker.LaneOutputs, worker.LaneDiscarded);
+            for (var qy = (minY & ~1) + 2 * band; qy <= maxY; qy += 2 * bands)
+            {
+                if (worker.Quad is not { } quad)
+                {
+                    for (var y = Math.Max(qy, minY); y <= Math.Min(qy + 1, maxY); y++)
+                    {
+                        for (var x = minX; x <= maxX; x++)
+                        {
+                            var input = interpolate(x, y, varyings);
+                            if (input.Covered)
+                            {
+                                Shade(worker, x, y, input, front);
+                            }
+                        }
+                    }
+
+                    continue;
+                }
+
                 for (var qx = minX & ~1; qx <= maxX; qx += 2)
                 {
                     var any = false;
                     for (var lane = 0; lane < 4; lane++)
                     {
-                        _laneInputs[lane] = interpolate(qx + (lane & 1), qy + (lane >> 1), varyings);
-                        any |= _laneInputs[lane].Covered;
+                        inputs[lane] = interpolate(qx + (lane & 1), qy + (lane >> 1), varyings);
+                        any |= inputs[lane].Covered;
                     }
 
                     if (!any)
@@ -957,24 +1015,31 @@ public sealed partial class WebGLRenderingContext
                             var (x, y) = (qx + (lane & 1), qy + (lane >> 1));
                             interpolate(x, y, varyings);
                             quad.Lane = lane;
-                            _laneDiscarded[lane] = !Run(x, y, _laneInputs[lane], front, varyings);
-                            _fragment.M.AsSpan(_program.Fragment.Output, 4).CopyTo(_laneOutputs.AsSpan(lane * 4));
+                            discarded[lane] = !Run(worker.Machine, x, y, inputs[lane], front, varyings);
+                            worker.Machine.M.AsSpan(_program.Fragment.Output, _outputSlots).CopyTo(outputs.AsSpan(lane * _outputSlots));
+                            worker.LaneDepths[lane] = Depth(worker.Machine, inputs[lane].Z);
                         }
                     }
                     while (!quad.Stable() && quad.Runs < MaxQuadRuns);
 
                     for (var lane = 0; lane < 4; lane++)
                     {
-                        if (_laneInputs[lane].Covered && !_laneDiscarded[lane])
+                        if (inputs[lane].Covered && !discarded[lane])
                         {
-                            Write(qx + (lane & 1), qy + (lane >> 1), _laneInputs[lane].Z, front, _laneOutputs.AsSpan(lane * 4, 4));
+                            Write(qx + (lane & 1), qy + (lane >> 1), worker.LaneDepths[lane], front, outputs.AsSpan(lane * _outputSlots, _outputSlots));
                         }
                     }
                 }
             }
         }
 
-        private static float Edge(Vector3 a, Vector3 b, float x, float y) => (b.X - a.X) * (y - a.Y) - (b.Y - a.Y) * (x - a.X);
+        // Evaluates an edge from its lower endpoint, so two triangles that
+        // share it get exactly opposite values: no pixel on the edge is shaded
+        // twice or missed.
+        private static float Edge(Vector3 a, Vector3 b, float x, float y) =>
+            a.Y > b.Y || (a.Y == b.Y && a.X > b.X)
+                ? -((a.X - b.X) * (y - b.Y) - (a.Y - b.Y) * (x - b.X))
+                : (b.X - a.X) * (y - a.Y) - (b.Y - a.Y) * (x - a.X);
 
         // The top-left rule: a pixel center on an edge belongs to the
         // triangle only for a top or a left edge.
@@ -989,21 +1054,25 @@ public sealed partial class WebGLRenderingContext
             return dy < 0 || (dy == 0 && dx > 0);
         }
 
-        private void Shade(int x, int y, FragmentInput input, bool front, float[] varyings)
+        private void Shade(FragmentWorker worker, int x, int y, FragmentInput input, bool front)
         {
-            if (Run(x, y, input, front, varyings))
+            if (Run(worker.Machine, x, y, input, front, worker.Varyings))
             {
-                Write(x, y, input.Z, front, _fragment.M.AsSpan(_program.Fragment.Output, 4));
+                Write(x, y, Depth(worker.Machine, input.Z), front, worker.Machine.M.AsSpan(_program.Fragment.Output, _outputSlots));
             }
         }
 
+        // The window depth of the fragment the machine just shaded: z, or
+        // EXT_frag_depth's gl_FragDepthEXT clamped to [0, 1].
+        private float Depth(GlslMachine machine, float z) =>
+            _program.Fragment.FragDepth is var slot and >= 0 ? Math.Clamp(machine.M[slot], 0, 1) : z;
+
         // Runs the fragment shader. Gives false when it discards the fragment.
-        private bool Run(int x, int y, FragmentInput input, bool front, float[] varyings)
+        private bool Run(GlslMachine machine, int x, int y, FragmentInput input, bool front, float[] varyings)
         {
             var shader = _program.Fragment;
-            var machine = _fragment;
             var M = machine.M;
-            Array.Copy(_fragmentBase, M, _fragmentBase.Length);
+            Restore(_fragmentBase, M, shader.Writable);
             var at = 0;
             foreach (var (_, fragmentOffset, slots) in _program.Varyings)
             {
@@ -1014,10 +1083,22 @@ public sealed partial class WebGLRenderingContext
             (M[shader.Special], M[shader.Special + 1], M[shader.Special + 2], M[shader.Special + 3]) = (x + 0.5f, y + 0.5f, input.Z, input.InverseW);
             M[shader.FrontFacing] = front ? 1 : 0;
             (M[shader.PointCoord], M[shader.PointCoord + 1]) = (input.PointS, input.PointT);
+            if (shader.FragDepth >= 0)
+            {
+                M[shader.FragDepth] = input.Z;
+            }
             machine.Iterations = 0;
             machine.Discarded = false;
             shader.Main(machine);
             return !machine.Discarded;
+        }
+
+        private static void Restore(float[] initial, float[] memory, (int Offset, int Slots)[] writable)
+        {
+            foreach (var (offset, slots) in writable)
+            {
+                Array.Copy(initial, offset, memory, offset, slots);
+            }
         }
 
         // The per-fragment operations of OpenGL ES 2.0 §4.1 for a shaded fragment.
@@ -1059,7 +1140,10 @@ public sealed partial class WebGLRenderingContext
                 UpdateStencil(index, state, state.Pass);
             }
 
-            WriteColor(index * 4, output);
+            foreach (var target in _targets)
+            {
+                WriteColor(target, index * 4, output.Slice(target.Source * 4, 4));
+            }
         }
 
         private static bool Compare(int func, float value, float stored) => func switch
@@ -1091,12 +1175,12 @@ public sealed partial class WebGLRenderingContext
             _stencil[index] = (byte)((stored & ~state.WriteMask) | (value & state.WriteMask));
         }
 
-        private void WriteColor(int at, ReadOnlySpan<float> output)
+        private void WriteColor(ColorOutput target, int at, ReadOnlySpan<float> output)
         {
             // EXT_color_buffer_half_float §3.8.2 and §4.1.6: only a fixed-point
             // buffer clamps the output, the blend inputs and the result.
-            var floats = _color.Floats;
-            if (floats is null && _color.Color is null)
+            var floats = target.Image.Floats;
+            if (floats is null && target.Image.Color is null)
             {
                 return;
             }
@@ -1114,15 +1198,15 @@ public sealed partial class WebGLRenderingContext
                 value.CopyTo(source);
                 for (var c = 0; c < 4; c++)
                 {
-                    destination[c] = floats is null ? _color.Color![at + c] / 255f : floats[at + c];
+                    destination[c] = floats is null ? target.Image.Color![at + c] / 255f : floats[at + c];
                 }
 
                 var gl = _context.Gl;
                 for (var c = 0; c < 4; c++)
                 {
                     var alpha = c == 3;
-                    var sourceFactor = Factor(alpha ? gl.BlendSrcAlpha : gl.BlendSrcRgb, c, source, destination);
-                    var destinationFactor = Factor(alpha ? gl.BlendDstAlpha : gl.BlendDstRgb, c, source, destination);
+                    var sourceFactor = Factor(target, alpha ? gl.BlendSrcAlpha : gl.BlendSrcRgb, c, source, destination);
+                    var destinationFactor = Factor(target, alpha ? gl.BlendDstAlpha : gl.BlendDstRgb, c, source, destination);
                     var (s, d) = (source[c] * sourceFactor, destination[c] * destinationFactor);
                     // EXT_blend_minmax: MIN and MAX ignore the factors.
                     value[c] = (alpha ? gl.BlendEquationAlpha : gl.BlendEquationRgb) switch
@@ -1140,39 +1224,39 @@ public sealed partial class WebGLRenderingContext
             {
                 for (var c = 0; c < 4; c++)
                 {
-                    if (_writeMask[c])
+                    if (target.WriteMask[c])
                     {
-                        floats[at + c] = _color.Store(value[c]);
+                        floats[at + c] = target.Image.Store(value[c]);
                     }
                 }
 
                 return;
             }
 
-            var color = _color.Color!;
+            var color = target.Image.Color!;
             Span<byte> result = stackalloc byte[4];
             for (var c = 0; c < 4; c++)
             {
                 result[c] = ToByte(value[c]);
             }
 
-            if (_colorType != GL.UNSIGNED_BYTE)
+            if (target.ColorType != GL.UNSIGNED_BYTE)
             {
-                Encode(result, GL.RGBA, _colorType);
+                Encode(result, GL.RGBA, target.ColorType);
             }
 
             for (var c = 0; c < 4; c++)
             {
-                if (_writeMask[c])
+                if (target.WriteMask[c])
                 {
                     color[at + c] = result[c];
                 }
             }
         }
 
-        private float Factor(int factor, int channel, ReadOnlySpan<float> source, ReadOnlySpan<float> destination)
+        private float Factor(ColorOutput target, int factor, int channel, ReadOnlySpan<float> source, ReadOnlySpan<float> destination)
         {
-            var constant = _blendConstant;
+            var constant = target.BlendConstant;
             return factor switch
             {
                 GL.ZERO => 0,
@@ -1183,13 +1267,13 @@ public sealed partial class WebGLRenderingContext
                 GL.ONE_MINUS_DST_COLOR => 1 - destination[channel],
                 GL.SRC_ALPHA => source[3],
                 GL.ONE_MINUS_SRC_ALPHA => 1 - source[3],
-                GL.DST_ALPHA => _color.HasAlpha ? destination[3] : 1,
-                GL.ONE_MINUS_DST_ALPHA => _color.HasAlpha ? 1 - destination[3] : 0,
+                GL.DST_ALPHA => target.Image.HasAlpha ? destination[3] : 1,
+                GL.ONE_MINUS_DST_ALPHA => target.Image.HasAlpha ? 1 - destination[3] : 0,
                 GL.CONSTANT_COLOR => constant[channel],
                 GL.ONE_MINUS_CONSTANT_COLOR => 1 - constant[channel],
                 GL.CONSTANT_ALPHA => constant[3],
                 GL.ONE_MINUS_CONSTANT_ALPHA => 1 - constant[3],
-                _ => channel == 3 ? 1 : Math.Min(source[3], 1 - (_color.HasAlpha ? destination[3] : 1)),
+                _ => channel == 3 ? 1 : Math.Min(source[3], 1 - (target.Image.HasAlpha ? destination[3] : 1)),
             };
         }
 
@@ -1225,13 +1309,42 @@ public sealed partial class WebGLRenderingContext
                 return;
             }
 
-            var levels = texture.Faces[face];
             if (!derivatives)
             {
-                SampleLevels(levels, texture, s, t, lod, rgba);
+                SampleLevels(texture.Faces[face], texture, s, t, lod, rgba);
                 return;
             }
 
+            SampleFootprint(texture, texture.Faces[face], s, t, lod, dx, dy, rgba);
+        }
+
+        public void SampleGrad(int unit, bool cube, ReadOnlySpan<float> coordinate, ReadOnlySpan<float> dPdx, ReadOnlySpan<float> dPdy, Span<float> rgba)
+        {
+            var texture = (uint)unit < (uint)_units2D.Length ? (cube ? _unitsCube[unit] : _units2D[unit]) : null;
+            if (texture is null)
+            {
+                (rgba[0], rgba[1], rgba[2], rgba[3]) = (0, 0, 0, 1);
+                return;
+            }
+
+            if (!cube)
+            {
+                SampleFootprint(texture, texture.Faces[0], coordinate[0], coordinate[1], 0, dPdx, dPdy, rgba);
+                return;
+            }
+
+            var (face, s, t) = CubeFace(coordinate[0], coordinate[1], coordinate[2]);
+            Span<float> dx = stackalloc float[2];
+            Span<float> dy = stackalloc float[2];
+            FaceGradient(face, coordinate, dPdx, dx);
+            FaceGradient(face, coordinate, dPdy, dy);
+            SampleFootprint(texture, texture.Faces[face], s, t, 0, dx, dy, rgba);
+        }
+
+        // The level of detail from the texel-space footprint of a pixel, whose
+        // sides are the coordinate differences dx and dy, plus a bias.
+        private static void SampleFootprint(WebGLTexture texture, WebGLImage?[] levels, float s, float t, float lod, ReadOnlySpan<float> dx, ReadOnlySpan<float> dy, Span<float> rgba)
+        {
             var (width, height) = (levels[0]!.Width, levels[0]!.Height);
             var (px, py) = (MathF.Sqrt(Square(dx[0] * width) + Square(dx[1] * height)), MathF.Sqrt(Square(dy[0] * width) + Square(dy[1] * height)));
             var (pmax, pmin) = (MathF.Max(px, py), MathF.Min(px, py));
@@ -1313,22 +1426,31 @@ public sealed partial class WebGLRenderingContext
         private static (int Face, float S, float T) CubeFace(float rx, float ry, float rz)
         {
             var (ax, ay, az) = (Math.Abs(rx), Math.Abs(ry), Math.Abs(rz));
-            int face;
-            float sc, tc, ma;
-            if (ax >= ay && ax >= az)
-            {
-                (face, sc, tc, ma) = rx >= 0 ? (0, -rz, -ry, ax) : (1, rz, -ry, ax);
-            }
-            else if (ay >= az)
-            {
-                (face, sc, tc, ma) = ry >= 0 ? (2, rx, rz, ay) : (3, rx, -rz, ay);
-            }
-            else
-            {
-                (face, sc, tc, ma) = rz >= 0 ? (4, rx, -ry, az) : (5, -rx, -ry, az);
-            }
-
+            var face = ax >= ay && ax >= az ? (rx >= 0 ? 0 : 1) : ay >= az ? (ry >= 0 ? 2 : 3) : (rz >= 0 ? 4 : 5);
+            var (sc, tc, ma) = FaceAxes(face, rx, ry, rz);
             return ma == 0 ? (0, 0.5f, 0.5f) : (face, (sc / ma + 1) / 2, (tc / ma + 1) / 2);
+        }
+
+        // The sc, tc and ma of table 3.21 for one face, linear in the direction.
+        private static (float Sc, float Tc, float Ma) FaceAxes(int face, float rx, float ry, float rz) => face switch
+        {
+            0 => (-rz, -ry, rx),
+            1 => (rz, -ry, -rx),
+            2 => (rx, rz, ry),
+            3 => (rx, -rz, -ry),
+            4 => (rx, -ry, rz),
+            _ => (-rx, -ry, -rz),
+        };
+
+        // The change of a face's s and t for a change of the direction: the
+        // derivative of (sc / ma + 1) / 2.
+        private static void FaceGradient(int face, ReadOnlySpan<float> direction, ReadOnlySpan<float> change, Span<float> result)
+        {
+            var (sc, tc, ma) = FaceAxes(face, direction[0], direction[1], direction[2]);
+            var (dsc, dtc, dma) = FaceAxes(face, change[0], change[1], change[2]);
+            var scale = ma == 0 ? 0 : 0.5f / (ma * ma);
+            result[0] = (dsc * ma - sc * dma) * scale;
+            result[1] = (dtc * ma - tc * dma) * scale;
         }
 
         private static void Filter(WebGLImage image, WebGLTexture texture, float s, float t, bool linear, Span<float> rgba)
@@ -1410,6 +1532,11 @@ public sealed partial class WebGLRenderingContext
     private const float MaxPointSize = 64;
 
     private const int MaxQuadRuns = 4;
+
+    // A triangle shades in parallel bands once it covers this many pixels.
+    private const int ParallelPixels = 4096;
+
+    private const int MaxWorkers = 8;
 }
 
 /// <summary>A shaded vertex: the clip position, the point size and the varyings.</summary>

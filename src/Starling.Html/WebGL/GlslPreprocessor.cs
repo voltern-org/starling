@@ -69,7 +69,7 @@ internal sealed class GlslPreprocessor
         }
     }
 
-    private static readonly string[] SupportedMacros = ["GL_OES_standard_derivatives"];
+    private static readonly string[] SupportedMacros = ["GL_OES_standard_derivatives", "GL_EXT_shader_texture_lod", "GL_EXT_frag_depth", "GL_EXT_draw_buffers"];
 
     /// <summary>Extensions the source enabled with <c>#extension</c>.</summary>
     public HashSet<string> EnabledExtensions { get; } = new(StringComparer.Ordinal);

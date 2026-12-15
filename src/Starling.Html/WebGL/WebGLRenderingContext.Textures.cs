@@ -1068,8 +1068,10 @@ public sealed partial class WebGLRenderingContext
         }
     }
 
-    private static bool IsAttachmentPoint(int attachment) =>
-        attachment is GL.COLOR_ATTACHMENT0 or GL.DEPTH_ATTACHMENT or GL.STENCIL_ATTACHMENT or GL.DEPTH_STENCIL_ATTACHMENT;
+    // WEBGL_draw_buffers adds COLOR_ATTACHMENT1 to COLOR_ATTACHMENT3.
+    private bool IsAttachmentPoint(int attachment) =>
+        attachment is GL.COLOR_ATTACHMENT0 or GL.DEPTH_ATTACHMENT or GL.STENCIL_ATTACHMENT or GL.DEPTH_STENCIL_ATTACHMENT
+        || (_drawBuffers is not null && attachment is > GL.COLOR_ATTACHMENT0 and < GL.COLOR_ATTACHMENT0 + GlslLimits.MaxDrawBuffersWebGL);
 
     private WebGLFramebuffer? AttachmentTarget(int target, int attachment)
     {
@@ -1201,6 +1203,13 @@ public sealed partial class WebGLRenderingContext
             return GL.FRAMEBUFFER_UNSUPPORTED;
         }
 
+        // WEBGL_draw_buffers: one image at two color attachment points.
+        var colors = attachments.Where(static a => a.Key is >= GL.COLOR_ATTACHMENT0 and < GL.COLOR_ATTACHMENT0 + 16).Select(static a => a.Value).ToList();
+        if (colors.Distinct().Count() != colors.Count)
+        {
+            return GL.FRAMEBUFFER_UNSUPPORTED;
+        }
+
         (int Width, int Height)? size = null;
         foreach (var (point, attachment) in attachments)
         {
@@ -1213,7 +1222,7 @@ public sealed partial class WebGLRenderingContext
             {
                 // WEBGL_color_buffer_float, which OES_texture_float enables:
                 // a float texture renders only as RGBA.
-                GL.COLOR_ATTACHMENT0 => attachment is WebGLAttachment.Texture
+                >= GL.COLOR_ATTACHMENT0 and < GL.COLOR_ATTACHMENT0 + GlslLimits.MaxDrawBuffersWebGL => attachment is WebGLAttachment.Texture
                     ? image.Format is GL.RGBA || (image.Format == GL.RGB && image.Floats is null)
                     : image.Format is GL.RGBA4 or GL.RGB565 or GL.RGB5_A1 or GLExt.RGBA32F_EXT or GLExt.RGBA16F_EXT or GLExt.RGB16F_EXT,
                 GL.DEPTH_ATTACHMENT => image.Format is GL.DEPTH_COMPONENT16 or GL.DEPTH_COMPONENT,
@@ -1250,6 +1259,33 @@ public sealed partial class WebGLRenderingContext
     private WebGLImage? ColorTarget() => _framebuffer is null
         ? _drawingBuffer?.Pixels
         : _framebuffer.Attachments.TryGetValue(GL.COLOR_ATTACHMENT0, out var attachment) ? attachment.Image : null;
+
+    // WEBGL_draw_buffers: the color images that draws and clears write, with
+    // their draw buffer index.
+    private List<(WebGLImage Image, int Buffer)> DrawTargets()
+    {
+        var targets = new List<(WebGLImage Image, int Buffer)>();
+        if (_framebuffer is null)
+        {
+            if (_defaultDrawBuffer == GL.BACK && _drawingBuffer?.Pixels is { } pixels)
+            {
+                targets.Add((pixels, 0));
+            }
+
+            return targets;
+        }
+
+        var buffers = _framebuffer.DrawBuffers;
+        for (var i = 0; i < buffers.Length; i++)
+        {
+            if (buffers[i] != GL.NONE && _framebuffer.Attachments.TryGetValue(buffers[i], out var attachment) && attachment.Image is { } image)
+            {
+                targets.Add((image, i));
+            }
+        }
+
+        return targets;
+    }
 
     private float[]? DepthTarget() => _framebuffer is null
         ? _drawingBuffer?.Pixels?.Depth

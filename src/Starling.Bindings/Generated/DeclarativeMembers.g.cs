@@ -2082,6 +2082,44 @@ internal static class DeclarativeMembersGenerated
             m.Constant("UNSIGNED_INT_24_8_WEBGL", 0x84FA);
         }
 
+        if (m.Interface("WEBGL_draw_buffers"))
+        {
+            m.Constant("COLOR_ATTACHMENT0_WEBGL", 0x8CE0);
+            m.Constant("COLOR_ATTACHMENT1_WEBGL", 0x8CE1);
+            m.Constant("COLOR_ATTACHMENT2_WEBGL", 0x8CE2);
+            m.Constant("COLOR_ATTACHMENT3_WEBGL", 0x8CE3);
+            m.Constant("COLOR_ATTACHMENT4_WEBGL", 0x8CE4);
+            m.Constant("COLOR_ATTACHMENT5_WEBGL", 0x8CE5);
+            m.Constant("COLOR_ATTACHMENT6_WEBGL", 0x8CE6);
+            m.Constant("COLOR_ATTACHMENT7_WEBGL", 0x8CE7);
+            m.Constant("COLOR_ATTACHMENT8_WEBGL", 0x8CE8);
+            m.Constant("COLOR_ATTACHMENT9_WEBGL", 0x8CE9);
+            m.Constant("COLOR_ATTACHMENT10_WEBGL", 0x8CEA);
+            m.Constant("COLOR_ATTACHMENT11_WEBGL", 0x8CEB);
+            m.Constant("COLOR_ATTACHMENT12_WEBGL", 0x8CEC);
+            m.Constant("COLOR_ATTACHMENT13_WEBGL", 0x8CED);
+            m.Constant("COLOR_ATTACHMENT14_WEBGL", 0x8CEE);
+            m.Constant("COLOR_ATTACHMENT15_WEBGL", 0x8CEF);
+            m.Constant("DRAW_BUFFER0_WEBGL", 0x8825);
+            m.Constant("DRAW_BUFFER1_WEBGL", 0x8826);
+            m.Constant("DRAW_BUFFER2_WEBGL", 0x8827);
+            m.Constant("DRAW_BUFFER3_WEBGL", 0x8828);
+            m.Constant("DRAW_BUFFER4_WEBGL", 0x8829);
+            m.Constant("DRAW_BUFFER5_WEBGL", 0x882A);
+            m.Constant("DRAW_BUFFER6_WEBGL", 0x882B);
+            m.Constant("DRAW_BUFFER7_WEBGL", 0x882C);
+            m.Constant("DRAW_BUFFER8_WEBGL", 0x882D);
+            m.Constant("DRAW_BUFFER9_WEBGL", 0x882E);
+            m.Constant("DRAW_BUFFER10_WEBGL", 0x882F);
+            m.Constant("DRAW_BUFFER11_WEBGL", 0x8830);
+            m.Constant("DRAW_BUFFER12_WEBGL", 0x8831);
+            m.Constant("DRAW_BUFFER13_WEBGL", 0x8832);
+            m.Constant("DRAW_BUFFER14_WEBGL", 0x8833);
+            m.Constant("DRAW_BUFFER15_WEBGL", 0x8834);
+            m.Constant("MAX_COLOR_ATTACHMENTS_WEBGL", 0x8CDF);
+            m.Constant("MAX_DRAW_BUFFERS_WEBGL", 0x8824);
+        }
+
         if (m.Interface("WebGLRenderingContext"))
         {
             m.Constant("DEPTH_BUFFER_BIT", 0x00000100);
@@ -3226,6 +3264,44 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("WEBGL_depth_texture"))
         {
             m.Constant("UNSIGNED_INT_24_8_WEBGL", 0x84FA);
+        }
+
+        if (m.Interface("WEBGL_draw_buffers"))
+        {
+            m.Constant("COLOR_ATTACHMENT0_WEBGL", 0x8CE0);
+            m.Constant("COLOR_ATTACHMENT1_WEBGL", 0x8CE1);
+            m.Constant("COLOR_ATTACHMENT2_WEBGL", 0x8CE2);
+            m.Constant("COLOR_ATTACHMENT3_WEBGL", 0x8CE3);
+            m.Constant("COLOR_ATTACHMENT4_WEBGL", 0x8CE4);
+            m.Constant("COLOR_ATTACHMENT5_WEBGL", 0x8CE5);
+            m.Constant("COLOR_ATTACHMENT6_WEBGL", 0x8CE6);
+            m.Constant("COLOR_ATTACHMENT7_WEBGL", 0x8CE7);
+            m.Constant("COLOR_ATTACHMENT8_WEBGL", 0x8CE8);
+            m.Constant("COLOR_ATTACHMENT9_WEBGL", 0x8CE9);
+            m.Constant("COLOR_ATTACHMENT10_WEBGL", 0x8CEA);
+            m.Constant("COLOR_ATTACHMENT11_WEBGL", 0x8CEB);
+            m.Constant("COLOR_ATTACHMENT12_WEBGL", 0x8CEC);
+            m.Constant("COLOR_ATTACHMENT13_WEBGL", 0x8CED);
+            m.Constant("COLOR_ATTACHMENT14_WEBGL", 0x8CEE);
+            m.Constant("COLOR_ATTACHMENT15_WEBGL", 0x8CEF);
+            m.Constant("DRAW_BUFFER0_WEBGL", 0x8825);
+            m.Constant("DRAW_BUFFER1_WEBGL", 0x8826);
+            m.Constant("DRAW_BUFFER2_WEBGL", 0x8827);
+            m.Constant("DRAW_BUFFER3_WEBGL", 0x8828);
+            m.Constant("DRAW_BUFFER4_WEBGL", 0x8829);
+            m.Constant("DRAW_BUFFER5_WEBGL", 0x882A);
+            m.Constant("DRAW_BUFFER6_WEBGL", 0x882B);
+            m.Constant("DRAW_BUFFER7_WEBGL", 0x882C);
+            m.Constant("DRAW_BUFFER8_WEBGL", 0x882D);
+            m.Constant("DRAW_BUFFER9_WEBGL", 0x882E);
+            m.Constant("DRAW_BUFFER10_WEBGL", 0x882F);
+            m.Constant("DRAW_BUFFER11_WEBGL", 0x8830);
+            m.Constant("DRAW_BUFFER12_WEBGL", 0x8831);
+            m.Constant("DRAW_BUFFER13_WEBGL", 0x8832);
+            m.Constant("DRAW_BUFFER14_WEBGL", 0x8833);
+            m.Constant("DRAW_BUFFER15_WEBGL", 0x8834);
+            m.Constant("MAX_COLOR_ATTACHMENTS_WEBGL", 0x8CDF);
+            m.Constant("MAX_DRAW_BUFFERS_WEBGL", 0x8824);
         }
 
         if (m.Interface("WebGLRenderingContext"))

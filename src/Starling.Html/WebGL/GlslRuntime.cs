@@ -23,6 +23,12 @@ internal interface IGlslTextures
     /// is an explicit level of detail when <paramref name="explicitLod"/> is
     /// true, else a bias.</summary>
     void Sample(GlslMachine machine, int unit, bool cube, float s, float t, float r, float lod, bool explicitLod, Span<float> rgba);
+
+    /// <summary>Writes the RGBA sample at <paramref name="coordinate"/> (s, t
+    /// and, for a cube map, r), with the level of detail from the gradients
+    /// <paramref name="dPdx"/> and <paramref name="dPdy"/> of the coordinate
+    /// (EXT_shader_texture_lod).</summary>
+    void SampleGrad(int unit, bool cube, ReadOnlySpan<float> coordinate, ReadOnlySpan<float> dPdx, ReadOnlySpan<float> dPdy, Span<float> rgba);
 }
 
 /// <summary>
@@ -137,6 +143,12 @@ internal sealed class GlslShader
 
     public required float[] Memory { get; init; }
 
+    /// <summary>The slot ranges of the variables an invocation can write. Each
+    /// invocation restores them from <see cref="Memory"/>; every other slot
+    /// holds a constant, a uniform or a temporary that its expression writes
+    /// before it is read.</summary>
+    public required (int Offset, int Slots)[] Writable { get; init; }
+
     public required GlslStatement Main { get; init; }
 
     public required IReadOnlyList<GlslVariable> Attributes { get; init; }
@@ -156,6 +168,18 @@ internal sealed class GlslShader
 
     /// <summary>Slot of gl_PointCoord, fragment only.</summary>
     public int PointCoord { get; init; } = -1;
+
+    /// <summary>Slot of EXT_frag_depth's gl_FragDepthEXT, or -1 when the
+    /// fragment shader does not enable the extension.</summary>
+    public int FragDepth { get; init; } = -1;
+
+    /// <summary>True when the fragment shader enables GL_EXT_draw_buffers, so
+    /// gl_FragColor goes to every draw buffer (WEBGL_draw_buffers).</summary>
+    public bool DrawBuffers { get; init; }
+
+    /// <summary>True when the fragment shader writes gl_FragData, so draw
+    /// buffer i takes gl_FragData[i].</summary>
+    public bool WritesFragData { get; init; }
 
     /// <summary>Slot of gl_DepthRange, or -1 when the shader does not read it.</summary>
     public int DepthRange { get; init; } = -1;

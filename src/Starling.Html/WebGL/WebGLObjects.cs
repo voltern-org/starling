@@ -162,6 +162,9 @@ public sealed class WebGLFramebuffer : WebGLObject
     /// <summary>Attachments by attachment point: COLOR_ATTACHMENT0,
     /// DEPTH_ATTACHMENT, STENCIL_ATTACHMENT or DEPTH_STENCIL_ATTACHMENT.</summary>
     internal Dictionary<int, WebGLAttachment> Attachments { get; } = [];
+
+    /// <summary>WEBGL_draw_buffers DRAW_BUFFERi_WEBGL: COLOR_ATTACHMENTi or NONE.</summary>
+    internal int[] DrawBuffers { get; set; } = [GL.COLOR_ATTACHMENT0, GL.NONE, GL.NONE, GL.NONE];
 }
 
 /// <summary>An image attached to a framebuffer: a renderbuffer, or one level

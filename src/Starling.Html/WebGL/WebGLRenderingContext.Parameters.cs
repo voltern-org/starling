@@ -128,6 +128,10 @@ public sealed partial class WebGLRenderingContext
                 return gl.MipmapHint;
             case VertexArrayBinding when _vertexArrayObject is not null:
                 return _vertexArray == _defaultVertexArray ? null : _vertexArray;
+            case GLExt.MAX_DRAW_BUFFERS_WEBGL or GLExt.MAX_COLOR_ATTACHMENTS_WEBGL when _drawBuffers is not null:
+                return GlslLimits.MaxDrawBuffersWebGL;
+            case >= GLExt.DRAW_BUFFER0_WEBGL and < GLExt.DRAW_BUFFER0_WEBGL + GlslLimits.MaxDrawBuffersWebGL when _drawBuffers is not null:
+                return DrawBuffer(pname - GLExt.DRAW_BUFFER0_WEBGL);
             case GLExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT when _anisotropic is not null:
                 return (double)MaxAnisotropy;
             case FragmentShaderDerivativeHint when _standardDerivatives is not null:

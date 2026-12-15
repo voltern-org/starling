@@ -56,6 +56,7 @@ internal sealed partial class GlslCompiler
     private readonly List<GlslVariable> _varyings = [];
     private readonly Dictionary<string, List<Function>> _functions = new(StringComparer.Ordinal);
     private readonly Dictionary<Variable, GlslVariable> _interfaces = [];
+    private readonly List<(int Offset, int Slots)> _writable = [];
     private float[] _memory = new float[256];
     private int _used;
     private int _position;
@@ -68,12 +69,16 @@ internal sealed partial class GlslCompiler
     private readonly int _zero;
     private readonly int _one;
     private Variable? _depthRange;
+    private int _fragDepth = -1;
+    private readonly int _maxDrawBuffers;
+    private Variable? _fragData;
 
-    private GlslCompiler(List<GlslToken> tokens, bool fragment, HashSet<string> extensions)
+    private GlslCompiler(List<GlslToken> tokens, bool fragment, HashSet<string> extensions, int maxDrawBuffers)
     {
         _tokens = tokens;
         _fragment = fragment;
         _extensions = extensions;
+        _maxDrawBuffers = maxDrawBuffers;
         _eval = new GlslMachine(_memory);
         _zero = Alloc(1);
         _one = Alloc(1);
@@ -155,7 +160,10 @@ internal sealed partial class GlslCompiler
         try
         {
             var (tokens, enabled) = GlslPreprocessor.Run(source, fragment, extensions.Contains);
-            var compiler = new GlslCompiler(tokens, fragment, enabled);
+            // WEBGL_draw_buffers: gl_MaxDrawBuffers follows the context, not
+            // the #extension directive.
+            var maxDrawBuffers = extensions.Contains("GL_EXT_draw_buffers") ? GlslLimits.MaxDrawBuffersWebGL : GlslLimits.MaxDrawBuffers;
+            var compiler = new GlslCompiler(tokens, fragment, enabled, maxDrawBuffers);
             var shader = compiler.Run();
             log = "";
             return shader;
@@ -191,6 +199,7 @@ internal sealed partial class GlslCompiler
         {
             Fragment = _fragment,
             Memory = _memory[.._used],
+            Writable = Coalesce(_writable),
             Main = body,
             Attributes = _attributes,
             Uniforms = _uniforms,
@@ -199,6 +208,9 @@ internal sealed partial class GlslCompiler
             Special = output.Special,
             FrontFacing = output.FrontFacing,
             PointCoord = output.PointCoord,
+            FragDepth = _fragDepth,
+            DrawBuffers = _extensions.Contains("GL_EXT_draw_buffers"),
+            WritesFragData = _fragData is { } fragData && Reachable(main).Any(f => f.Uses.Contains(fragData)),
             DepthRange = _depthRange is { } depthRange && Reachable(main).Any(f => f.Uses.Contains(depthRange)) ? depthRange.Offset : -1,
             Samples = _samples,
             Derivatives = _derivatives,
@@ -266,7 +278,7 @@ internal sealed partial class GlslCompiler
         foreach (var (name, value) in GlslLimits.Constants)
         {
             var slot = Alloc(1);
-            _memory[slot] = value;
+            _memory[slot] = name == "gl_MaxDrawBuffers" ? _maxDrawBuffers : value;
             Declare(name, new Variable(name, GlslType.Int, slot, Storage.Const), 0, builtin: true);
         }
 
@@ -285,8 +297,19 @@ internal sealed partial class GlslCompiler
         var fragCoord = DeclareBuiltin("gl_FragCoord", GlslType.Vec4, Storage.Input);
         var frontFacing = DeclareBuiltin("gl_FrontFacing", GlslType.Bool, Storage.Input);
         var pointCoord = DeclareBuiltin("gl_PointCoord", GlslType.Vec2, Storage.Input);
-        var fragColor = DeclareBuiltin("gl_FragColor", GlslType.Vec4, Storage.Output);
-        Declare("gl_FragData", new Variable("gl_FragData", GlslType.ArrayOf(GlslType.Vec4, GlslLimits.MaxDrawBuffers), fragColor, Storage.Output), 0, builtin: true);
+        // gl_FragColor shares its slots with gl_FragData[0]. With
+        // #extension GL_EXT_draw_buffers, gl_FragData has gl_MaxDrawBuffers
+        // elements (WEBGL_draw_buffers).
+        var fragDataType = GlslType.ArrayOf(GlslType.Vec4, _extensions.Contains("GL_EXT_draw_buffers") ? _maxDrawBuffers : GlslLimits.MaxDrawBuffers);
+        _fragData = new Variable("gl_FragData", fragDataType, Alloc(fragDataType.Slots), Storage.Output);
+        Declare("gl_FragData", _fragData, 0, builtin: true);
+        var fragColor = _fragData.Offset;
+        Declare("gl_FragColor", new Variable("gl_FragColor", GlslType.Vec4, fragColor, Storage.Output), 0, builtin: true);
+        if (_extensions.Contains("GL_EXT_frag_depth"))
+        {
+            _fragDepth = DeclareBuiltin("gl_FragDepthEXT", GlslType.Float, Storage.Output);
+        }
+
         return (fragColor, fragCoord, frontFacing, pointCoord);
     }
 
@@ -420,6 +443,29 @@ internal sealed partial class GlslCompiler
         }
 
         _scopes[^1][name] = new VariableSymbol(variable);
+        if (variable.Writable(_fragment))
+        {
+            _writable.Add((variable.Offset, variable.Type.Slots));
+        }
+    }
+
+    private static (int Offset, int Slots)[] Coalesce(List<(int Offset, int Slots)> ranges)
+    {
+        var merged = new List<(int Offset, int Slots)>();
+        foreach (var (offset, slots) in ranges.OrderBy(static r => r.Offset))
+        {
+            if (merged.Count > 0 && merged[^1].Offset + merged[^1].Slots >= offset)
+            {
+                var last = merged[^1];
+                merged[^1] = (last.Offset, Math.Max(last.Slots, offset + slots - last.Offset));
+            }
+            else
+            {
+                merged.Add((offset, slots));
+            }
+        }
+
+        return [.. merged];
     }
 
     private bool StartsType(GlslToken token) =>
@@ -715,7 +761,9 @@ internal sealed partial class GlslCompiler
                 }
 
                 var (code, offset) = Materialize(initializer);
-                if (initializer.Constant)
+                // A local runs its initializer each time control reaches the
+                // declaration, as in a loop body or a second call.
+                if (storage is Storage.Const or Storage.Global)
                 {
                     Array.Copy(_memory, offset, _memory, variable.Offset, declared.Slots);
                 }
@@ -1195,6 +1243,9 @@ internal static class GlslLimits
     public const int MaxTextureImageUnits = 8;
     public const int MaxFragmentUniformVectors = 224;
     public const int MaxDrawBuffers = 1;
+
+    // WEBGL_draw_buffers: MAX_DRAW_BUFFERS_WEBGL and MAX_COLOR_ATTACHMENTS_WEBGL.
+    public const int MaxDrawBuffersWebGL = 4;
 
     public static readonly (string Name, int Value)[] Constants =
     [

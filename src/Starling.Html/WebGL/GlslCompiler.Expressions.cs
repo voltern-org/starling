@@ -348,16 +348,63 @@ internal sealed partial class GlslCompiler
             throw new GlslError(line, $"'{op}' cannot combine {a} and {b}");
         }
 
-        var integer = a.Kind == GlslKind.Int;
-        Func<float, float, float> f = op switch
+        var (leftCode, l) = Materialize(left);
+        var (rightCode, r) = Materialize(right);
+        var code = Seq(leftCode, rightCode);
+        var (slots, leftStep, rightStep) = (type.Slots, a.Slots == 1 ? 0 : 1, b.Slots == 1 ? 0 : 1);
+        var target = Alloc(slots);
+        var operation = op switch
         {
-            "+" => static (x, y) => x + y,
-            "-" => static (x, y) => x - y,
-            "*" => static (x, y) => x * y,
-            _ when integer => static (x, y) => y == 0 ? 0 : MathF.Truncate(x / y),
-            _ => static (x, y) => x / y,
+            "+" => Binary<Add>(code, l, leftStep, r, rightStep, target, slots),
+            "-" => Binary<Subtract>(code, l, leftStep, r, rightStep, target, slots),
+            "*" => Binary<Multiply>(code, l, leftStep, r, rightStep, target, slots),
+            _ when a.Kind == GlslKind.Int => Binary<DivideInt>(code, l, leftStep, r, rightStep, target, slots),
+            _ => Binary<Divide>(code, l, leftStep, r, rightStep, target, slots),
         };
-        return Componentwise(type, [left, right], f);
+        return Result(type, target, operation, left.Constant && right.Constant);
+    }
+
+    // Each operator is a struct, so the JIT compiles one loop per operator
+    // with the operation inlined.
+    private static GlslOp Binary<TOperator>(GlslOp? code, int l, int leftStep, int r, int rightStep, int target, int slots)
+        where TOperator : struct, IBinaryOperator => m =>
+    {
+        code?.Invoke(m);
+        var M = m.M;
+        for (var k = 0; k < slots; k++)
+        {
+            M[target + k] = TOperator.Apply(M[l + k * leftStep], M[r + k * rightStep]);
+        }
+    };
+
+    private interface IBinaryOperator
+    {
+        static abstract float Apply(float x, float y);
+    }
+
+    private readonly struct Add : IBinaryOperator
+    {
+        public static float Apply(float x, float y) => x + y;
+    }
+
+    private readonly struct Subtract : IBinaryOperator
+    {
+        public static float Apply(float x, float y) => x - y;
+    }
+
+    private readonly struct Multiply : IBinaryOperator
+    {
+        public static float Apply(float x, float y) => x * y;
+    }
+
+    private readonly struct Divide : IBinaryOperator
+    {
+        public static float Apply(float x, float y) => x / y;
+    }
+
+    private readonly struct DivideInt : IBinaryOperator
+    {
+        public static float Apply(float x, float y) => y == 0 ? 0 : MathF.Truncate(x / y);
     }
 
     private Expr LinearAlgebra(Expr left, Expr right, int line)

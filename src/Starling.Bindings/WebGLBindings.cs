@@ -189,6 +189,12 @@ internal static partial class WebGLBindings
         return JsValue.Undefined;
     }
 
+    private static partial JsValue WEBGL_draw_buffersDrawBuffersWEBGL(JsRealm realm, WebglDrawBuffers self, JsValue[] args)
+    {
+        self.DrawBuffersWEBGL(IdlMarshal.ToSequence(realm, IdlMarshal.Argument(args, 0), v => IdlMarshal.ToUnsignedLong(realm, v)).ToArray());
+        return JsValue.Undefined;
+    }
+
     private static partial JsValue ANGLE_instanced_arraysDrawElementsInstancedANGLE(JsRealm realm, AngleInstancedArrays self, JsValue[] args)
     {
         self.DrawElementsInstancedANGLE(Enum(realm, args, 0), Int(realm, args, 1), Enum(realm, args, 2), LongLong(realm, args, 3), Int(realm, args, 4));

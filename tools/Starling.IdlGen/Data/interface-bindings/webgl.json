@@ -107,6 +107,18 @@
     {
       "name": "EXT_texture_filter_anisotropic",
       "implementation": "ExtTextureFilterAnisotropic"
+    },
+    {
+      "name": "EXT_shader_texture_lod",
+      "implementation": "ExtShaderTextureLod"
+    },
+    {
+      "name": "EXT_frag_depth",
+      "implementation": "ExtFragDepth"
+    },
+    {
+      "name": "WEBGL_draw_buffers",
+      "implementation": "WebglDrawBuffers"
     }
   ],
   "extensions": [],
@@ -150,7 +162,8 @@
     "WebGLRenderingContext.uniformMatrix2fv",
     "WebGLRenderingContext.uniformMatrix3fv",
     "WebGLRenderingContext.uniformMatrix4fv",
-    "ANGLE_instanced_arrays.drawElementsInstancedANGLE"
+    "ANGLE_instanced_arrays.drawElementsInstancedANGLE",
+    "WEBGL_draw_buffers.drawBuffersWEBGL"
   ],
   "notImplemented": [
     "WebGLRenderingContext.drawingBufferColorSpace",

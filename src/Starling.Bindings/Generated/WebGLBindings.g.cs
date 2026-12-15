@@ -46,6 +46,9 @@ internal static partial class WebGLBindings
         InstallEXT_color_buffer_half_float(realm);
         InstallWEBGL_depth_texture(realm);
         InstallEXT_texture_filter_anisotropic(realm);
+        InstallEXT_shader_texture_lod(realm);
+        InstallEXT_frag_depth(realm);
+        InstallWEBGL_draw_buffers(realm);
     }
 
     private static void InstallWebGLObject(JsRealm realm)
@@ -1354,6 +1357,27 @@ internal static partial class WebGLBindings
         IdlInterfaces.DefineWithoutInterfaceObject<ExtTextureFilterAnisotropic>(realm, "EXT_texture_filter_anisotropic", null);
     }
 
+    private static void InstallEXT_shader_texture_lod(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<ExtShaderTextureLod>(realm, "EXT_shader_texture_lod", null);
+    }
+
+    private static void InstallEXT_frag_depth(JsRealm realm)
+    {
+        IdlInterfaces.DefineWithoutInterfaceObject<ExtFragDepth>(realm, "EXT_frag_depth", null);
+    }
+
+    private static void InstallWEBGL_draw_buffers(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineWithoutInterfaceObject<WebglDrawBuffers>(realm, "WEBGL_draw_buffers", null);
+        IdlInterfaces.Operation(realm, prototype, "drawBuffersWEBGL", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WebglDrawBuffers>(realm, thisValue, "WEBGL_draw_buffers", "drawBuffersWEBGL");
+            IdlMarshal.RequireArguments(realm, args, 1, "WEBGL_draw_buffers", "drawBuffersWEBGL");
+            return WEBGL_draw_buffersDrawBuffersWEBGL(realm, self, args);
+        });
+    }
+
     private static partial JsValue WebGLRenderingContextCanvas(JsRealm realm, WebGLRenderingContext self, JsObject wrapper);
 
     private static partial JsValue WebGLRenderingContextGetContextAttributes(JsRealm realm, WebGLRenderingContext self, JsObject wrapper);
@@ -1431,4 +1455,6 @@ internal static partial class WebGLBindings
     private static partial JsValue WebGLRenderingContextUniformMatrix4fv(JsRealm realm, WebGLRenderingContext self, JsValue[] args);
 
     private static partial JsValue ANGLE_instanced_arraysDrawElementsInstancedANGLE(JsRealm realm, AngleInstancedArrays self, JsValue[] args);
+
+    private static partial JsValue WEBGL_draw_buffersDrawBuffersWEBGL(JsRealm realm, WebglDrawBuffers self, JsValue[] args);
 }
