@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Concurrent;
 using Starling.Codecs;
 using Starling.Common.Image;
 using Starling.Common.Media;
@@ -6,6 +7,7 @@ using Starling.Dom;
 using Starling.Dom.Media;
 using Starling.Net;
 using Starling.Net.Csp;
+using Starling.Net.Fetch;
 using Starling.Paint;
 using StarlingUrl = global::Starling.Url.Url;
 
@@ -21,14 +23,35 @@ internal sealed partial class ImageFetcher
 
     private BlobUrlStore BlobUrls => (_sharedHttp ??= _httpFactory()).BlobUrls;
 
-    private async Task<MediaFetchResult> FetchMediaAsync(MediaFetch fetch, CancellationToken ct)
+    private const int MediaReadBytes = 64 * 1024;
+
+    // A Layer III frame is at most 1441 bytes, so this holds two frame headers.
+    private const int SniffBytes = 4096;
+
+    private async Task<MediaFetchResult> FetchMediaAsync(MediaFetch fetch, MediaLoad load, CancellationToken ct)
     {
         var metadata = fetch.Element.LocalName == "video" ? VideoRequest : AudioRequest;
+        var referrer = Js.Hosting.DocumentReferrers.ForElement(fetch.Element);
+        if (fetch.Cors == ImageCorsMode.NoCors && _documentResponse is { } document && document.Url == fetch.Url)
+        {
+            _documentResponse = null;
+            if (document.Body.Length > _limits.MaxResponseBytes || _client.Csp.BlocksRequest(metadata, "", fetch.Url, fetch.Url, 0))
+            {
+                return new MediaFetchResult.NetworkError();
+            }
+
+            return await Task.Run(() => DecodeMedia(document.Body, corsSameOrigin: true), ct).ConfigureAwait(false);
+        }
+
+        if (fetch.Url.IsHttp || fetch.Url.IsHttps)
+        {
+            return await StreamMediaAsync(fetch, metadata, referrer, load, ct).ConfigureAwait(false);
+        }
+
         (byte[] Bytes, bool CorsSameOrigin, StarlingUrl ResponseUrl)? body;
         try
         {
-            body = await ReadAsync(fetch.Url, fetch.Cors, Js.Hosting.DocumentReferrers.ForElement(fetch.Element), metadata, "*/*", ct)
-                .ConfigureAwait(false);
+            body = await ReadAsync(fetch.Url, fetch.Cors, referrer, metadata, "*/*", ct).ConfigureAwait(false);
         }
         catch (IOException ex)
         {
@@ -42,6 +65,110 @@ internal sealed partial class ImageFetcher
         }
 
         return await Task.Run(() => DecodeMedia(response.Bytes, response.CorsSameOrigin), ct).ConfigureAwait(false);
+    }
+
+    // WAV, Ogg Vorbis, FLAC and MP3 can play before the fetch ends. Other formats buffer and decode whole.
+    private async Task<MediaFetchResult> StreamMediaAsync(MediaFetch fetch, RequestMetadata metadata, ReferrerPolicy referrer,
+        MediaLoad load, CancellationToken ct)
+    {
+        _sharedHttp ??= _httpFactory();
+        var request = SubresourceRequest(fetch.Url, fetch.Cors, referrer, metadata, "*/*", range: null);
+        try
+        {
+            var fetched = await _sharedHttp.FetchSubresourceStreamAsync(request, ct).ConfigureAwait(false);
+            if (fetched.IsErr)
+            {
+                ImageFetcherLog.ImageFetchFailed(_log, fetch.Url.ToString(), fetched.Error.Message);
+                return new MediaFetchResult.NetworkError();
+            }
+
+            await using var response = fetched.Value;
+            if (response.Status is < 200 or >= 400)
+            {
+                ImageFetcherLog.ImageFetchHttpError(_log, response.Status, fetch.Url.ToString());
+                return new MediaFetchResult.NetworkError();
+            }
+
+            if (response.Body is not { } body)
+            {
+                return new MediaFetchResult.Unsupported();
+            }
+
+            var buffer = new byte[MediaReadBytes];
+            var read = await body.ReadAtLeastAsync(buffer, 12, throwOnEndOfStream: false, ct).ConfigureAwait(false);
+            const long maxSamples = MaxDecodedMediaBytes / sizeof(float);
+            if (WavDecoder.IsWav(buffer.AsSpan(0, read)))
+            {
+                var ranges = new MediaRangeFetch(_sharedHttp, range => SubresourceRequest(fetch.Url, fetch.Cors, referrer, metadata, "*/*", range),
+                    load, maxSamples);
+                return await ranges.RunAsync(response, buffer, read, ct).ConfigureAwait(false);
+            }
+
+            if (read is >= 12 and < SniffBytes)
+            {
+                read += await body.ReadAtLeastAsync(buffer.AsMemory(read), SniffBytes - read, throwOnEndOfStream: false, ct).ConfigureAwait(false);
+            }
+
+            if (Mp3Decoder.IsMp3(buffer.AsSpan(0, read)))
+            {
+                return await StreamMp3Async(body, buffer, read, new Mp3StreamDecoder(maxSamples), load, ct).ConfigureAwait(false);
+            }
+
+            return await BufferMediaAsync(body, buffer, read, response.Type != ResponseType.Opaque, ct).ConfigureAwait(false);
+        }
+        catch (IOException ex)
+        {
+            ImageFetcherLog.ImageFetchFailed(_log, fetch.Url.ToString(), ex.Message);
+            return new MediaFetchResult.NetworkError();
+        }
+    }
+
+    private static async Task<MediaFetchResult> StreamMp3Async(Stream body, byte[] buffer, int length, Mp3StreamDecoder decoder,
+        MediaLoad load, CancellationToken ct)
+    {
+        long frame = 0;
+        try
+        {
+            while (length > 0)
+            {
+                if (decoder.Append(buffer.AsSpan(0, length)) is { } audio)
+                {
+                    load.Add(frame, audio, decoder.TotalFrames);
+                    frame += audio.FrameCount;
+                }
+
+                length = await body.ReadAsync(buffer, ct).ConfigureAwait(false);
+            }
+
+            if (decoder.Complete() is { } tail)
+            {
+                load.Add(frame, tail, decoder.TotalFrames);
+            }
+        }
+        catch (MediaDecodeException)
+        {
+            return new MediaFetchResult.Unsupported();
+        }
+
+        return load.HasData ? new MediaFetchResult.Completed() : new MediaFetchResult.Unsupported();
+    }
+
+    // Reads the rest of a body after its first `length` bytes in `buffer`, then decodes it whole.
+    private async Task<MediaFetchResult> BufferMediaAsync(Stream body, byte[] buffer, int length, bool corsSameOrigin, CancellationToken ct)
+    {
+        using var bytes = new MemoryStream();
+        while (length > 0)
+        {
+            if (bytes.Length + length > _limits.MaxResponseBytes)
+            {
+                return new MediaFetchResult.NetworkError();
+            }
+
+            bytes.Write(buffer, 0, length);
+            length = await body.ReadAsync(buffer, ct).ConfigureAwait(false);
+        }
+
+        return DecodeMedia(bytes.ToArray(), corsSameOrigin);
     }
 
     /// <summary>Decodes a whole media resource, sniffed by content. <paramref name="corsSameOrigin"/> is false for
@@ -149,6 +276,416 @@ internal sealed partial class ImageFetcher
     }
 
     /// <summary>
+    /// The decoded audio that a streaming media fetch hands from its fetch thread to the page thread, the element
+    /// resource that the page thread grows from it, and the seek requests that go back to the fetch thread.
+    /// </summary>
+    internal sealed class MediaLoad(MediaFetch fetch, CancellationTokenSource cancel, Action? signal)
+    {
+        private readonly ConcurrentQueue<(long StartFrame, DecodedAudio Audio)> _chunks = new();
+        private readonly Lock _lock = new();
+        private TaskCompletionSource _arrived = NewSignal();
+        // Set before the first chunk is queued and read after it is taken, so the queue orders the two.
+        private long? _declaredFrames;
+        private volatile bool _hasData;
+        private bool _ended;
+        private long? _requestedFrame;
+        private CancellationTokenSource? _segment;
+        private bool _linearOnly;
+
+        /// <summary>True once the fetch has queued decoded audio. Any thread.</summary>
+        public bool HasData => _hasData;
+
+        /// <summary>The resource on the page thread, or null before the first audio arrives.</summary>
+        public StreamingMedia? Resource { get; private set; }
+
+        /// <summary>True when the resource is attached and no audio waits, so the fetch holds up nothing.</summary>
+        public bool IsSettled => Resource is not null && _chunks.IsEmpty;
+
+        public bool HasQueued => !_chunks.IsEmpty;
+
+        /// <summary>Completes when the fetch next queues audio.</summary>
+        public Task Arrived => Volatile.Read(ref _arrived).Task;
+
+        /// <summary>Fetch thread: queues decoded audio that starts at <paramref name="startFrame"/> and overlaps no
+        /// audio queued before.</summary>
+        public void Add(long startFrame, DecodedAudio audio, long? declaredFrames)
+        {
+            _declaredFrames ??= declaredFrames;
+            _hasData = true;
+            _chunks.Enqueue((startFrame, audio));
+            Volatile.Read(ref _arrived).TrySetResult();
+            signal?.Invoke();
+        }
+
+        /// <summary>Fetch thread: starts reading a part of the resource. A seek request cancels the returned
+        /// source, also one that arrived before this call.</summary>
+        public CancellationTokenSource BeginSegment(CancellationToken ct)
+        {
+            var segment = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            lock (_lock)
+            {
+                _segment = segment;
+                if (_requestedFrame is not null && !_linearOnly)
+                {
+                    segment.Cancel();
+                }
+            }
+
+            return segment;
+        }
+
+        /// <summary>Fetch thread: the part that <see cref="BeginSegment"/> started has ended.</summary>
+        public void EndSegment(CancellationTokenSource segment)
+        {
+            lock (_lock)
+            {
+                if (ReferenceEquals(_segment, segment))
+                {
+                    _segment = null;
+                }
+            }
+
+            segment.Dispose();
+        }
+
+        /// <summary>Fetch thread: takes the frame of the latest seek request, if any.</summary>
+        public bool TakeRequest(out long frame)
+        {
+            lock (_lock)
+            {
+                frame = _requestedFrame ?? 0;
+                var requested = _requestedFrame is not null;
+                _requestedFrame = null;
+                return requested;
+            }
+        }
+
+        /// <summary>Fetch thread: the server ignores ranges, so seeks wait for the download instead of
+        /// restarting it.</summary>
+        public void ReadLinearly()
+        {
+            lock (_lock)
+            {
+                _linearOnly = true;
+            }
+        }
+
+        /// <summary>Page thread: moves the queued audio into the element's resource. Returns true when it moved
+        /// any.</summary>
+        public bool Drain()
+        {
+            Volatile.Write(ref _arrived, NewSignal());
+            var moved = false;
+            while (_chunks.TryDequeue(out var chunk))
+            {
+                moved = true;
+                if (Resource is { } resource)
+                {
+                    resource.Append(chunk.StartFrame, chunk.Audio);
+                    continue;
+                }
+
+                Resource = new StreamingMedia(chunk.Audio.SampleRate, chunk.Audio.Channels, _declaredFrames, CancelFetch, RequestFrame);
+                Resource.Append(chunk.StartFrame, chunk.Audio);
+                HtmlMediaElements.AttachResource(fetch, Resource);
+                if (!ReferenceEquals(HtmlMediaElements.MediaOf(fetch.Element), Resource))
+                {
+                    // A later load replaced this one, so its data has no reader.
+                    CancelFetch();
+                }
+            }
+
+            if (moved && Resource is not null)
+            {
+                HtmlMediaElements.ResourceChanged(fetch.Element);
+            }
+
+            return moved;
+        }
+
+        /// <summary>Page thread: the fetch task ended.</summary>
+        public void End()
+        {
+            _ended = true;
+            cancel.Dispose();
+        }
+
+        private void CancelFetch()
+        {
+            if (!_ended)
+            {
+                cancel.Cancel();
+            }
+        }
+
+        // Page thread: the element seeks outside the buffered data. The fetch reads from there next.
+        private void RequestFrame(long frame)
+        {
+            lock (_lock)
+            {
+                _requestedFrame = frame;
+                if (!_linearOnly && !_ended)
+                {
+                    _segment?.Cancel();
+                }
+            }
+
+            signal?.Invoke();
+        }
+
+        private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    /// <summary>
+    /// Fetches a WAV resource in parts. The first response reads from the start. A seek outside the buffered data
+    /// ends the part being read and starts an HTTP range request at the seek position. When a part ends, the next
+    /// one fills the first gap that remains. A server that answers a range request with the whole resource makes
+    /// the fetch read that response to its end instead.
+    /// </summary>
+    private sealed class MediaRangeFetch(StarlingHttpClient http, Func<string?, NetworkRequest> request, MediaLoad load, long maxSamples)
+    {
+        // The frames this fetch has queued, ordered and merged where they touch.
+        private readonly List<(long Start, long End)> _have = [];
+        private long _delivered;
+        private long? _declaredFrames;
+
+        public async Task<MediaFetchResult> RunAsync(NetworkResponse first, byte[] buffer, int length, CancellationToken ct)
+        {
+            var header = new WavStreamDecoder(maxSamples);
+            try
+            {
+                var segment = load.BeginSegment(ct);
+                try
+                {
+                    await ReadAsync(first.Body!, header, 0, buffer, length, segment.Token).ConfigureAwait(false);
+                    header.Complete();
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    // A seek moved the fetch elsewhere.
+                    await first.DisposeAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    load.EndSegment(segment);
+                }
+
+                if (header.TotalFrames is { } frames && header.FrameBytes > 0)
+                {
+                    await FillAsync(header, frames, buffer, ct).ConfigureAwait(false);
+                    if (FirstGap(0, frames) is not null)
+                    {
+                        return new MediaFetchResult.NetworkError();
+                    }
+                }
+                else
+                {
+                    load.ReadLinearly();
+                }
+            }
+            catch (MediaDecodeException)
+            {
+                return new MediaFetchResult.Unsupported();
+            }
+
+            return load.HasData ? new MediaFetchResult.Completed() : new MediaFetchResult.Unsupported();
+        }
+
+        // Reads the requested and missing parts until every frame has arrived, a part fails or delivers nothing, or
+        // the server ignores ranges.
+        private async Task FillAsync(WavStreamDecoder header, long frames, byte[] buffer, CancellationToken ct)
+        {
+            while (true)
+            {
+                var from = load.TakeRequest(out var requested) ? Math.Clamp(requested, 0, frames) : 0;
+                if (FirstGap(from, frames) is not var (start, end))
+                {
+                    return;
+                }
+
+                var firstByte = header.DataOffset + (start * header.FrameBytes);
+                var lastByte = header.DataOffset + (end * header.FrameBytes) - 1;
+                var segment = load.BeginSegment(ct);
+                NetworkResponse? response = null;
+                try
+                {
+                    var fetched = await http.FetchSubresourceStreamAsync(request($"bytes={firstByte}-{lastByte}"), segment.Token)
+                        .ConfigureAwait(false);
+                    if (fetched.IsErr || fetched.Value.Body is not { } body)
+                    {
+                        return;
+                    }
+
+                    response = fetched.Value;
+                    if (response.Status == 206 && StartsAt(response, firstByte))
+                    {
+                        var before = _delivered;
+                        var decoder = header.Resume(start, maxSamples);
+                        await ReadAsync(body, decoder, start, buffer, 0, segment.Token).ConfigureAwait(false);
+                        if (_delivered == before)
+                        {
+                            return;
+                        }
+
+                        continue;
+                    }
+
+                    if (response.Status == 200)
+                    {
+                        // The whole resource: decode it from its start. Frames that arrived before are skipped.
+                        load.ReadLinearly();
+                        var whole = new WavStreamDecoder(maxSamples);
+                        await ReadAsync(body, whole, 0, buffer, 0, ct).ConfigureAwait(false);
+                        whole.Complete();
+                    }
+
+                    return;
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    // A seek moved the fetch elsewhere.
+                }
+                finally
+                {
+                    if (response is not null)
+                    {
+                        await response.DisposeAsync().ConfigureAwait(false);
+                    }
+
+                    load.EndSegment(segment);
+                }
+            }
+        }
+
+        // A range response without a readable Content-Range, as a CORS response hides it, is trusted.
+        private static bool StartsAt(NetworkResponse response, long firstByte)
+            => response.Headers.GetFirst("Content-Range") is not { } range
+                || range.StartsWith($"bytes {firstByte}-", StringComparison.OrdinalIgnoreCase);
+
+        // Decodes a body into the queue from `frame`, from its first `length` bytes in `buffer`. Cancelling `token`
+        // also closes the body, so a read that waits on the network ends.
+        private async Task ReadAsync(Stream body, WavStreamDecoder decoder, long frame, byte[] buffer, int length, CancellationToken token)
+        {
+            using var close = token.Register(static stream => ((Stream)stream!).Dispose(), body);
+            try
+            {
+                while (true)
+                {
+                    if (length > 0 && decoder.Append(buffer.AsSpan(0, length)) is { } audio)
+                    {
+                        _declaredFrames ??= decoder.TotalFrames;
+                        Deliver(frame, audio);
+                        frame += audio.FrameCount;
+                    }
+
+                    length = await body.ReadAsync(buffer, token).ConfigureAwait(false);
+                    if (length == 0)
+                    {
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex) when (token.IsCancellationRequested && ex is IOException or ObjectDisposedException)
+            {
+                throw new OperationCanceledException(token);
+            }
+        }
+
+        // Queues the frames of `audio` that have not arrived before.
+        private void Deliver(long frame, DecodedAudio audio)
+        {
+            var end = frame + audio.FrameCount;
+            var at = frame;
+            while (at < end)
+            {
+                if (Covering(at) is { } covered)
+                {
+                    at = Math.Min(end, covered.End);
+                    continue;
+                }
+
+                var pieceEnd = Math.Min(end, NextStart(at) ?? end);
+                var piece = at == frame && pieceEnd == end ? audio : Slice(audio, at - frame, pieceEnd - at);
+                load.Add(at, piece, _declaredFrames);
+                AddHave(at, pieceEnd);
+                _delivered += pieceEnd - at;
+                at = pieceEnd;
+            }
+        }
+
+        private static DecodedAudio Slice(DecodedAudio audio, long offset, long frames)
+        {
+            var channels = audio.Channels;
+            return new DecodedAudio(audio.SampleRate, channels,
+                audio.Samples.Slice((int)(offset * channels), (int)(frames * channels)).ToArray());
+        }
+
+        // The first unbuffered frame range at or after `from`, wrapping to the start, or null when all arrived.
+        private (long Start, long End)? FirstGap(long from, long frames)
+        {
+            foreach (var origin in (ReadOnlySpan<long>)[from, 0])
+            {
+                var at = origin;
+                while (at < frames && Covering(at) is { } covered)
+                {
+                    at = covered.End;
+                }
+
+                if (at < frames)
+                {
+                    return (at, Math.Min(frames, NextStart(at) ?? frames));
+                }
+            }
+
+            return null;
+        }
+
+        private (long Start, long End)? Covering(long frame)
+        {
+            foreach (var range in _have)
+            {
+                if (frame >= range.Start && frame < range.End)
+                {
+                    return range;
+                }
+            }
+
+            return null;
+        }
+
+        private long? NextStart(long frame)
+        {
+            foreach (var range in _have)
+            {
+                if (range.Start > frame)
+                {
+                    return range.Start;
+                }
+            }
+
+            return null;
+        }
+
+        private void AddHave(long start, long end)
+        {
+            var at = 0;
+            while (at < _have.Count && _have[at].End < start)
+            {
+                at++;
+            }
+
+            while (at < _have.Count && _have[at].Start <= end)
+            {
+                start = Math.Min(start, _have[at].Start);
+                end = Math.Max(end, _have[at].End);
+                _have.RemoveAt(at);
+            }
+
+            _have.Insert(at, (start, end));
+        }
+    }
+
+    /// <summary>
     /// The media element loads of one document: fetches the resources that resource selection picks, completes
     /// them on the thread that runs script, and runs the media element tasks.
     /// </summary>
@@ -157,7 +694,7 @@ internal sealed partial class ImageFetcher
         private readonly ImageFetcher _owner;
         private readonly Document _document;
         private readonly Action? _workQueued;
-        private readonly List<(MediaFetch Fetch, Task<MediaFetchResult> Load)> _inFlight = [];
+        private readonly List<(MediaFetch Fetch, Task<MediaFetchResult> Load, MediaLoad Stream)> _inFlight = [];
         private bool _detached;
 
         public LiveMedia(ImageFetcher owner, Document document, Action? workQueued)
@@ -168,13 +705,15 @@ internal sealed partial class ImageFetcher
             HtmlMediaElements.Attach(document, attach: true, workQueued);
         }
 
-        /// <summary>True while a media fetch is in flight or a media task waits.</summary>
-        public bool HasPendingWork => !_detached && (_inFlight.Count > 0 || HtmlMediaElements.HasWork(_document));
+        /// <summary>True while a media fetch has not delivered its first data, decoded audio waits, or a media
+        /// task waits. A stream that plays while it loads does not count.</summary>
+        public bool HasPendingWork => !_detached && (HasUnsettledFetch() || HtmlMediaElements.HasWork(_document));
 
         /// <summary>True when the next <see cref="Pump"/> would run media work.</summary>
-        public bool HasWorkToStart => !_detached && HtmlMediaElements.HasWork(_document);
+        public bool HasWorkToStart => !_detached && (HasQueuedAudio() || HtmlMediaElements.HasWork(_document));
 
-        /// <summary>Completes the finished fetches and runs the media tasks. Returns true when it did any work.</summary>
+        /// <summary>Completes the finished fetches, moves streamed audio into its resources and runs the media
+        /// tasks. Returns true when it did any work.</summary>
         public bool Pump(Action<Element, string> fire)
         {
             if (_detached)
@@ -185,13 +724,17 @@ internal sealed partial class ImageFetcher
             var changed = HtmlMediaElements.Pump(_document, ResolveUrl, Start, fire);
             for (var i = 0; i < _inFlight.Count;)
             {
-                var (fetch, load) = _inFlight[i];
+                var (fetch, load, stream) = _inFlight[i];
+                changed |= stream.Drain();
                 if (!load.IsCompleted)
                 {
                     i++;
                     continue;
                 }
 
+                // Audio queued just before the fetch ended.
+                stream.Drain();
+                stream.End();
                 _inFlight.RemoveAt(i);
                 if (load.IsCanceled)
                 {
@@ -199,10 +742,21 @@ internal sealed partial class ImageFetcher
                 }
                 else
                 {
-                    HtmlMediaElements.Finish(fetch, load.IsCompletedSuccessfully ? load.Result : new MediaFetchResult.NetworkError());
+                    var result = load.IsCompletedSuccessfully ? load.Result : new MediaFetchResult.NetworkError();
+                    if (result is MediaFetchResult.Completed)
+                    {
+                        stream.Resource?.Complete();
+                    }
+
+                    HtmlMediaElements.Finish(fetch, result);
                 }
 
                 changed = true;
+                HtmlMediaElements.Pump(_document, ResolveUrl, Start, fire);
+            }
+
+            if (changed)
+            {
                 HtmlMediaElements.Pump(_document, ResolveUrl, Start, fire);
             }
 
@@ -213,12 +767,19 @@ internal sealed partial class ImageFetcher
         public bool Advance(double nowMs, Action<Element, string> fire)
             => !_detached && HtmlMediaElements.Advance(_document, nowMs) | Pump(fire);
 
+        /// <summary>Completes when each fetch has ended, or, for a stream, has queued audio. A stream whose
+        /// resource is attached is not waited for.</summary>
         public Task WhenFetchesSettle()
         {
             var pending = new PageLoop.PendingLoads();
-            foreach (var (_, load) in _inFlight)
+            foreach (var (_, load, stream) in _inFlight)
             {
-                pending.Add(load);
+                if (stream.IsSettled || stream.HasQueued)
+                {
+                    continue;
+                }
+
+                pending.Add(Task.WhenAny(load, stream.Arrived));
             }
 
             return pending.WhenSettled();
@@ -231,6 +792,32 @@ internal sealed partial class ImageFetcher
             HtmlMediaElements.Attach(_document, attach: false, null);
         }
 
+        private bool HasUnsettledFetch()
+        {
+            foreach (var (_, _, stream) in _inFlight)
+            {
+                if (!stream.IsSettled)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool HasQueuedAudio()
+        {
+            foreach (var (_, _, stream) in _inFlight)
+            {
+                if (stream.HasQueued)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private void Start(MediaFetch fetch)
         {
             // Media Source Extensions §3.15.1: a MediaSource object URL attaches the source in place of a fetch.
@@ -240,9 +827,11 @@ internal sealed partial class ImageFetcher
                 return;
             }
 
-            var load = _owner.FetchMediaAsync(fetch, _owner._liveScope.Token);
+            var cancel = CancellationTokenSource.CreateLinkedTokenSource(_owner._liveScope.Token);
+            var stream = new MediaLoad(fetch, cancel, _workQueued);
+            var load = _owner.FetchMediaAsync(fetch, stream, cancel.Token);
             PageLoop.SignalWhenDone(_workQueued, load);
-            _inFlight.Add((fetch, load));
+            _inFlight.Add((fetch, load, stream));
         }
 
         private StarlingUrl? ResolveUrl(string value) => _document.ResolveUrl(value.Trim());

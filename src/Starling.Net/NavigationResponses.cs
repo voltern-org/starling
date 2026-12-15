@@ -59,8 +59,8 @@ public static class NavigationResponses
             // SVG is an XML MIME type, so it loads as an XML document before this check.
             _ when rendersImage(type.Essence) => new NavigationContent.Image(body, type.Essence),
             _ when MimeSniffing.IsSupportedMedia(type) => type.Type == "audio"
-                ? new NavigationContent.Audio(type.Essence)
-                : new NavigationContent.Video(type.Essence),
+                ? new NavigationContent.Audio(body, type.Essence)
+                : new NavigationContent.Video(body, type.Essence),
             _ => null,
         };
         return content is null ? new NavigationResponseOutcome.Download(type.Essence) : new NavigationResponseOutcome.Document(content);

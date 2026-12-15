@@ -10,7 +10,7 @@
 | --- | --- |
 | `type: "file"` with types that `canPlayType()` answers `"maybe"` or `"probably"` | Supported |
 | `type: "media-source"` with an audio type that `MediaSource.isTypeSupported()` accepts, which is only `audio/mpeg` | Supported. Any video configuration is unsupported. See [Media Source Extensions](media-source.md). |
-| `type: "webrtc"` | Unsupported. Starling has no `RTCPeerConnection`. |
+| `type: "webrtc"` | Unsupported. [WebRTC](webrtc.md) supports data channels only. |
 | A `colorGamut` or `transferFunction` other than `"srgb"`, or any `hdrMetadataType` | Unsupported. CPU paint composites in sRGB and maps no HDR metadata. |
 | A `keySystemConfiguration` | Unsupported, with `keySystemAccess` null. Starling supports no Key System; see [encrypted media](encrypted-media.md). In a worker it rejects with `InvalidStateError`, and in a non-secure page with `SecurityError`. |
 

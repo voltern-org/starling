@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Starling.Codecs;
+using Starling.Common;
 using Starling.Common.Diagnostics;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
@@ -58,7 +59,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     // Each fetched image by request mode and absolute URL, with its tainting.
     private readonly ConcurrentDictionary<string, FetchedImage> _fetched = new(StringComparer.Ordinal);
 
-    // The body of an image document's own response, which its img element would otherwise fetch again.
+    // A media document's element must not need a second request to a single-use URL.
     private (StarlingUrl Url, byte[] Body)? _documentResponse;
     private readonly CancellationTokenSource _lifetime = new();
 
@@ -637,9 +638,13 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
     private static readonly RequestMetadata ImageRequest = RequestMetadata.ScriptApi(RequestDestination.Image);
 
-    /// <summary>Serves the first no-CORS request for <paramref name="url"/> from <paramref name="body"/>,
-    /// the response of the image document at that URL.</summary>
-    internal void UseDocumentResponse(StarlingUrl url, byte[] body) => _documentResponse = (url, body);
+    internal void UseDocumentResponse(StarlingUrl url, NavigationContent source) => _documentResponse = source switch
+    {
+        NavigationContent.Image image => (url, image.Body),
+        NavigationContent.Audio audio => (url, audio.Body),
+        NavigationContent.Video video => (url, video.Body),
+        _ => null,
+    };
 
     // metadata gives the request destination that CSP and the network see; accept is the Accept header.
     // The request of an element's subresource fetch over the network. `range` is a `Range` header value, which

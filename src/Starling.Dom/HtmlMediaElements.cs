@@ -78,6 +78,10 @@ public abstract record MediaFetchResult
 
     /// <summary>The bytes arrived in a format the engine cannot decode.</summary>
     public sealed record Unsupported : MediaFetchResult;
+
+    /// <summary>The fetch streamed into the resource it attached with
+    /// <see cref="HtmlMediaElements.AttachResource"/>, and all its data arrived.</summary>
+    public sealed record Completed : MediaFetchResult;
 }
 
 /// <summary>A media resource that the host fetches, then completes with <see cref="HtmlMediaElements.Finish"/>.</summary>
@@ -154,6 +158,12 @@ public static partial class HtmlMediaElements
         public double Position { get; set; }
 
         public double DefaultStartPosition { get; set; }
+
+        // The duration that the last durationchange reported.
+        public double KnownDuration { get; set; } = double.NaN;
+
+        // A seek waits for data at the position before it fires timeupdate and seeked.
+        public bool SeekPending { get; set; }
 
         public double DefaultPlaybackRate { get; set; } = 1;
 
@@ -428,6 +438,12 @@ public static partial class HtmlMediaElements
             return;
         }
 
+        if (state.Media is { } attached)
+        {
+            EndStream(element, state, host, attached, result);
+            return;
+        }
+
         if (result is not MediaFetchResult.Loaded { Media: var media })
         {
             if (state.CurrentSource is { } source)
@@ -472,9 +488,43 @@ public static partial class HtmlMediaElements
     public static void ResourceChanged(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
-        if (States.TryGetValue(element, out var state) && state.Media is not null && HostOf(element) is { } host)
+        if (States.TryGetValue(element, out var state) && state.Media is { } media && HostOf(element) is { } host)
         {
             UpdateReadiness(element, state, host);
+            EndIfAtEnd(element, state, host, media);
+        }
+    }
+
+    // The fetch of a resource it attached ended. HTML §4.8.11.5: after metadata, a fetch that fails is a fatal
+    // network error and bad data is a decode error; both keep the data that arrived.
+    private static void EndStream(Element element, MediaState state, DocumentMedia host, MediaResource media, MediaFetchResult result)
+    {
+        state.NetworkState = NetworkIdle;
+        state.DelaysLoad = false;
+        if (result is MediaFetchResult.Completed)
+        {
+            UpdateReadiness(element, state, host);
+            EndIfAtEnd(element, state, host, media);
+            Queue(host, element, "progress");
+            Queue(host, element, "suspend");
+            return;
+        }
+
+        state.Error = result is MediaFetchResult.NetworkError
+            ? new MediaError(MediaError.MediaErrNetwork, "The fetch of the media resource failed.")
+            : new MediaError(MediaError.MediaErrDecode, "The media resource could not be decoded.");
+        state.Clock = null;
+        host.Playing.Remove(element);
+        Queue(host, element, "error");
+    }
+
+    // An element that waited for data at the end of a resource that is now complete reaches its end.
+    private static void EndIfAtEnd(Element element, MediaState state, DocumentMedia host, MediaResource media)
+    {
+        if (!state.Paused && state.PlaybackRate > 0 && media.IsComplete && state.Position >= media.Duration
+            && state.ReadyState >= HaveMetadata && !host.Playing.Contains(element))
+        {
+            ReachEnd(element, state, host);
         }
     }
 
@@ -488,6 +538,12 @@ public static partial class HtmlMediaElements
     // HTML §4.8.11.7 ready states: derives the ready state from the resource and the position, and fires the events
     // of each change.
     private static void UpdateReadiness(Element element, MediaState state, DocumentMedia host)
+    {
+        UpdateReadyState(element, state, host);
+        FinishSeekIfReady(element, state, host);
+    }
+
+    private static void UpdateReadyState(Element element, MediaState state, DocumentMedia host)
     {
         if (state.Media is not { } media)
         {
@@ -504,6 +560,7 @@ public static partial class HtmlMediaElements
             // "Once enough of the media data has been fetched to determine the duration".
             state.ReadyState = HaveMetadata;
             state.Position = 0;
+            state.KnownDuration = media.Duration;
             Queue(host, element, "durationchange");
             if (element.LocalName == "video" && media.VideoWidth > 0)
             {
@@ -516,6 +573,12 @@ public static partial class HtmlMediaElements
                 Seek(element, state, host, state.DefaultStartPosition);
                 state.DefaultStartPosition = 0;
             }
+        }
+
+        if (!media.Duration.Equals(state.KnownDuration))
+        {
+            state.KnownDuration = media.Duration;
+            Queue(host, element, "durationchange");
         }
 
         var old = state.ReadyState;
@@ -730,6 +793,7 @@ public static partial class HtmlMediaElements
             }
 
             state.Seeking = false;
+            state.SeekPending = false;
             state.Clock = null;
             host.Playing.Remove(element);
             if (state.Position != 0)
@@ -1093,11 +1157,29 @@ public static partial class HtmlMediaElements
         Queue(host, element, "seeking");
         state.Position = target;
         state.Clock = state.Clock is null ? null : (host.NowMs, target);
+        // A later seek takes over one that still waits for data (step 3).
+        state.SeekPending = true;
+        if (RangeAt(media, target) is null)
+        {
+            media.RequestData(target);
+        }
+
         UpdateReadiness(element, state, host);
+    }
+
+    // HTML §4.8.11.9 seek steps 12 to 17: once the data at the new position is decoded, the seek ends.
+    private static void FinishSeekIfReady(Element element, MediaState state, DocumentMedia host)
+    {
+        if (!state.SeekPending || state.ReadyState < HaveCurrentData)
+        {
+            return;
+        }
+
+        state.SeekPending = false;
         var generation = state.Generation;
         host.Tasks.Enqueue(new MediaTask(element, "timeupdate", () =>
         {
-            if (state.Generation == generation)
+            if (state.Generation == generation && !state.SeekPending)
             {
                 state.Seeking = false;
             }

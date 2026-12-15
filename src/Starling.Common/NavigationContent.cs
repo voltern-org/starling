@@ -23,9 +23,7 @@ public abstract record NavigationContent
     /// <summary>An image document. The <c>img</c> element decodes <paramref name="Body"/>.</summary>
     public sealed record Image(byte[] Body, string ContentType) : NavigationContent;
 
-    /// <summary>A media document with an <c>audio</c> element. The element does not read the body.</summary>
-    public sealed record Audio(string ContentType) : NavigationContent;
+    public sealed record Audio(byte[] Body, string ContentType) : NavigationContent;
 
-    /// <summary>A media document with a <c>video</c> element. The element does not read the body.</summary>
-    public sealed record Video(string ContentType) : NavigationContent;
+    public sealed record Video(byte[] Body, string ContentType) : NavigationContent;
 }
