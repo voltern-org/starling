@@ -113,14 +113,20 @@ public sealed record FetchFailure(FetchFailureKind Kind, string Message);
 /// for <see cref="Type"/>. The caller disposes the response, which closes the
 /// body and its connection.
 /// </summary>
+/// <summary>What an opaque filtered response hides from script but Fetch still
+/// checks: the internal response's header list and URL list, and its
+/// "request-includes-credentials".</summary>
+public sealed record OpaqueResponseInternals(HttpHeaders Headers, IReadOnlyList<StarlingUrl> UrlList, bool RequestIncludesCredentials);
+
 public sealed class NetworkResponse : IAsyncDisposable
 {
     private readonly IAsyncDisposable? _owner;
     private int _disposed;
 
     internal NetworkResponse(ResponseType type, int status, string statusText, HttpHeaders headers,
-        IReadOnlyList<StarlingUrl> urlList, Stream? body, IAsyncDisposable? owner)
+        IReadOnlyList<StarlingUrl> urlList, Stream? body, IAsyncDisposable? owner, OpaqueResponseInternals? opaque)
     {
+        Opaque = opaque;
         Type = type;
         Status = status;
         StatusText = statusText;
@@ -131,6 +137,9 @@ public sealed class NetworkResponse : IAsyncDisposable
     }
 
     public ResponseType Type { get; }
+
+    /// <summary>The hidden internal response of an opaque response; null for every other type.</summary>
+    public OpaqueResponseInternals? Opaque { get; }
 
     public int Status { get; }
 

@@ -248,48 +248,24 @@ internal sealed class DedicatedWorkerScope
 
     private void Install()
     {
-        var realm = Realm;
-        EnvironmentOrigins.SetSecureContext(realm, _start.IsSecureContext);
-        WindowBinding.RegisterRuntime(_runtime);
-        realm.Microtasks.Enqueued = _thread.Wake;
-        var uncaught = realm.Microtasks.UncaughtHandler;
-        realm.Microtasks.UncaughtHandler = ex =>
+        WorkerRealms.Install(new WorkerRealmSetup
         {
-            // Termination must leave the microtask drain and end the thread.
-            if (ex is OperationCanceledException)
-            {
-                ExceptionDispatchInfo.Throw(ex);
-            }
-
-            uncaught(ex);
-        };
-        realm.ConsoleSink = _owner.Console;
-        ErrorReporting.ForwardUnhandledErrors(realm, _owner.ForwardError);
-        WindowBinding.SetParsedDocumentUrl(_clientDocument, _url.ToString());
-        EnvironmentOrigins.Set(_clientDocument, _origin);
-
-        EventTargetBinding.Install(realm);
-        DomExceptionBinding.Install(realm);
-        CoreWebApiBinding.Install(_runtime);
-        FetchBinding.Install(_runtime, _owner.Http, _clientDocument);
-        TimersBinding.Install(_runtime, _thread.Loop, "WorkerGlobalScope");
-        MessagingBinding.InstallChannel(_runtime);
-        PerformanceBinding.InstallWorker(_runtime,
-            () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => _thread.NowMilliseconds, _url.ToString());
-        CryptoBinding.Install(_runtime);
-        FileApiBinding.UseBlobUrls(realm, _owner.Http.BlobUrls, () => _origin);
-        WebAssemblyBinding.Install(_runtime);
-        WebAssemblyBinding.HoldOwnerWhileBusy(realm, _owner.HoldPage);
-        // Violation events fire only in windows.
-        StringCompilation.Install(realm, () => Policies, static _ => { });
-        TrustedTypesBindings.Install(realm);
-        TrustedTypeSinks.Install(realm, _trustedTypes);
-        GeometryBindings.Install(realm);
-        WebGpuBindings.InstallWithNamespaces(realm);
-
+            Runtime = _runtime,
+            Thread = _thread,
+            Http = _owner.Http,
+            ClientDocument = _clientDocument,
+            Origin = _origin,
+            Url = _url.ToString(),
+            IsSecureContext = _start.IsSecureContext,
+            Policies = () => Policies,
+            TrustedTypes = _trustedTypes,
+            Console = _owner.Console,
+            ForwardError = _owner.ForwardError,
+            HoldOwner = _owner.HoldPage,
+        });
         InstallGlobalScope();
-        RemoveWindowOnlyInterfaces();
-        Generated.DeclarativeMembersGenerated.InstallDedicatedWorker(realm);
+        WorkerRealms.RemoveWindowOnlyInterfaces(Realm);
+        Generated.DeclarativeMembersGenerated.InstallDedicatedWorker(Realm);
     }
 
     private void InstallGlobalScope()
@@ -300,101 +276,29 @@ internal sealed class DedicatedWorkerScope
         var dedicatedProto = IdlInterfaces.Define<DedicatedWorkerGlobalScopeHost>(realm, "DedicatedWorkerGlobalScope", "WorkerGlobalScope");
         global.SetPrototypeOf(dedicatedProto);
         EventTargetBinding.BindWrapper(global, _host);
-        WorkerScopeBindings.Install(realm);
-        MediaCapabilitiesBindings.Install(realm);
-        IdlInterfaces.Getter(realm, scopeProto, "trustedTypes", _ => IdlInterfaces.Wrap(realm, _trustedTypes));
-        CachesBindings.Install(realm);
-        if (IdlInterfaces.IsSecureContext(realm))
-        {
-            var caches = IdlInterfaces.Wrap(realm, new CacheStorage(_start.Caches));
-            IdlInterfaces.Getter(realm, scopeProto, "caches", thisValue =>
-            {
-                RequireGlobal(thisValue, "caches");
-                return caches;
-            });
-        }
-
-
-        // WorkerGlobalScope is not [Global], so its members are on its prototype.
-        IdlInterfaces.Getter(realm, scopeProto, "self", thisValue => RequireGlobal(thisValue, "self"));
-        IdlInterfaces.Getter(realm, scopeProto, "location", thisValue =>
-        {
-            RequireGlobal(thisValue, "location");
-            return IdlInterfaces.Wrap(realm, _location);
-        });
-        var navigator = IdlInterfaces.Wrap(realm, _start.Navigator);
-        IdlInterfaces.Getter(realm, scopeProto, "navigator", thisValue =>
-        {
-            RequireGlobal(thisValue, "navigator");
-            return navigator;
-        });
-        var isSecureContext = JsValue.Boolean(_start.IsSecureContext);
-        IdlInterfaces.Getter(realm, scopeProto, "isSecureContext", thisValue =>
-        {
-            RequireGlobal(thisValue, "isSecureContext");
-            return isSecureContext;
-        });
-        IdlInterfaces.Operation(realm, scopeProto, "importScripts", 0, (thisValue, args) =>
-        {
-            RequireGlobal(thisValue, "importScripts");
-            ImportScripts(args);
-            return JsValue.Undefined;
-        });
+        WorkerRealms.DefineScopeMembers(realm, scopeProto, () => _location, _start.Navigator, _start.IsSecureContext, _trustedTypes, _start.Caches,
+            ImportScripts);
 
         // DedicatedWorkerGlobalScope is [Global], so its members are on the global object.
         var name = _start.Name;
         IdlInterfaces.ReplaceableGetter(realm, global, "name", thisValue =>
         {
-            RequireGlobal(thisValue, "name");
+            WorkerRealms.RequireGlobal(realm, thisValue, "name");
             return JsValue.String(name);
         });
         IdlInterfaces.Operation(realm, global, "postMessage", 1, (thisValue, args) =>
         {
-            RequireGlobal(thisValue, "postMessage");
+            WorkerRealms.RequireGlobal(realm, thisValue, "postMessage");
             IdlMarshal.RequireArguments(realm, args, 1, "DedicatedWorkerGlobalScope", "postMessage");
             _owner.PostToPage(MessagingBinding.Serialize(realm, args[0], MessagingBinding.ReadTransfer(realm, IdlMarshal.Argument(args, 1)), source: null));
             return JsValue.Undefined;
         });
         IdlInterfaces.Operation(realm, global, "close", 0, (thisValue, _) =>
         {
-            RequireGlobal(thisValue, "close");
+            WorkerRealms.RequireGlobal(realm, thisValue, "close");
             _thread.Close();
             return JsValue.Undefined;
         });
-
-        // HTML §8.1.4.6 reportError(e).
-        EventTargetBinding.DefineMethod(realm, global, "reportError", (_, args) =>
-        {
-            IdlMarshal.RequireArguments(realm, args, 1, null, "reportError");
-            ErrorReporting.Report(realm, args[0], thrown: null, "Uncaught");
-            return JsValue.Undefined;
-        }, length: 1);
-    }
-
-    // Web IDL "this" rule for a global's members: undefined or null means the
-    // global object itself.
-    private JsValue RequireGlobal(JsValue thisValue, string member)
-    {
-        if (thisValue.IsNullish || (thisValue.IsObject && ReferenceEquals(thisValue.AsObject, Realm.GlobalObject)))
-        {
-            return JsValue.Object(Realm.GlobalObject);
-        }
-
-        throw new JsThrow(Realm.NewTypeError($"Illegal invocation: '{member}' called on an object that is not the worker global scope."));
-    }
-
-    // The bindings above share installers with the page. A worker exposes only
-    // what Web IDL exposes in it, so the Window-only interfaces go.
-    private void RemoveWindowOnlyInterfaces()
-    {
-        var global = Realm.GlobalObject;
-        foreach (var name in Generated.DeclarativeMembersGenerated.WindowOnlyNames)
-        {
-            if (global.GetOwnPropertyDescriptor(name) is not null)
-            {
-                global.Delete(name);
-            }
-        }
     }
 
     /// <summary>HTML §10.3.1 <c>importScripts(...urls)</c>.</summary>
@@ -438,47 +342,8 @@ internal sealed class DedicatedWorkerScope
         }
     }
 
-    /// <summary>HTML "run a classic script". With <paramref name="rethrow"/>,
-    /// an exception propagates to the caller; otherwise it is reported.</summary>
-    private void RunClassic(string source, string label, bool rethrow, PendingCompile<Chunk>? compile = null)
-    {
-        var realm = Realm;
-        Chunk chunk;
-        try
-        {
-            chunk = compile is not null && string.Equals(compile.Source, source, StringComparison.Ordinal)
-                ? compile.Take()
-                : JsCompiler.Compile(_runtime.SourceCache.ParseScript(source), label);
-        }
-        catch (JsParseException ex)
-        {
-            var error = realm.NewSyntaxError(ex.Message);
-            if (rethrow)
-            {
-                throw new JsThrow(error);
-            }
-
-            ErrorReporting.ReportParseError(realm, ex, label);
-            return;
-        }
-
-        if (rethrow)
-        {
-            // importScripts() runs inside the caller's script, so the
-            // microtask checkpoint waits until that script ends.
-            new JsVm(_runtime).RunEval(chunk);
-            return;
-        }
-
-        try
-        {
-            new JsVm(_runtime).Run(chunk);
-        }
-        catch (JsThrow ex)
-        {
-            ErrorReporting.Report(realm, ex.Value, ex, "Uncaught");
-        }
-    }
+    private void RunClassic(string source, string label, bool rethrow, PendingCompile<Chunk>? compile = null) =>
+        WorkerRealms.RunClassic(_runtime, source, label, rethrow, compile);
 
     // The graph's fetches finish as tasks of the worker's event loop, which
     // runs the script once the graph has loaded.
@@ -550,5 +415,216 @@ internal sealed class DedicatedWorkerScope
         var blob = url.IsBlob ? FileApiBinding.ResolveSameOrigin(Realm, url) : null;
         var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, WorkerClient(), kind, ct).ConfigureAwait(false);
         return fetched.IsOk ? fetched.Value.Source : null;
+    }
+}
+
+/// <summary>What <see cref="WorkerRealms.Install"/> needs to set up one worker realm.</summary>
+internal sealed class WorkerRealmSetup
+{
+    public required JsRuntime Runtime { get; init; }
+
+    public required WorkerThread Thread { get; init; }
+
+    public required StarlingHttpClient Http { get; init; }
+
+    /// <summary>The document that stands for the worker's environment settings
+    /// object, for the bindings that read a document's URL, origin and policies.</summary>
+    public required Document ClientDocument { get; init; }
+
+    public required Origin Origin { get; init; }
+
+    /// <summary>The worker's URL when the realm is created.</summary>
+    public required string Url { get; init; }
+
+    public required bool IsSecureContext { get; init; }
+
+    public required Func<CspList> Policies { get; init; }
+
+    public required TrustedTypePolicyFactory TrustedTypes { get; init; }
+
+    /// <summary>Receives the worker's console lines, on the worker thread.</summary>
+    public required ConsoleSink Console { get; init; }
+
+    /// <summary>Receives an error that the worker's global did not handle, on the worker thread.</summary>
+    public required Action<ErrorInfo> ForwardError { get; init; }
+
+    /// <summary>Keeps the worker's owner busy until the returned hold is disposed.</summary>
+    public required Func<IDisposable> HoldOwner { get; init; }
+}
+
+/// <summary>The parts of a worker realm that every kind of worker shares
+/// (HTML §10.2.1 <c>WorkerGlobalScope</c>). Every member runs on the worker's thread.</summary>
+internal static class WorkerRealms
+{
+    /// <summary>Installs the realm-only web APIs of a worker, with no DOM.</summary>
+    public static void Install(WorkerRealmSetup setup)
+    {
+        var runtime = setup.Runtime;
+        var realm = runtime.Realm;
+        var thread = setup.Thread;
+        EnvironmentOrigins.SetSecureContext(realm, setup.IsSecureContext);
+        WindowBinding.RegisterRuntime(runtime);
+        realm.Microtasks.Enqueued = thread.Wake;
+        var uncaught = realm.Microtasks.UncaughtHandler;
+        realm.Microtasks.UncaughtHandler = ex =>
+        {
+            // Termination must leave the microtask drain and end the thread.
+            if (ex is OperationCanceledException)
+            {
+                ExceptionDispatchInfo.Throw(ex);
+            }
+
+            uncaught(ex);
+        };
+        realm.ConsoleSink = setup.Console;
+        ErrorReporting.ForwardUnhandledErrors(realm, setup.ForwardError);
+        WindowBinding.SetParsedDocumentUrl(setup.ClientDocument, setup.Url);
+        EnvironmentOrigins.Set(setup.ClientDocument, setup.Origin);
+
+        EventTargetBinding.Install(realm);
+        DomExceptionBinding.Install(realm);
+        CoreWebApiBinding.Install(runtime);
+        FetchBinding.Install(runtime, setup.Http, setup.ClientDocument);
+        TimersBinding.Install(runtime, thread.Loop, "WorkerGlobalScope");
+        MessagingBinding.InstallChannel(runtime);
+        PerformanceBinding.InstallWorker(runtime,
+            () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => thread.NowMilliseconds, setup.Url);
+        CryptoBinding.Install(runtime);
+        var origin = setup.Origin;
+        FileApiBinding.UseBlobUrls(realm, setup.Http.BlobUrls, () => origin);
+        WebAssemblyBinding.Install(runtime);
+        WebAssemblyBinding.HoldOwnerWhileBusy(realm, setup.HoldOwner);
+        // Violation events fire only in windows.
+        StringCompilation.Install(realm, setup.Policies, static _ => { });
+        TrustedTypesBindings.Install(realm);
+        TrustedTypeSinks.Install(realm, setup.TrustedTypes);
+        GeometryBindings.Install(realm);
+        WebGpuBindings.InstallWithNamespaces(realm);
+    }
+
+    /// <summary>Defines the members of <c>WorkerGlobalScope</c>, which is not
+    /// [Global], on its prototype, and <c>reportError</c> on the global.
+    /// <paramref name="caches"/> is the Cache API map of <c>caches</c>, or null
+    /// when the worker has no storage key.</summary>
+    public static void DefineScopeMembers(JsRealm realm, JsObject scopeProto, Func<WorkerLocation> location, WorkerNavigator navigator,
+        bool isSecureContext, TrustedTypePolicyFactory trustedTypes, CacheNameMap? caches, Action<JsValue[]> importScripts)
+    {
+        WorkerScopeBindings.Install(realm);
+        MediaCapabilitiesBindings.Install(realm);
+        IdlInterfaces.Getter(realm, scopeProto, "trustedTypes", _ => IdlInterfaces.Wrap(realm, trustedTypes));
+        CachesBindings.Install(realm);
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            var cacheStorage = IdlInterfaces.Wrap(realm, new CacheStorage(caches));
+            IdlInterfaces.Getter(realm, scopeProto, "caches", thisValue =>
+            {
+                RequireGlobal(realm, thisValue, "caches");
+                return cacheStorage;
+            });
+        }
+
+        IdlInterfaces.Getter(realm, scopeProto, "self", thisValue => RequireGlobal(realm, thisValue, "self"));
+        IdlInterfaces.Getter(realm, scopeProto, "location", thisValue =>
+        {
+            RequireGlobal(realm, thisValue, "location");
+            return IdlInterfaces.Wrap(realm, location());
+        });
+        var navigatorObject = IdlInterfaces.Wrap(realm, navigator);
+        IdlInterfaces.Getter(realm, scopeProto, "navigator", thisValue =>
+        {
+            RequireGlobal(realm, thisValue, "navigator");
+            return navigatorObject;
+        });
+        var secure = JsValue.Boolean(isSecureContext);
+        IdlInterfaces.Getter(realm, scopeProto, "isSecureContext", thisValue =>
+        {
+            RequireGlobal(realm, thisValue, "isSecureContext");
+            return secure;
+        });
+        IdlInterfaces.Operation(realm, scopeProto, "importScripts", 0, (thisValue, args) =>
+        {
+            RequireGlobal(realm, thisValue, "importScripts");
+            importScripts(args);
+            return JsValue.Undefined;
+        });
+
+        // HTML §8.1.4.6 reportError(e).
+        EventTargetBinding.DefineMethod(realm, realm.GlobalObject, "reportError", (_, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, null, "reportError");
+            ErrorReporting.Report(realm, args[0], thrown: null, "Uncaught");
+            return JsValue.Undefined;
+        }, length: 1);
+    }
+
+    // Web IDL "this" rule for a global's members: undefined or null means the
+    // global object itself.
+    public static JsValue RequireGlobal(JsRealm realm, JsValue thisValue, string member)
+    {
+        if (thisValue.IsNullish || (thisValue.IsObject && ReferenceEquals(thisValue.AsObject, realm.GlobalObject)))
+        {
+            return JsValue.Object(realm.GlobalObject);
+        }
+
+        throw new JsThrow(realm.NewTypeError($"Illegal invocation: '{member}' called on an object that is not the worker global scope."));
+    }
+
+    // The bindings above share installers with the page. A worker exposes only
+    // what Web IDL exposes in it, so the Window-only interfaces go.
+    public static void RemoveWindowOnlyInterfaces(JsRealm realm)
+    {
+        var global = realm.GlobalObject;
+        foreach (var name in Generated.DeclarativeMembersGenerated.WindowOnlyNames)
+        {
+            if (global.GetOwnPropertyDescriptor(name) is not null)
+            {
+                global.Delete(name);
+            }
+        }
+    }
+
+    /// <summary>HTML "run a classic script". With <paramref name="rethrow"/>,
+    /// an exception propagates to the caller; otherwise it is reported.
+    /// Returns false when the script did not parse or threw.</summary>
+    public static bool RunClassic(JsRuntime runtime, string source, string label, bool rethrow, PendingCompile<Chunk>? compile)
+    {
+        var realm = runtime.Realm;
+        Chunk chunk;
+        try
+        {
+            chunk = compile is not null && string.Equals(compile.Source, source, StringComparison.Ordinal)
+                ? compile.Take()
+                : JsCompiler.Compile(runtime.SourceCache.ParseScript(source), label);
+        }
+        catch (JsParseException ex)
+        {
+            var error = realm.NewSyntaxError(ex.Message);
+            if (rethrow)
+            {
+                throw new JsThrow(error);
+            }
+
+            ErrorReporting.ReportParseError(realm, ex, label);
+            return false;
+        }
+
+        if (rethrow)
+        {
+            // importScripts() runs inside the caller's script, so the
+            // microtask checkpoint waits until that script ends.
+            new JsVm(runtime).RunEval(chunk);
+            return true;
+        }
+
+        try
+        {
+            new JsVm(runtime).Run(chunk);
+            return true;
+        }
+        catch (JsThrow ex)
+        {
+            ErrorReporting.Report(realm, ex.Value, ex, "Uncaught");
+            return false;
+        }
     }
 }

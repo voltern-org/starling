@@ -15,6 +15,7 @@ using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Js.Hosting.Caches;
 using Starling.Js.Hosting.IndexedDb;
+using Starling.Js.Hosting.Workers;
 using Starling.Js.Parse;
 using Starling.Net;
 using Starling.Net.Csp;
@@ -47,6 +48,7 @@ public sealed partial class StarlingEngine
     private readonly IndexedDbStorage _indexedDb = new(new InMemoryIndexedDbStore());
     private readonly CacheStorageShed _caches = new();
     private readonly SessionClipboard _clipboard = new();
+    private readonly ServiceWorkerRegistry _serviceWorkers = new();
 
     // Shared across navigations. A cancelled load must not cancel another page's initialization.
     private static readonly Lazy<Task> s_styles = new(() => Task.Run(static () =>
@@ -79,7 +81,8 @@ public sealed partial class StarlingEngine
             history.Redirect(documentUrl, fetched.Request);
         }
         return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, _broadcastChannels,
-            _locks, history, _indexedDb, _caches, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetched.Timing })
+            _locks, history, _indexedDb, _caches, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetched.Timing },
+            _serviceWorkers)
         {
             RequestNavigation = options.NavigationRequested,
             RequestTab = options.OpenTab is { } open ? (name, load, background) =>
@@ -93,6 +96,7 @@ public sealed partial class StarlingEngine
             StopLoading = stop is null ? null : stop.StopFromPage,
             Keepalive = options.Keepalive?.NewGroup(),
             Creator = fetched.Creator,
+            MediaCapture = options.MediaCapture,
         };
     }
 
@@ -109,6 +113,7 @@ public sealed partial class StarlingEngine
         DocumentLocalFiles.Set(doc, guard);
         DocumentReferrers.Open(doc, fetched.ReferrerPolicy, fetched.Referrer);
         DocumentEmbedderPolicies.Open(doc, fetched.EmbedderPolicy);
+        DocumentPermissionsPolicies.Open(doc, container: null, windowState.Origin, fetched.PermissionsPolicy);
         doc.BaseUrlCheck = DocumentDirectives.AllowsBase;
         doc.SetUrl(url, aboutBaseUrl: fetched.Creator?.BaseUrl);
         return new FetchClient(url, windowState.Origin, csp, guard, DocumentReferrers.LivePolicyOf(doc))
@@ -2822,6 +2827,10 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
 
     /// <summary>Receives the navigations to another document that the top-level page starts.</summary>
     internal Action<DocumentNavigationRequest>? NavigationRequested { get; init; }
+
+    /// <summary>The cameras the top-level page may ask for, with the consent prompt that guards them. Null, the
+    /// default, offers no device: <c>enumerateDevices()</c> lists nothing and <c>getUserMedia()</c> rejects.</summary>
+    public Starling.Common.Media.MediaCaptureHost? MediaCapture { get; init; }
 
     /// <summary>Receives user requests for another tab on the engine thread. Queue the request without
     /// calling back into the session. Null leaves new tabs disabled.</summary>

@@ -1,0 +1,13 @@
+{
+  "name": "PermissionsPolicy",
+  "interfaces": [
+    { "name": "PermissionsPolicy", "implementation": "PermissionsPolicyObject" }
+  ],
+  "extensions": [
+    { "interface": "Document", "members": ["permissionsPolicy"] },
+    { "interface": "HTMLIFrameElement", "members": ["permissionsPolicy"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [],
+  "notImplemented": []
+}

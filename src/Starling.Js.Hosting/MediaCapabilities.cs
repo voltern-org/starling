@@ -138,10 +138,29 @@ public sealed class MediaCapabilities
     // RFC 6381 and WebM codec names by their first dot-separated part, with the track kind each one carries.
     private static readonly FrozenDictionary<string, string> CodecKinds = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["opus"] = "audio", ["vorbis"] = "audio", ["flac"] = "audio", ["mp3"] = "audio", ["mp4a"] = "audio",
-        ["ac-3"] = "audio", ["ec-3"] = "audio", ["alac"] = "audio", ["speex"] = "audio", ["1"] = "audio", ["3"] = "audio",
-        ["vp8"] = "video", ["vp9"] = "video", ["vp08"] = "video", ["vp09"] = "video", ["av01"] = "video", ["avc1"] = "video",
-        ["avc3"] = "video", ["hev1"] = "video", ["hvc1"] = "video", ["dvh1"] = "video", ["dvhe"] = "video", ["theora"] = "video",
+        ["opus"] = "audio",
+        ["vorbis"] = "audio",
+        ["flac"] = "audio",
+        ["mp3"] = "audio",
+        ["mp4a"] = "audio",
+        ["ac-3"] = "audio",
+        ["ec-3"] = "audio",
+        ["alac"] = "audio",
+        ["speex"] = "audio",
+        ["1"] = "audio",
+        ["3"] = "audio",
+        ["vp8"] = "video",
+        ["vp9"] = "video",
+        ["vp08"] = "video",
+        ["vp09"] = "video",
+        ["av01"] = "video",
+        ["avc1"] = "video",
+        ["avc3"] = "video",
+        ["hev1"] = "video",
+        ["hvc1"] = "video",
+        ["dvh1"] = "video",
+        ["dvhe"] = "video",
+        ["theora"] = "video",
         ["mp4v"] = "video",
     }.ToFrozenDictionary(StringComparer.Ordinal);
 

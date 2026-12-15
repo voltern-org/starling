@@ -262,7 +262,7 @@ internal sealed partial class ImageSharpBackend
                 patch.Mutate(x => x.DrawImage(above, Point.Empty, 1f));
             }
 
-            var filtered = ApplyFilterChain(patch, backdrop.Filters, scale, BlurEdge.Clamp);
+            var filtered = ApplyFilterChain(patch, backdrop.Filters, scale, BlurEdge.Mirror);
             if (!ReferenceEquals(filtered, patch))
             {
                 patch.Dispose();
@@ -415,7 +415,8 @@ internal sealed partial class ImageSharpBackend
     }
 
     /// <summary>Runs a backdrop filter chain over the region an apply barrier
-    /// reads, in place.</summary>
+    /// reads and composites the result source-over that region (Filter
+    /// Effects 2 §2.1 step 7).</summary>
     private sealed class BackdropFilterProcessor(IReadOnlyList<FilterFunction> filters, float scale) : IImageProcessor
     {
         public IImageProcessor<TPixel> CreatePixelSpecificProcessor<TPixel>(Configuration configuration, Image<TPixel> source, Rectangle sourceRectangle)
@@ -435,11 +436,11 @@ internal sealed partial class ImageSharpBackend
                 }
 
                 using var patch = source.Clone(x => x.Crop(area)).CloneAs<Rgba32>();
-                var filtered = ApplyFilterChain(patch, filters, scale, BlurEdge.Clamp);
+                var filtered = ApplyFilterChain(patch, filters, scale, BlurEdge.Mirror);
                 try
                 {
                     using var result = filtered.CloneAs<TPixel>();
-                    source.Mutate(x => x.DrawImage(result, area.Location, PixelColorBlendingMode.Normal, PixelAlphaCompositionMode.Src, 1f));
+                    source.Mutate(x => x.DrawImage(result, area.Location, PixelColorBlendingMode.Normal, PixelAlphaCompositionMode.SrcOver, 1f));
                 }
                 finally
                 {

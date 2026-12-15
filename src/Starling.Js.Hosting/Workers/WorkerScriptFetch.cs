@@ -237,7 +237,7 @@ public static class WorkerScriptFetch
     }
 
     // Encoding §6 "UTF-8 decode": a leading byte order mark is dropped.
-    private static string Utf8Decode(byte[] bytes)
+    internal static string Utf8Decode(byte[] bytes)
     {
         var span = bytes.AsSpan();
         if (span.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))

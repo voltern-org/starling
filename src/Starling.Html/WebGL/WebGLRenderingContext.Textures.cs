@@ -1,0 +1,1136 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Numerics;
+using Starling.Common.Image;
+using Starling.Dom;
+
+namespace Starling.Html.WebGL;
+
+/// <summary>The kind of an <c>ArrayBufferView</c> that WebGL checks pixel
+/// arguments against.</summary>
+public enum WebGLArrayKind
+{
+    Unknown,
+    Int8,
+    Uint8,
+    Uint8Clamped,
+    Int16,
+    Uint16,
+    Int32,
+    Uint32,
+    Float32,
+    Other,
+}
+
+public sealed partial class WebGLRenderingContext
+{
+    private static readonly int[] CubeFaces =
+    [
+        GL.TEXTURE_CUBE_MAP_POSITIVE_X, GL.TEXTURE_CUBE_MAP_NEGATIVE_X, GL.TEXTURE_CUBE_MAP_POSITIVE_Y,
+        GL.TEXTURE_CUBE_MAP_NEGATIVE_Y, GL.TEXTURE_CUBE_MAP_POSITIVE_Z, GL.TEXTURE_CUBE_MAP_NEGATIVE_Z,
+    ];
+
+    private static readonly int MaxLevel = BitOperations.Log2(MaxSize);
+
+    public WebGLTexture CreateTexture() => new(this);
+
+    public void BindTexture(int target, WebGLTexture? texture)
+    {
+        if (!Live(texture))
+        {
+            return;
+        }
+
+        if (target is not (GL.TEXTURE_2D or GL.TEXTURE_CUBE_MAP))
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
+        if (texture is not null)
+        {
+            if (texture.Target != 0 && texture.Target != target)
+            {
+                Error(GL.INVALID_OPERATION);
+                return;
+            }
+
+            if (texture.Target == 0)
+            {
+                texture.Target = target;
+                texture.Faces = target == GL.TEXTURE_2D ? [new WebGLImage?[MaxLevel + 1]] : Enumerable.Range(0, 6).Select(static _ => new WebGLImage?[MaxLevel + 1]).ToArray();
+            }
+        }
+
+        (target == GL.TEXTURE_2D ? _textures2D : _texturesCube)[_activeTexture] = texture;
+    }
+
+    public void DeleteTexture(WebGLTexture? texture)
+    {
+        if (!Owns(texture) || texture is null || texture.Deleted)
+        {
+            return;
+        }
+
+        texture.Deleted = true;
+        for (var i = 0; i < _textures2D.Length; i++)
+        {
+            if (_textures2D[i] == texture)
+            {
+                _textures2D[i] = null;
+            }
+
+            if (_texturesCube[i] == texture)
+            {
+                _texturesCube[i] = null;
+            }
+        }
+
+        Detach(texture);
+        foreach (var image in texture.Faces.SelectMany(static f => f))
+        {
+            image?.Lease?.Release();
+        }
+    }
+
+    public bool IsTexture(WebGLTexture? texture) => texture is { Deleted: false, Target: not 0 } && ReferenceEquals(texture.Context, this);
+
+    // The texture bound to the active unit for a TEXTURE_2D or cube map face target.
+    private WebGLTexture? TextureFor(int target, out int face)
+    {
+        face = 0;
+        WebGLTexture? texture;
+        if (target == GL.TEXTURE_2D)
+        {
+            texture = _textures2D[_activeTexture];
+        }
+        else if (Array.IndexOf(CubeFaces, target) is >= 0 and var index)
+        {
+            face = index;
+            texture = _texturesCube[_activeTexture];
+        }
+        else
+        {
+            Error(GL.INVALID_ENUM);
+            return null;
+        }
+
+        if (texture is null)
+        {
+            Error(GL.INVALID_OPERATION);
+        }
+
+        return texture;
+    }
+
+    private WebGLTexture? TextureForParameter(int target)
+    {
+        if (target is not (GL.TEXTURE_2D or GL.TEXTURE_CUBE_MAP))
+        {
+            Error(GL.INVALID_ENUM);
+            return null;
+        }
+
+        var texture = (target == GL.TEXTURE_2D ? _textures2D : _texturesCube)[_activeTexture];
+        if (texture is null)
+        {
+            Error(GL.INVALID_OPERATION);
+        }
+
+        return texture;
+    }
+
+    public void TexParameterf(int target, int pname, float param) => TexParameteri(target, pname, (int)param);
+
+    public void TexParameteri(int target, int pname, int param)
+    {
+        if (TextureForParameter(target) is not { } texture)
+        {
+            return;
+        }
+
+        var valid = pname switch
+        {
+            GL.TEXTURE_MIN_FILTER => param is GL.NEAREST or GL.LINEAR or GL.NEAREST_MIPMAP_NEAREST or GL.LINEAR_MIPMAP_NEAREST or GL.NEAREST_MIPMAP_LINEAR or GL.LINEAR_MIPMAP_LINEAR,
+            GL.TEXTURE_MAG_FILTER => param is GL.NEAREST or GL.LINEAR,
+            GL.TEXTURE_WRAP_S or GL.TEXTURE_WRAP_T => param is GL.REPEAT or GL.CLAMP_TO_EDGE or GL.MIRRORED_REPEAT,
+            _ => false,
+        };
+        if (!valid)
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
+        switch (pname)
+        {
+            case GL.TEXTURE_MIN_FILTER:
+                texture.MinFilter = param;
+                break;
+            case GL.TEXTURE_MAG_FILTER:
+                texture.MagFilter = param;
+                break;
+            case GL.TEXTURE_WRAP_S:
+                texture.WrapS = param;
+                break;
+            default:
+                texture.WrapT = param;
+                break;
+        }
+    }
+
+    public object? GetTexParameter(int target, int pname)
+    {
+        if (TextureForParameter(target) is not { } texture)
+        {
+            return null;
+        }
+
+        switch (pname)
+        {
+            case GL.TEXTURE_MIN_FILTER:
+                return texture.MinFilter;
+            case GL.TEXTURE_MAG_FILTER:
+                return texture.MagFilter;
+            case GL.TEXTURE_WRAP_S:
+                return texture.WrapS;
+            case GL.TEXTURE_WRAP_T:
+                return texture.WrapT;
+            default:
+                Error(GL.INVALID_ENUM);
+                return null;
+        }
+    }
+
+    private static int ChannelsOf(int format) => format switch
+    {
+        GL.RGBA => 4,
+        GL.RGB => 3,
+        GL.LUMINANCE_ALPHA => 2,
+        GL.LUMINANCE or GL.ALPHA => 1,
+        _ => 0,
+    };
+
+    // OpenGL ES 2.0 §3.7.1 with the WebGL 1.0 §5.14.8 checks. Gives the bytes
+    // per pixel of the format and type, or 0 after recording an error.
+    private int CheckImageSpecification(int target, int level, int internalformat, int width, int height, int border, int format, int type, out WebGLTexture? texture, out int face)
+    {
+        texture = TextureFor(target, out face);
+        if (texture is null)
+        {
+            return 0;
+        }
+
+        if (ChannelsOf(format) == 0 || type is not (GL.UNSIGNED_BYTE or GL.UNSIGNED_SHORT_5_6_5 or GL.UNSIGNED_SHORT_4_4_4_4 or GL.UNSIGNED_SHORT_5_5_5_1))
+        {
+            Error(GL.INVALID_ENUM);
+            return 0;
+        }
+
+        if (level < 0 || level > MaxLevel || width < 0 || height < 0 || width > MaxSize >> level || height > MaxSize >> level || border != 0
+            || (target != GL.TEXTURE_2D && width != height) || ChannelsOf(internalformat) == 0)
+        {
+            Error(GL.INVALID_VALUE);
+            return 0;
+        }
+
+        if (internalformat != format || (type == GL.UNSIGNED_SHORT_5_6_5 && format != GL.RGB)
+            || (type is GL.UNSIGNED_SHORT_4_4_4_4 or GL.UNSIGNED_SHORT_5_5_5_1 && format != GL.RGBA))
+        {
+            Error(GL.INVALID_OPERATION);
+            return 0;
+        }
+
+        // OpenGL ES 2.0 §3.7.1: a level above 0 needs power-of-two sides.
+        if (level > 0 && (!BitOperations.IsPow2(Math.Max(width, 1)) || !BitOperations.IsPow2(Math.Max(height, 1))))
+        {
+            Error(GL.INVALID_VALUE);
+            return 0;
+        }
+
+        return type == GL.UNSIGNED_BYTE ? ChannelsOf(format) : 2;
+    }
+
+    private bool StoreImage(WebGLTexture texture, int face, int level, WebGLImage image)
+    {
+        var lease = _host.Pixels.TryLease(image, (long)image.Width * image.Height * 4);
+        if (lease is null && image.Width * image.Height > 0)
+        {
+            Error(GL.OUT_OF_MEMORY);
+            return false;
+        }
+
+        image.Lease = lease;
+        texture.Faces[face][level]?.Lease?.Release();
+        texture.Faces[face][level] = image;
+        return true;
+    }
+
+    /// <summary><c>texImage2D</c> with an <c>ArrayBufferView</c>, or with null
+    /// pixels when <paramref name="pixels"/> is <see cref="WebGLArrayKind.Unknown"/>.</summary>
+    public void TexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, ReadOnlySpan<byte> pixels, WebGLArrayKind kind)
+    {
+        var bytesPerPixel = CheckImageSpecification(target, level, internalformat, width, height, border, format, type, out var texture, out var face);
+        if (bytesPerPixel == 0)
+        {
+            return;
+        }
+
+        var image = WebGLImage.ForTexture(width, height, format, type);
+        if (kind != WebGLArrayKind.Unknown && !Unpack(pixels, kind, width, height, format, type, bytesPerPixel, image.Color!, width, 0, 0))
+        {
+            return;
+        }
+
+        StoreImage(texture!, face, level, image);
+    }
+
+    public void TexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, ReadOnlySpan<byte> pixels, WebGLArrayKind kind)
+    {
+        if (SubImageTarget(target, level, xoffset, yoffset, width, height, format, type) is not { } image)
+        {
+            return;
+        }
+
+        if (kind == WebGLArrayKind.Unknown)
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        var bytesPerPixel = type == GL.UNSIGNED_BYTE ? ChannelsOf(format) : 2;
+        Unpack(pixels, kind, width, height, format, type, bytesPerPixel, image.Color!, image.Width, xoffset, yoffset);
+    }
+
+    private WebGLImage? SubImageTarget(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type)
+    {
+        if (TextureFor(target, out var face) is not { } texture)
+        {
+            return null;
+        }
+
+        if (ChannelsOf(format) == 0 || type is not (GL.UNSIGNED_BYTE or GL.UNSIGNED_SHORT_5_6_5 or GL.UNSIGNED_SHORT_4_4_4_4 or GL.UNSIGNED_SHORT_5_5_5_1))
+        {
+            Error(GL.INVALID_ENUM);
+            return null;
+        }
+
+        if (level < 0 || level > MaxLevel || width < 0 || height < 0 || xoffset < 0 || yoffset < 0)
+        {
+            Error(GL.INVALID_VALUE);
+            return null;
+        }
+
+        if (texture.Faces[face][level] is not { } image)
+        {
+            Error(GL.INVALID_OPERATION);
+            return null;
+        }
+
+        if (xoffset + width > image.Width || yoffset + height > image.Height)
+        {
+            Error(GL.INVALID_VALUE);
+            return null;
+        }
+
+        // WebGL 1.0 §5.14.8: the format and type must match the image's.
+        if (format != image.Format || type != image.Type)
+        {
+            Error(GL.INVALID_OPERATION);
+            return null;
+        }
+
+        return image;
+    }
+
+    private bool Unpack(ReadOnlySpan<byte> source, WebGLArrayKind kind, int width, int height, int format, int type, int bytesPerPixel, byte[] target, int targetWidth, int x0, int y0)
+    {
+        var expected = type == GL.UNSIGNED_BYTE ? kind is WebGLArrayKind.Uint8 or WebGLArrayKind.Uint8Clamped : kind == WebGLArrayKind.Uint16;
+        if (!expected)
+        {
+            Error(GL.INVALID_OPERATION);
+            return false;
+        }
+
+        if (width == 0 || height == 0)
+        {
+            return true;
+        }
+
+        var rowBytes = width * bytesPerPixel;
+        var stride = Align(rowBytes, Gl.UnpackAlignment);
+        if ((long)stride * (height - 1) + rowBytes > source.Length)
+        {
+            Error(GL.INVALID_OPERATION);
+            return false;
+        }
+
+        Span<byte> rgba = stackalloc byte[4];
+        for (var row = 0; row < height; row++)
+        {
+            var sourceRow = Gl.UnpackFlipY ? height - 1 - row : row;
+            for (var x = 0; x < width; x++)
+            {
+                Decode(source.Slice(sourceRow * stride + x * bytesPerPixel, bytesPerPixel), format, type, rgba);
+                if (Gl.UnpackPremultiplyAlpha)
+                {
+                    Premultiply(rgba);
+                }
+
+                rgba.CopyTo(target.AsSpan(((y0 + row) * targetWidth + x0 + x) * 4));
+            }
+        }
+
+        return true;
+    }
+
+    private static int Align(int value, int alignment) => (value + alignment - 1) / alignment * alignment;
+
+    private static void Premultiply(Span<byte> rgba)
+    {
+        for (var c = 0; c < 3; c++)
+        {
+            rgba[c] = (byte)((rgba[c] * rgba[3] + 127) / 255);
+        }
+    }
+
+    // One source pixel as the RGBA that sampling reads (OpenGL ES 2.0 table 3.12).
+    private static void Decode(ReadOnlySpan<byte> pixel, int format, int type, Span<byte> rgba)
+    {
+        if (type != GL.UNSIGNED_BYTE)
+        {
+            var v = pixel[0] | pixel[1] << 8;
+            (rgba[0], rgba[1], rgba[2], rgba[3]) = type switch
+            {
+                GL.UNSIGNED_SHORT_5_6_5 => (Scale(v >> 11, 31), Scale(v >> 5 & 63, 63), Scale(v & 31, 31), (byte)255),
+                GL.UNSIGNED_SHORT_4_4_4_4 => (Scale(v >> 12, 15), Scale(v >> 8 & 15, 15), Scale(v >> 4 & 15, 15), Scale(v & 15, 15)),
+                _ => (Scale(v >> 11, 31), Scale(v >> 6 & 31, 31), Scale(v >> 1 & 31, 31), (byte)((v & 1) * 255)),
+            };
+            return;
+        }
+
+        (rgba[0], rgba[1], rgba[2], rgba[3]) = format switch
+        {
+            GL.RGBA => (pixel[0], pixel[1], pixel[2], pixel[3]),
+            GL.RGB => (pixel[0], pixel[1], pixel[2], (byte)255),
+            GL.LUMINANCE_ALPHA => (pixel[0], pixel[0], pixel[0], pixel[1]),
+            GL.LUMINANCE => (pixel[0], pixel[0], pixel[0], (byte)255),
+            _ => ((byte)0, (byte)0, (byte)0, pixel[0]),
+        };
+    }
+
+    private static byte Scale(int value, int max) => (byte)((value * 255 + max / 2) / max);
+
+    // A straight-alpha RGBA color as the format and type store it.
+    private static void Encode(Span<byte> rgba, int format, int type)
+    {
+        (rgba[0], rgba[1], rgba[2], rgba[3]) = format switch
+        {
+            GL.RGB or GL.LUMINANCE => (rgba[0], format == GL.LUMINANCE ? rgba[0] : rgba[1], format == GL.LUMINANCE ? rgba[0] : rgba[2], (byte)255),
+            GL.LUMINANCE_ALPHA => (rgba[0], rgba[0], rgba[0], rgba[3]),
+            GL.ALPHA => ((byte)0, (byte)0, (byte)0, rgba[3]),
+            _ => (rgba[0], rgba[1], rgba[2], rgba[3]),
+        };
+        var bits = type switch
+        {
+            GL.UNSIGNED_SHORT_5_6_5 => (5, 6, 5, 8),
+            GL.UNSIGNED_SHORT_4_4_4_4 => (4, 4, 4, 4),
+            GL.UNSIGNED_SHORT_5_5_5_1 => (5, 5, 5, 1),
+            _ => (8, 8, 8, 8),
+        };
+        rgba[0] = Quantize(rgba[0], bits.Item1);
+        rgba[1] = Quantize(rgba[1], bits.Item2);
+        rgba[2] = Quantize(rgba[2], bits.Item3);
+        rgba[3] = Quantize(rgba[3], bits.Item4);
+    }
+
+    private static byte Quantize(byte value, int bits)
+    {
+        if (bits == 8)
+        {
+            return value;
+        }
+
+        var max = (1 << bits) - 1;
+        return Scale((value * max + 127) / 255, max);
+    }
+
+    /// <summary>
+    /// <c>texImage2D</c> with a DOM source: an image, a canvas, an
+    /// <c>ImageBitmap</c>, image data or an <c>OffscreenCanvas</c>, given as
+    /// its straight-alpha pixels. Throws <c>SecurityError</c> for pixels from
+    /// another origin (WebGL 1.0 §4.2).
+    /// </summary>
+    public void TexImage2D(int target, int level, int internalformat, int format, int type, DecodedImage? source, bool originClean)
+    {
+        if (!originClean)
+        {
+            throw DomException.Create("SecurityError", "The image holds content from another origin.");
+        }
+
+        var (width, height) = (source?.Width ?? 0, source?.Height ?? 0);
+        if (CheckImageSpecification(target, level, internalformat, width, height, 0, format, type, out var texture, out var face) == 0)
+        {
+            return;
+        }
+
+        var image = WebGLImage.ForTexture(width, height, format, type);
+        if (source is not null)
+        {
+            CopyFrom(source, image.Color!, width, 0, 0, format, type);
+        }
+
+        StoreImage(texture!, face, level, image);
+    }
+
+    public void TexSubImage2D(int target, int level, int xoffset, int yoffset, int format, int type, DecodedImage? source, bool originClean)
+    {
+        if (!originClean)
+        {
+            throw DomException.Create("SecurityError", "The image holds content from another origin.");
+        }
+
+        var (width, height) = (source?.Width ?? 0, source?.Height ?? 0);
+        if (SubImageTarget(target, level, xoffset, yoffset, width, height, format, type) is { } image && source is not null)
+        {
+            CopyFrom(source, image.Color!, image.Width, xoffset, yoffset, format, type);
+        }
+    }
+
+    // WebGL 1.0 §5.14.8: the first source row is the top of a DOM image,
+    // unless UNPACK_FLIP_Y_WEBGL is set.
+    private void CopyFrom(DecodedImage source, byte[] target, int targetWidth, int x0, int y0, int format, int type)
+    {
+        using var reader = source.BorrowPixels();
+        var pixels = reader.Pixels.Span;
+        Span<byte> rgba = stackalloc byte[4];
+        for (var row = 0; row < source.Height; row++)
+        {
+            var sourceRow = Gl.UnpackFlipY ? source.Height - 1 - row : row;
+            for (var x = 0; x < source.Width; x++)
+            {
+                pixels.Slice((sourceRow * source.Width + x) * 4, 4).CopyTo(rgba);
+                if (Gl.UnpackPremultiplyAlpha)
+                {
+                    Premultiply(rgba);
+                }
+
+                Encode(rgba, format, type);
+                rgba.CopyTo(target.AsSpan(((y0 + row) * targetWidth + x0 + x) * 4));
+            }
+        }
+    }
+
+    public void CompressedTexImage2D(int target, int level, int internalformat, int width, int height, int border) => Error(GL.INVALID_ENUM);
+
+    public void CompressedTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format) => Error(GL.INVALID_ENUM);
+
+    public void GenerateMipmap(int target)
+    {
+        if (TextureForParameter(target) is not { } texture)
+        {
+            return;
+        }
+
+        var faces = texture.Faces;
+        foreach (var levels in faces)
+        {
+            if (levels[0] is not { } base0 || !BitOperations.IsPow2(Math.Max(base0.Width, 1)) || !BitOperations.IsPow2(Math.Max(base0.Height, 1))
+                || base0.Width != faces[0][0]!.Width || base0.Format != faces[0][0]!.Format)
+            {
+                Error(GL.INVALID_OPERATION);
+                return;
+            }
+        }
+
+        foreach (var levels in faces)
+        {
+            var level = 0;
+            while (levels[level] is { } parent && (parent.Width > 1 || parent.Height > 1))
+            {
+                var (width, height) = (Math.Max(1, parent.Width / 2), Math.Max(1, parent.Height / 2));
+                var child = WebGLImage.ForTexture(width, height, parent.Format, parent.Type);
+                var (color, source) = (child.Color!, parent.Color!);
+                for (var y = 0; y < height; y++)
+                {
+                    for (var x = 0; x < width; x++)
+                    {
+                        for (var c = 0; c < 4; c++)
+                        {
+                            var (x0, y0) = (Math.Min(2 * x, parent.Width - 1), Math.Min(2 * y, parent.Height - 1));
+                            var (x1, y1) = (Math.Min(2 * x + 1, parent.Width - 1), Math.Min(2 * y + 1, parent.Height - 1));
+                            var sum = source[(y0 * parent.Width + x0) * 4 + c] + source[(y0 * parent.Width + x1) * 4 + c]
+                                + source[(y1 * parent.Width + x0) * 4 + c] + source[(y1 * parent.Width + x1) * 4 + c];
+                            color[(y * width + x) * 4 + c] = (byte)((sum + 2) / 4);
+                        }
+                    }
+                }
+
+                level++;
+                if (!StoreImage(texture, Array.IndexOf(faces, levels), level, child))
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    public void CopyTexImage2D(int target, int level, int internalformat, int x, int y, int width, int height, int border)
+    {
+        if (CheckImageSpecification(target, level, internalformat, width, height, border, internalformat, GL.UNSIGNED_BYTE, out var texture, out var face) == 0)
+        {
+            return;
+        }
+
+        if (ReadSource(internalformat) is not { } source)
+        {
+            return;
+        }
+
+        if (FeedsBack(texture!, face, level))
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        var image = WebGLImage.ForTexture(width, height, internalformat, GL.UNSIGNED_BYTE);
+        CopyRegion(source, x, y, width, height, image, 0, 0);
+        StoreImage(texture!, face, level, image);
+    }
+
+    public void CopyTexSubImage2D(int target, int level, int xoffset, int yoffset, int x, int y, int width, int height)
+    {
+        if (TextureFor(target, out var face) is not { } texture)
+        {
+            return;
+        }
+
+        if (level < 0 || level > MaxLevel || width < 0 || height < 0 || xoffset < 0 || yoffset < 0)
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        if (texture.Faces[face][level] is not { } image)
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        if (xoffset + width > image.Width || yoffset + height > image.Height)
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        if (ReadSource(image.Format) is not { } source)
+        {
+            return;
+        }
+
+        if (FeedsBack(texture, face, level))
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        CopyRegion(source, x, y, width, height, image, xoffset, yoffset);
+    }
+
+    // The color image a copy reads, after the framebuffer and format checks
+    // of OpenGL ES 2.0 §3.7.2.
+    private WebGLImage? ReadSource(int format)
+    {
+        if (!FramebufferComplete())
+        {
+            return null;
+        }
+
+        if (ColorTarget() is not { } source)
+        {
+            Error(GL.INVALID_OPERATION);
+            return null;
+        }
+
+        if (format is GL.RGBA or GL.ALPHA or GL.LUMINANCE_ALPHA && !source.HasAlpha)
+        {
+            Error(GL.INVALID_OPERATION);
+            return null;
+        }
+
+        return source;
+    }
+
+    private bool FeedsBack(WebGLTexture texture, int face, int level) =>
+        _framebuffer is { } framebuffer && framebuffer.Attachments.TryGetValue(GL.COLOR_ATTACHMENT0, out var attachment)
+        && attachment is WebGLAttachment.Texture { Tex: var attached, Face: var attachedFace, Level: var attachedLevel }
+        && attached == texture && attachedFace == face && attachedLevel == level;
+
+    // WebGL 1.0 §5.14.8: pixels outside the framebuffer copy as zero.
+    private static void CopyRegion(WebGLImage source, int x, int y, int width, int height, WebGLImage target, int x0, int y0)
+    {
+        Span<byte> rgba = stackalloc byte[4];
+        for (var row = 0; row < height; row++)
+        {
+            for (var column = 0; column < width; column++)
+            {
+                var (sx, sy) = (x + column, y + row);
+                if (sx >= 0 && sy >= 0 && sx < source.Width && sy < source.Height)
+                {
+                    source.Color.AsSpan((sy * source.Width + sx) * 4, 4).CopyTo(rgba);
+                }
+                else
+                {
+                    rgba.Clear();
+                }
+
+                Encode(rgba, target.Format, target.Type);
+                rgba.CopyTo(target.Color.AsSpan(((y0 + row) * target.Width + x0 + column) * 4));
+            }
+        }
+    }
+
+    // Renderbuffers (WebGL 1.0 §5.14.7).
+    public WebGLRenderbuffer CreateRenderbuffer() => new(this);
+
+    public void BindRenderbuffer(int target, WebGLRenderbuffer? renderbuffer)
+    {
+        if (!Live(renderbuffer))
+        {
+            return;
+        }
+
+        if (target != GL.RENDERBUFFER)
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
+        if (renderbuffer is not null)
+        {
+            renderbuffer.EverBound = true;
+        }
+
+        _renderbuffer = renderbuffer;
+    }
+
+    public void RenderbufferStorage(int target, int internalformat, int width, int height)
+    {
+        if (target != GL.RENDERBUFFER || internalformat is not (GL.RGBA4 or GL.RGB565 or GL.RGB5_A1 or GL.DEPTH_COMPONENT16 or GL.STENCIL_INDEX8 or GL.DEPTH_STENCIL))
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
+        if (_renderbuffer is not { } renderbuffer)
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        if (width < 0 || height < 0 || width > MaxSize || height > MaxSize)
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        var image = WebGLImage.ForRenderbuffer(width, height, internalformat);
+        var lease = _host.Pixels.TryLease(image, (long)width * height * 4);
+        if (lease is null && width * height > 0)
+        {
+            Error(GL.OUT_OF_MEMORY);
+            return;
+        }
+
+        image.Lease = lease;
+        renderbuffer.Image?.Lease?.Release();
+        renderbuffer.Image = image;
+        renderbuffer.InternalFormat = internalformat;
+    }
+
+    public object? GetRenderbufferParameter(int target, int pname)
+    {
+        if (target != GL.RENDERBUFFER)
+        {
+            Error(GL.INVALID_ENUM);
+            return null;
+        }
+
+        if (_renderbuffer is not { } renderbuffer)
+        {
+            Error(GL.INVALID_OPERATION);
+            return null;
+        }
+
+        var format = renderbuffer.InternalFormat;
+        var (r, g, b, a, depth, stencil) = format switch
+        {
+            GL.RGBA4 => (4, 4, 4, 4, 0, 0),
+            GL.RGB565 => (5, 6, 5, 0, 0, 0),
+            GL.RGB5_A1 => (5, 5, 5, 1, 0, 0),
+            GL.DEPTH_COMPONENT16 => (0, 0, 0, 0, 16, 0),
+            GL.STENCIL_INDEX8 => (0, 0, 0, 0, 0, 8),
+            _ => (0, 0, 0, 0, 24, 8),
+        };
+        switch (pname)
+        {
+            case GL.RENDERBUFFER_WIDTH:
+                return renderbuffer.Image?.Width ?? 0;
+            case GL.RENDERBUFFER_HEIGHT:
+                return renderbuffer.Image?.Height ?? 0;
+            case GL.RENDERBUFFER_INTERNAL_FORMAT:
+                return format;
+            case GL.RENDERBUFFER_RED_SIZE:
+                return renderbuffer.Image is null ? 0 : r;
+            case GL.RENDERBUFFER_GREEN_SIZE:
+                return renderbuffer.Image is null ? 0 : g;
+            case GL.RENDERBUFFER_BLUE_SIZE:
+                return renderbuffer.Image is null ? 0 : b;
+            case GL.RENDERBUFFER_ALPHA_SIZE:
+                return renderbuffer.Image is null ? 0 : a;
+            case GL.RENDERBUFFER_DEPTH_SIZE:
+                return renderbuffer.Image is null ? 0 : depth;
+            case GL.RENDERBUFFER_STENCIL_SIZE:
+                return renderbuffer.Image is null ? 0 : stencil;
+            default:
+                Error(GL.INVALID_ENUM);
+                return null;
+        }
+    }
+
+    public void DeleteRenderbuffer(WebGLRenderbuffer? renderbuffer)
+    {
+        if (!Owns(renderbuffer) || renderbuffer is null || renderbuffer.Deleted)
+        {
+            return;
+        }
+
+        renderbuffer.Deleted = true;
+        if (_renderbuffer == renderbuffer)
+        {
+            _renderbuffer = null;
+        }
+
+        Detach(renderbuffer);
+        renderbuffer.Image?.Lease?.Release();
+    }
+
+    public bool IsRenderbuffer(WebGLRenderbuffer? renderbuffer) => renderbuffer is { Deleted: false, EverBound: true } && ReferenceEquals(renderbuffer.Context, this);
+
+    // Framebuffers (WebGL 1.0 §5.14.6).
+    public WebGLFramebuffer CreateFramebuffer() => new(this);
+
+    public void BindFramebuffer(int target, WebGLFramebuffer? framebuffer)
+    {
+        if (!Live(framebuffer))
+        {
+            return;
+        }
+
+        if (target != GL.FRAMEBUFFER)
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
+        if (framebuffer is not null)
+        {
+            framebuffer.EverBound = true;
+        }
+
+        _framebuffer = framebuffer;
+    }
+
+    public void DeleteFramebuffer(WebGLFramebuffer? framebuffer)
+    {
+        if (!Owns(framebuffer) || framebuffer is null || framebuffer.Deleted)
+        {
+            return;
+        }
+
+        framebuffer.Deleted = true;
+        if (_framebuffer == framebuffer)
+        {
+            _framebuffer = null;
+        }
+    }
+
+    public bool IsFramebuffer(WebGLFramebuffer? framebuffer) => framebuffer is { Deleted: false, EverBound: true } && ReferenceEquals(framebuffer.Context, this);
+
+    // Deleting an object detaches it from the bound framebuffer.
+    private void Detach(WebGLObject value)
+    {
+        if (_framebuffer is not { } framebuffer)
+        {
+            return;
+        }
+
+        foreach (var (point, attachment) in framebuffer.Attachments.ToList())
+        {
+            if (attachment.Object == value)
+            {
+                framebuffer.Attachments.Remove(point);
+            }
+        }
+    }
+
+    private static bool IsAttachmentPoint(int attachment) =>
+        attachment is GL.COLOR_ATTACHMENT0 or GL.DEPTH_ATTACHMENT or GL.STENCIL_ATTACHMENT or GL.DEPTH_STENCIL_ATTACHMENT;
+
+    private WebGLFramebuffer? AttachmentTarget(int target, int attachment)
+    {
+        if (target != GL.FRAMEBUFFER || !IsAttachmentPoint(attachment))
+        {
+            Error(GL.INVALID_ENUM);
+            return null;
+        }
+
+        if (_framebuffer is null)
+        {
+            Error(GL.INVALID_OPERATION);
+        }
+
+        return _framebuffer;
+    }
+
+    public void FramebufferRenderbuffer(int target, int attachment, int renderbuffertarget, WebGLRenderbuffer? renderbuffer)
+    {
+        if (!Live(renderbuffer) || AttachmentTarget(target, attachment) is not { } framebuffer)
+        {
+            return;
+        }
+
+        if (renderbuffertarget != GL.RENDERBUFFER)
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
+        SetAttachment(framebuffer, attachment, renderbuffer is null ? null : new WebGLAttachment.Renderbuffer(renderbuffer));
+    }
+
+    public void FramebufferTexture2D(int target, int attachment, int textarget, WebGLTexture? texture, int level)
+    {
+        if (!Live(texture) || AttachmentTarget(target, attachment) is not { } framebuffer)
+        {
+            return;
+        }
+
+        var face = textarget == GL.TEXTURE_2D ? 0 : Array.IndexOf(CubeFaces, textarget);
+        if (face < 0)
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
+        if (texture is not null && level != 0)
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        if (texture is not null && texture.Target != (textarget == GL.TEXTURE_2D ? GL.TEXTURE_2D : GL.TEXTURE_CUBE_MAP))
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        SetAttachment(framebuffer, attachment, texture is null ? null : new WebGLAttachment.Texture(texture, face, level));
+    }
+
+    private static void SetAttachment(WebGLFramebuffer framebuffer, int attachment, WebGLAttachment? value)
+    {
+        if (value is null)
+        {
+            framebuffer.Attachments.Remove(attachment);
+        }
+        else
+        {
+            framebuffer.Attachments[attachment] = value;
+        }
+    }
+
+    public object? GetFramebufferAttachmentParameter(int target, int attachment, int pname)
+    {
+        if (AttachmentTarget(target, attachment) is not { } framebuffer)
+        {
+            return null;
+        }
+
+        framebuffer.Attachments.TryGetValue(attachment, out var value);
+        switch (pname)
+        {
+            case GL.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE:
+                return value switch
+                {
+                    WebGLAttachment.Renderbuffer => GL.RENDERBUFFER,
+                    WebGLAttachment.Texture => GL.TEXTURE,
+                    _ => GL.NONE,
+                };
+            case GL.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME when value is not null:
+                return value.Object;
+            case GL.FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL when value is WebGLAttachment.Texture texture:
+                return texture.Level;
+            case GL.FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE when value is WebGLAttachment.Texture texture:
+                return texture.Tex.Target == GL.TEXTURE_CUBE_MAP ? CubeFaces[texture.Face] : 0;
+            default:
+                Error(value is null ? GL.INVALID_OPERATION : GL.INVALID_ENUM);
+                return null;
+        }
+    }
+
+    public int CheckFramebufferStatus(int target)
+    {
+        if (target != GL.FRAMEBUFFER)
+        {
+            Error(GL.INVALID_ENUM);
+            return 0;
+        }
+
+        return _framebuffer is null ? GL.FRAMEBUFFER_COMPLETE : Status(_framebuffer);
+    }
+
+    // OpenGL ES 2.0 §4.4.5 with the WebGL 1.0 §6.6 rules for DEPTH_STENCIL.
+    private static int Status(WebGLFramebuffer framebuffer)
+    {
+        var attachments = framebuffer.Attachments;
+        if (attachments.Count == 0)
+        {
+            return GL.FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT;
+        }
+
+        if (attachments.ContainsKey(GL.DEPTH_STENCIL_ATTACHMENT) && (attachments.ContainsKey(GL.DEPTH_ATTACHMENT) || attachments.ContainsKey(GL.STENCIL_ATTACHMENT))
+            || attachments.ContainsKey(GL.DEPTH_ATTACHMENT) && attachments.ContainsKey(GL.STENCIL_ATTACHMENT))
+        {
+            return GL.FRAMEBUFFER_UNSUPPORTED;
+        }
+
+        (int Width, int Height)? size = null;
+        foreach (var (point, attachment) in attachments)
+        {
+            if (attachment.Image is not { Width: > 0, Height: > 0 } image)
+            {
+                return GL.FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+            }
+
+            var fits = point switch
+            {
+                GL.COLOR_ATTACHMENT0 => attachment is WebGLAttachment.Texture
+                    ? image.Format is GL.RGBA or GL.RGB
+                    : image.Format is GL.RGBA4 or GL.RGB565 or GL.RGB5_A1,
+                GL.DEPTH_ATTACHMENT => image.Format == GL.DEPTH_COMPONENT16,
+                GL.STENCIL_ATTACHMENT => image.Format == GL.STENCIL_INDEX8,
+                _ => image.Format == GL.DEPTH_STENCIL,
+            };
+            if (!fits)
+            {
+                return GL.FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+            }
+
+            if (size is { } known && known != (image.Width, image.Height))
+            {
+                return GL.FRAMEBUFFER_INCOMPLETE_DIMENSIONS;
+            }
+
+            size = (image.Width, image.Height);
+        }
+
+        return GL.FRAMEBUFFER_COMPLETE;
+    }
+
+    private bool FramebufferComplete()
+    {
+        if (_framebuffer is not null && Status(_framebuffer) != GL.FRAMEBUFFER_COMPLETE)
+        {
+            Error(GL.INVALID_FRAMEBUFFER_OPERATION);
+            return false;
+        }
+
+        return true;
+    }
+
+    private WebGLImage? ColorTarget() => _framebuffer is null
+        ? _drawingBuffer?.Pixels
+        : _framebuffer.Attachments.TryGetValue(GL.COLOR_ATTACHMENT0, out var attachment) ? attachment.Image : null;
+
+    private float[]? DepthTarget() => _framebuffer is null
+        ? _drawingBuffer?.Pixels?.Depth
+        : (_framebuffer.Attachments.GetValueOrDefault(GL.DEPTH_ATTACHMENT) ?? _framebuffer.Attachments.GetValueOrDefault(GL.DEPTH_STENCIL_ATTACHMENT))?.Image?.Depth;
+
+    private byte[]? StencilTarget() => _framebuffer is null
+        ? _drawingBuffer?.Pixels?.Stencil
+        : (_framebuffer.Attachments.GetValueOrDefault(GL.STENCIL_ATTACHMENT) ?? _framebuffer.Attachments.GetValueOrDefault(GL.DEPTH_STENCIL_ATTACHMENT))?.Image?.Stencil;
+
+    private (int Width, int Height) TargetSize() => _framebuffer is null
+        ? (DrawingBufferWidth, DrawingBufferHeight)
+        : _framebuffer.Attachments.Values.Select(static a => a.Image).OfType<WebGLImage>().Select(static i => (i.Width, i.Height)).FirstOrDefault();
+
+    /// <summary>
+    /// <c>readPixels</c> (WebGL 1.0 §5.14.12): RGBA and UNSIGNED_BYTE into a
+    /// <c>Uint8Array</c>, rows from the bottom. Pixels outside the framebuffer
+    /// leave the destination as it was.
+    /// </summary>
+    public void ReadPixels(int x, int y, int width, int height, int format, int type, Span<byte> pixels, WebGLArrayKind kind)
+    {
+        if (kind == WebGLArrayKind.Unknown || width < 0 || height < 0)
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        if (format is not (GL.ALPHA or GL.RGB or GL.RGBA) || type is not (GL.UNSIGNED_BYTE or GL.UNSIGNED_SHORT_5_6_5 or GL.UNSIGNED_SHORT_4_4_4_4 or GL.UNSIGNED_SHORT_5_5_5_1 or GL.FLOAT))
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
+        if (format != GL.RGBA || type != GL.UNSIGNED_BYTE || kind != WebGLArrayKind.Uint8)
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        if (!FramebufferComplete())
+        {
+            return;
+        }
+
+        if (ColorTarget() is not { } source)
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        var stride = Align(width * 4, Gl.PackAlignment);
+        if (width > 0 && height > 0 && (long)stride * (height - 1) + width * 4 > pixels.Length)
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        var opaque = _framebuffer is null && !Attributes.Alpha;
+        for (var row = 0; row < height; row++)
+        {
+            var sy = y + row;
+            if (sy < 0 || sy >= source.Height)
+            {
+                continue;
+            }
+
+            for (var column = 0; column < width; column++)
+            {
+                var sx = x + column;
+                if (sx < 0 || sx >= source.Width)
+                {
+                    continue;
+                }
+
+                var target = pixels.Slice(row * stride + column * 4, 4);
+                source.Color.AsSpan((sy * source.Width + sx) * 4, 4).CopyTo(target);
+                if (opaque)
+                {
+                    target[3] = 255;
+                }
+            }
+        }
+    }
+}

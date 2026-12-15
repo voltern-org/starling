@@ -43,6 +43,9 @@ public sealed record LoadedMedia(double Duration)
     /// <summary>The decoded audio track, or null when the resource has none.</summary>
     public DecodedAudio? Audio { get; init; }
 
+    /// <summary>The decoded video track, or null when the resource has none.</summary>
+    public DecodedVideo? Video { get; init; }
+
     /// <summary>The video track's width in pixels, or 0 without video.</summary>
     public int VideoWidth { get; init; }
 
@@ -171,8 +174,9 @@ public static class HtmlMediaElements
 
         public List<(double Start, double End)> Played { get; } = [];
 
-        // The frame clock time from which playback advances, or null while not potentially playing.
-        public double? ClockBase { get; set; }
+        // The frame clock time and media position from which playback advances, or null while not potentially
+        // playing. Positions derive from this anchor, not from a sum of frame steps, so they do not drift.
+        public (double Ms, double Position)? Clock { get; set; }
 
         public double LastTimeUpdateMs { get; set; }
     }
@@ -317,9 +321,15 @@ public static class HtmlMediaElements
                 continue;
             }
 
-            var start = state.ClockBase ?? nowMs;
-            state.ClockBase = nowMs;
-            var next = Math.Clamp(state.Position + ((nowMs - start) / 1000 * state.PlaybackRate), 0, media.Duration);
+            if (state.Clock is not var (clockMs, clockPosition))
+            {
+                state.Clock = (nowMs, state.Position);
+                continue;
+            }
+
+            // Whole microseconds, so frame times with a fractional origin give exact whole-millisecond steps.
+            var elapsed = Math.Round(nowMs - clockMs, 3) / 1000;
+            var next = Math.Clamp(clockPosition + (elapsed * state.PlaybackRate), 0, media.Duration);
             if (next == state.Position)
             {
                 continue;
@@ -539,7 +549,7 @@ public static class HtmlMediaElements
             }
 
             state.Seeking = false;
-            state.ClockBase = null;
+            state.Clock = null;
             host.Playing.Remove(element);
             if (state.Position != 0)
             {
@@ -746,6 +756,11 @@ public static class HtmlMediaElements
         }
 
         state.PlaybackRate = rate;
+        if (state.Clock is not null && HostOf(element) is { } host)
+        {
+            state.Clock = (host.NowMs, state.Position);
+        }
+
         QueueIfHosted(element, "ratechange");
     }
 
@@ -874,7 +889,7 @@ public static class HtmlMediaElements
         }
 
         state.Paused = true;
-        state.ClockBase = null;
+        state.Clock = null;
         host.Playing.Remove(element);
         var promises = TakePendingPlay(state);
         host.Tasks.Enqueue(new MediaTask(element, "timeupdate", null));
@@ -895,7 +910,7 @@ public static class HtmlMediaElements
         var target = Math.Clamp(seconds, 0, media.Duration);
         Queue(host, element, "seeking");
         state.Position = target;
-        state.ClockBase = state.ClockBase is null ? null : host.NowMs;
+        state.Clock = state.Clock is null ? null : (host.NowMs, target);
         var generation = state.Generation;
         host.Tasks.Enqueue(new MediaTask(element, "timeupdate", () =>
         {
@@ -913,11 +928,11 @@ public static class HtmlMediaElements
         if (element.HasAttribute("loop"))
         {
             Seek(element, state, host, 0);
-            state.ClockBase = host.NowMs;
+            state.Clock = (host.NowMs, 0);
             return;
         }
 
-        state.ClockBase = null;
+        state.Clock = null;
         host.Playing.Remove(element);
         Queue(host, element, "timeupdate");
         if (!state.Paused)
@@ -975,7 +990,7 @@ public static class HtmlMediaElements
         // Playback starts from the next frame, since the host may have moved the clock since the last one.
         if (IsPotentiallyPlaying(state) && host.Playing.Add(element))
         {
-            state.ClockBase = null;
+            state.Clock = null;
             state.LastTimeUpdateMs = host.NowMs;
         }
     }

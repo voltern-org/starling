@@ -143,6 +143,7 @@ public sealed class CacheItem
         StatusText = response.StatusText,
         Headers = ImmutableCopy(response.Headers),
         UrlList = response.UrlList,
+        Opaque = response.Opaque,
     };
 
     private static HttpHeaders ImmutableCopy(HttpHeaders headers)

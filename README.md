@@ -46,6 +46,8 @@ The repo includes the Six Labors license key that Release builds need. See [buil
 - [Audio and video elements](docs/media.md) and [media capabilities](docs/media-capabilities.md)
 - [Media capture](docs/media-capture.md)
 - [Encrypted media](docs/encrypted-media.md)
+- [Permissions Policy for frames](docs/permissions-policy.md)
+- [WebGL](docs/webgl.md)
 - [Roadmap](docs/roadmap.md)
 
 ## Contributing

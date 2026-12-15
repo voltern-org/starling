@@ -203,7 +203,7 @@ internal static class Program
         var allowLocalFiles = AllowLocalFilesOption();
         var isolate = new Option<bool>("--isolate")
         {
-            Description = "Render in a separate worker process. A crash, hang or full heap ends only the worker.",
+            Description = "Render in a separate worker process. A crash or hang ends only the worker.",
         };
         var timeout = new Option<long?>("--timeout")
         {
@@ -502,12 +502,24 @@ internal static class Program
     private static async Task<int> Render(RenderJobRequest job, RenderIsolation? isolation, string input, CancellationToken ct)
     {
         ProgramStatus.Write(ProgramStatus.Working($"Rendering {input}"));
+        var files = 0;
+        RenderedFile? last = null;
+        ValueTask Print(RenderedFile file)
+        {
+            Console.WriteLine(job.Frames > 1
+                ? $"rendered {file.Path} ({file.Width}x{file.Height}) @ t={file.TimeMs}ms"
+                : $"rendered {file.Path} ({file.Width}x{file.Height})");
+            files++;
+            last = file;
+            return ValueTask.CompletedTask;
+        }
+
         try
         {
             var result = isolation is null
-                ? await RenderJob.RunAsync(new StarlingEngine(loggerFactory: s_loggerFactory), job, ct)
-                : await IsolatedRender.RunAsync(RenderWorkerCommand.ForThisProcess(), job, isolation, ct);
-            return result.Match(completed => Rendered(job, completed), failed => RenderFailed(failed.Message));
+                ? await RenderJob.RunAsync(new StarlingEngine(loggerFactory: s_loggerFactory), job, Print, ct)
+                : await IsolatedRender.RunAsync(RenderWorkerCommand.ForThisProcess(), job, isolation, Print, ct);
+            return result.Match(completed => Rendered(job, completed, files, last!), failed => RenderFailed(failed.Message));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -521,25 +533,17 @@ internal static class Program
         }
     }
 
-    private static int Rendered(RenderJobRequest job, RenderJobCompleted completed)
+    private static int Rendered(RenderJobRequest job, RenderJobCompleted completed, int files, RenderedFile last)
     {
         string done;
         if (job.Frames > 1)
         {
-            foreach (var file in completed.Files)
-            {
-                Console.WriteLine($"rendered {file.Path} ({file.Width}x{file.Height}) @ t={file.TimeMs}ms");
-            }
-
-            var last = completed.Files[^1];
-            Console.WriteLine($"wrote {completed.Files.Length} frames ({last.Width}x{last.Height}) step={job.FrameStepMs}ms.");
-            done = $"Rendered {completed.Files.Length} frames ({last.Width}x{last.Height})";
+            Console.WriteLine($"wrote {files} frames ({last.Width}x{last.Height}) step={job.FrameStepMs}ms.");
+            done = $"Rendered {files} frames ({last.Width}x{last.Height})";
         }
         else
         {
-            var file = completed.Files[0];
-            Console.WriteLine($"rendered {file.Path} ({file.Width}x{file.Height})");
-            done = $"Rendered {file.Path} ({file.Width}x{file.Height})";
+            done = $"Rendered {last.Path} ({last.Width}x{last.Height})";
         }
 
         // The picture of an error page is still written, but scripts must see that the page was not found.

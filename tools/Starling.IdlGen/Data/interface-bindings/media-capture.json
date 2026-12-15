@@ -1,25 +1,86 @@
 {
   "name": "MediaCapture",
-  "namespaces": ["Starling.Html.MediaCapture"],
+  "namespaces": [
+    "Starling.Html.MediaCapture"
+  ],
   "interfaces": [
-    { "name": "MediaStream", "implementation": "MediaStream", "parent": "EventTarget", "allowMissingParent": true },
-    { "name": "MediaStreamTrack", "implementation": "Starling.Html.MediaCapture.MediaStreamTrack", "parent": "EventTarget", "allowMissingParent": true },
-    { "name": "CanvasCaptureMediaStreamTrack", "implementation": "CanvasCaptureMediaStreamTrack" },
-    { "name": "ImageCapture", "implementation": "ImageCapture" }
+    {
+      "name": "MediaStream",
+      "implementation": "MediaStream",
+      "parent": "EventTarget",
+      "allowMissingParent": true
+    },
+    {
+      "name": "MediaStreamTrack",
+      "implementation": "Starling.Html.MediaCapture.MediaStreamTrack",
+      "parent": "EventTarget",
+      "allowMissingParent": true
+    },
+    {
+      "name": "CanvasCaptureMediaStreamTrack",
+      "implementation": "CanvasCaptureMediaStreamTrack"
+    },
+    {
+      "name": "ImageCapture",
+      "implementation": "ImageCapture"
+    },
+    {
+      "name": "MediaDevices",
+      "implementation": "MediaDevices",
+      "parent": "EventTarget",
+      "allowMissingParent": true
+    },
+    {
+      "name": "MediaDeviceInfo",
+      "implementation": "MediaDeviceInfo"
+    },
+    {
+      "name": "InputDeviceInfo",
+      "implementation": "InputDeviceInfo"
+    }
   ],
   "extensions": [
-    { "interface": "HTMLCanvasElement", "members": ["captureStream"] }
+    {
+      "interface": "HTMLCanvasElement",
+      "members": [
+        "captureStream"
+      ]
+    },
+    {
+      "interface": "Navigator",
+      "members": [
+        "mediaDevices"
+      ]
+    }
   ],
   "associatedDocumentConstructors": [],
   "escapeHatches": [
     "HTMLCanvasElement.captureStream",
-    "MediaStream.constructor", "MediaStream.getAudioTracks", "MediaStream.getVideoTracks", "MediaStream.getTracks",
-    "MediaStreamTrack.getCapabilities", "MediaStreamTrack.getConstraints", "MediaStreamTrack.getSettings", "MediaStreamTrack.applyConstraints",
-    "ImageCapture.grabFrame"
+    "MediaStream.constructor",
+    "MediaStream.getAudioTracks",
+    "MediaStream.getVideoTracks",
+    "MediaStream.getTracks",
+    "MediaStreamTrack.getCapabilities",
+    "MediaStreamTrack.getConstraints",
+    "MediaStreamTrack.getSettings",
+    "MediaStreamTrack.applyConstraints",
+    "ImageCapture.grabFrame",
+    "Navigator.mediaDevices",
+    "MediaDevices.enumerateDevices",
+    "MediaDevices.getUserMedia",
+    "MediaDevices.getSupportedConstraints",
+    "InputDeviceInfo.getCapabilities",
+    "MediaDeviceInfo.toJSON"
   ],
   "notImplemented": [
-    "MediaStream.onaddtrack", "MediaStream.onremovetrack",
-    "MediaStreamTrack.onmute", "MediaStreamTrack.onunmute", "MediaStreamTrack.onended",
-    "ImageCapture.takePhoto", "ImageCapture.getPhotoCapabilities", "ImageCapture.getPhotoSettings"
+    "MediaStream.onaddtrack",
+    "MediaStream.onremovetrack",
+    "MediaStreamTrack.onmute",
+    "MediaStreamTrack.onunmute",
+    "MediaStreamTrack.onended",
+    "ImageCapture.takePhoto",
+    "ImageCapture.getPhotoCapabilities",
+    "ImageCapture.getPhotoSettings",
+    "MediaDevices.ondevicechange"
   ]
 }

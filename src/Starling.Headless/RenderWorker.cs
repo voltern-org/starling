@@ -29,7 +29,13 @@ internal static class RenderWorker
         Console.SetOut(Console.Error);
 
         var hello = await IpcFraming.ReadAsync(input, ct);
-        if (hello is not { Kind: IpcMessageKind.Hello })
+        if (hello is null)
+        {
+            // The supervisor stopped before the job started.
+            return Program.ExitCanceled;
+        }
+
+        if (hello.Kind != IpcMessageKind.Hello)
         {
             await Console.Error.WriteLineAsync("error: render worker expected a hello message.");
             return 1;
@@ -56,7 +62,11 @@ internal static class RenderWorker
         Result<RenderJobCompleted, RenderJobFailed> result;
         try
         {
-            result = await RenderJob.RunAsync(new StarlingEngine(loggerFactory: loggerFactory), renderJob, job.Token);
+            result = await RenderJob.RunAsync(
+                new StarlingEngine(loggerFactory: loggerFactory),
+                renderJob,
+                file => IpcFraming.WriteAsync(output, IpcFraming.CreateEnvelope(request.MessageId, null, RenderJobKind.File, file), job.Token),
+                job.Token);
         }
         catch (OperationCanceledException) when (job.IsCancellationRequested)
         {

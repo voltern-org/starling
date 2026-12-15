@@ -268,6 +268,7 @@ public static class FetchBinding
                     StatusText = network.StatusText,
                     Headers = network.Headers,
                     UrlList = network.UrlList,
+                    Opaque = network.Opaque,
                 };
                 if (network.Body is { } body)
                 {

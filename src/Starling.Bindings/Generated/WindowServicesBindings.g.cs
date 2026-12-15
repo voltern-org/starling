@@ -66,6 +66,11 @@ internal static partial class WindowServicesBindings
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "mediaCapabilities").MediaCapabilities)));
         IdlInterfaces.Getter(realm, prototype, "maxTouchPoints", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "maxTouchPoints").MaxTouchPoints));
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            IdlInterfaces.Getter(realm, prototype, "serviceWorker", IdlInterfaces.SameObject(thisValue =>
+                NavigatorServiceWorker(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "serviceWorker"), thisValue.AsObject)));
+        }
         IdlInterfaces.Getter(realm, prototype, "appCodeName", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "appCodeName").AppCodeName));
         IdlInterfaces.Getter(realm, prototype, "appName", thisValue =>
@@ -551,6 +556,8 @@ internal static partial class WindowServicesBindings
         self => self.Length, (realm, self, index) => IdlInterfaces.Wrap(realm, self.Item(index)), new(self => self.SupportedNames, (realm, self, key) => IdlInterfaces.Wrap(realm, self.NamedItem(key)), Enumerable: false));
 
     private static partial JsValue NavigatorRequestMediaKeySystemAccess(JsRealm realm, WindowNavigator self, JsValue[] args);
+
+    private static partial JsValue NavigatorServiceWorker(JsRealm realm, WindowNavigator self, JsObject wrapper);
 
     private static partial JsValue NavigatorLanguages(JsRealm realm, WindowNavigator self, JsObject wrapper);
 

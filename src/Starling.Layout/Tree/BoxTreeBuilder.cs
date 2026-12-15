@@ -1502,16 +1502,23 @@ internal sealed class BoxTreeBuilder
     }
 
     /// <summary>
-    /// Build a <c>&lt;video&gt;</c> as a replaced <see cref="ImageBox"/> that
-    /// paints its poster (HTML §4.8.9, §15.4.1). Its children are source
-    /// selection and fallback content, so they get no boxes. Without a poster
-    /// the box has no natural size or ratio: an absent <c>width</c>/<c>height</c>
-    /// attribute takes the 300x150 default object size per axis.
+    /// Build a <c>&lt;video&gt;</c> as a replaced <see cref="ImageBox"/> whose
+    /// source is its poster (HTML §4.8.9, §15.4.1). Paint draws the video frame
+    /// instead when the element shows one. The natural size is the video's once
+    /// its metadata loads, else the poster's. Its children are source selection
+    /// and fallback content, so they get no boxes. Without either the box has
+    /// no natural size or ratio: an absent <c>width</c>/<c>height</c> attribute
+    /// takes the 300x150 default object size per axis.
     /// </summary>
     private void BuildVideo(Element video, ComputedStyle style, Box.Box parentBox)
     {
         ImageBox box;
-        if (_images.TryResolve(video, out var poster))
+        var hasPoster = _images.TryResolve(video, out var poster);
+        if (HtmlMediaElements.MediaOf(video) is { VideoWidth: > 0 and var videoWidth, VideoHeight: > 0 and var videoHeight })
+        {
+            box = new ImageBox(style, video, videoWidth, videoHeight, hasPoster ? poster.Source : null, NaturalDimensions.Size);
+        }
+        else if (hasPoster)
         {
             var (width, height, natural) = ResolveImageSize(video, poster);
             box = new ImageBox(style, video, width, height, poster.Source, natural);

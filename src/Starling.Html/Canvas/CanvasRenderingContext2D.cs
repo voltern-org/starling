@@ -62,13 +62,13 @@ public sealed class CanvasRenderingContext2D : CanvasContext2D, ICanvasElementCo
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(type);
-        var context = CanvasElements.ContextOf(canvas) as CanvasRenderingContext2D;
-        if (context is { OriginClean: false })
+        var context = CanvasElements.ContextOf(canvas);
+        if (context is CanvasRenderingContext2D { OriginClean: false })
         {
             throw DomException.Create("SecurityError", "The canvas holds content from another origin.");
         }
 
-        var (width, height) = context is null ? SizeOf(canvas) : (context.BitmapWidth, context.BitmapHeight);
+        var (width, height) = BitmapSizeOf(canvas);
         if (!CanvasSources.IsDrawableSize(width, height))
         {
             return null;
@@ -77,6 +77,15 @@ public sealed class CanvasRenderingContext2D : CanvasContext2D, ICanvasElementCo
         var image = context?.Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]);
         return EncodeImage(host, image, type, quality);
     }
+
+    /// <summary>The bitmap size of the canvas's context: the 2D bitmap or the
+    /// WebGL drawing buffer, or the size attributes give without a context.</summary>
+    public static (int Width, int Height) BitmapSizeOf(Element canvas) => CanvasElements.ContextOf(canvas) switch
+    {
+        CanvasRenderingContext2D context => (context.BitmapWidth, context.BitmapHeight),
+        WebGL.WebGLRenderingContext webgl => (webgl.DrawingBufferWidth, webgl.DrawingBufferHeight),
+        _ => SizeOf(canvas),
+    };
 
     public void ResetToSizeAttributes()
     {

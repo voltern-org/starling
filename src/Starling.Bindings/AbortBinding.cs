@@ -19,6 +19,17 @@ internal static class AbortBinding
     internal static void UseTimers(JsRealm realm, Func<Action, int, int> setTimeout) =>
         Timers.AddOrUpdate(realm, new StrongBox<Func<Action, int, int>>(setTimeout));
 
+    /// <summary>Queues <paramref name="steps"/> on the timer task source of the
+    /// realm's event loop after <paramref name="delay"/> milliseconds. A realm
+    /// without an event loop never runs them.</summary>
+    internal static void RunAfter(JsRealm realm, Action steps, int delay)
+    {
+        if (Timers.TryGetValue(realm, out var timers) && timers.Value is { } setTimeout)
+        {
+            setTimeout(steps, delay);
+        }
+    }
+
     public static void Install(JsRealm realm)
     {
         if (realm.AbortSignalPrototype is not null || !IdlInterfaces.TryBeginGroup(realm, "Abort"))

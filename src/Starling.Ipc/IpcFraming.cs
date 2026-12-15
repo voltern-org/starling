@@ -3,6 +3,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Starling.Ipc;
 
@@ -17,7 +18,7 @@ public static class IpcFraming
         string kind,
         TPayload payload)
     {
-        var element = JsonSerializer.SerializeToElement(payload, IpcJson.Options);
+        var element = JsonSerializer.SerializeToElement(payload, TypeInfo<TPayload>());
         return new IpcEnvelope(IpcProtocol.Version, messageId, sessionId, kind, element);
     }
 
@@ -29,9 +30,14 @@ public static class IpcFraming
                 $"Unsupported IPC protocol version {envelope.ProtocolVersion}.");
         }
 
-        return envelope.Payload.Deserialize<TPayload>(IpcJson.Options)
+        return envelope.Payload.Deserialize(TypeInfo<TPayload>())
             ?? throw new InvalidOperationException($"IPC payload for {envelope.Kind} was null.");
     }
+
+    // The source-generated context resolves every payload type without reflection, which native AOT requires. A type
+    // outside the context throws NotSupportedException.
+    private static JsonTypeInfo<TPayload> TypeInfo<TPayload>() =>
+        (JsonTypeInfo<TPayload>)IpcJson.Options.GetTypeInfo(typeof(TPayload));
 
     public static async ValueTask WriteAsync(
         Stream stream,

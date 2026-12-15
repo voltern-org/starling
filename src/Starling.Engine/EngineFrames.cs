@@ -455,7 +455,7 @@ public sealed partial class StarlingEngine
             public int ContentVersion => HashCode.Combine(
                 Document.LayoutInvalidationVersion,
                 Document.StyleSheetVersion,
-                CanvasElements.ContentVersion(Document),
+                HashCode.Combine(CanvasElements.ContentVersion(Document), HtmlVideoFrames.ContentVersion(Document)),
                 FrameSurfaces.ContentVersion(Document),
                 _images.Version,
                 _webFonts.Version,

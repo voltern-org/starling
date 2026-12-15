@@ -17,8 +17,9 @@ internal static class RenderJob
             LocalFiles = job.AllowLocalFiles ? LocalFileAccess.PageDirectory : LocalFileAccess.Strict,
         };
 
+    /// <summary>Renders <paramref name="job"/> and calls <paramref name="rendered"/> after it writes each file.</summary>
     public static async Task<Result<RenderJobCompleted, RenderJobFailed>> RunAsync(
-        StarlingEngine engine, RenderJobRequest job, CancellationToken ct)
+        StarlingEngine engine, RenderJobRequest job, Func<RenderedFile, ValueTask> rendered, CancellationToken ct)
     {
         var layout = await engine.LayoutPageAsync(job.Url, Options(job), ct);
         if (layout.IsErr)
@@ -34,8 +35,17 @@ internal static class RenderJob
 
         try
         {
-            var files = job.Frames > 1 ? RenderFrames(engine, page, job, ct) : [RenderOne(engine, page, job.OutputPath)];
-            return Result<RenderJobCompleted, RenderJobFailed>.Ok(new RenderJobCompleted(files, page.HttpStatus));
+            if (job.Frames > 1)
+            {
+                await RenderFramesAsync(engine, page, job, rendered, ct);
+            }
+            else
+            {
+                var ok = engine.CaptureToPng(page, job.OutputPath, nowMs: 0, fullPage: false);
+                await rendered(new RenderedFile(ok.OutputPath, ok.Width, ok.Height, 0));
+            }
+
+            return Result<RenderJobCompleted, RenderJobFailed>.Ok(new RenderJobCompleted(page.HttpStatus));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -48,7 +58,7 @@ internal static class RenderJob
     }
 
     /// <summary>The path of frame <paramref name="index"/> of <paramref name="frames"/> for an output template.</summary>
-    public static string FramePath(string outputTemplate, int index, int frames)
+    private static string FramePath(string outputTemplate, int index, int frames)
     {
         var pad = frames.ToString(CultureInfo.InvariantCulture).Length;
         var dir = Path.GetDirectoryName(outputTemplate);
@@ -62,17 +72,11 @@ internal static class RenderJob
         return string.IsNullOrEmpty(dir) ? name : Path.Combine(dir, name);
     }
 
-    private static RenderedFile RenderOne(StarlingEngine engine, LaidOutPage page, string outputPath)
-    {
-        var ok = engine.CaptureToPng(page, outputPath, nowMs: 0, fullPage: false);
-        return new RenderedFile(ok.OutputPath, ok.Width, ok.Height, 0);
-    }
-
     // The animation and transition engines on the retained page carry their state between calls, so CSS animations
     // sample correctly across the sequence.
-    private static RenderedFile[] RenderFrames(StarlingEngine engine, LaidOutPage page, RenderJobRequest job, CancellationToken ct)
+    private static async Task RenderFramesAsync(
+        StarlingEngine engine, LaidOutPage page, RenderJobRequest job, Func<RenderedFile, ValueTask> rendered, CancellationToken ct)
     {
-        var files = new RenderedFile[job.Frames];
         var dir = Path.GetDirectoryName(job.OutputPath);
         if (!string.IsNullOrEmpty(dir))
         {
@@ -83,13 +87,17 @@ internal static class RenderJob
         {
             ct.ThrowIfCancellationRequested();
             var nowMs = i * job.FrameStepMs;
-            using var bitmap = engine.RenderFrame(page, nowMs);
             var path = FramePath(job.OutputPath, i, job.Frames);
-            bitmap.SaveAsPng(path);
-            files[i] = new RenderedFile(path, bitmap.Width, bitmap.Height, nowMs);
-        }
+            int width;
+            int height;
+            using (var bitmap = engine.RenderFrame(page, nowMs))
+            {
+                bitmap.SaveAsPng(path);
+                (width, height) = (bitmap.Width, bitmap.Height);
+            }
 
-        return files;
+            await rendered(new RenderedFile(path, width, height, nowMs));
+        }
     }
 
     /// <summary>

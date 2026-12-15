@@ -26,7 +26,7 @@ Options can come before or after the URL. `starling <command> --help` lists a co
 
 ## Render in a worker process
 
-`render --isolate` runs the render in a new `starling` process and waits for it. A crash, hang or exhausted heap ends that worker, and `render` reports the failure with exit code 1.
+`render --isolate` runs the render in a new `starling` process and waits for it. A crash or hang ends only that worker, and `render` reports the failure with exit code 1.
 
 - `--timeout` stops the worker after that time, start-up included. It takes milliseconds or an `ms` or `s` suffix.
 - `--memory-limit` sets the worker's managed heap limit through the .NET `DOTNET_GCHeapHardLimit` setting. `K`, `M` and `G` are powers of 1024. An allocation over the limit fails in the worker. A page script gets it as an uncaught error, and the page still renders.

@@ -4,6 +4,7 @@ using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
+using Starling.Net.Permissions;
 
 namespace Starling.Bindings;
 
@@ -39,6 +40,11 @@ internal static partial class EncryptedMediaBindings
     {
         string keySystem = IdlMarshal.ToDomString(realm, args[0]);
         int configurations = IdlMarshal.ToSequence(realm, args[1], value => ConvertConfiguration(realm, value)).Count;
+
+        if (!DocumentPermissionsPolicies.IsAllowedToUse(WindowBinding.AssociatedDocument(realm), PolicyControlledFeature.EncryptedMedia))
+        {
+            throw DomExceptionBinding.Throw(realm, "SecurityError", "The document cannot use encrypted media.");
+        }
 
         if (keySystem.Length == 0)
         {

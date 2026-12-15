@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Codecs;
+using Starling.Common.Image;
+using Starling.Common.Media;
 using Starling.Dom;
 using Starling.Net.Csp;
+using Starling.Paint;
 using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Engine;
@@ -40,6 +43,11 @@ internal sealed partial class ImageFetcher
     /// <summary>Decodes a whole media resource, sniffed by content.</summary>
     internal static MediaFetchResult DecodeMedia(byte[] bytes)
     {
+        if (AviDemuxer.IsAvi(bytes))
+        {
+            return DecodeMotionJpeg(bytes);
+        }
+
         if (!WavDecoder.IsWav(bytes))
         {
             return new MediaFetchResult.Unsupported();
@@ -55,6 +63,53 @@ internal sealed partial class ImageFetcher
         catch (MediaDecodeException)
         {
             return new MediaFetchResult.Unsupported();
+        }
+    }
+
+    // The first frame gives the natural size and must decode. Later frames decode when shown.
+    private static MediaFetchResult DecodeMotionJpeg(byte[] bytes)
+    {
+        try
+        {
+            var track = AviDemuxer.DemuxMotionJpeg(bytes);
+
+            // One decoded frame is held at a time.
+            if ((long)track.Width * track.Height * 4 > MaxDecodedMediaBytes)
+            {
+                return new MediaFetchResult.Unsupported();
+            }
+
+            var video = new DecodedVideo(track.Frames.Count, track.FrameDuration, index => DecodeVideoFrame(track.Frames[index]));
+            return video.FrameAt(0) is { } first
+                ? new MediaFetchResult.Loaded(new LoadedMedia(video.Duration)
+                {
+                    Video = video,
+                    VideoWidth = first.IntrinsicWidth,
+                    VideoHeight = first.IntrinsicHeight,
+                })
+                : new MediaFetchResult.Unsupported();
+        }
+        catch (MediaDecodeException)
+        {
+            return new MediaFetchResult.Unsupported();
+        }
+    }
+
+    private static DecodedImage? DecodeVideoFrame(ReadOnlyMemory<byte> frame)
+    {
+        // Only JPEG frames decode, so a frame of another image format is not shown.
+        if (frame.Span is not [0xFF, 0xD8, ..])
+        {
+            return null;
+        }
+
+        try
+        {
+            return RasterImageDecoder.Decode(AviDemuxer.CompleteJpeg(frame));
+        }
+        catch (ImageDecodeException)
+        {
+            return null;
         }
     }
 

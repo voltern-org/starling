@@ -44,11 +44,16 @@ internal static class IsolatedRender
     internal static readonly TimeSpan ExitGrace = TimeSpan.FromSeconds(2);
 
     /// <summary>
-    /// Runs <paramref name="job"/> in a worker that <paramref name="command"/> starts. Throws
+    /// Runs <paramref name="job"/> in a worker that <paramref name="command"/> starts, and calls
+    /// <paramref name="rendered"/> for each output file after it publishes them all. Throws
     /// <see cref="OperationCanceledException"/> after it stops the worker when <paramref name="ct"/> is canceled.
     /// </summary>
     public static async Task<Result<RenderJobCompleted, RenderJobFailed>> RunAsync(
-        RenderWorkerCommand command, RenderJobRequest job, RenderIsolation isolation, CancellationToken ct)
+        RenderWorkerCommand command,
+        RenderJobRequest job,
+        RenderIsolation isolation,
+        Func<RenderedFile, ValueTask> rendered,
+        CancellationToken ct)
     {
         var output = Path.GetFullPath(job.OutputPath);
         var outputDirectory = Path.GetDirectoryName(output)!;
@@ -79,7 +84,8 @@ internal static class IsolatedRender
                 OutputPath = Path.Combine(staging, Path.GetFileName(output)),
                 TraceParent = span?.Id,
             };
-            var conversation = ConverseAsync(process, workerJob, stop.Token);
+            var staged = new List<RenderedFile>();
+            var conversation = ConverseAsync(process, workerJob, staged, stop.Token);
             Result<RenderJobCompleted, RenderJobFailed>? answer;
             try
             {
@@ -99,7 +105,23 @@ internal static class IsolatedRender
                 return Failed($"render worker exited with code {process.ExitCode} before it finished the job");
             }
 
-            return result.IsOk ? Publish(result.Value, staging, job.OutputPath) : result;
+            if (result.IsErr)
+            {
+                return result;
+            }
+
+            var published = Publish(staged, staging, job.OutputPath);
+            if (published.IsErr)
+            {
+                return Failed($"render worker reported a file outside its staging directory: {published.Error}");
+            }
+
+            foreach (var file in published.Value)
+            {
+                await rendered(file);
+            }
+
+            return result;
         }
         finally
         {
@@ -141,9 +163,9 @@ internal static class IsolatedRender
         return Process.Start(info) ?? throw new InvalidOperationException($"Could not start the render worker '{command.FileName}'.");
     }
 
-    // Null when the worker exits or closes its output before it answers.
+    // Adds each file the worker reports to staged. Null when the worker exits or closes its output before it answers.
     private static async Task<Result<RenderJobCompleted, RenderJobFailed>?> ConverseAsync(
-        Process process, RenderJobRequest job, CancellationToken ct)
+        Process process, RenderJobRequest job, List<RenderedFile> staged, CancellationToken ct)
     {
         var input = process.StandardInput.BaseStream;
         var output = process.StandardOutput.BaseStream;
@@ -162,14 +184,23 @@ internal static class IsolatedRender
             }
 
             await IpcFraming.WriteAsync(input, IpcFraming.CreateEnvelope(2, null, RenderJobKind.Run, job), ct);
-            var answer = await IpcFraming.ReadAsync(output, ct);
-            return answer?.Kind switch
+            while (await IpcFraming.ReadAsync(output, ct) is { } answer)
             {
-                null => null,
-                RenderJobKind.Completed => Result<RenderJobCompleted, RenderJobFailed>.Ok(answer.ReadPayload<RenderJobCompleted>()),
-                RenderJobKind.Failed => Result<RenderJobCompleted, RenderJobFailed>.Err(answer.ReadPayload<RenderJobFailed>()),
-                var kind => Failed($"render worker answered the job with '{kind}'"),
-            };
+                switch (answer.Kind)
+                {
+                    case RenderJobKind.File:
+                        staged.Add(answer.ReadPayload<RenderedFile>());
+                        break;
+                    case RenderJobKind.Completed:
+                        return Result<RenderJobCompleted, RenderJobFailed>.Ok(answer.ReadPayload<RenderJobCompleted>());
+                    case RenderJobKind.Failed:
+                        return Result<RenderJobCompleted, RenderJobFailed>.Err(answer.ReadPayload<RenderJobFailed>());
+                    default:
+                        return Failed($"render worker answered the job with '{answer.Kind}'");
+                }
+            }
+
+            return null;
         }
         catch (IOException)
         {
@@ -217,28 +248,30 @@ internal static class IsolatedRender
         }
     }
 
-    private static Result<RenderJobCompleted, RenderJobFailed> Publish(RenderJobCompleted completed, string staging, string outputPath)
+    // Moves each staged file to the output directory. Fails, and moves nothing, when the worker reported a file outside
+    // its staging directory.
+    private static Result<RenderedFile[], string> Publish(List<RenderedFile> staged, string staging, string outputPath)
     {
         var directory = Path.GetDirectoryName(outputPath);
-        var published = new RenderedFile[completed.Files.Length];
+        var published = new RenderedFile[staged.Count];
         for (var i = 0; i < published.Length; i++)
         {
-            var file = completed.Files[i];
-            var staged = Path.GetFullPath(file.Path);
-            if (!string.Equals(Path.GetDirectoryName(staged), staging, StringComparison.Ordinal) || !File.Exists(staged))
+            var file = staged[i];
+            var path = Path.GetFullPath(file.Path);
+            if (!string.Equals(Path.GetDirectoryName(path), staging, StringComparison.Ordinal) || !File.Exists(path))
             {
-                return Failed($"render worker reported a file outside its staging directory: {file.Path}");
+                return Result<RenderedFile[], string>.Err(file.Path);
             }
 
-            published[i] = file with { Path = string.IsNullOrEmpty(directory) ? Path.GetFileName(staged) : Path.Combine(directory, Path.GetFileName(staged)) };
+            published[i] = file with { Path = string.IsNullOrEmpty(directory) ? Path.GetFileName(path) : Path.Combine(directory, Path.GetFileName(path)) };
         }
 
         for (var i = 0; i < published.Length; i++)
         {
-            File.Move(Path.GetFullPath(completed.Files[i].Path), published[i].Path, overwrite: true);
+            File.Move(Path.GetFullPath(staged[i].Path), published[i].Path, overwrite: true);
         }
 
-        return Result<RenderJobCompleted, RenderJobFailed>.Ok(completed with { Files = published });
+        return Result<RenderedFile[], string>.Ok(published);
     }
 
     private static void DeleteStaging(string staging)

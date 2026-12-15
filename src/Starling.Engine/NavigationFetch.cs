@@ -9,6 +9,7 @@ using Starling.Net;
 using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
+using Starling.Net.Permissions;
 using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Engine;
@@ -90,6 +91,7 @@ public sealed partial class StarlingEngine
                 Security = null,
                 Timing = null,
                 Policies = [],
+                PermissionsPolicy = PermissionsPolicyHeader.None,
                 ReferrerPolicy = ReferrerPolicy.Unset,
                 Referrer = null,
                 Request = request,
@@ -112,6 +114,7 @@ public sealed partial class StarlingEngine
             Security = null,
             Timing = null,
             Policies = [],
+            PermissionsPolicy = PermissionsPolicyHeader.None,
             ReferrerPolicy = ReferrerPolicy.Unset,
             Referrer = null,
             Request = request,
@@ -127,6 +130,7 @@ public sealed partial class StarlingEngine
             Security = null,
             Timing = null,
             Policies = [],
+            PermissionsPolicy = PermissionsPolicyHeader.None,
             ReferrerPolicy = ReferrerPolicy.Unset,
             Referrer = null,
             Request = request,
@@ -215,6 +219,7 @@ public sealed partial class StarlingEngine
                 Timing = response.Timing,
                 Policies = CspList.PoliciesOf(headers),
                 EmbedderPolicy = response.Url.IsPotentiallyTrustworthy ? EmbedderPolicies.FromResponse(headers) : EmbedderPolicy.UnsafeNone,
+                PermissionsPolicy = PermissionsPolicyHeader.FromResponse(headers),
                 ReferrerPolicy = Referrers.ParseHeader(headers),
                 Referrer = response.Referrer,
                 Request = request,
@@ -282,6 +287,9 @@ internal sealed record FetchedDocument(NavigationContent Source, StarlingUrl Fin
     public required ImmutableArray<ContentSecurityPolicy> Policies { get; init; }
 
     public EmbedderPolicy EmbedderPolicy { get; init; }
+
+    /// <summary>The <c>Permissions-Policy</c> header of the response.</summary>
+    public required PermissionsPolicyHeader PermissionsPolicy { get; init; }
 
     /// <summary>The policy of the <c>Referrer-Policy</c> header, or <see cref="Net.Fetch.ReferrerPolicy.Unset"/>.</summary>
     public required ReferrerPolicy ReferrerPolicy { get; init; }

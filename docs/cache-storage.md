@@ -9,6 +9,7 @@ A secure window has `caches`, `CacheStorage` and `Cache` from the [Service Worke
 - A secure window without a storage key, such as a top-level `about:blank` from the host, still has `caches`. Each `CacheStorage` method rejects with `SecurityError`.
 - A non-secure window, such as an `http:` page on a host other than `localhost` or a loopback address, has no `caches`, `Cache` or `CacheStorage`.
 - A dedicated worker uses the storage key of the page that creates it, so the page and its workers see the same caches. A `data:` worker has an opaque origin and no storage key, so its methods reject with `SecurityError`. A worker of a non-secure page has no `caches`.
+- A [service worker](service-workers.md) shares caches with windows that have its registration's storage key.
 - A worker resolves a relative URL against its script URL. For a `blob:` worker, a relative request URL such as `/a` fails to parse and the method rejects with `TypeError`.
 - Nothing persists to disk. A new engine instance starts with no caches.
 
@@ -30,11 +31,11 @@ A secure window has `caches`, `CacheStorage` and `Cache` from the [Service Worke
 - A stored response with `Vary` matches only a request whose named headers have the same values as the stored request's. `ignoreVary` skips the check. `Vary: *` matches nothing.
 - `put` and `addAll` reject with `TypeError` for a request that is not an HTTP(S) `GET`, a `206` response, a response with `Vary: *`, or a response whose body is already used. `addAll` also rejects for a network error or a status outside 200 to 299.
 - `addAll` with two requests that match each other rejects with `InvalidStateError` and stores nothing.
+- `match`, `matchAll` and `caches.match` run the Cross-Origin-Resource-Policy check on each matching opaque response, with the reading page's origin and embedder policy. A failed check rejects the whole call with `TypeError`. Pages of one origin share caches whatever their embedder policies, so a `require-corp` page cannot read an opaque response without a policy header that an `unsafe-none` page stored. A `credentialless` page cannot read one whose request included credentials. `keys` returns only requests, so the check never blocks it.
+- An opaque response comes back as script saw it: type `opaque`, status 0, no headers, an empty URL and a null body.
 - A stored request keeps its URL as written, fragment included, so `keys()` can return a URL with a fragment.
 
 ## Differences from the specification
 
 - Each method runs its storage steps at once on the script thread, then settles its promise. The specification runs them in parallel. A `match` that script starts after a `put` but before the put's body is read does not see that put.
-- `matchAll` does not run the Cross-Origin-Resource-Policy check on opaque responses.
 - There is no quota. `navigator.storage.estimate()` is absent.
-- No service worker uses the caches, because Starling has no service workers.

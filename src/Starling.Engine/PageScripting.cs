@@ -545,6 +545,8 @@ public sealed class PageScripting : IDisposable
         FireBeforeUnload();
         var started = _realm as Realm.Started;
         started?.Parts.Session.FireUnload();
+        // The document stays active through its unload handlers.
+        DocumentPermissionsPolicies.Deactivate(_document);
         _disposed = true;
         // Make the document inert again and release the JS-owned resources. The
         // session's own Dispose unregisters the realm's src/inject hooks.

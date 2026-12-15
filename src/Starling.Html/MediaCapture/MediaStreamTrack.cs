@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using Starling.Common.Image;
+using Starling.Dom;
 using Starling.Dom.Events;
 
 namespace Starling.Html.MediaCapture;
@@ -20,15 +22,26 @@ public sealed record VideoTrackFrame(DecodedImage Image, double TimestampMs);
 /// track of media from a source.</summary>
 public abstract class MediaStreamTrack : EventTarget
 {
+    private static readonly ConditionalWeakTable<Document, List<MediaStreamTrack>> LiveTracks = [];
+
     private readonly PixelScope _pixels;
+    private readonly Document? _document;
     private PixelLease<DecodedImage>? _frame;
     private double _frameTimestampMs;
 
-    private protected MediaStreamTrack(string kind, PixelScope pixels)
+    /// <summary>A live track whose frames <see cref="PaintFrames"/> adds for
+    /// <paramref name="document"/>. A track without a document gets no frames.</summary>
+    private protected MediaStreamTrack(string kind, string label, Document? document, PixelScope pixels)
     {
         Kind = kind;
+        Label = label;
+        _document = document;
         _pixels = pixels;
         Id = Guid.NewGuid().ToString();
+        if (document is not null)
+        {
+            LiveTracks.GetValue(document, static _ => []).Add(this);
+        }
     }
 
     /// <summary><c>"audio"</c> or <c>"video"</c>.</summary>
@@ -38,7 +51,7 @@ public abstract class MediaStreamTrack : EventTarget
     public string Id { get; }
 
     /// <summary>The source's label. Empty for a source without a device.</summary>
-    public string Label => "";
+    public string Label { get; }
 
     /// <summary>§4.3.1.1: a disabled video track carries black frames.</summary>
     public bool Enabled { get; set; } = true;
@@ -66,12 +79,52 @@ public abstract class MediaStreamTrack : EventTarget
             return;
         }
 
-        ReadyState = MediaStreamTrackState.Ended;
-        _frame?.Release();
-        _frame = null;
+        End();
         SourceStopped();
         SourceEnded?.Invoke();
     }
+
+    /// <summary>
+    /// HTML "unloading document cleanup steps" for media capture: stops every
+    /// live track of <paramref name="document"/> without an <c>ended</c>
+    /// event, so each source loses the tracks as users.
+    /// </summary>
+    public static void EndAll(Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (!LiveTracks.TryGetValue(document, out var tracks))
+        {
+            return;
+        }
+
+        foreach (var track in tracks.ToArray())
+        {
+            track.Stop();
+        }
+    }
+
+    /// <summary>
+    /// The paint of each live track of <paramref name="document"/>: each
+    /// track adds a frame when its source has a new one. The host calls it
+    /// once per rendering update, after the animation frame callbacks, at
+    /// event loop time <paramref name="nowMs"/>.
+    /// </summary>
+    public static void PaintFrames(Document document, double nowMs)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (!LiveTracks.TryGetValue(document, out var tracks) || tracks.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var track in tracks.ToArray())
+        {
+            track.Paint(nowMs);
+        }
+    }
+
+    /// <summary>True while a live capture needs rendering updates.</summary>
+    public static bool IsCapturing(Document document) => LiveTracks.TryGetValue(document, out var tracks) && tracks.Count > 0;
 
     /// <summary>Runs once when the track ends.</summary>
     internal event Action? SourceEnded;
@@ -81,12 +134,13 @@ public abstract class MediaStreamTrack : EventTarget
     /// and <see cref="ReadyState"/>.</summary>
     public MediaStreamTrack Clone()
     {
-        var clone = CloneFromSource();
+        var live = ReadyState == MediaStreamTrackState.Live;
+        var clone = CloneFromSource(live);
         clone.Enabled = Enabled;
         clone.Muted = Muted;
-        if (ReadyState == MediaStreamTrackState.Ended)
+        if (!live)
         {
-            clone.Stop();
+            clone.End();
         }
         else if (_frame?.Pixels is { } image)
         {
@@ -96,11 +150,26 @@ public abstract class MediaStreamTrack : EventTarget
         return clone;
     }
 
-    /// <summary>A new live track of this track's source.</summary>
-    private protected abstract MediaStreamTrack CloneFromSource();
+    /// <summary>A new track of this track's source. A track that is not
+    /// <paramref name="live"/> ends at once and never uses the source.</summary>
+    private protected abstract MediaStreamTrack CloneFromSource(bool live);
 
     /// <summary>Detaches the track from its source after <see cref="Stop"/>.</summary>
     private protected abstract void SourceStopped();
+
+    /// <summary>Adds a frame when the source has a new one to give.</summary>
+    private protected abstract void Paint(double nowMs);
+
+    private void End()
+    {
+        ReadyState = MediaStreamTrackState.Ended;
+        _frame?.Release();
+        _frame = null;
+        if (_document is not null && LiveTracks.TryGetValue(_document, out var tracks))
+        {
+            tracks.Remove(this);
+        }
+    }
 
     /// <summary>Adds a frame of the source's pixels, or black pixels of the
     /// same size while the track is disabled. Drops the frame when the

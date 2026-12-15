@@ -1,0 +1,48 @@
+{
+  "name": "ServiceWorkers",
+  "namespaces": [
+    "Starling.Js.Hosting.Workers"
+  ],
+  "interfaces": [
+    {
+      "name": "ServiceWorker",
+      "implementation": "ServiceWorkerHandle",
+      "parent": "EventTarget",
+      "allowMissingParent": true
+    },
+    {
+      "name": "ServiceWorkerRegistration",
+      "implementation": "ServiceWorkerRegistrationHandle",
+      "parent": "EventTarget",
+      "allowMissingParent": true
+    },
+    {
+      "name": "ServiceWorkerContainer",
+      "implementation": "ServiceWorkerContainerHandle",
+      "parent": "EventTarget",
+      "allowMissingParent": true
+    }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "ServiceWorker.postMessage",
+    "ServiceWorkerRegistration.update",
+    "ServiceWorkerRegistration.unregister",
+    "ServiceWorkerContainer.ready",
+    "ServiceWorkerContainer.register",
+    "ServiceWorkerContainer.getRegistration",
+    "ServiceWorkerContainer.getRegistrations"
+  ],
+  "notImplemented": [
+    "ServiceWorkerRegistration.navigationPreload",
+    "ServiceWorkerContainer.onmessage",
+    "ServiceWorkerContainer.onmessageerror",
+    "ServiceWorker.onstatechange",
+    "ServiceWorker.onerror",
+    "ServiceWorkerRegistration.onupdatefound",
+    "ServiceWorkerRegistration.showNotification",
+    "ServiceWorkerRegistration.getNotifications",
+    "ServiceWorkerContainer.oncontrollerchange"
+  ]
+}

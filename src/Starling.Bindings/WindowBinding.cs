@@ -232,6 +232,7 @@ public static class WindowBinding
         CredentialManagementBindings.Install(realm);
         WebAuthnBindings.Install(realm);
         MediaCapabilitiesBindings.Install(realm);
+        PermissionsPolicyBindings.Install(realm);
         TrustedTypesBindings.Install(realm);
         TrustedTypeSinks.Install(realm, trustedTypes);
         StringCompilation.Install(realm, () => EnvironmentPolicies.Of(realm, document), violations => CspReporting.Queue(document, null, violations));
@@ -331,7 +332,8 @@ public static class WindowBinding
         DomParsingBindings.InstallParseHtmlUnsafe(realm);
         CssomBindings.InstallDeferringStyleAttributes(realm);
         CanvasBindings.Install(realm, options.CanvasHost);
-        MediaCaptureBinding.Install(realm);
+        MediaCaptureBinding.Install(realm, state.MediaCapture);
+        WebGLBindings.Install(realm);
 
         // 12) WPT-07: stash parent-realm env so iframes inside this realm
         //    can fetch their src through the same HTTP client + resolve

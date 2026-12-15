@@ -15,6 +15,11 @@ public static class MediaFormats
         ["audio/wave"] = ["1", "3"],
         ["audio/x-wav"] = ["1", "3"],
         ["audio/vnd.wave"] = ["1", "3"],
+
+        // AVI with Motion JPEG video. No RFC 6381 codecs string names Motion JPEG, so any codecs parameter fails.
+        ["video/avi"] = [],
+        ["video/msvideo"] = [],
+        ["video/x-msvideo"] = [],
     };
 
     /// <summary>

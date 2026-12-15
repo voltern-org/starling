@@ -93,6 +93,10 @@ public sealed class FetchResponse
     /// <summary>Every URL of the response; empty for a constructed response.</summary>
     public required IReadOnlyList<StarlingUrl> UrlList { get; init; }
 
+    /// <summary>The hidden internal response of an opaque response; null for every
+    /// other type. Script never reads it.</summary>
+    public required OpaqueResponseInternals? Opaque { get; init; }
+
     /// <summary>The <c>url</c> getter: the last URL without its fragment.</summary>
     public string Url => UrlList.Count == 0 ? "" : (UrlList[^1] with { Fragment = null }).ToString();
 

@@ -1,0 +1,1131 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Numerics;
+
+namespace Starling.Html.WebGL;
+
+public sealed partial class WebGLRenderingContext
+{
+    public void Clear(int mask)
+    {
+        if ((mask & ~(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT | GL.STENCIL_BUFFER_BIT)) != 0)
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        if (!FramebufferComplete())
+        {
+            return;
+        }
+
+        var (width, height) = TargetSize();
+        var (x0, y0, x1, y1) = (0, 0, width, height);
+        if (Gl.Enabled.Contains(GL.SCISSOR_TEST))
+        {
+            var scissor = Gl.Scissor;
+            (x0, y0) = (Math.Max(0, scissor.X), Math.Max(0, scissor.Y));
+            (x1, y1) = ((int)Math.Min(width, (long)scissor.X + scissor.Width), (int)Math.Min(height, (long)scissor.Y + scissor.Height));
+        }
+
+        if ((mask & GL.COLOR_BUFFER_BIT) != 0 && ColorTarget() is { Color: { } color } image)
+        {
+            Span<byte> value = stackalloc byte[4];
+            for (var c = 0; c < 4; c++)
+            {
+                value[c] = ToByte(Gl.ClearColor[c]);
+            }
+
+            Encode(value, image.Format == GL.RGBA4 || image.Format == GL.RGB5_A1 || image.Format == GL.RGB565 ? GL.RGBA : image.Format, ColorType(image));
+            var write = WriteMask(image);
+            for (var y = y0; y < y1; y++)
+            {
+                for (var x = x0; x < x1; x++)
+                {
+                    var at = (y * width + x) * 4;
+                    for (var c = 0; c < 4; c++)
+                    {
+                        if (write[c])
+                        {
+                            color[at + c] = value[c];
+                        }
+                    }
+                }
+            }
+        }
+
+        if ((mask & GL.DEPTH_BUFFER_BIT) != 0 && Gl.DepthMask && DepthTarget() is { } depth)
+        {
+            for (var y = y0; y < y1; y++)
+            {
+                depth.AsSpan(y * width + x0, Math.Max(0, x1 - x0)).Fill(Gl.ClearDepth);
+            }
+        }
+
+        if ((mask & GL.STENCIL_BUFFER_BIT) != 0 && StencilTarget() is { } stencil)
+        {
+            var writeMask = Gl.StencilFront.WriteMask;
+            for (var y = y0; y < y1; y++)
+            {
+                for (var x = x0; x < x1; x++)
+                {
+                    ref var value = ref stencil[y * width + x];
+                    value = (byte)((value & ~writeMask) | (Gl.ClearStencil & writeMask));
+                }
+            }
+        }
+
+        Drew();
+    }
+
+    private void Drew()
+    {
+        if (_framebuffer is null)
+        {
+            Changed();
+        }
+    }
+
+    private static byte ToByte(float value) => (byte)MathF.Round(Math.Clamp(value, 0, 1) * 255);
+
+    // The type that quantizes writes to a color image.
+    private static int ColorType(WebGLImage image) => image.Format switch
+    {
+        GL.RGBA4 => GL.UNSIGNED_SHORT_4_4_4_4,
+        GL.RGB5_A1 => GL.UNSIGNED_SHORT_5_5_5_1,
+        GL.RGB565 => GL.UNSIGNED_SHORT_5_6_5,
+        _ => image.Type == 0 ? GL.UNSIGNED_BYTE : image.Type,
+    };
+
+    private bool[] WriteMask(WebGLImage image)
+    {
+        var mask = Gl.ColorMask.ToArray();
+        mask[3] &= image.HasAlpha;
+        return mask;
+    }
+
+    public void DrawArrays(int mode, int first, int count)
+    {
+        if (!IsMode(mode))
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
+        if (first < 0 || count < 0)
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        if (PrepareDraw() is not { } program)
+        {
+            return;
+        }
+
+        if (count == 0)
+        {
+            return;
+        }
+
+        if (!AttributesCover(program, (long)first + count - 1))
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        var indices = new int[count];
+        for (var i = 0; i < count; i++)
+        {
+            indices[i] = first + i;
+        }
+
+        Render(program, mode, indices);
+    }
+
+    public void DrawElements(int mode, int count, int type, long offset)
+    {
+        if (!IsMode(mode) || type is not (GL.UNSIGNED_BYTE or GL.UNSIGNED_SHORT))
+        {
+            Error(GL.INVALID_ENUM);
+            return;
+        }
+
+        if (count < 0 || offset < 0)
+        {
+            Error(GL.INVALID_VALUE);
+            return;
+        }
+
+        var size = type == GL.UNSIGNED_BYTE ? 1 : 2;
+        if (offset % size != 0)
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        if (PrepareDraw() is not { } program)
+        {
+            return;
+        }
+
+        if (_elementArrayBuffer is not { } elements || offset + (long)count * size > elements.Data.Length)
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        if (count == 0)
+        {
+            return;
+        }
+
+        var indices = new int[count];
+        var data = elements.Data;
+        var max = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var at = (int)offset + i * size;
+            indices[i] = size == 1 ? data[at] : data[at] | data[at + 1] << 8;
+            max = Math.Max(max, indices[i]);
+        }
+
+        if (!AttributesCover(program, max))
+        {
+            Error(GL.INVALID_OPERATION);
+            return;
+        }
+
+        Render(program, mode, indices);
+    }
+
+    private static bool IsMode(int mode) => mode is GL.POINTS or GL.LINES or GL.LINE_LOOP or GL.LINE_STRIP or GL.TRIANGLES or GL.TRIANGLE_STRIP or GL.TRIANGLE_FAN;
+
+    // WebGL 1.0 §6.2 and §6.6: a draw needs a linked program, a complete
+    // framebuffer, a buffer for each enabled array and no texture that the
+    // draw both samples and renders to.
+    private GlslProgram? PrepareDraw()
+    {
+        if (_program is not { Linked: { } program })
+        {
+            Error(GL.INVALID_OPERATION);
+            return null;
+        }
+
+        if (!FramebufferComplete())
+        {
+            return null;
+        }
+
+        foreach (var attribute in _attributes)
+        {
+            if (attribute.Enabled && attribute.Buffer is null)
+            {
+                Error(GL.INVALID_OPERATION);
+                return null;
+            }
+        }
+
+        if (_framebuffer is not null && SamplesAttachedTexture(program))
+        {
+            Error(GL.INVALID_OPERATION);
+            return null;
+        }
+
+        return program;
+    }
+
+    private bool SamplesAttachedTexture(GlslProgram program)
+    {
+        foreach (var attachment in _framebuffer!.Attachments.Values)
+        {
+            if (attachment is not WebGLAttachment.Texture { Tex: var texture })
+            {
+                continue;
+            }
+
+            foreach (var uniform in program.ActiveUniforms)
+            {
+                if (!uniform.ElementType.IsSampler)
+                {
+                    continue;
+                }
+
+                for (var i = 0; i < uniform.Size; i++)
+                {
+                    var unit = (int)program.Uniforms[uniform.ValueOffset + i];
+                    var bound = uniform.ElementType.Kind == GlslKind.Sampler2D ? _textures2D[unit] : _texturesCube[unit];
+                    if (bound == texture)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    // WebGL 1.0 §6.6: every enabled array a program reads must hold the vertex.
+    private bool AttributesCover(GlslProgram program, long lastVertex)
+    {
+        foreach (var (variable, location) in program.Attributes)
+        {
+            for (var column = 0; column < variable.Type.Columns; column++)
+            {
+                var attribute = _attributes[location + column];
+                if (!attribute.Enabled)
+                {
+                    continue;
+                }
+
+                var stride = attribute.Stride == 0 ? attribute.Size * TypeSize(attribute.Type) : attribute.Stride;
+                var end = attribute.Offset + lastVertex * stride + attribute.Size * TypeSize(attribute.Type);
+                if (end > attribute.Buffer!.Data.Length)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private void Render(GlslProgram program, int mode, int[] indices)
+    {
+        if (ColorTarget() is not { Color: not null } color)
+        {
+            return;
+        }
+
+        var pipeline = new WebGLPipeline(this, program, color, DepthTarget(), StencilTarget());
+        var vertices = new Dictionary<int, WebGLVertex>();
+        WebGLVertex Vertex(int index)
+        {
+            if (!vertices.TryGetValue(index, out var vertex))
+            {
+                vertex = pipeline.ShadeVertex(index);
+                vertices[index] = vertex;
+            }
+
+            return vertex;
+        }
+
+        var count = indices.Length;
+        switch (mode)
+        {
+            case GL.POINTS:
+                foreach (var index in indices)
+                {
+                    pipeline.Point(Vertex(index));
+                }
+
+                break;
+            case GL.LINES:
+                for (var i = 0; i + 1 < count; i += 2)
+                {
+                    pipeline.Line(Vertex(indices[i]), Vertex(indices[i + 1]));
+                }
+
+                break;
+            case GL.LINE_STRIP or GL.LINE_LOOP:
+                for (var i = 0; i + 1 < count; i++)
+                {
+                    pipeline.Line(Vertex(indices[i]), Vertex(indices[i + 1]));
+                }
+
+                if (mode == GL.LINE_LOOP && count > 1)
+                {
+                    pipeline.Line(Vertex(indices[count - 1]), Vertex(indices[0]));
+                }
+
+                break;
+            case GL.TRIANGLES:
+                for (var i = 0; i + 2 < count; i += 3)
+                {
+                    pipeline.Triangle(Vertex(indices[i]), Vertex(indices[i + 1]), Vertex(indices[i + 2]));
+                }
+
+                break;
+            case GL.TRIANGLE_STRIP:
+                for (var i = 0; i + 2 < count; i++)
+                {
+                    if (i % 2 == 0)
+                    {
+                        pipeline.Triangle(Vertex(indices[i]), Vertex(indices[i + 1]), Vertex(indices[i + 2]));
+                    }
+                    else
+                    {
+                        pipeline.Triangle(Vertex(indices[i + 1]), Vertex(indices[i]), Vertex(indices[i + 2]));
+                    }
+                }
+
+                break;
+            default:
+                for (var i = 1; i + 1 < count; i++)
+                {
+                    pipeline.Triangle(Vertex(indices[0]), Vertex(indices[i]), Vertex(indices[i + 1]));
+                }
+
+                break;
+        }
+
+        Drew();
+    }
+
+    // The vertex fetch of OpenGL ES 2.0 §2.8: an enabled array, else the current value.
+    private void FetchAttribute(int location, int vertex, Span<float> value)
+    {
+        var attribute = _attributes[location];
+        if (!attribute.Enabled)
+        {
+            attribute.Current.CopyTo(value);
+            return;
+        }
+
+        var size = TypeSize(attribute.Type);
+        var stride = attribute.Stride == 0 ? attribute.Size * size : attribute.Stride;
+        var data = attribute.Buffer!.Data.AsSpan((int)(attribute.Offset + (long)vertex * stride));
+        value[0] = 0;
+        value[1] = 0;
+        value[2] = 0;
+        value[3] = 1;
+        for (var c = 0; c < attribute.Size; c++)
+        {
+            var bytes = data.Slice(c * size, size);
+            value[c] = attribute.Type switch
+            {
+                GL.FLOAT => BitConverter.ToSingle(bytes),
+                GL.BYTE => attribute.Normalized ? Math.Max((sbyte)bytes[0] / 127f, -1) : (sbyte)bytes[0],
+                GL.UNSIGNED_BYTE => attribute.Normalized ? bytes[0] / 255f : bytes[0],
+                GL.SHORT => attribute.Normalized ? Math.Max(BitConverter.ToInt16(bytes) / 32767f, -1) : BitConverter.ToInt16(bytes),
+                _ => attribute.Normalized ? BitConverter.ToUInt16(bytes) / 65535f : BitConverter.ToUInt16(bytes),
+            };
+        }
+    }
+
+    /// <summary>The completeness of a texture for sampling (OpenGL ES 2.0 §3.7.10
+    /// with the WebGL 1.0 rules for sides that are not powers of two).</summary>
+    private static bool IsComplete(WebGLTexture texture)
+    {
+        var faces = texture.Faces;
+        if (faces.Length == 0 || faces[0][0] is not { Width: > 0, Height: > 0 } base0)
+        {
+            return false;
+        }
+
+        foreach (var levels in faces)
+        {
+            if (levels[0] is not { } image || image.Width != base0.Width || image.Height != base0.Height || image.Format != base0.Format)
+            {
+                return false;
+            }
+        }
+
+        var powerOfTwo = BitOperations.IsPow2(base0.Width) && BitOperations.IsPow2(base0.Height);
+        var mipmapped = texture.MinFilter is not (GL.NEAREST or GL.LINEAR);
+        if (!powerOfTwo && (mipmapped || texture.WrapS != GL.CLAMP_TO_EDGE || texture.WrapT != GL.CLAMP_TO_EDGE))
+        {
+            return false;
+        }
+
+        if (!mipmapped)
+        {
+            return true;
+        }
+
+        foreach (var levels in faces)
+        {
+            var (width, height) = (base0.Width, base0.Height);
+            for (var level = 1; width > 1 || height > 1; level++)
+            {
+                (width, height) = (Math.Max(1, width / 2), Math.Max(1, height / 2));
+                if (levels[level] is not { } image || image.Width != width || image.Height != height || image.Format != base0.Format)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The state one draw reads: shaders, uniforms, textures and targets.</summary>
+    private sealed class WebGLPipeline : IGlslTextures
+    {
+        private readonly WebGLRenderingContext _context;
+        private readonly GlslProgram _program;
+        private readonly WebGLImage _color;
+        private readonly float[]? _depth;
+        private readonly byte[]? _stencil;
+        private readonly float[] _vertexBase;
+        private readonly float[] _fragmentBase;
+        private readonly GlslMachine _vertex;
+        private readonly GlslMachine _fragment;
+        private readonly WebGLTexture?[] _units2D;
+        private readonly WebGLTexture?[] _unitsCube;
+        private readonly int _varyingSlots;
+        private readonly int _width;
+        private readonly int _height;
+        private readonly (int X0, int Y0, int X1, int Y1) _bounds;
+        private readonly bool[] _writeMask;
+        private readonly int _colorType;
+        private readonly bool _depthTest;
+        private readonly bool _stencilTest;
+        private readonly bool _blend;
+        private readonly float[] _varyings;
+
+        public WebGLPipeline(WebGLRenderingContext context, GlslProgram program, WebGLImage color, float[]? depth, byte[]? stencil)
+        {
+            _context = context;
+            _program = program;
+            _color = color;
+            _depth = depth;
+            _stencil = stencil;
+            (_width, _height) = (color.Width, color.Height);
+            _vertexBase = program.Vertex.Memory.ToArray();
+            _fragmentBase = program.Fragment.Memory.ToArray();
+            foreach (var uniform in program.ActiveUniforms)
+            {
+                var values = program.Uniforms.AsSpan(uniform.ValueOffset, uniform.Type.Slots);
+                if (uniform.VertexOffset >= 0)
+                {
+                    values.CopyTo(_vertexBase.AsSpan(uniform.VertexOffset));
+                }
+
+                if (uniform.FragmentOffset >= 0)
+                {
+                    values.CopyTo(_fragmentBase.AsSpan(uniform.FragmentOffset));
+                }
+            }
+
+            var gl = context.Gl;
+            var (near, far) = gl.DepthRange;
+            foreach (var (shader, memory) in new[] { (program.Vertex, _vertexBase), (program.Fragment, _fragmentBase) })
+            {
+                if (shader.DepthRange >= 0)
+                {
+                    (memory[shader.DepthRange], memory[shader.DepthRange + 1], memory[shader.DepthRange + 2]) = (near, far, far - near);
+                }
+            }
+
+            _vertex = new GlslMachine(new float[_vertexBase.Length]) { Textures = this };
+            _fragment = new GlslMachine(new float[_fragmentBase.Length]) { Textures = this };
+            _units2D = context._textures2D.Select(static t => t is not null && IsComplete(t) ? t : null).ToArray();
+            _unitsCube = context._texturesCube.Select(static t => t is not null && IsComplete(t) ? t : null).ToArray();
+            _varyingSlots = program.Varyings.Sum(static v => v.Slots);
+            _varyings = new float[_varyingSlots];
+            var viewport = gl.Viewport;
+            var bounds = (X0: Math.Max(0, viewport.X), Y0: Math.Max(0, viewport.Y), X1: (int)Math.Min(_width, (long)viewport.X + viewport.Width), Y1: (int)Math.Min(_height, (long)viewport.Y + viewport.Height));
+            if (gl.Enabled.Contains(GL.SCISSOR_TEST))
+            {
+                var scissor = gl.Scissor;
+                bounds = (Math.Max(bounds.X0, scissor.X), Math.Max(bounds.Y0, scissor.Y),
+                    (int)Math.Min(bounds.X1, (long)scissor.X + scissor.Width), (int)Math.Min(bounds.Y1, (long)scissor.Y + scissor.Height));
+            }
+
+            _bounds = bounds;
+            _writeMask = context.WriteMask(color);
+            _colorType = ColorType(color);
+            _depthTest = depth is not null && gl.Enabled.Contains(GL.DEPTH_TEST);
+            _stencilTest = stencil is not null && gl.Enabled.Contains(GL.STENCIL_TEST);
+            _blend = gl.Enabled.Contains(GL.BLEND);
+        }
+
+        public WebGLVertex ShadeVertex(int index)
+        {
+            var shader = _program.Vertex;
+            var machine = _vertex;
+            Array.Copy(_vertexBase, machine.M, _vertexBase.Length);
+            Span<float> value = stackalloc float[4];
+            foreach (var (variable, location) in _program.Attributes)
+            {
+                var type = variable.Type;
+                for (var column = 0; column < type.Columns; column++)
+                {
+                    _context.FetchAttribute(location + column, index, value);
+                    value[..type.Rows].CopyTo(machine.M.AsSpan(variable.Offset + column * type.Rows));
+                }
+            }
+
+            machine.Iterations = 0;
+            machine.Discarded = false;
+            shader.Main(machine);
+            var M = machine.M;
+            var varyings = new float[_varyingSlots];
+            var at = 0;
+            foreach (var (vertexOffset, _, slots) in _program.Varyings)
+            {
+                Array.Copy(M, vertexOffset, varyings, at, slots);
+                at += slots;
+            }
+
+            return new WebGLVertex(new Vector4(M[shader.Output], M[shader.Output + 1], M[shader.Output + 2], M[shader.Output + 3]), M[shader.Special], varyings);
+        }
+
+        private Vector3 ToWindow(Vector4 clip)
+        {
+            var viewport = _context.Gl.Viewport;
+            var (near, far) = _context.Gl.DepthRange;
+            var ndc = new Vector3(clip.X, clip.Y, clip.Z) / clip.W;
+            return new Vector3(
+                (ndc.X + 1) * viewport.Width / 2 + viewport.X,
+                (ndc.Y + 1) * viewport.Height / 2 + viewport.Y,
+                ndc.Z * (far - near) / 2 + (near + far) / 2);
+        }
+
+        // OpenGL ES 2.0 §3.3: a point is a square of gl_PointSize pixels
+        // around its center, clipped by its center only.
+        public void Point(WebGLVertex vertex)
+        {
+            var clip = vertex.Position;
+            if (!(clip.W > 0) || Math.Abs(clip.X) > clip.W || Math.Abs(clip.Y) > clip.W || Math.Abs(clip.Z) > clip.W)
+            {
+                return;
+            }
+
+            var center = ToWindow(clip);
+            var size = Math.Clamp(vertex.PointSize, 1, MaxPointSize);
+            var (x0, x1) = ((int)MathF.Floor(center.X - size / 2 + 0.5f), (int)MathF.Floor(center.X + size / 2 + 0.5f));
+            var (y0, y1) = ((int)MathF.Floor(center.Y - size / 2 + 0.5f), (int)MathF.Floor(center.Y + size / 2 + 0.5f));
+            for (var y = Math.Max(y0, Math.Max(0, ScissorY0)); y < Math.Min(y1, ScissorY1); y++)
+            {
+                for (var x = Math.Max(x0, Math.Max(0, ScissorX0)); x < Math.Min(x1, ScissorX1); x++)
+                {
+                    var coordS = (x + 0.5f - center.X) / size + 0.5f;
+                    var coordT = 0.5f - (y + 0.5f - center.Y) / size;
+                    Shade(x, y, center.Z, 1 / clip.W, true, vertex.Varyings, coordS, coordT);
+                }
+            }
+        }
+
+        // Points may cover pixels outside the viewport, so they use the
+        // framebuffer and scissor bounds only.
+        private int ScissorX0 => _context.Gl.Enabled.Contains(GL.SCISSOR_TEST) ? _context.Gl.Scissor.X : 0;
+
+        private int ScissorY0 => _context.Gl.Enabled.Contains(GL.SCISSOR_TEST) ? _context.Gl.Scissor.Y : 0;
+
+        private int ScissorX1 => (int)Math.Min(_width, _context.Gl.Enabled.Contains(GL.SCISSOR_TEST) ? (long)_context.Gl.Scissor.X + _context.Gl.Scissor.Width : _width);
+
+        private int ScissorY1 => (int)Math.Min(_height, _context.Gl.Enabled.Contains(GL.SCISSOR_TEST) ? (long)_context.Gl.Scissor.Y + _context.Gl.Scissor.Height : _height);
+
+        public void Line(WebGLVertex a, WebGLVertex b)
+        {
+            if (!ClipLine(ref a, ref b))
+            {
+                return;
+            }
+
+            var (wa, wb) = (ToWindow(a.Position), ToWindow(b.Position));
+            var (dx, dy) = (wb.X - wa.X, wb.Y - wa.Y);
+            var xMajor = Math.Abs(dx) >= Math.Abs(dy);
+            var length = xMajor ? dx : dy;
+            if (length == 0)
+            {
+                return;
+            }
+
+            var varyings = _varyings;
+            var (start, end) = xMajor ? (wa.X, wb.X) : (wa.Y, wb.Y);
+            var step = Math.Sign(length);
+            // OpenGL ES 2.0 §3.4.1, approximated: one pixel per column (or row)
+            // whose center lies in [start, end).
+            var first = (int)MathF.Round(start);
+            var last = (int)MathF.Round(end);
+            for (var major = first; major != last; major += step)
+            {
+                var t = Math.Clamp((major + 0.5f - start) / length, 0, 1);
+                var minor = (xMajor ? wa.Y + t * dy : wa.X + t * dx);
+                var (x, y) = xMajor ? (major, (int)MathF.Floor(minor)) : ((int)MathF.Floor(minor), major);
+                if (x < _bounds.X0 || y < _bounds.Y0 || x >= _bounds.X1 || y >= _bounds.Y1)
+                {
+                    continue;
+                }
+
+                var (ia, ib) = (1 / a.Position.W, 1 / b.Position.W);
+                var w = (1 - t) * ia + t * ib;
+                for (var k = 0; k < varyings.Length; k++)
+                {
+                    varyings[k] = ((1 - t) * a.Varyings[k] * ia + t * b.Varyings[k] * ib) / w;
+                }
+
+                Shade(x, y, wa.Z + t * (wb.Z - wa.Z), w, true, varyings, 0, 0);
+            }
+        }
+
+        private static bool ClipLine(ref WebGLVertex a, ref WebGLVertex b)
+        {
+            var (da, db) = (a.Position.Z + a.Position.W, b.Position.Z + b.Position.W);
+            if (da < 0 && db < 0)
+            {
+                return false;
+            }
+
+            if (da < 0)
+            {
+                a = Lerp(a, b, da / (da - db));
+            }
+            else if (db < 0)
+            {
+                b = Lerp(b, a, db / (db - da));
+            }
+
+            return a.Position.W > 0 && b.Position.W > 0;
+        }
+
+        private static WebGLVertex Lerp(WebGLVertex a, WebGLVertex b, float t)
+        {
+            var varyings = new float[a.Varyings.Length];
+            for (var k = 0; k < varyings.Length; k++)
+            {
+                varyings[k] = a.Varyings[k] + t * (b.Varyings[k] - a.Varyings[k]);
+            }
+
+            return new WebGLVertex(Vector4.Lerp(a.Position, b.Position, t), a.PointSize, varyings);
+        }
+
+        public void Triangle(WebGLVertex a, WebGLVertex b, WebGLVertex c)
+        {
+            // OpenGL ES 2.0 §2.13: clipping against the near plane (z = -w);
+            // the far plane and the sides cut fragments, not vertices.
+            List<WebGLVertex> polygon = [a, b, c];
+            if (a.Position.Z < -a.Position.W || b.Position.Z < -b.Position.W || c.Position.Z < -c.Position.W)
+            {
+                polygon = ClipNear(polygon);
+            }
+
+            for (var i = 1; i + 1 < polygon.Count; i++)
+            {
+                Rasterize(polygon[0], polygon[i], polygon[i + 1]);
+            }
+        }
+
+        private static List<WebGLVertex> ClipNear(List<WebGLVertex> polygon)
+        {
+            var result = new List<WebGLVertex>();
+            for (var i = 0; i < polygon.Count; i++)
+            {
+                var (current, next) = (polygon[i], polygon[(i + 1) % polygon.Count]);
+                var (dc, dn) = (current.Position.Z + current.Position.W, next.Position.Z + next.Position.W);
+                if (dc >= 0)
+                {
+                    result.Add(current);
+                }
+
+                if ((dc >= 0) != (dn >= 0))
+                {
+                    result.Add(Lerp(current, next, dc / (dc - dn)));
+                }
+            }
+
+            return result;
+        }
+
+        private void Rasterize(WebGLVertex a, WebGLVertex b, WebGLVertex c)
+        {
+            if (!(a.Position.W > 0 && b.Position.W > 0 && c.Position.W > 0))
+            {
+                return;
+            }
+
+            var (p0, p1, p2) = (ToWindow(a.Position), ToWindow(b.Position), ToWindow(c.Position));
+            var area = (p1.X - p0.X) * (p2.Y - p0.Y) - (p2.X - p0.X) * (p1.Y - p0.Y);
+            if (area == 0 || !float.IsFinite(area))
+            {
+                return;
+            }
+
+            var gl = _context.Gl;
+            var counterClockwise = area > 0;
+            var front = counterClockwise == (gl.FrontFace == GL.CCW);
+            if (gl.Enabled.Contains(GL.CULL_FACE) && (gl.CullFace == GL.FRONT_AND_BACK || (gl.CullFace == GL.FRONT) == front))
+            {
+                return;
+            }
+
+            // Orient the edges so the inside is on the positive side.
+            if (!counterClockwise)
+            {
+                (b, c) = (c, b);
+                (p1, p2) = (p2, p1);
+                area = -area;
+            }
+
+            var offset = 0f;
+            if (gl.Enabled.Contains(GL.POLYGON_OFFSET_FILL))
+            {
+                var dzdx = Math.Abs(((p1.Z - p0.Z) * (p2.Y - p0.Y) - (p2.Z - p0.Z) * (p1.Y - p0.Y)) / area);
+                var dzdy = Math.Abs(((p2.Z - p0.Z) * (p1.X - p0.X) - (p1.Z - p0.Z) * (p2.X - p0.X)) / area);
+                offset = Math.Max(dzdx, dzdy) * gl.PolygonOffset.Factor + gl.PolygonOffset.Units / (1 << 24);
+            }
+
+            var minX = Math.Max(_bounds.X0, (int)MathF.Floor(Math.Min(p0.X, Math.Min(p1.X, p2.X))));
+            var maxX = Math.Min(_bounds.X1 - 1, (int)MathF.Ceiling(Math.Max(p0.X, Math.Max(p1.X, p2.X))));
+            var minY = Math.Max(_bounds.Y0, (int)MathF.Floor(Math.Min(p0.Y, Math.Min(p1.Y, p2.Y))));
+            var maxY = Math.Min(_bounds.Y1 - 1, (int)MathF.Ceiling(Math.Max(p0.Y, Math.Max(p1.Y, p2.Y))));
+            var (ia, ib, ic) = (1 / a.Position.W, 1 / b.Position.W, 1 / c.Position.W);
+            var (nza, nzb, nzc) = (a.Position.Z * ia, b.Position.Z * ib, c.Position.Z * ic);
+            var varyings = _varyings;
+            for (var y = minY; y <= maxY; y++)
+            {
+                var py = y + 0.5f;
+                for (var x = minX; x <= maxX; x++)
+                {
+                    var px = x + 0.5f;
+                    var w0 = Edge(p1, p2, px, py);
+                    var w1 = Edge(p2, p0, px, py);
+                    var w2 = Edge(p0, p1, px, py);
+                    if (!Inside(w0, p1, p2) || !Inside(w1, p2, p0) || !Inside(w2, p0, p1))
+                    {
+                        continue;
+                    }
+
+                    var (b0, b1, b2) = (w0 / area, w1 / area, w2 / area);
+                    var ndcZ = b0 * nza + b1 * nzb + b2 * nzc;
+                    if (ndcZ is < -1 or > 1)
+                    {
+                        continue;
+                    }
+
+                    var w = b0 * ia + b1 * ib + b2 * ic;
+                    for (var k = 0; k < varyings.Length; k++)
+                    {
+                        varyings[k] = (b0 * a.Varyings[k] * ia + b1 * b.Varyings[k] * ib + b2 * c.Varyings[k] * ic) / w;
+                    }
+
+                    var z = b0 * p0.Z + b1 * p1.Z + b2 * p2.Z + offset;
+                    Shade(x, y, Math.Clamp(z, 0, 1), w, front, varyings, 0, 0);
+                }
+            }
+        }
+
+        private static float Edge(Vector3 a, Vector3 b, float x, float y) => (b.X - a.X) * (y - a.Y) - (b.Y - a.Y) * (x - a.X);
+
+        // The top-left rule: a pixel center on an edge belongs to the
+        // triangle only for a top or a left edge.
+        private static bool Inside(float w, Vector3 a, Vector3 b)
+        {
+            if (w != 0)
+            {
+                return w > 0;
+            }
+
+            var (dx, dy) = (b.X - a.X, b.Y - a.Y);
+            return dy < 0 || (dy == 0 && dx > 0);
+        }
+
+        private void Shade(int x, int y, float z, float inverseW, bool front, float[] varyings, float pointS, float pointT)
+        {
+            var shader = _program.Fragment;
+            var machine = _fragment;
+            var M = machine.M;
+            Array.Copy(_fragmentBase, M, _fragmentBase.Length);
+            var at = 0;
+            foreach (var (_, fragmentOffset, slots) in _program.Varyings)
+            {
+                Array.Copy(varyings, at, M, fragmentOffset, slots);
+                at += slots;
+            }
+
+            (M[shader.Special], M[shader.Special + 1], M[shader.Special + 2], M[shader.Special + 3]) = (x + 0.5f, y + 0.5f, z, inverseW);
+            M[shader.FrontFacing] = front ? 1 : 0;
+            (M[shader.PointCoord], M[shader.PointCoord + 1]) = (pointS, pointT);
+            machine.Iterations = 0;
+            machine.Discarded = false;
+            shader.Main(machine);
+            if (machine.Discarded)
+            {
+                return;
+            }
+
+            var index = y * _width + x;
+            var gl = _context.Gl;
+            if (_stencilTest)
+            {
+                var state = front ? gl.StencilFront : gl.StencilBack;
+                if (!Compare(state.Func, state.Ref & state.ValueMask & 255, _stencil![index] & state.ValueMask & 255))
+                {
+                    UpdateStencil(index, state, state.Fail);
+                    return;
+                }
+            }
+
+            if (_depthTest)
+            {
+                if (!Compare(gl.DepthFunc, z, _depth![index]))
+                {
+                    if (_stencilTest)
+                    {
+                        UpdateStencil(index, front ? gl.StencilFront : gl.StencilBack, (front ? gl.StencilFront : gl.StencilBack).DepthFail);
+                    }
+
+                    return;
+                }
+
+                if (gl.DepthMask)
+                {
+                    _depth[index] = z;
+                }
+            }
+
+            if (_stencilTest)
+            {
+                var state = front ? gl.StencilFront : gl.StencilBack;
+                UpdateStencil(index, state, state.Pass);
+            }
+
+            WriteColor(index * 4, M.AsSpan(shader.Output, 4));
+        }
+
+        private static bool Compare(int func, float value, float stored) => func switch
+        {
+            GL.NEVER => false,
+            GL.LESS => value < stored,
+            GL.EQUAL => value == stored,
+            GL.LEQUAL => value <= stored,
+            GL.GREATER => value > stored,
+            GL.NOTEQUAL => value != stored,
+            GL.GEQUAL => value >= stored,
+            _ => true,
+        };
+
+        private void UpdateStencil(int index, StencilState state, int op)
+        {
+            var stored = _stencil![index];
+            var value = op switch
+            {
+                GL.ZERO => 0,
+                GL.REPLACE => state.Ref & 255,
+                GL.INCR => Math.Min(stored + 1, 255),
+                GL.DECR => Math.Max(stored - 1, 0),
+                GL.INVERT => ~stored & 255,
+                GL.INCR_WRAP => (stored + 1) & 255,
+                GL.DECR_WRAP => (stored - 1) & 255,
+                _ => stored,
+            };
+            _stencil[index] = (byte)((stored & ~state.WriteMask) | (value & state.WriteMask));
+        }
+
+        private void WriteColor(int at, ReadOnlySpan<float> output)
+        {
+            var color = _color.Color!;
+            Span<float> source = stackalloc float[4];
+            for (var c = 0; c < 4; c++)
+            {
+                source[c] = Math.Clamp(float.IsNaN(output[c]) ? 0 : output[c], 0, 1);
+            }
+
+            Span<byte> result = stackalloc byte[4];
+            if (_blend)
+            {
+                Span<float> destination = stackalloc float[4];
+                for (var c = 0; c < 4; c++)
+                {
+                    destination[c] = color[at + c] / 255f;
+                }
+
+                var gl = _context.Gl;
+                for (var c = 0; c < 4; c++)
+                {
+                    var alpha = c == 3;
+                    var sourceFactor = Factor(alpha ? gl.BlendSrcAlpha : gl.BlendSrcRgb, c, source, destination);
+                    var destinationFactor = Factor(alpha ? gl.BlendDstAlpha : gl.BlendDstRgb, c, source, destination);
+                    var (s, d) = (source[c] * sourceFactor, destination[c] * destinationFactor);
+                    var value = (alpha ? gl.BlendEquationAlpha : gl.BlendEquationRgb) switch
+                    {
+                        GL.FUNC_SUBTRACT => s - d,
+                        GL.FUNC_REVERSE_SUBTRACT => d - s,
+                        _ => s + d,
+                    };
+                    result[c] = ToByte(value);
+                }
+            }
+            else
+            {
+                for (var c = 0; c < 4; c++)
+                {
+                    result[c] = ToByte(source[c]);
+                }
+            }
+
+            if (_colorType != GL.UNSIGNED_BYTE)
+            {
+                Encode(result, GL.RGBA, _colorType);
+            }
+
+            for (var c = 0; c < 4; c++)
+            {
+                if (_writeMask[c])
+                {
+                    color[at + c] = result[c];
+                }
+            }
+        }
+
+        private float Factor(int factor, int channel, ReadOnlySpan<float> source, ReadOnlySpan<float> destination)
+        {
+            var constant = _context.Gl.BlendColor;
+            return factor switch
+            {
+                GL.ZERO => 0,
+                GL.ONE => 1,
+                GL.SRC_COLOR => source[channel],
+                GL.ONE_MINUS_SRC_COLOR => 1 - source[channel],
+                GL.DST_COLOR => destination[channel],
+                GL.ONE_MINUS_DST_COLOR => 1 - destination[channel],
+                GL.SRC_ALPHA => source[3],
+                GL.ONE_MINUS_SRC_ALPHA => 1 - source[3],
+                GL.DST_ALPHA => _color.HasAlpha ? destination[3] : 1,
+                GL.ONE_MINUS_DST_ALPHA => _color.HasAlpha ? 1 - destination[3] : 0,
+                GL.CONSTANT_COLOR => constant[channel],
+                GL.ONE_MINUS_CONSTANT_COLOR => 1 - constant[channel],
+                GL.CONSTANT_ALPHA => constant[3],
+                GL.ONE_MINUS_CONSTANT_ALPHA => 1 - constant[3],
+                _ => channel == 3 ? 1 : Math.Min(source[3], 1 - (_color.HasAlpha ? destination[3] : 1)),
+            };
+        }
+
+        /// <summary>
+        /// Samples a texture unit (OpenGL ES 2.0 §3.7.7 and §3.7.8). Shaders run
+        /// one fragment at a time, so implicit derivatives are not known: the
+        /// level of detail is the bias, or the explicit level of the Lod forms.
+        /// An incomplete texture samples as (0, 0, 0, 1).
+        /// </summary>
+        public void Sample(GlslMachine machine, int unit, bool cube, float s, float t, float r, float lod, bool explicitLod, Span<float> rgba)
+        {
+            var texture = (uint)unit < (uint)_units2D.Length ? (cube ? _unitsCube[unit] : _units2D[unit]) : null;
+            if (texture is null)
+            {
+                (rgba[0], rgba[1], rgba[2], rgba[3]) = (0, 0, 0, 1);
+                return;
+            }
+
+            var face = 0;
+            if (cube)
+            {
+                (face, s, t) = CubeFace(s, t, r);
+            }
+
+            var levels = texture.Faces[face];
+            var magnify = lod <= (texture.MagFilter == GL.LINEAR && texture.MinFilter is GL.NEAREST_MIPMAP_NEAREST or GL.NEAREST_MIPMAP_LINEAR ? 0.5f : 0);
+            var filter = magnify ? texture.MagFilter : texture.MinFilter;
+            switch (filter)
+            {
+                case GL.NEAREST or GL.LINEAR:
+                    Filter(levels[0]!, texture, s, t, filter == GL.LINEAR, rgba);
+                    return;
+                case GL.NEAREST_MIPMAP_NEAREST or GL.LINEAR_MIPMAP_NEAREST:
+                    {
+                        var level = Math.Clamp((int)MathF.Ceiling(lod + 0.5f) - 1, 0, LastLevel(levels));
+                        Filter(levels[level]!, texture, s, t, filter == GL.LINEAR_MIPMAP_NEAREST, rgba);
+                        return;
+                    }
+
+                default:
+                    {
+                        var last = LastLevel(levels);
+                        var lower = Math.Clamp((int)MathF.Floor(lod), 0, last);
+                        var upper = Math.Min(lower + 1, last);
+                        var fraction = Math.Clamp(lod - lower, 0, 1);
+                        Span<float> second = stackalloc float[4];
+                        var linear = filter == GL.LINEAR_MIPMAP_LINEAR;
+                        Filter(levels[lower]!, texture, s, t, linear, rgba);
+                        Filter(levels[upper]!, texture, s, t, linear, second);
+                        for (var c = 0; c < 4; c++)
+                        {
+                            rgba[c] += (second[c] - rgba[c]) * fraction;
+                        }
+
+                        return;
+                    }
+            }
+        }
+
+        private static int LastLevel(WebGLImage?[] levels)
+        {
+            var last = 0;
+            while (last + 1 < levels.Length && levels[last + 1] is not null)
+            {
+                last++;
+            }
+
+            return last;
+        }
+
+        // OpenGL ES 2.0 table 3.21.
+        private static (int Face, float S, float T) CubeFace(float rx, float ry, float rz)
+        {
+            var (ax, ay, az) = (Math.Abs(rx), Math.Abs(ry), Math.Abs(rz));
+            int face;
+            float sc, tc, ma;
+            if (ax >= ay && ax >= az)
+            {
+                (face, sc, tc, ma) = rx >= 0 ? (0, -rz, -ry, ax) : (1, rz, -ry, ax);
+            }
+            else if (ay >= az)
+            {
+                (face, sc, tc, ma) = ry >= 0 ? (2, rx, rz, ay) : (3, rx, -rz, ay);
+            }
+            else
+            {
+                (face, sc, tc, ma) = rz >= 0 ? (4, rx, -ry, az) : (5, -rx, -ry, az);
+            }
+
+            return ma == 0 ? (0, 0.5f, 0.5f) : (face, (sc / ma + 1) / 2, (tc / ma + 1) / 2);
+        }
+
+        private static void Filter(WebGLImage image, WebGLTexture texture, float s, float t, bool linear, Span<float> rgba)
+        {
+            var (width, height) = (image.Width, image.Height);
+            if (!linear)
+            {
+                var (x, y) = (Wrap((int)MathF.Floor(s * width), width, texture.WrapS), Wrap((int)MathF.Floor(t * height), height, texture.WrapT));
+                Texel(image, x, y, rgba, 1, true);
+                return;
+            }
+
+            var (u, v) = (s * width - 0.5f, t * height - 0.5f);
+            var (i0, j0) = ((int)MathF.Floor(u), (int)MathF.Floor(v));
+            var (alpha, beta) = (u - i0, v - j0);
+            var (x0, x1) = (Wrap(i0, width, texture.WrapS), Wrap(i0 + 1, width, texture.WrapS));
+            var (y0, y1) = (Wrap(j0, height, texture.WrapT), Wrap(j0 + 1, height, texture.WrapT));
+            Texel(image, x0, y0, rgba, (1 - alpha) * (1 - beta), true);
+            Texel(image, x1, y0, rgba, alpha * (1 - beta), false);
+            Texel(image, x0, y1, rgba, (1 - alpha) * beta, false);
+            Texel(image, x1, y1, rgba, alpha * beta, false);
+        }
+
+        private static void Texel(WebGLImage image, int x, int y, Span<float> rgba, float weight, bool first)
+        {
+            var at = (y * image.Width + x) * 4;
+            var color = image.Color!;
+            for (var c = 0; c < 4; c++)
+            {
+                var value = color[at + c] / 255f * weight;
+                rgba[c] = first ? value : rgba[c] + value;
+            }
+        }
+
+        private static int Wrap(int coordinate, int size, int mode)
+        {
+            switch (mode)
+            {
+                case GL.REPEAT:
+                    return ((coordinate % size) + size) % size;
+                case GL.MIRRORED_REPEAT:
+                    {
+                        var period = 2 * size;
+                        var m = ((coordinate % period) + period) % period;
+                        return m < size ? m : period - 1 - m;
+                    }
+
+                default:
+                    return Math.Clamp(coordinate, 0, size - 1);
+            }
+        }
+    }
+
+    private const float MaxPointSize = 64;
+}
+
+/// <summary>A shaded vertex: the clip position, the point size and the varyings.</summary>
+internal sealed record WebGLVertex(Vector4 Position, float PointSize, float[] Varyings);

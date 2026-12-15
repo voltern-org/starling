@@ -164,6 +164,65 @@ public sealed partial class StarlingHttpClient
             new FetchFailure(FetchFailureKind.Blocked, $"The response body is larger than {maxBytes} bytes."));
     }
 
+    private enum SiteCheck
+    {
+        FetchMetadata,
+        ResourcePolicy,
+    }
+
+    /// <summary>Fetch "cross-origin resource policy internal check" without its
+    /// navigation case: whether <paramref name="initiator"/>, under embedder policy
+    /// <paramref name="policy"/>, may use a no-cors response from <paramref name="url"/>
+    /// with <paramref name="headers"/>. <paramref name="requestIncludesCredentials"/> is
+    /// the response's "request-includes-credentials".</summary>
+    public static bool AllowsResource(Origin initiator, StarlingUrl url, HttpHeaders headers, EmbedderPolicy policy,
+        bool requestIncludesCredentials)
+    {
+        ArgumentNullException.ThrowIfNull(initiator);
+        ArgumentNullException.ThrowIfNull(url);
+        ArgumentNullException.ThrowIfNull(headers);
+        return headers.GetSingle("Cross-Origin-Resource-Policy") switch
+        {
+            "same-origin" => initiator == Origin.Of(url),
+            "same-site" => SameSite(initiator, url, SiteCheck.ResourcePolicy),
+            "cross-origin" => true,
+            _ => policy switch
+            {
+                EmbedderPolicy.RequireCorp => initiator == Origin.Of(url),
+                EmbedderPolicy.Credentialless when requestIncludesCredentials => initiator == Origin.Of(url),
+                _ => true,
+            },
+        };
+    }
+
+    private static bool SameSite(Origin initiator, StarlingUrl url, SiteCheck check)
+    {
+        if (initiator.IsOpaque || UrlParser.Parse(initiator.Serialize()) is not { IsOk: true } parsed)
+        {
+            return false;
+        }
+
+        var origin = parsed.Value;
+        // Fetch §3.7 uses schemeless sites, but an HTTPS response requires an HTTPS initiator.
+        if (origin.Scheme != url.Scheme && (check == SiteCheck.FetchMetadata || url.IsHttps))
+        {
+            return false;
+        }
+
+        if (origin.Host is not { } originHost || url.Host is not { } host)
+        {
+            return false;
+        }
+
+        if (string.Equals(originHost, host, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var psl = Http.Cookies.PublicSuffixList.Default;
+        return psl.RegistrableDomain(originHost) is { } domain && string.Equals(domain, psl.RegistrableDomain(host), StringComparison.Ordinal);
+    }
+
     private sealed class FetchRun(StarlingHttpClient client, NetworkRequest request, bool keepOpaqueBody, bool navigation)
     {
         private readonly HttpHeaders _headers = request.Headers.Clone();
@@ -292,7 +351,7 @@ public sealed partial class StarlingHttpClient
                 }
 
                 // Fetch §4.4 checks opaque responses before following a redirect.
-                if (_tainting == Tainting.Opaque && !AllowsResource(request.Origin, Current, response.Headers, request.EmbedderPolicy))
+                if (_tainting == Tainting.Opaque && !AllowsResource(request.Origin, Current, response.Headers, request.EmbedderPolicy, CredentialsIncluded))
                 {
                     await response.DisposeAsync().ConfigureAwait(false);
                     return Blocked("Cross-Origin-Resource-Policy blocked the response.");
@@ -303,7 +362,7 @@ public sealed partial class StarlingHttpClient
                 {
                     // A child navigation uses its container's origin even when another window initiated it.
                     if (navigation && request.EmbedderPolicy != EmbedderPolicy.UnsafeNone
-                        && !AllowsResource(request.Csp.SelfOrigin.Origin, Current, response.Headers, EmbedderPolicy.RequireCorp))
+                        && !AllowsResource(request.Csp.SelfOrigin.Origin, Current, response.Headers, EmbedderPolicy.RequireCorp, CredentialsIncluded))
                     {
                         await response.DisposeAsync().ConfigureAwait(false);
                         return Blocked("Cross-Origin-Resource-Policy blocked the frame.");
@@ -469,49 +528,6 @@ public sealed partial class StarlingHttpClient
             }
 
             return site;
-        }
-
-        private enum SiteCheck
-        {
-            FetchMetadata,
-            ResourcePolicy,
-        }
-
-        private static bool AllowsResource(Origin initiator, StarlingUrl url, HttpHeaders headers, EmbedderPolicy policy) =>
-            headers.GetSingle("Cross-Origin-Resource-Policy") switch
-            {
-                "same-origin" => initiator == Origin.Of(url),
-                "same-site" => SameSite(initiator, url, SiteCheck.ResourcePolicy),
-                "cross-origin" => true,
-                _ => policy != EmbedderPolicy.RequireCorp || initiator == Origin.Of(url),
-            };
-
-        private static bool SameSite(Origin initiator, StarlingUrl url, SiteCheck check)
-        {
-            if (initiator.IsOpaque || UrlParser.Parse(initiator.Serialize()) is not { IsOk: true } parsed)
-            {
-                return false;
-            }
-
-            var origin = parsed.Value;
-            // Fetch §3.7 uses schemeless sites, but an HTTPS response requires an HTTPS initiator.
-            if (origin.Scheme != url.Scheme && (check == SiteCheck.FetchMetadata || url.IsHttps))
-            {
-                return false;
-            }
-
-            if (origin.Host is not { } originHost || url.Host is not { } host)
-            {
-                return false;
-            }
-
-            if (string.Equals(originHost, host, StringComparison.Ordinal))
-            {
-                return true;
-            }
-
-            var psl = Http.Cookies.PublicSuffixList.Default;
-            return psl.RegistrableDomain(originHost) is { } domain && string.Equals(domain, psl.RegistrableDomain(host), StringComparison.Ordinal);
         }
 
         private static string DestinationKeyword(Csp.RequestDestination destination) => destination switch
@@ -775,16 +791,19 @@ public sealed partial class StarlingHttpClient
                 }
             }
 
+            var opaqueInternals = type == ResponseType.Opaque
+                ? new OpaqueResponseInternals(response.Headers.Clone(), [.. _urlList], CredentialsIncluded)
+                : null;
             var result = type switch
             {
                 // Internal consumers need Content-Type for MIME checks. FetchAsync never takes this branch.
-                ResponseType.Opaque when keepsInternalBody => new NetworkResponse(type, response.StatusCode, "", response.Headers, [], body, owner),
-                ResponseType.Opaque => new NetworkResponse(type, 0, "", new HttpHeaders(), [], null, null),
-                ResponseType.OpaqueRedirect => new NetworkResponse(type, 0, "", new HttpHeaders(), [.. _urlList], null, null),
+                ResponseType.Opaque when keepsInternalBody => new NetworkResponse(type, response.StatusCode, "", response.Headers, [], body, owner, opaqueInternals),
+                ResponseType.Opaque => new NetworkResponse(type, 0, "", new HttpHeaders(), [], null, null, opaqueInternals),
+                ResponseType.OpaqueRedirect => new NetworkResponse(type, 0, "", new HttpHeaders(), [.. _urlList], null, null, opaque: null),
                 ResponseType.Cors => new NetworkResponse(type, response.StatusCode, response.ReasonPhrase, CorsHeaders(response.Headers),
-                    [.. _urlList], body, owner),
+                    [.. _urlList], body, owner, opaque: null),
                 _ => new NetworkResponse(type, response.StatusCode, response.ReasonPhrase, BasicHeaders(response.Headers),
-                    [.. _urlList], body, owner),
+                    [.. _urlList], body, owner, opaque: null),
             };
             return Result<NetworkResponse, FetchFailure>.Ok(result);
         }
@@ -810,7 +829,7 @@ public sealed partial class StarlingHttpClient
             }
 
             return Result<NetworkResponse, FetchFailure>.Ok(
-                new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], body, owner: null));
+                new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], body, owner: null, opaque: null));
         }
 
         // [Fetch] scheme fetch leaves file: to the implementation. A read the guard
@@ -836,7 +855,7 @@ public sealed partial class StarlingHttpClient
 
             Stream? body = _method == "HEAD" ? null : OpenBufferedBody(file.Value);
             return Result<NetworkResponse, FetchFailure>.Ok(
-                new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], body, owner: null));
+                new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], body, owner: null, opaque: null));
         }
 
         // Fetch "scheme fetch" for a same-origin blob: URL. Only GET reads a blob.
@@ -858,7 +877,7 @@ public sealed partial class StarlingHttpClient
             headers.Set("Content-Length", bytes.Length.ToString(CultureInfo.InvariantCulture));
             headers.Set("Content-Type", entry.Blob.Type);
             return Result<NetworkResponse, FetchFailure>.Ok(
-                new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], OpenBufferedBody(bytes), owner: null));
+                new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], OpenBufferedBody(bytes), owner: null, opaque: null));
         }
 
         private static HttpHeaders BasicHeaders(HttpHeaders headers)

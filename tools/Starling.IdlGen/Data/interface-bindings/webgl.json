@@ -1,0 +1,99 @@
+{
+  "name": "WebGL",
+  "namespaces": [
+    "Starling.Html.WebGL"
+  ],
+  "interfaces": [
+    {
+      "name": "WebGLObject",
+      "implementation": "WebGLObject"
+    },
+    {
+      "name": "WebGLBuffer",
+      "implementation": "WebGLBuffer"
+    },
+    {
+      "name": "WebGLFramebuffer",
+      "implementation": "WebGLFramebuffer"
+    },
+    {
+      "name": "WebGLProgram",
+      "implementation": "WebGLProgram"
+    },
+    {
+      "name": "WebGLRenderbuffer",
+      "implementation": "WebGLRenderbuffer"
+    },
+    {
+      "name": "WebGLShader",
+      "implementation": "WebGLShader"
+    },
+    {
+      "name": "WebGLTexture",
+      "implementation": "WebGLTexture"
+    },
+    {
+      "name": "WebGLUniformLocation",
+      "implementation": "WebGLUniformLocation"
+    },
+    {
+      "name": "WebGLActiveInfo",
+      "implementation": "WebGLActiveInfo"
+    },
+    {
+      "name": "WebGLShaderPrecisionFormat",
+      "implementation": "WebGLShaderPrecisionFormat"
+    },
+    {
+      "name": "WebGLRenderingContext",
+      "implementation": "WebGLRenderingContext"
+    }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "WebGLRenderingContext.canvas",
+    "WebGLRenderingContext.getContextAttributes",
+    "WebGLRenderingContext.getSupportedExtensions",
+    "WebGLRenderingContext.getExtension",
+    "WebGLRenderingContext.drawElements",
+    "WebGLRenderingContext.getAttachedShaders",
+    "WebGLRenderingContext.getBufferParameter",
+    "WebGLRenderingContext.getParameter",
+    "WebGLRenderingContext.getFramebufferAttachmentParameter",
+    "WebGLRenderingContext.getProgramParameter",
+    "WebGLRenderingContext.getRenderbufferParameter",
+    "WebGLRenderingContext.getShaderParameter",
+    "WebGLRenderingContext.getTexParameter",
+    "WebGLRenderingContext.getUniform",
+    "WebGLRenderingContext.getVertexAttrib",
+    "WebGLRenderingContext.vertexAttrib1fv",
+    "WebGLRenderingContext.vertexAttrib2fv",
+    "WebGLRenderingContext.vertexAttrib3fv",
+    "WebGLRenderingContext.vertexAttrib4fv",
+    "WebGLRenderingContext.vertexAttribPointer",
+    "WebGLRenderingContext.bufferData",
+    "WebGLRenderingContext.bufferSubData",
+    "WebGLRenderingContext.compressedTexImage2D",
+    "WebGLRenderingContext.compressedTexSubImage2D",
+    "WebGLRenderingContext.readPixels",
+    "WebGLRenderingContext.texImage2D",
+    "WebGLRenderingContext.texSubImage2D",
+    "WebGLRenderingContext.uniform1fv",
+    "WebGLRenderingContext.uniform2fv",
+    "WebGLRenderingContext.uniform3fv",
+    "WebGLRenderingContext.uniform4fv",
+    "WebGLRenderingContext.uniform1iv",
+    "WebGLRenderingContext.uniform2iv",
+    "WebGLRenderingContext.uniform3iv",
+    "WebGLRenderingContext.uniform4iv",
+    "WebGLRenderingContext.uniformMatrix2fv",
+    "WebGLRenderingContext.uniformMatrix3fv",
+    "WebGLRenderingContext.uniformMatrix4fv"
+  ],
+  "notImplemented": [
+    "WebGLRenderingContext.drawingBufferColorSpace",
+    "WebGLRenderingContext.unpackColorSpace",
+    "WebGLRenderingContext.drawingBufferStorage"
+  ]
+}

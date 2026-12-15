@@ -1182,7 +1182,7 @@ public sealed partial class DisplayListBuilder
             // paints, clipped to the (rounded) border box. It goes inside the
             // element's own clip-path and mask, which clip it too; the backend
             // reads the backdrop through the mask group.
-            EmitBackdropFilter(bounds, radii, activeList, current, cull, style);
+            EmitBackdropFilter(box, bounds, radii, activeList, current, cull, style);
 
             // CSS Backgrounds 3 §6 — box-shadow. Outer shadows paint BEHIND the
             // box (before background + border), in reverse list order so the
@@ -1279,7 +1279,7 @@ public sealed partial class DisplayListBuilder
             var openEdges = new Edges(1, 1, 1, 1);
             var wholeEdges = clone ? openEdges : fragment.SliceEdges(openEdges);
 
-            EmitBackdropFilter(bounds, radii, activeList, current, cull, style);
+            EmitBackdropFilter(box, bounds, radii, activeList, current, cull, style);
             EmitBoxShadows(slice, sliceRadii, list, current, cull, style, clone ? null : bounds, wholeEdges);
 
             var backgroundStart = activeList.Items.Count;
@@ -1524,9 +1524,10 @@ public sealed partial class DisplayListBuilder
             // read their backdrop. It starts after the element's own filtered
             // backdrop, so descendants do not read it. A mask group is already
             // a backdrop root, unless the element's own backdrop is inside it.
-            // A group cannot hold a descendant that closed brackets opened
-            // outside it.
-            if (_backdropFilters > ownBackdrops && !_escapedOpenClips && activeList.Items.Count > rootStart
+            // The page is the root element's backdrop root, which includes
+            // the canvas background. A group cannot hold a descendant that
+            // closed brackets opened outside it.
+            if (_backdropFilters > ownBackdrops && !_escapedOpenClips && activeList.Items.Count > rootStart && !IsRootElement(box)
                 && EffectiveStyle(box, styleOverride) is { } rootStyle
                 && (maskGeometry is null ? IsBackdropRoot(rootStyle) : HasBackdropFilter(rootStyle)))
             {
@@ -1736,14 +1737,17 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        // Canvas bitmaps and frame documents change after layout, so paint reads them from the element.
-        var source = imageBox.Source ?? imageBox.Element switch
-        {
-            { } canvas when CanvasElements.IsCanvas(canvas) => CanvasElements.Snapshot(canvas),
-            { LocalName: "iframe" or "object" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH),
-                OverlayScrollbars is null ? ScrollbarMode.None : ScrollbarMode.Overlay),
-            _ => null,
-        };
+        // Canvas bitmaps, video frames and frame documents change after layout, so paint reads them from the element.
+        var source = imageBox.Element is { LocalName: "video" } video
+            && HtmlVideoFrames.CurrentFrame(video, hasPoster: imageBox.Source is not null) is { } videoFrame
+            ? videoFrame
+            : imageBox.Source ?? imageBox.Element switch
+            {
+                { } canvas when CanvasElements.IsCanvas(canvas) => CanvasElements.Snapshot(canvas),
+                { LocalName: "iframe" or "object" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH),
+                    OverlayScrollbars is null ? ScrollbarMode.None : ScrollbarMode.Overlay),
+                _ => null,
+            };
         if (source is null || source is DecodedImage { Width: <= 0 } or DecodedImage { Height: <= 0 })
         {
             return;
@@ -3343,12 +3347,14 @@ public sealed partial class DisplayListBuilder
     /// Emits the <see cref="DrawBackdropFilter"/> item for a box whose
     /// `backdrop-filter` resolves to a paintable chain (Filter Effects 2 §6).
     /// The item carries the border box and its corner radii so the backend can
-    /// clip the filtered patch to the rounded shape.
+    /// clip the filtered patch to the rounded shape. The root element emits
+    /// none: it is the backdrop root, and nothing paints before it inside it
+    /// (Filter Effects 2 §3).
     /// </summary>
-    private void EmitBackdropFilter(Rect bounds, CornerRadii radii, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style)
+    private void EmitBackdropFilter(Box box, Rect bounds, CornerRadii radii, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style)
     {
         var raw = style.Get(PropertyId.BackdropFilter);
-        if (!HasBackdropFilter(style))
+        if (!HasBackdropFilter(style) || IsRootElement(box))
         {
             return;
         }
@@ -3394,6 +3400,9 @@ public sealed partial class DisplayListBuilder
             }
         }
     }
+
+    private static bool IsRootElement(Box box)
+        => box.Element is { } element && ReferenceEquals(element, element.OwnerDocument?.DocumentElement);
 
     // Filter Effects 2 §2: a computed value other than none, even one that
     // does not resolve to a filter chain.

@@ -1,12 +1,13 @@
 # Audio and video elements
 
-`<audio>` and `<video>` elements load, decode and play WAV audio. Playback time follows the page's frame clock, so the host decides how fast media plays. Starling does not decode video yet. A video element shows its poster, and an undecodable resource fails with `MEDIA_ERR_SRC_NOT_SUPPORTED`.
+`<audio>` and `<video>` elements load, decode and play WAV audio. Playback time follows the page's frame clock, so the host decides how fast media plays. Video elements decode Motion JPEG in AVI and paint its frames; see [video decoding and presentation](video.md). An undecodable resource fails with `MEDIA_ERR_SRC_NOT_SUPPORTED`.
 
 ## Formats
 
 | Content | `canPlayType` | Decodes |
 |---|---|---|
 | `audio/wav`, `audio/wave`, `audio/x-wav`, `audio/vnd.wave` | `maybe`; `probably` with `codecs` 1 or 3 | RIFF WAVE with integer PCM of 8, 16, 24 or 32 bits, or float of 32 or 64 bits. `WAVE_FORMAT_EXTENSIBLE` uses its sub-format. |
+| `video/x-msvideo`, `video/avi`, `video/msvideo` | `maybe`; empty string with a `codecs` parameter | Motion JPEG in AVI. See [video decoding and presentation](video.md). |
 | Anything else | empty string | No |
 
 Starling sniffs a resource by its bytes, not its `Content-Type`. `Starling.Common.Media.MediaFormats` holds the one table that `canPlayType` reads. Each resource may decode to at most 256 MiB of 32-bit float samples.

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
+using SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 namespace Starling.Paint.Compositing;
 
@@ -17,6 +19,10 @@ internal enum BlurEdge
 
     /// <summary>The nearest edge pixel, for a patch cut out of a larger surface.</summary>
     Clamp,
+
+    /// <summary>The image reflected at its edges, edge pixel included, as
+    /// SVG <c>edgeMode="mirror"</c>: <c>cba|abcd|dcb</c>.</summary>
+    Mirror,
 }
 
 /// <summary>
@@ -47,7 +53,7 @@ internal static class LayerBlur
 
         if (sigma < ReducedSigma)
         {
-            GaussianBlur(image, sigma);
+            GaussianBlur(image, sigma, edge);
             return;
         }
 
@@ -78,15 +84,23 @@ internal static class LayerBlur
         }
     }
 
-    private static void GaussianBlur(Image<Rgba32> image, float sigma)
-        => image.Mutate(ctx => ctx.GaussianBlur(sigma));
+    private static void GaussianBlur(Image<Rgba32> image, float sigma, BlurEdge edge)
+    {
+        if (edge == BlurEdge.Mirror)
+        {
+            image.Mutate(ctx => ctx.GaussianBlur(image.Bounds, sigma, BorderWrappingMode.Mirror, BorderWrappingMode.Mirror));
+            return;
+        }
+
+        image.Mutate(ctx => ctx.GaussianBlur(sigma));
+    }
 
     /// <summary>How far the blur spreads a pixel, in the units of <paramref name="sigma"/>.</summary>
     public static double Extent(double sigma) => sigma > 0 ? Math.Ceiling(3 * sigma) : 0;
 
     // Area average of each factor-by-factor block, premultiplied. A block
-    // cut by the image edge averages the pixels it has under Clamp and counts
-    // the missing ones as transparent otherwise.
+    // cut by the image edge averages the pixels it has under Clamp and
+    // Mirror, and counts the missing ones as transparent otherwise.
     private static void Reduce(Image<Rgba32> image, Span<Vector4> small, Span<Vector4> row, int factor, int smallWidth, BlurEdge edge)
     {
         var pixels = image.Frames.RootFrame.PixelBuffer;
@@ -109,7 +123,7 @@ internal static class LayerBlur
             }
         }
 
-        if (edge != BlurEdge.Clamp)
+        if (edge == BlurEdge.Transparent)
         {
             var full = 1f / (factor * factor);
             for (var i = 0; i < small.Length; i++)
@@ -242,19 +256,16 @@ internal static class LayerBlur
         {
             var row = source.Slice(offset, width);
             var output = target.Slice(offset, width);
-            var left = edge == BlurEdge.Clamp ? row[0] : Vector4.Zero;
-            var right = edge == BlurEdge.Clamp ? row[^1] : Vector4.Zero;
             var sum = Vector4.Zero;
             for (var x = -radius; x <= radius; x++)
             {
-                sum += x < 0 ? left : x < width ? row[x] : right;
+                sum += Pixel(row, x, edge);
             }
 
             for (var x = 0; x < width; x++)
             {
                 output[x] = sum * scale;
-                var incoming = x + radius + 1;
-                sum += (incoming < width ? row[incoming] : right) - (x >= radius ? row[x - radius] : left);
+                sum += Pixel(row, x + radius + 1, edge) - Pixel(row, x - radius, edge);
             }
         }
     }
@@ -265,11 +276,9 @@ internal static class LayerBlur
     {
         var sums = target[^width..];
         sums.Clear();
-        var first = edge == BlurEdge.Clamp ? source[..width] : default;
-        var last = edge == BlurEdge.Clamp ? source[^width..] : default;
         for (var y = -radius; y <= radius; y++)
         {
-            var row = y < 0 ? first : y < height ? source.Slice(y * width, width) : last;
+            var row = Row(source, y, width, height, edge);
             for (var x = 0; x < row.Length; x++)
             {
                 sums[x] += row[x];
@@ -280,9 +289,8 @@ internal static class LayerBlur
         for (var y = 0; y < height - 1; y++)
         {
             var output = target.Slice(y * width, width);
-            var next = y + radius + 1;
-            var entering = next < height ? source.Slice(next * width, width) : last;
-            var leaving = y >= radius ? source.Slice((y - radius) * width, width) : first;
+            var entering = Row(source, y + radius + 1, width, height, edge);
+            var leaving = Row(source, y - radius, width, height, edge);
             for (var x = 0; x < width; x++)
             {
                 output[x] = sums[x] * scale;
@@ -296,5 +304,45 @@ internal static class LayerBlur
         {
             sums[x] *= scale;
         }
+    }
+
+    // The pixel at index i of a line of pixels extended past its ends by edge.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector4 Pixel(ReadOnlySpan<Vector4> line, int i, BlurEdge edge)
+        => (uint)i < (uint)line.Length ? line[i] : edge switch
+        {
+            BlurEdge.Clamp => line[i < 0 ? 0 : line.Length - 1],
+            BlurEdge.Mirror => line[Reflect(i, line.Length)],
+            _ => Vector4.Zero,
+        };
+
+    // Row y of a width-by-height image extended past its edges by edge, or
+    // empty for a transparent row.
+    private static ReadOnlySpan<Vector4> Row(ReadOnlySpan<Vector4> source, int y, int width, int height, BlurEdge edge)
+    {
+        if ((uint)y >= (uint)height)
+        {
+            y = edge switch
+            {
+                BlurEdge.Clamp => y < 0 ? 0 : height - 1,
+                BlurEdge.Mirror => Reflect(y, height),
+                _ => -1,
+            };
+
+            if (y < 0)
+            {
+                return default;
+            }
+        }
+
+        return source.Slice(y * width, width);
+    }
+
+    // Index i reflected into [0, length) with the edge element repeated.
+    private static int Reflect(int i, int length)
+    {
+        var period = 2 * length;
+        var m = ((i % period) + period) % period;
+        return m < length ? m : period - 1 - m;
     }
 }

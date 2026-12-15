@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common.Image;
 using Starling.Dom;
+using Starling.Html.WebGL;
 
 namespace Starling.Html.Canvas;
 
@@ -39,6 +40,9 @@ public sealed class OffscreenCanvas
     /// <summary>The 2D context, or null until <see cref="GetContext"/> makes one.</summary>
     public OffscreenCanvasRenderingContext2D? Context { get; private set; }
 
+    /// <summary>The WebGL context, or null until <see cref="GetContext"/> makes one.</summary>
+    public WebGLRenderingContext? WebGLContext { get; private set; }
+
     /// <summary>HTML §4.12.5.3: setting the width replaces the bitmap and
     /// resets the context state.</summary>
     public long Width
@@ -47,7 +51,7 @@ public sealed class OffscreenCanvas
         set
         {
             _width = Check(value);
-            Context?.Resize(BitmapSize(_width), BitmapSize(_height));
+            Resize();
         }
     }
 
@@ -57,25 +61,36 @@ public sealed class OffscreenCanvas
         set
         {
             _height = Check(value);
-            Context?.Resize(BitmapSize(_width), BitmapSize(_height));
+            Resize();
         }
     }
 
     /// <summary>
-    /// HTML §4.12.5.3 <c>getContext</c>: the 2D context for <c>"2d"</c>,
-    /// made on the first call. Gives null for another kind of context, which
-    /// this canvas does not support, and for any kind once a 2D context exists
-    /// that is not that kind.
+    /// HTML §4.12.5.3 <c>getContext</c>: the 2D context for <c>"2d"</c> or the
+    /// WebGL context for <c>"webgl"</c>, made on the first call. Gives null for
+    /// another kind of context, which this canvas does not support, for a kind
+    /// other than the one it already has, and for a WebGL context the pixel
+    /// budget has no room for.
     /// </summary>
-    public OffscreenCanvasRenderingContext2D? GetContext(OffscreenRenderingContextId contextId, CanvasContextSettings settings)
+    public object? GetContext(OffscreenRenderingContextId contextId, CanvasContextSettings settings, WebGLContextAttributes webGLAttributes)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        if (contextId != OffscreenRenderingContextId.TwoD)
+        ArgumentNullException.ThrowIfNull(webGLAttributes);
+        switch (contextId)
         {
-            return null;
+            case OffscreenRenderingContextId.TwoD when WebGLContext is null:
+                return Context ??= new OffscreenCanvasRenderingContext2D(this, _host, settings, BitmapSize(_width), BitmapSize(_height));
+            case OffscreenRenderingContextId.Webgl when Context is null:
+                return WebGLContext ??= WebGLRenderingContext.Create(this, _host, webGLAttributes, BitmapSize(_width), BitmapSize(_height));
+            default:
+                return null;
         }
+    }
 
-        return Context ??= new OffscreenCanvasRenderingContext2D(this, _host, settings, BitmapSize(_width), BitmapSize(_height));
+    private void Resize()
+    {
+        Context?.Resize(BitmapSize(_width), BitmapSize(_height));
+        WebGLContext?.Resize(BitmapSize(_width), BitmapSize(_height));
     }
 
     /// <summary>
@@ -86,6 +101,11 @@ public sealed class OffscreenCanvas
     /// </summary>
     public ImageBitmap TransferToImageBitmap()
     {
+        if (WebGLContext is { } webgl)
+        {
+            return webgl.TransferBitmap() ?? throw DomException.Create("InvalidStateError", "The OffscreenCanvas bitmap holds no pixels.");
+        }
+
         if (Context is null)
         {
             throw DomException.Create("InvalidStateError", "The OffscreenCanvas has no rendering context.");
@@ -121,7 +141,7 @@ public sealed class OffscreenCanvas
             throw DomException.Create("EncodingError", "The OffscreenCanvas bitmap is too large to encode.");
         }
 
-        var image = Context?.Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]);
+        var image = Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]);
         return CanvasContext2D.EncodeImage(_host, image, type, quality);
     }
 
@@ -140,8 +160,10 @@ public sealed class OffscreenCanvas
             return null;
         }
 
-        return new CanvasImage(Context?.Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]), Context?.OriginClean ?? true);
+        return new CanvasImage(Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]), Context?.OriginClean ?? true);
     }
+
+    private DecodedImage? Snapshot() => WebGLContext is { } webgl ? webgl.Snapshot() : Context?.Snapshot();
 
     private static long Check(long value) =>
         value is >= 0 and <= MaxDimension ? value : throw new ArgumentOutOfRangeException(nameof(value), "The size is outside 0 to 2^53 - 1.");

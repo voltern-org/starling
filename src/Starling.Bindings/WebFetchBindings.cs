@@ -430,6 +430,7 @@ internal static partial class WebFetchBindings
             StatusText = init.StatusText,
             Headers = headers,
             UrlList = [],
+            Opaque = null,
         };
         FetchBodies.Set(response, body?.Body);
         return response;
@@ -443,6 +444,7 @@ internal static partial class WebFetchBindings
             StatusText = "",
             Headers = new HttpHeaders { Guard = HeadersGuard.Immutable },
             UrlList = [],
+            Opaque = null,
         });
 
     private static partial JsValue ResponseStaticRedirect(JsRealm realm, string url, int status)
@@ -467,6 +469,7 @@ internal static partial class WebFetchBindings
             StatusText = "",
             Headers = headers,
             UrlList = [],
+            Opaque = null,
         });
     }
 
@@ -543,6 +546,7 @@ internal static partial class WebFetchBindings
             StatusText = self.StatusText,
             Headers = CopyHeaders(self.Headers),
             UrlList = self.UrlList,
+            Opaque = self.Opaque,
         };
         FetchBodies.Set(clone, body?.Clone(realm));
         return IdlInterfaces.Wrap(realm, clone);

@@ -3445,6 +3445,21 @@
     },
     {
       "interface": "Document",
+      "name": "permissionsPolicy",
+      "kind": "attribute",
+      "static": false,
+      "type": "PermissionsPolicy",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
       "name": "plugins",
       "kind": "attribute",
       "static": false,

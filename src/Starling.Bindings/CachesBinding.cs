@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
 using Starling.Bindings.Streams;
+using Starling.Js.Hosting;
 using Starling.Js.Hosting.Caches;
 using Starling.Js.Runtime;
+using Starling.Net;
 using Starling.Net.Http;
 
 namespace Starling.Bindings;
@@ -94,8 +96,30 @@ internal static partial class CachesBindings
     private static JsValue Match(JsRealm realm, RequestResponseList list, RequestInfo info, CacheQueryOptions options) =>
         MatchAll(realm, list, info, options) is [var first, ..] ? ResponseObject(realm, first.Response) : JsValue.Undefined;
 
-    // §5.4.2 matchAll(request, options): the matching items, or every item for no request.
+    // §5.4.2 matchAll(request, options). The whole call rejects when the global, under
+    // its own embedder policy, may not use one of the opaque responses.
     private static List<CacheItem> MatchAll(JsRealm realm, RequestResponseList list, RequestInfo? info, CacheQueryOptions options)
+    {
+        var items = MatchingItems(realm, list, info, options);
+        var document = FetchBinding.ClientDocument(realm);
+        var origin = EnvironmentOrigins.Of(realm, document);
+        var policy = DocumentEmbedderPolicies.Of(document);
+        foreach (var item in items)
+        {
+            if (item.Response.Response.Opaque is { UrlList: [.., var url] } opaque
+                && !StarlingHttpClient.AllowsResource(origin, url, opaque.Headers, policy, opaque.RequestIncludesCredentials))
+            {
+                throw new JsThrow(realm.NewTypeError(
+                    $"The Cross-Origin-Resource-Policy of the cached response for {item.Request.Url} blocks this global."));
+            }
+        }
+
+        return items;
+    }
+
+    // The items that match, or every item for no request. keys() uses them as they
+    // are, because it returns only requests and so runs no resource policy check.
+    private static List<CacheItem> MatchingItems(JsRealm realm, RequestResponseList list, RequestInfo? info, CacheQueryOptions options)
     {
         if (info is null)
         {
@@ -131,7 +155,7 @@ internal static partial class CachesBindings
         var info = request.IsUndefined ? null : ToRequestInfo(realm, request);
         var options = ToQueryOptions(realm, IdlMarshal.Argument(args, 1));
         var requests = new List<JsValue>();
-        foreach (var item in MatchAll(realm, self.List, info, options))
+        foreach (var item in MatchingItems(realm, self.List, info, options))
         {
             requests.Add(WebFetchBindings.WrapRequest(realm, CacheItem.CopyOf(item.Request), AbortSignalObject.Create(realm)));
         }
@@ -183,7 +207,7 @@ internal static partial class CachesBindings
         var hasBody = FetchBodies.Of(response) is not null;
         return JsValue.Object(FetchBodies.Consume(realm, response, bytes =>
         {
-            ReadOnlyMemory<byte>? body = hasBody ? bytes.Span.ToArray() : null;
+            ReadOnlyMemory<byte>? body = hasBody ? bytes.Span.ToArray() : (ReadOnlyMemory<byte>?)null;
             Commit(realm, self.List, [new CacheOperation.Put(CacheItem.Of(request, response, body))]);
             return JsValue.Undefined;
         }));
@@ -277,7 +301,7 @@ internal static partial class CachesBindings
                 var hasBody = FetchBodies.Of(response) is not null;
                 var read = FetchBodies.Consume(realm, response, bytes =>
                 {
-                    items[index] = CacheItem.Of(request, response, hasBody ? bytes.Span.ToArray() : null);
+                    items[index] = CacheItem.Of(request, response, hasBody ? bytes.Span.ToArray() : (ReadOnlyMemory<byte>?)null);
                     return JsValue.Undefined;
                 });
                 StreamPromises.Upon(realm, read, _ =>

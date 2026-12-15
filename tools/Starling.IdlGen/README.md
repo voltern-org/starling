@@ -498,7 +498,7 @@ Each file in `Data/interface-bindings/` is one group:
 | `canvas.json` | `CanvasBindings` | The 2D context, `ImageData`, `Path2D`, `ImageBitmap` and `OffscreenCanvas` |
 | `collections.json` | `CollectionsBindings` | `NamedNodeMap`, `DOMTokenList`, and the exotic objects of `NodeList` and `HTMLCollection` |
 | `command.json` | `CommandBindings` | `command` and `type` on `HTMLButtonElement` |
-| `credential-management.json` | `CredentialManagementBindings` | `Credential` and `CredentialsContainer` |
+| `credential-management.json` | `CredentialManagementBindings` | `Credential` and `CredentialsContainer`, with the WebAuthn `create` and `get` paths |
 | `cssom.json` | `CssomBindings` | Style sheets, CSS rules and `CSSStyleDeclaration` |
 | `dialog.json` | `DialogBindings` | `HTMLDialogElement` members |
 | `dom-parsing.json` | `DomParsingBindings` | `DOMParser`, `XMLSerializer`, `document.write` and `getHTML` |
@@ -519,8 +519,8 @@ Each file in `Data/interface-bindings/` is one group:
 | `idle-callback.json` | `IdleCallbackBindings` | `IdleDeadline` and `requestIdleCallback` |
 | `indexed-db.json` | `IndexedDbBindings` | IndexedDB and `window.indexedDB` |
 | `intersection-observer.json` | `IntersectionObservationBindings` | `IntersectionObserver` |
-| `media-capture.json` | `MediaCaptureBindings` | `MediaStream`, `MediaStreamTrack`, canvas capture and `ImageCapture` |
 | `media-capabilities.json` | `MediaCapabilitiesBindings` | `MediaCapabilities` |
+| `media-capture.json` | `MediaCaptureBindings` | `MediaStream`, `MediaStreamTrack`, canvas capture, `ImageCapture` and `navigator.mediaDevices` |
 | `mutation-observer.json` | `MutationObservationBindings` | `MutationObserver` and `MutationRecord` |
 | `navigation.json` | `NavigationBindings` | The Navigation API and `window.navigation` |
 | `performance-timeline.json` | `PerformanceTimelineBindings` | `Performance`, its entries and `PerformanceObserver` |
@@ -530,6 +530,7 @@ Each file in `Data/interface-bindings/` is one group:
 | `resize-observer.json` | `ResizeObservationBindings` | `ResizeObserver` |
 | `selection.json` | `SelectionBindings` | `Selection` and `getSelection` |
 | `server-sent-events.json` | `ServerSentEventsBindings` | `EventSource` |
+| `service-workers.json` | `ServiceWorkersBindings` | `ServiceWorker`, `ServiceWorkerRegistration` and `ServiceWorkerContainer` |
 | `storage-manager.json` | `StorageManagerBindings` | `StorageManager` |
 | `storage.json` | `StorageBindings` | `Storage` |
 | `streams.json` | `StreamsBindings` | Readable, writable and transform streams, strategies and text codec streams |

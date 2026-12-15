@@ -27,7 +27,20 @@ internal static partial class MediaCaptureBindings
         {
             InstallImageCapture(realm);
         }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallMediaDevices(realm);
+        }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallMediaDeviceInfo(realm);
+        }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallInputDeviceInfo(realm);
+        }
         InstallHTMLCanvasElement(realm);
+        InstallNavigator(realm);
     }
 
     private static void InstallMediaStream(JsRealm realm)
@@ -160,6 +173,54 @@ internal static partial class MediaCaptureBindings
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<ImageCapture>(realm, thisValue, "ImageCapture", "track").Track));
     }
 
+    private static void InstallMediaDevices(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<MediaDevices>(realm, "MediaDevices", IdlInterfaces.OptionalParent(realm, "EventTarget"));
+        IdlInterfaces.RejectingOperation(realm, prototype, "enumerateDevices", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<MediaDevices>(realm, thisValue, "MediaDevices", "enumerateDevices");
+            return MediaDevicesEnumerateDevices(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getSupportedConstraints", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<MediaDevices>(realm, thisValue, "MediaDevices", "getSupportedConstraints");
+            return MediaDevicesGetSupportedConstraints(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.RejectingOperation(realm, prototype, "getUserMedia", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<MediaDevices>(realm, thisValue, "MediaDevices", "getUserMedia");
+            return MediaDevicesGetUserMedia(realm, self, args);
+        });
+    }
+
+    private static void InstallMediaDeviceInfo(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<MediaDeviceInfo>(realm, "MediaDeviceInfo", null);
+        IdlInterfaces.Getter(realm, prototype, "deviceId", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<MediaDeviceInfo>(realm, thisValue, "MediaDeviceInfo", "deviceId").DeviceId));
+        IdlInterfaces.Getter(realm, prototype, "kind", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<MediaDeviceInfo>(realm, thisValue, "MediaDeviceInfo", "kind").Kind switch { MediaDeviceKind.Audioinput => "audioinput", MediaDeviceKind.Audiooutput => "audiooutput", MediaDeviceKind.Videoinput => "videoinput", _ => throw new InvalidOperationException("Invalid MediaDeviceKind.") }));
+        IdlInterfaces.Getter(realm, prototype, "label", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<MediaDeviceInfo>(realm, thisValue, "MediaDeviceInfo", "label").Label));
+        IdlInterfaces.Getter(realm, prototype, "groupId", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<MediaDeviceInfo>(realm, thisValue, "MediaDeviceInfo", "groupId").GroupId));
+        IdlInterfaces.Operation(realm, prototype, "toJSON", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<MediaDeviceInfo>(realm, thisValue, "MediaDeviceInfo", "toJSON");
+            return MediaDeviceInfoToJSON(realm, self, thisValue.AsObject);
+        });
+    }
+
+    private static void InstallInputDeviceInfo(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<InputDeviceInfo>(realm, "InputDeviceInfo", "MediaDeviceInfo");
+        IdlInterfaces.Operation(realm, prototype, "getCapabilities", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<InputDeviceInfo>(realm, thisValue, "InputDeviceInfo", "getCapabilities");
+            return InputDeviceInfoGetCapabilities(realm, self, thisValue.AsObject);
+        });
+    }
+
     private static void InstallHTMLCanvasElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLCanvasElement");
@@ -170,6 +231,16 @@ internal static partial class MediaCaptureBindings
             var arg0 = value0.IsUndefined ? (double?)null : IdlMarshal.ToDouble(realm, value0);
             return HTMLCanvasElementCaptureStream(realm, self, thisValue.AsObject, arg0);
         });
+    }
+
+    private static void InstallNavigator(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "Navigator");
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            IdlInterfaces.Getter(realm, prototype, "mediaDevices", IdlInterfaces.SameObject(thisValue =>
+                NavigatorMediaDevices(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "mediaDevices"), thisValue.AsObject)));
+        }
     }
 
     private static partial JsValue MediaStreamGetAudioTracks(JsRealm realm, MediaStream self, JsObject wrapper);
@@ -190,5 +261,17 @@ internal static partial class MediaCaptureBindings
 
     private static partial JsValue ImageCaptureGrabFrame(JsRealm realm, ImageCapture self, JsObject wrapper);
 
+    private static partial JsValue MediaDevicesEnumerateDevices(JsRealm realm, MediaDevices self, JsObject wrapper);
+
+    private static partial JsValue MediaDevicesGetSupportedConstraints(JsRealm realm, MediaDevices self, JsObject wrapper);
+
+    private static partial JsValue MediaDevicesGetUserMedia(JsRealm realm, MediaDevices self, JsValue[] args);
+
+    private static partial JsValue MediaDeviceInfoToJSON(JsRealm realm, MediaDeviceInfo self, JsObject wrapper);
+
+    private static partial JsValue InputDeviceInfoGetCapabilities(JsRealm realm, InputDeviceInfo self, JsObject wrapper);
+
     private static partial JsValue HTMLCanvasElementCaptureStream(JsRealm realm, Element self, JsObject wrapper, double? @frameRequestRate);
+
+    private static partial JsValue NavigatorMediaDevices(JsRealm realm, WindowNavigator self, JsObject wrapper);
 }

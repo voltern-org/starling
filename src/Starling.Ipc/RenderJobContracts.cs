@@ -5,13 +5,14 @@ namespace Starling.Ipc;
 /// <summary>
 /// Messages between a supervisor and a render worker process. One worker runs one job: the supervisor sends
 /// <see cref="IpcMessageKind.Hello"/>, then <see cref="Run"/>. The worker answers the hello with
-/// <see cref="IpcMessageKind.HelloAck"/>, which lists <see cref="Run"/> as a capability. It answers the job with
-/// exactly one of <see cref="Completed"/> or <see cref="Failed"/> and exits. The end of the worker's input before
-/// its answer cancels the job.
+/// <see cref="IpcMessageKind.HelloAck"/>, which lists <see cref="Run"/> as a capability. It answers the job with one
+/// <see cref="File"/> for each file as it writes it, then exactly one of <see cref="Completed"/> or
+/// <see cref="Failed"/>, and exits. The end of the worker's input before its answer cancels the job.
 /// </summary>
 public static class RenderJobKind
 {
     public const string Run = "renderJob";
+    public const string File = "renderJobFile";
     public const string Completed = "renderJobCompleted";
     public const string Failed = "renderJobFailed";
 }
@@ -58,9 +59,8 @@ public sealed record RenderJobRequest
 public sealed record RenderedFile(string Path, int Width, int Height, long TimeMs);
 
 /// <summary>The render finished and wrote every file.</summary>
-/// <param name="Files">One file per frame, in frame order.</param>
 /// <param name="HttpStatus">The status of the top-level response, or null for a page without one, such as a file.</param>
-public sealed record RenderJobCompleted(RenderedFile[] Files, int? HttpStatus);
+public sealed record RenderJobCompleted(int? HttpStatus);
 
-/// <summary>The render failed. Files that the worker wrote before the failure are not listed.</summary>
+/// <summary>The render failed, possibly after it wrote some files.</summary>
 public sealed record RenderJobFailed(string Message);

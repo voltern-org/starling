@@ -2,6 +2,7 @@
 using System.Collections.Immutable;
 using Starling.Js.Hosting.Caches;
 using Starling.Js.Hosting.IndexedDb;
+using Starling.Js.Hosting.Workers;
 using Starling.Net;
 using Starling.Net.Fetch;
 
@@ -302,7 +303,8 @@ public sealed class SessionHistory
 
 /// <summary>Each new document receives its own history view and its host's storage sheds.</summary>
 public sealed class WindowState(WebStorage localStorage, WebStorage sessionStorage, BroadcastChannelHub broadcastChannels,
-    LockRegistry locks, SessionHistory history, IndexedDbStorage indexedDb, CacheStorageShed caches, SessionClipboard clipboard, NavigationTiming navigation)
+    LockRegistry locks, SessionHistory history, IndexedDbStorage indexedDb, CacheStorageShed caches, SessionClipboard clipboard, NavigationTiming navigation,
+    ServiceWorkerRegistry serviceWorkers)
 {
     public SessionClipboard Clipboard { get; } = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
     public WebStorage LocalStorage { get; } = localStorage ?? throw new ArgumentNullException(nameof(localStorage));
@@ -312,6 +314,10 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     public SessionHistory History { get; } = history;
     public IndexedDbStorage IndexedDb { get; } = indexedDb ?? throw new ArgumentNullException(nameof(indexedDb));
     public CacheStorageShed Caches { get; } = caches ?? throw new ArgumentNullException(nameof(caches));
+
+    /// <summary>The host's service worker registrations.</summary>
+    public ServiceWorkerRegistry ServiceWorkers { get; } = serviceWorkers ?? throw new ArgumentNullException(nameof(serviceWorkers));
+
     /// <summary>The window document's origin. Every same-origin decision for the
     /// document uses this one value. A nested about:blank or about:srcdoc window
     /// has its parent's origin.</summary>
@@ -346,6 +352,10 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     /// <summary>HTML "stop loading a navigable" for the window's navigable, which <c>window.stop()</c> runs on
     /// the script thread. Null when nothing stops the window's loads.</summary>
     public Action? StopLoading { get; init; }
+
+    /// <summary>The cameras the host offers the window's page, and its consent prompt. Null for a host that
+    /// offers none. Frame windows never get them.</summary>
+    public Common.Media.MediaCaptureHost? MediaCapture { get; init; }
 
     /// <summary>The document's fetch group for keepalive requests, which outlive the document. Null when no
     /// browsing session hosts the window, so keepalive requests end with the document.</summary>
@@ -396,7 +406,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
         var keepalive = Keepalive?.Session.NewGroup();
         if ((frame.Document.SandboxedOrigin ?? frame.OpaqueOrigin) is { } sandboxed)
         {
-            return new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Caches, Clipboard, timing)
+            return new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Caches, Clipboard, timing, ServiceWorkers)
             {
                 Identity = new DocumentIdentity(sandboxed, null),
                 IsNested = true,
@@ -407,7 +417,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
         }
 
         return url is "about:blank" or "about:srcdoc"
-            ? new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Caches, Clipboard, timing)
+            ? new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Caches, Clipboard, timing, ServiceWorkers)
             {
                 Identity = Identity,
                 LocalStorageArea = LocalStorageArea,
@@ -417,7 +427,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
                 RequestNavigation = requestNavigation,
                 Keepalive = keepalive,
             }
-            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Caches, Clipboard, timing) { IsNested = true, TopLevel = TopLevel, RequestNavigation = requestNavigation, Keepalive = keepalive };
+            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Caches, Clipboard, timing, ServiceWorkers) { IsNested = true, TopLevel = TopLevel, RequestNavigation = requestNavigation, Keepalive = keepalive };
     }
 
     public static WindowState Create(string url)
@@ -425,7 +435,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
         var history = new SessionHistory(SessionHistory.DefaultMaxEntries);
         history.Navigate(url, new DocumentRequest.Host());
         return new(new(), new(), new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()), new CacheStorageShed(), new(),
-            NavigationTiming.StartNow(NavigationTimingType.Navigate));
+            NavigationTiming.StartNow(NavigationTimingType.Navigate), new ServiceWorkerRegistry());
     }
 
     // The origin and the storage key come from one parse of one URL.

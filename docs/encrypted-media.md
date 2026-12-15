@@ -6,7 +6,7 @@ Starling plays no protected media. It has no Content Decryption Module (CDM), so
 
 | API | Behavior |
 | --- | --- |
-| `navigator.requestMediaKeySystemAccess(keySystem, configurations)` | Converts both arguments as Web IDL requires, then rejects. An empty `keySystem`, an empty configuration list or a malformed configuration rejects with `TypeError`. Every other call rejects with a `NotSupportedError` `DOMException`. |
+| `navigator.requestMediaKeySystemAccess(keySystem, configurations)` | Malformed arguments reject with `TypeError` during Web IDL conversion. If [Permissions Policy](permissions-policy.md) blocks `encrypted-media`, the call then rejects with `SecurityError`. Otherwise an empty key system or list rejects with `TypeError`, and other requests reject with `NotSupportedError`. |
 | `HTMLMediaElement.mediaKeys` | Always `null`. |
 | `HTMLMediaElement.setMediaKeys(mediaKeys)` | Resolves for `null`. Rejects with `TypeError` for any other value, because no `MediaKeys` object can exist. |
 | `navigator.mediaCapabilities.decodingInfo()` with `keySystemConfiguration` | Resolves as unsupported with `keySystemAccess` null. See [media capabilities](media-capabilities.md). |
@@ -17,5 +17,4 @@ Starling plays no protected media. It has no Content Decryption Module (CDM), so
 ## Limits
 
 - `MediaKeySystemAccess`, `MediaKeys`, `MediaKeySession`, `MediaKeyStatusMap`, `MediaKeyMessageEvent` and `MediaEncryptedEvent` are not exposed. Only a supported Key System can create the first four.
-- The `encrypted-media` Permissions Policy is not checked. Starling has no Permissions Policy, so a cross-origin frame gets `NotSupportedError` where EME expects `SecurityError`.
 - A Key System needs a decoder for an encrypted container, such as WebM or MP4 with Common Encryption. Starling decodes no such format, so Clear Key would reject every configuration that names audio or video.

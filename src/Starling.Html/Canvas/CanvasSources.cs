@@ -127,8 +127,9 @@ public static class CanvasSources
 
     private static CanvasImage? ResolveCanvas(Element canvas)
     {
-        var source = CanvasElements.ContextOf(canvas) as CanvasRenderingContext2D;
-        var (width, height) = source is null ? CanvasRenderingContext2D.SizeOf(canvas) : (source.BitmapWidth, source.BitmapHeight);
+        var context = CanvasElements.ContextOf(canvas);
+        var source = context as CanvasRenderingContext2D;
+        var (width, height) = CanvasRenderingContext2D.BitmapSizeOf(canvas);
         if (width == 0 || height == 0)
         {
             throw DomException.Create("InvalidStateError", "The source canvas has no pixels.");
@@ -139,7 +140,7 @@ public static class CanvasSources
             return null;
         }
 
-        var bitmap = source?.Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]);
+        var bitmap = context?.Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]);
         return new CanvasImage(bitmap, source?.OriginClean ?? true);
     }
 

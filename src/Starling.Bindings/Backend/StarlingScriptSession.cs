@@ -201,9 +201,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         TimersBinding.Install(_runtime, _loop, "Window");
         AnimationFrameBinding.Install(_runtime, _loop);
         _animationClock = WebAnimationsBinding.AttachFrameClock(_runtime, _document, _loop);
-        _loop.Paint = now => Html.MediaCapture.CanvasCaptureMediaStreamTrack.CaptureFrames(_document, now);
+        _loop.Paint = now => Html.MediaCapture.MediaStreamTrack.PaintFrames(_document, now);
         MessagingBinding.Install(_runtime);
         WorkerBinding.Install(_runtime, options.Http, _document);
+        ServiceWorkerBinding.Install(_runtime, _document, options.WindowState, options.Http);
         // Frame windows have no storage partition of their own yet, so they get no indexedDB.
         _indexedDb = parent is null ? IndexedDbBinding.Install(_runtime, options.WindowState) : null;
         IdleCallbackBindings.Install(_runtime, _loop);
@@ -1855,10 +1856,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         _loop.Discard();
         WebSocketBinding.Shutdown(_runtime);
         BroadcastChannelBinding.Shutdown(_runtime);
+        MediaCaptureBinding.Shutdown(_runtime.Realm, _document);
         CanvasBindings.EndRealm(_runtime.Realm);
         WindowBinding.ReleaseLocks(_runtime);
         IFrameBinding.EndFrames(_document);
         WorkerBinding.Shutdown(_runtime);
+        ServiceWorkerBinding.Shutdown(_runtime);
         FileApiBinding.Shutdown(_runtime);
         _animationClock.Dispose();
         HtmlScriptElements.DetachSrcSteps(_document, _scriptSrcSet);

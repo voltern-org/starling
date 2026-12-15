@@ -679,6 +679,7 @@ public sealed partial class PageSession
             ? new FrameInputs(CurrentLayoutInputs(page), page.ScrollState.OffsetVersion, _options.DeviceScaleFactor,
                 CanvasElements.ContentVersion(page.Document), FrameSurfaces.ContentVersion(page.Document))
             {
+                VideoVersion = HtmlVideoFrames.ContentVersion(page.Document),
                 ScrollGeometryVersion = page.ScrollState.GeometryVersion,
                 Editing = new EditingInputs(EditingSelection.Of(page.Document), page.Document.Editor.CompositionRange is { } composition
                     ? (composition.StartOffset, composition.EndOffset) : null, CaretPhase(page), HtmlFocus.HasFocus(page.Document)),
@@ -729,6 +730,9 @@ public sealed partial class PageSession
     {
         // Scrollbars follow the scroll ranges, which can change without an offset or layout change.
         public required int ScrollGeometryVersion { get; init; }
+
+        // A video frame changes pixels without changing layout.
+        public required int VideoVersion { get; init; }
 
         public required EditingInputs Editing { get; init; }
 

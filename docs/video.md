@@ -1,0 +1,33 @@
+# Video decoding and presentation
+
+`<video>` elements decode Motion JPEG in AVI files and paint the frame at the current playback position with CPU paint. Seeking, playback rate and looping follow the media element state machine in [audio and video elements](media.md). Starling decodes no other video format. An AVI file has no audio track in Starling.
+
+## Formats
+
+| Content | `canPlayType` | Decodes |
+|---|---|---|
+| `video/x-msvideo`, `video/avi`, `video/msvideo` | `maybe`; the empty string with any `codecs` parameter | RIFF AVI with OpenDML `AVIX` continuations. The first video stream must use the `MJPG` compression. |
+
+- `Starling.Codecs.AviDemuxer` reads the stream headers and the `movi` and `rec ` lists in managed code. Each frame is one JPEG image, which `Starling.Paint.RasterImageDecoder` decodes. The demuxer adds no native interop.
+- A frame without Huffman tables gets the standard tables of ISO/IEC 10918-1 Annex K.3, as the OpenDML Motion JPEG format specifies.
+- The frame rate comes from the stream header's `dwRate`/`dwScale`, else from the main header's microseconds per frame.
+- An empty frame chunk is a dropped frame. It repeats the frame before it.
+- A truncated file keeps its complete frames.
+- The first frame must decode. Its size is `videoWidth` and `videoHeight`. A later frame that does not decode keeps the frame before it on screen.
+- A resource fails with `MEDIA_ERR_SRC_NOT_SUPPORTED` when it has no Motion JPEG stream, no frame, more than 216,000 frames, or a frame larger than the 256 MiB media budget as RGBA.
+
+## Presentation
+
+- Starling holds the compressed file and decodes a frame when it first shows. It keeps one decoded frame per element.
+- Once metadata loads, the element's natural size is the video size, so a `<video>` without a CSS size or `width`/`height` attributes is the video size, not 300x150.
+- WHATWG HTML §4.8.9 decides what shows. Paused at the start with the show poster flag set, the element shows its poster, or the first frame without a poster. After `play()` or a seek, it shows the frame at the current position. After the end, the last frame stays.
+- `object-fit` and `object-position` place the frame as they place an image. The UA style sheet sets `object-fit: contain`.
+- `HtmlVideoFrames.ContentVersion` advances when an element moves to another frame or between its poster and its frames. `PageSession` frame outputs and frame documents read it, so `NeedsRenderAsync` turns true when a playing video changes frame.
+
+## Gaps
+
+- No WebM, MP4, VP8, VP9, AV1 or H.264.
+- No audio track in AVI.
+- `drawImage`, `createPattern` and `createImageBitmap` do not accept a `<video>`.
+- The whole file loads before playback, as for audio.
+- Hosts keep calling `AdvanceAsync` while media plays. `Engine.HasActiveAnimations` does not count playing video yet.

@@ -4,6 +4,7 @@ using Starling.Common.Canvas;
 using Starling.Common.Image;
 using Starling.Dom;
 using Starling.Html.Canvas;
+using Starling.Html.WebGL;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 
@@ -94,13 +95,32 @@ internal static partial class CanvasBindings
     private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options)
     {
         RequireCanvas(realm, self, "getContext");
-        if (contextId != "2d" || HostForRealm(realm) is not { } host)
+        if (HostForRealm(realm) is not { } host)
         {
             return JsValue.Null;
         }
 
-        var context = CanvasRenderingContext2D.GetOrCreate(self, host, ToSettings(realm, options));
+        object? context = contextId switch
+        {
+            "2d" => CanvasRenderingContext2D.GetOrCreate(self, host, ToSettings(realm, options)),
+            "webgl" or "experimental-webgl" => WebGLRenderingContext.GetOrCreate(self, host, WebGLBindings.ToAttributes(realm, options)),
+            _ => null,
+        };
         return context is null ? JsValue.Null : IdlInterfaces.Wrap(realm, context);
+    }
+
+    /// <summary>The pixels of a WebGL <c>TexImageSource</c>, or null for an
+    /// image that is not decoded yet. Throws a TypeError for another value.</summary>
+    internal static CanvasImage? ResolveTexImageSource(JsRealm realm, JsValue value)
+    {
+        if (IdlInterfaces.Unwrap<ImageData>(value) is { } data)
+        {
+            return ImageBitmap.FromImageData(data);
+        }
+
+        var source = ToImageSource(realm, value);
+        var host = HostForRealm(realm) ?? throw DomExceptionBinding.Throw(realm, "InvalidStateError", "This window has no canvases.");
+        return Translating(realm, () => CanvasSources.Resolve(source, host));
     }
 
     private static partial JsValue HTMLCanvasElementToDataURL(JsRealm realm, Element self, JsObject wrapper, string type, JsValue quality)
@@ -566,7 +586,8 @@ internal static partial class CanvasBindings
             _ => OffscreenRenderingContextId.Webgpu,
         };
         var settings = contextId == OffscreenRenderingContextId.TwoD ? ToSettings(realm, IdlMarshal.Argument(args, 1)) : CanvasContextSettings.Default;
-        return self.GetContext(contextId, settings) is { } context ? IdlInterfaces.Wrap(realm, context) : JsValue.Null;
+        var attributes = contextId == OffscreenRenderingContextId.Webgl ? WebGLBindings.ToAttributes(realm, IdlMarshal.Argument(args, 1)) : WebGLContextAttributes.Default;
+        return self.GetContext(contextId, settings, attributes) is { } context ? IdlInterfaces.Wrap(realm, context) : JsValue.Null;
     }
 
     // HTML §4.12.5.3 convertToBlob. The encoding happens now, and the promise

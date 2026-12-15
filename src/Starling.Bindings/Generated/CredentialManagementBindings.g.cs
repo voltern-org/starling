@@ -45,6 +45,22 @@ internal static partial class CredentialManagementBindings
     private static void InstallCredentialsContainer(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<CredentialsContainer>(realm, "CredentialsContainer", null);
+        IdlInterfaces.RejectingOperation(realm, prototype, "get", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CredentialsContainer>(realm, thisValue, "CredentialsContainer", "get");
+            return CredentialsContainerGet(realm, self, args);
+        });
+        IdlInterfaces.RejectingOperation(realm, prototype, "store", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CredentialsContainer>(realm, thisValue, "CredentialsContainer", "store");
+            IdlMarshal.RequireArguments(realm, args, 1, "CredentialsContainer", "store");
+            return CredentialsContainerStore(realm, self, args);
+        });
+        IdlInterfaces.RejectingOperation(realm, prototype, "create", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CredentialsContainer>(realm, thisValue, "CredentialsContainer", "create");
+            return CredentialsContainerCreate(realm, self, args);
+        });
         IdlInterfaces.RejectingOperation(realm, prototype, "preventSilentAccess", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<CredentialsContainer>(realm, thisValue, "CredentialsContainer", "preventSilentAccess");
@@ -53,6 +69,12 @@ internal static partial class CredentialManagementBindings
     }
 
     private static partial JsValue CredentialStaticIsConditionalMediationAvailable(JsRealm realm);
+
+    private static partial JsValue CredentialsContainerGet(JsRealm realm, CredentialsContainer self, JsValue[] args);
+
+    private static partial JsValue CredentialsContainerStore(JsRealm realm, CredentialsContainer self, JsValue[] args);
+
+    private static partial JsValue CredentialsContainerCreate(JsRealm realm, CredentialsContainer self, JsValue[] args);
 
     private static partial JsValue CredentialsContainerPreventSilentAccess(JsRealm realm, CredentialsContainer self, JsObject wrapper);
 }

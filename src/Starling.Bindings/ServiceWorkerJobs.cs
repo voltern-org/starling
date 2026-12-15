@@ -1,0 +1,591 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using Starling.Js.Hosting;
+using Starling.Js.Hosting.Workers;
+using Starling.Js.Intrinsics;
+using Starling.Js.Runtime;
+using Starling.Net.Csp;
+using StarlingUrl = global::Starling.Url.Url;
+using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
+
+namespace Starling.Bindings;
+
+/// <summary>Service Workers §2.4 job type.</summary>
+internal enum ServiceWorkerJobKind
+{
+    Unknown = 0,
+    Register,
+    Update,
+    Unregister,
+}
+
+/// <summary>The error a job promise rejects with: <c>TypeError</c> or a <c>DOMException</c> name.</summary>
+internal sealed record ServiceWorkerJobError(string Name, string Message);
+
+/// <summary>Service Workers §2.4: one job, and the promise of the environment that scheduled it.</summary>
+internal sealed class ServiceWorkerJob
+{
+    public required ServiceWorkerJobKind Kind { get; init; }
+
+    public required ServiceWorkerEnvironment Client { get; init; }
+
+    /// <summary>A promise of <see cref="Client"/>'s realm. Only its thread settles it.</summary>
+    public required JsPromise Promise { get; init; }
+
+    public required StorageKey StorageKey { get; init; }
+
+    public required StarlingUrl ScopeUrl { get; init; }
+
+    /// <summary>The script URL of a register or update job; null for unregister.</summary>
+    public required StarlingUrl? ScriptUrl { get; init; }
+
+    public required bool IsModule { get; init; }
+
+    public required ServiceWorkerUpdateViaCache UpdateViaCache { get; init; }
+
+    /// <summary>The client's policies when it scheduled the job.</summary>
+    public required CspList Policies { get; init; }
+}
+
+/// <summary>
+/// The job queue and the running service workers of one
+/// <see cref="ServiceWorkerRegistry"/> (Service Workers §2.4 and §3.6). Jobs
+/// run one at a time on the thread pool. Each change of state queues a task on
+/// every environment, which updates its objects and fires their events.
+/// </summary>
+internal sealed class ServiceWorkerJobs
+{
+    private static readonly ConditionalWeakTable<ServiceWorkerRegistry, ServiceWorkerJobs> All = [];
+    private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
+
+    private readonly SemaphoreSlim _queue = new(1, 1);
+    private readonly Lock _lock = new();
+    private readonly List<ServiceWorkerEnvironment> _environments = [];
+    private readonly Dictionary<ServiceWorkerRecord, ServiceWorkerRegistrationRecord> _containing = [];
+    private readonly Dictionary<ServiceWorkerRecord, ServiceWorkerInstance> _running = [];
+    private int _clients;
+
+    private ServiceWorkerJobs(ServiceWorkerRegistry registry) => Registry = registry;
+
+    public ServiceWorkerRegistry Registry { get; }
+
+    public static ServiceWorkerJobs For(ServiceWorkerRegistry registry) => All.GetValue(registry, static r => new ServiceWorkerJobs(r));
+
+    /// <summary>The number of service workers whose threads run.</summary>
+    internal int RunningCount
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _running.Count;
+            }
+        }
+    }
+
+    public void AddClient(ServiceWorkerEnvironment window)
+    {
+        lock (_lock)
+        {
+            _environments.Add(window);
+            _clients++;
+        }
+    }
+
+    /// <summary>A window is gone. When no window is left, every service worker
+    /// stops. A later client starts the active worker again.</summary>
+    public void RemoveClient(ServiceWorkerEnvironment window)
+    {
+        ServiceWorkerInstance[] stop = [];
+        lock (_lock)
+        {
+            _environments.Remove(window);
+            _clients--;
+            if (_clients == 0)
+            {
+                stop = [.. _running.Values];
+            }
+        }
+
+        foreach (var instance in stop)
+        {
+            instance.Terminate();
+        }
+
+        foreach (var instance in stop)
+        {
+            instance.Join(JoinTimeout);
+        }
+    }
+
+    /// <summary>Queue <paramref name="job"/> and return its promise.</summary>
+    public JsValue Schedule(ServiceWorkerJob job)
+    {
+        _ = Task.Run(async () =>
+        {
+            await _queue.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await RunAsync(job).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Reject(job, new ServiceWorkerJobError("TypeError", ex.Message));
+            }
+            finally
+            {
+                _queue.Release();
+            }
+        });
+        return JsValue.Object(job.Promise);
+    }
+
+    /// <summary>Service Workers <c>ServiceWorker.postMessage()</c>: run the
+    /// worker if it is stopped, then fire <c>message</c> at its global.</summary>
+    public void PostMessage(ServiceWorkerEnvironment source, ServiceWorkerRecord worker, SerializedMessage message)
+    {
+        lock (Registry.Lock)
+        {
+            if (worker.State == ServiceWorkerState.Redundant)
+            {
+                return;
+            }
+        }
+
+        if (Run(worker, source.Start()) is { } instance)
+        {
+            instance.PostMessage(message);
+        }
+    }
+
+    /// <summary>Service Workers <c>skipWaiting()</c>.</summary>
+    public void SkipWaiting(ServiceWorkerRecord worker)
+    {
+        ServiceWorkerRegistrationRecord? registration;
+        lock (Registry.Lock)
+        {
+            worker.SkipWaiting = true;
+        }
+
+        lock (_lock)
+        {
+            _containing.TryGetValue(worker, out registration);
+        }
+
+        if (registration is not null)
+        {
+            _ = Task.Run(() => TryActivateAsync(registration, start: null));
+        }
+    }
+
+    /// <summary>A console line from a service worker, for every window.</summary>
+    public void Console(ConsoleLevel level, string text)
+    {
+        foreach (var environment in Environments())
+        {
+            if (environment.Container is not null)
+            {
+                environment.Post(() => environment.Realm.ConsoleSink(level, text));
+            }
+        }
+    }
+
+    public void Attach(ServiceWorkerEnvironment environment)
+    {
+        lock (_lock)
+        {
+            _environments.Add(environment);
+        }
+    }
+
+    /// <summary>The worker's thread has ended.</summary>
+    public void Ended(ServiceWorkerInstance instance)
+    {
+        lock (_lock)
+        {
+            if (_running.TryGetValue(instance.Record, out var running) && ReferenceEquals(running, instance))
+            {
+                _running.Remove(instance.Record);
+            }
+
+            if (instance.Environment is { } environment)
+            {
+                _environments.Remove(environment);
+            }
+        }
+    }
+
+    private async Task RunAsync(ServiceWorkerJob job)
+    {
+        switch (job.Kind)
+        {
+            case ServiceWorkerJobKind.Register:
+                await RegisterAsync(job).ConfigureAwait(false);
+                break;
+            case ServiceWorkerJobKind.Update:
+                await UpdateAsync(job).ConfigureAwait(false);
+                break;
+            case ServiceWorkerJobKind.Unregister:
+                Unregister(job);
+                break;
+            default:
+                throw new InvalidOperationException($"Unknown job kind {job.Kind}.");
+        }
+    }
+
+    // Service Workers "Register".
+    private async Task RegisterAsync(ServiceWorkerJob job)
+    {
+        var registration = Registry.Get(job.StorageKey, job.ScopeUrl);
+        if (registration is not null)
+        {
+            lock (Registry.Lock)
+            {
+                if (registration.NewestWorker is { } newest
+                    && newest.ScriptUrl.ToString() == job.ScriptUrl!.ToString()
+                    && newest.IsModule == job.IsModule
+                    && registration.UpdateViaCache == job.UpdateViaCache)
+                {
+                    Resolve(job, registration);
+                    return;
+                }
+
+                registration.UpdateViaCache = job.UpdateViaCache;
+            }
+        }
+        else
+        {
+            Registry.Set(job.StorageKey, job.ScopeUrl, job.UpdateViaCache);
+        }
+
+        await UpdateAsync(job).ConfigureAwait(false);
+    }
+
+    // Service Workers "Update".
+    private async Task UpdateAsync(ServiceWorkerJob job)
+    {
+        var registration = Registry.Get(job.StorageKey, job.ScopeUrl);
+        if (registration is null)
+        {
+            Reject(job, new ServiceWorkerJobError("TypeError", "The registration was removed."));
+            return;
+        }
+
+        ServiceWorkerRecord? newest;
+        lock (Registry.Lock)
+        {
+            newest = registration.NewestWorker;
+        }
+
+        var scriptUrl = job.ScriptUrl!;
+        if (job.Kind == ServiceWorkerJobKind.Update && newest is not null && newest.ScriptUrl.ToString() != scriptUrl.ToString())
+        {
+            Reject(job, new ServiceWorkerJobError("TypeError", "The script URL changed."));
+            return;
+        }
+
+        if (job.Client.Start() is not { } start)
+        {
+            Reject(job, new ServiceWorkerJobError("TypeError", "The client cannot fetch the script."));
+            return;
+        }
+
+        var fetched = await ServiceWorkerScriptFetch.FetchAsync(start.Http, scriptUrl, registration.ScopeUrl, job.Policies, CancellationToken.None)
+            .ConfigureAwait(false);
+        if (fetched.IsErr)
+        {
+            var name = fetched.Error.Error == ServiceWorkerFetchError.Security ? "SecurityError" : "TypeError";
+            Reject(job, new ServiceWorkerJobError(name, $"Failed to register a ServiceWorker: {fetched.Error.Message}"));
+            if (newest is null)
+            {
+                Registry.Remove(registration);
+            }
+
+            return;
+        }
+
+        var script = fetched.Value;
+        if (newest is not null && newest.ScriptUrl.ToString() == script.Url.ToString() && newest.IsModule == job.IsModule
+            && string.Equals(newest.Source, script.Source, StringComparison.Ordinal))
+        {
+            Resolve(job, registration);
+            return;
+        }
+
+        var worker = new ServiceWorkerRecord(script.Url, job.IsModule, script.Source, script.Policies);
+        lock (_lock)
+        {
+            _containing[worker] = registration;
+        }
+
+        var instance = Run(worker, start);
+        if (instance is null || !await instance.Evaluated.ConfigureAwait(false))
+        {
+            Stop(worker);
+            Reject(job, new ServiceWorkerJobError("TypeError", $"Failed to register a ServiceWorker: the script {script.Url} threw an exception."));
+            if (newest is null)
+            {
+                Registry.Remove(registration);
+            }
+
+            return;
+        }
+
+        await InstallAsync(job, registration, worker, instance).ConfigureAwait(false);
+    }
+
+    // Service Workers "Install".
+    private async Task InstallAsync(ServiceWorkerJob job, ServiceWorkerRegistrationRecord registration, ServiceWorkerRecord worker, ServiceWorkerInstance instance)
+    {
+        ServiceWorkerRecord? newest;
+        lock (Registry.Lock)
+        {
+            newest = registration.NewestWorker;
+        }
+
+        SetSlot(registration, ServiceWorkerSlot.Installing, worker);
+        SetState(worker, ServiceWorkerState.Installing);
+        Resolve(job, registration);
+        foreach (var environment in Environments())
+        {
+            environment.Post(() => environment.UpdateFound(registration));
+        }
+
+        if (!await instance.FireLifecycleEvent("install").ConfigureAwait(false))
+        {
+            Stop(worker);
+            SetState(worker, ServiceWorkerState.Redundant);
+            SetSlot(registration, ServiceWorkerSlot.Installing, null);
+            if (newest is null)
+            {
+                Registry.Remove(registration);
+            }
+
+            return;
+        }
+
+        ServiceWorkerRecord? redundant;
+        lock (Registry.Lock)
+        {
+            redundant = registration.Waiting;
+        }
+
+        if (redundant is not null)
+        {
+            Stop(redundant);
+        }
+
+        SetSlot(registration, ServiceWorkerSlot.Waiting, worker);
+        SetSlot(registration, ServiceWorkerSlot.Installing, null);
+        SetState(worker, ServiceWorkerState.Installed);
+        if (redundant is not null)
+        {
+            SetState(redundant, ServiceWorkerState.Redundant);
+        }
+
+        await TryActivateAsync(registration, job.Client.Start()).ConfigureAwait(false);
+    }
+
+    // Service Workers "Try Activate". No service worker controls a client yet,
+    // so a waiting worker always activates.
+    private async Task TryActivateAsync(ServiceWorkerRegistrationRecord registration, ServiceWorkerStart? start)
+    {
+        ServiceWorkerRecord? previous, worker;
+        lock (Registry.Lock)
+        {
+            worker = registration.Waiting;
+            previous = registration.Active;
+            if (worker is null || registration.Installing is not null || previous?.State == ServiceWorkerState.Activating
+                || !Registry.Contains(registration))
+            {
+                return;
+            }
+
+            // Activate steps 3 and 4 run in the same lock, so a second Try Activate stops here.
+            registration.Active = worker;
+            registration.Waiting = null;
+            worker.State = ServiceWorkerState.Activating;
+        }
+
+        // Service Workers "Activate".
+        if (previous is not null)
+        {
+            Stop(previous);
+            SetState(previous, ServiceWorkerState.Redundant);
+        }
+
+        QueueSlot(registration, ServiceWorkerSlot.Active, worker);
+        QueueSlot(registration, ServiceWorkerSlot.Waiting, null);
+        QueueState(worker, ServiceWorkerState.Activating);
+        foreach (var environment in Environments())
+        {
+            if (environment.Container is { } container)
+            {
+                environment.Post(container.ResolveReady);
+            }
+        }
+
+        if (Run(worker, start) is { } instance)
+        {
+            await instance.FireLifecycleEvent("activate").ConfigureAwait(false);
+        }
+
+        SetState(worker, ServiceWorkerState.Activated);
+    }
+
+    // Service Workers "Unregister". No client uses a registration yet, so it is cleared at once.
+    private void Unregister(ServiceWorkerJob job)
+    {
+        var realm = job.Client.Realm;
+        if (Registry.Get(job.StorageKey, job.ScopeUrl) is not { } registration)
+        {
+            Settle(job, () => PromiseCtor.Resolve(realm, job.Promise, JsValue.False));
+            return;
+        }
+
+        Registry.Remove(registration);
+        Settle(job, () => PromiseCtor.Resolve(realm, job.Promise, JsValue.True));
+
+        // Service Workers "Clear Registration".
+        foreach (var slot in (ReadOnlySpan<ServiceWorkerSlot>)[ServiceWorkerSlot.Installing, ServiceWorkerSlot.Waiting, ServiceWorkerSlot.Active])
+        {
+            ServiceWorkerRecord? worker;
+            lock (Registry.Lock)
+            {
+                worker = slot switch
+                {
+                    ServiceWorkerSlot.Installing => registration.Installing,
+                    ServiceWorkerSlot.Waiting => registration.Waiting,
+                    _ => registration.Active,
+                };
+            }
+
+            if (worker is null)
+            {
+                continue;
+            }
+
+            Stop(worker);
+            SetState(worker, ServiceWorkerState.Redundant);
+            SetSlot(registration, slot, null);
+        }
+    }
+
+    // Service Workers "Run Service Worker": the running instance, started when it is not running.
+    private ServiceWorkerInstance? Run(ServiceWorkerRecord worker, ServiceWorkerStart? start)
+    {
+        lock (_lock)
+        {
+            if (_running.TryGetValue(worker, out var running))
+            {
+                return running;
+            }
+
+            if (start is null || _clients == 0 || !_containing.TryGetValue(worker, out var registration))
+            {
+                return null;
+            }
+
+            var instance = ServiceWorkerInstance.Start(this, worker, registration, start);
+            _running.Add(worker, instance);
+            return instance;
+        }
+    }
+
+    // Service Workers "Terminate Service Worker".
+    private void Stop(ServiceWorkerRecord worker)
+    {
+        ServiceWorkerInstance? instance;
+        lock (_lock)
+        {
+            _running.Remove(worker, out instance);
+            if (instance?.Environment is { } environment)
+            {
+                _environments.Remove(environment);
+            }
+        }
+
+        instance?.Terminate();
+    }
+
+    private void SetState(ServiceWorkerRecord worker, ServiceWorkerState state)
+    {
+        lock (Registry.Lock)
+        {
+            worker.State = state;
+        }
+
+        QueueState(worker, state);
+    }
+
+    private void QueueState(ServiceWorkerRecord worker, ServiceWorkerState state)
+    {
+        foreach (var environment in Environments())
+        {
+            environment.Post(() => environment.WorkerStateChanged(worker, state));
+        }
+    }
+
+    private void SetSlot(ServiceWorkerRegistrationRecord registration, ServiceWorkerSlot slot, ServiceWorkerRecord? worker)
+    {
+        lock (Registry.Lock)
+        {
+            switch (slot)
+            {
+                case ServiceWorkerSlot.Installing:
+                    registration.Installing = worker;
+                    break;
+                case ServiceWorkerSlot.Waiting:
+                    registration.Waiting = worker;
+                    break;
+                case ServiceWorkerSlot.Active:
+                    registration.Active = worker;
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(slot));
+            }
+        }
+
+        QueueSlot(registration, slot, worker);
+    }
+
+    private void QueueSlot(ServiceWorkerRegistrationRecord registration, ServiceWorkerSlot slot, ServiceWorkerRecord? worker)
+    {
+        foreach (var environment in Environments())
+        {
+            environment.Post(() => environment.RegistrationSlotChanged(registration, slot, worker));
+        }
+    }
+
+    private ServiceWorkerEnvironment[] Environments()
+    {
+        lock (_lock)
+        {
+            return [.. _environments];
+        }
+    }
+
+    // Service Workers "Resolve Job Promise".
+    private void Resolve(ServiceWorkerJob job, ServiceWorkerRegistrationRecord registration)
+    {
+        var environment = job.Client;
+        var view = RegistrationView.Of(Registry, registration);
+        Settle(job, () => PromiseCtor.Resolve(environment.Realm, job.Promise, IdlInterfaces.Wrap(environment.Realm, environment.Registration(registration, view))));
+    }
+
+    // Service Workers "Reject Job Promise".
+    private static void Reject(ServiceWorkerJob job, ServiceWorkerJobError error)
+    {
+        var realm = job.Client.Realm;
+        Settle(job, () => PromiseCtor.Reject(realm, job.Promise, ServiceWorkerBinding.Error(realm, error)));
+    }
+
+    private static void Settle(ServiceWorkerJob job, Action settle) =>
+        job.Client.Post(() =>
+        {
+            if (job.Promise.State == PromiseState.Pending)
+            {
+                settle();
+            }
+        });
+}
