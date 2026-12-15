@@ -4,6 +4,8 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Starling.Common;
+using Starling.Net.Crypto;
+using Starling.Url;
 
 namespace Starling.Net.WebRtc;
 
@@ -51,8 +53,18 @@ public sealed class RtcPeerConnection
     private bool _transportStarted;
     private bool? _dtlsClient;
     private bool _dataNegotiated;
-    private bool _negotiationNeededQueued;
-    private string? _remoteUfrag;
+    private bool _createdChannel;
+    private bool _negotiationNeeded;
+
+    // ICE credentials. The agent uses _agentLocal and _agentRemote until an answer applies new ones.
+    private RtcIceParameters _agentLocal;
+    private RtcIceParameters? _agentRemote;
+    private RtcIceParameters _gatheringCredentials;
+    private int _gatheringGeneration;
+    private int _acceptedGeneration;
+    private GatheringResult? _previousGathering;
+    private readonly List<RtcIceParameters> _credentialsToReplace = [];
+    private readonly List<IceCandidateLine> _pendingRemoteCandidates = [];
     private long _maxMessageSize = DefaultRemoteMaxMessageSize;
     private long _maxBufferSize = SendBufferSize;
 
@@ -85,7 +97,9 @@ public sealed class RtcPeerConnection
         _allCandidatesProhibited = allCandidatesProhibited;
         _postTask = host.PostTask;
         _dispatch = dispatch;
-        _certificate = DtlsCertificate.Generate(time, TimeSpan.FromDays(30));
+        _certificate = configuration.Certificates.Count > 0
+            ? configuration.Certificates[0].Certificate
+            : DtlsCertificate.Generate(new EcKeyGenParams(CryptoAlgorithm.Ecdsa, "P-256"), time, TimeSpan.FromDays(30)).Value;
         _dtlsTransport = new RtcDtlsTransport(_iceTransport);
         _loop = new TransportLoop(time, host.Lifetime, _ => FailTransport(new RtcFailure(RtcErrorDetail.DtlsFailure, "The transport stopped after an internal error.")));
         _ice = new IceAgent(_loop, controlling: true)
@@ -98,6 +112,8 @@ public sealed class RtcPeerConnection
             SelectedPairChanged = OnSelectedPairChanged,
         };
         host.Lifetime.Register(_ice.ReleaseSockets);
+        _agentLocal = new RtcIceParameters(_ice.LocalUfrag, _ice.LocalPassword);
+        _gatheringCredentials = _agentLocal;
     }
 
     public RtcSignalingState SignalingState { get; private set; } = RtcSignalingState.Stable;
@@ -141,11 +157,14 @@ public sealed class RtcPeerConnection
     /// Without <see cref="WebRtcNetworkAccess.Allowed"/> from the host, it returns <c>NotAllowedError</c>
     /// and opens no socket. <paramref name="allCandidatesProhibited"/> runs on the script thread when
     /// gathering or connectivity checks start, such as CSP's "Should RTC connections be blocked for
-    /// global?". Once it returns true, the connection gathers and connects to nothing.</summary>
-    public static Result<RtcPeerConnection, RtcError> Create(WebRtcNetworkAccess access, RtcConfiguration configuration, ScriptTaskHost host, TimeProvider time,
-        Func<bool> allCandidatesProhibited, Action<RtcPeerEvent> dispatch)
+    /// global?". Once it returns true, the connection gathers and connects to nothing. A configured
+    /// certificate that has expired, or that another origin than <paramref name="documentOrigin"/>
+    /// generated, gives <c>InvalidAccessError</c>.</summary>
+    public static Result<RtcPeerConnection, RtcError> Create(WebRtcNetworkAccess access, RtcConfiguration configuration, Origin documentOrigin, ScriptTaskHost host,
+        TimeProvider time, Func<bool> allCandidatesProhibited, Action<RtcPeerEvent> dispatch)
     {
         ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(documentOrigin);
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(allCandidatesProhibited);
@@ -153,6 +172,20 @@ public sealed class RtcPeerConnection
         if (access != WebRtcNetworkAccess.Allowed)
         {
             return Result<RtcPeerConnection, RtcError>.Err(new RtcError("NotAllowedError", "The host has not allowed WebRTC network access."));
+        }
+
+        var now = time.GetUtcNow().ToUnixTimeMilliseconds();
+        foreach (var certificate in configuration.Certificates)
+        {
+            if (certificate.Expires < now)
+            {
+                return Result<RtcPeerConnection, RtcError>.Err(new RtcError("InvalidAccessError", "A configured certificate has expired."));
+            }
+
+            if (certificate.Origin != documentOrigin)
+            {
+                return Result<RtcPeerConnection, RtcError>.Err(new RtcError("InvalidAccessError", "A configured certificate belongs to another origin."));
+            }
         }
 
         return Result<RtcPeerConnection, RtcError>.Ok(new RtcPeerConnection(configuration, host, time, allCandidatesProhibited, dispatch));
@@ -167,6 +200,11 @@ public sealed class RtcPeerConnection
             return Closed();
         }
 
+        if (!configuration.Certificates.SequenceEqual(_configuration.Certificates, ReferenceEqualityComparer.Instance))
+        {
+            return new RtcError("InvalidModificationError", "The certificates cannot change.");
+        }
+
         if (!string.Equals(configuration.BundlePolicy, _configuration.BundlePolicy, StringComparison.Ordinal)
             || !string.Equals(configuration.RtcpMuxPolicy, _configuration.RtcpMuxPolicy, StringComparison.Ordinal)
             || (configuration.IceCandidatePoolSize != _configuration.IceCandidatePoolSize && _pendingLocal is not null | _currentLocal is not null))
@@ -178,8 +216,9 @@ public sealed class RtcPeerConnection
         return null;
     }
 
-    /// <summary><c>createOffer()</c>: the SDP of a new offer.</summary>
-    public Result<string, RtcError> CreateOffer()
+    /// <summary><c>createOffer()</c>: the SDP of a new offer. With <paramref name="iceRestart"/>, or after
+    /// <see cref="RestartIce"/>, the offer has new ICE credentials once a description was negotiated.</summary>
+    public Result<string, RtcError> CreateOffer(bool iceRestart)
     {
         if (_closed)
         {
@@ -189,7 +228,10 @@ public sealed class RtcPeerConnection
         List<SessionDescriptionWriter.Section> sections = (_currentLocal ?? _pendingLocal) is { Sections.Count: > 0 } negotiated
             ? negotiated.Sections
             : _channels.Count > 0 || _dataNegotiated ? [new SessionDescriptionWriter.Section("0", null)] : [];
-        _lastOffer = new LocalSdp(RTCSdpType.Offer, ++_sessionVersion, sections, "actpass");
+        var ice = _currentLocal is not null && (iceRestart || _credentialsToReplace.Count > 0)
+            ? NewCredentials()
+            : _currentLocal?.Ice ?? _agentLocal;
+        _lastOffer = new LocalSdp(RTCSdpType.Offer, ++_sessionVersion, sections, "actpass", ice);
         return Result<string, RtcError>.Ok(Write(_lastOffer));
     }
 
@@ -225,7 +267,11 @@ public sealed class RtcPeerConnection
             }
         }
 
-        _lastAnswer = new LocalSdp(RTCSdpType.Answer, ++_sessionVersion, sections, setup);
+        // JSEP §5.3.1: an offer with new ICE credentials restarts ICE, and the answer has new ones too.
+        var remoteRestart = remote.DataSection is { } data && _agentRemote is { } agentRemote
+            && !string.Equals(data.IceUfrag, agentRemote.UsernameFragment, StringComparison.Ordinal);
+        var ice = remoteRestart ? NewCredentials() : _currentLocal?.Ice ?? _agentLocal;
+        _lastAnswer = new LocalSdp(RTCSdpType.Answer, ++_sessionVersion, sections, setup, ice);
         return Result<string, RtcError>.Ok(Write(_lastAnswer));
     }
 
@@ -249,9 +295,9 @@ public sealed class RtcPeerConnection
                     return new RtcError("InvalidStateError", $"Cannot roll back a local description in state {RtcStateNames.Of(SignalingState)}.");
                 }
 
-                _pendingLocal = null;
-                Sctp = _lastStableSctp;
+                RollBackLocal();
                 SetSignalingState(RtcSignalingState.Stable);
+                UpdateNegotiationNeeded();
                 return null;
             case RTCSdpType.Offer:
                 if (SignalingState is not (RtcSignalingState.Stable or RtcSignalingState.HaveLocalOffer))
@@ -261,7 +307,7 @@ public sealed class RtcPeerConnection
 
                 if (sdp.Length == 0 && _lastOffer is null)
                 {
-                    CreateOffer();
+                    CreateOffer(iceRestart: false);
                 }
 
                 if (sdp.Length > 0 && (_lastOffer is null || !string.Equals(Normalize(sdp), Normalize(Write(_lastOffer)), StringComparison.Ordinal)))
@@ -282,7 +328,13 @@ public sealed class RtcPeerConnection
                 }
 
                 SetIceRole(RTCIceRole.Controlling);
-                _iceTransport.LocalParameters = new RtcIceParameters(_ice.LocalUfrag, _ice.LocalPassword);
+                _iceTransport.LocalParameters = _pendingLocal.Ice;
+                if (_agentRemote is not null && _pendingLocal.Ice != _agentLocal)
+                {
+                    var pendingIce = _pendingLocal.Ice;
+                    _loop.Post(() => _ice.AcceptPendingLocal(pendingIce));
+                }
+
                 StartGathering(_pendingLocal!);
                 SetSignalingState(RtcSignalingState.HaveLocalOffer);
                 return null;
@@ -303,13 +355,14 @@ public sealed class RtcPeerConnection
                 }
 
                 var answer = _lastAnswer! with { Type = kind };
-                _iceTransport.LocalParameters = new RtcIceParameters(_ice.LocalUfrag, _ice.LocalPassword);
+                _iceTransport.LocalParameters = answer.Ice;
                 StartGathering(answer);
                 if (_pendingRemote!.DataSection is { } remoteData && answer.DataMid is not null)
                 {
                     StartTransport(isDtlsClient: string.Equals(answer.Setup, "active", StringComparison.Ordinal), remoteData);
                 }
 
+                CommitIce(answer, _pendingRemote!);
                 if (kind == RTCSdpType.Answer)
                 {
                     _currentLocal = answer;
@@ -317,6 +370,7 @@ public sealed class RtcPeerConnection
                     _pendingLocal = null;
                     _pendingRemote = null;
                     SetSignalingState(RtcSignalingState.Stable);
+                    CompleteNegotiation();
                 }
                 else
                 {
@@ -345,8 +399,10 @@ public sealed class RtcPeerConnection
             }
 
             _pendingRemote = null;
+            _pendingRemoteCandidates.Clear();
             Sctp = _lastStableSctp;
             SetSignalingState(RtcSignalingState.Stable);
+            UpdateNegotiationNeeded();
             return null;
         }
 
@@ -361,19 +417,13 @@ public sealed class RtcPeerConnection
             return new RtcError("OperationError", "The data channel section has no ICE credentials or DTLS fingerprint.");
         }
 
-        if (data is not null && _remoteUfrag is not null && !string.Equals(_remoteUfrag, data.IceUfrag, StringComparison.Ordinal))
-        {
-            return new RtcError("OperationError", "ICE restarts are not supported.");
-        }
-
         var remote = new RemoteSdp(type, sdp, parsed, data);
         if (type == RTCSdpType.Offer)
         {
             if (SignalingState == RtcSignalingState.HaveLocalOffer)
             {
                 // Implicit rollback of the local offer (perfect negotiation).
-                _pendingLocal = null;
-                Sctp = _lastStableSctp;
+                RollBackLocal();
                 SetSignalingState(RtcSignalingState.Stable);
             }
 
@@ -412,6 +462,11 @@ public sealed class RtcPeerConnection
             StartTransport(isDtlsClient: data.Setup == DtlsSetup.Passive, data);
         }
 
+        if (local is not null)
+        {
+            CommitIce(local, remote);
+        }
+
         if (type == RTCSdpType.Answer)
         {
             _currentRemote = remote;
@@ -419,6 +474,7 @@ public sealed class RtcPeerConnection
             _pendingRemote = null;
             _pendingLocal = null;
             SetSignalingState(RtcSignalingState.Stable);
+            CompleteNegotiation();
         }
         else
         {
@@ -463,7 +519,8 @@ public sealed class RtcPeerConnection
             return new RtcError("OperationError", "The candidate names no m-section of the remote description.");
         }
 
-        if (usernameFragment is not null && !string.Equals(usernameFragment, section.IceUfrag, StringComparison.Ordinal))
+        if (usernameFragment is not null && !string.Equals(usernameFragment, section.IceUfrag, StringComparison.Ordinal)
+            && !string.Equals(usernameFragment, _agentRemote?.UsernameFragment, StringComparison.Ordinal))
         {
             return new RtcError("OperationError", "The candidate's username fragment does not match the remote description.");
         }
@@ -476,8 +533,17 @@ public sealed class RtcPeerConnection
 
         if (section == remote.DataSection)
         {
-            _iceTransport.AddRemote(new RtcIceCandidate(text, section.Mid, sdpMLineIndex, usernameFragment ?? section.IceUfrag));
-            _loop.Post(() => _ice.AddRemoteCandidate(line));
+            var ufrag = usernameFragment ?? section.IceUfrag;
+            _iceTransport.AddRemote(new RtcIceCandidate(text, section.Mid, sdpMLineIndex, ufrag));
+            if (_agentRemote is null || string.Equals(ufrag, _agentRemote.UsernameFragment, StringComparison.Ordinal))
+            {
+                _loop.Post(() => _ice.AddRemoteCandidate(line));
+            }
+            else
+            {
+                // A candidate of a restart offer waits for the answer that starts the new generation.
+                _pendingRemoteCandidates.Add(line);
+            }
         }
 
         return null;
@@ -539,16 +605,10 @@ public sealed class RtcPeerConnection
             Register(channel);
         }
 
-        if (!_dataNegotiated && !_negotiationNeededQueued)
+        if (!_createdChannel)
         {
-            _negotiationNeededQueued = true;
-            Post(() =>
-            {
-                if (SignalingState == RtcSignalingState.Stable && !_dataNegotiated)
-                {
-                    _dispatch(new RtcPeerEvent.NegotiationNeeded());
-                }
-            });
+            _createdChannel = true;
+            UpdateNegotiationNeeded();
         }
 
         return Result<RtcDataChannel, RtcError>.Ok(channel);
@@ -663,7 +723,7 @@ public sealed class RtcPeerConnection
             BytesSent = bytesSent,
             BytesReceived = bytesReceived,
             IceRole = _iceTransport.Role,
-            IceLocalUsernameFragment = _ice.LocalUfrag,
+            IceLocalUsernameFragment = _agentLocal.UsernameFragment,
             DtlsState = _dtlsTransport.State,
             IceState = _iceTransport.State,
             SelectedCandidatePairId = selectedId,
@@ -708,7 +768,16 @@ public sealed class RtcPeerConnection
             Foundation = line.Foundation,
             RelatedAddress = line.RelatedAddress,
             RelatedPort = line.RelatedPort,
-            UsernameFragment = isRemote ? line.UsernameFragment ?? _remoteUfrag : _ice.LocalUfrag,
+            UsernameFragment = isRemote ? line.UsernameFragment ?? _agentRemote?.UsernameFragment : _agentLocal.UsernameFragment,
+            Url = isRemote ? null : line.ServerUrl,
+            RelayProtocol = !isRemote && line.Kind == IceCandidateKind.Relay && line.ServerUrl is not null ? RTCIceServerTransportProtocol.Udp : null,
+            TcpType = line.TcpType switch
+            {
+                "active" => RTCIceTcpCandidateType.Active,
+                "passive" => RTCIceTcpCandidateType.Passive,
+                "so" => RTCIceTcpCandidateType.So,
+                _ => null,
+            },
         };
     }
 
@@ -835,28 +904,46 @@ public sealed class RtcPeerConnection
         });
     }
 
+    /// <summary>Starts gathering for the credentials of <paramref name="description"/>,
+    /// once per set of credentials: an ICE restart gathers again (WebRTC §4.4.1.6).</summary>
     private void StartGathering(LocalSdp description)
     {
-        if (_gatheringStarted || description.DataMid is null)
+        if (description.DataMid is null || (_gatheringStarted && description.Ice == _gatheringCredentials))
         {
             return;
         }
 
+        if (_gatheringStarted)
+        {
+            _previousGathering = new GatheringResult(_gatheringCredentials, [.. _localCandidates], _gatheringComplete);
+        }
+
         _gatheringStarted = true;
+        _gatheringCredentials = description.Ice;
+        var generation = ++_gatheringGeneration;
+        _acceptedGeneration = generation;
+        _gatheringComplete = false;
+        _localCandidates.Clear();
         CheckProhibited();
         var servers = _configuration.StunServers();
+        var turnServers = _configuration.TurnServers();
+        var relayOnly = string.Equals(_configuration.IceTransportPolicy, "relay", StringComparison.Ordinal);
         Post(() =>
         {
+            if (generation != _acceptedGeneration)
+            {
+                return;
+            }
+
             _iceTransport.GatheringState = RTCIceGathererState.Gathering;
             _dispatch(new RtcPeerEvent.IceTransportGatheringStateChanged(_iceTransport));
             IceGatheringState = RtcIceGatheringState.Gathering;
             _dispatch(new RtcPeerEvent.IceGatheringStateChanged());
         });
-        _loop.Post(() => _ice.Gather(servers));
+        _loop.Post(() => _ice.Gather(servers, turnServers, relayOnly));
     }
 
-    /// <summary>WebRTC "administratively prohibited". A <c>relay</c> policy
-    /// prohibits every candidate too, because Starling has no TURN client.</summary>
+    /// <summary>WebRTC "administratively prohibited" for every candidate.</summary>
     private void CheckProhibited()
     {
         if (_prohibited)
@@ -864,7 +951,7 @@ public sealed class RtcPeerConnection
             return;
         }
 
-        if (string.Equals(_configuration.IceTransportPolicy, "relay", StringComparison.Ordinal) | _allCandidatesProhibited())
+        if (_allCandidatesProhibited())
         {
             _prohibited = true;
             _loop.Post(_ice.ProhibitAll);
@@ -874,13 +961,13 @@ public sealed class RtcPeerConnection
     private void ApplyRemoteIce(RemoteSdp remote)
     {
         CanTrickleIceCandidates = remote.Sdp.Contains("a=ice-options:trickle", StringComparison.Ordinal);
-        if (remote.DataSection is not { } data || _remoteUfrag is not null)
+        if (remote.DataSection is not { } data || _agentRemote is not null)
         {
             return;
         }
 
-        _remoteUfrag = data.IceUfrag;
-        _iceTransport.RemoteParameters = new RtcIceParameters(data.IceUfrag!, data.IcePassword!);
+        _agentRemote = new RtcIceParameters(data.IceUfrag!, data.IcePassword!);
+        _iceTransport.RemoteParameters = _agentRemote;
         CheckProhibited();
         var ufrag = data.IceUfrag!;
         var password = data.IcePassword!;
@@ -990,11 +1077,19 @@ public sealed class RtcPeerConnection
 
     // Loop: transport events.
 
-    private void OnCandidateGathered(IceCandidateLine line) => Post(() =>
+    private void OnCandidateGathered(IceCandidateLine line, int generation) => Post(() =>
     {
+        if (generation != _acceptedGeneration)
+        {
+            return;
+        }
+
         _localCandidates.Add(line);
         var local = _pendingLocal ?? _currentLocal;
-        var candidate = new RtcIceCandidate(line.ToString(), local?.DataMid ?? "0", (ushort)(local?.DataIndex ?? 0), _ice.LocalUfrag);
+        var candidate = new RtcIceCandidate(line.ToString(), local?.DataMid ?? "0", (ushort)(local?.DataIndex ?? 0), _gatheringCredentials.UsernameFragment)
+        {
+            ServerUrl = line.ServerUrl,
+        };
         _iceTransport.AddLocal(candidate);
         _dispatch(new RtcPeerEvent.IceCandidate(candidate));
     });
@@ -1005,8 +1100,8 @@ public sealed class RtcPeerConnection
         var mid = description?.DataMid ?? "0";
         var index = (ushort)Math.Max(0, description?.DataIndex ?? 0);
         _iceTransport.SelectedCandidatePair = new RtcIceCandidatePair(
-            new RtcIceCandidate(local.ToString(), mid, index, _ice.LocalUfrag),
-            new RtcIceCandidate(remote.ToString(), mid, index, _remoteUfrag));
+            new RtcIceCandidate(local.ToString(), mid, index, _agentLocal.UsernameFragment) { ServerUrl = local.ServerUrl },
+            new RtcIceCandidate(remote.ToString(), mid, index, _agentRemote?.UsernameFragment));
         _dispatch(new RtcPeerEvent.SelectedCandidatePairChanged(_iceTransport));
     });
 
@@ -1019,15 +1114,20 @@ public sealed class RtcPeerConnection
         }
     }
 
-    private void OnGatheringComplete() => Post(OnScriptGatheringComplete);
+    private void OnGatheringComplete(int generation) => Post(() => OnScriptGatheringComplete(generation));
 
-    private void OnScriptGatheringComplete()
+    private void OnScriptGatheringComplete(int generation)
     {
+        if (generation != _acceptedGeneration)
+        {
+            return;
+        }
+
         // WebRTC §5.6: an end-of-candidates candidate with an empty string, then
         // the gathering state change, then the legacy null candidate.
         _gatheringComplete = true;
         var local = _pendingLocal ?? _currentLocal;
-        _dispatch(new RtcPeerEvent.IceCandidate(new RtcIceCandidate("", local?.DataMid ?? "0", (ushort)Math.Max(0, local?.DataIndex ?? 0), _ice.LocalUfrag)));
+        _dispatch(new RtcPeerEvent.IceCandidate(new RtcIceCandidate("", local?.DataMid ?? "0", (ushort)Math.Max(0, local?.DataIndex ?? 0), _gatheringCredentials.UsernameFragment)));
         _iceTransport.GatheringState = RTCIceGathererState.Complete;
         _dispatch(new RtcPeerEvent.IceTransportGatheringStateChanged(_iceTransport));
         IceGatheringState = RtcIceGatheringState.Complete;
@@ -1423,6 +1523,124 @@ public sealed class RtcPeerConnection
         _dispatch(new RtcPeerEvent.ChannelClose(channel));
     }
 
+    /// <summary><c>restartIce()</c>: the next offer gets new ICE credentials (WebRTC §4.4.1.6).</summary>
+    public void RestartIce()
+    {
+        _credentialsToReplace.Clear();
+        foreach (var description in (ReadOnlySpan<LocalSdp?>)[_currentLocal, _pendingLocal])
+        {
+            if (description is not null && !_credentialsToReplace.Contains(description.Ice))
+            {
+                _credentialsToReplace.Add(description.Ice);
+            }
+        }
+
+        UpdateNegotiationNeeded();
+    }
+
+    private static RtcIceParameters NewCredentials() => new(IceAgent.RandomIceString(16), IceAgent.RandomIceString(24));
+
+    /// <summary>Gives the agent the credentials of an applied answer. When either side's
+    /// credentials changed since the agent last had them, ICE restarts.</summary>
+    private void CommitIce(LocalSdp local, RemoteSdp remote)
+    {
+        if (_agentRemote is null || local.DataMid is null || remote.DataSection is not { } data)
+        {
+            return;
+        }
+
+        var remoteIce = new RtcIceParameters(data.IceUfrag!, data.IcePassword!);
+        if (local.Ice == _agentLocal && remoteIce == _agentRemote)
+        {
+            return;
+        }
+
+        _agentLocal = local.Ice;
+        _agentRemote = remoteIce;
+        _iceTransport.RemoteParameters = remoteIce;
+        List<IceCandidateLine> candidates = [.. data.Candidates, .. _pendingRemoteCandidates];
+        _pendingRemoteCandidates.Clear();
+        var localIce = local.Ice;
+        _loop.Post(() => _ice.Restart(localIce, remoteIce, candidates));
+    }
+
+    /// <summary>Discards the pending local offer. A rolled-back restart offer leaves the
+    /// current credentials, their candidates and their gathering state in place.</summary>
+    private void RollBackLocal()
+    {
+        if (_pendingLocal is { } rolledBack && _currentLocal is { } current && rolledBack.Ice != current.Ice)
+        {
+            _iceTransport.LocalParameters = current.Ice;
+            if (rolledBack.Ice == _gatheringCredentials && _previousGathering is { } previous && previous.Credentials == current.Ice)
+            {
+                // Ignore what the rolled-back gathering still reports, and close its sockets.
+                _acceptedGeneration = 0;
+                _loop.Post(_ice.RollBackGather);
+                _gatheringCredentials = previous.Credentials;
+                _localCandidates.Clear();
+                _localCandidates.AddRange(previous.Candidates);
+                _gatheringComplete = previous.Complete;
+                RestoreGatheringState(previous.Complete ? RtcIceGatheringState.Complete : RtcIceGatheringState.Gathering);
+            }
+        }
+
+        _pendingLocal = null;
+        Sctp = _lastStableSctp;
+        _loop.Post(() => _ice.AcceptPendingLocal(null));
+    }
+
+    private void RestoreGatheringState(RtcIceGatheringState state)
+    {
+        if (IceGatheringState == state)
+        {
+            return;
+        }
+
+        IceGatheringState = state;
+        _iceTransport.GatheringState = state == RtcIceGatheringState.Complete ? RTCIceGathererState.Complete : RTCIceGathererState.Gathering;
+        Post(() =>
+        {
+            _dispatch(new RtcPeerEvent.IceTransportGatheringStateChanged(_iceTransport));
+            _dispatch(new RtcPeerEvent.IceGatheringStateChanged());
+        });
+    }
+
+    /// <summary>The steps of setting an answer that make the signaling state stable.</summary>
+    private void CompleteNegotiation()
+    {
+        if (_credentialsToReplace.Count > 0 && _currentLocal is { } current && !_credentialsToReplace.Contains(current.Ice))
+        {
+            _credentialsToReplace.Clear();
+        }
+
+        _negotiationNeeded = false;
+        UpdateNegotiationNeeded();
+    }
+
+    /// <summary>WebRTC §4.7.3 "update the negotiation-needed flag". Operations run as
+    /// separate tasks here, so the queued task sees an empty operations chain.</summary>
+    private void UpdateNegotiationNeeded() => Post(() =>
+    {
+        if (SignalingState != RtcSignalingState.Stable)
+        {
+            return;
+        }
+
+        if (_credentialsToReplace.Count == 0 && !(_createdChannel && _currentLocal?.DataMid is null))
+        {
+            _negotiationNeeded = false;
+            return;
+        }
+
+        if (_negotiationNeeded)
+        {
+            return;
+        }
+
+        _negotiationNeeded = true;
+        _dispatch(new RtcPeerEvent.NegotiationNeeded());
+    });
+
     private void SetSignalingState(RtcSignalingState state)
     {
         if (SignalingState == state)
@@ -1477,8 +1695,9 @@ public sealed class RtcPeerConnection
         description is null ? null : new RtcSessionDescription(description.Type, description.Sdp);
 
     private string Write(LocalSdp description) =>
-        SessionDescriptionWriter.Write(_sessionId, description.Version, description.Sections, _ice.LocalUfrag, _ice.LocalPassword, _certificate.Sha256Fingerprint,
-            description.Setup, _gatheringStarted ? _localCandidates : [], _gatheringComplete);
+        SessionDescriptionWriter.Write(_sessionId, description.Version, description.Sections, description.Ice.UsernameFragment, description.Ice.Password,
+            _certificate.Sha256Fingerprint, description.Setup, _gatheringStarted && description.Ice == _gatheringCredentials ? _localCandidates : [],
+            _gatheringComplete && description.Ice == _gatheringCredentials);
 
     // Applications often round-trip SDP through JSON or text areas, which can
     // change line endings; compare the lines themselves.
@@ -1486,12 +1705,14 @@ public sealed class RtcPeerConnection
 
     private static RtcError Closed() => new("InvalidStateError", "The RTCPeerConnection is closed.");
 
-    private sealed record LocalSdp(RTCSdpType Type, ulong Version, List<SessionDescriptionWriter.Section> Sections, string Setup)
+    private sealed record LocalSdp(RTCSdpType Type, ulong Version, List<SessionDescriptionWriter.Section> Sections, string Setup, RtcIceParameters Ice)
     {
         public string? DataMid => Sections.Find(static s => s.Rejected is null)?.Mid;
 
         public int DataIndex => Sections.FindIndex(static s => s.Rejected is null);
     }
+
+    private sealed record GatheringResult(RtcIceParameters Credentials, List<IceCandidateLine> Candidates, bool Complete);
 
     private sealed record RemoteSdp(RTCSdpType Type, string Sdp, SessionDescription Parsed, MediaSection? DataSection);
 

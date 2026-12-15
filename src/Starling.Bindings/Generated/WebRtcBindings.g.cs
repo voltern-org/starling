@@ -33,6 +33,7 @@ internal static partial class WebRtcBindings
         InstallRTCDtlsTransport(realm);
         InstallRTCSctpTransport(realm);
         InstallRTCStatsReport(realm);
+        InstallRTCCertificate(realm);
     }
 
     private static void InstallRTCSessionDescription(JsRealm realm)
@@ -165,6 +166,11 @@ internal static partial class WebRtcBindings
             RTCPeerConnectionConnectionState(realm, IdlMarshal.Receiver<RtcPeerConnection>(realm, thisValue, "RTCPeerConnection", "connectionState"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "canTrickleIceCandidates", thisValue =>
             RTCPeerConnectionCanTrickleIceCandidates(realm, IdlMarshal.Receiver<RtcPeerConnection>(realm, thisValue, "RTCPeerConnection", "canTrickleIceCandidates"), thisValue.AsObject));
+        IdlInterfaces.Operation(realm, prototype, "restartIce", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<RtcPeerConnection>(realm, thisValue, "RTCPeerConnection", "restartIce");
+            return RTCPeerConnectionRestartIce(realm, self, thisValue.AsObject);
+        });
         IdlInterfaces.Operation(realm, prototype, "getConfiguration", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<RtcPeerConnection>(realm, thisValue, "RTCPeerConnection", "getConfiguration");
@@ -180,6 +186,11 @@ internal static partial class WebRtcBindings
             var self = IdlMarshal.Receiver<RtcPeerConnection>(realm, thisValue, "RTCPeerConnection", "close");
             self.Close();
             return JsValue.Undefined;
+        });
+        IdlInterfaces.RejectingOperation(realm, IdlInterfaces.InterfaceObject(realm, "RTCPeerConnection"), "generateCertificate", 1, (thisValue, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "RTCPeerConnection", "generateCertificate");
+            return RTCPeerConnectionStaticGenerateCertificate(realm, args);
         });
         IdlInterfaces.Getter(realm, prototype, "sctp", thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<RtcPeerConnection>(realm, thisValue, "RTCPeerConnection", "sctp").Sctp));
@@ -330,6 +341,18 @@ internal static partial class WebRtcBindings
         InstallRTCStatsReportMaplike(realm, prototype);
     }
 
+    private static void InstallRTCCertificate(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<RtcCertificate>(realm, "RTCCertificate", null);
+        IdlInterfaces.Getter(realm, prototype, "expires", thisValue =>
+            RTCCertificateExpires(realm, IdlMarshal.Receiver<RtcCertificate>(realm, thisValue, "RTCCertificate", "expires"), thisValue.AsObject));
+        IdlInterfaces.Operation(realm, prototype, "getFingerprints", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<RtcCertificate>(realm, thisValue, "RTCCertificate", "getFingerprints");
+            return RTCCertificateGetFingerprints(realm, self, thisValue.AsObject);
+        });
+    }
+
     private static partial JsValue RTCSessionDescriptionToJSON(JsRealm realm, RtcSessionDescription self, JsObject wrapper);
 
     private static partial Func<RtcSessionDescription> ConstructRTCSessionDescription(JsRealm realm, JsValue[] args);
@@ -376,9 +399,13 @@ internal static partial class WebRtcBindings
 
     private static partial JsValue RTCPeerConnectionCanTrickleIceCandidates(JsRealm realm, RtcPeerConnection self, JsObject wrapper);
 
+    private static partial JsValue RTCPeerConnectionRestartIce(JsRealm realm, RtcPeerConnection self, JsObject wrapper);
+
     private static partial JsValue RTCPeerConnectionGetConfiguration(JsRealm realm, RtcPeerConnection self, JsObject wrapper);
 
     private static partial JsValue RTCPeerConnectionSetConfiguration(JsRealm realm, RtcPeerConnection self, JsValue[] args);
+
+    private static partial JsValue RTCPeerConnectionStaticGenerateCertificate(JsRealm realm, JsValue[] args);
 
     private static partial JsValue RTCPeerConnectionCreateDataChannel(JsRealm realm, RtcPeerConnection self, JsValue[] args);
 
@@ -405,4 +432,8 @@ internal static partial class WebRtcBindings
     private static partial JsValue RTCDtlsTransportGetRemoteCertificates(JsRealm realm, RtcDtlsTransport self, JsObject wrapper);
 
     private static partial void InstallRTCStatsReportMaplike(JsRealm realm, JsObject prototype);
+
+    private static partial JsValue RTCCertificateExpires(JsRealm realm, RtcCertificate self, JsObject wrapper);
+
+    private static partial JsValue RTCCertificateGetFingerprints(JsRealm realm, RtcCertificate self, JsObject wrapper);
 }

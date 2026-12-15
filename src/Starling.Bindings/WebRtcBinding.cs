@@ -81,9 +81,10 @@ internal static partial class WebRtcBindings
         {
             var page = WebSocketBinding.Page(realm);
             var document = page.Document;
-            var origin = EnvironmentOrigins.Of(realm, document).Serialize();
+            var documentOrigin = EnvironmentOrigins.Of(realm, document);
+            var origin = documentOrigin.Serialize();
             RtcPeerConnection? connection = null;
-            var created = RtcPeerConnection.Create(DocumentWebRtc.For(document), configuration, page.Host, TimeProvider.System,
+            var created = RtcPeerConnection.Create(DocumentWebRtc.For(document), configuration, documentOrigin, page.Host, TimeProvider.System,
                 () =>
                 {
                     // CSP §4.3.1 "Should RTC connections be blocked for global?"
@@ -102,8 +103,18 @@ internal static partial class WebRtcBindings
         };
     }
 
-    private static partial JsValue RTCPeerConnectionCreateOffer(JsRealm realm, RtcPeerConnection self, JsValue[] args) =>
-        Chain(realm, () => Description(realm, RTCSdpType.Offer, Unwrap(realm, self.CreateOffer())));
+    private static partial JsValue RTCPeerConnectionCreateOffer(JsRealm realm, RtcPeerConnection self, JsValue[] args)
+    {
+        var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "RTCOfferOptions");
+        var iceRestart = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, options, "iceRestart"));
+        return Chain(realm, () => Description(realm, RTCSdpType.Offer, Unwrap(realm, self.CreateOffer(iceRestart))));
+    }
+
+    private static partial JsValue RTCPeerConnectionRestartIce(JsRealm realm, RtcPeerConnection self, JsObject wrapper)
+    {
+        self.RestartIce();
+        return JsValue.Undefined;
+    }
 
     private static partial JsValue RTCPeerConnectionCreateAnswer(JsRealm realm, RtcPeerConnection self, JsValue[] args) =>
         Chain(realm, () => Description(realm, RTCSdpType.Answer, Unwrap(realm, self.CreateAnswer())));
@@ -177,9 +188,63 @@ internal static partial class WebRtcBindings
             ("iceTransportPolicy", JsValue.String(configuration.IceTransportPolicy)),
             ("bundlePolicy", JsValue.String(configuration.BundlePolicy)),
             ("rtcpMuxPolicy", JsValue.String(configuration.RtcpMuxPolicy)),
-            ("certificates", NodeBindings.MakeArray(realm, [])),
+            ("certificates", NodeBindings.MakeArray(realm, [.. configuration.Certificates.Select(certificate => IdlInterfaces.Wrap(realm, certificate))])),
             ("iceCandidatePoolSize", JsValue.Number(configuration.IceCandidatePoolSize)),
         ]);
+    }
+
+    private static partial JsValue RTCPeerConnectionStaticGenerateCertificate(JsRealm realm, JsValue[] args)
+    {
+        var keygenAlgorithm = WebCryptoConversions.AlgorithmIdentifier(realm, args[0]);
+        var lifetime = 2_592_000_000UL;
+        if (keygenAlgorithm.IsObject)
+        {
+            var expiration = IdlMarshal.ToDictionary(realm, keygenAlgorithm, "RTCCertificateExpiration");
+            var expires = IdlMarshal.DictionaryMember(realm, expiration, "expires");
+            if (!expires.IsUndefined)
+            {
+                lifetime = IdlMarshal.ToUnsignedLongLongEnforceRange(realm, expires);
+            }
+        }
+
+        var algorithm = WebCryptoConversions.KeyGen(realm, keygenAlgorithm);
+        var page = WebSocketBinding.Page(realm);
+        var origin = EnvironmentOrigins.Of(realm, page.Document);
+        var promise = new JsPromise(realm.PromisePrototype);
+        var pending = page.Host.TrackPending();
+
+        // RSA key generation can take a second, so it runs off the script thread.
+        _ = Task.Run(() =>
+        {
+            var generated = RtcCertificate.Generate(algorithm, lifetime, origin, TimeProvider.System);
+            page.Host.PostTask(() =>
+            {
+                pending.Dispose();
+                if (generated.IsOk)
+                {
+                    PromiseCtor.Resolve(realm, promise, IdlInterfaces.Wrap(realm, generated.Value));
+                }
+                else
+                {
+                    PromiseCtor.Reject(realm, promise, Failure(realm, generated.Error).Value);
+                }
+            });
+        }, CancellationToken.None);
+        return JsValue.Object(promise);
+    }
+
+    private static partial JsValue RTCCertificateExpires(JsRealm realm, RtcCertificate self, JsObject wrapper) =>
+        JsValue.Number(self.Expires);
+
+    private static partial JsValue RTCCertificateGetFingerprints(JsRealm realm, RtcCertificate self, JsObject wrapper)
+    {
+        var fingerprints = new List<JsValue>();
+        foreach (var (algorithm, value) in self.Fingerprints())
+        {
+            fingerprints.Add(Dictionary(realm, [("algorithm", JsValue.String(algorithm)), ("value", JsValue.String(value))]));
+        }
+
+        return NodeBindings.MakeArray(realm, fingerprints);
     }
 
     private static partial JsValue RTCPeerConnectionSetConfiguration(JsRealm realm, RtcPeerConnection self, JsValue[] args)
@@ -286,22 +351,26 @@ internal static partial class WebRtcBindings
         });
 
     private static partial JsValue RTCIceCandidateTcpType(JsRealm realm, RtcIceCandidate self, JsObject wrapper) =>
-        Name(self.TcpType switch
-        {
-            RTCIceTcpCandidateType.Active => "active",
-            RTCIceTcpCandidateType.Passive => "passive",
-            RTCIceTcpCandidateType.So => "so",
-            _ => null,
-        });
+        Name(TcpTypeName(self.TcpType));
 
     private static partial JsValue RTCIceCandidateRelayProtocol(JsRealm realm, RtcIceCandidate self, JsObject wrapper) =>
-        Name(self.RelayProtocol switch
-        {
-            RTCIceServerTransportProtocol.Udp => "udp",
-            RTCIceServerTransportProtocol.Tcp => "tcp",
-            RTCIceServerTransportProtocol.Tls => "tls",
-            _ => null,
-        });
+        Name(RelayProtocolName(self.RelayProtocol));
+
+    private static string? TcpTypeName(RTCIceTcpCandidateType? type) => type switch
+    {
+        RTCIceTcpCandidateType.Active => "active",
+        RTCIceTcpCandidateType.Passive => "passive",
+        RTCIceTcpCandidateType.So => "so",
+        _ => null,
+    };
+
+    private static string? RelayProtocolName(RTCIceServerTransportProtocol? protocol) => protocol switch
+    {
+        RTCIceServerTransportProtocol.Udp => "udp",
+        RTCIceServerTransportProtocol.Tcp => "tcp",
+        RTCIceServerTransportProtocol.Tls => "tls",
+        _ => null,
+    };
 
     private static partial Func<RtcPeerConnectionIceEvent> ConstructRTCPeerConnectionIceEvent(JsRealm realm, JsValue[] args)
     {
@@ -559,6 +628,21 @@ internal static partial class WebRtcBindings
                     members.Add(("usernameFragment", JsValue.String(usernameFragment)));
                 }
 
+                if (candidate.Url is { } url)
+                {
+                    members.Add(("url", JsValue.String(url)));
+                }
+
+                if (RelayProtocolName(candidate.RelayProtocol) is { } relayProtocol)
+                {
+                    members.Add(("relayProtocol", JsValue.String(relayProtocol)));
+                }
+
+                if (TcpTypeName(candidate.TcpType) is { } tcpType)
+                {
+                    members.Add(("tcpType", JsValue.String(tcpType)));
+                }
+
                 break;
             case RtcCertificateStats certificate:
                 members.Add(("base64Certificate", JsValue.String(certificate.Base64Certificate)));
@@ -635,7 +719,7 @@ internal static partial class WebRtcBindings
                 Fire(realm, connection, new Event("negotiationneeded"));
                 break;
             case RtcPeerEvent.IceCandidate candidate:
-                Fire(realm, connection, new RtcPeerConnectionIceEvent("icecandidate", default, candidate.Candidate, null));
+                Fire(realm, connection, new RtcPeerConnectionIceEvent("icecandidate", default, candidate.Candidate, candidate.Candidate?.Url));
                 break;
             case RtcPeerEvent.DataChannel announced:
                 Fire(realm, connection, new RtcDataChannelEvent("datachannel", default, announced.Channel));
@@ -775,11 +859,15 @@ internal static partial class WebRtcBindings
     {
         var init = IdlMarshal.ToDictionary(realm, value, "RTCConfiguration");
         var bundlePolicy = Keyword(realm, IdlMarshal.DictionaryMember(realm, init, "bundlePolicy"), "balanced", "RTCBundlePolicy", "balanced", "max-compat", "max-bundle");
-        var certificates = IdlMarshal.DictionaryMember(realm, init, "certificates");
-        if (!certificates.IsUndefined && ToSequence(realm, certificates, "sequence<RTCCertificate>").Count > 0)
+        var certificatesValue = IdlMarshal.DictionaryMember(realm, init, "certificates");
+        var certificates = new List<RtcCertificate>();
+        if (!certificatesValue.IsUndefined)
         {
-            // No value can be an RTCCertificate, because Starling does not expose the interface.
-            throw new JsThrow(realm.NewTypeError("The value is not of type 'RTCCertificate'."));
+            foreach (var item in ToSequence(realm, certificatesValue, "sequence<RTCCertificate>"))
+            {
+                certificates.Add(IdlInterfaces.Unwrap<RtcCertificate>(item)
+                    ?? throw new JsThrow(realm.NewTypeError("The value is not of type 'RTCCertificate'.")));
+            }
         }
 
         var poolSize = OptionalEnforced(realm, IdlMarshal.DictionaryMember(realm, init, "iceCandidatePoolSize"), byte.MaxValue) ?? 0;
@@ -807,6 +895,7 @@ internal static partial class WebRtcBindings
             BundlePolicy = bundlePolicy,
             RtcpMuxPolicy = muxPolicy,
             IceCandidatePoolSize = (byte)poolSize,
+            Certificates = certificates,
         };
     }
 

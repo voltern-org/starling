@@ -20,7 +20,8 @@ internal enum IceState
 }
 
 /// <summary>A STUN server from <c>RTCConfiguration.iceServers</c>.</summary>
-public sealed record StunServer(string Host, int Port);
+/// <summary>A STUN server from <c>RTCConfiguration.iceServers</c> and the URL it was configured with.</summary>
+public sealed record StunServer(string Host, int Port, string Url);
 
 /// <summary>
 /// A full ICE agent (RFC 8445) for one UDP component. It gathers host and
@@ -31,6 +32,7 @@ public sealed record StunServer(string Host, int Port);
 internal sealed class IceAgent
 {
     private const int MaxCheckAttempts = 7;
+    private const int MaxEarlyChecks = 32;
     private static readonly TimeSpan PacingInterval = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan CheckTimeout = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan ConsentInterval = TimeSpan.FromSeconds(2);
@@ -40,6 +42,9 @@ internal sealed class IceAgent
 
     private readonly TransportLoop _loop;
     private readonly List<LocalSocket> _sockets = [];
+
+    // Sockets of earlier ICE generations. They carry the selected pair until a restart selects a new one.
+    private readonly List<LocalSocket> _retired = [];
     private readonly List<(IceCandidateLine Line, IceCandidateLine Signaled)> _remoteCandidates = [];
     private readonly List<CandidatePair> _pairs = [];
     private readonly List<IceCandidateLine> _localLines = [];
@@ -49,12 +54,28 @@ internal sealed class IceAgent
     private int _selectedChanges;
     private readonly Queue<CandidatePair> _triggered = new();
     private readonly Dictionary<string, PendingServerRequest> _serverRequests = new(StringComparer.Ordinal);
+
+    // TURN allocations of the current gathering that the server has not granted yet.
+    private readonly List<(TurnAllocation Allocation, Socket Socket)> _allocating = [];
     private readonly ulong _tieBreaker = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8));
     private ITimer? _pacer;
     private ITimer? _gatherTimer;
     private string? _remoteUfrag;
     private string? _remotePassword;
     private CandidatePair? _selected;
+
+    // The selected pair in RFC 8445 terms: the nominated pair that _selected became. Data can flow on a
+    // valid pair before nomination, but only a nominated pair is reported as selected.
+    private CandidatePair? _reported;
+
+    // ICE restart (RFC 8445 §9): data stays on _selected until the new checklist nominates a pair.
+    private bool _restarting;
+    private CandidatePair? _restartNominee;
+    private RtcIceParameters? _pendingLocal;
+    private RtcIceParameters? _previousLocal;
+    private bool _newGenerationValid;
+    private readonly List<EarlyCheck> _earlyChecks = [];
+    private int _gatherGeneration;
     private long _checkingSince;
     private long _lastReceived;
     private bool _gatheringDone;
@@ -68,24 +89,27 @@ internal sealed class IceAgent
         LocalPassword = RandomIceString(24);
     }
 
-    public string LocalUfrag { get; }
+    /// <summary>The credentials of the current ICE generation.</summary>
+    public string LocalUfrag { get; private set; }
 
-    public string LocalPassword { get; }
+    public string LocalPassword { get; private set; }
 
     public bool Controlling { get; private set; }
 
     public IceState State => _state;
 
-    public Action<IceCandidateLine>? CandidateGathered { get; set; }
+    /// <summary>A candidate of the gathering started by the numbered <see cref="Gather"/> call.</summary>
+    public Action<IceCandidateLine, int>? CandidateGathered { get; set; }
 
-    public Action? GatheringComplete { get; set; }
+    /// <summary>The numbered <see cref="Gather"/> call finished.</summary>
+    public Action<int>? GatheringComplete { get; set; }
 
     public Action<IceState>? StateChanged { get; set; }
 
     /// <summary>A role conflict (RFC 8445 §7.3.1.1) switched the role: true for controlling.</summary>
     public Action<bool>? RoleChanged { get; set; }
 
-    /// <summary>A new pair was selected: its local candidate and the remote candidate as signaled.</summary>
+    /// <summary>A nominated pair was selected: its local candidate and the remote candidate as signaled.</summary>
     public Action<IceCandidateLine, IceCandidateLine>? SelectedPairChanged { get; set; }
 
     /// <summary>Receives each datagram from the selected remote that is not STUN.</summary>
@@ -115,16 +139,29 @@ internal sealed class IceAgent
     }
 
     /// <summary>Opens one socket per usable local address and reports the host
-    /// candidates, then asks each STUN server for a reflexive address.</summary>
-    public void Gather(IReadOnlyList<StunServer> stunServers)
+    /// candidates, then asks each STUN server for a reflexive address. A later
+    /// call, for an ICE restart, opens new sockets, as libwebrtc does: a check on
+    /// a new address cannot be mistaken for one of the previous generation. Each TURN
+    /// server gets an allocation, whose relayed address becomes a relay candidate. With
+    /// <paramref name="relayOnly"/>, the agent gathers relay candidates only.</summary>
+    public void Gather(IReadOnlyList<StunServer> stunServers, IReadOnlyList<TurnServer> turnServers, bool relayOnly)
     {
+        _gatherGeneration++;
+        _gatheringDone = false;
+        _gatherTimer?.Dispose();
+        _serverRequests.Clear();
+        DropAllocating();
         if (AllProhibited)
         {
             FinishGathering();
             return;
         }
 
-        var addresses = LocalAddresses();
+        // Restart pairs the new sockets once the new remote credentials arrive.
+        var restart = _sockets.Count > 0;
+        _retired.AddRange(_sockets);
+        _sockets.Clear();
+        var addresses = relayOnly ? [] : LocalAddresses();
         foreach (var address in addresses)
         {
             Socket socket;
@@ -150,17 +187,82 @@ internal sealed class IceAgent
                 Port = bound.Port,
                 Kind = IceCandidateKind.Host,
             };
-            var local = new LocalSocket(socket, candidate);
+            var local = new LocalSocket(socket, candidate, null);
             _sockets.Add(local);
-            _ = ReceiveAsync(local);
+            _ = ReceiveAsync(socket, (from, packet) => HandlePacket(local, from, packet));
             ReportGathered(candidate);
-            foreach (var (remote, signaled) in _remoteCandidates)
+            if (!restart)
             {
-                AddPair(local, remote, signaled);
+                foreach (var (remote, signaled) in _remoteCandidates)
+                {
+                    AddPair(local, remote, signaled);
+                }
             }
         }
 
+        QueryServers(relayOnly ? [] : stunServers, turnServers, restart);
+    }
+
+    /// <summary>Closes the sockets of a rolled-back restart offer and returns to the previous ones.</summary>
+    public void RollBackGather()
+    {
+        if (_retired.Count == 0)
+        {
+            return;
+        }
+
+        DropAllocating();
+        var abandoned = _sockets.ToArray();
+        _sockets.Clear();
+        _sockets.AddRange(_retired);
+        _retired.Clear();
+        lock (_statsLock)
+        {
+            _pairs.RemoveAll(pair => Array.IndexOf(abandoned, pair.Local) >= 0);
+        }
+
+        foreach (var local in abandoned)
+        {
+            local.Close();
+        }
+    }
+
+    private void DropAllocating()
+    {
+        foreach (var (allocation, socket) in _allocating)
+        {
+            allocation.Close();
+            socket.Dispose();
+        }
+
+        _allocating.Clear();
+    }
+
+    /// <summary>Closes the retired sockets that the selected pair does not use.</summary>
+    private void CloseRetired()
+    {
+        for (var i = _retired.Count - 1; i >= 0; i--)
+        {
+            if (_retired[i] != _selected?.Local)
+            {
+                _retired[i].Close();
+                _retired.RemoveAt(i);
+            }
+        }
+    }
+
+    private void QueryServers(IReadOnlyList<StunServer> stunServers, IReadOnlyList<TurnServer> turnServers, bool restart)
+    {
         var queried = 0;
+        foreach (var server in turnServers)
+        {
+            if (!Fetch.BadPorts.Contains(server.Port))
+            {
+                queried++;
+                _ = AllocateAsync(server, _gatherGeneration, restart);
+            }
+        }
+
         foreach (var server in stunServers)
         {
             if (!Fetch.BadPorts.Contains(server.Port))
@@ -184,6 +286,79 @@ internal sealed class IceAgent
     {
         _remoteUfrag = ufrag;
         _remotePassword = password;
+        StartChecks();
+    }
+
+    /// <summary>Answers checks for <paramref name="local"/>, the credentials of a
+    /// local restart offer, before the answer arrives. Null forgets them, after a rollback.</summary>
+    public void AcceptPendingLocal(RtcIceParameters? local)
+    {
+        _pendingLocal = local;
+        _earlyChecks.Clear();
+    }
+
+    /// <summary>Restarts ICE (RFC 8445 §9) with new credentials for one or both
+    /// sides. Datagrams and consent with the old credentials stay on the selected
+    /// pair until the new checklist nominates a pair. A failed agent starts checking again.</summary>
+    public void Restart(RtcIceParameters local, RtcIceParameters remote, IReadOnlyList<IceCandidateLine> candidates)
+    {
+        if (_state is IceState.Closed || AllProhibited)
+        {
+            return;
+        }
+
+        if (!string.Equals(local.UsernameFragment, LocalUfrag, StringComparison.Ordinal))
+        {
+            _previousLocal = new RtcIceParameters(LocalUfrag, LocalPassword);
+        }
+
+        List<EarlyCheck> early = local == _pendingLocal ? [.. _earlyChecks] : [];
+        _earlyChecks.Clear();
+        LocalUfrag = local.UsernameFragment;
+        LocalPassword = local.Password;
+        _pendingLocal = null;
+        _remoteUfrag = remote.UsernameFragment;
+        _remotePassword = remote.Password;
+        _triggered.Clear();
+        _restartNominee = null;
+        if (_state == IceState.Failed)
+        {
+            _selected = null;
+        }
+
+        _restarting = _selected is not null;
+        _newGenerationValid = false;
+        if (!_restarting)
+        {
+            CloseRetired();
+        }
+
+        lock (_statsLock)
+        {
+            _pairs.Clear();
+            _remoteCandidates.Clear();
+            if (_selected is { } kept)
+            {
+                _remoteCandidates.Add((kept.RemoteCandidate, kept.RemoteCandidate));
+            }
+        }
+
+        _checkingSince = _loop.Time.GetTimestamp();
+        if (_selected is null)
+        {
+            SetState(IceState.Checking);
+        }
+
+        foreach (var candidate in candidates)
+        {
+            AddRemoteCandidate(candidate);
+        }
+
+        foreach (var check in early)
+        {
+            RecordCheck(check.Local, check.From, check.Priority, check.UseCandidate);
+        }
+
         StartChecks();
     }
 
@@ -228,7 +403,15 @@ internal sealed class IceAgent
 
         try
         {
-            pair.Local.Socket.SendTo(packet, SocketFlags.None, pair.Remote);
+            if (pair.Local.Relay is { } relay)
+            {
+                relay.Send(pair.Remote, packet.ToArray());
+            }
+            else
+            {
+                pair.Local.Socket.SendTo(packet, SocketFlags.None, pair.Remote);
+            }
+
             pair.PacketsSent++;
             pair.BytesSent += packet.Length;
         }
@@ -241,6 +424,13 @@ internal sealed class IceAgent
 
     public void Close()
     {
+        // Releases the TURN allocations on the server before their sockets close.
+        foreach (var local in (LocalSocket[])[.. _sockets, .. _retired])
+        {
+            local.Relay?.Close();
+        }
+
+        DropAllocating();
         ReleaseSockets();
         SetState(IceState.Closed);
     }
@@ -250,7 +440,7 @@ internal sealed class IceAgent
     {
         _pacer?.Dispose();
         _gatherTimer?.Dispose();
-        foreach (var local in _sockets.ToArray())
+        foreach (var local in (LocalSocket[])[.. _sockets, .. _retired])
         {
             local.Socket.Dispose();
         }
@@ -264,7 +454,11 @@ internal sealed class IceAgent
         }
 
         _checkingSince = _loop.Time.GetTimestamp();
-        SetState(IceState.Checking);
+        if (_selected is null)
+        {
+            SetState(IceState.Checking);
+        }
+
         _pacer = _loop.Time.CreateTimer(_ => _loop.Post(Tick), null, PacingInterval, PacingInterval);
     }
 
@@ -289,6 +483,7 @@ internal sealed class IceAgent
         }
 
         var silent = _loop.Time.GetElapsedTime(_lastReceived, now);
+        // A restart that finds no new pair leaves the old one in use while it keeps consent.
         if (silent > FailedAfter)
         {
             SetState(IceState.Failed);
@@ -296,6 +491,17 @@ internal sealed class IceAgent
         }
 
         SetState(silent > DisconnectedAfter ? IceState.Disconnected : IceState.Connected);
+        if (_restarting)
+        {
+            // The remote no longer accepts the old credentials, so the new checklist replaces consent checks.
+            if (!SendNextCheck(now))
+            {
+                RecheckSucceeded(now);
+            }
+
+            return;
+        }
+
         if (_loop.Time.GetElapsedTime(_selected.LastSent, now) > ConsentInterval
             || (Controlling && !_selected.Nominated && _loop.Time.GetElapsedTime(_selected.LastSent, now) > CheckTimeout))
         {
@@ -309,12 +515,13 @@ internal sealed class IceAgent
         }
     }
 
-    private void SendNextCheck(long now)
+    /// <summary>Sends one check from the checklist. False when no pair needs one.</summary>
+    private bool SendNextCheck(long now)
     {
         if (_triggered.TryDequeue(out var triggered))
         {
             SendCheck(triggered, now, nominate: false);
-            return;
+            return true;
         }
 
         CandidatePair? next = null;
@@ -329,7 +536,7 @@ internal sealed class IceAgent
         if (next is not null)
         {
             SendCheck(next, now, nominate: false);
-            return;
+            return true;
         }
 
         foreach (var pair in _pairs)
@@ -342,9 +549,34 @@ internal sealed class IceAgent
                     continue;
                 }
 
-                SendCheck(pair, now, nominate: false);
-                return;
+                SendCheck(pair, now, nominate: pair.NominationSent);
+                return true;
             }
+        }
+
+        return false;
+    }
+
+    /// <summary>During a restart, repeats the nomination, or a check on the best valid pair, until a
+    /// pair is selected. A remote that got the first check before it had this side's credentials
+    /// answered it but sent no triggered check, so it needs another one to nominate.</summary>
+    private void RecheckSucceeded(long now)
+    {
+        var pair = _restartNominee;
+        if (pair is null)
+        {
+            foreach (var candidate in _pairs)
+            {
+                if (candidate.State == PairState.Succeeded && (pair is null || PairPriority(candidate) > PairPriority(pair)))
+                {
+                    pair = candidate;
+                }
+            }
+        }
+
+        if (pair is not null && _loop.Time.GetElapsedTime(pair.LastSent, now) > CheckTimeout)
+        {
+            SendCheck(pair, now, nominate: Controlling && pair == _restartNominee);
         }
     }
 
@@ -375,11 +607,17 @@ internal sealed class IceAgent
             IceControlling = Controlling ? _tieBreaker : null,
             IceControlled = Controlling ? null : _tieBreaker,
         };
-        SendRaw(pair.Local, pair.Remote, request.Encode(_remotePassword));
+        SendRaw(pair.Local, pair.Remote, request.Encode(StunMessage.ShortTermKey(_remotePassword)));
     }
 
     private static void SendRaw(LocalSocket local, IPEndPoint remote, byte[] packet)
     {
+        if (local.Relay is { } relay)
+        {
+            relay.Send(remote, packet);
+            return;
+        }
+
         try
         {
             local.Socket.SendTo(packet, SocketFlags.None, remote);
@@ -392,16 +630,17 @@ internal sealed class IceAgent
         }
     }
 
-    private async Task ReceiveAsync(LocalSocket local)
+    /// <summary>Receives datagrams on <paramref name="socket"/> and runs <paramref name="handle"/> on the loop for each.</summary>
+    private async Task ReceiveAsync(Socket socket, Action<IPEndPoint, byte[]> handle)
     {
         var buffer = new byte[65536];
-        var any = local.Socket.AddressFamily == AddressFamily.InterNetwork ? new IPEndPoint(IPAddress.Any, 0) : new IPEndPoint(IPAddress.IPv6Any, 0);
+        var any = socket.AddressFamily == AddressFamily.InterNetwork ? new IPEndPoint(IPAddress.Any, 0) : new IPEndPoint(IPAddress.IPv6Any, 0);
         while (!_loop.Stopping.IsCancellationRequested)
         {
             SocketReceiveFromResult result;
             try
             {
-                result = await local.Socket.ReceiveFromAsync(buffer, SocketFlags.None, any, _loop.Stopping).ConfigureAwait(false);
+                result = await socket.ReceiveFromAsync(buffer, SocketFlags.None, any, _loop.Stopping).ConfigureAwait(false);
             }
             catch (SocketException error) when (error.SocketErrorCode is SocketError.ConnectionReset or SocketError.MessageSize)
             {
@@ -414,7 +653,7 @@ internal sealed class IceAgent
 
             var packet = buffer.AsSpan(0, result.ReceivedBytes).ToArray();
             var from = (IPEndPoint)result.RemoteEndPoint;
-            _loop.Post(() => HandlePacket(local, from, packet));
+            _loop.Post(() => handle(from, packet));
         }
     }
 
@@ -431,7 +670,7 @@ internal sealed class IceAgent
             // this side sees a response, so a pair that passed the remote's
             // authenticated check also carries data.
             var source = _selected is { } selected && selected.Local == local && selected.Remote.Equals(from) ? selected : FindPair(local, from);
-            if (source is null || (source.State != PairState.Succeeded && !source.RemoteChecked))
+            if (source is null || (source != _selected && source.State != PairState.Succeeded && !source.RemoteChecked))
             {
                 return;
             }
@@ -472,9 +711,14 @@ internal sealed class IceAgent
             return;
         }
 
-        var expectedPrefix = LocalUfrag + ":";
-        if (request.UserName is not { } userName || !userName.StartsWith(expectedPrefix, StringComparison.Ordinal) || !request.HasValidIntegrity(LocalPassword))
+        if (request.UserName is not { } userName)
         {
+            return;
+        }
+
+        if (!Matches(userName, request, LocalUfrag, LocalPassword))
+        {
+            HandleOtherGeneration(local, from, request, userName);
             return;
         }
 
@@ -483,7 +727,7 @@ internal sealed class IceAgent
         {
             if (_tieBreaker >= theirs)
             {
-                SendRaw(local, from, new StunMessage { Class = StunClass.ErrorResponse, TransactionId = request.TransactionId, ErrorCode = 487 }.Encode(LocalPassword));
+                SendRaw(local, from, new StunMessage { Class = StunClass.ErrorResponse, TransactionId = request.TransactionId, ErrorCode = 487 }.Encode(StunMessage.ShortTermKey(LocalPassword)));
                 return;
             }
 
@@ -497,15 +741,51 @@ internal sealed class IceAgent
             }
             else
             {
-                SendRaw(local, from, new StunMessage { Class = StunClass.ErrorResponse, TransactionId = request.TransactionId, ErrorCode = 487 }.Encode(LocalPassword));
+                SendRaw(local, from, new StunMessage { Class = StunClass.ErrorResponse, TransactionId = request.TransactionId, ErrorCode = 487 }.Encode(StunMessage.ShortTermKey(LocalPassword)));
                 return;
             }
         }
 
         var response = new StunMessage { Class = StunClass.SuccessResponse, TransactionId = request.TransactionId, MappedEndPoint = from };
-        SendRaw(local, from, response.Encode(LocalPassword));
+        SendRaw(local, from, response.Encode(StunMessage.ShortTermKey(LocalPassword)));
         _lastReceived = _loop.Time.GetTimestamp();
+        RecordCheck(local, from, request.Priority ?? 0, request.UseCandidate);
+    }
 
+    /// <summary>A check with the credentials of the previous generation keeps consent on the old
+    /// selected pair only; answering it on another path would validate a pair the new generation
+    /// never checked. A check with the credentials of a pending restart offer gets an answer and,
+    /// as RFC 8445 §7.3.1.4 asks before the remote credentials are known, waits for the answer.</summary>
+    private void HandleOtherGeneration(LocalSocket local, IPEndPoint from, StunMessage request, string userName)
+    {
+        RtcIceParameters? other = null;
+        if (_previousLocal is { } previous && Matches(userName, request, previous.UsernameFragment, previous.Password)
+            && _selected is { } kept && kept.Local == local && kept.Remote.Equals(from) && !_newGenerationValid)
+        {
+            other = previous;
+        }
+        else if (_pendingLocal is { } pending && Matches(userName, request, pending.UsernameFragment, pending.Password))
+        {
+            other = pending;
+            if (_earlyChecks.Count < MaxEarlyChecks)
+            {
+                _earlyChecks.Add(new EarlyCheck(local, from, request.Priority ?? 0, request.UseCandidate));
+            }
+        }
+
+        if (other is null)
+        {
+            // RFC 8489 §9.2.4: a username that is not currently valid gets 401 without MESSAGE-INTEGRITY.
+            SendRaw(local, from, new StunMessage { Class = StunClass.ErrorResponse, TransactionId = request.TransactionId, ErrorCode = 401 }.Encode(null));
+            return;
+        }
+
+        SendRaw(local, from, new StunMessage { Class = StunClass.SuccessResponse, TransactionId = request.TransactionId, MappedEndPoint = from }.Encode(StunMessage.ShortTermKey(other.Password)));
+        _lastReceived = _loop.Time.GetTimestamp();
+    }
+
+    private void RecordCheck(LocalSocket local, IPEndPoint from, uint priority, bool useCandidate)
+    {
         var pair = FindPair(local, from);
         if (pair is null)
         {
@@ -514,7 +794,7 @@ internal sealed class IceAgent
                 Foundation = "prflx",
                 Component = 1,
                 Protocol = "udp",
-                Priority = request.Priority ?? 0,
+                Priority = priority,
                 Address = from.Address.ToString(),
                 Port = from.Port,
                 Kind = IceCandidateKind.PeerReflexive,
@@ -535,7 +815,7 @@ internal sealed class IceAgent
         pair.RemoteChecked = true;
         pair.RequestsReceived++;
         pair.ResponsesSent++;
-        if (request.UseCandidate && !Controlling)
+        if (useCandidate && !Controlling)
         {
             pair.Nominated = true;
             if (pair.State == PairState.Succeeded)
@@ -569,7 +849,7 @@ internal sealed class IceAgent
             }
         }
 
-        if (pair is null || pair.Local != local || !pair.Remote.Equals(from) || _remotePassword is null || !response.HasValidIntegrity(_remotePassword))
+        if (pair is null || pair.Local != local || !pair.Remote.Equals(from) || _remotePassword is null || !response.HasValidIntegrity(StunMessage.ShortTermKey(_remotePassword)))
         {
             return;
         }
@@ -577,6 +857,11 @@ internal sealed class IceAgent
         pair.TransactionId = null;
         if (response.Class == StunClass.ErrorResponse)
         {
+            if (pair == _restartNominee)
+            {
+                _restartNominee = null;
+            }
+
             if (response.ErrorCode == 487)
             {
                 SwitchRole(!Controlling);
@@ -595,6 +880,7 @@ internal sealed class IceAgent
         pair.TotalRoundTripTime += roundTrip;
         pair.CurrentRoundTripTime = roundTrip;
         pair.State = PairState.Succeeded;
+        _newGenerationValid |= _restarting;
         if (Controlling)
         {
             if (pair.NominationSent)
@@ -602,10 +888,17 @@ internal sealed class IceAgent
                 pair.Nominated = true;
                 Select(pair);
             }
-            else if (_selected is null)
+            else if (_selected is null || (pair == _selected && !pair.Nominated))
             {
-                // Regular nomination: repeat the check on the first valid pair with USE-CANDIDATE.
+                // Regular nomination (RFC 8445 §8.1.1): repeat the check on the first valid pair with
+                // USE-CANDIDATE. The pair may already carry data, selected when the remote's DTLS
+                // arrived before this check's response.
                 Select(pair);
+                SendCheck(pair, _loop.Time.GetTimestamp(), nominate: true);
+            }
+            else if (_restarting && _restartNominee is null)
+            {
+                _restartNominee = pair;
                 SendCheck(pair, _loop.Time.GetTimestamp(), nominate: true);
             }
         }
@@ -615,13 +908,30 @@ internal sealed class IceAgent
         }
     }
 
+    private static bool Matches(string userName, StunMessage request, string ufrag, string password) =>
+        userName.Length > ufrag.Length && userName[ufrag.Length] == ':' && userName.StartsWith(ufrag, StringComparison.Ordinal) && request.HasValidIntegrity(StunMessage.ShortTermKey(password));
+
     private void Select(CandidatePair pair)
     {
-        if (_selected != pair)
+        var finishedRestart = _restarting;
+        if (_restarting)
         {
-            _selected = pair;
+            _restarting = false;
+            _restartNominee = null;
+            _previousLocal = null;
+        }
+
+        _selected = pair;
+        if (pair.Nominated && _reported != pair)
+        {
+            _reported = pair;
             _selectedChanges++;
             SelectedPairChanged?.Invoke(pair.Local.Candidate, pair.RemoteCandidate);
+        }
+
+        if (finishedRestart)
+        {
+            CloseRetired();
         }
 
         SetState(IceState.Connected);
@@ -631,10 +941,13 @@ internal sealed class IceAgent
     {
         lock (_statsLock)
         {
-            _localLines.Add(candidate);
+            if (!_localLines.Contains(candidate))
+            {
+                _localLines.Add(candidate);
+            }
         }
 
-        CandidateGathered?.Invoke(candidate);
+        CandidateGathered?.Invoke(candidate, _gatherGeneration);
     }
 
     /// <summary>The candidates, pairs and counters for <c>getStats()</c>. Safe from any thread,
@@ -652,8 +965,9 @@ internal sealed class IceAgent
                 }
             }
 
-            var pairs = new List<IcePairSnapshot>(_pairs.Count);
-            foreach (var pair in _pairs)
+            var pairs = new List<IcePairSnapshot>(_pairs.Count + 1);
+            List<CandidatePair> all = _reported is { } reported && !_pairs.Contains(reported) ? [.. _pairs, reported] : _pairs;
+            foreach (var pair in all)
             {
                 pairs.Add(new IcePairSnapshot
                 {
@@ -667,7 +981,7 @@ internal sealed class IceAgent
                         _ => "waiting",
                     },
                     Nominated = pair.Nominated,
-                    Selected = pair == _selected,
+                    Selected = pair == _reported,
                     PacketsSent = pair.PacketsSent,
                     PacketsReceived = pair.PacketsReceived,
                     BytesSent = pair.BytesSent,
@@ -791,7 +1105,7 @@ internal sealed class IceAgent
                     }
 
                     var request = new StunMessage { Class = StunClass.Request, TransactionId = StunMessage.NewTransactionId() };
-                    _serverRequests[Convert.ToHexString(request.TransactionId)] = new PendingServerRequest(local);
+                    _serverRequests[Convert.ToHexString(request.TransactionId)] = new PendingServerRequest(local, server.Url);
                     SendRaw(local, new IPEndPoint(address, server.Port), request.Encode(null));
                     break;
                 }
@@ -815,14 +1129,112 @@ internal sealed class IceAgent
                 Kind = IceCandidateKind.ServerReflexive,
                 RelatedAddress = local.Candidate.Address,
                 RelatedPort = local.Candidate.Port,
+                ServerUrl = request.ServerUrl,
             };
             ReportGathered(candidate);
         }
 
-        if (_serverRequests.Count == 0)
+        FinishWhenIdle();
+    }
+
+    private void FinishWhenIdle()
+    {
+        if (_serverRequests.Count == 0 && _allocating.Count == 0)
         {
             FinishGathering();
         }
+    }
+
+    /// <summary>Opens a socket for <paramref name="server"/> and allocates a relayed address. A
+    /// granted allocation becomes a local candidate of the gathering numbered <paramref name="generation"/>.</summary>
+    private async Task AllocateAsync(TurnServer server, int generation, bool restart)
+    {
+        IPAddress[] addresses;
+        try
+        {
+            addresses = await Dns.GetHostAddressesAsync(server.Host, _loop.Stopping).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is SocketException or OperationCanceledException or ArgumentException)
+        {
+            return;
+        }
+
+        _loop.Post(() =>
+        {
+            if (generation != _gatherGeneration || _gatheringDone || addresses.Length == 0 || _state is IceState.Closed)
+            {
+                return;
+            }
+
+            var address = addresses[0];
+            Socket socket;
+            try
+            {
+                socket = new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+                socket.Bind(new IPEndPoint(address.AddressFamily == AddressFamily.InterNetwork ? IPAddress.Any : IPAddress.IPv6Any, 0));
+            }
+            catch (SocketException)
+            {
+                return;
+            }
+
+            var allocation = new TurnAllocation(_loop, socket, new IPEndPoint(address, server.Port), server);
+            LocalSocket? relayLocal = null;
+            allocation.Allocated = (relayed, mapped) =>
+            {
+                _allocating.RemoveAll(entry => entry.Allocation == allocation);
+                var index = _sockets.Count;
+                var candidate = new IceCandidateLine
+                {
+                    Foundation = "r" + (index + 1).ToString(CultureInfo.InvariantCulture),
+                    Component = 1,
+                    Protocol = "udp",
+                    Priority = CandidatePriority(0, 65535 - index),
+                    Address = relayed.Address.ToString(),
+                    Port = relayed.Port,
+                    Kind = IceCandidateKind.Relay,
+                    RelatedAddress = mapped.Address.ToString(),
+                    RelatedPort = mapped.Port,
+                    ServerUrl = server.Url,
+                };
+                relayLocal = new LocalSocket(socket, candidate, allocation);
+                _sockets.Add(relayLocal);
+                ReportGathered(candidate);
+                if (!restart)
+                {
+                    foreach (var (remote, signaled) in _remoteCandidates.ToArray())
+                    {
+                        AddPair(relayLocal, remote, signaled);
+                    }
+
+                    StartChecks();
+                }
+
+                FinishWhenIdle();
+            };
+            allocation.Failed = () =>
+            {
+                if (_allocating.RemoveAll(entry => entry.Allocation == allocation) > 0)
+                {
+                    socket.Dispose();
+                    FinishWhenIdle();
+                }
+            };
+            _allocating.Add((allocation, socket));
+            _ = ReceiveAsync(socket, (from, packet) =>
+            {
+                if (!from.Equals(allocation.ServerEndPoint) || allocation.Receive(packet) is not { } relayed)
+                {
+                    return;
+                }
+
+                if (relayLocal is not null)
+                {
+                    HandlePacket(relayLocal, relayed.Peer, relayed.Packet);
+                }
+            });
+            allocation.Start();
+        });
     }
 
     private void FinishGathering()
@@ -834,7 +1246,7 @@ internal sealed class IceAgent
 
         _gatheringDone = true;
         _gatherTimer?.Dispose();
-        GatheringComplete?.Invoke();
+        GatheringComplete?.Invoke(_gatherGeneration);
     }
 
     private static List<IPAddress> LocalAddresses()
@@ -882,13 +1294,22 @@ internal sealed class IceAgent
         return RandomNumberGenerator.GetString(Alphabet, length);
     }
 
-    private sealed class LocalSocket(Socket socket, IceCandidateLine candidate)
+    /// <summary>A socket and the local candidate it carries. A relay candidate sends through its TURN allocation.</summary>
+    private sealed class LocalSocket(Socket socket, IceCandidateLine candidate, TurnAllocation? relay)
     {
         public Socket Socket { get; } = socket;
 
         public IceCandidateLine Candidate { get; } = candidate;
 
+        public TurnAllocation? Relay { get; } = relay;
+
         public IPEndPoint Bound { get; } = (IPEndPoint)socket.LocalEndPoint!;
+
+        public void Close()
+        {
+            Relay?.Close();
+            Socket.Dispose();
+        }
     }
 
     private enum PairState
@@ -947,7 +1368,9 @@ internal sealed class IceAgent
         public double? CurrentRoundTripTime { get; set; }
     }
 
-    private sealed record PendingServerRequest(LocalSocket Local);
+    private sealed record PendingServerRequest(LocalSocket Local, string ServerUrl);
+
+    private sealed record EarlyCheck(LocalSocket Local, IPEndPoint From, uint Priority, bool UseCandidate);
 }
 
 /// <summary>The ICE agent's candidates and pairs at one moment, for <c>getStats()</c>.</summary>

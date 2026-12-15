@@ -245,11 +245,14 @@ public sealed class RtcIceCandidate
 
     public ushort? RelatedPort => _line?.RelatedPort is { } port ? (ushort)port : null;
 
-    /// <summary>Always null: Starling gathers no relay candidates.</summary>
-    public RTCIceServerTransportProtocol? RelayProtocol => null;
+    /// <summary>For a local relay candidate, the transport to the TURN server, which is always UDP. Otherwise null.</summary>
+    public RTCIceServerTransportProtocol? RelayProtocol => _line?.Kind == IceCandidateKind.Relay && ServerUrl is not null ? RTCIceServerTransportProtocol.Udp : null;
 
-    /// <summary>Always null: Starling gathers no relay candidates.</summary>
-    public string? Url => null;
+    /// <summary>For a local server-reflexive or relay candidate, the STUN or TURN server URL that gave it. Otherwise null.</summary>
+    public string? Url => ServerUrl;
+
+    /// <summary>Set only for a candidate this side gathered.</summary>
+    internal string? ServerUrl { get; init; }
 
     internal IceCandidateLine? Line => _line;
 }
@@ -260,6 +263,13 @@ public sealed record RtcIceServer(IReadOnlyList<string> Urls)
     public string? Username { get; init; }
 
     public string? Credential { get; init; }
+
+    // Keeps the credential out of ToString, which logs may record.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Urls = [").AppendJoin(", ", Urls).Append(']');
+        return true;
+    }
 }
 
 /// <summary>The validated <c>RTCConfiguration</c> of a peer connection.</summary>
@@ -277,8 +287,47 @@ public sealed record RtcConfiguration
 
     public required byte IceCandidatePoolSize { get; init; }
 
-    /// <summary>The STUN servers among <see cref="IceServers"/>. A <c>turn:</c>
-    /// or <c>turns:</c> URL is accepted but gathers nothing, because Starling has no TURN client.</summary>
+    /// <summary>The configured certificates. The first one authenticates DTLS; when the list is
+    /// empty, the connection generates an ECDSA P-256 certificate that is not part of the configuration.</summary>
+    public required IReadOnlyList<RtcCertificate> Certificates { get; init; }
+
+    /// <summary>The TURN servers among <see cref="IceServers"/> that Starling can use: <c>turn:</c>
+    /// URLs over UDP (RFC 7065). A <c>turns:</c> URL or <c>transport=tcp</c> is accepted but gathers nothing.</summary>
+    internal List<TurnServer> TurnServers()
+    {
+        var servers = new List<TurnServer>();
+        foreach (var server in IceServers)
+        {
+            if (server.Username is not { } userName || server.Credential is not { } credential)
+            {
+                continue;
+            }
+
+            foreach (var url in server.Urls)
+            {
+                const string Prefix = "turn:";
+                if (!url.StartsWith(Prefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var query = url.IndexOf('?', StringComparison.Ordinal);
+                if (query >= 0 && !string.Equals(url[(query + 1)..], "transport=udp", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (ParseHostPort(query < 0 ? url[Prefix.Length..] : url[Prefix.Length..query]) is { } endpoint)
+                {
+                    servers.Add(new TurnServer(endpoint.Host, endpoint.Port, userName, credential, url));
+                }
+            }
+        }
+
+        return servers;
+    }
+
+    /// <summary>The STUN servers among <see cref="IceServers"/>. A <c>stuns:</c> URL is accepted but gathers nothing.</summary>
     internal List<StunServer> StunServers()
     {
         var servers = new List<StunServer>();
@@ -335,12 +384,13 @@ public sealed record RtcConfiguration
     private static StunServer? ParseStunUrl(string url)
     {
         const string Prefix = "stun:";
-        if (!url.StartsWith(Prefix, StringComparison.Ordinal))
-        {
-            return null;
-        }
+        return url.StartsWith(Prefix, StringComparison.Ordinal) && ParseHostPort(url[Prefix.Length..]) is { } endpoint
+            ? new StunServer(endpoint.Host, endpoint.Port, url)
+            : null;
+    }
 
-        var hostPort = url[Prefix.Length..];
+    private static (string Host, int Port)? ParseHostPort(string hostPort)
+    {
         var port = 3478;
         string host;
         if (hostPort.StartsWith('['))
@@ -368,6 +418,6 @@ public sealed record RtcConfiguration
             }
         }
 
-        return host.Length == 0 || port is 0 or > 65535 ? null : new StunServer(host, port);
+        return host.Length == 0 || port is 0 or > 65535 ? null : (host, port);
     }
 }

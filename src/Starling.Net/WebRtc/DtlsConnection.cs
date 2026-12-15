@@ -507,7 +507,7 @@ internal sealed class DtlsConnection
         var offersSuite = false;
         for (var i = 0; i + 1 < suitesLength; i += 2)
         {
-            offersSuite |= reader.UInt16() == EcdheEcdsaAes128Gcm;
+            offersSuite |= reader.UInt16() == LocalSuite;
         }
 
         reader.Skip(reader.Byte());
@@ -533,7 +533,7 @@ internal sealed class DtlsConnection
         WriteUInt16(hello, Version12);
         hello.AddRange(_serverRandom);
         hello.Add(0);
-        WriteUInt16(hello, EcdheEcdsaAes128Gcm);
+        WriteUInt16(hello, LocalSuite);
         hello.Add(0);
         var extensions = new List<byte>();
         if (_extendedMasterSecret)
@@ -557,9 +557,9 @@ internal sealed class DtlsConnection
 
         var parameters = EcdhParameters();
         var signed = Concat(_clientRandom, _serverRandom, parameters);
-        var signature = _certificate.Key.SignData(signed, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+        var (keyExchangeScheme, signature) = _certificate.Sign(signed);
         var keyExchange = new List<byte>(parameters);
-        WriteUInt16(keyExchange, 0x0403);
+        WriteUInt16(keyExchange, keyExchangeScheme);
         WriteUInt16(keyExchange, (ushort)signature.Length);
         keyExchange.AddRange(signature);
         QueueHandshake(12, keyExchange.ToArray());
@@ -591,9 +591,9 @@ internal sealed class DtlsConnection
         QueueHandshake(16, [(byte)point.Length, .. point]);
         DeriveKeys();
 
-        var signature = _certificate.Key.SignData(_transcript.ToArray(), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+        var (scheme, signature) = _certificate.Sign(_transcript.ToArray());
         var verify = new List<byte>();
-        WriteUInt16(verify, 0x0403);
+        WriteUInt16(verify, scheme);
         WriteUInt16(verify, (ushort)signature.Length);
         verify.AddRange(signature);
         QueueHandshake(15, verify.ToArray());
@@ -1052,6 +1052,9 @@ internal sealed class DtlsConnection
 
         return list;
     }
+
+    // As the server, the suite must match the key that signs the key exchange.
+    private ushort LocalSuite => _certificate.IsRsa ? EcdheRsaAes128Gcm : EcdheEcdsaAes128Gcm;
 
     private static byte[] NewRandom()
     {

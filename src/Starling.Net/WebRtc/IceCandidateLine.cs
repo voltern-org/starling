@@ -44,6 +44,10 @@ public sealed record IceCandidateLine
 
     public string? UsernameFragment { get; init; }
 
+    /// <summary>For a local server-reflexive or relay candidate, the URL of the STUN or TURN server
+    /// that gave it. It is not part of the SDP attribute, so <see cref="ToString"/> leaves it out.</summary>
+    public string? ServerUrl { get; init; }
+
     public string KindName => Kind switch
     {
         IceCandidateKind.Host => "host",

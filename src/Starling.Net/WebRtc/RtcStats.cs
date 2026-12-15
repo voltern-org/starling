@@ -155,6 +155,14 @@ public sealed record RtcIceCandidateStats : RtcStats
     public required int? RelatedPort { get; init; }
 
     public required string? UsernameFragment { get; init; }
+
+    /// <summary>The STUN or TURN server URL of a local server-reflexive or relay candidate. Null otherwise.</summary>
+    public required string? Url { get; init; }
+
+    /// <summary>The transport to the TURN server of a local relay candidate. Null otherwise.</summary>
+    public required RTCIceServerTransportProtocol? RelayProtocol { get; init; }
+
+    public required RTCIceTcpCandidateType? TcpType { get; init; }
 }
 
 /// <summary><c>RTCCertificateStats</c>.</summary>

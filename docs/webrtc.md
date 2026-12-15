@@ -15,7 +15,7 @@ Grant it only to pages you trust with these effects:
 
 - **CSP `webrtc` directive.** A policy whose `webrtc` value is not the single keyword `'allow'` blocks connections (CSP Level 3, §4.3.1 and §6.2.1.1). A blocked connection gathers no candidates, contacts no remote candidate and reports a violation with an empty blocked URI. A report-only policy reports and does not block. `default-src` does not apply to WebRTC.
 - **Bad ports.** ICE skips STUN servers and remote candidates on a port in the Fetch Standard bad-port list (§2.9), and ignores datagrams from those ports.
-- **Relay policy.** `iceTransportPolicy: "relay"` prohibits every candidate, because Starling has no TURN client.
+- **Relay policy.** `iceTransportPolicy: "relay"` gathers only relay candidates from TURN servers. Without a usable TURN server, the connection gathers no candidates.
 
 In every prohibited case, gathering still completes: the connection fires the end-of-candidates event, the `complete` gathering state and then a `null` candidate.
 
@@ -23,9 +23,9 @@ In every prohibited case, gathering still completes: the connection fires the en
 
 | Layer | Standard | Starling behavior |
 |---|---|---|
-| Signaling | JSEP (RFC 8829), SDP (RFC 8866, RFC 8841) | Offers and answers one `UDP/DTLS/SCTP webrtc-datachannel` section with BUNDLE, trickle ICE and `max-message-size`. Rollback and implicit rollback of a local offer work. ICE restarts are rejected. |
+| Signaling | JSEP (RFC 8829), SDP (RFC 8866, RFC 8841) | Offers and answers one `UDP/DTLS/SCTP webrtc-datachannel` section with BUNDLE, trickle ICE and `max-message-size`. Rollback and implicit rollback of a local offer work. `restartIce()` and `createOffer({ iceRestart: true })` restart ICE, as described below. |
 | ICE | RFC 8445, RFC 8839, STUN (RFC 8489) | Full agent for UDP host and server-reflexive candidates. Role conflicts resolve by tie-breaker. Consent checks run every 2 seconds. The state is `disconnected` after 6 seconds without traffic and `failed` after 30 seconds. A remote candidate with a host name, such as an mDNS `.local` name, goes to the system resolver. |
-| DTLS | DTLS 1.2 (RFC 6347), RFC 8827, RFC 8842 | ECDHE on P-256 with AES-128-GCM and the extended master secret. Both sides present a certificate. Each side checks the other certificate against the SDP fingerprint. The `use_srtp` extension is negotiated without SRTP keys, because some peers require it. |
+| DTLS | DTLS 1.2 (RFC 6347), RFC 8827, RFC 8842 | ECDHE on P-256 with AES-128-GCM and the extended master secret. The cipher suite is ECDHE_ECDSA or ECDHE_RSA, by the type of certificate key. Both sides present a certificate. Each side checks the other certificate against the SDP fingerprint. The `use_srtp` extension is negotiated without SRTP keys, because some peers require it. |
 | SCTP | RFC 9260 over DTLS (RFC 8261) | Fragmentation, ordered and unordered delivery, selective acknowledgments, retransmission and congestion control. Stream reset (RFC 6525) closes a channel. Partial reliability (RFC 3758) works in both directions: Starling abandons messages and sends FORWARD-TSN, and accepts FORWARD-TSN from the peer. |
 | Channels | DCEP (RFC 8832), RFC 8831 | In-band and negotiated channels, the DTLS role rule for even and odd stream ids, and text, binary and empty messages. |
 
@@ -35,11 +35,31 @@ Each channel can buffer 16 MiB. `send()` throws `OperationError` when the messag
 
 ## Transport objects
 
-`pc.sctp` is null until a description with a data channel section is set, and rollback restores the previous value. Its `transport` is the connection's single `RTCDtlsTransport`, whose `iceTransport` is the single bundled `RTCIceTransport` (component `rtp`). `sctp` becomes `connected` and fires `statechange` before any channel fires `open`. `maxChannels` is the smaller negotiated SCTP stream count, and a channel whose id is not below it fails with `data-channel-failure`. `maxMessageSize` follows the send limits below. The ICE transport reports its role, state, gathering state, candidates, ICE parameters and selected pair. A remote candidate signaled with an mDNS name keeps that name in the selected pair. A DTLS failure fires `error` on the DTLS transport with `dtls-failure`, or `fingerprint-failure` when the certificate does not match the SDP fingerprint, then `statechange`.
+`pc.sctp` is null until a description with a data channel section is set, and rollback restores the previous value. Its `transport` is the connection's single `RTCDtlsTransport`, whose `iceTransport` is the single bundled `RTCIceTransport` (component `rtp`). `sctp` becomes `connected` and fires `statechange` before any channel fires `open`. `maxChannels` is the smaller negotiated SCTP stream count, and a channel whose id is not below it fails with `data-channel-failure`. `maxMessageSize` follows the send limits below. The ICE transport reports its role, state, gathering state, candidates, ICE parameters and selected pair. Data can flow on a valid pair before nomination, so a channel can open first. The selected pair, `selectedcandidatepairchange` and the `transport` stats' `selectedCandidatePairId` appear only once the pair is nominated (RFC 8445 section 8.1.1), so the selected pair's stats always report `nominated: true`. A remote candidate signaled with an mDNS name keeps that name in the selected pair. A DTLS failure fires `error` on the DTLS transport with `dtls-failure`, or `fingerprint-failure` when the certificate does not match the SDP fingerprint, then `statechange`.
+
+## ICE restarts keep open channels
+
+`restartIce()` fires `negotiationneeded`, and the next offer has new ICE credentials. `createOffer({ iceRestart: true })` does the same for one offer. An answer to a restart offer also has new credentials (JSEP, RFC 8829 section 5.3.1). Each restart gathers candidates on new sockets under the new username fragment, as libwebrtc does, so a peer cannot confuse them with the previous generation's candidates.
+
+The new checks start when the answer is applied. Until the new checklist nominates a pair, data keeps using the old selected pair. The remote's consent checks with the old credentials get answers on that pair only, and only until a check of the new generation succeeds. After that, and on any other path, they get a 401 error response (STUN, RFC 8489 section 9.2.4), so the remote stops treating the old pair as a reason to leave new pairs unchecked. Checks that arrive with the credentials of a pending restart offer get answers, and they become triggered checks when the answer is applied (RFC 8445 section 7.3.1.4). While no new pair is selected, Starling repeats a check on its best valid pair every 500 ms so that the remote can nominate it. The DTLS and SCTP association, the channels and the ICE roles do not change, so open channels deliver messages before, during and after the restart. A restart that finds no new pair leaves the old pair in use while it keeps consent. When the new pair is selected, Starling closes the old sockets. A restart after `failed` starts checking again.
+
+A rollback of a restart offer keeps the old credentials, candidates and sockets, and `negotiationneeded` fires again until an answer completes the restart. Candidates for a restart offer from the peer wait for that offer's answer.
 
 ## Statistics
 
 `getStats()` resolves an `RTCStatsReport` with the mandatory data channel stats of WebRTC §8.6: `peer-connection`, one `data-channel` per channel, and, once a data section is negotiated, `transport`, every `candidate-pair`, `local-candidate` and `remote-candidate`, and the local and remote `certificate`. Byte counts on `transport` and `candidate-pair` cover DTLS datagrams, not ICE checks. Round-trip times come from ICE check responses. Ids are stable for the same object and salted per connection. Stats stay available after `close()`. A `MediaStreamTrack` selector rejects with `InvalidAccessError`, because Starling negotiates no media.
+
+## TURN relays over UDP
+
+Each `turn:` URL in `iceServers` gets a TURN allocation (RFC 8656) over UDP, whose relayed address becomes a `relay` candidate. Starling authenticates with the long-term credential mechanism of RFC 8489 §9.2, refreshes the allocation and its permissions, and sends ICE checks and DTLS through Send and Data indications. It releases the allocation when the connection closes. A server that rejects the credential or does not answer gives no candidate, and gathering completes without it. The username and credential do not appear in `RtcIceServer.ToString()`.
+
+A local relay candidate reports the `turn:` URL it came from as `url` and `udp` as `relayProtocol`, and a local server-reflexive candidate reports its `stun:` URL. The `icecandidate` event's `url` matches. The `local-candidate` stats carry the same `url` and `relayProtocol`, and `remote-candidate` stats carry neither.
+
+## Certificates can be generated and reused
+
+`RTCPeerConnection.generateCertificate()` resolves an `RTCCertificate` for ECDSA on P-256, or for RSASSA-PKCS1-v1_5 with SHA-256, the exponent 65537 and a 1024 to 8192 bit modulus. Other algorithms reject with `NotSupportedError`. Key generation runs off the script thread. The lifetime is 30 days, or the `expires` member in milliseconds, capped at 365 days. `getFingerprints()` returns one SHA-256 fingerprint in lowercase hex.
+
+The first entry of `RTCConfiguration.certificates` authenticates the DTLS association, and its fingerprint goes in the SDP. The constructor throws `InvalidAccessError` for an expired certificate or one from another origin. `setConfiguration()` throws `InvalidModificationError` unless the list holds the same objects in the same order. `getConfiguration()` returns those objects. With an empty list, the connection generates an ECDSA certificate with a 30-day lifetime, which `getConfiguration()` does not list.
 
 ## Channel errors
 
@@ -51,9 +71,10 @@ A channel with `maxRetransmits` abandons a message when it would need more retra
 
 ## Limits
 
-- Starling has no TURN client. A `turn:` or `turns:` server is validated and then ignored, and the `relay` transport policy gathers no candidates.
+- TURN runs over UDP only. A `turns:` URL or `?transport=tcp` is validated and then ignored. Starling does not use TURN channels (ChannelBind), so every relayed datagram carries a Send or Data indication header of 36 bytes or more.
+- The password is used as the long-term credential without SASLprep (RFC 8265), so a password with characters that SASLprep changes does not authenticate.
 - Starling gathers no TCP candidates.
-- Each connection creates a new ECDSA certificate with a 30-day lifetime.
+- An `RTCCertificate` cannot be stored or posted, because structured clone does not support it.
 
 ## Code
 

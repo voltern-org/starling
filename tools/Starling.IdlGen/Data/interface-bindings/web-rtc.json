@@ -13,7 +13,8 @@
     { "name": "RTCIceTransport", "implementation": "RtcIceTransport", "parent": "EventTarget", "allowMissingParent": true },
     { "name": "RTCDtlsTransport", "implementation": "RtcDtlsTransport", "parent": "EventTarget", "allowMissingParent": true },
     { "name": "RTCSctpTransport", "implementation": "RtcSctpTransport", "parent": "EventTarget", "allowMissingParent": true },
-    { "name": "RTCStatsReport", "implementation": "RtcStatsReport" }
+    { "name": "RTCStatsReport", "implementation": "RtcStatsReport" },
+    { "name": "RTCCertificate", "implementation": "RtcCertificate" }
   ],
   "extensions": [],
   "associatedDocumentConstructors": [],
@@ -33,13 +34,14 @@
     "RTCIceTransport.getLocalCandidates", "RTCIceTransport.getRemoteCandidates", "RTCIceTransport.getSelectedCandidatePair",
     "RTCIceTransport.getLocalParameters", "RTCIceTransport.getRemoteParameters",
     "RTCDtlsTransport.getRemoteCertificates",
-    "RTCPeerConnection.getStats", "RTCStatsReport.maplike"
+    "RTCPeerConnection.getStats", "RTCStatsReport.maplike", "RTCPeerConnection.restartIce",
+    "RTCPeerConnection.static.generateCertificate", "RTCCertificate.expires", "RTCCertificate.getFingerprints"
   ],
   "notImplemented": [
     "RTCPeerConnection.onnegotiationneeded", "RTCPeerConnection.onicecandidate", "RTCPeerConnection.onicecandidateerror",
     "RTCPeerConnection.onsignalingstatechange", "RTCPeerConnection.oniceconnectionstatechange",
     "RTCPeerConnection.onicegatheringstatechange", "RTCPeerConnection.onconnectionstatechange", "RTCPeerConnection.ondatachannel",
-    "RTCPeerConnection.ontrack", "RTCPeerConnection.restartIce", "RTCPeerConnection.static.generateCertificate",
+    "RTCPeerConnection.ontrack",
     "RTCPeerConnection.getSenders", "RTCPeerConnection.getReceivers", "RTCPeerConnection.getTransceivers",
     "RTCPeerConnection.addTrack", "RTCPeerConnection.removeTrack", "RTCPeerConnection.addTransceiver",
     "RTCDataChannel.onopen", "RTCDataChannel.onbufferedamountlow", "RTCDataChannel.onerror", "RTCDataChannel.onclosing",
