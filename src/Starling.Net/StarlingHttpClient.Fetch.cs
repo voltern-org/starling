@@ -77,6 +77,31 @@ public sealed partial class StarlingHttpClient
     }
 
     /// <summary>
+    /// Runs <see cref="FetchAsync"/> for a subresource that script never reads but the caller reads as it arrives,
+    /// such as media. An opaque response keeps the status and body of its internal response, as
+    /// <see cref="FetchSubresourceAsync"/> does. The caller disposes the response. A file, blob or data body is
+    /// whole when the response returns.
+    /// </summary>
+    /// <param name="request">The request.</param>
+    /// <param name="ct">Cancels the fetch, which then throws <see cref="OperationCanceledException"/>.</param>
+    public async Task<Result<NetworkResponse, FetchFailure>> FetchSubresourceStreamAsync(NetworkRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var run = new FetchRun(this, request, keepOpaqueBody: true, navigation: false);
+        var fetched = await run.RunAsync(ct).ConfigureAwait(false);
+        if (fetched.IsErr || run.BufferedBody is not { } bytes)
+        {
+            return fetched;
+        }
+
+        var response = fetched.Value;
+        await response.DisposeAsync().ConfigureAwait(false);
+        return Result<NetworkResponse, FetchFailure>.Ok(new NetworkResponse(response.Type, response.Status, response.StatusText,
+            response.Headers, response.UrlList, new MemoryStream(bytes, writable: false), owner: null, response.Opaque));
+    }
+
+    /// <summary>
     /// Fetches a document as a navigation request: redirects follow with their
     /// per-hop rules, every hop must be HTTP(S) or <c>blob:</c>, and the
     /// response is basic, so its headers stay readable. The body is buffered.
@@ -778,6 +803,11 @@ public sealed partial class StarlingHttpClient
             }
 
             var keepsInternalBody = keepOpaqueBody && type == ResponseType.Opaque;
+            if (type == ResponseType.Opaque && !keepsInternalBody)
+            {
+                return Result<NetworkResponse, FetchFailure>.Ok(await OpaqueAsync(response, ct).ConfigureAwait(false));
+            }
+
             var nullBody = (opaque && !keepsInternalBody) || _method == "HEAD" || FetchHeaderRules.IsNullBodyStatus(response.StatusCode);
             Stream? body = nullBody ? null : response.Body;
             IAsyncDisposable? owner = response;
@@ -801,14 +831,11 @@ public sealed partial class StarlingHttpClient
                 }
             }
 
-            var opaqueInternals = type == ResponseType.Opaque
-                ? new OpaqueResponseInternals(response.Headers.Clone(), [.. _urlList], CredentialsIncluded)
-                : null;
             var result = type switch
             {
                 // Internal consumers need Content-Type for MIME checks. FetchAsync never takes this branch.
-                ResponseType.Opaque when keepsInternalBody => new NetworkResponse(type, response.StatusCode, "", response.Headers, [], body, owner, opaqueInternals),
-                ResponseType.Opaque => new NetworkResponse(type, 0, "", new HttpHeaders(), [], null, null, opaqueInternals),
+                ResponseType.Opaque => new NetworkResponse(type, response.StatusCode, "", response.Headers, [], body, owner,
+                    Internals(response, Task.FromResult<OpaqueBody>(new OpaqueBody.NotKept()))),
                 ResponseType.OpaqueRedirect => new NetworkResponse(type, 0, "", new HttpHeaders(), [.. _urlList], null, null, opaque: null),
                 ResponseType.Cors => new NetworkResponse(type, response.StatusCode, response.ReasonPhrase, CorsHeaders(response.Headers),
                     [.. _urlList], body, owner, opaque: null),
@@ -858,7 +885,10 @@ public sealed partial class StarlingHttpClient
             }
 
             var response = served.Value;
-            var bytes = respond.Body?.ToArray() ?? [];
+            // An element renders an opaque response with its internal status and body.
+            var bytes = response.Opaque is { } opaque
+                ? await opaque.Body.WaitAsync(ct).ConfigureAwait(false) is OpaqueBody.Buffered buffered ? buffered.Bytes.ToArray() : []
+                : respond.Body?.ToArray() ?? [];
             if (response.Type != ResponseType.Opaque && MimeTypeBlocks(response.Headers) is { } mimeBlocked)
             {
                 return Blocked(mimeBlocked);
@@ -874,9 +904,52 @@ public sealed partial class StarlingHttpClient
             _servedUrl = urls.Count > 0 ? urls[^1] : null;
             Referrer = Referrers.Determine(_referrerPolicy, request.Referrer, Current);
 
-            Stream? body = respond.Body is null ? null : OpenBufferedBody(bytes);
+            var keepsInternal = keepOpaqueBody && response.Opaque is not null;
+            Stream? body = respond.Body is null && !keepsInternal ? null : OpenBufferedBody(bytes);
+            var status = keepsInternal ? response.Opaque!.Status : response.Status;
             return Result<NetworkResponse, FetchFailure>.Ok(
-                new NetworkResponse(response.Type, response.Status, response.StatusText, response.Headers, response.UrlList, body, owner: null, response.Opaque));
+                new NetworkResponse(response.Type, status, response.StatusText, response.Headers, response.UrlList, body, owner: null, response.Opaque));
+        }
+
+        private OpaqueResponseInternals Internals(HttpStreamResponse response, Task<OpaqueBody> body) =>
+            new(response.StatusCode, response.Headers.Clone(), [.. _urlList], CredentialsIncluded, body);
+
+        // The response settles at its headers, as for every other type. The Cache API
+        // and a service worker can still use the internal body, so it keeps arriving
+        // in the background until it is whole, past the subresource limit, too slow,
+        // broken or aborted; only the last four drop it.
+        private async Task<NetworkResponse> OpaqueAsync(HttpStreamResponse response, CancellationToken ct)
+        {
+            Task<OpaqueBody> body;
+            if (_method == "HEAD" || FetchHeaderRules.IsNullBodyStatus(response.StatusCode))
+            {
+                await response.DisposeAsync().ConfigureAwait(false);
+                body = Task.FromResult<OpaqueBody>(new OpaqueBody.None());
+            }
+            else
+            {
+                body = ReadOpaqueBodyAsync(response, ct);
+            }
+
+            return new NetworkResponse(ResponseType.Opaque, 0, "", new HttpHeaders(), [], null, null, Internals(response, body));
+        }
+
+        private async Task<OpaqueBody> ReadOpaqueBodyAsync(HttpStreamResponse response, CancellationToken ct)
+        {
+            await using (response.ConfigureAwait(false))
+            {
+                var reading = new NetworkResponse(ResponseType.Opaque, response.StatusCode, "", response.Headers, [], response.Body,
+                    owner: null, opaque: null);
+                try
+                {
+                    var bytes = await client.BufferBodyAsync(reading, buffered: null, GuardedFetch.MaxResponseBytes, ct).ConfigureAwait(false);
+                    return bytes.IsOk ? new OpaqueBody.Buffered(bytes.Value) : new OpaqueBody.NotKept();
+                }
+                catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
+                {
+                    return new OpaqueBody.NotKept();
+                }
+            }
         }
 
         private Result<NetworkResponse, FetchFailure> DataResponse()

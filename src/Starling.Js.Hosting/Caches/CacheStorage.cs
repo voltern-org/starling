@@ -267,11 +267,11 @@ public sealed class RequestResponseList
         return (request.ParsedUrl.IsHttp || request.ParsedUrl.IsHttps) && request.Method == "GET";
     }
 
-    /// <summary>Whether a response's <c>Vary</c> header lists <c>*</c>.</summary>
+    /// <summary>Whether the <c>Vary</c> header of a response's internal response lists <c>*</c>.</summary>
     public static bool VariesOnEverything(FetchResponse response)
     {
         ArgumentNullException.ThrowIfNull(response);
-        return CombinedValue(response.Headers, "Vary") is { } vary && GetDecodeSplit(vary).Contains("*");
+        return CombinedValue(response.Opaque?.Headers ?? response.Headers, "Vary") is { } vary && GetDecodeSplit(vary).Contains("*");
     }
 
     private CacheBatchResult Restore(CacheItem[] backup, CacheBatchResult result)

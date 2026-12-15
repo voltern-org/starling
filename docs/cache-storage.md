@@ -33,6 +33,8 @@ A secure window has `caches`, `CacheStorage` and `Cache` from the [Service Worke
 - `addAll` with two requests that match each other rejects with `InvalidStateError` and stores nothing.
 - `match`, `matchAll` and `caches.match` run the Cross-Origin-Resource-Policy check on each matching opaque response, with the reading page's origin and embedder policy. A failed check rejects the whole call with `TypeError`. Pages of one origin share caches whatever their embedder policies, so a `require-corp` page cannot read an opaque response without a policy header that an `unsafe-none` page stored. A `credentialless` page cannot read one whose request included credentials. `keys` returns only requests, so the check never blocks it.
 - An opaque response comes back as script saw it: type `opaque`, status 0, no headers, an empty URL and a null body.
+- A `no-cors` `fetch()` resolves at the response headers, as for any other response. The opaque response's hidden body keeps arriving in the background, up to 64 MiB. The cache stores that hidden body and status with the response, so a service worker can serve it to the page. Script never reads them.
+- `put` reads the internal status and `Vary` of an opaque response, so a `206` or `Vary: *` behind it rejects with `TypeError`. `put` then waits for the whole hidden body. A body over 64 MiB, one that failed or took longer than the request timeout, or one whose fetch was aborted is not kept, and `put` rejects with `TypeError`. An aborted fetch makes `put` reject with `TypeError`, not with the abort reason.
 - A stored request keeps its URL as written, fragment included, so `keys()` can return a URL with a fragment.
 
 ## Differences from the specification

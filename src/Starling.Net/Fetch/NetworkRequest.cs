@@ -114,16 +114,36 @@ public enum FetchFailureKind
 /// <summary>A network error and the reason a user agent would log for it.</summary>
 public sealed record FetchFailure(FetchFailureKind Kind, string Message);
 
+/// <summary>The internal body of an opaque response, which script never reads.</summary>
+public abstract record OpaqueBody
+{
+    private OpaqueBody()
+    {
+    }
+
+    /// <summary>The internal response has a null body, as for <c>HEAD</c> or a null body status.</summary>
+    public sealed record None : OpaqueBody;
+
+    /// <summary>The whole internal body.</summary>
+    public sealed record Buffered(ReadOnlyMemory<byte> Bytes) : OpaqueBody;
+
+    /// <summary>The fetch did not keep the body: it was larger than the limit, did not
+    /// arrive in time, failed or was aborted, or the caller read it as a stream.</summary>
+    public sealed record NotKept : OpaqueBody;
+}
+
+/// <summary>What an opaque filtered response hides from script but Fetch and the
+/// Cache API still use: the internal response's status, header list, URL list,
+/// "request-includes-credentials" and body. <see cref="Body"/> completes once the
+/// fetch has read the whole internal body or dropped it; it never faults.</summary>
+public sealed record OpaqueResponseInternals(int Status, HttpHeaders Headers, IReadOnlyList<StarlingUrl> UrlList, bool RequestIncludesCredentials,
+    Task<OpaqueBody> Body);
+
 /// <summary>
 /// A filtered response (Fetch Standard §2.2.6). Headers are already filtered
 /// for <see cref="Type"/>. The caller disposes the response, which closes the
 /// body and its connection.
 /// </summary>
-/// <summary>What an opaque filtered response hides from script but Fetch still
-/// checks: the internal response's header list and URL list, and its
-/// "request-includes-credentials".</summary>
-public sealed record OpaqueResponseInternals(HttpHeaders Headers, IReadOnlyList<StarlingUrl> UrlList, bool RequestIncludesCredentials);
-
 public sealed class NetworkResponse : IAsyncDisposable
 {
     private readonly IAsyncDisposable? _owner;

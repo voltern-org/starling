@@ -294,6 +294,15 @@ public static class FetchBinding
                     });
                     FetchBodies.Set(response, responseBody.Body);
                 }
+                else if (network.Opaque is { Body.IsCompleted: false } opaque)
+                {
+                    // The internal body still arrives for the Cache API, so an abort or a stop still ends it.
+                    _ = opaque.Body.ContinueWith(_ => WindowEventLoop.Post(realm, () => runtime.WithActiveVm(() =>
+                    {
+                        abortAlgorithm?.Remove();
+                        stop?.Dispose();
+                    })), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+                }
                 else
                 {
                     abortAlgorithm?.Remove();

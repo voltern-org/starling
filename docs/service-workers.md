@@ -72,7 +72,6 @@ Each running service worker has its own thread and JavaScript runtime. The globa
 
 - Starling has no shared workers and no nested dedicated workers, so neither is controlled.
 - `clients.openWindow()`, `WindowClient.focus()` and `WindowClient.navigate()` reject. `preloadResponse` resolves `undefined`.
-- An element that gets an opaque response from a service worker gets an empty body.
 - A `respondWith()` response body is read in full before the page gets it. Streamed bodies are not passed through.
 - No `navigationPreload`, router rules, update checks after 24 hours, or soft update on navigation. `updateViaCache` is stored but no HTTP cache applies it.
 - A service worker global has no `navigator.serviceWorker`.

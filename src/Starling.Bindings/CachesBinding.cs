@@ -5,6 +5,7 @@ using Starling.Js.Hosting;
 using Starling.Js.Hosting.Caches;
 using Starling.Js.Runtime;
 using Starling.Net;
+using Starling.Net.Fetch;
 using Starling.Net.Http;
 
 namespace Starling.Bindings;
@@ -189,7 +190,8 @@ internal static partial class CachesBindings
             throw new JsThrow(realm.NewTypeError($"Cache.put cannot store a {request.Method} request for {request.Url}."));
         }
 
-        if (response.Status == 206)
+        // The checks read the internal response, which an opaque response hides from script.
+        if ((response.Opaque?.Status ?? response.Status) == 206)
         {
             throw new JsThrow(realm.NewTypeError("Cache.put cannot store a partial (206) response."));
         }
@@ -204,6 +206,15 @@ internal static partial class CachesBindings
             throw new JsThrow(realm.NewTypeError("Cache.put cannot store a response whose body is already used."));
         }
 
+        if (response.Opaque is { } opaque)
+        {
+            return JsValue.Object(StreamPromises.Transform(realm, InternalBody(realm, opaque), _ =>
+            {
+                Commit(realm, self.List, [new CacheOperation.Put(CacheItem.Of(request, response, null))]);
+                return JsValue.Undefined;
+            }));
+        }
+
         var hasBody = FetchBodies.Of(response) is not null;
         return JsValue.Object(FetchBodies.Consume(realm, response, bytes =>
         {
@@ -211,6 +222,38 @@ internal static partial class CachesBindings
             Commit(realm, self.List, [new CacheOperation.Put(CacheItem.Of(request, response, body))]);
             return JsValue.Undefined;
         }));
+    }
+
+    // Fulfills once the fetch has read the whole internal body of an opaque response,
+    // which may still arrive after the fetch settled. Rejects when the fetch dropped it.
+    private static JsPromise InternalBody(JsRealm realm, OpaqueResponseInternals opaque)
+    {
+        var promise = StreamPromises.New(realm);
+        void Settle()
+        {
+            if (opaque.Body.Result is OpaqueBody.NotKept)
+            {
+                StreamPromises.Reject(realm, promise,
+                    realm.NewTypeError("Cache.put cannot store an opaque response whose body the fetch did not keep."));
+            }
+            else
+            {
+                StreamPromises.Resolve(realm, promise, JsValue.Undefined);
+            }
+        }
+
+        if (opaque.Body.IsCompleted)
+        {
+            Settle();
+        }
+        else
+        {
+            var runtime = realm.OwnerRuntime!;
+            _ = opaque.Body.ContinueWith(_ => WindowEventLoop.Post(realm, () => runtime.WithActiveVm(Settle)),
+                CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        }
+
+        return promise;
     }
 
     private static void Commit(JsRealm realm, RequestResponseList list, IReadOnlyList<CacheOperation> operations)
