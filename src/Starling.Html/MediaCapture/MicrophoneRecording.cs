@@ -8,7 +8,7 @@ namespace Starling.Html.MediaCapture;
 /// recording reads the source with its own cursor, from the samples pushed after it starts, at each rendering
 /// update and when data is taken. A disabled track records silence. Every member runs on the page's script thread.
 /// </summary>
-public sealed class MicrophoneRecording
+public sealed class MicrophoneRecording : MediaRecording
 {
     private const int HeaderBytes = 44;
 
@@ -32,7 +32,7 @@ public sealed class MicrophoneRecording
         _scratch = new float[4096 * track.Channels];
         _pcm = new byte[_scratch.Length * 2];
         stream.TracksChanged += OnTracksChanged;
-        track.SourceEnded += OnTrackEnded;
+        track.SourceEnded += OnSourceEnded;
         track.Recordings.Add(this);
     }
 
@@ -48,8 +48,10 @@ public sealed class MicrophoneRecording
 
     public int Channels => _track.Channels;
 
+    public override string DefaultMimeType => "audio/wav;codecs=pcm";
+
     /// <summary>While true, the recording reads and drops the source's samples, so the file has no gap to fill.</summary>
-    public bool Paused { get; set; }
+    public override bool Paused { get; set; }
 
     /// <summary>The frames in the data not yet taken.</summary>
     public long ChunkFrames { get; private set; }
@@ -57,18 +59,13 @@ public sealed class MicrophoneRecording
     /// <summary>The frames already taken, which place the next chunk on the recording's timeline.</summary>
     public long TakenFrames { get; private set; }
 
-    /// <summary>Runs after a read adds frames, also inside <see cref="TakeChunk"/>. A handler must not take data
-    /// synchronously, or the data the caller takes is empty.</summary>
-    public event Action? Gathered;
+    public override double ChunkMilliseconds => ChunkFrames * 1000.0 / SampleRate;
 
-    /// <summary>Runs once when a track joins or leaves the stream. The recording then gathers nothing.</summary>
-    public event Action? TrackSetChanged;
+    public override double TakenMilliseconds => TakenFrames * 1000.0 / SampleRate;
 
-    /// <summary>Runs once when the recorded track ends. The recording then gathers nothing.</summary>
-    public event Action? TrackEnded;
-
-    /// <summary>Reads the samples captured since the last read, then raises <see cref="Gathered"/> when it added frames.</summary>
-    public void Pull()
+    /// <summary>Reads the samples captured since the last read, then raises <see cref="MediaRecording.Gathered"/>
+    /// when it added frames.</summary>
+    public override void Pull()
     {
         if (!_gathering)
         {
@@ -96,14 +93,14 @@ public sealed class MicrophoneRecording
         ChunkFrames += added;
         if (added > 0)
         {
-            Gathered?.Invoke();
+            OnGathered();
         }
     }
 
     /// <summary>Returns the data gathered since the last call and starts a new chunk. The first chunk begins with
     /// the WAVE header. Its sizes are exact when <paramref name="last"/> is true, and left open otherwise, so the
     /// chunks of a recording join into one playable file.</summary>
-    public byte[] TakeChunk(bool last)
+    public override byte[] TakeChunk(bool last)
     {
         Pull();
         var data = _chunk.ToArray();
@@ -123,7 +120,7 @@ public sealed class MicrophoneRecording
     }
 
     /// <summary>Stops gathering after a last read. Taking data still works.</summary>
-    public void Stop()
+    public override void Stop()
     {
         Pull();
         Detach();
@@ -150,19 +147,19 @@ public sealed class MicrophoneRecording
     {
         _gathering = false;
         _stream.TracksChanged -= OnTracksChanged;
-        _track.SourceEnded -= OnTrackEnded;
+        _track.SourceEnded -= OnSourceEnded;
         _track.Recordings.Remove(this);
     }
 
     private void OnTracksChanged()
     {
         Detach();
-        TrackSetChanged?.Invoke();
+        OnTrackSetChanged();
     }
 
-    private void OnTrackEnded()
+    private void OnSourceEnded()
     {
         Detach();
-        TrackEnded?.Invoke();
+        OnTrackEnded();
     }
 }

@@ -62,7 +62,7 @@ A frame window that goes away ends its canvas tracks the same way. `InUse` stays
 
 ## Device changes
 
-The host calls `MediaCaptureHost.NotifyDevicesChanged()` from any thread after `VideoInputs` or `AudioInputs` changes. Starling then runs the §9.2 device change notification steps in a task on each page's event loop:
+The host calls `MediaCaptureHost.NotifyDevicesChanged()` from any thread after `VideoInputs` or `AudioInputs` changes. Starling copies the device lists so the host can reuse them. Starling then runs the §9.2 device change notification steps in a task on each page's event loop:
 
 - The page's list before and after the change is built as `enumerateDevices()` builds it now. When both lists are equal, nothing fires. So a change the page may not see fires nothing: a second camera before consent, or a kind that Permissions Policy blocks. Consent alone fires nothing too.
 - Otherwise `navigator.mediaDevices` fires a trusted `DeviceChangeEvent` named `devicechange`. Its `devices` is the new list, as a frozen array that is the same object each time.
@@ -85,7 +85,7 @@ Starling applies the Media Capture and Streams §3 constrainable pattern (Editor
 
 A host consumer, such as an audio mixer, finds the tracks with `MediaStreamTrack.TracksOf(document)`. It reads a `MicrophoneMediaStreamTrack` with `Read(Span<float>)`, which copies whole frames captured since the last read. `SampleRate` and `Channels` give the format. Each track, and each clone, reads from its own position, starting with the samples pushed after it started. A disabled track reads silence, and an ended track reads nothing. `getSettings()` reports the [constraint](#constraints) settings.
 
-## Record an audio track
+## Record an audio or video track
 
 `MediaRecorder` records one live audio track as a 16-bit integer PCM WAVE file. The track can come from a media element or a microphone. Recording a microphone requires the host's `getUserMedia()` consent. See [MediaStream Recording](https://w3c.github.io/mediacapture-record/).
 
@@ -98,13 +98,15 @@ recorder.onstop = () => { audio.srcObject = new Blob(chunks, { type: recorder.mi
 recorder.start();
 ```
 
-- **Formats:** `isTypeSupported()` is true for `""`, `audio/wav` and `audio/wav;codecs=pcm`, and false for every other type, including WebM, Ogg and MP4. The constructor throws `NotSupportedError` for those types. A codec that MediaStream Recording does not list as synchronously exposed, such as `audio/wav;codecs=1`, passes the constructor. `start()` then records it when it is integer PCM, and fires `error` with `NotSupportedError`, then `stop`, otherwise.
-- **Tracks:** `start()` throws `NotSupportedError` unless the stream has exactly one live audio track and no live video tracks.
-- **Data:** each Blob has the type `audio/wav;codecs=pcm` unless the page named a codec. The first Blob starts with the WAVE header at the track's sample rate and channel count. When the recording ends in one Blob, the header holds exact sizes. Otherwise its sizes are left open, and the Blobs joined in order form one WAVE file that Starling's decoder reads to its end.
+- **Formats:** `isTypeSupported()` returns true for `""`, `audio/wav`, `audio/wav;codecs=pcm` and `video/x-msvideo`. The constructor rejects WebM, Ogg and MP4. It defers codecs outside the synchronously exposed set to `start()`, which accepts integer PCM and Motion JPEG. Unsupported combinations fire `error` with `NotSupportedError`, then `stop`.
+- **Tracks:** `start()` requires one live audio track, one live video track or one of each. Video recording needs the canvas JPEG encoder.
+- **Video:** `video/x-msvideo;codecs=mjpeg` records Motion JPEG AVI at the track's frame rate or 30 fps by default. A cached frame starts at `start()`, not at its original capture time. Missing slots repeat the previous frame. Video-only recordings repeat at most 60 seconds per gap. Paused time contributes no frames. The first frame determines the header dimensions. A single Blob has exact sizes and frame counts. Multiple chunks use open sizes. The writer omits the `idx1` index.
+- **Video with audio:** `video/x-msvideo;codecs="mjpeg,pcm"` adds a 16-bit PCM stream to the AVI. Audio starts with the first video frame. A timeslice uses the longer stream.
+- **Audio only:** each Blob has the type `audio/wav;codecs=pcm` unless the page named a codec. The first Blob starts with the WAVE header at the track's sample rate and channel count. When the recording ends in one Blob, the header holds exact sizes. Otherwise its sizes are left open, and the Blobs joined in order form one WAVE file that Starling's decoder reads to its end.
 - **Timing:** the recording starts with the samples pushed after `start()`. It reads the source at each rendering update, so it keeps up when the source's capacity covers one update. `timeslice` delivers a Blob at the first rendering update after that much audio. `timecode` is 0 for the first Blob and the recording time of its first sample after that.
 - **Pause and mute:** the recorder drops samples captured while paused. It records silence while the track is disabled, even between rendering updates.
-- **End:** `stop()`, the end of the track, or `addTrack()` or `removeTrack()` on the stream ends the recording with a last `dataavailable` and `stop`. A track set change fires `error` with `InvalidModificationError` first.
-- `audioBitsPerSecond`, `videoBitsPerSecond` and `audioBitrateMode` report the request; they do not change the PCM output.
+- **End:** `stop()`, the end of all recorded tracks, or a track set change ends the recording with a last `dataavailable` and `stop`. A track set change fires `error` with `InvalidModificationError` first. These events can arrive after another `start()` without stopping the new recording.
+- **Bitrate:** `bitsPerSecond` overrides individual targets. A single track gets the full target. With both tracks, audio gets half up to 128000 bits per second. Video gets the rest. These targets do not change the PCM or Motion JPEG output.
 
 ## Read frames
 
@@ -133,4 +135,4 @@ An engine host reads frames from `Starling.Html.MediaCapture.MediaStreamTrack`. 
 - `DeviceChangeEvent.userInsertedDevices`.
 - Script access to microphone samples, which needs Web Audio.
 - Constraints on `facingMode`, `resizeMode`, `echoCancellation`, `autoGainControl`, `noiseSuppression` and `latency`, and sources with more than one settings dictionary.
-- Recording of video and of compressed audio formats.
+- Recording multiple tracks of one kind, compressed audio and other video containers.

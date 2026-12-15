@@ -1,6 +1,10 @@
 # Media capabilities
 
-`navigator.mediaCapabilities` tells a page whether Starling can play a described stream, as the [Media Capabilities](https://w3c.github.io/media-capabilities/) specification defines. `decodingInfo()` answers from the formats that `HTMLMediaElement.canPlayType()` reports. `encodingInfo()` reports a `record` configuration with only audio as supported, smooth and power efficient when [`MediaRecorder`](media-capture.md#record-a-microphone) can record its type: `audio/wav` with no codec, `pcm` or `1`. Every other configuration, and every `webrtc` one, is unsupported. The object exists on `Window` and in dedicated workers.
+`navigator.mediaCapabilities` reports the formats Starling can play and record. Windows and dedicated workers can query it. Starling follows [Media Capabilities](https://w3c.github.io/media-capabilities/) §§2.3.1–2.3.4.
+
+## Recording answers
+
+`encodingInfo()` checks `record` configurations against [MediaRecorder](media-capture.md#record-an-audio-or-video-track). It reports PCM WAVE (`audio/wav;codecs=pcm` or `1`) as supported, smooth and power efficient. It supports Motion JPEG AVI (`video/x-msvideo;codecs=mjpeg` or `mjpg`) alone or with PCM audio. Starling has no frame rate or power measurements for CPU video encoding, so both performance flags are false. All `webrtc` encoding configurations are unsupported.
 
 ## Decoding answers
 

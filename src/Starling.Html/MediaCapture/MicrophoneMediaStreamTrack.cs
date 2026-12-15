@@ -111,7 +111,7 @@ public abstract class AudioMediaStreamTrack : MediaStreamTrack
     /// <summary>The source's write position, where a new reader starts.</summary>
     internal long SourcePosition => _source.Position;
 
-    internal List<MicrophoneRecording> Recordings { get; } = [];
+    internal List<MediaRecording> Recordings { get; } = [];
 
     internal StreamAudioInput? Input => ReadyState == MediaStreamTrackState.Live && Enabled
         ? _input ??= new StreamAudioInput(_source)

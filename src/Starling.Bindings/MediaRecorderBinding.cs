@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Canvas;
 using Starling.Dom.Events;
 using Starling.Html.MediaCapture;
 using Starling.Js.Hosting;
@@ -16,8 +17,7 @@ internal enum RecordingState
     Paused,
 }
 
-/// <summary>MediaStream Recording §2 <c>MediaRecorder</c>: records the stream's audio track as WAVE. The methods
-/// change <see cref="State"/> at once and fire their events as tasks, as §2.3 specifies.</summary>
+/// <summary>MediaStream Recording §2.3: methods change <see cref="State"/> at once and fire events as tasks.</summary>
 internal sealed class MediaRecorder(JsRealm realm, MediaStream stream, string constrainedMimeType) : EventTarget
 {
     public JsRealm Realm { get; } = realm;
@@ -31,9 +31,12 @@ internal sealed class MediaRecorder(JsRealm realm, MediaStream stream, string co
 
     public RecordingState State { get; set; } = RecordingState.Inactive;
 
-    public required int AudioBitsPerSecond { get; init; }
+    /// <summary>The [[ConstrainedBitsPerSecond]] slot: the aggregate target the page asked for, if any.</summary>
+    public required int? ConstrainedBitsPerSecond { get; init; }
 
-    public required int VideoBitsPerSecond { get; init; }
+    public required int AudioBitsPerSecond { get; set; }
+
+    public required int VideoBitsPerSecond { get; set; }
 
     public required string AudioBitrateMode { get; init; }
 
@@ -41,16 +44,13 @@ internal sealed class MediaRecorder(JsRealm realm, MediaStream stream, string co
     public required bool HasBothKeyFrameIntervals { get; init; }
 
     /// <summary>The recording that gathers data, from <c>start()</c> until the task that ends it.</summary>
-    public MicrophoneRecording? Recording { get; set; }
+    public MediaRecording? Recording { get; set; }
 
     /// <summary>True once a task that ends the current recording is queued.</summary>
     public bool EndQueued { get; set; }
 
     /// <summary>True while a task that takes a timeslice of data is queued.</summary>
     public bool SliceQueued { get; set; }
-
-    /// <summary>True once the current recording fired its first <c>dataavailable</c>, whose timecode is 0.</summary>
-    public bool FiredData { get; set; }
 }
 
 /// <summary>MediaStream Recording §3 <c>BlobEvent</c>.</summary>
@@ -64,8 +64,8 @@ internal sealed class BlobEvent(string type, EventInit init, WebBlob data, doubl
 
 internal static partial class MediaRecorderBindings
 {
-    // §2.1 step 14 and §2.3 step 11: targets the User Agent deems reasonable. WAVE PCM has a fixed bitrate, so
-    // these only report the request.
+    // §2.1 step 14 and §2.3 step 11: targets the User Agent deems reasonable. WAVE PCM and Motion JPEG have no
+    // bitrate control, so these only report the request.
     private const int DefaultAudioBitsPerSecond = 128_000;
     private const int DefaultVideoBitsPerSecond = 2_500_000;
 
@@ -103,14 +103,39 @@ internal static partial class MediaRecorderBindings
             throw DomExceptionBinding.Throw(realm, "NotSupportedError", $"Failed to construct 'MediaRecorder': '{mimeType}' is not a type Starling records.");
         }
 
-        // §2.1 step 15: a recording carries only audio, so the whole aggregate target goes to audio.
+        // §2.1 step 15: the aggregate target goes to the kinds of the stream's live tracks.
+        var (audioShare, videoShare) = bits is { } total
+            ? SplitBits(total, HasLive(stream, "video"), HasLive(stream, "audio"))
+            : (audioBits ?? DefaultAudioBitsPerSecond, videoBits ?? DefaultVideoBitsPerSecond);
         return () => new MediaRecorder(realm, stream, mimeType)
         {
-            AudioBitsPerSecond = bits ?? audioBits ?? DefaultAudioBitsPerSecond,
-            VideoBitsPerSecond = bits is null ? videoBits ?? DefaultVideoBitsPerSecond : 0,
+            ConstrainedBitsPerSecond = bits,
+            AudioBitsPerSecond = audioShare,
+            VideoBitsPerSecond = videoShare,
             AudioBitrateMode = mode,
             HasBothKeyFrameIntervals = hasKeyFrameDuration && keyFrameCount is not null,
         };
+    }
+
+    // §2.1 step 15 and §2.3 step 9: without video, audio takes the whole target. With both kinds, audio takes half
+    // of it, at most the default audio target, and video takes the rest, so the sum is the target.
+    private static (int Audio, int Video) SplitBits(int total, bool video, bool audio)
+    {
+        var audioShare = !video ? total : audio ? Math.Min(DefaultAudioBitsPerSecond, total / 2) : 0;
+        return (audioShare, total - audioShare);
+    }
+
+    private static bool HasLive(MediaStream stream, string kind)
+    {
+        foreach (var track in stream.Tracks)
+        {
+            if (track.ReadyState == MediaStreamTrackState.Live && track.Kind == kind)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static int? UnsignedLong(JsRealm realm, JsObject? options, string member)
@@ -153,7 +178,7 @@ internal static partial class MediaRecorderBindings
             throw DomExceptionBinding.Throw(realm, "NotSupportedError", "videoKeyFrameIntervalDuration and videoKeyFrameIntervalCount cannot both be set.");
         }
 
-        // Step 14: Starling records one audio track as WAVE.
+        MediaStreamTrack? videoTrack = null;
         AudioMediaStreamTrack? audioTrack = null;
         foreach (var track in self.Stream.Tracks)
         {
@@ -162,21 +187,42 @@ internal static partial class MediaRecorderBindings
                 continue;
             }
 
-            if (track is not AudioMediaStreamTrack audio || audioTrack is not null)
+            if (track.Kind == "video" && videoTrack is null)
             {
-                throw DomExceptionBinding.Throw(realm, "NotSupportedError", "Starling records only a stream with one audio track, as audio/wav.");
+                videoTrack = track;
             }
+            else if (track is AudioMediaStreamTrack audio && audioTrack is null)
+            {
+                audioTrack = audio;
+            }
+            else
+            {
+                throw DomExceptionBinding.Throw(realm, "NotSupportedError",
+                    "Starling records at most one live audio track and one live video track.");
+            }
+        }
 
-            audioTrack = audio;
+        var video = videoTrack is not null;
+
+        // Step 9: the aggregate target goes to the tracks recorded.
+        if (self.ConstrainedBitsPerSecond is { } total)
+        {
+            (self.AudioBitsPerSecond, self.VideoBitsPerSecond) = SplitBits(total, video, audioTrack is not null);
+        }
+        var encoder = CanvasBindings.HostForRealm(realm)?.Rasterizer;
+        if (video && encoder is null)
+        {
+            throw DomExceptionBinding.Throw(realm, "NotSupportedError", "The window has no image encoder to record video with.");
         }
 
         self.State = RecordingState.Recording;
         self.EndQueued = false;
         self.SliceQueued = false;
-        self.FiredData = false;
 
         // Step 15.2: a codec the constructor deferred is one Starling cannot record.
-        if (!MediaRecorderFormats.CanRecord(self.ConstrainedMimeType))
+        var tracks = !video ? RecordingTracks.Audio
+            : audioTrack is null ? RecordingTracks.Video : RecordingTracks.AudioAndVideo;
+        if (!MediaRecorderFormats.CanRecord(self.ConstrainedMimeType, tracks))
         {
             self.EndQueued = true;
             QueueTask(self, () =>
@@ -188,7 +234,10 @@ internal static partial class MediaRecorderBindings
             return JsValue.Undefined;
         }
 
-        var recording = MicrophoneRecording.Start(self.Stream, audioTrack!);
+        MediaRecording recording = videoTrack is not null
+            ? VideoRecording.Start(self.Stream, videoTrack, audioTrack, PerformanceTimelineBindings.TimelineFor(realm).Now(),
+                image => encoder!.Encode(image, CanvasImageFormat.Jpeg, null))
+            : MicrophoneRecording.Start(self.Stream, audioTrack!);
         self.Recording = recording;
         uint? slice = @timeslice is { } ms ? unchecked((uint)ms) : null;
         recording.Gathered += () =>
@@ -196,13 +245,13 @@ internal static partial class MediaRecorderBindings
             // Step 15.7: once a timeslice of data is gathered, a new blob starts. The task takes the data, so its event
             // keeps its place among those of requestData() and the end.
             if (slice is { } length && !self.SliceQueued && self.State != RecordingState.Inactive && ReferenceEquals(self.Recording, recording)
-                && recording.ChunkFrames * 1000.0 / recording.SampleRate >= length)
+                && recording.ChunkMilliseconds >= length)
             {
                 self.SliceQueued = true;
                 QueueTask(self, () =>
                 {
                     self.SliceQueued = false;
-                    if (!self.EndQueued && ReferenceEquals(self.Recording, recording) && recording.ChunkFrames > 0)
+                    if (!self.EndQueued && ReferenceEquals(self.Recording, recording) && recording.ChunkMilliseconds > 0)
                     {
                         var (blob, timecode) = TakeBlob(self, recording, last: false);
                         FireData(self, blob, timecode);
@@ -216,7 +265,7 @@ internal static partial class MediaRecorderBindings
         {
             if (ReferenceEquals(self.Recording, recording) && self.State != RecordingState.Inactive)
             {
-                self.MimeType = MediaRecorderFormats.Extend(self.ConstrainedMimeType);
+                self.MimeType = MediaRecorderFormats.Extend(self.ConstrainedMimeType, recording.DefaultMimeType);
             }
 
             Fire(self, "start");
@@ -325,7 +374,7 @@ internal static partial class MediaRecorderBindings
     }
 
     // §2.3 step 15.5 and 15.8: the recorded track ended, or the stream's track set changed.
-    private static void QueueEnd(MediaRecorder self, MicrophoneRecording recording, string? error)
+    private static void QueueEnd(MediaRecorder self, MediaRecording recording, string? error)
     {
         if (self.EndQueued || !ReferenceEquals(self.Recording, recording))
         {
@@ -335,7 +384,12 @@ internal static partial class MediaRecorderBindings
         self.EndQueued = true;
         QueueTask(self, () =>
         {
-            Inactivate(self);
+            // stop() and start() may have replaced the recording before this task ran.
+            if (ReferenceEquals(self.Recording, recording))
+            {
+                Inactivate(self);
+            }
+
             if (error is not null)
             {
                 FireError(self, error, "The MediaStream's tracks changed during the recording.");
@@ -346,7 +400,7 @@ internal static partial class MediaRecorderBindings
     }
 
     // Fires the last dataavailable, then stop.
-    private static void FinishRecording(MediaRecorder self, MicrophoneRecording recording)
+    private static void FinishRecording(MediaRecorder self, MediaRecording recording)
     {
         var (blob, timecode) = TakeBlob(self, recording, last: true);
         if (ReferenceEquals(self.Recording, recording))
@@ -358,22 +412,11 @@ internal static partial class MediaRecorderBindings
         Fire(self, "stop");
     }
 
-    private static (WebBlob Blob, double Timecode) TakeBlob(MediaRecorder self, MicrophoneRecording recording, bool last)
+    private static (WebBlob Blob, double Timecode) TakeBlob(MediaRecorder self, MediaRecording recording, bool last)
     {
-        var timecode = Timecode(self, recording);
-        return (new WebBlob(recording.TakeChunk(last), MediaRecorderFormats.Extend(self.ConstrainedMimeType)), timecode);
-    }
-
-    // §3.2 timecode: 0 for the first event, then the media time of the event's first data.
-    private static double Timecode(MediaRecorder self, MicrophoneRecording recording)
-    {
-        if (!self.FiredData)
-        {
-            self.FiredData = true;
-            return 0;
-        }
-
-        return recording.TakenFrames * 1000.0 / recording.SampleRate;
+        // §3.2: time starts at zero for each recording, even if its last event follows another start().
+        var timecode = recording.TakenMilliseconds;
+        return (new WebBlob(recording.TakeChunk(last), MediaRecorderFormats.Extend(self.ConstrainedMimeType, recording.DefaultMimeType)), timecode);
     }
 
     // §2.3 "Inactivate the recorder".

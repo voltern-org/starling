@@ -220,13 +220,20 @@ public sealed class MediaCapabilities
         return new MediaCapabilitiesInfo(true, audioOnly, audioOnly);
     }
 
-    /// <summary>§2.3.1 "create a MediaCapabilitiesEncodingInfo" for a valid configuration. Only
-    /// <c>MediaRecorder</c> encodes, and only audio as PCM WAVE, which it writes far faster than real time.
-    /// RTCPeerConnection encodes no media.</summary>
-    public MediaCapabilitiesInfo EncodingInfo(MediaEncodingConfiguration configuration) =>
-        configuration is { Type: MediaEncodingType.Record, Video: null, Audio: { } audio } && MediaRecorderFormats.CanRecord(audio.ContentType)
-            ? new MediaCapabilitiesInfo(true, true, true)
-            : Unsupported;
+    /// <summary>§2.3.1: the CPU JPEG encoder has no measured frame rate or power guarantee.</summary>
+    public MediaCapabilitiesInfo EncodingInfo(MediaEncodingConfiguration configuration)
+    {
+        if (configuration.Type != MediaEncodingType.Record
+            || (configuration.Audio is null && configuration.Video is null)
+            || (configuration.Audio is { } audio && !MediaRecorderFormats.CanRecord(audio.ContentType, RecordingTracks.Audio))
+            || (configuration.Video is { } video && !MediaRecorderFormats.CanRecord(video.ContentType, RecordingTracks.Video)))
+        {
+            return Unsupported;
+        }
+
+        bool audioOnly = configuration.Video is null;
+        return new MediaCapabilitiesInfo(true, audioOnly, audioOnly);
+    }
 
     private static bool IsValidMedia(AudioConfiguration? audio, VideoConfiguration? video, bool color, bool scalabilityMode, bool spatialScalability)
     {
@@ -373,8 +380,7 @@ public sealed class MediaCapabilities
         && video.TransferFunction is null or TransferFunction.Srgb
         && CanDecode(video.ContentType, "video", type);
 
-    // §2.3.4 "check MIME type support". A media source plays what MediaSource.isTypeSupported() accepts. Starling has
-    // no RTCPeerConnection.
+    // §2.3.4: a media source plays what MediaSource.isTypeSupported() accepts. WebRTC carries data only.
     private static bool CanDecode(string contentType, string media, MediaDecodingType type)
     {
         if (type == MediaDecodingType.MediaSource)
