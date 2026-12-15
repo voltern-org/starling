@@ -1543,6 +1543,11 @@ internal static class DeclarativeMembersGenerated
             m.Handler("pointerrawupdate", reflectWindow: false);
         }
 
+        if (m.Interface("MediaDevices") && m.IsSecureContext)
+        {
+            m.Handler("devicechange", reflectWindow: false);
+        }
+
         if (m.Interface("MediaError"))
         {
             m.Constant("MEDIA_ERR_ABORTED", 1);
@@ -1559,6 +1564,19 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("MediaQueryList"))
         {
             m.Handler("change", reflectWindow: false);
+        }
+
+        if (m.Interface("MediaStream"))
+        {
+            m.Handler("addtrack", reflectWindow: false);
+            m.Handler("removetrack", reflectWindow: false);
+        }
+
+        if (m.Interface("MediaStreamTrack"))
+        {
+            m.Handler("mute", reflectWindow: false);
+            m.Handler("unmute", reflectWindow: false);
+            m.Handler("ended", reflectWindow: false);
         }
 
         if (m.Interface("MessagePort"))
@@ -2194,6 +2212,7 @@ internal static class DeclarativeMembersGenerated
         "CSSSupportsRule",
         "CSSTransition",
         "CSSViewTransitionRule",
+        "CanvasCaptureMediaStreamTrack",
         "CanvasRenderingContext2D",
         "CaretPosition",
         "CharacterData",
@@ -2218,6 +2237,7 @@ internal static class DeclarativeMembersGenerated
         "DataTransfer",
         "DataTransferItem",
         "DataTransferItemList",
+        "DeviceChangeEvent",
         "Document",
         "DocumentFragment",
         "DocumentTimeline",
@@ -2314,6 +2334,8 @@ internal static class DeclarativeMembersGenerated
         "HighlightRegistry",
         "History",
         "IdleDeadline",
+        "ImageCapture",
+        "InputDeviceInfo",
         "InputEvent",
         "IntersectionObserver",
         "IntersectionObserverEntry",
@@ -2322,6 +2344,8 @@ internal static class DeclarativeMembersGenerated
         "Location",
         "MathMLAnchorElement",
         "MathMLElement",
+        "MediaDeviceInfo",
+        "MediaDevices",
         "MediaEncryptedEvent",
         "MediaError",
         "MediaKeyMessageEvent",
@@ -2332,6 +2356,9 @@ internal static class DeclarativeMembersGenerated
         "MediaList",
         "MediaQueryList",
         "MediaQueryListEvent",
+        "MediaStream",
+        "MediaStreamTrack",
+        "MediaStreamTrackEvent",
         "MimeType",
         "MimeTypeArray",
         "MouseEvent",
@@ -2355,6 +2382,7 @@ internal static class DeclarativeMembersGenerated
         "NodeList",
         "NotRestoredReasonDetails",
         "NotRestoredReasons",
+        "OverconstrainedError",
         "PageRevealEvent",
         "PageSwapEvent",
         "PageTransitionEvent",

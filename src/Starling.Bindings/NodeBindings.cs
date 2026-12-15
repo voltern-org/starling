@@ -133,6 +133,7 @@ public static class NodeBindings
         // An HTML element with a tag that is not in the map is an HTMLUnknownElement.
         realm.HtmlUnknownElementPrototype = protosByInterface["HTMLUnknownElement"];
         InstallImageFactory(realm, protosByInterface["HTMLImageElement"]);
+        InstallAudioFactory(realm, protosByInterface["HTMLAudioElement"]);
 
         // SVG 2 SVGElement and MathML Core MathMLElement: the base
         // interfaces of non-HTML elements. Generated/SvgBindings.g.cs adds the
@@ -195,6 +196,29 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(imagePrototype), writable: false, enumerable: false, configurable: false));
         realm.GlobalObject.DefineOwnProperty("Image",
             PropertyDescriptor.Data(JsValue.Object(image), writable: true, enumerable: false, configurable: true));
+    }
+
+    // HTML §4.8.10: Audio(src) creates an audio element with preload=auto and the src, which starts its load.
+    private static void InstallAudioFactory(JsRealm realm, JsObject audioPrototype)
+    {
+        var audio = new JsNativeFunction(realm, "Audio", 0, (newTarget, args) =>
+        {
+            IdlInterfaces.RequireNew(realm, newTarget, "Audio");
+            var element = WindowBinding.AssociatedDocument(realm).CreateElement("audio");
+            element.SetAttribute("preload", "auto");
+            if (args.Length > 0 && !args[0].IsUndefined)
+            {
+                element.SetAttribute("src", IdlMarshal.ToDomString(realm, args[0]));
+            }
+
+            var wrapper = DomWrappers.Wrap(realm, element);
+            wrapper.SetPrototypeOf(IdlInterfaces.NewTargetPrototype(realm, newTarget, "HTMLAudioElement", audioPrototype));
+            return JsValue.Object(wrapper);
+        }, isConstructor: true);
+        audio.DefineOwnProperty("prototype",
+            PropertyDescriptor.Data(JsValue.Object(audioPrototype), writable: false, enumerable: false, configurable: false));
+        realm.GlobalObject.DefineOwnProperty("Audio",
+            PropertyDescriptor.Data(JsValue.Object(audio), writable: true, enumerable: false, configurable: true));
     }
 
     // An interface object with [HTMLConstructor]: HTMLElement and the HTML

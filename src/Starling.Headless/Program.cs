@@ -114,7 +114,14 @@ internal static class Program
             return ExitUsage;
         }
 
-        return await parseResult.InvokeAsync(new InvocationConfiguration { Output = output ?? Console.Out, Error = error });
+        var configuration = new InvocationConfiguration { Output = output ?? Console.Out, Error = error };
+        if (parseResult.GetResult("--isolate") is not null && parseResult.GetValue<bool>("--isolate"))
+        {
+            // Give the supervisor time to kill an unresponsive worker after its exit grace.
+            configuration.ProcessTerminationTimeout += IsolatedRender.ExitGrace;
+        }
+
+        return await parseResult.InvokeAsync(configuration);
     }
 
     private static string CommandPath(CommandResult command) =>

@@ -59,6 +59,8 @@ Layout, paint, canvas text and `document.fonts` pick faces with one CSS Fonts 4 
 
 For GUI input, see [the host feature matrix](gui-host-input.md).
 
+For `<audio>` and `<video>` playback and its clock, see [audio and video elements](media.md).
+
 | Action | API |
 |---|---|
 | Load and traverse history | `NavigateAsync`, `BackAsync`, `ForwardAsync`, `ReloadAsync` |

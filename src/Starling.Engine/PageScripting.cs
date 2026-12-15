@@ -312,6 +312,8 @@ public sealed class PageScripting : IDisposable
                 break;
         }
 
+        // Media plays on the frame clock that the host moves, so a stepped host decides how far playback goes.
+        mutated |= _images.AdvanceMedia(Css.Animations.AnimationTimeline.For(_document).Document.Now, FireImageEvent);
         return UpdateIntersectionObservations(viewportHeight) | mutated;
     }
 

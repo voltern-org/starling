@@ -43,6 +43,8 @@ The repo includes the Six Labors license key that Release builds need. See [buil
 - [Avalonia browser sample](samples/AvaloniaBrowser/README.md)
 - [Blazor component](docs/packages/Starling.Blazor.md) and [Server and WebAssembly samples](samples/BlazorBrowser/README.md)
 - [JavaScript engine](docs/javascript.md)
+- [Audio and video elements](docs/media.md) and [media capabilities](docs/media-capabilities.md)
+- [Media capture](docs/media-capture.md)
 - [Encrypted media](docs/encrypted-media.md)
 - [Roadmap](docs/roadmap.md)
 

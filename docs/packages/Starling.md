@@ -30,7 +30,7 @@ Options can come before or after the URL. `starling <command> --help` lists a co
 
 - `--timeout` stops the worker after that time, start-up included. It takes milliseconds or an `ms` or `s` suffix.
 - `--memory-limit` sets the worker's managed heap limit through the .NET `DOTNET_GCHeapHardLimit` setting. `K`, `M` and `G` are powers of 1024. An allocation over the limit fails in the worker. A page script gets it as an uncaught error, and the page still renders.
-- Ctrl+C or SIGTERM stops the worker and exits with 130.
+- Ctrl+C or SIGTERM cancels the render. `render` kills a worker that has not exited 2 seconds later, then exits with 130.
 - The worker writes into a hidden `.starling-render-*` folder beside the output. Its files replace the output files only when the render completes. A failed, timed-out or canceled render leaves the earlier output unchanged.
 - With telemetry export on, the worker reports as the `starling-render-worker` service, and its spans sit under the `render.isolated` span of the render that started it.
 - When its input closes, the worker cancels the render. It exits after 2 seconds if the render has not stopped, so it does not outlive a `render` process that was killed. A killed `render` process leaves its hidden folder behind.

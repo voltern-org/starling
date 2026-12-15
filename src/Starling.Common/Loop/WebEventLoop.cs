@@ -121,6 +121,11 @@ public sealed class WebEventLoop
     /// Null when nothing animates.</summary>
     public Action<double>? UpdateAnimations { get; set; }
 
+    /// <summary>The HTML "update the rendering" paint of each frame, run with
+    /// the frame time after the animation frame callbacks. Null for a loop
+    /// whose frames paint nothing that script observes.</summary>
+    public Action<double>? Paint { get; set; }
+
     /// <summary>The clock time at which the earliest pending timer is due, or
     /// null when no timer is pending.</summary>
     public long? NextTimerDueMilliseconds => NextLiveTimerDue() is { } due ? (long)Math.Ceiling(due) : null;
@@ -433,6 +438,12 @@ public sealed class WebEventLoop
         }
 
         DrainMicrotasks();
+        if (Paint is { } paint)
+        {
+            paint(nowMs);
+            DrainMicrotasks();
+        }
+
         RunIdlePeriod();
     }
 

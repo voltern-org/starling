@@ -590,7 +590,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 return SubresourceFetch.BlockedForCachedResponse(_client, ImageRequest, url, cached.ResponseUrl) ? null : cached;
             }
 
-            if (await ReadAsync(url, cors, referrerPolicy, ct).ConfigureAwait(false) is not { } body)
+            if (await ReadAsync(url, cors, referrerPolicy, ImageRequest, ImageTypes.Accept, ct).ConfigureAwait(false) is not { } body)
             {
                 StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
                 return null;
@@ -641,8 +641,9 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// the response of the image document at that URL.</summary>
     internal void UseDocumentResponse(StarlingUrl url, byte[] body) => _documentResponse = (url, body);
 
+    // metadata gives the request destination that CSP and the network see; accept is the Accept header.
     private async Task<(byte[] Bytes, bool CorsSameOrigin, StarlingUrl ResponseUrl)?> ReadAsync(
-        StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, CancellationToken ct)
+        StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, RequestMetadata metadata, string accept, CancellationToken ct)
     {
         if (cors == ImageCorsMode.NoCors && _documentResponse is { } document && document.Url == url)
         {
@@ -651,7 +652,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         }
 
         // [Fetch] main fetch checks CSP before it answers a data: or file: URL too.
-        if ((url.IsFile || url.IsData) && _client.Csp.BlocksRequest(ImageRequest, "", url, url, 0))
+        if ((url.IsFile || url.IsData) && _client.Csp.BlocksRequest(metadata, "", url, url, 0))
         {
             return null;
         }
@@ -694,7 +695,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
         _sharedHttp ??= _httpFactory();
         var headers = new HttpHeaders();
-        headers.Set("Accept", ImageTypes.Accept);
+        headers.Set("Accept", accept);
         var request = new NetworkRequest
         {
             Method = "GET",
@@ -714,7 +715,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             Cache = RequestCache.Default,
             Integrity = "",
             UnsafeRequest = false,
-            Metadata = ImageRequest,
+            Metadata = metadata,
             Csp = _client.Csp,
             LocalFiles = _client.LocalFiles,
         };

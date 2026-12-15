@@ -519,6 +519,8 @@ Each file in `Data/interface-bindings/` is one group:
 | `idle-callback.json` | `IdleCallbackBindings` | `IdleDeadline` and `requestIdleCallback` |
 | `indexed-db.json` | `IndexedDbBindings` | IndexedDB and `window.indexedDB` |
 | `intersection-observer.json` | `IntersectionObservationBindings` | `IntersectionObserver` |
+| `media-capture.json` | `MediaCaptureBindings` | `MediaStream`, `MediaStreamTrack`, canvas capture and `ImageCapture` |
+| `media-capabilities.json` | `MediaCapabilitiesBindings` | `MediaCapabilities` |
 | `mutation-observer.json` | `MutationObservationBindings` | `MutationObserver` and `MutationRecord` |
 | `navigation.json` | `NavigationBindings` | The Navigation API and `window.navigation` |
 | `performance-timeline.json` | `PerformanceTimelineBindings` | `Performance`, its entries and `PerformanceObserver` |

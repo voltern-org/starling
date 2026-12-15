@@ -1,0 +1,27 @@
+{
+  "name": "Media",
+  "interfaces": [
+    { "name": "MediaError", "implementation": "MediaError" },
+    { "name": "TimeRanges", "implementation": "TimeRanges" }
+  ],
+  "extensions": [
+    { "interface": "HTMLMediaElement", "members": ["error", "currentSrc", "networkState", "buffered", "load", "canPlayType", "readyState", "seeking", "currentTime", "fastSeek", "duration", "paused", "defaultPlaybackRate", "playbackRate", "preservesPitch", "played", "seekable", "ended", "play", "pause", "volume", "muted"] },
+    { "interface": "HTMLVideoElement", "members": ["videoWidth", "videoHeight"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["HTMLMediaElement.play", "HTMLMediaElement.canPlayType"],
+  "implementedAs": {
+    "HTMLMediaElement.error": "MediaElementError", "HTMLMediaElement.currentSrc": "MediaCurrentSrc",
+    "HTMLMediaElement.networkState": "MediaNetworkState", "HTMLMediaElement.buffered": "MediaBuffered",
+    "HTMLMediaElement.load": "MediaLoad",
+    "HTMLMediaElement.readyState": "MediaReadyState", "HTMLMediaElement.seeking": "MediaSeeking",
+    "HTMLMediaElement.currentTime": "MediaCurrentTime", "HTMLMediaElement.fastSeek": "MediaFastSeek",
+    "HTMLMediaElement.duration": "MediaDuration", "HTMLMediaElement.paused": "MediaPaused",
+    "HTMLMediaElement.defaultPlaybackRate": "MediaDefaultPlaybackRate", "HTMLMediaElement.playbackRate": "MediaPlaybackRate",
+    "HTMLMediaElement.preservesPitch": "MediaPreservesPitch", "HTMLMediaElement.played": "MediaPlayed",
+    "HTMLMediaElement.seekable": "MediaSeekable", "HTMLMediaElement.ended": "MediaEnded",
+    "HTMLMediaElement.pause": "MediaPause", "HTMLMediaElement.volume": "MediaVolume", "HTMLMediaElement.muted": "MediaMuted",
+    "HTMLVideoElement.videoWidth": "MediaVideoWidth", "HTMLVideoElement.videoHeight": "MediaVideoHeight"
+  },
+  "notImplemented": []
+}

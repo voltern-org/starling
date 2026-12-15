@@ -1,0 +1,25 @@
+{
+  "name": "MediaCapture",
+  "namespaces": ["Starling.Html.MediaCapture"],
+  "interfaces": [
+    { "name": "MediaStream", "implementation": "MediaStream", "parent": "EventTarget", "allowMissingParent": true },
+    { "name": "MediaStreamTrack", "implementation": "Starling.Html.MediaCapture.MediaStreamTrack", "parent": "EventTarget", "allowMissingParent": true },
+    { "name": "CanvasCaptureMediaStreamTrack", "implementation": "CanvasCaptureMediaStreamTrack" },
+    { "name": "ImageCapture", "implementation": "ImageCapture" }
+  ],
+  "extensions": [
+    { "interface": "HTMLCanvasElement", "members": ["captureStream"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "HTMLCanvasElement.captureStream",
+    "MediaStream.constructor", "MediaStream.getAudioTracks", "MediaStream.getVideoTracks", "MediaStream.getTracks",
+    "MediaStreamTrack.getCapabilities", "MediaStreamTrack.getConstraints", "MediaStreamTrack.getSettings", "MediaStreamTrack.applyConstraints",
+    "ImageCapture.grabFrame"
+  ],
+  "notImplemented": [
+    "MediaStream.onaddtrack", "MediaStream.onremovetrack",
+    "MediaStreamTrack.onmute", "MediaStreamTrack.onunmute", "MediaStreamTrack.onended",
+    "ImageCapture.takePhoto", "ImageCapture.getPhotoCapabilities", "ImageCapture.getPhotoSettings"
+  ]
+}

@@ -52,6 +52,8 @@ internal static partial class WorkerScopeBindings
     private static void InstallWorkerNavigator(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, "WorkerNavigator", null);
+        IdlInterfaces.Getter(realm, prototype, "mediaCapabilities", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "mediaCapabilities").MediaCapabilities)));
         IdlInterfaces.Getter(realm, prototype, "appCodeName", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "appCodeName").AppCodeName));
         IdlInterfaces.Getter(realm, prototype, "appName", thisValue =>

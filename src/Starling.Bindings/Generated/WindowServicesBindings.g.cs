@@ -62,6 +62,8 @@ internal static partial class WindowServicesBindings
         }
         IdlInterfaces.Getter(realm, prototype, "userActivation", IdlInterfaces.SameObject(thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "userActivation").UserActivation)));
+        IdlInterfaces.Getter(realm, prototype, "mediaCapabilities", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "mediaCapabilities").MediaCapabilities)));
         IdlInterfaces.Getter(realm, prototype, "maxTouchPoints", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "maxTouchPoints").MaxTouchPoints));
         IdlInterfaces.Getter(realm, prototype, "appCodeName", thisValue =>

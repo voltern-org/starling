@@ -1177,13 +1177,12 @@ public sealed partial class DisplayListBuilder
             // per §5.1 so overlapping radii never exceed the box dimensions).
             var radii = ReadCornerRadii(style, bounds.Width, bounds.Height);
 
-            // Filter Effects 2 §6 — backdrop-filter. The filtered backdrop patch
-            // paints first, beneath everything the element itself paints; the
-            // backend snapshots the canvas under the border box, filters it, and
-            // draws it back clipped to the (rounded) border box. Emitted on the
-            // OUTER list: inside a mask/clip-path scratch layer the "canvas"
-            // would be the transparent offscreen, not the real backdrop.
-            EmitBackdropFilter(bounds, radii, list, current, cull, style);
+            // Filter Effects 2 §2.1 — backdrop-filter. The filtered backdrop
+            // patch paints first, beneath everything the element itself
+            // paints, clipped to the (rounded) border box. It goes inside the
+            // element's own clip-path and mask, which clip it too; the backend
+            // reads the backdrop through the mask group.
+            EmitBackdropFilter(bounds, radii, activeList, current, cull, style);
 
             // CSS Backgrounds 3 §6 — box-shadow. Outer shadows paint BEHIND the
             // box (before background + border), in reverse list order so the
@@ -1280,7 +1279,7 @@ public sealed partial class DisplayListBuilder
             var openEdges = new Edges(1, 1, 1, 1);
             var wholeEdges = clone ? openEdges : fragment.SliceEdges(openEdges);
 
-            EmitBackdropFilter(bounds, radii, list, current, cull, style);
+            EmitBackdropFilter(bounds, radii, activeList, current, cull, style);
             EmitBoxShadows(slice, sliceRadii, list, current, cull, style, clone ? null : bounds, wholeEdges);
 
             var backgroundStart = activeList.Items.Count;
@@ -1443,16 +1442,18 @@ public sealed partial class DisplayListBuilder
             SwitchClips(activeList, outside, inside);
         }
 
-        var decorationsStart = list.Items.Count;
-        var rootStart = activeList.Items.Count;
+        var decorationsStart = activeList.Items.Count;
         var escapedBefore = _escapedOpenClips;
         _escapedOpenClips = false;
         EmitOwnDecorations(box, list, activeList, frameX, frameY, current, cull, styleOverride, images, paintsBox, selfVisible);
         var ownBackdrops = _backdropFilters;
-        var decorationsEnd = list.Items.Count;
-        if (ReferenceEquals(activeList, list) && decorationsEnd > decorationsStart && list.Items[decorationsStart] is DrawBackdropFilter)
+        var decorationsEnd = activeList.Items.Count;
+        var rootStart = decorationsEnd > decorationsStart && activeList.Items[decorationsStart] is DrawBackdropFilter
+            ? decorationsStart + 1
+            : decorationsStart;
+        if (maskGeometry is not null)
         {
-            rootStart = decorationsStart + 1;
+            ReadOwnBackdropsOutsideGroup(activeList, decorationsStart, decorationsEnd);
         }
 
         if (box.SkipsContents(EffectiveStyle(box, styleOverride)))
@@ -1522,21 +1523,15 @@ public sealed partial class DisplayListBuilder
             // Filter Effects 2 §3: a backdrop root group for descendants that
             // read their backdrop. It starts after the element's own filtered
             // backdrop, so descendants do not read it. A mask group is already
-            // a backdrop root. A group cannot hold a descendant that closed
-            // brackets opened outside it.
-            if (_backdropFilters > ownBackdrops && maskGeometry is null && !_escapedOpenClips && activeList.Items.Count > rootStart
-                && EffectiveStyle(box, styleOverride) is { } rootStyle && IsBackdropRoot(rootStyle))
+            // a backdrop root, unless the element's own backdrop is inside it.
+            // A group cannot hold a descendant that closed brackets opened
+            // outside it.
+            if (_backdropFilters > ownBackdrops && !_escapedOpenClips && activeList.Items.Count > rootStart
+                && EffectiveStyle(box, styleOverride) is { } rootStyle
+                && (maskGeometry is null ? IsBackdropRoot(rootStyle) : HasBackdropFilter(rootStyle)))
             {
-                // A fragment's own backdrop after the first reads through the group.
-                var ownEnd = ReferenceEquals(activeList, list) ? decorationsEnd : rootStart;
-                for (var i = rootStart; i < ownEnd; i++)
-                {
-                    if (list.Items[i] is DrawBackdropFilter own)
-                    {
-                        list.Replace(i, own with { EnclosingOwnGroups = own.EnclosingOwnGroups + 1 });
-                    }
-                }
-
+                // A later fragment's own backdrop is inside the group.
+                ReadOwnBackdropsOutsideGroup(activeList, rootStart, decorationsEnd);
                 activeList.Insert(rootStart, new PushBlendGroup(new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), BlendMode.Normal) { BackdropRoot = true });
                 activeList.Add(PopBlendGroup.Instance);
             }
@@ -3385,6 +3380,19 @@ public sealed partial class DisplayListBuilder
         var count = list.Items.Count;
         Emit(list, new DrawBackdropFilter(bounds, radii, filters, ownGroups), bounds, current, cull);
         _backdropFilters += list.Items.Count - count;
+    }
+
+    // The element's own backdrop items in [start, end) of list read their
+    // backdrop outside one more of the groups the element opens around them.
+    private static void ReadOwnBackdropsOutsideGroup(DisplayList list, int start, int end)
+    {
+        for (var i = start; i < end; i++)
+        {
+            if (list.Items[i] is DrawBackdropFilter own)
+            {
+                list.Replace(i, own with { EnclosingOwnGroups = own.EnclosingOwnGroups + 1 });
+            }
+        }
     }
 
     // Filter Effects 2 §2: a computed value other than none, even one that

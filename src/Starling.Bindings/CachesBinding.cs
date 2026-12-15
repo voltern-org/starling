@@ -133,7 +133,7 @@ internal static partial class CachesBindings
         var requests = new List<JsValue>();
         foreach (var item in MatchAll(realm, self.List, info, options))
         {
-            requests.Add(WebFetchBindings.WrapRequest(realm, CacheItem.CopyOf(item.Request)));
+            requests.Add(WebFetchBindings.WrapRequest(realm, CacheItem.CopyOf(item.Request), AbortSignalObject.Create(realm)));
         }
 
         return IdlMarshal.FrozenArray(realm, requests);
@@ -236,12 +236,16 @@ internal static partial class CachesBindings
         var items = new CacheItem?[requests.Count];
         var remaining = requests.Count;
         var failed = false;
+
+        // One failure terminates every fetch still running, and its connection closes.
+        var fetches = AbortSignalObject.Create(realm);
         void Fail(JsValue reason)
         {
             if (!failed)
             {
                 failed = true;
                 StreamPromises.Reject(realm, promise, reason);
+                fetches.SignalAbort(realm, JsValue.Undefined);
             }
         }
 
@@ -249,7 +253,7 @@ internal static partial class CachesBindings
         {
             var index = i;
             var request = requests[i];
-            var fetched = FetchBinding.Fetch(realm, WebFetchBindings.WrapRequest(realm, CacheItem.CopyOf(request)));
+            var fetched = FetchBinding.Fetch(realm, WebFetchBindings.WrapRequest(realm, CacheItem.CopyOf(request), fetches));
             StreamPromises.Upon(realm, fetched, value =>
             {
                 if (failed)

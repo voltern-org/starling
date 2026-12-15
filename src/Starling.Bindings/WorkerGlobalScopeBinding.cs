@@ -301,6 +301,7 @@ internal sealed class DedicatedWorkerScope
         global.SetPrototypeOf(dedicatedProto);
         EventTargetBinding.BindWrapper(global, _host);
         WorkerScopeBindings.Install(realm);
+        MediaCapabilitiesBindings.Install(realm);
         IdlInterfaces.Getter(realm, scopeProto, "trustedTypes", _ => IdlInterfaces.Wrap(realm, _trustedTypes));
         CachesBindings.Install(realm);
         if (IdlInterfaces.IsSecureContext(realm))

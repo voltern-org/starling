@@ -80,6 +80,8 @@ internal static class WebAnimationsBinding
         {
             timeline.Document.AdvanceClock(FrameClockSource.Script, now);
             timeline.UpdateAnimationsAndSendEvents();
+            // Media positions move before the animation frame callbacks, so those callbacks read this frame's time.
+            HtmlMediaElements.Advance(document, timeline.Document.Now);
         }
 
         loop.UpdateAnimations = Update;

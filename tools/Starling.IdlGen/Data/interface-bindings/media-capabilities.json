@@ -1,0 +1,10 @@
+{
+  "name": "MediaCapabilities",
+  "interfaces": [
+    { "name": "MediaCapabilities", "implementation": "MediaCapabilities" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["MediaCapabilities.decodingInfo", "MediaCapabilities.encodingInfo"],
+  "notImplemented": []
+}

@@ -966,6 +966,7 @@ public abstract class Node : EventTarget
         }
 
         HtmlImageElements.ChildrenChanged(this, child);
+        HtmlMediaElements.ChildrenChanged(this, child);
         // HTML §4.2.6 "update a style block": inserting a style element, or
         // changing the children of one, replaces its sheet.
         if (child.IsConnectedToDocument && (IsStyleElement(this) || HoldsStyleElement(child)))
@@ -1139,6 +1140,7 @@ public abstract class Node : EventTarget
         (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
         HtmlFormControls.ChildrenChanged(parent, this, inserted: false);
         HtmlImageElements.ChildrenChanged(parent, this);
+        HtmlMediaElements.ChildrenChanged(parent, this);
         if (OwnerDocument is { } popoverDocument)
         {
             HtmlFocus.Removed(this, popoverDocument);

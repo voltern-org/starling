@@ -16,4 +16,6 @@ public sealed class WorkerNavigator(WindowNavigator page)
     public bool OnLine { get; } = page.OnLine;
     public int HardwareConcurrency { get; } = page.HardwareConcurrency;
     public Gpu Gpu { get; } = new();
+
+    public MediaCapabilities MediaCapabilities { get; } = new();
 }

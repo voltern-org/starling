@@ -48,6 +48,7 @@ internal sealed partial class ImageFetcher
     {
         _live = new LiveImages(this, document, context, sheets, honorLazy, workQueued);
         HtmlImageElements.Attach(document, _live.Schedule);
+        _live.Media = new LiveMedia(this, document, workQueued);
         foreach (var image in document.ElementsByTagName("img"))
         {
             HtmlImageElements.RequestUpdate(image);
@@ -84,6 +85,9 @@ internal sealed partial class ImageFetcher
 
         public bool IsDetached => _detached;
 
+        /// <summary>The media element loads of the document.</summary>
+        public LiveMedia? Media { get; set; }
+
         public LiveImages(
             ImageFetcher owner, Document document, ImageSourceContext context,
             Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> sheets, bool honorLazy, Action? workQueued)
@@ -100,11 +104,12 @@ internal sealed partial class ImageFetcher
         /// <summary>True while an update waits to run or a fetch that holds the
         /// load event is in flight. Deferred lazy images do not count.</summary>
         public bool HasPendingWork => !_detached
-            && (_scheduled.Count > 0 || _inFlight.Count > 0 || _cssInFlight.Count > 0 || !_owner._missedCssUrls.IsEmpty);
+            && (_scheduled.Count > 0 || _inFlight.Count > 0 || _cssInFlight.Count > 0 || !_owner._missedCssUrls.IsEmpty
+                || Media is { HasPendingWork: true });
 
         /// <summary>True when the next <see cref="Pump"/> would start a load: an update waits to run, or a paint
         /// found a CSS image it has not fetched.</summary>
-        public bool HasLoadsToStart => !_detached && (_scheduled.Count > 0 || !_owner._missedCssUrls.IsEmpty);
+        public bool HasLoadsToStart => !_detached && (_scheduled.Count > 0 || !_owner._missedCssUrls.IsEmpty || Media is { HasWorkToStart: true });
 
         public void Schedule(Element image)
         {
@@ -128,6 +133,7 @@ internal sealed partial class ImageFetcher
             }
 
             var changed = RunScheduled(fire);
+            changed |= Media?.Pump(fire) ?? false;
             changed |= ResumeLazy(nearViewport);
             changed |= PumpCssImages();
             for (var i = 0; i < _inFlight.Count;)
@@ -213,11 +219,16 @@ internal sealed partial class ImageFetcher
             _cssInFlight.Clear();
         }
 
+        /// <summary>Moves media playback to the frame clock time <paramref name="nowMs"/> and fires the media events
+        /// it queues. Returns true when a media element changed.</summary>
+        public bool AdvanceMedia(double nowMs, Action<Element, string> fire) => !_detached && (Media?.Advance(nowMs, fire) ?? false);
+
         /// <summary>Stops scheduling and completing loads for the document.</summary>
         public void Detach()
         {
             _detached = true;
             HtmlImageElements.Attach(_document, null);
+            Media?.Detach();
             _scheduled.Clear();
             _scheduledSet.Clear();
             _inFlight.Clear();
@@ -360,6 +371,11 @@ internal sealed partial class ImageFetcher
             foreach (var load in _cssInFlight)
             {
                 pending.Add(load.Fetch);
+            }
+
+            if (Media is { } media)
+            {
+                pending.Add(media.WhenFetchesSettle());
             }
 
             if (_owner._frames is { } frames)

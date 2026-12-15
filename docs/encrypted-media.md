@@ -9,6 +9,7 @@ Starling plays no protected media. It has no Content Decryption Module (CDM), so
 | `navigator.requestMediaKeySystemAccess(keySystem, configurations)` | Converts both arguments as Web IDL requires, then rejects. An empty `keySystem`, an empty configuration list or a malformed configuration rejects with `TypeError`. Every other call rejects with a `NotSupportedError` `DOMException`. |
 | `HTMLMediaElement.mediaKeys` | Always `null`. |
 | `HTMLMediaElement.setMediaKeys(mediaKeys)` | Resolves for `null`. Rejects with `TypeError` for any other value, because no `MediaKeys` object can exist. |
+| `navigator.mediaCapabilities.decodingInfo()` with `keySystemConfiguration` | Resolves as unsupported with `keySystemAccess` null. See [media capabilities](media-capabilities.md). |
 | `onencrypted`, `onwaitingforkey` | Work as event handler content and IDL attributes. The media pipeline does not fire these events. |
 
 `requestMediaKeySystemAccess`, `mediaKeys` and `setMediaKeys` exist only in a secure context, as the EME Web IDL marks them `[SecureContext]`.

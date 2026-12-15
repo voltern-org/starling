@@ -785,9 +785,10 @@ public sealed record PopBlendGroup : DisplayItem
 /// <param name="Filters">The resolved filter chain, applied in order.</param>
 /// <param name="EnclosingOwnGroups">How many offscreen groups the element
 /// itself opens around this item: its <c>mix-blend-mode</c> group, its
-/// <c>filter</c> and <c>opacity</c> group, and for a later fragment the
-/// backdrop root group it opens for its descendants, 0 to 3. The backdrop is
-/// read outside them, and the filtered result composites inside them.</param>
+/// <c>filter</c> and <c>opacity</c> group, its mask group, and for a later
+/// fragment the backdrop root group it opens for its descendants, 0 to 4. The
+/// backdrop is read outside them, and the filtered result composites inside
+/// them.</param>
 public sealed record DrawBackdropFilter(
     Rect Bounds,
     CornerRadii Radii,

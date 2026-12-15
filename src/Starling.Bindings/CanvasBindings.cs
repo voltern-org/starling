@@ -88,7 +88,7 @@ internal static partial class CanvasBindings
         }
     }
 
-    private static PixelScope PixelsForRealm(JsRealm realm) => HostForRealm(realm)?.Pixels
+    internal static PixelScope PixelsForRealm(JsRealm realm) => HostForRealm(realm)?.Pixels
         ?? HostlessPixels.GetValue(realm, static _ => new PixelScope(new PixelBudget(HostlessPixelBytes)));
 
     private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options)

@@ -20,7 +20,7 @@ A secure window has `caches`, `CacheStorage` and `Cache` from the [Service Worke
 | `caches.has`, `caches.delete`, `caches.keys` | Work on cache names. `keys()` lists names in creation order. A `Cache` object keeps working after `caches.delete` removes its name. |
 | `caches.match(request, options)` | Searches the caches in creation order, or only the cache named by `cacheName`. |
 | `cache.put(request, response)` | Reads the response body to its end, then stores the pair. The response's `bodyUsed` becomes true. |
-| `cache.add`, `cache.addAll` | Fetch each request as `fetch()` would, then store every response in one batch. One failed fetch stores nothing. |
+| `cache.add`, `cache.addAll` | Fetch each request as `fetch()` would, then store every response in one batch. One failed fetch stores nothing and aborts the fetches still running. |
 | `cache.match`, `cache.matchAll` | Return new `Response` objects with immutable headers. Each one reads its own copy of the body. |
 | `cache.keys` | Returns new `Request` objects with immutable headers and a signal that never aborts. |
 | `cache.delete` | Removes every matching entry and resolves `true` when it removed one. |
@@ -35,7 +35,6 @@ A secure window has `caches`, `CacheStorage` and `Cache` from the [Service Worke
 ## Differences from the specification
 
 - Each method runs its storage steps at once on the script thread, then settles its promise. The specification runs them in parallel. A `match` that script starts after a `put` but before the put's body is read does not see that put.
-- When one `addAll` fetch fails, the other fetches run to their end. Their responses are discarded.
 - `matchAll` does not run the Cross-Origin-Resource-Policy check on opaque responses.
 - There is no quota. `navigator.storage.estimate()` is absent.
 - No service worker uses the caches, because Starling has no service workers.
