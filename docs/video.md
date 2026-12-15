@@ -1,8 +1,14 @@
 # Video decoding and presentation
 
-`<video>` elements decode Motion JPEG in AVI files and paint the frame at the current playback position with CPU paint. Seeking, playback rate and looping follow the media element state machine in [audio and video elements](media.md). Starling decodes no other video format. A PCM audio stream in the AVI file plays as the element's audio.
+`<video>` paints the frame at the current playback position with CPU paint. See [audio and video elements](media.md#formats) for formats, seeking and playback rate.
 
-## Formats
+## WebM and MP4 use presentation timestamps
+
+Starling uses the first selected audio and video tracks on one clock. Frame callbacks report each picture's start time. Decoding pauses after five seconds of lead or 96 MiB of decoded data. The window rejects a step above 256 MiB. A single RGBA picture may use up to 64 MiB. The decoder has a separate 256 MiB buffer budget.
+
+An uncompressed HTTP response with a known length can supply indexed reads. The decoder can request missing pages with HTTP byte ranges. A server that ignores a range can return the complete file. The index layout determines how much data playback needs before the first picture. Starling retains fetched bytes within the response size limit. Unknown-length responses and blobs load whole.
+
+## Motion JPEG AVI
 
 | Content | `canPlayType` | Decodes |
 |---|---|---|
@@ -70,7 +76,7 @@ A `<video>` whose `srcObject` stream is assigned through `HtmlMediaElements.SetS
 
 ## Gaps
 
-- No WebM, MP4, VP8, VP9, AV1 or H.264.
+- No VP8, AV1 or HDR video presentation.
 - AVI audio other than PCM or float, such as MP3, does not play. The video plays without it.
 - AVI audio starts with the video. The stream header's start offset is not read.
 - An AVI file with audio loads whole before playback. Its PCM audio does not stream.

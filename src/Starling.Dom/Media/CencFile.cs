@@ -94,12 +94,15 @@ internal sealed class CencFile(byte[] bytes)
 
                 Require(descriptions.Int(12) == 1 && entry.Length == descriptions.Length - 16);
                 var protection = entry.Children(audio ? 36 : 86).FirstOrDefault(box => box.Is("sinf"u8));
+                Require(protection.Find("frma"u8).Field(8, 4).SequenceEqual(audio ? "mp4a"u8 : "avc1"u8));
                 Require(protection.Find("schm"u8).Field(12, 4).SequenceEqual("cenc"u8));
                 var encryption = protection.Find("schi"u8).Find("tenc"u8);
                 int ivSize = encryption.Field(15, 1)[0];
                 Require(encryption.Int(8) == 0 && encryption.Field(14, 1)[0] == 1 && ivSize is 8 or 16);
                 string keyId = Base64Url.EncodeToString(encryption.Field(16, 16));
-                Require(table.Find("senc"u8).Int(12) > 0);
+                var senc = table.Find("senc"u8);
+                Require(senc.Int(8) is 0 or 2 && senc.Int(12) > 0 && senc.Int(12) <= (senc.Length - 16) / ivSize);
+                Require(!table.Children(8).Any(box => box.Is("sbgp"u8) && box.Field(12, 4).SequenceEqual("seig"u8)));
                 file._tracks.Add(new Track(table, entry, protection, ivSize, keyId));
                 file.KeyIds.Add(keyId);
             }
@@ -185,7 +188,6 @@ internal sealed class CencFile(byte[] bytes)
             var counter = new byte[16];
             var mask = new byte[16];
             var senc = track.Table.Find("senc"u8);
-            Require(senc.Int(8) is 0 or 2);
             bool subsamples = senc.Int(8) == 2;
             int cursor = 16;
             foreach (var (offset, length) in Samples(track.Table, senc.Int(12)))

@@ -1,6 +1,6 @@
 # Audio and video elements
 
-`<audio>` and `<video>` elements load, decode and play WAV and MP3 audio. Playback time follows the page's frame clock. Video elements decode Motion JPEG in AVI and paint its frames. See [video decoding and presentation](video.md). An undecodable resource fails with `MEDIA_ERR_SRC_NOT_SUPPORTED`.
+`<audio>` and `<video>` play WAV, MP3, AVI, WebM and MP4 on the page's frame clock. See [video decoding and presentation](video.md). An undecodable resource fails with `MEDIA_ERR_SRC_NOT_SUPPORTED`.
 
 ## Formats
 
@@ -9,11 +9,13 @@
 | `audio/wav`, `audio/wave`, `audio/x-wav`, `audio/vnd.wave` | `maybe`; `probably` with `codecs` 1 or 3 | RIFF WAVE with integer PCM of 8, 16, 24 or 32 bits, or float of 32 or 64 bits. `WAVE_FORMAT_EXTENSIBLE` uses its sub-format. |
 | `video/x-msvideo`, `video/avi`, `video/msvideo` | `maybe`; empty string with a `codecs` parameter | Motion JPEG in AVI, with PCM or float audio. See [video decoding and presentation](video.md). |
 | `audio/mpeg`, `audio/mp3` | `maybe`; `probably` with `codecs` mp3 | MPEG-1, MPEG-2 and MPEG-2.5 audio, Layers I, II and III, with constant or variable bitrate. Starling removes the encoder delay and padding that a LAME or Xing header states. Free-format bitrates do not decode. |
+| `audio/webm`, `video/webm` | `maybe`; `probably` with supported codecs | Opus audio and 8-bit VP9 profile 0 video (`vp9`, `vp9.0`, or `vp09.00.LL.08` with a supported level). |
+| `audio/mp4`, `video/mp4` | `maybe`; `probably` with supported codecs | AAC-LC (`mp4a.40.2`) and 8-bit H.264 (`avc1` with Baseline, Main or High profile and a six-digit hexadecimal suffix). |
 | Anything else | empty string | No |
 
 Starling sniffs a resource by its bytes, not its `Content-Type`. An MP3 resource must start with an ID3v2 tag or with two consecutive Layer III frame headers, as the WHATWG MIME Sniffing Standard intends. `Starling.Common.Media.MediaFormats` holds the one table that `canPlayType` reads. Each resource may decode to at most 256 MiB of 32-bit float samples.
 
-`Starling.Codecs.WebmDemuxer` reads WebM tracks, timestamps and compressed frames. It also reads audio one cluster at a time. Starling does not play WebM resources.
+WebM and MP4 use managed Mediana decoders. See [segmented playback](media-source.md) and [Clear Key](encrypted-media.md) for the supported subsets.
 
 ## Loading
 

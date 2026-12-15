@@ -440,7 +440,7 @@ internal sealed partial class ImageFetcher
             try
             {
                 await using var player = await ContainerMediaDecoder.OpenAsync(source, ct).ConfigureAwait(false);
-                _playback = new ContainerPlayback(corsSameOrigin, () =>
+                _playback = new ContainerPlayback(corsSameOrigin, player.AudioStream is not null, () =>
                 {
                     _hasData = true;
                     Signal();
@@ -487,7 +487,7 @@ internal sealed partial class ImageFetcher
         public StreamingVideo? VideoResource { get; private set; }
 
         /// <summary>True when the resource is attached and no data waits, so the fetch holds up nothing.</summary>
-        public bool IsSettled => (Resource is not null || VideoResource is not null || _keys?.Waiting == true || _playback?.Attached == true) && !HasQueued;
+        public bool IsSettled => (Resource is not null || VideoResource is not null || _keys?.Waiting == true || _playback?.HasMetadata == true) && !HasQueued;
 
         public bool HasQueued => !_chunks.IsEmpty || Volatile.Read(ref _video) is not null || _keys?.HasQueued == true || _playback?.HasQueued == true;
 
@@ -589,7 +589,7 @@ internal sealed partial class ImageFetcher
             var moved = _keys?.Pump() == true;
             if (_playback is { } playback)
             {
-                var attached = playback.Attached;
+                var attached = playback.HasMetadata;
                 if (playback.Drain(attached ? HtmlMediaElements.CurrentTime(fetch.Element) : 0))
                 {
                     if (!attached)

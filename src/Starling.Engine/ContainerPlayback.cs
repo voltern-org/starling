@@ -12,7 +12,7 @@ using Starling.Dom.Media;
 namespace Starling.Engine;
 
 // The decoder owns the moving window. Only immutable snapshots cross to the page and audio threads.
-internal sealed class ContainerPlayback(bool corsSameOrigin, Action signal, Action cancel) : MediaResource
+internal sealed class ContainerPlayback(bool corsSameOrigin, bool hasAudio, Action signal, Action cancel) : MediaResource
 {
     private sealed record Window(double Start, double End, double Duration, bool Complete, DecodedVideo? Video,
         AudioSpan[] Audio, bool Full);
@@ -22,22 +22,22 @@ internal sealed class ContainerPlayback(bool corsSameOrigin, Action signal, Acti
         FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true,
     });
     private Window? _pending;
-    private Window _current = null!;
+    private Window? _current;
     private double _position;
 
     public override bool CorsSameOrigin => corsSameOrigin;
-    public override bool HasMetadata => true;
-    public override double Duration => _current.Duration;
-    public override bool IsComplete => _current.Complete;
-    public override IReadOnlyList<(double Start, double End)> BufferedRanges => [(_current.Start, _current.End)];
-    public override IReadOnlyList<AudioSpan> AudioSpans => _current.Audio;
-    public override DecodedVideo? Video => _current.Video;
-    public override int VideoWidth => Video?.FrameAt(_current.Start)?.IntrinsicWidth ?? 0;
-    public override int VideoHeight => Video?.FrameAt(_current.Start)?.IntrinsicHeight ?? 0;
+    public override bool HasMetadata => _current is not null;
+    public override bool HasAudioTrack => hasAudio;
+    public override double Duration => _current?.Duration ?? double.NaN;
+    public override bool IsComplete => _current?.Complete == true;
+    public override IReadOnlyList<(double Start, double End)> BufferedRanges => _current is { } window ? [(window.Start, window.End)] : [];
+    public override IReadOnlyList<AudioSpan> AudioSpans => _current?.Audio ?? [];
+    public override DecodedVideo? Video => _current?.Video;
+    public override int VideoWidth => Video?.FrameAt(0)?.IntrinsicWidth ?? 0;
+    public override int VideoHeight => Video?.FrameAt(0)?.IntrinsicHeight ?? 0;
     public override void Detach() => cancel();
-    internal override bool BufferFull => _current.Full;
+    internal override bool BufferFull => _current?.Full == true;
     internal bool HasQueued => Volatile.Read(ref _pending) is not null;
-    internal bool Attached => _current is not null;
 
     internal bool Drain(double position)
     {
@@ -138,10 +138,16 @@ internal sealed class ContainerPlayback(bool corsSameOrigin, Action signal, Acti
             }
 
             var end = player.Position.TotalSeconds;
+            if (end > 86400 || (!published && end - start > 30))
+            {
+                throw new MediaDecodeException("The media timeline exceeds the playback limit.");
+            }
+
             var full = end - position >= 5 || (bytes >= highWater && end > position);
             if (player.HasEnded || full || !published || end - lastPublish >= 0.1)
             {
-                if ((pictures.Count != 0 || audio.Count != 0) && end > start && (!published || end != lastPublish))
+                var ready = pictures.Count != 0 || (player.VideoStream is null && audio.Count != 0);
+                if (ready && end > start && (!published || end != lastPublish))
                 {
                     var images = pictures.ToArray();
                     var video = images.Length == 0 ? null : new DecodedVideo(Array.ConvertAll(images, static p => p.Time),
@@ -153,13 +159,13 @@ internal sealed class ContainerPlayback(bool corsSameOrigin, Action signal, Acti
                     signal();
                 }
 
+                if (player.HasEnded && !published)
+                {
+                    throw new MediaDecodeException("Empty media.");
+                }
+
                 if (player.HasEnded && start == 0)
                 {
-                    if (!published)
-                    {
-                        throw new MediaDecodeException("Empty media.");
-                    }
-
                     return;
                 }
 

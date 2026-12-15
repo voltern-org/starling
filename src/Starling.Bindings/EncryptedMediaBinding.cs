@@ -113,7 +113,9 @@ internal static partial class EncryptedMediaBindings
         int separator = type.IndexOf(';');
         return capability.Robustness.Length == 0 && capability.Scheme is null or "cenc" && separator > 0
             && type[..separator].Trim().Equals(mime, StringComparison.OrdinalIgnoreCase)
-            && !type[(separator + 1)..].Contains(';') && MediaFormats.CanPlayType(capability.ContentType) == "probably";
+            && !type[(separator + 1)..].ContainsAny(';', ',')
+            && (mime != "video/mp4" || type[(separator + 1)..].Contains("avc1.", StringComparison.Ordinal))
+            && MediaFormats.CanPlayType(capability.ContentType) == "probably";
     }
 
     private static List<Capability> ConvertCapabilities(JsRealm realm, JsValue value) =>
