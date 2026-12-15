@@ -149,9 +149,9 @@ internal sealed partial class ImageSharpBackend : IDisposable
         var width = plan.Extent.Width;
         var height = plan.Extent.Height;
         using var image = new Image<Rgba32>(width, height, Transparent ? default : new Rgba32(255, 255, 255, 255));
-        using (var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) })
+        using (var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items, clipGroups: true) })
         {
-            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Inline: false, Matrix3x2.Identity));
+            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Inline: false, Matrix4x4.Identity));
             PaintSurface(image, list.Items, 0, list.Items.Count, Matrix2D.Translate(-viewport.X, -viewport.Y),
                 new LayoutRect(0, 0, width / scale, height / scale), scale, pendingImageSources);
         }
@@ -205,8 +205,8 @@ internal sealed partial class ImageSharpBackend : IDisposable
             // Mutate/Paint scope unwinds, so disposing image sources inside
             // the closure throws ObjectDisposedException from ImageBrushRenderer.
             // Stage them in a bag that is disposed after rasterization/readback.
-            using var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) };
-            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Inline: false, Matrix3x2.Identity));
+            using var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items, clipGroups: true) };
+            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Inline: false, Matrix4x4.Identity));
 
             using (StarlingTelemetry.Span("paint", "raster.command_record"))
             {
@@ -336,7 +336,35 @@ internal sealed partial class ImageSharpBackend : IDisposable
                 end++;
             }
 
-            ApplyBlendGroup(canvas, items, idx + 1, end - 1, pushBlendGroup, scale, pendingImageSources, transforms, target);
+            ApplyBlendGroup(canvas, items, idx + 1, end - 1, pushBlendGroup, pushBlendGroup.Bounds, pushBlendGroup.Mode, scale,
+                pendingImageSources, transforms, target);
+            return end;
+        }
+
+        if (item is PushClip pushClip && pendingImageSources.Backdrops?.ClipGroups.Contains(idx) == true)
+        {
+            var depth = 1;
+            var end = idx + 1;
+            while (end < items.Count && depth > 0)
+            {
+                if (items[end] is PushClip)
+                {
+                    depth++;
+                }
+                else if (items[end] is DisplayList.PopClip)
+                {
+                    depth--;
+                }
+
+                end++;
+            }
+
+            // The clip crops the group's composite, so it antialiases the
+            // content and any backdrop the content filtered once.
+            Apply(canvas, pushClip, scale, pendingImageSources, transforms, target);
+            ApplyBlendGroup(canvas, items, idx + 1, end - 1, pushClip, pushClip.Bounds, BlendMode.Normal, scale,
+                pendingImageSources, transforms, target);
+            Apply(canvas, items[end - 1], scale, pendingImageSources, transforms, target);
             return end;
         }
 
@@ -380,14 +408,14 @@ internal sealed partial class ImageSharpBackend : IDisposable
             pendingImageSources.PlaneLayers ??= new Dictionary<PlaneLayer, PlaneRaster>(ReferenceEqualityComparer.Instance);
             if (!pendingImageSources.PlaneLayers.TryGetValue(shared, out raster!))
             {
-                raster = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, pendingImageSources);
+                raster = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, toDevice, pendingImageSources);
                 pendingImageSources.Add(raster);
                 pendingImageSources.PlaneLayers[shared] = raster;
             }
         }
         else
         {
-            using var whole = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, pendingImageSources);
+            using var whole = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, toDevice, pendingImageSources);
             DrawWarped(canvas, WarpPlane(whole, toDevice, visible, pushPlane.Clip), visible, pendingImageSources);
             return;
         }
@@ -415,7 +443,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
     /// would exceed the pixel budget; a smaller layer still paints.
     /// </summary>
     private PlaneRaster RasterizePlane(IReadOnlyList<DisplayItem> items, int start, int end, PushPlane pushPlane,
-        LayoutRect bounds, float s, float scale, DisposableBag pendingImageSources)
+        LayoutRect bounds, float s, float scale, in TransformMatrix toDevice, DisposableBag pendingImageSources)
     {
         var layerScale = (double)s;
         var area = bounds.Width * bounds.Height * layerScale * layerScale;
@@ -429,7 +457,15 @@ internal sealed partial class ImageSharpBackend : IDisposable
         using var layer = new Image<Rgba32>(layerW, layerH, new Rgba32(0, 0, 0, 0));
         var layerTransform = Matrix2D.Scale(layerScale / s, layerScale / s).Multiply(Matrix2D.Translate(-bounds.X, -bounds.Y));
         var layerTarget = new LayoutRect(0, 0, layerW / (double)s, layerH / (double)s);
-        using (EnterSurface(pendingImageSources, pushPlane, layer, Matrix3x2.Identity))
+        // Layer pixels map to plane coordinates, which toDevice projects onto the parent's device pixels.
+        var layerToPlane = Matrix4x4.CreateScale((float)(1 / layerScale), (float)(1 / layerScale), 1)
+            * Matrix4x4.CreateTranslation((float)bounds.X, (float)bounds.Y, 0);
+        var planeToParent = new Matrix4x4(
+            (float)toDevice.M11, (float)toDevice.M12, (float)toDevice.M13, (float)toDevice.M14,
+            (float)toDevice.M21, (float)toDevice.M22, (float)toDevice.M23, (float)toDevice.M24,
+            (float)toDevice.M31, (float)toDevice.M32, (float)toDevice.M33, (float)toDevice.M34,
+            (float)toDevice.M41, (float)toDevice.M42, (float)toDevice.M43, (float)toDevice.M44);
+        using (EnterSurface(pendingImageSources, pushPlane, layer, layerToPlane * planeToParent))
         {
             PaintSurface(layer, items, start, end, layerTransform, layerTarget, scale, pendingImageSources);
         }
@@ -688,7 +724,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
         pendingImageSources.Add(contentLayer);
         var layerTarget = new LayoutRect(0, 0, window.Width / (double)scale, window.Height / (double)scale);
 
-        using (EnterSurface(pendingImageSources, pushMask, contentLayer, LayerToParent(bounds, px, py, window, current, scale)))
+        using (EnterSurface(pendingImageSources, pushMask, contentLayer, new Matrix4x4(LayerToParent(bounds, px, py, window, current, scale))))
         {
             PaintSurface(contentLayer, items, start, end, layerViewportTransform, layerTarget, scale, pendingImageSources);
         }
@@ -2530,7 +2566,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
         {
             // Nothing filterable (or an absurdly large surface) — replay the
             // bracketed items inline so the content still paints.
-            using (EnterSurface(pendingImageSources, pushFilter, null, Matrix3x2.Identity))
+            using (EnterSurface(pendingImageSources, pushFilter, null, Matrix4x4.Identity))
             {
                 var j = start;
                 while (j < end)
@@ -2555,7 +2591,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
         var contentLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
         pendingImageSources.Add(contentLayer);
         var layerTarget = new LayoutRect(0, 0, window.Width / (double)scale, window.Height / (double)scale);
-        using (EnterSurface(pendingImageSources, pushFilter, contentLayer, LayerToParent(bounds, px, py, window, current, scale)))
+        using (EnterSurface(pendingImageSources, pushFilter, contentLayer, new Matrix4x4(LayerToParent(bounds, px, py, window, current, scale))))
         {
             PaintSurface(contentLayer, items, start, end, layerViewportTransform, layerTarget, scale, pendingImageSources);
         }

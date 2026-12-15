@@ -74,8 +74,8 @@ internal sealed partial class ImageSharpBackend
 
         using (target)
         {
-            using var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) };
-            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, null, Inline: false, Matrix3x2.Identity));
+            using var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items, clipGroups: false) };
+            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, null, Inline: false, Matrix4x4.Identity));
 
             DrawingCanvas canvas;
             using (StarlingTelemetry.Span("paint", "raster.surface_alloc"))

@@ -17,8 +17,8 @@ namespace Starling.Paint.Backend;
 /// <c>backdrop-filter</c> (Filter Effects 2 §6). The backdrop is what the
 /// element's backdrop root painted so far: the nearest enclosing surface that
 /// is the page or an offscreen group for an ancestor's opacity, filter, mask,
-/// blend mode, backdrop filter or 3D plane. An isolation group that blends
-/// normally, and the groups the element opens for itself, are not backdrop
+/// blend mode or backdrop filter. An isolation group that blends normally, a
+/// 3D plane, and the groups the element opens for itself are not backdrop
 /// roots, so the backdrop is read through them.
 /// </summary>
 internal sealed partial class ImageSharpBackend
@@ -27,17 +27,21 @@ internal sealed partial class ImageSharpBackend
     /// One surface the replay paints into. <paramref name="Image"/> is null for
     /// a group that replays straight into its parent's surface, and for the
     /// WebGPU page surface, which cannot be read mid-replay; <paramref name="Inline"/>
-    /// tells the two apart. <paramref name="ToParent"/> maps this surface's
-    /// device pixels to its parent's.
+    /// tells the two apart. <paramref name="ToParent"/> maps the point
+    /// (x, y, 0, 1) of this surface's device pixels to its parent's in
+    /// homogeneous coordinates; a 3D plane's map divides by W.
     /// </summary>
-    private readonly record struct SurfaceFrame(DisplayItem? Group, Image<Rgba32>? Image, bool Inline, Matrix3x2 ToParent);
+    private readonly record struct SurfaceFrame(DisplayItem? Group, Image<Rgba32>? Image, bool Inline, Matrix4x4 ToParent);
 
-    /// <summary>The surfaces open during one render, and the group items
+    /// <summary>The surfaces open during one render, the group items
     /// before which the enclosing surface must rasterize what it recorded so
-    /// far, because a backdrop inside reads it.</summary>
-    private sealed class BackdropSurfaces(HashSet<int> flushBefore)
+    /// far, because a backdrop inside reads it, and the rounded clips that
+    /// paint as groups.</summary>
+    private sealed class BackdropSurfaces(HashSet<int> flushBefore, HashSet<int> clipGroups)
     {
         public HashSet<int> FlushBefore { get; } = flushBefore;
+
+        public HashSet<int> ClipGroups { get; } = clipGroups;
 
         public List<SurfaceFrame> Frames { get; } = [];
     }
@@ -47,11 +51,17 @@ internal sealed partial class ImageSharpBackend
     /// when no backdrop reads past the surface it paints on. A backdrop that
     /// reads through groups needs each of those surfaces up to the point the
     /// next inner group began, and its own surface up to the backdrop item.
+    /// With <paramref name="clipGroups"/>, a rounded clip between a backdrop
+    /// and its backdrop root paints as a group that the backdrop reads
+    /// through. Its content then reaches the backdrop unclipped, and the
+    /// clip antialiases the source and the filtered backdrop once, together.
     /// </summary>
-    private static BackdropSurfaces? PlanBackdrops(IReadOnlyList<DisplayItem> items)
+    private static BackdropSurfaces? PlanBackdrops(IReadOnlyList<DisplayItem> items, bool clipGroups)
     {
         HashSet<int>? flushBefore = null;
+        HashSet<int>? groupedClips = null;
         List<(int Index, DisplayItem Group)>? open = null;
+        var roundedClips = new Stack<bool>();
         for (var i = 0; i < items.Count; i++)
         {
             switch (items[i])
@@ -66,6 +76,22 @@ internal sealed partial class ImageSharpBackend
                     }
 
                     break;
+                case PushClip pushClip:
+                    var rounded = clipGroups && !pushClip.Radii.IsZero;
+                    roundedClips.Push(rounded);
+                    if (rounded)
+                    {
+                        (open ??= []).Add((i, pushClip));
+                    }
+
+                    break;
+                case DisplayList.PopClip:
+                    if (roundedClips.TryPop(out var wasRounded) && wasRounded && open is { Count: > 0 })
+                    {
+                        open.RemoveAt(open.Count - 1);
+                    }
+
+                    break;
                 case DrawBackdropFilter backdrop when open is { Count: > 0 }:
                     var skip = backdrop.EnclosingOwnGroups;
                     for (var k = open.Count - 1; k >= 0 && ReadsThrough(open[k].Group, ref skip); k--)
@@ -73,27 +99,35 @@ internal sealed partial class ImageSharpBackend
                         flushBefore ??= [];
                         flushBefore.Add(open[k].Index);
                         flushBefore.Add(i);
+                        if (open[k].Group is PushClip)
+                        {
+                            (groupedClips ??= []).Add(open[k].Index);
+                        }
                     }
 
                     break;
             }
         }
 
-        return flushBefore is null ? null : new BackdropSurfaces(flushBefore);
+        return flushBefore is null ? null : new BackdropSurfaces(flushBefore, groupedClips ?? []);
     }
 
     /// <summary>
     /// True when a backdrop inside <paramref name="group"/> is read from the
     /// surface outside it: the group is one of the element's own
     /// (<paramref name="ownGroups"/> counts those left) or a normal isolation
-    /// group. A 3D plane is always a backdrop root, because its surface maps to
-    /// its parent through a perspective projection.
+    /// group, or a 3D plane, which a transform alone opens (Filter Effects 2 §6).
     /// </summary>
     private static bool ReadsThrough(DisplayItem? group, ref int ownGroups)
     {
-        if (group is null or PushPlane)
+        if (group is null)
         {
             return false;
+        }
+
+        if (group is PushPlane or PushClip)
+        {
+            return true;
         }
 
         if (ownGroups > 0)
@@ -106,7 +140,7 @@ internal sealed partial class ImageSharpBackend
     }
 
     /// <summary>Opens a surface frame for a group; dispose the result to close it.</summary>
-    private static FrameScope EnterSurface(DisposableBag bag, DisplayItem group, Image<Rgba32>? image, Matrix3x2 toParent)
+    private static FrameScope EnterSurface(DisposableBag bag, DisplayItem group, Image<Rgba32>? image, Matrix4x4 toParent)
     {
         if (bag.Backdrops is not { } surfaces)
         {
@@ -163,7 +197,9 @@ internal sealed partial class ImageSharpBackend
                 {
                     var item = items[i];
                     var next = ApplyAt(canvas, items, i, scale, pendingImageSources, transforms, target);
-                    if (flushBefore is not null)
+
+                    // A bracket ApplyAt replayed whole, such as a clip group, is closed again.
+                    if (flushBefore is not null && next == i + 1)
                     {
                         TrackBracket(openBrackets, item, transforms);
                     }
@@ -246,12 +282,15 @@ internal sealed partial class ImageSharpBackend
             return;
         }
 
+        // Only a blur or drop shadow has lengths, so only they need local pixels;
+        // resampling would soften the result of the others.
+        var local = FilterFunction.HaloPadding(backdrop.Filters) > 0 ? LocalBackdropPixels.Create(backdrop.Bounds, toDevice, scale) : null;
         canvas.Save(new DrawingOptions { Transform = Matrix4x4.Identity });
         try
         {
             if (layers is null)
             {
-                canvas.Apply(path, ctx => ctx.ApplyProcessor(new BackdropFilterProcessor(backdrop.Filters, scale)));
+                canvas.Apply(path, ctx => ctx.ApplyProcessor(new BackdropFilterProcessor(backdrop.Filters, scale, local, region)));
                 return;
             }
 
@@ -262,7 +301,7 @@ internal sealed partial class ImageSharpBackend
                 patch.Mutate(x => x.DrawImage(above, Point.Empty, 1f));
             }
 
-            var filtered = ApplyFilterChain(patch, backdrop.Filters, scale, BlurEdge.Mirror);
+            var filtered = FilterBackdropPatch(patch, region, local, backdrop.Filters, scale);
             if (!ReferenceEquals(filtered, patch))
             {
                 patch.Dispose();
@@ -279,6 +318,72 @@ internal sealed partial class ImageSharpBackend
         }
     }
 
+    /// <summary>
+    /// Runs the filter chain over a backdrop <paramref name="patch"/> that
+    /// covers <paramref name="region"/> of the current surface. With
+    /// <paramref name="local"/>, the chain runs on the backdrop resampled into
+    /// the element's local pixels and the result is mapped back, so filter
+    /// lengths follow the element's transform (Filter Effects 1 §5). Returns
+    /// <paramref name="patch"/> or a new image; the caller owns both.
+    /// </summary>
+    private static Image<Rgba32> FilterBackdropPatch(Image<Rgba32> patch, Rectangle region, LocalBackdropPixels? local,
+        IReadOnlyList<FilterFunction> filters, float scale)
+    {
+        if (local is not { } space)
+        {
+            return ApplyFilterChain(patch, filters, scale, BlurEdge.Mirror);
+        }
+
+        var toPatch = space.ToDevice * Matrix3x2.CreateTranslation(-region.X, -region.Y);
+        if (!Matrix3x2.Invert(toPatch, out var fromPatch))
+        {
+            return ApplyFilterChain(patch, filters, scale, BlurEdge.Mirror);
+        }
+
+        using var upright = SampleSurface(patch, new Matrix4x4(toPatch), new Rectangle(0, 0, space.Width, space.Height), clampEdges: true);
+        var filtered = ApplyFilterChain(upright, filters, scale, BlurEdge.Mirror);
+        try
+        {
+            return SampleSurface(filtered, new Matrix4x4(fromPatch), new Rectangle(0, 0, region.Width, region.Height), clampEdges: true);
+        }
+        finally
+        {
+            if (!ReferenceEquals(filtered, upright))
+            {
+                filtered.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    /// The element's border box in local pixels at the device scale, and the
+    /// map from those pixels to the current surface's device pixels.
+    /// </summary>
+    private readonly record struct LocalBackdropPixels(int Width, int Height, Matrix3x2 ToDevice)
+    {
+        /// <summary>Null when the transform only translates, so local and
+        /// device pixels have the same size and axes.</summary>
+        public static LocalBackdropPixels? Create(LayoutRect bounds, Matrix4x4 toDevice, float scale)
+        {
+            var s = scale > 0 ? scale : 1f;
+            if (toDevice.M11 == s && toDevice.M12 == 0 && toDevice.M21 == 0 && toDevice.M22 == s)
+            {
+                return null;
+            }
+
+            var width = (int)Math.Ceiling(bounds.Width * s);
+            var height = (int)Math.Ceiling(bounds.Height * s);
+            if (width <= 0 || height <= 0 || IsOversizedLayer(new Rectangle(0, 0, width, height)))
+            {
+                return null;
+            }
+
+            var toCss = Matrix3x2.CreateScale(1 / s) * Matrix3x2.CreateTranslation((float)bounds.X, (float)bounds.Y);
+            var cssToDevice = new Matrix3x2(toDevice.M11, toDevice.M12, toDevice.M21, toDevice.M22, toDevice.M41, toDevice.M42);
+            return new LocalBackdropPixels(width, height, toCss * cssToDevice);
+        }
+    }
+
     private static Rectangle DeviceBounds(RectangleF bounds)
         => Rectangle.FromLTRB(
             (int)MathF.Floor(bounds.Left), (int)MathF.Floor(bounds.Top),
@@ -291,7 +396,7 @@ internal sealed partial class ImageSharpBackend
     /// backdrop root is the surface being painted, which the canvas reads in
     /// timeline order. Returns false when the backdrop root cannot be read.
     /// </summary>
-    private static bool TryCollectBackdropLayers(BackdropSurfaces? surfaces, int ownGroups, out List<(Image<Rgba32> Image, Matrix3x2 ToLayer)>? layers)
+    private static bool TryCollectBackdropLayers(BackdropSurfaces? surfaces, int ownGroups, out List<(Image<Rgba32> Image, Matrix4x4 ToLayer)>? layers)
     {
         layers = null;
         if (surfaces is null || surfaces.Frames.Count == 0)
@@ -302,7 +407,7 @@ internal sealed partial class ImageSharpBackend
         var frames = surfaces.Frames;
         var k = frames.Count - 1;
         var skip = ownGroups;
-        var toLayer = Matrix3x2.Identity;
+        var toLayer = Matrix4x4.Identity;
         while (k > 0 && ReadsThrough(frames[k].Group, ref skip))
         {
             layers ??= [];
@@ -340,18 +445,20 @@ internal sealed partial class ImageSharpBackend
     /// The pixels of <paramref name="source"/> under <paramref name="region"/>
     /// of the current surface, mapped through <paramref name="toSource"/> and
     /// sampled bilinearly. Past the source's edge the sample repeats the edge
-    /// pixels when <paramref name="clampEdges"/> is set and is transparent otherwise.
+    /// pixels when <paramref name="clampEdges"/> is set and is transparent
+    /// otherwise. A point the map sends behind the viewer stays transparent.
     /// </summary>
-    private static Image<Rgba32> SampleSurface(Image<Rgba32> source, Matrix3x2 toSource, Rectangle region, bool clampEdges)
+    private static Image<Rgba32> SampleSurface(Image<Rgba32> source, Matrix4x4 toSource, Rectangle region, bool clampEdges)
     {
         var patch = new Image<Rgba32>(region.Width, region.Height);
         var width = source.Width;
         var height = source.Height;
         if (toSource.M11 == 1 && toSource.M22 == 1 && toSource.M12 == 0 && toSource.M21 == 0
-            && float.IsInteger(toSource.M31) && float.IsInteger(toSource.M32))
+            && toSource.M14 == 0 && toSource.M24 == 0 && toSource.M44 == 1
+            && float.IsInteger(toSource.M41) && float.IsInteger(toSource.M42))
         {
-            var dx = (int)toSource.M31 + region.X;
-            var dy = (int)toSource.M32 + region.Y;
+            var dx = (int)toSource.M41 + region.X;
+            var dy = (int)toSource.M42 + region.Y;
             source.ProcessPixelRows(patch, (from, to) =>
             {
                 for (var y = 0; y < to.Height; y++)
@@ -384,7 +491,13 @@ internal sealed partial class ImageSharpBackend
                 var target = to.GetRowSpan(y);
                 for (var x = 0; x < target.Length; x++)
                 {
-                    var p = Vector2.Transform(new Vector2(region.X + x + 0.5f, region.Y + y + 0.5f), toSource);
+                    var h = Vector4.Transform(new Vector4(region.X + x + 0.5f, region.Y + y + 0.5f, 0, 1), toSource);
+                    if (h.W <= 0)
+                    {
+                        continue;
+                    }
+
+                    var p = new Vector2(h.X / h.W, h.Y / h.W);
                     if (!clampEdges && (p.X < 0 || p.Y < 0 || p.X >= width || p.Y >= height))
                     {
                         continue;
@@ -416,14 +529,18 @@ internal sealed partial class ImageSharpBackend
 
     /// <summary>Runs a backdrop filter chain over the region an apply barrier
     /// reads and composites the result source-over that region (Filter
-    /// Effects 2 §2.1 step 7).</summary>
-    private sealed class BackdropFilterProcessor(IReadOnlyList<FilterFunction> filters, float scale) : IImageProcessor
+    /// Effects 2 §2.1 step 7). The barrier hands over only the crop of the
+    /// surface under the path, which covers <paramref name="region"/> of the
+    /// surface's device pixels.</summary>
+    private sealed class BackdropFilterProcessor(IReadOnlyList<FilterFunction> filters, float scale, LocalBackdropPixels? local,
+        Rectangle region) : IImageProcessor
     {
         public IImageProcessor<TPixel> CreatePixelSpecificProcessor<TPixel>(Configuration configuration, Image<TPixel> source, Rectangle sourceRectangle)
             where TPixel : unmanaged, IPixel<TPixel>
-            => new Processor<TPixel>(source, sourceRectangle, filters, scale);
+            => new Processor<TPixel>(source, sourceRectangle, filters, scale, local, region);
 
-        private sealed class Processor<TPixel>(Image<TPixel> source, Rectangle bounds, IReadOnlyList<FilterFunction> filters, float scale)
+        private sealed class Processor<TPixel>(Image<TPixel> source, Rectangle bounds, IReadOnlyList<FilterFunction> filters, float scale,
+            LocalBackdropPixels? local, Rectangle region)
             : IImageProcessor<TPixel>
             where TPixel : unmanaged, IPixel<TPixel>
         {
@@ -436,7 +553,10 @@ internal sealed partial class ImageSharpBackend
                 }
 
                 using var patch = source.Clone(x => x.Crop(area)).CloneAs<Rgba32>();
-                var filtered = ApplyFilterChain(patch, filters, scale, BlurEdge.Mirror);
+                // Without a crop that matches region, where the crop lies on the surface is unknown.
+                var inLocal = source.Width == region.Width && source.Height == region.Height ? local : null;
+                var onSurface = new Rectangle(region.X + area.X, region.Y + area.Y, area.Width, area.Height);
+                var filtered = FilterBackdropPatch(patch, onSurface, inLocal, filters, scale);
                 try
                 {
                     using var result = filtered.CloneAs<TPixel>();

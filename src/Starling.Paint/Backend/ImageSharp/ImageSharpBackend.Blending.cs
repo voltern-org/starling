@@ -21,10 +21,11 @@ namespace Starling.Paint.Backend;
 internal sealed partial class ImageSharpBackend
 {
     private void ApplyBlendGroup(DrawingCanvas canvas, IReadOnlyList<DisplayItem> items, int start, int end,
-        PushBlendGroup group, float scale, DisposableBag pendingImageSources, Stack<Matrix2D> transforms, LayoutRect target)
+        DisplayItem group, LayoutRect bounds, BlendMode mode, float scale, DisposableBag pendingImageSources, Stack<Matrix2D> transforms,
+        LayoutRect target)
     {
         var current = transforms.Peek();
-        var aabb = TransformedAabb(DisplayItemBounds.UnionGroupBounds(items, start, end, group.Bounds), current);
+        var aabb = TransformedAabb(DisplayItemBounds.UnionGroupBounds(items, start, end, bounds), current);
         var window = Rectangle.Intersect(
             Rectangle.FromLTRB(
                 (int)Math.Floor(aabb.X * scale), (int)Math.Floor(aabb.Y * scale),
@@ -37,7 +38,7 @@ internal sealed partial class ImageSharpBackend
 
         if (IsOversizedLayer(window))
         {
-            using (EnterSurface(pendingImageSources, group, null, Matrix3x2.Identity))
+            using (EnterSurface(pendingImageSources, group, null, Matrix4x4.Identity))
             {
                 var j = start;
                 while (j < end)
@@ -56,12 +57,11 @@ internal sealed partial class ImageSharpBackend
         // with the backdrop pixel for pixel under any transform.
         var layerTransform = Matrix2D.Translate(-window.X / (double)scale, -window.Y / (double)scale).Multiply(current);
         var layerTarget = new LayoutRect(0, 0, window.Width / (double)scale, window.Height / (double)scale);
-        using (EnterSurface(pendingImageSources, group, layer.Image, Matrix3x2.CreateTranslation(window.X, window.Y)))
+        using (EnterSurface(pendingImageSources, group, layer.Image, Matrix4x4.CreateTranslation(window.X, window.Y, 0)))
         {
             PaintSurface(layer.Image, items, start, end, layerTransform, layerTarget, scale, pendingImageSources);
         }
 
-        var mode = group.Mode;
         canvas.Save(new DrawingOptions { Transform = Matrix4x4.Identity });
         canvas.Apply(window, ctx => ctx.ProcessPixelRowsAsVector4(
             (backdrop, offset) => layer.CompositeRowOnto(mode, offset, backdrop),

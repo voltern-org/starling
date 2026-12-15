@@ -584,12 +584,14 @@ public sealed partial class DisplayListBuilder
         return list.Items.Count > start;
     }
 
-    // How far, in page px, a filter in a space mapped by matrix spreads content.
+    // How far, in page px along either axis, a filter in a space mapped by
+    // matrix spreads content. The halo is a square in that space, so a skew
+    // stretches its page extent by the matrix's absolute row sum.
     private static double FilterReachOnPage(FilterFunction[]? functions, Matrix2D matrix)
         => functions is null
             ? 0
             : FilterFunction.HaloPadding(functions)
-                * Math.Max(Math.Sqrt((matrix.A * matrix.A) + (matrix.B * matrix.B)), Math.Sqrt((matrix.C * matrix.C) + (matrix.D * matrix.D)));
+                * Math.Max(Math.Abs(matrix.A) + Math.Abs(matrix.C), Math.Abs(matrix.B) + Math.Abs(matrix.D));
 
     private static Rect? Inflate(Rect? rect, double by)
         => rect is { } r && by > 0 ? new Rect(r.X - by, r.Y - by, r.Width + (2 * by), r.Height + (2 * by)) : rect;
@@ -2779,7 +2781,7 @@ public sealed partial class DisplayListBuilder
         var hasLayers = style.BackgroundLayers.Count > 0;
         var hasBorder = border.Top + border.Right + border.Bottom + border.Left > 0;
         var clone = InlineBoxFragments.Clones((InlineBox)box);
-        if (!paintsBackground && !hasLayers && !hasBorder && style.BorderImage is null
+        if (!paintsBackground && !hasLayers && !hasBorder && style.BorderImage is null && !HasBackdropFilter(style)
             && !(clone && style.Get(PropertyId.BoxShadow) is not CssKeyword { Name: "none" }))
         {
             return;
@@ -2806,6 +2808,9 @@ public sealed partial class DisplayListBuilder
             var rect = new Rect(x + local.X, y + local.Y, local.Width, local.Height);
             // A cloned fragment is its own box; a sliced one is a window onto the joined box.
             var slice = clone ? rect : new Rect(rect.X - offset, rect.Y, sliceWidth, rect.Height);
+
+            // Each fragment filters the backdrop under its own border box, as a block's does under its box.
+            EmitBackdropFilter(box, rect, clone ? ReadCornerRadii(style, rect.Width, rect.Height) : CornerRadii.None, list, current, cull, style);
             if (clone)
             {
                 var radii = ReadCornerRadii(style, rect.Width, rect.Height);
@@ -3573,16 +3578,23 @@ public sealed partial class DisplayListBuilder
                 : new[] { fn.Arguments[a] };
             for (var i = 0; i < values.Count; i++)
             {
+                // A length may be a unitless zero (CSS Values 4 §6.1).
+                double? length = values[i] switch
+                {
+                    CssLength len => Starling.Layout.Block.BlockLayout.ToPx(len),
+                    CssNumber { Value: 0 } => 0,
+                    _ => null,
+                };
                 switch (values[i])
                 {
-                    case CssLength len when ox is null:
-                        ox = Starling.Layout.Block.BlockLayout.ToPx(len);
+                    case not null when length is { } px && ox is null:
+                        ox = px;
                         break;
-                    case CssLength len when oy is null:
-                        oy = Starling.Layout.Block.BlockLayout.ToPx(len);
+                    case not null when length is { } px && oy is null:
+                        oy = px;
                         break;
-                    case CssLength len:
-                        blur = Math.Max(0, Starling.Layout.Block.BlockLayout.ToPx(len));
+                    case not null when length is { } px:
+                        blur = Math.Max(0, px);
                         break;
                     case CssColor c:
                         color = c;
