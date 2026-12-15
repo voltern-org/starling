@@ -34,7 +34,7 @@ internal sealed record MediaSection
 
     public DtlsSetup Setup { get; init; }
 
-    public int? SctpPort { get; init; }
+    public ushort? SctpPort { get; init; }
 
     public long? MaxMessageSize { get; init; }
 
@@ -144,7 +144,7 @@ internal sealed record SessionDescription
         private string? _password;
         private DtlsFingerprint? _fingerprint;
         private DtlsSetup _setup;
-        private int? _sctpPort;
+        private ushort? _sctpPort;
         private long? _maxMessageSize;
         private bool _endOfCandidates;
         private readonly List<IceCandidateLine> _candidates = [];
@@ -177,7 +177,12 @@ internal sealed record SessionDescription
                         _ => DtlsSetup.Unknown,
                     };
                     break;
-                case "sctp-port" when int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var sctpPort):
+                case "sctp-port":
+                    if (_sctpPort is not null || value is ['0', _, ..] || !ushort.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var sctpPort))
+                    {
+                        return false;
+                    }
+
                     _sctpPort = sctpPort;
                     break;
                 case "max-message-size" when long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var size):
@@ -226,7 +231,7 @@ internal static class SessionDescriptionWriter
     /// <summary>One m-section to write: a data channel section, or a rejected section copied from an offer.</summary>
     public sealed record Section(string Mid, MediaSection? Rejected);
 
-    public static string Write(ulong sessionId, ulong version, IReadOnlyList<Section> sections, string ufrag, string password, string fingerprint, string setup,
+    public static string Write(ulong sessionId, ulong version, IReadOnlyList<Section> sections, string ufrag, string password, string fingerprint, string setup, ushort sctpPort,
         IReadOnlyList<IceCandidateLine> candidates, bool gatheringComplete)
     {
         var sdp = new StringBuilder();
@@ -270,7 +275,7 @@ internal static class SessionDescriptionWriter
 
             sdp.Append(CultureInfo.InvariantCulture, $"a=ice-ufrag:{ufrag}\r\na=ice-pwd:{password}\r\na=ice-options:trickle\r\n");
             sdp.Append(CultureInfo.InvariantCulture, $"a=fingerprint:sha-256 {fingerprint}\r\na=setup:{setup}\r\na=mid:{section.Mid}\r\n");
-            sdp.Append(CultureInfo.InvariantCulture, $"a=sctp-port:5000\r\na=max-message-size:{MaxMessageSize}\r\n");
+            sdp.Append(CultureInfo.InvariantCulture, $"a=sctp-port:{sctpPort}\r\na=max-message-size:{MaxMessageSize}\r\n");
             first = false;
         }
 

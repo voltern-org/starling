@@ -25,7 +25,6 @@ internal enum SctpState
 /// </summary>
 internal sealed class SctpAssociation
 {
-    private const ushort Port = 5000;
     private const int MaxPacket = 1150;
     private const int CommonHeader = 12;
     private const int DataHeader = 16;
@@ -58,6 +57,8 @@ internal sealed class SctpAssociation
     private static readonly TimeSpan InitialRto = TimeSpan.FromSeconds(1);
 
     private readonly TransportLoop _loop;
+    private readonly ushort _localPort;
+    private readonly ushort _remotePort;
     private readonly Action<byte[]> _sendPacket;
     private readonly uint _localTag = NonZeroRandom();
     private readonly uint _initialTsn = NonZeroRandom();
@@ -105,9 +106,11 @@ internal sealed class SctpAssociation
     private (uint Seq, ushort[] Streams, uint LastTsn)? _outstandingReset;
     private ITimer? _reconfigTimer;
 
-    public SctpAssociation(TransportLoop loop, Action<byte[]> sendPacket)
+    public SctpAssociation(TransportLoop loop, ushort localPort, ushort remotePort, Action<byte[]> sendPacket)
     {
         _loop = loop;
+        _localPort = localPort;
+        _remotePort = remotePort;
         _sendPacket = sendPacket;
         _nextTsn = _initialTsn;
         _nextRequestSeq = _initialTsn;
@@ -218,7 +221,9 @@ internal sealed class SctpAssociation
 
     public void HandlePacket(byte[] packet)
     {
-        if (packet.Length < CommonHeader + 4 || _state is SctpState.Aborted)
+        if (packet.Length < CommonHeader + 4 || _state is SctpState.Aborted
+            || BinaryPrimitives.ReadUInt16BigEndian(packet) != _remotePort
+            || BinaryPrimitives.ReadUInt16BigEndian(packet.AsSpan(2)) != _localPort)
         {
             return;
         }
@@ -1161,8 +1166,8 @@ internal sealed class SctpAssociation
         }
 
         var packet = new byte[size];
-        BinaryPrimitives.WriteUInt16BigEndian(packet, Port);
-        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(2), Port);
+        BinaryPrimitives.WriteUInt16BigEndian(packet, _localPort);
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(2), _remotePort);
         BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(4), tag);
         var offset = CommonHeader;
         foreach (var chunk in chunks)

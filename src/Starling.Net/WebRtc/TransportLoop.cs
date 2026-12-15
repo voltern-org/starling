@@ -19,13 +19,14 @@ internal sealed class TransportLoop : IDisposable
         Time = time;
         _fault = fault;
         _stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        Stopping = _stop.Token;
         _ = Task.Run(RunAsync, CancellationToken.None);
     }
 
     public TimeProvider Time { get; }
 
     /// <summary>Canceled when the loop stops.</summary>
-    public CancellationToken Stopping => _stop.Token;
+    public CancellationToken Stopping { get; }
 
     public void Post(Action action) => _queue.Writer.TryWrite(action);
 
@@ -35,15 +36,18 @@ internal sealed class TransportLoop : IDisposable
 
     public void Dispose()
     {
-        _queue.Writer.TryComplete();
-        _stop.Cancel();
+        if (_queue.Writer.TryComplete())
+        {
+            _stop.Cancel();
+            _stop.Dispose();
+        }
     }
 
     private async Task RunAsync()
     {
         try
         {
-            await foreach (var action in _queue.Reader.ReadAllAsync(_stop.Token).ConfigureAwait(false))
+            await foreach (var action in _queue.Reader.ReadAllAsync(Stopping).ConfigureAwait(false))
             {
                 try
                 {

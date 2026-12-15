@@ -12,7 +12,7 @@ namespace Starling.Net.WebRtc;
 /// <summary>
 /// The state and transport of one <c>RTCPeerConnection</c> (WebRTC: Real-Time
 /// Communication in Browsers). It negotiates one SCTP data channel section
-/// with JSEP (RFC 8829) and carries the channels over ICE, DTLS and SCTP.
+/// with JSEP (RFC 9429) and carries the channels over ICE, DTLS and SCTP.
 /// Public members run on the page's script thread. Transport work runs on a
 /// <see cref="TransportLoop"/>, which changes script state only through tasks
 /// posted with <see cref="ScriptTaskHost.PostTask"/>. Audio and video
@@ -32,6 +32,7 @@ public sealed class RtcPeerConnection
     private bool _prohibited;
     private readonly TransportLoop _loop;
     private readonly IceAgent _ice;
+    private readonly CancellationTokenRegistration _releaseSockets;
     private readonly DtlsCertificate _certificate;
     private readonly ulong _sessionId = BinaryPrimitives.ReadUInt64BigEndian(RandomNumberGenerator.GetBytes(8)) >> 2;
     private ulong _sessionVersion = 1;
@@ -50,7 +51,7 @@ public sealed class RtcPeerConnection
     private bool _closed;
     private bool _gatheringStarted;
     private bool _gatheringComplete;
-    private bool _transportStarted;
+    private (ushort Local, ushort Remote)? _sctpPorts;
     private bool? _dtlsClient;
     private bool _dataNegotiated;
     private bool _createdChannel;
@@ -73,6 +74,7 @@ public sealed class RtcPeerConnection
     private readonly List<byte[]> _earlyPackets = [];
     private DtlsConnection? _dtls;
     private SctpAssociation? _sctp;
+    private RtcSctpTransport? _associationTransport;
     private IceState _iceState = IceState.New;
     private DtlsState _dtlsState = DtlsState.New;
     private RtcIceConnectionState _postedIce = RtcIceConnectionState.New;
@@ -111,7 +113,7 @@ public sealed class RtcPeerConnection
             RoleChanged = controlling => Post(() => _iceTransport.Role = controlling ? RTCIceRole.Controlling : RTCIceRole.Controlled),
             SelectedPairChanged = OnSelectedPairChanged,
         };
-        host.Lifetime.Register(_ice.ReleaseSockets);
+        _releaseSockets = host.Lifetime.Register(_ice.ReleaseSockets);
         _agentLocal = new RtcIceParameters(_ice.LocalUfrag, _ice.LocalPassword);
         _gatheringCredentials = _agentLocal;
     }
@@ -231,7 +233,7 @@ public sealed class RtcPeerConnection
         var ice = _currentLocal is not null && (iceRestart || _credentialsToReplace.Count > 0)
             ? NewCredentials()
             : _currentLocal?.Ice ?? _agentLocal;
-        _lastOffer = new LocalSdp(RTCSdpType.Offer, ++_sessionVersion, sections, "actpass", ice);
+        _lastOffer = new LocalSdp(RTCSdpType.Offer, ++_sessionVersion, sections, "actpass", ice, LocalSctpPort(null));
         return Result<string, RtcError>.Ok(Write(_lastOffer));
     }
 
@@ -267,12 +269,33 @@ public sealed class RtcPeerConnection
             }
         }
 
-        // JSEP §5.3.1: an offer with new ICE credentials restarts ICE, and the answer has new ones too.
+        // JSEP §5.3.3: an offer with new ICE credentials restarts ICE, and the answer has new ones too.
         var remoteRestart = remote.DataSection is { } data && _agentRemote is { } agentRemote
             && !string.Equals(data.IceUfrag, agentRemote.UsernameFragment, StringComparison.Ordinal);
         var ice = remoteRestart ? NewCredentials() : _currentLocal?.Ice ?? _agentLocal;
-        _lastAnswer = new LocalSdp(RTCSdpType.Answer, ++_sessionVersion, sections, setup, ice);
+        _lastAnswer = new LocalSdp(RTCSdpType.Answer, ++_sessionVersion, sections, setup, ice, LocalSctpPort(remote.DataSection?.SctpPort));
         return Result<string, RtcError>.Ok(Write(_lastAnswer));
+    }
+
+    // RFC 8841 §10.3: answer a change of port with a new port, and zero with zero.
+    private ushort LocalSctpPort(ushort? offeredPort)
+    {
+        if (offeredPort == 0)
+        {
+            return 0;
+        }
+
+        if (_sctpPorts is not { Local: > 0 } ports)
+        {
+            return 5000;
+        }
+
+        if (ports.Remote == 0 || (offeredPort is not null && offeredPort != ports.Remote))
+        {
+            return ports.Local == ushort.MaxValue ? (ushort)5000 : (ushort)(ports.Local + 1);
+        }
+
+        return ports.Local;
     }
 
     /// <summary><c>setLocalDescription()</c>. A null <paramref name="type"/> means the implicit form.</summary>
@@ -305,7 +328,7 @@ public sealed class RtcPeerConnection
                     return new RtcError("InvalidStateError", $"Cannot set a local offer in state {RtcStateNames.Of(SignalingState)}.");
                 }
 
-                if (sdp.Length == 0 && _lastOffer is null)
+                if (sdp.Length == 0 && (_lastOffer is null || _credentialsToReplace.Contains(_lastOffer.Ice)))
                 {
                     CreateOffer(iceRestart: false);
                 }
@@ -359,7 +382,7 @@ public sealed class RtcPeerConnection
                 StartGathering(answer);
                 if (_pendingRemote!.DataSection is { } remoteData && answer.DataMid is not null)
                 {
-                    StartTransport(isDtlsClient: string.Equals(answer.Setup, "active", StringComparison.Ordinal), remoteData);
+                    StartTransport(isDtlsClient: string.Equals(answer.Setup, "active", StringComparison.Ordinal), answer.SctpPort, remoteData);
                 }
 
                 CommitIce(answer, _pendingRemote!);
@@ -369,7 +392,6 @@ public sealed class RtcPeerConnection
                     _currentRemote = _pendingRemote;
                     _pendingLocal = null;
                     _pendingRemote = null;
-                    SetSignalingState(RtcSignalingState.Stable);
                     CompleteNegotiation();
                 }
                 else
@@ -412,6 +434,11 @@ public sealed class RtcPeerConnection
         }
 
         var data = parsed.Sections.Find(static s => s.IsDataChannel && s.Port != 0);
+        if (data is { SctpPort: null })
+        {
+            return new RtcError("OperationError", "The data channel section has no SCTP port.");
+        }
+
         if (data is not null && (data.IceUfrag is null || data.IcePassword is null || data.Fingerprint is null))
         {
             return new RtcError("OperationError", "The data channel section has no ICE credentials or DTLS fingerprint.");
@@ -438,6 +465,7 @@ public sealed class RtcPeerConnection
             }
 
             _pendingRemote = remote;
+            _lastAnswer = null;
             _loop.Post(() => _ice.SetRole(controlling: parsed.IceLite));
             if (data is not null)
             {
@@ -459,7 +487,7 @@ public sealed class RtcPeerConnection
         var local = _pendingLocal ?? _currentLocal;
         if (data is not null && local?.DataMid is not null)
         {
-            StartTransport(isDtlsClient: data.Setup == DtlsSetup.Passive, data);
+            StartTransport(isDtlsClient: data.Setup == DtlsSetup.Passive, local.SctpPort, data);
         }
 
         if (local is not null)
@@ -473,7 +501,6 @@ public sealed class RtcPeerConnection
             _currentLocal = _pendingLocal ?? _currentLocal;
             _pendingRemote = null;
             _pendingLocal = null;
-            SetSignalingState(RtcSignalingState.Stable);
             CompleteNegotiation();
         }
         else
@@ -600,7 +627,7 @@ public sealed class RtcPeerConnection
         }
 
         _channels.Add(channel);
-        if (_transportStarted && channel.Id is not null)
+        if (_sctpPorts is { Remote: > 0 } && channel.Id is not null)
         {
             Register(channel);
         }
@@ -826,10 +853,17 @@ public sealed class RtcPeerConnection
 
         _loop.Post(() =>
         {
-            _sctp?.Close();
-            _dtls?.Close();
-            _ice.Close();
-            _loop.Dispose();
+            using var loop = _loop;
+            using var releaseSockets = _releaseSockets;
+            try
+            {
+                _sctp?.Close();
+                _dtls?.Close();
+            }
+            finally
+            {
+                _ice.Close();
+            }
         });
     }
 
@@ -982,15 +1016,33 @@ public sealed class RtcPeerConnection
         });
     }
 
-    private void StartTransport(bool isDtlsClient, MediaSection remoteData)
+    private void StartTransport(bool isDtlsClient, ushort localPort, MediaSection remoteData)
     {
-        if (_transportStarted)
+        var remotePort = remoteData.SctpPort!.Value;
+        if (_sctpPorts == (localPort, remotePort))
         {
             return;
         }
 
-        _transportStarted = true;
-        _dtlsClient = isDtlsClient;
+        if (_sctpPorts is { Remote: > 0 } || remotePort == 0)
+        {
+            var previous = Sctp;
+            var channels = _channels.ToArray();
+            Post(() => FinishCloseLinks(previous, channels, null));
+            _loop.Post(() =>
+            {
+                _sctp?.Close();
+                _links.Clear();
+            });
+        }
+
+        if (_sctpPorts is not null && remotePort != 0)
+        {
+            Sctp = new RtcSctpTransport(_dtlsTransport);
+        }
+
+        _sctpPorts = (localPort, remotePort);
+        _dtlsClient ??= isDtlsClient;
         _dataNegotiated = true;
         // WebRTC "update the data max message size"; a remote size of 0 means no limit.
         var remoteMax = remoteData.MaxMessageSize ?? DefaultRemoteMaxMessageSize;
@@ -1000,11 +1052,17 @@ public sealed class RtcPeerConnection
         {
             sctpTransport.MaxMessageSize = _maxMessageSize;
         }
+
         foreach (var channel in _channels)
         {
-            if (channel.Id is null && channel.ReadyState == RTCDataChannelState.Connecting)
+            if (remotePort == 0 || channel.ReadyState != RTCDataChannelState.Connecting)
             {
-                if (FreeId(isDtlsClient) is not { } free)
+                continue;
+            }
+
+            if (channel.Id is null)
+            {
+                if (FreeId(_dtlsClient.Value) is not { } free)
                 {
                     Post(() => FinishClose(channel, new RtcFailure(RtcErrorDetail.DataChannelFailure, "No data channel id is free.")));
                     continue;
@@ -1013,16 +1071,15 @@ public sealed class RtcPeerConnection
                 channel.Id = free;
             }
 
-            if (channel.Id is not null)
-            {
-                Register(channel);
-            }
+            Register(channel);
         }
 
         var fingerprint = remoteData.Fingerprint!;
+        var transport = Sctp;
         _loop.Post(() =>
         {
-            _sctp = new SctpAssociation(_loop, packet => _dtls?.Send(packet))
+            _associationTransport = transport;
+            _sctp = remotePort == 0 ? null : new SctpAssociation(_loop, localPort, remotePort, packet => _dtls?.Send(packet))
             {
                 Established = OnSctpEstablished,
                 MessageReceived = OnSctpMessage,
@@ -1032,15 +1089,25 @@ public sealed class RtcPeerConnection
                 Aborted = (cause, message) => CloseLinks(new RtcFailure(RtcErrorDetail.SctpFailure, message) { SctpCauseCode = cause }),
                 ShutDown = () => CloseLinks(null),
             };
+            if (_dtls is not null)
+            {
+                if (_dtlsState == DtlsState.Connected)
+                {
+                    _sctp?.Start();
+                }
+
+                return;
+            }
+
             _dtls = new DtlsConnection(_loop, _certificate, isDtlsClient, fingerprint, packet => _ice.Send(packet))
             {
                 Connected = () =>
                 {
                     _dtlsState = DtlsState.Connected;
                     UpdateStates();
-                    _sctp.Start();
+                    _sctp?.Start();
                 },
-                ApplicationData = packet => _sctp.HandlePacket(packet),
+                ApplicationData = packet => _sctp?.HandlePacket(packet),
                 Closed = () =>
                 {
                     _dtlsState = DtlsState.Closed;
@@ -1291,9 +1358,10 @@ public sealed class RtcPeerConnection
     private void OnSctpEstablished()
     {
         var maxChannels = _sctp!.NegotiatedStreams;
+        var transport = _associationTransport;
         Post(() =>
         {
-            if (Sctp is { } transport)
+            if (transport is not null && Sctp == transport)
             {
                 transport.MaxChannels = maxChannels;
                 transport.State = RTCSctpTransportState.Connected;
@@ -1488,22 +1556,32 @@ public sealed class RtcPeerConnection
     private void CloseLinks(RtcFailure? failure)
     {
         _links.Clear();
+        var transport = _associationTransport;
         Post(() =>
         {
-            foreach (var channel in _channels)
+            // SCTP ABORT and DTLS close_notify can both report the same shutdown.
+            if (Sctp == transport && transport is { State: not RTCSctpTransportState.Closed })
             {
-                FinishClose(channel, failure);
-            }
-
-            if (Sctp is { State: not RTCSctpTransportState.Closed } transport)
-            {
-                transport.State = RTCSctpTransportState.Closed;
-                _dispatch(new RtcPeerEvent.SctpStateChanged(transport));
+                FinishCloseLinks(transport, _channels.ToArray(), failure);
             }
         });
     }
 
     // Script thread.
+
+    private void FinishCloseLinks(RtcSctpTransport? transport, RtcDataChannel[] channels, RtcFailure? failure)
+    {
+        foreach (var channel in channels)
+        {
+            FinishClose(channel, failure);
+        }
+
+        if (transport is { State: not RTCSctpTransportState.Closed })
+        {
+            transport.State = RTCSctpTransportState.Closed;
+            _dispatch(new RtcPeerEvent.SctpStateChanged(transport));
+        }
+    }
 
     /// <summary>WebRTC "announce the data channel as closed", or with a data-channel-failure,
     /// "error on creating data channels".</summary>
@@ -1608,6 +1686,9 @@ public sealed class RtcPeerConnection
     /// <summary>The steps of setting an answer that make the signaling state stable.</summary>
     private void CompleteNegotiation()
     {
+        _lastOffer = null;
+        _lastAnswer = null;
+        SetSignalingState(RtcSignalingState.Stable);
         if (_credentialsToReplace.Count > 0 && _currentLocal is { } current && !_credentialsToReplace.Contains(current.Ice))
         {
             _credentialsToReplace.Clear();
@@ -1696,7 +1777,7 @@ public sealed class RtcPeerConnection
 
     private string Write(LocalSdp description) =>
         SessionDescriptionWriter.Write(_sessionId, description.Version, description.Sections, description.Ice.UsernameFragment, description.Ice.Password,
-            _certificate.Sha256Fingerprint, description.Setup, _gatheringStarted && description.Ice == _gatheringCredentials ? _localCandidates : [],
+            _certificate.Sha256Fingerprint, description.Setup, description.SctpPort, _gatheringStarted && description.Ice == _gatheringCredentials ? _localCandidates : [],
             _gatheringComplete && description.Ice == _gatheringCredentials);
 
     // Applications often round-trip SDP through JSON or text areas, which can
@@ -1705,7 +1786,7 @@ public sealed class RtcPeerConnection
 
     private static RtcError Closed() => new("InvalidStateError", "The RTCPeerConnection is closed.");
 
-    private sealed record LocalSdp(RTCSdpType Type, ulong Version, List<SessionDescriptionWriter.Section> Sections, string Setup, RtcIceParameters Ice)
+    private sealed record LocalSdp(RTCSdpType Type, ulong Version, List<SessionDescriptionWriter.Section> Sections, string Setup, RtcIceParameters Ice, ushort SctpPort)
     {
         public string? DataMid => Sections.Find(static s => s.Rejected is null)?.Mid;
 
