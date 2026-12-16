@@ -81,7 +81,8 @@ internal static partial class EncryptedMediaBindings
             SessionId = Guid.NewGuid().ToString("N");
             _state = SessionState.Callable;
             PopoverBindings.QueueTask(realm, () => DispatchEvent(new MessageEvent("message", default, "license-request",
-                JsValue.Object(ArrayBufferCtor.FromOwnedBytes(realm, request))) { IsTrusted = true }));
+                JsValue.Object(ArrayBufferCtor.FromOwnedBytes(realm, request)))
+            { IsTrusted = true }));
             return JsValue.Undefined;
         }
 

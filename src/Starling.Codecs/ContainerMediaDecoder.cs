@@ -25,13 +25,22 @@ public static class ContainerMediaDecoder
     private static readonly MediaEngine Engine = new MediaEngineBuilder()
         .AddContainer(new MatroskaReaderFactory(new MatroskaReadOptions
         {
-            MaxMetadataBytes = 16 << 20, MaxIndexBytes = 64 << 20, MaxTracks = 128, MaxBlocks = 1_000_000,
-            MaxFrameBytes = 64 << 20, MaxElements = 2_000_000, MaxPacketsPerTrack = 1_000_000,
+            MaxMetadataBytes = 16 << 20,
+            MaxIndexBytes = 64 << 20,
+            MaxTracks = 128,
+            MaxBlocks = 1_000_000,
+            MaxFrameBytes = 64 << 20,
+            MaxElements = 2_000_000,
+            MaxPacketsPerTrack = 1_000_000,
         }))
         .AddContainer(new Mp4ReaderFactory(new Mp4ReadOptions
         {
-            TimestampMode = Mp4TimestampMode.LinearMovie, MaxMetadataBytes = 32 << 20, MaxTracks = 128,
-            MaxBoxes = 1_000_000, MaxSamplesPerTrack = 1_000_000, MaxEditsPerTrack = 4096,
+            TimestampMode = Mp4TimestampMode.LinearMovie,
+            MaxMetadataBytes = 32 << 20,
+            MaxTracks = 128,
+            MaxBoxes = 1_000_000,
+            MaxSamplesPerTrack = 1_000_000,
+            MaxEditsPerTrack = 4096,
         }))
         .AddVideoDecoder(new Vp9DecoderFactory())
         .AddVideoDecoder(new H264DecoderFactory())

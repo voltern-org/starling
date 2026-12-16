@@ -111,7 +111,7 @@ internal static partial class MediaSourceBindings
                 WorkerSources.GetOrCreateValue(realm).Add(source);
                 return source;
             }
-            : () => new MediaSource(WindowBinding.AssociatedDocument(realm), CreateDecoder) { DecodeContainer = DecodeContainer };
+    : () => new MediaSource(WindowBinding.AssociatedDocument(realm), CreateDecoder) { DecodeContainer = DecodeContainer };
 
     private static (DecodedAudio? Audio, DecodedVideo? Video) DecodeContainer(byte[] bytes)
     {

@@ -19,7 +19,9 @@ internal sealed class ContainerPlayback(bool corsSameOrigin, bool hasAudio, Acti
 
     private readonly Channel<double> _positions = Channel.CreateBounded<double>(new BoundedChannelOptions(1)
     {
-        FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true,
+        FullMode = BoundedChannelFullMode.DropOldest,
+        SingleReader = true,
+        SingleWriter = true,
     });
     private Window? _pending;
     private Window? _current;
