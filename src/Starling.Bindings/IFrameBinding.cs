@@ -62,6 +62,64 @@ public static partial class IFrameBinding
     internal static void RegisterWindowFactory(JsRealm realm, Func<BrowsingContext, JsRuntime> create) =>
         WindowFactories.AddOrUpdate(realm, create);
 
+    public sealed record PendingSheet(Task Fetch, Action Apply, bool BlocksScripts);
+
+    public sealed class FrameResources(Func<Element, CancellationToken, PendingSheet?> startSheet, Func<Action, bool> delayImages)
+    {
+        private readonly List<PendingSheet> _sheets = [];
+
+        public bool HasPendingSheets => _sheets.Count != 0;
+
+        internal bool DelayImages(Action resume) => delayImages(resume);
+
+        internal void StartSheet(Element element, CancellationToken ct)
+        {
+            if (startSheet(element, ct) is { } sheet)
+            {
+                _sheets.Add(sheet);
+            }
+        }
+
+        // HTML §4.2.7: only sheets the parser has reached can block a script. Apply them on the page thread.
+        internal PendingSheet? ApplyReadySheets(bool blockingOnly)
+        {
+            for (var i = 0; i < _sheets.Count;)
+            {
+                var sheet = _sheets[i];
+                if (blockingOnly && !sheet.BlocksScripts)
+                {
+                    i++;
+                    continue;
+                }
+
+                if (!sheet.Fetch.IsCompleted)
+                {
+                    return sheet;
+                }
+
+                _sheets.RemoveAt(i);
+                if (sheet.Fetch.IsCompletedSuccessfully)
+                {
+                    sheet.Apply();
+                }
+            }
+
+            return null;
+        }
+    }
+
+    // HTML §4.2.7 checks the immediate container, not every ancestor. Top-level sheets settle before parsing frames.
+    private static PendingSheet? BlockingSheet(BrowsingContext ctx)
+    {
+        if (ctx.Resources?.ApplyReadySheets(blockingOnly: true) is { } pending)
+        {
+            return pending;
+        }
+
+        return ctx.Frame.OwnerDocument is { } owner && FrameContext.FrameOf(owner) is { } container
+            ? TryGetContext(container)?.Resources?.ApplyReadySheets(blockingOnly: true) : null;
+    }
+
     /// <summary>Per-iframe nested browsing context. Holds the nested document
     /// (always) and the nested runtime + window object (lazily, on first
     /// <c>contentWindow</c> read or src load).</summary>
@@ -78,6 +136,7 @@ public static partial class IFrameBinding
         public JsRuntime? Runtime { get; internal set; }
         public JsObject? WindowObject => Runtime?.Global;
         public string DocumentUrl => Context.DocumentUrl;
+        public FrameResources? Resources { get; set; }
 
         internal BrowsingContext(FrameContext context)
         {
@@ -287,6 +346,7 @@ public static partial class IFrameBinding
         WindowBinding.DeactivateDocument(ctx.Document);
         EndWindows(ctx.Document, ctx);
 
+        ctx.Resources = null;
         ctx.Context.Replace(doc, url, sandboxingFlags, opaqueOrigin);
         if (ctx.Frame.LocalName == "object")
         {
@@ -561,6 +621,8 @@ public static partial class IFrameBinding
         // while that task waits in the queue.
         var pending = parentRuntime is null ? null : FetchBinding.TrackLoadWork(parentRuntime);
         var loadDelay = parentRuntime is null ? null : FetchBinding.DelayLoad(parentRuntime);
+        // A removed window cannot run a parser continuation to release its parent's load.
+        var release = loadDelay is null ? default : token.Register(loadDelay.Dispose);
         var load = Task.Run(async () =>
         {
             using var pendingFetch = pending;
@@ -602,6 +664,7 @@ public static partial class IFrameBinding
                     }
                     finally
                     {
+                        release.Dispose();
                         loadDelay?.Dispose();
                     }
 
@@ -822,34 +885,57 @@ public static partial class IFrameBinding
             // a module script whose graph is still loading, holds the scripts
             // after it, and the load, until the event loop runs it.
             session.SetDocumentReadiness(DocumentReadyState.Interactive);
-            RunFrameScriptsInOrder(ctx, parent, url, session, afterParsing, 0, lifetime, () =>
+            void RunDeferred()
+            {
+                if (afterParsing.Count != 0 && BlockingSheet(ctx) is { } pending)
+                {
+                    session.RunAfterFetch(pending.Fetch, RunDeferred);
+                    return;
+                }
+
+                RunFrameScriptsInOrder(ctx, parent, url, session, afterParsing, 0, lifetime, RunAsyncScripts);
+            }
+
+            void RunAsyncScripts()
             {
                 session.FireDomContentLoaded();
-                RunFrameScriptsInOrder(ctx, parent, url, session, asSoonAsPossible, 0, lifetime, () =>
-                {
-                    void FireFrameLoad()
-                    {
-                        session.SetDocumentReadiness(DocumentReadyState.Complete);
-                        session.FireLoad();
-                        loaded();
-                    }
+                RunFrameScriptsInOrder(ctx, parent, url, session, asSoonAsPossible, 0, lifetime, TryLoad);
+            }
 
-                    // §13.2.7 step 7: load waits until nothing delays it, such as a media element without its
-                    // first data. The media host resumes from its own pump, so the load runs as a task of the
-                    // frame's window. A window no session pumps any more still ends the container's wait.
-                    var realm = ctx.Runtime!.Realm;
-                    if (!HtmlMediaElements.DelayLoadEvent(ctx.Document, () =>
-                        {
-                            if (!WindowEventLoop.TryPost(realm, FireFrameLoad))
-                            {
-                                loaded();
-                            }
-                        }))
-                    {
-                        FireFrameLoad();
-                    }
-                });
-            });
+            var realm = ctx.Runtime!.Realm;
+            void Resume()
+            {
+                if (!WindowEventLoop.TryPost(realm, TryLoad))
+                {
+                    loaded();
+                }
+            }
+
+            // §13.2.7: a completion listener can start another load. Recheck every delay on resumption.
+            void TryLoad()
+            {
+                if (lifetime.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (ctx.Resources?.ApplyReadySheets(blockingOnly: false) is { } pending)
+                {
+                    session.RunAfterFetch(pending.Fetch, TryLoad);
+                    return;
+                }
+
+                if (ctx.Resources?.DelayImages(Resume) == true || HtmlMediaElements.DelayLoadEvent(ctx.Document, Resume))
+                {
+                    return;
+                }
+
+                session.SetDocumentReadiness(DocumentReadyState.Complete);
+                session.FireLoad();
+                loaded();
+            }
+
+            RunDeferred();
         });
     }
 
@@ -886,42 +972,47 @@ public static partial class IFrameBinding
         BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session,
         List<Element> afterParsing, List<Element> asSoonAsPossible, CancellationToken ct, Action then)
     {
-        // HTML "prepare the script element": a script of a document whose scripting is
-        // disabled is not fetched or run.
-        if (ctx.Runtime is null || DocumentSandboxing.ScriptingDisabled(ctx.Document))
+        if (ctx.Runtime is null)
         {
             then();
             return;
         }
 
         // A snapshot: the scripts run while the walk goes on and may change the tree.
-        var scripts = new List<Element>();
-        foreach (var node in ctx.Document.Descendants())
+        var scripting = !DocumentSandboxing.ScriptingDisabled(ctx.Document);
+        var elements = new List<Element>();
+        foreach (var element in ctx.Document.DescendantElements())
         {
-            if (node is Element { LocalName: "script" } script)
+            if (scripting && element.LocalName == "script")
             {
-                scripts.Add(script);
+                elements.Add(element);
+                if (session is not null)
+                {
+                    StartFrameScript(ctx, parent, frameUrl, element, ct);
+                }
+            }
+            else if (session is not null && element.LocalName is "link" or "style")
+            {
+                elements.Add(element);
             }
         }
 
-        if (session is not null)
-        {
-            foreach (var sc in scripts)
-            {
-                StartFrameScript(ctx, parent, frameUrl, sc, ct);
-            }
-        }
-
-        ParseFrameScripts(ctx, parent, frameUrl, session, scripts, 0, afterParsing, asSoonAsPossible, ct, then);
+        ParseFrameScripts(ctx, parent, frameUrl, session, elements, 0, afterParsing, asSoonAsPossible, ct, then);
     }
 
     private static void ParseFrameScripts(
-        BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session, List<Element> scripts,
+        BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session, List<Element> elements,
         int index, List<Element> afterParsing, List<Element> asSoonAsPossible, CancellationToken ct, Action then)
     {
-        for (; index < scripts.Count; index++)
+        for (; index < elements.Count; index++)
         {
-            var sc = scripts[index];
+            var sc = elements[index];
+            if (sc.LocalName is "link" or "style")
+            {
+                ctx.Resources?.StartSheet(sc, ct);
+                continue;
+            }
+
             var kind = ScriptElementType.KindOf(sc);
             if (kind == ScriptElementKind.None || sc.ScriptAlreadyStarted)
             {
@@ -941,12 +1032,23 @@ public static partial class IFrameBinding
                 continue;
             }
 
-            sc.ScriptAlreadyStarted = true;
             // Without a session modules cannot run, so a nomodule fallback still does.
             if (ScriptElementType.StopsAfterStart(sc, kind) && (session is not null || !sc.HasAttribute("nomodule")))
             {
+                sc.ScriptAlreadyStarted = true;
                 continue;
             }
+
+            if (session is not null && kind == ScriptElementKind.Classic && !(hasSrc && (sc.HasAttribute("async") || sc.HasAttribute("defer")))
+                && BlockingSheet(ctx) is { } pending)
+            {
+                var waiting = index;
+                session.RunAfterFetch(pending.Fetch, () =>
+                    ParseFrameScripts(ctx, parent, frameUrl, session, elements, waiting, afterParsing, asSoonAsPossible, ct, then));
+                return;
+            }
+
+            sc.ScriptAlreadyStarted = true;
 
             if (kind == ScriptElementKind.Module)
             {
@@ -973,7 +1075,7 @@ public static partial class IFrameBinding
                 session.RunAfterFetch(fetch, () =>
                 {
                     _ = RunFrameScript(ctx, parent, frameUrl, session, sc, ct);
-                    ParseFrameScripts(ctx, parent, frameUrl, session, scripts, next, afterParsing, asSoonAsPossible, ct, then);
+                    ParseFrameScripts(ctx, parent, frameUrl, session, elements, next, afterParsing, asSoonAsPossible, ct, then);
                 });
                 return;
             }

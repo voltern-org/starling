@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Starling.Bindings;
 using Starling.Common.Diagnostics;
 using Starling.Common.Image;
+using Starling.Css.Cssom;
 using Starling.Css.FontLoading;
 using Starling.Dom;
 using Starling.Net;
@@ -131,7 +132,7 @@ public sealed partial class StarlingEngine
             var worked = false;
             foreach (var frame in Snapshot())
             {
-                worked |= frame.Live.Pump(fire, nearViewport: null);
+                worked |= frame.Pump(fire);
             }
 
             return worked;
@@ -318,6 +319,7 @@ public sealed partial class StarlingEngine
 
                 frame?.Dispose();
                 frame = new LiveFrame(this, element, context.Document, url);
+                context.Resources = frame.Resources;
                 _frames[element] = frame;
                 return frame;
             }
@@ -428,6 +430,7 @@ public sealed partial class StarlingEngine
             private readonly BoxLayoutHost _layout;
             private Starling.Layout.Incremental.LayoutSession? _layoutSession;
             private Task? _load;
+            private Action? _imagesReady;
             private int _loadedCount;
             private (int Version, int Width, int Height, ScrollbarMode Scrollbars, DocumentImage Image)? _painted;
 
@@ -457,6 +460,7 @@ public sealed partial class StarlingEngine
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
                     engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1, owner._pixels), owner._pixels);
                 _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client);
+                Resources = new IFrameBinding.FrameResources(StartSheet, DelayImages);
                 _webFonts = new FontFaceRegistry();
                 _webFonts.Track(document.Fonts);
                 _fontFaces = new FontFaceFetcher(engine._loggerFactory, owner._http, client);
@@ -534,6 +538,73 @@ public sealed partial class StarlingEngine
 
             public ImageFetcher.LiveImages Live { get; }
 
+            public IFrameBinding.FrameResources Resources { get; }
+
+            private bool DelayImages(Action resume)
+            {
+                if (!Live.ImagesDelayLoad)
+                {
+                    return false;
+                }
+
+                _imagesReady = resume;
+                return true;
+            }
+
+            public bool Pump(Action<Element, string> fire)
+            {
+                var worked = Live.Pump(fire, nearViewport: null);
+                if (_imagesReady is { } resume && !Live.ImagesDelayLoad)
+                {
+                    _imagesReady = null;
+                    resume();
+                    return true;
+                }
+
+                return worked;
+            }
+
+            private IFrameBinding.PendingSheet? StartSheet(Element element, CancellationToken ct)
+            {
+                if (!element.IsConnected || element.HasAttribute("disabled"))
+                {
+                    return null;
+                }
+
+                bool BlocksScripts() => !LinkResourceLoader.HasRelToken(element, "alternate")
+                    && (element.GetAttribute("media") is not { Length: > 0 } query || ImageFetcher.LiveImages.MatchesMedia(query, Media()));
+
+                if (element.LocalName == "style")
+                {
+                    if (element.Sheet is not { } inline || Document.BaseUrl is not { } baseUrl
+                        || !CssImportLoader.LeadingImports(inline.CascadeSheet).Any())
+                    {
+                        return null;
+                    }
+
+                    var imports = _stylesheets.Imports.LoadAsync(inline.CascadeSheet, baseUrl, ct);
+                    return new(imports, () => CssImportLoader.Attach(inline, imports.Result), BlocksScripts());
+                }
+
+                if (_stylesheets.TryGetSheetUrl(element) is not { } url)
+                {
+                    return null;
+                }
+
+                var fetch = _stylesheets.LoadLinkSheetAsync(url, element, ct);
+                return new(fetch, () =>
+                {
+                    if (element.IsConnected && fetch.Result is { } loaded && _stylesheets.TryGetSheetUrl(element) == url)
+                    {
+                        DocumentStyleSheets.SetLinkSheet(element, loaded.Fetched.Sheet, url.ToString(), loaded.Fetched.CorsSameOrigin);
+                        if (element.Sheet is { } sheet)
+                        {
+                            CssImportLoader.Attach(sheet, loaded.Imports);
+                        }
+                    }
+                }, BlocksScripts());
+            }
+
             public int ContentVersion => HashCode.Combine(
                 Document.LayoutInvalidationVersion,
                 Document.StyleSheetVersion,
@@ -550,6 +621,12 @@ public sealed partial class StarlingEngine
             /// <summary>Starts the initial resource pass once. The page loop handles later image changes.</summary>
             public Task LoadAsync(CancellationToken ct)
             {
+                // The parser owns its links until it reaches the end. A paint must not expose later sheets early.
+                if (Resources.HasPendingSheets || (_container is not null && Document.ReadyState == DocumentReadyState.Loading))
+                {
+                    return Task.CompletedTask;
+                }
+
                 lock (_loadLock)
                 {
                     return _load ??= LoadCoreAsync(ct);

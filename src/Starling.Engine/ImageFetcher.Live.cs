@@ -110,6 +110,9 @@ internal sealed partial class ImageFetcher
             _environment = new ImageEnvironment(SelectSource, ResolveUrl);
         }
 
+        public bool ImagesDelayLoad => _scheduled.Count > 0
+            || _inFlight.Exists(static load => HtmlImageElements.IsActive(load.Request) && !IsLazy(load.Request.Element));
+
         /// <summary>True while an update waits to run or a fetch that holds the
         /// load event is in flight. Deferred lazy images do not count.</summary>
         public bool HasPendingWork => !_detached
@@ -458,7 +461,7 @@ internal sealed partial class ImageFetcher
             return selected.Length == 0 ? null : new ImageSourceSelection(selected, selectedDensity);
         }
 
-        private static bool MatchesMedia(string query, MediaContext? media)
+        internal static bool MatchesMedia(string query, MediaContext? media)
         {
             if (media is null)
             {

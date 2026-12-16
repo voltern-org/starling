@@ -40,8 +40,6 @@ internal sealed class LinkResourceLoader
     /// aborts the fetches when the sheet leaves the document.</summary>
     private sealed record ImportLoad(CssomStyleSheet Sheet, Task<LoadedImports> Fetch, CancellationTokenSource Cancel);
 
-    private sealed record LoadedLinkSheet(FetchedSheet Fetched, LoadedImports Imports);
-
     // Fetch destinations the `as` attribute maps to a state. A value outside
     // this set maps to no state, which modulepreload treats as "script".
     private static readonly FrozenSet<string> Destinations = FrozenSet.ToFrozenSet(
@@ -422,7 +420,7 @@ internal sealed class LinkResourceLoader
             // subresources, the imported sheets. A failed import does not fail
             // the link, as CSSOM gives it no effect on the importing sheet.
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(FetchToken);
-            var sheetFetch = LoadLinkSheetAsync(sheetUrl, SubresourceFetch.ModeOf(link), link, cancel.Token);
+            var sheetFetch = _stylesheets.LoadLinkSheetAsync(sheetUrl, link, cancel.Token);
             return new Request(link, sheetFetch, () =>
             {
                 var loaded = sheetFetch.IsCompletedSuccessfully ? sheetFetch.Result : null;
@@ -524,18 +522,6 @@ internal sealed class LinkResourceLoader
         var fetched = await GuardedFetch.FetchSubresourceAsync(() => _http, url, SubresourceFetch.ClientFor(_client, link), cors, "*/*",
             SubresourceFetch.MetadataOf(link, PreloadDestination(destination)), RequestCache.Default, FetchToken).ConfigureAwait(false);
         return fetched.IsOk;
-    }
-
-    private async Task<LoadedLinkSheet?> LoadLinkSheetAsync(StarlingUrl sheetUrl, CorsSettings mode, Element link, CancellationToken ct)
-    {
-        var fetched = await _stylesheets.FetchSheetAsync(sheetUrl, mode, link, ct).ConfigureAwait(false);
-        if (fetched is null)
-        {
-            return null;
-        }
-
-        var imports = await _stylesheets.Imports.LoadAsync(fetched.Sheet, fetched.Url, ct).ConfigureAwait(false);
-        return new LoadedLinkSheet(fetched, imports);
     }
 
     // Starts the imports of sheets that gained import rules since they loaded:
@@ -663,7 +649,7 @@ internal sealed class LinkResourceLoader
         _session.DispatchEvent(request.Link, new Event(request.Complete() ? "load" : "error"));
     }
 
-    private static bool HasRelToken(Element link, string token)
+    internal static bool HasRelToken(Element link, string token)
     {
         foreach (var part in (link.GetAttribute("rel") ?? "").Split(
             [' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries))

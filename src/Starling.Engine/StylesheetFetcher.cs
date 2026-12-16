@@ -203,9 +203,20 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         return false;
     }
 
-    /// <summary>Fetches and parses the sheet at <paramref name="url"/>, or
-    /// returns null on a network error, a non-2xx response or an unsupported
-    /// scheme.</summary>
+    internal sealed record LoadedLinkSheet(FetchedSheet Fetched, LoadedImports Imports);
+
+    internal async Task<LoadedLinkSheet?> LoadLinkSheetAsync(StarlingUrl url, Element link, CancellationToken ct)
+    {
+        var fetched = await FetchSheetAsync(url, SubresourceFetch.ModeOf(link), link, ct).ConfigureAwait(false);
+        if (fetched is null)
+        {
+            return null;
+        }
+
+        var imports = await Imports.LoadAsync(fetched.Sheet, fetched.Url, ct).ConfigureAwait(false);
+        return new LoadedLinkSheet(fetched, imports);
+    }
+
     /// <summary>Fetches and parses the sheet at <paramref name="url"/> with the
     /// CORS settings <paramref name="mode"/>. Null when it cannot be fetched.</summary>
     internal Task<FetchedSheet?> FetchSheetAsync(StarlingUrl url, CorsSettings mode, Element link, CancellationToken ct) =>
