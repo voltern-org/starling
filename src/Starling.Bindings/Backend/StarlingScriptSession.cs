@@ -337,6 +337,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         }, _runtime.SourceCache, this);
         _frames.Add(frame);
         context.Document.ResourceAttributeChanged = DocumentReferrers.MetaAttributeChanged;
+        context.Resources?.AttachLinks(frame, _options.Fetcher);
         return frame._runtime;
     }
 

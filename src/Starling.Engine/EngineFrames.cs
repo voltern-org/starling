@@ -120,6 +120,10 @@ public sealed partial class StarlingEngine
                 {
                     loads.Add(frame.LoadAsync(CancellationToken.None));
                     loads.Add(frame.Live.WhenFetchesSettle());
+                    if (frame.Links is { } links)
+                    {
+                        loads.Add(links.WhenFetchesSettle());
+                    }
                 }
             }
 
@@ -151,7 +155,7 @@ public sealed partial class StarlingEngine
             return changed;
         }
 
-        public bool HasPendingWork => Any(static frame => frame.Live.HasPendingWork);
+        public bool HasPendingWork => Any(static frame => frame.Live.HasPendingWork || frame.Links?.HasPendingFetches == true);
 
         /// <summary>True while a frame document's media fetch streams to an element before its
         /// <c>canplaythrough</c>.</summary>
@@ -162,6 +166,7 @@ public sealed partial class StarlingEngine
             foreach (var frame in Snapshot())
             {
                 frame.Live.CancelInFlight();
+                frame.Links?.CancelInFlight();
             }
         }
 
@@ -430,7 +435,7 @@ public sealed partial class StarlingEngine
             private readonly BoxLayoutHost _layout;
             private Starling.Layout.Incremental.LayoutSession? _layoutSession;
             private Task? _load;
-            private Action? _imagesReady;
+            private Action? _resourcesReady;
             private int _loadedCount;
             private (int Version, int Width, int Height, ScrollbarMode Scrollbars, DocumentImage Image)? _painted;
 
@@ -460,7 +465,12 @@ public sealed partial class StarlingEngine
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
                     engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1, owner._pixels), owner._pixels);
                 _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client);
-                Resources = new IFrameBinding.FrameResources(StartSheet, DelayImages);
+                Resources = new IFrameBinding.FrameResources(StartSheet, DelayLoad, (session, fetchScript, ct) =>
+                {
+                    Links = new LinkResourceLoader(_stylesheets, fetchScript, owner._http, client, session, owner._options.WorkQueued, ct);
+                    document.NodeConnected += Links.OnConnected;
+                    document.ResourceAttributeChanged += Links.OnAttributeChanged;
+                });
                 _webFonts = new FontFaceRegistry();
                 _webFonts.Track(document.Fonts);
                 _fontFaces = new FontFaceFetcher(engine._loggerFactory, owner._http, client);
@@ -540,23 +550,28 @@ public sealed partial class StarlingEngine
 
             public IFrameBinding.FrameResources Resources { get; }
 
-            private bool DelayImages(Action resume)
+            public LinkResourceLoader? Links { get; private set; }
+
+            private bool DelaysLoad => Live.ImagesDelayLoad || Links?.HasPendingFetches == true;
+
+            private bool DelayLoad(Action resume)
             {
-                if (!Live.ImagesDelayLoad)
+                if (!DelaysLoad)
                 {
                     return false;
                 }
 
-                _imagesReady = resume;
+                _resourcesReady = resume;
                 return true;
             }
 
             public bool Pump(Action<Element, string> fire)
             {
-                var worked = Live.Pump(fire, nearViewport: null);
-                if (_imagesReady is { } resume && !Live.ImagesDelayLoad)
+                var worked = Links?.CompleteFinished() == true;
+                worked |= Live.Pump(fire, nearViewport: null);
+                if (_resourcesReady is { } resume && !DelaysLoad)
                 {
-                    _imagesReady = null;
+                    _resourcesReady = null;
                     resume();
                     return true;
                 }
@@ -618,7 +633,7 @@ public sealed partial class StarlingEngine
 
             public void AddNestedDocuments(List<Document> documents) => _images.Frames?.AddDocuments(documents);
 
-            /// <summary>Starts the initial resource pass once. The page loop handles later image changes.</summary>
+            /// <summary>Starts the initial resource pass once. The page loop handles later image and link changes.</summary>
             public Task LoadAsync(CancellationToken ct)
             {
                 // The parser owns its links until it reaches the end. A paint must not expose later sheets early.
@@ -641,7 +656,12 @@ public sealed partial class StarlingEngine
                 {
                     async Task FetchSheetsThenFontsAsync()
                     {
-                        await _stylesheets.FetchAllAsync(Document, ct).ConfigureAwait(false);
+                        // A scripted frame already processes parser sheets and live links on the page thread.
+                        if (Links is null)
+                        {
+                            await _stylesheets.FetchAllAsync(Document, ct).ConfigureAwait(false);
+                        }
+
                         var outcomes = await _fontFaces
                             .FetchAllAsync(_owner._engine.EnumerateAuthorSheets(Document, _stylesheets), Document.Fonts.Media, _webFonts, _owner._engine.FontUsesOf(Document, _stylesheets, options), ct)
                             .ConfigureAwait(false);
@@ -704,6 +724,13 @@ public sealed partial class StarlingEngine
                 // Script can outlive the frame. Stop scheduling loads before cancelling in-flight requests.
                 _layout.Detach();
                 Live.Detach();
+                if (Links is { } links)
+                {
+                    Document.NodeConnected -= links.OnConnected;
+                    Document.ResourceAttributeChanged -= links.OnAttributeChanged;
+                    links.Stop();
+                }
+
                 _painted?.Image.Dispose();
                 _images.Dispose();
                 _stylesheets.Dispose();

@@ -64,13 +64,18 @@ public static partial class IFrameBinding
 
     public sealed record PendingSheet(Task Fetch, Action Apply, bool BlocksScripts);
 
-    public sealed class FrameResources(Func<Element, CancellationToken, PendingSheet?> startSheet, Func<Action, bool> delayImages)
+    public sealed class FrameResources(
+        Func<Element, CancellationToken, PendingSheet?> startSheet, Func<Action, bool> delayLoad,
+        Action<Js.Hosting.IScriptSession, Js.Hosting.ScriptFetcherDelegate, CancellationToken> attachLinks)
     {
         private readonly List<PendingSheet> _sheets = [];
 
         public bool HasPendingSheets => _sheets.Count != 0;
 
-        internal bool DelayImages(Action resume) => delayImages(resume);
+        internal void AttachLinks(Backend.StarlingScriptSession session, Js.Hosting.ScriptFetcherDelegate fetcher) =>
+            attachLinks(session, fetcher, session.Lifetime);
+
+        internal bool DelayLoad(Action resume) => delayLoad(resume);
 
         internal void StartSheet(Element element, CancellationToken ct)
         {
@@ -925,7 +930,7 @@ public static partial class IFrameBinding
                     return;
                 }
 
-                if (ctx.Resources?.DelayImages(Resume) == true || HtmlMediaElements.DelayLoadEvent(ctx.Document, Resume))
+                if (ctx.Resources?.DelayLoad(Resume) == true || HtmlMediaElements.DelayLoadEvent(ctx.Document, Resume))
                 {
                     return;
                 }

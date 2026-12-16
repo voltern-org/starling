@@ -59,7 +59,7 @@ internal sealed class LinkResourceLoader
 
 
     private readonly StylesheetFetcher _stylesheets;
-    private readonly ScriptFetcher _scripts;
+    private readonly ScriptFetcherDelegate _fetchScript;
     private readonly StarlingHttpClient _http;
     private readonly FetchClient _client;
     private readonly IScriptSession _session;
@@ -90,12 +90,12 @@ internal sealed class LinkResourceLoader
     private readonly Action? _workQueued;
 
     public LinkResourceLoader(
-        StylesheetFetcher stylesheets, ScriptFetcher scripts, StarlingHttpClient http, FetchClient client, IScriptSession session,
+        StylesheetFetcher stylesheets, ScriptFetcherDelegate fetchScript, StarlingHttpClient http, FetchClient client, IScriptSession session,
         Action? workQueued, CancellationToken ct)
     {
         _workQueued = workQueued;
         _stylesheets = stylesheets;
-        _scripts = scripts;
+        _fetchScript = fetchScript;
         _http = http;
         _client = client;
         _session = session;
@@ -459,7 +459,7 @@ internal sealed class LinkResourceLoader
             return null;
         }
 
-        var moduleFetch = _scripts.FetchSourceAsync(
+        var moduleFetch = _fetchScript(
             url, SubresourceFetch.ModeOf(link) is CorsSettings.UseCredentials ? CorsSettings.UseCredentials : CorsSettings.Anonymous,
             SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp,
             Js.Hosting.DocumentReferrers.ForElement(link), _client.LocalFiles, FetchToken);
@@ -481,7 +481,7 @@ internal sealed class LinkResourceLoader
         var fetch = asValue.ToLowerInvariant() switch
         {
             "style" => Succeeded(_stylesheets.FetchSheetAsync(url, SubresourceFetch.ModeOf(link), link, FetchToken)),
-            "script" => Succeeded(_scripts.FetchSourceAsync(url, SubresourceFetch.ModeOf(link),
+            "script" => Succeeded(_fetchScript(url, SubresourceFetch.ModeOf(link),
                 SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp,
                 Js.Hosting.DocumentReferrers.ForElement(link), _client.LocalFiles, FetchToken)),
             var destination => FetchPreloadAsync(url, destination, SubresourceFetch.ModeOf(link), link),
@@ -528,7 +528,14 @@ internal sealed class LinkResourceLoader
     // an inserted or changed <style>, or insertRule. Runs on the script thread.
     private void StartImports()
     {
-        if (_document is not { } document || document.MutationVersion == _scannedVersion)
+        // A frame parser owns its inline imports. Its live links still need cancellation.
+        if (_document is not { } document)
+        {
+            AbortDisconnectedLinks();
+            return;
+        }
+
+        if (document.MutationVersion == _scannedVersion)
         {
             return;
         }

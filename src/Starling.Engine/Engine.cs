@@ -1991,7 +1991,7 @@ public sealed partial class StarlingEngine
         var session = new ScriptSession
         {
             Session = inner,
-            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, scriptFetcher.Client with { Url = baseUrl, Origin = windowState.Origin }, inner, workQueued, ct),
+            Links = new LinkResourceLoader(stylesheets, scriptFetcher.FetchSourceAsync, http, scriptFetcher.Client with { Url = baseUrl, Origin = windowState.Origin }, inner, workQueued, ct),
             Document = document,
             BaseUrl = baseUrl,
             Fetcher = scriptFetcher,
