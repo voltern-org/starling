@@ -12,6 +12,8 @@ dotnet format --verify-no-changes
 
 The public solution builds without private access. Maintainers with access to the private suite can run `git submodule update --init verification`. Follow the instructions in `verification/README.md` with `..` as the engine checkout. The setup script uses the engine's committed revision. Keep test code, inputs and results in the private submodule.
 
+A passing build and the relevant passing tests in the orb satisfy verification for both repositories. Private GitHub CI is disabled. GitHub availability and billing do not gate verification. Shipping still requires owner authorization.
+
 Release builds validate the Six Labors license in [sixlabors.lic](../sixlabors.lic). Debug builds skip the check.
 
 The key is an assembly-scoped community key, which Six Labors permits in a public repository. It covers two assemblies, `Starling.Paint` and `Starling.Package`, and expires on 2028-03-01. A Release build fails for any other project that references a Six Labors package directly, and for either project if its assembly name changes. Adding an assembly needs a new key from [Six Labors licensing](https://licensing.sixlabors.com/). Do not commit an unrestricted or commercial key.
