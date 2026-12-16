@@ -118,6 +118,7 @@ public sealed partial class StarlingEngine
                 if (Frame(element) is { } frame)
                 {
                     loads.Add(frame.LoadAsync(CancellationToken.None));
+                    loads.Add(frame.Live.WhenFetchesSettle());
                 }
             }
 
@@ -125,14 +126,12 @@ public sealed partial class StarlingEngine
             return loads.WhenAll();
         }
 
-        /// <summary>Completes the media fetches and runs the media tasks of the frame documents and their nested
-        /// frames, firing each event through <paramref name="fire"/>. Returns true when it did any work.</summary>
-        public bool PumpMedia(Action<Element, string> fire)
+        public bool Pump(Action<Element, string> fire)
         {
             var worked = false;
             foreach (var frame in Snapshot())
             {
-                worked |= frame.PumpMedia(fire);
+                worked |= frame.Live.Pump(fire, nearViewport: null);
             }
 
             return worked;
@@ -145,27 +144,23 @@ public sealed partial class StarlingEngine
             var changed = false;
             foreach (var frame in Snapshot())
             {
-                changed |= frame.AdvanceMedia(nowMs, fire);
+                changed |= frame.Live.AdvanceMedia(nowMs, fire);
             }
 
             return changed;
         }
 
-        /// <summary>True while a frame document's media delays <c>load</c>: a fetch has not delivered its first
-        /// data, or a media task waits.</summary>
-        public bool HasPendingMediaWork => Any(static frame => frame.HasPendingMediaWork);
+        public bool HasPendingWork => Any(static frame => frame.Live.HasPendingWork);
 
         /// <summary>True while a frame document's media fetch streams to an element before its
         /// <c>canplaythrough</c>.</summary>
-        public bool HasStreamingMedia => Any(static frame => frame.HasStreamingMedia);
+        public bool HasStreamingMedia => Any(static frame => frame.Live.HasStreamingMedia);
 
-        /// <summary>Cancels the media fetches of the frame documents and their nested frames. Each ends with
-        /// <c>MEDIA_ERR_ABORTED</c> at the next media pump.</summary>
-        public void CancelMedia()
+        public void CancelInFlight()
         {
             foreach (var frame in Snapshot())
             {
-                frame.CancelMedia();
+                frame.Live.CancelInFlight();
             }
         }
 
@@ -182,8 +177,7 @@ public sealed partial class StarlingEngine
             return false;
         }
 
-        /// <summary>True when the next <see cref="PumpMedia"/> would run media work.</summary>
-        public bool HasMediaWorkToStart => Any(static frame => frame.HasMediaWorkToStart);
+        public bool HasLoadsToStart => Any(static frame => frame.Live.HasLoadsToStart);
 
         /// <summary>Adds the documents of the frames and their nested frames to <paramref name="documents"/>.
         /// Safe to call from any thread.</summary>
@@ -426,7 +420,6 @@ public sealed partial class StarlingEngine
             private readonly LiveFrames _owner;
             private readonly StarlingUrl? _documentUrl;
             private readonly ImageFetcher _images;
-            private readonly ImageFetcher.LiveMedia _media;
             private readonly StylesheetFetcher _stylesheets;
             private readonly FontFaceRegistry _webFonts;
             private readonly FontFaceFetcher _fontFaces;
@@ -463,14 +456,15 @@ public sealed partial class StarlingEngine
                 };
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
                     engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1, owner._pixels), owner._pixels);
-                // HTML: a frame document's media elements load and play with its own fetches, on the page's frame clock.
-                _media = new ImageFetcher.LiveMedia(_images, document, owner._options.WorkQueued);
                 _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client);
                 _webFonts = new FontFaceRegistry();
                 _webFonts.Track(document.Fonts);
                 _fontFaces = new FontFaceFetcher(engine._loggerFactory, owner._http, client);
                 // CSS 2 section 10.3.2: a replaced element without a size is 300px by 150px.
                 _viewport = (AttributeSize(element, "width", 300), AttributeSize(element, "height", 150));
+                Live = _images.AttachLive(document,
+                    new ImageSourceContext(_viewport.Width, owner._options.FontSize, owner._options.DeviceScaleFactor, Media()),
+                    () => engine.EnumerateAuthorSheets(document, _stylesheets), honorLazy: false, owner._options.WorkQueued);
                 _layout = new BoxLayoutHost(document, _ => LayOut(), BuildCascade, _scrollState, _images.Frames, LayoutInputs);
             }
 
@@ -538,6 +532,8 @@ public sealed partial class StarlingEngine
 
             public Document Document { get; }
 
+            public ImageFetcher.LiveImages Live { get; }
+
             public int ContentVersion => HashCode.Combine(
                 Document.LayoutInvalidationVersion,
                 Document.StyleSheetVersion,
@@ -549,27 +545,9 @@ public sealed partial class StarlingEngine
                 _scrollState.OffsetVersion,
                 Volatile.Read(ref _loadedCount));
 
-            public bool PumpMedia(Action<Element, string> fire)
-                => _media.Pump(fire) | (_images.Frames?.PumpMedia(fire) ?? false);
-
-            public bool AdvanceMedia(double nowMs, Action<Element, string> fire)
-                => _media.Advance(nowMs, fire) | (_images.Frames?.AdvanceMedia(nowMs, fire) ?? false);
-
-            public bool HasMediaWorkToStart => _media.HasWorkToStart || _images.Frames is { HasMediaWorkToStart: true };
-
-            public bool HasPendingMediaWork => _media.HasPendingWork || _images.Frames is { HasPendingMediaWork: true };
-
-            public bool HasStreamingMedia => _media.HasStreamBelowPlayThrough || _images.Frames is { HasStreamingMedia: true };
-
-            public void CancelMedia()
-            {
-                _images.CancelLiveFetches();
-                _images.Frames?.CancelMedia();
-            }
-
             public void AddNestedDocuments(List<Document> documents) => _images.Frames?.AddDocuments(documents);
 
-            /// <summary>Loads the frame document's resources once.</summary>
+            /// <summary>Starts the initial resource pass once. The page loop handles later image changes.</summary>
             public Task LoadAsync(CancellationToken ct)
             {
                 lock (_loadLock)
@@ -646,10 +624,9 @@ public sealed partial class StarlingEngine
 
             public void Dispose()
             {
-                // Script of the document can outlive the frame; it then reads no layout, and its media loads and
-                // plays no more. Disposing the image fetcher cancels the media fetches in flight.
+                // Script can outlive the frame. Stop scheduling loads before cancelling in-flight requests.
                 _layout.Detach();
-                _media.Detach();
+                Live.Detach();
                 _painted?.Image.Dispose();
                 _images.Dispose();
                 _stylesheets.Dispose();

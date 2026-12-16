@@ -114,7 +114,7 @@ internal sealed partial class ImageFetcher
         /// load event is in flight. Deferred lazy images do not count.</summary>
         public bool HasPendingWork => !_detached
             && (_scheduled.Count > 0 || _inFlight.Count > 0 || _cssInFlight.Count > 0 || !_owner._missedCssUrls.IsEmpty
-                || Media is { HasPendingWork: true } || _owner._frames is { HasPendingMediaWork: true });
+                || Media is { HasPendingWork: true } || _owner._frames is { HasPendingWork: true });
 
         /// <summary>True while a media fetch of the document or a frame's document still streams to an element
         /// before its <c>canplaythrough</c>. A live page's settle waits for it after <c>load</c>, as for
@@ -125,7 +125,7 @@ internal sealed partial class ImageFetcher
         /// <summary>True when the next <see cref="Pump"/> would start a load: an update waits to run, or a paint
         /// found a CSS image it has not fetched.</summary>
         public bool HasLoadsToStart => !_detached && (_scheduled.Count > 0 || !_owner._missedCssUrls.IsEmpty || Media is { HasWorkToStart: true }
-            || _owner._frames is { HasMediaWorkToStart: true });
+            || _owner._frames is { HasLoadsToStart: true });
 
         public void Schedule(Element image)
         {
@@ -150,7 +150,7 @@ internal sealed partial class ImageFetcher
 
             var changed = RunScheduled(fire);
             changed |= Media?.Pump(fire) ?? false;
-            changed |= _owner._frames?.PumpMedia(fire) ?? false;
+            changed |= _owner._frames?.Pump(fire) ?? false;
             changed |= ResumeLazy(nearViewport);
             changed |= PumpCssImages();
             for (var i = 0; i < _inFlight.Count;)
@@ -228,8 +228,7 @@ internal sealed partial class ImageFetcher
         public void CancelInFlight()
         {
             _owner.CancelLiveFetches();
-            // HTML "abort a document and its descendants": the media loads of the frames' documents end too.
-            _owner._frames?.CancelMedia();
+            _owner._frames?.CancelInFlight();
             _scheduled.Clear();
             _scheduledSet.Clear();
             _inFlight.Clear();
