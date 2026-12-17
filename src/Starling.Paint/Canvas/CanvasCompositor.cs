@@ -4,7 +4,6 @@ using System.Runtime.InteropServices;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using Starling.Common.Canvas;
-using Starling.Paint.Backend;
 using Starling.Paint.Compositing;
 using Starling.Paint.DisplayList;
 
@@ -97,7 +96,7 @@ internal sealed class CoverageLayer(CanvasCoverage coverage, CanvasSampler sampl
 
 internal sealed class FilteredLayer(Rectangle area, Image<Rgba32> image) : CanvasLayer(area), IDisposable
 {
-    public static FilteredLayer Create(CoverageLayer source, CanvasFilterChain filter, double globalAlpha)
+    public static FilteredLayer Create(CoverageLayer source, CanvasFilterChain filter, double globalAlpha, RectangleF bounds)
     {
         var area = source.Area;
         var input = new Image<Rgba32>(area.Width, area.Height);
@@ -117,7 +116,8 @@ internal sealed class FilteredLayer(Rectangle area, Image<Rgba32> image) : Canva
                     }
                 }
             });
-            output = ImageSharpBackend.ApplyFilterChain(input, filter.Functions, 1, BlurEdge.Transparent);
+            bounds.Offset(-area.X, -area.Y);
+            output = filter.Apply(input, bounds);
             return new FilteredLayer(area, output);
         }
         finally

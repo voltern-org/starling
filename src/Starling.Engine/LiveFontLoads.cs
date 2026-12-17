@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Diagnostics;
+using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
 using Starling.Dom;
 using Starling.Paint;
@@ -9,23 +11,24 @@ using StarlingUrl = global::Starling.Url.Url;
 namespace Starling.Engine;
 
 /// <summary>
-/// Loads the CSS-connected faces a live page first needs after its load:
-/// faces of rules that script adds, and faces that text laid out later asks
-/// for (CSS Font Loading 3 §2.2). Fetches run off the script thread; each
-/// face settles in <see cref="Pump"/>, which runs on it, so promises and
-/// events stay on the page's event loop. Text shows in fallback faces until
-/// a face arrives, then lays out with it.
+/// Loads the CSS-connected faces a live page needs (CSS Font Loading 3 §2.2).
+/// Fetches run off the script thread. Faces settle in <see cref="Pump"/>
+/// so promises and events stay on the page's event loop.
 /// </summary>
 internal sealed class LiveFontLoads : IDisposable
 {
+    private sealed record Load(CssFontFace Face, Task<byte[]?> Data, double BlockEndMs, double SwapEndMs);
+
     private readonly FontFaceFetcher _fetcher;
     private readonly FontFaceRegistry _registry;
     private readonly Document _document;
     private readonly BoxLayoutHost _layout;
     private readonly CancellationTokenSource _stop = new();
-    private readonly List<(CssFontFace Face, Task<byte[]?> Data)> _inFlight = [];
+    private readonly List<Load> _inFlight = [];
     private readonly List<CssFontFace> _connected = [];
     private readonly Action? _workQueued;
+    private readonly Stopwatch? _wall;
+    private double _nowMs;
 
     // The requests and faces the last demand check saw; a frame with neither
     // changed skips the check.
@@ -41,22 +44,53 @@ internal sealed class LiveFontLoads : IDisposable
         _registry = registry;
         _document = document;
         _layout = layout;
+        _wall = workQueued is null ? null : Stopwatch.StartNew();
+
+        // The host can capture the first layout before it asks for a frame.
+        Start();
+    }
+
+    public bool HasPendingLoads => _inFlight.Count != 0;
+
+    public TimeSpan? UntilBlockEnds
+    {
+        get
+        {
+            if (_wall is null || _inFlight.Count == 0)
+            {
+                return null;
+            }
+
+            var next = double.PositiveInfinity;
+            foreach (var load in _inFlight)
+            {
+                if (load.BlockEndMs > _nowMs)
+                {
+                    next = Math.Min(next, load.BlockEndMs);
+                }
+            }
+
+            return double.IsFinite(next) ? TimeSpan.FromMilliseconds(Math.Max(0, next - _wall.Elapsed.TotalMilliseconds)) : null;
+        }
     }
 
     /// <summary>Settles the faces whose fetches finished, then starts the
     /// loads of unloaded faces that layout asked for. Call on the thread that
     /// runs the page's script.</summary>
-    /// <returns>True when a face settled.</returns>
-    public bool Pump()
+    /// <returns>True when a face settled or fallback visibility changed.</returns>
+    public bool Pump(long? frameMs)
     {
         if (_disposed)
         {
             return false;
         }
 
+        // Use full host intervals, not script time, which clamps long ticks.
+        _nowMs = _wall?.Elapsed.TotalMilliseconds ?? frameMs ?? _nowMs;
+        var version = _registry.Version;
         var settled = Settle();
         Start();
-        return settled;
+        return settled || version != _registry.Version;
     }
 
     /// <summary>True when the next <see cref="Pump"/> may start a fetch: layout asked for a face, or the faces or
@@ -83,20 +117,34 @@ internal sealed class LiveFontLoads : IDisposable
         var settled = false;
         for (var i = _inFlight.Count - 1; i >= 0; i--)
         {
-            var (face, data) = _inFlight[i];
+            var (face, data, blockEnd, swapEnd) = _inFlight[i];
             if (!data.IsCompleted)
             {
+                if (_nowMs >= blockEnd)
+                {
+                    _registry.RevealFallback(face);
+                }
+
                 continue;
             }
 
             _inFlight.RemoveAt(i);
             settled = true;
-            if (data.IsCompletedSuccessfully && data.Result is { } bytes && face.CompleteLoad(bytes, _registry.CanDecode))
+            _registry.RevealFallback(face);
+            if (!data.IsCompletedSuccessfully || data.Result is not { } bytes)
             {
-                continue;
+                face.FailLoad();
             }
-
-            face.FailLoad();
+            else if (_nowMs >= swapEnd)
+            {
+                // A display timeout does not fail the download. Settle document.fonts
+                // without handing the decoded bytes to the registry for layout.
+                face.RecordUserAgentLoad(loaded: true);
+            }
+            else
+            {
+                face.CompleteLoad(bytes, _registry.CanDecode);
+            }
         }
 
         return settled;
@@ -175,9 +223,31 @@ internal sealed class LiveFontLoads : IDisposable
         }
 
         var baseUrl = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed ? parsed.Value : _document.BaseUrl;
+
+        // CSS Fonts 4 §§3.2, 4.9. Use the block policy for auto and allow
+        // optional the same brief first-paint delay as fallback, but no swap.
+        var display = FontFaceParser.ParseDisplay(face.Display);
+        var blockMs = display switch
+        {
+            FontDisplay.Swap => 0,
+            FontDisplay.Optional or FontDisplay.Fallback => 100,
+            _ => 3000,
+        };
+        var blockEnd = _nowMs + blockMs;
+        var swapEnd = display switch
+        {
+            FontDisplay.Optional => blockEnd,
+            FontDisplay.Fallback => blockEnd + 3000,
+            _ => double.PositiveInfinity,
+        };
+        if (blockMs > 0)
+        {
+            _registry.BlockFallback(face);
+        }
+
         var fetch = FetchAsync(face, baseUrl);
         PageLoop.SignalWhenDone(_workQueued, fetch);
-        _inFlight.Add((face, fetch));
+        _inFlight.Add(new Load(face, fetch, blockEnd, swapEnd));
     }
 
     private Task<byte[]?> FetchAsync(CssFontFace face, StarlingUrl baseUrl) =>

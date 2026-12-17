@@ -173,15 +173,7 @@ public static class GuardedFetch
             return Result<DocumentBody, string>.Err("The page has no HTTP client.");
         }
 
-        var request = Request(url, client, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            RequestMode.Navigate, RequestCredentials.Include, metadata, RequestCache.Default) with
-        { BlobUrlEntry = blobEntry, ServiceWorker = serviceWorker, TopLevelSite = frameSite };
-        if (post is not null && (url.IsHttp || url.IsHttps))
-        {
-            request.Headers.Set("Content-Type", post.ContentType);
-            request = request with { Method = "POST", Body = post.Body };
-        }
-
+        var request = FrameRequest(url, blobEntry, post, client, metadata, frameSite, serviceWorker);
         var response = await http.FetchDocumentAsync(request, MaxResponseBytes, ct).ConfigureAwait(false);
         if (response.IsErr)
         {
@@ -191,6 +183,21 @@ public static class GuardedFetch
         var fetchedUrl = response.Value.Url;
         return Result<DocumentBody, string>.Ok(new DocumentBody(
             response.Value.Body, fetchedUrl.IsHttp || fetchedUrl.IsHttps ? response.Value.Status : null, response.Value.Headers, fetchedUrl));
+    }
+
+    internal static NetworkRequest FrameRequest(StarlingUrl url, BlobUrlEntry? blobEntry, DocumentPost? post,
+        FetchClient client, RequestMetadata metadata, Site? frameSite, ServiceWorkerFetchHandler? serviceWorker)
+    {
+        var request = Request(url, client, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            RequestMode.Navigate, RequestCredentials.Include, metadata, RequestCache.Default) with
+        { BlobUrlEntry = blobEntry, ServiceWorker = serviceWorker, TopLevelSite = frameSite };
+        if (post is not null && (url.IsHttp || url.IsHttps))
+        {
+            request.Headers.Set("Content-Type", post.ContentType);
+            request = request with { Method = "POST", Body = post.Body };
+        }
+
+        return request;
     }
 
     /// <summary>Reads the regular file at <paramref name="path"/>, following links.

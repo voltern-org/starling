@@ -19,7 +19,7 @@ internal sealed class UsedFontFaceLoads(
     // awaits another request, only download the bytes. FontFace state stays on the script thread.
     public void WarmWhileWaiting(CancellationToken ct)
     {
-        if (!layout.HasLayout || !EnsureDemand())
+        if (fetcher.UsesLiveLoads || !layout.HasLayout || !EnsureDemand())
         {
             return;
         }
@@ -45,6 +45,13 @@ internal sealed class UsedFontFaceLoads(
     /// settle and layout must run again.</returns>
     public Task<bool> LoadAsync(CancellationToken ct)
     {
+        // A stepped host can drain load handlers after the live page took ownership.
+        // Leave their requests on the same display timeline as all other live loads.
+        if (fetcher.UsesLiveLoads)
+        {
+            return Task.FromResult(false);
+        }
+
         var requested = layout.TakeRequestedFonts();
         return EnsureDemand() || requested is not null
             ? fetcher.LoadRequestedFacesAsync(document, registry, document.BaseUrl, requested, ct, _warming)

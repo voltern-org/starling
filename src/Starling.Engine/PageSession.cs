@@ -272,6 +272,8 @@ public sealed partial class PageSession : IAsyncDisposable
                 if (_page is { HasLayout: true })
                 {
                     RelayoutIfNeeded();
+                    await Live(_page).SettleSteppedFontsAsync(ct).ConfigureAwait(false);
+                    RelayoutIfNeeded();
                 }
 
                 if (!await FollowPageNavigationsAsync(ct).ConfigureAwait(false) || _load is null)
@@ -606,9 +608,9 @@ public sealed partial class PageSession : IAsyncDisposable
     /// load.</summary>
     public bool RefusePageNavigations { get; init; }
 
-    /// <summary>Receives the first frame of each load of a document with scripts, before the load returns. The frame
-    /// comes once parser-blocking scripts, style sheets and fonts are done. It comes before deferred and async scripts,
-    /// images and the load event. The receiver runs on an engine thread while the session is locked, so it must not
+    /// <summary>Receives the first frame of a progressive load before navigation returns. This frame can show
+    /// a partial document while HTML, scripts, images or fonts are still loading.
+    /// The receiver runs on an engine thread while the session is locked, so it must not
     /// call the session. On the wall clock that includes the loads of navigations the page starts, which the session
     /// follows while no host call is in progress. It owns the bitmap. When the load then fails or its token is cancelled,
     /// all outputs need to present again.

@@ -39,6 +39,9 @@ public sealed class OffscreenCanvas : EventTarget
         _height = Check(height);
     }
 
+    /// <summary>The creating window's document for SVG references, or null in workers.</summary>
+    public Document? FilterDocument { get; init; }
+
     /// <summary>The 2D context, or null until <see cref="GetContext"/> makes one.</summary>
     public OffscreenCanvasRenderingContext2D? Context { get; private set; }
 
@@ -192,6 +195,8 @@ public sealed class OffscreenCanvasRenderingContext2D : CanvasContext2D
     internal void Resize(int width, int height) => ResizeBitmap(width, height);
 
     internal (PixelLease<DecodedImage> Pixels, bool OriginClean)? TransferBitmap() => TakeBitmap();
+
+    private protected override Document? FilterDocument => Canvas.FilterDocument;
 
     // Nothing paints an offscreen bitmap on its own, so no frame goes stale.
     private protected override void Changed()

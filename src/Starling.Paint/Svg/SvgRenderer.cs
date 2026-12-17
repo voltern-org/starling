@@ -435,7 +435,9 @@ internal static partial class SvgRenderer
                 Image<Rgba32>? filtered;
                 try
                 {
-                    filtered = ApplyFilter(layer, filter, node, transform, ctx);
+                    filtered = ApplyFilter(layer, filter, DeviceScale(transform), () =>
+                        ShapePath(node, ctx.Viewport)?.Transform(To4x4(transform)).Bounds
+                            ?? new RectangleF(0, 0, ctx.DeviceWidth, ctx.DeviceHeight));
                 }
                 finally
                 {
@@ -519,9 +521,8 @@ internal static partial class SvgRenderer
     /// <c>SourceAlpha</c>, an earlier <c>result</c>, or the previous output.
     /// Null when no primitive is supported, so the element draws unfiltered.
     /// </summary>
-    private static Image<Rgba32>? ApplyFilter(Image<Rgba32> layer, SvgNode.Filter filter, SvgNode node, Matrix3x2 transform, SvgRenderContext ctx)
+    internal static Image<Rgba32>? ApplyFilter(Image<Rgba32> layer, SvgNode.Filter filter, float scale, Func<RectangleF> floodRegion)
     {
-        float scale = DeviceScale(transform);
         var results = new Dictionary<string, Image<Rgba32>>(StringComparer.Ordinal);
         var outputs = new List<Image<Rgba32>>();
         Image<Rgba32>? sourceAlpha = null;
@@ -559,7 +560,7 @@ internal static partial class SvgRenderer
             {
                 SvgFilterEffect.Blur blur => Blur(Input(primitive.In), blur.StdDeviation, scale),
                 SvgFilterEffect.Offset offset => Offset(Input(primitive.In), offset, scale),
-                SvgFilterEffect.Flood flood => Flood(layer, flood.Color, node, transform, ctx),
+                SvgFilterEffect.Flood flood => Flood(layer, flood.Color, floodRegion()),
                 SvgFilterEffect.Blend blend => Blend(Input(primitive.In), Input(primitive.In2), blend.Mode),
                 _ => null,
             };
@@ -610,15 +611,18 @@ internal static partial class SvgRenderer
     private static Image<Rgba32> Offset(Image<Rgba32> input, SvgFilterEffect.Offset offset, float scale)
     {
         var shifted = new Image<Rgba32>(input.Width, input.Height, new Rgba32(0, 0, 0, 0));
-        shifted.Mutate(x => x.DrawImage(input, new Point((int)MathF.Round(offset.Dx * scale), (int)MathF.Round(offset.Dy * scale)), 1f));
+        var dx = MathF.Round(offset.Dx * scale);
+        var dy = MathF.Round(offset.Dy * scale);
+        if (MathF.Abs(dx) < input.Width && MathF.Abs(dy) < input.Height)
+        {
+            shifted.Mutate(x => x.DrawImage(input, new Point((int)dx, (int)dy), 1f));
+        }
+
         return shifted;
     }
 
-    private static Image<Rgba32> Flood(Image<Rgba32> layer, Color color, SvgNode node, Matrix3x2 transform, SvgRenderContext ctx)
+    private static Image<Rgba32> Flood(Image<Rgba32> layer, Color color, RectangleF region)
     {
-        var region = ShapePath(node, ctx.Viewport) is { } path
-            ? path.Transform(To4x4(transform)).Bounds
-            : new RectangleF(0, 0, ctx.DeviceWidth, ctx.DeviceHeight);
         var flood = new Image<Rgba32>(layer.Width, layer.Height, new Rgba32(0, 0, 0, 0));
         flood.Mutate(x => x.Paint(c => c.Fill(Brushes.Solid(color), new RectanglePolygon(region))));
         return flood;

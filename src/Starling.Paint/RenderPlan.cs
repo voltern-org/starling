@@ -80,13 +80,42 @@ public sealed partial class RenderPlan : IDisposable
         var incremental = damage is { Width: >= 0, Height: >= 0 } region && damageBase.HasValue
             && double.IsFinite(region.X) && double.IsFinite(region.Y)
             && double.IsFinite(region.Right) && double.IsFinite(region.Bottom);
-        for (var i = 0; i < items.Length; i++)
+        var blocking = webFonts is { HasBlockingFaces: true } ? webFonts : null;
+        var count = 0;
+        for (var i = 0; i < list.Items.Count; i++)
         {
-            items[i] = sources.Freeze(list.Items[i]);
+            // Freeze visibility with the plan, not at raster time: a load can
+            // finish after submission, and the retained list must keep the ink.
+            var item = list.Items[i];
+            if (blocking is not null)
+            {
+                switch (item)
+                {
+                    case DrawText text when blocking.BlocksInk(text.Font, text.Text):
+                    case DrawTextShadow shadow when blocking.BlocksInk(shadow.Font, shadow.Text):
+                    case DrawTextDecoration decoration when blocking.BlocksInk(decoration.Font, null):
+                        continue;
+                    case PushMask { Source: MaskSource.Glyphs glyphs } mask:
+                        var runs = new List<ClipGlyphRun>(glyphs.Runs.Count);
+                        foreach (var run in glyphs.Runs)
+                        {
+                            if (!blocking.BlocksInk(run.Font, run.Text))
+                            {
+                                runs.Add(run);
+                            }
+                        }
+
+                        item = mask with { Source = new MaskSource.Glyphs(runs) };
+                        break;
+                }
+            }
+
+            items[count++] = sources.Freeze(item);
             // A changed pixel can affect a backdrop or plane outside the damage rectangle.
-            incremental &= items[i] is not (DrawBackdropFilter or PushPlane);
+            incremental &= item is not (DrawBackdropFilter or PushPlane);
         }
 
+        Array.Resize(ref items, count);
         List = new DisplayList.DisplayList(items);
         Damage = incremental ? damage : null;
         DamageBase = incremental ? damageBase : null;

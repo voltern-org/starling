@@ -353,13 +353,14 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
     private void Draw(RectangleF deviceBounds, Func<Rectangle, CanvasCoverage> rasterize, CanvasSampler? sampler, CanvasDrawState state)
     {
         using var image = sampler as CanvasSampler.ImageSampler;
-        if (sampler is null || !(state.GlobalAlpha > 0))
+        var filter = state.Filter as CanvasFilterChain;
+        if (sampler is null || (filter is null && !(state.GlobalAlpha > 0)))
         {
             DrawNothing(state);
             return;
         }
 
-        var filter = state.Filter as CanvasFilterChain;
+        var sourceBounds = deviceBounds;
         var padding = 0;
         var globalAlpha = state.GlobalAlpha;
         if (filter is not null)
@@ -396,7 +397,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
                 var shared = !area.IsEmpty && (long)union.Width * union.Height <= (long)area.Width * area.Height + (long)shadowArea.Width * shadowArea.Height;
                 using var coverage = rasterize(shared ? union : shadowArea);
                 var layer = new CoverageLayer(coverage, sampler);
-                using var filtered = filter is null ? null : FilteredLayer.Create(layer, filter, globalAlpha);
+                using var filtered = filter is null ? null : FilteredLayer.Create(layer, filter, globalAlpha, sourceBounds);
                 CanvasLayer source = filtered is null ? layer : filtered;
                 CompositeShadow(source, shadowArea, shadow.Color, dx, dy, sigma, extent, state);
                 if (shared)
@@ -415,7 +416,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
 
         using var shape = rasterize(area);
         var paint = new CoverageLayer(shape, sampler);
-        using var result = filter is null ? null : FilteredLayer.Create(paint, filter, globalAlpha);
+        using var result = filter is null ? null : FilteredLayer.Create(paint, filter, globalAlpha, sourceBounds);
         Composite(result is null ? paint : result, state);
     }
 

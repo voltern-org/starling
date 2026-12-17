@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Starling.Common;
+using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Js.Runtime;
 using Starling.Net;
@@ -107,16 +109,120 @@ public static partial class IFrameBinding
             ServiceWorker = null,
         };
 
+    private sealed record FrameResponse(DocumentBody Body)
+    {
+        public FrameInput? Input { get; init; }
+    }
+
+    private sealed class FrameInput : IAsyncDisposable
+    {
+        private readonly StarlingHttpClient.DocumentTransfer _transfer;
+        private readonly HtmlStreamDecoder _decoder;
+        private readonly CancellationTokenSource _deadline;
+        private readonly CancellationToken _token;
+        private readonly CancellationTokenRegistration _abort;
+        private int _closed;
+
+        public FrameInput(StarlingHttpClient.DocumentTransfer transfer, HtmlStreamDecoder decoder, DecodedHtml first,
+            CancellationTokenSource deadline, CancellationToken ct)
+        {
+            _transfer = transfer;
+            _decoder = decoder;
+            First = first;
+            _deadline = deadline;
+            _token = deadline.Token;
+            // A removed frame need not receive another event-loop turn.
+            _abort = ct.Register(Close);
+        }
+
+        public DecodedHtml First { get; }
+        public bool Complete => _decoder.Complete;
+        public Task<DecodedHtml> ReadAsync() => _decoder.ReadAsync(_token);
+
+        public void Close() => _ = DisposeAsync().AsTask();
+
+        public ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _closed, 1) != 0)
+            {
+                return ValueTask.CompletedTask;
+            }
+
+            _abort.Unregister();
+            _deadline.Cancel();
+            _deadline.Dispose();
+            return _transfer.DisposeAsync();
+        }
+    }
+
     // frame-src checks the URL and every redirect hop inside the guarded fetch.
     // blob is the entry a blob: URL named when the container parsed it. post is the
     // form data of a submission that targets the frame.
-    private static Task<Result<DocumentBody, string>> FetchFrameDocumentAsync(
-        FetchClient? client, ParentEnv parent, string url, BlobUrlEntry? blob, DocumentPost? post, Element frame, string resultingClientId,
-        string replacesClientId, CancellationToken ct) =>
-        client is not null && ParseUrl(url) is { } target
-            ? GuardedFetch.FetchDocumentAsync(parent.Http, target, blob, post, client, FrameDestination(frame),
-                parent.State.TopLevel.FrameSite, ServiceWorkerFetch.ForNavigation(parent.State.ServiceWorkers, resultingClientId, replacesClientId), ct)
-            : Task.FromResult(Result<DocumentBody, string>.Err($"'{url}' is not a URL."));
+    private static async Task<Result<FrameResponse, string>> FetchFrameDocumentAsync(
+        FetchClient? client, ParentEnv parent, string url, BlobUrlEntry? blob, DocumentPost? post, Net.Csp.RequestDestination destination,
+        string resultingClientId, string replacesClientId, SandboxingFlagSet sandbox, CancellationToken ct)
+    {
+        if (client is null || ParseUrl(url) is not { } target)
+        {
+            return Result<FrameResponse, string>.Err($"'{url}' is not a URL.");
+        }
+
+        var site = parent.State.TopLevel.FrameSite;
+        var worker = ServiceWorkerFetch.ForNavigation(parent.State.ServiceWorkers, resultingClientId, replacesClientId);
+        if (parent.Http is not { } http || !(target.IsHttp || target.IsHttps) || destination == Net.Csp.RequestDestination.Object
+            || sandbox.Has(SandboxingFlag.Scripts))
+        {
+            var buffered = await GuardedFetch.FetchDocumentAsync(parent.Http, target, blob, post, client, destination, site, worker, ct).ConfigureAwait(false);
+            return buffered.IsOk ? Result<FrameResponse, string>.Ok(new(buffered.Value)) : Result<FrameResponse, string>.Err(buffered.Error);
+        }
+
+        var request = GuardedFetch.FrameRequest(target, blob, post, client, Net.Csp.RequestMetadata.ScriptApi(destination), site, worker);
+        var opened = await http.OpenDocumentAsync(request, GuardedFetch.MaxResponseBytes, ct).ConfigureAwait(false);
+        if (opened.IsErr)
+        {
+            return Result<FrameResponse, string>.Err(opened.Error.Message);
+        }
+
+        var transfer = opened.Value;
+        var response = transfer.Response;
+        var headers = response.Headers;
+        var body = new DocumentBody([], transfer.Url.IsHttp || transfer.Url.IsHttps ? response.Status : null, headers, transfer.Url);
+        CancellationTokenSource? deadline = null;
+        var handedOff = false;
+        try
+        {
+            if (body.Status is not (null or 204 or 205) && response.Body is { } stream
+                && !ContentDisposition.IsAttachment(headers.GetFirst("Content-Disposition"))
+                && headers.GetLast("Content-Type") is { } type && MimeTypeRecord.Parse(type)?.Essence == "text/html"
+                && !DocumentDirectives.SandboxFlags(body.Policies).Has(SandboxingFlag.Scripts))
+            {
+                if (long.TryParse(headers.GetFirst("Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture, out var length)
+                    && length > GuardedFetch.MaxResponseBytes)
+                {
+                    return Result<FrameResponse, string>.Err($"The response body is larger than {GuardedFetch.MaxResponseBytes} bytes.");
+                }
+
+                deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(transfer.Timeout);
+                var decoder = new HtmlStreamDecoder(stream, type, GuardedFetch.MaxResponseBytes);
+                var first = await decoder.ReadAsync(deadline.Token).ConfigureAwait(false);
+                var input = new FrameInput(transfer, decoder, first, deadline, ct);
+                handedOff = true;
+                return Result<FrameResponse, string>.Ok(new(body) { Input = input });
+            }
+
+            var bytes = await transfer.BufferAsync(ct).ConfigureAwait(false);
+            return bytes.IsOk ? Result<FrameResponse, string>.Ok(new(body with { Bytes = bytes.Value })) : Result<FrameResponse, string>.Err(bytes.Error.Message);
+        }
+        finally
+        {
+            if (!handedOff)
+            {
+                deadline?.Dispose();
+                await transfer.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
 
     // A script of a frame document that no fetch started before its turn: a
     // file: script, which the local file guard reads, or one whose src changed.

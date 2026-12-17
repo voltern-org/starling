@@ -918,11 +918,23 @@ public abstract class CanvasContext2D
 
     private CanvasDrawState DrawState() => new(_state.Transform, _state.GlobalAlpha, _state.Composite)
     {
-        Filter = _state.Filter,
+        Filter = ResolveFilter(),
         Shadow = new CanvasShadow(_state.ShadowColor, _state.ShadowOffsetX, _state.ShadowOffsetY, _state.ShadowBlur),
         Clip = _state.Clip,
         ImageFilter = _state.ImageSmoothingEnabled ? CanvasImageFilter.Smooth : CanvasImageFilter.Nearest,
     };
+
+    private protected abstract Document? FilterDocument { get; }
+
+    private CanvasFilter? ResolveFilter()
+    {
+        if (_state.Filter is not CanvasDocumentFilter filter)
+        {
+            return _state.Filter;
+        }
+
+        return FilterDocument is { } document ? filter.Resolve(document) : null;
+    }
 
     // HTML §4.12.5.1.4: the computed style that currentcolor, relative font
     // sizes and direction: inherit resolve against. Null resolves them as for

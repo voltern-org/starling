@@ -566,7 +566,10 @@ internal static partial class CanvasBindings
         var width = EnforceUnsignedLongLong(realm, args[0]);
         var height = EnforceUnsignedLongLong(realm, args[1]);
         var host = HostForRealm(realm) ?? throw DomExceptionBinding.Throw(realm, "NotSupportedError", "This window cannot create canvases.");
-        return () => new OffscreenCanvas(host, width, height);
+        return () => new OffscreenCanvas(host, width, height)
+        {
+            FilterDocument = IdlInterfaces.IsWorker(realm) ? null : WindowBinding.AssociatedDocument(realm),
+        };
     }
 
     private static partial JsValue GetOffscreenCanvasWidth(JsRealm realm, OffscreenCanvas self, JsObject wrapper) => JsValue.Number(self.Width);

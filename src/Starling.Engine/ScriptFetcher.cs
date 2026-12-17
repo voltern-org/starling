@@ -105,7 +105,7 @@ internal sealed class ScriptFetcher : IDisposable
 
     // The initial tree ends at the first parser-blocking script. Later end
     // tags go straight to PrepareScript, never through another DOM walk.
-    public Task FetchBlockingAsync(Document document, CancellationToken ct)
+    public void PrepareScripts(Document document, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(document);
         // The parser can also pause inside a declarative shadow root.
@@ -116,7 +116,11 @@ internal sealed class ScriptFetcher : IDisposable
                 PrepareScript(script, ct);
             }
         }
+    }
 
+    public Task FetchBlockingAsync(Document document, CancellationToken ct)
+    {
+        PrepareScripts(document, ct);
         var loads = new List<Task>();
         foreach (var script in _scripts)
         {

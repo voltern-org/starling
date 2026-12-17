@@ -49,7 +49,7 @@ public sealed class PageScripting : IDisposable
     private bool _inScrollSteps;
     private bool _beforeUnloadFired;
     private bool _disposed;
-    // Wall clock: true once the document's load has settled; it never becomes false again.
+    private readonly long _scriptlessLoadAt;
     private bool _settled;
 
     /// <summary>On a wall clock, how long after <c>load</c> the load settle waits at most for work that does not
@@ -80,6 +80,7 @@ public sealed class PageScripting : IDisposable
         _document = document;
         _scrollState = scrollState;
         LayoutHost = layoutHost;
+        _scriptlessLoadAt = Stopwatch.GetTimestamp();
     }
 
     /// <summary>The live context of a page that loaded without script. <paramref name="start"/> starts its realm
@@ -297,7 +298,7 @@ public sealed class PageScripting : IDisposable
         mutated |= RunScrollSteps();
         // Image events are tasks; the frame pump then drains their microtasks.
         mutated |= _images.Pump(FireImageEvent, nearViewport: null);
-        mutated |= _fonts.Pump();
+        mutated |= _fonts.Pump(elapsedMs);
         switch (_realm)
         {
             case Realm.Started started:
@@ -346,7 +347,7 @@ public sealed class PageScripting : IDisposable
         }
 
         var mutated = _images.Pump(FireImageEvent, nearViewport: null);
-        mutated |= _fonts.Pump();
+        mutated |= _fonts.Pump(frameMs: null);
         if (_realm is Realm.Started started)
         {
             mutated |= started.Parts.Session.RunTasks(deadline);
@@ -380,29 +381,45 @@ public sealed class PageScripting : IDisposable
     /// or a font that the last layout or paint asked for.</summary>
     internal bool HasLoadsToStart => !_disposed && (_images.HasLoadsToStart || _fonts.HasLoadsToStart);
 
-    /// <summary>The time until the next timer of the page or a frame comes due, zero when one is due, or null.</summary>
-    internal TimeSpan? UntilNextTimer => Session?.UntilNextTimer;
+    /// <summary>Time until a timer or a font block period ends. Null when neither is pending.</summary>
+    internal TimeSpan? UntilNextTimer
+    {
+        get
+        {
+            var timer = Session?.UntilNextTimer;
+            return _fonts.UntilBlockEnds is { } block && (timer is null || block < timer) ? block : timer;
+        }
+    }
 
     /// <summary>On a wall clock, for a document that has fired <c>load</c> and not settled, the time until the
     /// settle budget ends; otherwise null.</summary>
     internal TimeSpan? UntilSettleBudgetEnds
-        => !_settled && Session is { LoadFiredMilliseconds: { } fired } session
-            ? TimeSpan.FromMilliseconds(Math.Max(0, fired + SettleBudgetMs - session.ClockMilliseconds))
-            : null;
+        => _settled ? null : Session switch
+        {
+            { LoadFiredMilliseconds: { } fired } session => TimeSpan.FromMilliseconds(Math.Max(0, fired + SettleBudgetMs - session.ClockMilliseconds)),
+            null when _fonts.HasPendingLoads => TimeSpan.FromMilliseconds(Math.Max(0, SettleBudgetMs - Stopwatch.GetElapsedTime(_scriptlessLoadAt).TotalMilliseconds)),
+            _ => null,
+        };
 
     /// <summary>On a wall clock, once the document's load has ended: true once the load has settled, which is when
     /// <c>load</c> has fired and either the page has become quiet or <see cref="SettleBudgetMs"/> have passed on the
     /// page clock since. A load that ended without firing <c>load</c> has settled. Quiet means no
     /// task, promise job or ready inserted script is queued in the page or a frame, no frame document, fetch,
-    /// XMLHttpRequest, socket handshake, module or inserted script, image or link load is in flight, and no timer
+    /// XMLHttpRequest, socket handshake, module or inserted script, image, font or link load is in flight, and no timer
     /// is due before the budget ends. A document that has settled stays settled.</summary>
     internal bool IsSettled
     {
         get
         {
-            if (_settled || _disposed || Session is not { } session)
+            if (_settled || _disposed)
             {
                 return true;
+            }
+
+            if (Session is not { } session)
+            {
+                _settled = UntilSettleBudgetEnds is not { TotalMilliseconds: > 0 };
+                return _settled;
             }
 
             // The caller asks once the load has ended. One that ended without firing load, as a stopped load or
@@ -422,6 +439,7 @@ public sealed class PageScripting : IDisposable
                     && !session.HasPendingLoadDelayingWork
                     && !_images.HasPendingWork
                     && !_images.HasStreamingMedia
+                    && !_fonts.HasPendingLoads
                     && !parts.Links.HasPendingFetches);
             return _settled;
         }
@@ -485,7 +503,44 @@ public sealed class PageScripting : IDisposable
 
     internal int FrameWindowCount => Session?.FrameWindowCount ?? 0;
 
-    /// <summary>Completes when the image, link and script fetches in flight now have finished.</summary>
+    // A stepped load finishes without a page loop. Deliver its font notifications
+    // without moving the frame clock or firing animation callbacks.
+    internal async Task SettleSteppedFontsAsync(CancellationToken ct)
+    {
+        if (_settled || _disposed)
+        {
+            return;
+        }
+
+        var started = Stopwatch.GetTimestamp();
+        var budget = TimeSpan.FromMilliseconds(SettleBudgetMs);
+        while (true)
+        {
+            if (_fonts.Pump(frameMs: null))
+            {
+                Session?.RunTasks(started + (long)(budget.TotalSeconds * Stopwatch.Frequency));
+            }
+
+            var remaining = budget - Stopwatch.GetElapsedTime(started);
+            if (!_fonts.HasPendingLoads || remaining <= TimeSpan.Zero)
+            {
+                break;
+            }
+
+            try
+            {
+                await _fonts.WhenFetchesSettle().WaitAsync(remaining, ct).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                break;
+            }
+        }
+
+        _settled = true;
+    }
+
+    /// <summary>Completes when the image, font, link and script fetches in flight now have finished.</summary>
     internal Task WhenFetchesSettle()
     {
         if (_disposed)

@@ -39,6 +39,9 @@ public abstract record CanvasImageState
 /// <param name="RightToLeft">True when the computed <c>direction</c> is <c>rtl</c>.</param>
 public sealed record CanvasElementStyle(CanvasColor Color, double FontSizePx, double RootFontSizePx, bool RightToLeft);
 
+/// <summary>Resolves live SVG references before each draw. A missing target disables the whole list.</summary>
+public sealed record CanvasDocumentFilter(string Text, Func<Document, CanvasFilter?> Resolve) : CanvasFilter(Text);
+
 /// <summary>What a page host gives its canvases: the rasterizer and a way to
 /// find the decoded image of an <c>&lt;img&gt;</c> element.</summary>
 /// <param name="Rasterizer">Draws every canvas of the page.</param>

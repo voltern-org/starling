@@ -951,7 +951,7 @@ public sealed partial class StarlingEngine
                 // first visible frame.
                 // A frame's document loads into a window, so frames need a session too. A live page without any of
                 // these starts its realm later, when it first needs one.
-                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || HasFrames(doc);
+                var hasScripts = fetched.Input is not null || ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || HasFrames(doc);
                 // Keep the navigation callback out of the layout hooks that outlive this load.
                 var isSnapshot = onFirstPaint is null;
                 // Fonts depend on the @font-face rules in the stylesheets, not on
@@ -961,7 +961,7 @@ public sealed partial class StarlingEngine
                 using (var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client))
                 {
                     var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
-                    var scriptsFetch = scripts.FetchBlockingAsync(doc, tail);
+                    scripts.PrepareScripts(doc, tail);
 
                     async Task FetchSheetsThenFontsAsync()
                     {
@@ -975,16 +975,12 @@ public sealed partial class StarlingEngine
                     // A live page loads its images through the live image loader, which honours loading=lazy.
                     if (onFirstPaint is not null)
                     {
-                        await Task.WhenAll(
-                            scriptsFetch,
-                            FetchSheetsThenFontsAsync()
-                        ).ConfigureAwait(false);
+                        await FetchSheetsThenFontsAsync().ConfigureAwait(false);
                         StarlingEngineLog.PhaseDone(_log, "render_blocking_resources", pageSw.ElapsedMilliseconds);
                     }
                     else
                     {
                         await Task.WhenAll(
-                            scriptsFetch,
                             FetchSheetsThenFontsAsync(),
                             images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct)
                         ).ConfigureAwait(false);
@@ -1113,8 +1109,9 @@ public sealed partial class StarlingEngine
                             security, http, scrollState: scrollState, canvasPixels: canvasPixels);
                     }
 
-                    // A self-contained script can leave just the DOM for the late-realm path.
-                    var treeScript = interactive && steps is not null && !tail.IsCancellationRequested && !doc.HasEventHandlerAttributes && !HasFrames(doc)
+                    // An unfinished response can still introduce scripts that need a window.
+                    var treeScript = !isSnapshot && hasScripts && fetched.Input is not { Complete: false }
+                        && steps is not null && !tail.IsCancellationRequested && !doc.HasEventHandlerAttributes && !HasFrames(doc)
                         && scripts.Scripts is [{ Kind: ScriptElementKind.Classic, Disposition: ScriptDisposition.None } entry]
                         && entry.Loaded is { IsCompletedSuccessfully: true, Result: { IsInline: true, Compile: { } prepared } }
                         && doc.ElementsByTagName("link").Count == 0 && doc.ElementsByTagName("img").Count == 0
@@ -1160,7 +1157,7 @@ public sealed partial class StarlingEngine
                                 Activity.Current?.SetTag("script.count", scripts.Scripts.Count);
                                 Activity.Current?.SetTag("script.module_count", ModuleScriptCount(scripts));
                                 var critSw = System.Diagnostics.Stopwatch.StartNew();
-                                await RunParserBlockingScriptsAsync(session, fetched.Input, windowState.Navigation, ct, tail).ConfigureAwait(false);
+                                await RunParserBlockingScriptsAsync(session, fetched.Input, windowState.Navigation, steps, ct, tail).ConfigureAwait(false);
                                 critSw.Stop();
                                 StarlingEngineLog.CriticalScriptsDone(_log, critSw.ElapsedMilliseconds,
                                     scripts.Scripts.Count, ModuleScriptCount(scripts),
@@ -1232,6 +1229,11 @@ public sealed partial class StarlingEngine
                                 // for images; load does.
                                 using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
                                 {
+                                    if (doc.ReadyState == DocumentReadyState.Loading)
+                                    {
+                                        await RunParserBlockingScriptsAsync(session, fetched.Input, windowState.Navigation, steps, ct, tail).ConfigureAwait(false);
+                                    }
+
                                     await FinishParsingAsync(session, steps, tail).ConfigureAwait(false);
                                 }
 
@@ -1310,28 +1312,19 @@ public sealed partial class StarlingEngine
                         }
                     }
 
-                    // Live page without persistent script state. Only a scripted load yields at first paint.
+                    // Live page without persistent script state.
                     if (onFirstPaint is not null)
                     {
                         DisposeScripts();
                         var layoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
                         var liveImages = AttachImages(images, stylesheets, doc, options, honorLazy: true);
-                        try
+                        LaidOutPage? shown = null;
+                        ScriptSession? lateSession = null;
+                        LaidOutPage BuildLivePage()
                         {
-                            doc.UpdateReadiness(DocumentReadyState.Interactive);
-                            if (!treeScript)
-                            {
-                                HtmlFocus.RunAutofocus(doc);
-                                NavigationTargets.ScrollToFragment(doc, windowState.History.Reload(), layoutHost);
-                                await LoadImagesWithoutRealmAsync(liveImages, layoutHost, viewport.Height, ct).ConfigureAwait(false);
-                                await FetchInjectedAndBackgroundsAsync(fetchSheets: false, ct).ConfigureAwait(false);
-                                doc.UpdateReadiness(DocumentReadyState.Complete);
-                            }
-                            await defaultText.WaitAsync(ct).ConfigureAwait(false);
                             var livePage = BuildPage(deferLayout: steps is not null && !layoutHost.HasLayout
                                 && CanDeferLayout(doc, windowState.History.Reload()));
                             var refreshInitiator = livePage.InitiatorFor(null) with { UserActivation = false };
-                            ScriptSession? lateSession = null;
                             ScriptRealm Start(LateRealmEnvironment environment)
                             {
                                 lateSession = StartLateRealm(environment, doc, u, http, client, stylesheets, layoutHost, windowState, images, webFonts, liveImages, loopClock, options.WorkQueued);
@@ -1345,9 +1338,30 @@ public sealed partial class StarlingEngine
                                 (refresh, nowMs) => PendingRefresh(doc, refreshInitiator, windowState.History, refresh, nowMs));
                             livePage.AttachScripting(scripting);
                             resourcesHandedToPage = true;
+                            return livePage;
+                        }
+
+                        try
+                        {
+                            var publish = onFirstPaint;
+                            async Task WaitForImagesAsync(Task fetch)
+                            {
+                                if (steps is not null && shown is null && !fetch.IsCompleted)
+                                {
+                                    shown = BuildLivePage();
+                                    publish(shown);
+                                    await steps.YieldAsync(ct).ConfigureAwait(false);
+                                }
+
+                                await WaitForFetchAsync(steps, fetch, tail).ConfigureAwait(false);
+                            }
+
+                            doc.UpdateReadiness(DocumentReadyState.Interactive);
+                            await defaultText.WaitAsync(ct).ConfigureAwait(false);
                             if (treeScript)
                             {
-                                onFirstPaint(livePage);
+                                shown = BuildLivePage();
+                                publish(shown);
                                 await steps!.YieldAsync(ct).ConfigureAwait(false);
                                 var loadStop = stop!;
                                 try
@@ -1377,14 +1391,34 @@ public sealed partial class StarlingEngine
                                     doc.UpdateReadiness(DocumentReadyState.Complete);
                                 }
 
-                                loadStop.LoadEnded();
+                                return Result<LaidOutPage, RenderError>.Ok(shown);
                             }
-                            return Result<LaidOutPage, RenderError>.Ok(livePage);
+
+                            HtmlFocus.RunAutofocus(doc);
+                            NavigationTargets.ScrollToFragment(doc, windowState.History.Reload(), layoutHost);
+                            stop!.Attach(liveImages.CancelInFlight, () => doc.UpdateReadiness(DocumentReadyState.Complete));
+                            await LoadImagesWithoutRealmAsync(liveImages, layoutHost, viewport.Height, WaitForImagesAsync).ConfigureAwait(false);
+                            await FetchInjectedAndBackgroundsAsync(fetchSheets: false, tail, WaitForImagesAsync).ConfigureAwait(false);
+                            doc.UpdateReadiness(DocumentReadyState.Complete);
+                            return Result<LaidOutPage, RenderError>.Ok(shown ?? BuildLivePage());
+                        }
+                        catch (OperationCanceledException) when (shown is not null && stop!.IsLoadStopped && !ct.IsCancellationRequested)
+                        {
+                            stop.Apply();
+                            return Result<LaidOutPage, RenderError>.Ok(shown);
                         }
                         catch
                         {
-                            liveImages.Detach();
+                            if (shown is null)
+                            {
+                                liveImages.Detach();
+                            }
+
                             throw;
+                        }
+                        finally
+                        {
+                            stop!.LoadEnded();
                         }
                     }
 
@@ -1899,7 +1933,7 @@ public sealed partial class StarlingEngine
         var session = BeginParserScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, images, LoopClock.Stepped, workQueued: null, ct);
         try
         {
-            await RunParserBlockingScriptsAsync(session, input, windowState.Navigation, ct, CancellationToken.None).ConfigureAwait(false);
+            await RunParserBlockingScriptsAsync(session, input, windowState.Navigation, steps: null, ct, CancellationToken.None).ConfigureAwait(false);
             await FinishParsingAsync(session, steps: null, ct).ConfigureAwait(false);
             await SettleAndFireLoadAsync(session, SettleMode.Snapshot, fonts, loadStop: null, ct).ConfigureAwait(false);
         }
@@ -1925,7 +1959,7 @@ public sealed partial class StarlingEngine
 
     // The images of a live page without a realm, up to its load event: each image that is not lazy, and each lazy
     // one near the initial viewport. No listener can hear their events yet.
-    private static async Task LoadImagesWithoutRealmAsync(ImageFetcher.LiveImages images, BoxLayoutHost layout, double viewportHeight, CancellationToken ct)
+    private static async Task LoadImagesWithoutRealmAsync(ImageFetcher.LiveImages images, BoxLayoutHost layout, double viewportHeight, Func<Task, Task> waitForImages)
     {
         static void Fire(Element image, string type) => image.DispatchEvent(new Starling.Dom.Events.Event(type));
         bool Near(Element image) => layout.TryGetBoundingClientRect(image, out var rect)
@@ -1934,7 +1968,7 @@ public sealed partial class StarlingEngine
         images.Pump(Fire, Near);
         while (images.HasPendingWork)
         {
-            await images.WhenFetchesSettle().WaitAsync(ct).ConfigureAwait(false);
+            await waitForImages(images.WhenFetchesSettle()).ConfigureAwait(false);
             images.Pump(Fire, Near);
         }
     }
@@ -2008,6 +2042,7 @@ public sealed partial class StarlingEngine
         public required ILayoutHost? LayoutHost { get; init; }
         public required double ViewportHeight { get; init; }
         public required Action<Element, string> FireImageEvent { get; init; }
+        public int NextParserScript;
         public int ConsoleErrors;
     }
 
@@ -2135,11 +2170,11 @@ public sealed partial class StarlingEngine
     /// </summary>
     // stopped is cancelled when a stop aborts the parser: no further script runs, and the stop has already set
     // the readiness.
-    private async Task RunParserBlockingScriptsAsync(ScriptSession s, HtmlDocumentInput? input, NavigationTiming navigation,
+    private async Task RunParserBlockingScriptsAsync(ScriptSession s, HtmlDocumentInput? input, NavigationTiming navigation, LoadTail? steps,
         CancellationToken ct, CancellationToken stopped)
     {
         var markup = Html.DynamicMarkupInsertion.For(s.Document);
-        var index = 0;
+        var turns = steps is { HandedBack: true } ? steps : null;
         var fetchToken = stopped.CanBeCanceled ? stopped : ct;
         async Task ApplyParserStylesAsync()
         {
@@ -2147,7 +2182,8 @@ public sealed partial class StarlingEngine
             {
                 try
                 {
-                    await s.Links.ApplyParserStylesAsync(styles, fetchToken).ConfigureAwait(false);
+                    await WaitForFetchAsync(turns, s.Links.PendingParserStyles(styles), fetchToken).ConfigureAwait(false);
+                    s.Links.CompleteFinished();
                 }
                 catch (OperationCanceledException) when (stopped.IsCancellationRequested && !ct.IsCancellationRequested)
                 {
@@ -2159,7 +2195,7 @@ public sealed partial class StarlingEngine
         while (!stopped.IsCancellationRequested)
         {
             ct.ThrowIfCancellationRequested();
-            if (index == s.Fetcher.Scripts.Count)
+            if (s.NextParserScript == s.Fetcher.Scripts.Count)
             {
                 if (markup.ContinuePageParser(final: input is null or { Complete: true }) is { } next)
                 {
@@ -2173,8 +2209,15 @@ public sealed partial class StarlingEngine
                     break;
                 }
 
+                if (input.ReadyForPaint)
+                {
+                    await ApplyParserStylesAsync().ConfigureAwait(false);
+                    return;
+                }
+
                 try
                 {
+                    await YieldIfDueAsync(turns, fetchToken).ConfigureAwait(false);
                     await input.ReadAsync(fetchToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (stopped.IsCancellationRequested && !ct.IsCancellationRequested)
@@ -2190,10 +2233,25 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
-            var script = s.Fetcher.Scripts[index++];
+            var script = s.Fetcher.Scripts[s.NextParserScript];
+            // A pending body script blocks parsing, not rendering of preceding content.
+            if (steps is { HandedBack: false } && script.Disposition == ScriptDisposition.None
+                && !script.Loaded.IsCompleted && script.Element.HasAttribute("src")
+                && s.Document.Body?.FirstChild is { } first && first != script.Element)
+            {
+                await ApplyParserStylesAsync().ConfigureAwait(false);
+                return;
+            }
+
+            s.NextParserScript++;
             if (script.Kind != ScriptElementKind.ImportMap)
             {
                 s.Session.MarkScriptStarted(script.Element);
+            }
+
+            if (turns is not null && script.Disposition == ScriptDisposition.None)
+            {
+                await turns.WaitOutsideAsync(script.Loaded, fetchToken).ConfigureAwait(false);
             }
 
             if (script.Disposition == ScriptDisposition.None && await script.Loaded.ConfigureAwait(false) is { } loaded)

@@ -100,6 +100,8 @@ public sealed class CanvasRenderingContext2D : CanvasContext2D, ICanvasElementCo
 
     private protected override void Changed() => CanvasElements.NoteContentChanged(Canvas);
 
+    private protected override Document? FilterDocument => Canvas.OwnerDocument;
+
     // HTML §4.12.5.1.4: style values resolve against the canvas element's
     // computed style while it is connected.
     private protected override CanvasElementStyle? ElementStyle() => Canvas.IsConnected ? Host.StyleOf?.Invoke(Canvas) : null;

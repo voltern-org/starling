@@ -68,7 +68,7 @@ public sealed partial class StarlingEngine
         {
             var clientId = Guid.NewGuid().ToString();
             var fetch = FetchNavigationAsync(url, request, userActivation, site, http,
-                Bindings.ServiceWorkerFetch.ForNavigation(_serviceWorkers, clientId, options.ReplacesClientId), clientId, ct);
+                Bindings.ServiceWorkerFetch.ForNavigation(_serviceWorkers, clientId, options.ReplacesClientId), clientId, options.Tail, ct);
             if ((url.IsHttp || url.IsHttps) && !fetch.IsCompleted)
             {
                 Starling.Css.Cascade.StyleEngine.PrepareUserAgentStyleSheet(_loggerFactory);
@@ -182,7 +182,7 @@ public sealed partial class StarlingEngine
     /// </summary>
     private static async Task<Result<NavigationResponse, RenderError>> FetchNavigationAsync(
         StarlingUrl url, DocumentRequest documentRequest, bool userActivation, Site? site, StarlingHttpClient http,
-        ServiceWorkerFetchHandler serviceWorker, string clientId, CancellationToken ct)
+        ServiceWorkerFetchHandler serviceWorker, string clientId, LoadTail? steps, CancellationToken ct)
     {
         var page = documentRequest as DocumentRequest.Page;
         var post = page?.Post;
@@ -270,7 +270,7 @@ public sealed partial class StarlingEngine
         if (isHttp && status is not (204 or 205) && response.Body is not null && !ContentDisposition.IsAttachment(disposition)
             && headers.GetLast("Content-Type") is { } type && MimeTypeRecord.Parse(type)?.Essence == "text/html")
         {
-            var input = new HtmlDocumentInput(transfer);
+            var input = new HtmlDocumentInput(transfer, steps);
             var handedOff = false;
             try
             {

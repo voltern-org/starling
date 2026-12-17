@@ -77,9 +77,15 @@ Layout, paint, canvas text and `document.fonts` pick faces with one CSS Fonts 4 
 - With an explicit CSS line height, the text baseline depends on the font’s ascent and descent. The font’s line gap contributes to `line-height: normal`.
 - CPU paint aligns the horizontal origins of upright glyphs to device pixels, including after translation. Layout retains fractional text advances.
 - Synthetic bold adds 1/31 em to each glyph's advance, in layout and in paint. Starling does not synthesize small caps.
-- The engine downloads only the faces that the page's text matches. It finds them with a cascade over the loaded style sheets, before layout. When script inserts text, reading `document.fonts.ready` checks which faces the text needs. The promise waits for those loads to finish. A face that nothing matched stays `unloaded` in `document.fonts`.
-- A live `PageSession` can draw fallback text immediately for `font-display: swap`. When the face arrives, the page lays out the text again. The first frame still waits for other needed faces. A one-shot render waits for all needed faces.
-- After load, a live page loads faces that its text first needs later: faces of rules that script adds, and faces that new text or a style change selects. Text draws with fallback faces until the face arrives, then lays out again. Every late face swaps in, whatever `font-display` says. Closing the page cancels the fetches.
+- A live page starts font downloads when layout needs the face. This includes text and rules that script adds later. `document.fonts.ready` waits for requested faces. Closing the page cancels the fetches. A one-shot render waits for the faces it needs before painting.
+- A font download does not block the whole frame. During the block period, text occupies space but its glyphs are invisible. During the swap period, fallback text is visible and the downloaded face can replace it. After that, the page keeps the fallback. Starling uses these periods for [CSS Fonts 4 §4.9](https://www.w3.org/TR/css-fonts-4/#font-display-desc):
+
+| `font-display` | Block period | Swap period |
+| --- | ---: | ---: |
+| `auto`, `block` | 3 s | Unlimited |
+| `swap` | None | Unlimited |
+| `fallback` | 100 ms | 3 s |
+| `optional` | 100 ms | None |
 
 ## Drive a live page
 
@@ -113,7 +119,7 @@ After `ResizeAsync` the page gets `resize` on the window and on `visualViewport`
 
 `output.NeedsRenderAsync()` compares the page with the last frame that output accepted. It does not consume changes. Before navigation it returns false. A timer or animation-frame loop that changes no paint input leaves the output clean. Setting `document.title` normally leaves it clean too. `ScrollToAsync` uses absolute document offsets.
 
-A load of a page with scripts returns at the page's first frame. That frame comes once the parser-blocking scripts, style sheets and fonts are done, before `defer`, `async` and module scripts, `DOMContentLoaded`, images and `load`. The rest of the load runs after the call returns, and `PageState.Loading` is true until `load` fires or the load stops. The C interface reads it with `starling_loading`.
+`NavigateAsync` returns at the first frame. Starling can paint the body it has parsed while it waits for more HTML, a body script or images. Blocking style sheets still delay that frame. `PageState.Loading` stays true while the rest of the load runs. The C interface reads it with `starling_loading`.
 
 - On the wall clock the session's page loop runs the rest of the load between host calls, with no host call needed. Each `AdvanceAsync` call also runs the load for up to 8 ms before it pumps the page. A script, module graph fetch or layout in progress finishes first, so one step can take longer. While the load waits for the network, nothing gives it time.
 - On a `ManualPageClock` only host calls run the load: `AdvanceAsync` for up to 8 ms per call, and `WhenLoadedAsync`.
@@ -127,7 +133,7 @@ For a single inline classic script, Starling can defer the full window until lat
 
 On static pages, `WhenLoadedAsync` and `QueryAsync` can finish before layout. The first frame, geometry read or interaction then pays the layout cost. A `LoadFrame` callback still receives the first frame during navigation.
 
-A page without scripts loads in full before the load returns. To paint the first frame before the load returns, set `PageSession.LoadFrame`. The receiver runs on an engine thread while the session is locked, so it must not call the session. On the wall clock it also receives the first frames of the navigations that the page starts, which the page loop follows while no host call is in progress. If the load then fails or its token is cancelled, `NeedsRenderAsync` is true. The next render then shows the page that was showing before the load. The C interface offers the same frame through `starling_set_load_frame_callback`.
+Set `PageSession.LoadFrame` to receive the first bitmap of a progressive load before the call returns. The receiver owns the bitmap. It runs on an engine thread while the session is locked, so it must not call the session. On the wall clock it also receives first frames for navigations that the page starts. The C interface offers the same frame through `starling_set_load_frame_callback`.
 
 `PageSession.Stop` stops the load in progress, from any thread, as HTML "stop loading a navigable" does:
 
@@ -328,7 +334,7 @@ Parser-inserted scripts run in the order of the HTML standard. The page, a headl
 
 The HTML parser pauses at each blocking script's end tag. The script sees only the tree built so far. An unterminated script stays inert. Starling can start fetching an adjacent external script before the parser reaches it. A script's size never changes its place in this order.
 
-For a top-level HTTP response marked `text/html`, Starling decodes the body as it arrives. A blocking script can run before the response ends. Without an encoding in the byte order mark or headers, Starling checks up to 4,096 bytes for a declaration. It can start parsing as soon as it finds one. Frame responses still buffer before parsing. The first frame of a session load shows the DOM after step 1, before `DOMContentLoaded`. It waits for parsing, blocking style sheets and blocking fonts.
+Starling decodes explicit `text/html` HTTP responses as they arrive for top-level pages and script-enabled iframes. A blocking script can run before the response ends. Without a byte order mark or transport encoding, Starling waits for an encoding declaration, 1,024 bytes or 500 ms after the first bytes, whichever comes first. Frames with scripts disabled and responses that need MIME sniffing still buffer. First paint does not change `document.readyState`. The parser sets `interactive` only when it finishes.
 
 A script runs only when its `type` is empty, a JavaScript MIME type, `module` or `importmap`, or when it has no `type` and its `language` is empty or names JavaScript. A MIME type with parameters does not run. A classic script with `nomodule` does not run, and neither does one whose `event` and `for` attributes name anything but the window's `onload`. `async` and `defer` do nothing on an inline classic script. `document.currentScript` is the running classic script, and `null` while a module runs. Scripts that `innerHTML` or `DOMParser` create never run. A parser-inserted script runs once, even when an earlier script moves it. A script that page script inserts, or whose `src` page script sets while it is in the document, follows the same `type`, `nomodule` and `event` rules. An inline classic script that page script inserts runs at once, even with `async`.
 
@@ -586,7 +592,7 @@ In a horizontal multicolumn container, `column-count`, `column-width`, and `colu
 
 Live pages advance animated GIF, APNG and WebP images on the frame clock. The decoder falls back to a still image above 1,024 frames or 64 MiB of retained pixels per animation. The page's decoded image budget includes every retained frame.
 
-Canvas 2D and OffscreenCanvas 2D apply `context.filter` functions in order before shadows and clipping. They share CSS functions such as `blur()`, `drop-shadow()` and `invert()`. `save()` and `restore()` preserve the filter. `reset()` clears it. An invalid assignment leaves the current filter in place. Starling limits blur and sampling outside the bitmap. It does not support SVG `url()` filters. See [WHATWG HTML §§4.12.5.1.20 and 4.12.5.1.22](https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-filter).
+Canvas 2D and OffscreenCanvas 2D apply `context.filter` functions in order before shadows and clipping. They share CSS functions such as `blur()`, `drop-shadow()` and `invert()`. A canvas with a document resolves SVG filters such as `url(#tint)` on each draw. A missing, non-filter or external target disables the filter list. `save()` and `restore()` preserve the filter. `reset()` clears it. An invalid assignment leaves the current filter in place. Starling limits blur and sampling outside the bitmap. See [WHATWG HTML §§4.12.5.1.20–22](https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-filter).
 
 Nested cascade layers stay within their parent layer. Container queries resolve `em` against the container's font. Flex and grid factors that total less than one can leave space unused. For example, a single `0.5fr` track in a 400px grid with no intrinsic minimum takes 200px.
 

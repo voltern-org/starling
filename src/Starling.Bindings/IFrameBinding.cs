@@ -619,6 +619,7 @@ public static partial class IFrameBinding
         var loop = WindowEventLoop.For(parentRealm);
         var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
         var token = fetch.Token;
+        var destination = FrameDestination(frame);
 
         // HTML runs the load as a navigation: the fetch runs on a worker, and only
         // its completion, posted as a task to the page's event loop, touches a realm.
@@ -631,10 +632,11 @@ public static partial class IFrameBinding
         var load = Task.Run(async () =>
         {
             using var pendingFetch = pending;
-            var fetched = Result<DocumentBody, string>.Err("The fetch was aborted.");
+            var fetched = Result<FrameResponse, string>.Err("The fetch was aborted.");
             try
             {
-                fetched = await FetchFrameDocumentAsync(client, parentEnv, resolved, blob, post, frame, resultingClientId, replacesClientId, token).ConfigureAwait(false);
+                fetched = await FetchFrameDocumentAsync(client, parentEnv, resolved, blob, post, destination, resultingClientId,
+                    replacesClientId, sandboxingFlags, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -643,7 +645,7 @@ public static partial class IFrameBinding
             catch (Exception ex)
             {
                 IFrameBindingLog.SubframeFetchFailed(parentEnv.Log, ex, resolved);
-                fetched = Result<DocumentBody, string>.Err(ex.Message);
+                fetched = Result<FrameResponse, string>.Err(ex.Message);
             }
 
             void Settle()
@@ -659,6 +661,11 @@ public static partial class IFrameBinding
                     }
 
                     settled = true;
+                    if (fetched.IsOk)
+                    {
+                        fetched.Value.Input?.Close();
+                    }
+
                     try
                     {
                         completed?.Invoke(fireLoad && !token.IsCancellationRequested && fetched.IsOk ? ctx.Document : null);
@@ -718,7 +725,7 @@ public static partial class IFrameBinding
     // Calls loaded once the frame document has fired load, which can be from a later task.
     private static void Complete(
         JsRealm parentRealm, Element frame, BrowsingContext ctx, ParentEnv parent, string requested,
-        Result<DocumentBody, string> fetched, string resultingClientId, SandboxingFlagSet sandboxingFlags, CancellationToken lifetime, Action loaded, Action kept)
+        Result<FrameResponse, string> fetched, string resultingClientId, SandboxingFlagSet sandboxingFlags, CancellationToken lifetime, Action loaded, Action kept)
     {
         if (fetched.IsErr)
         {
@@ -733,7 +740,8 @@ public static partial class IFrameBinding
             return;
         }
 
-        var body = fetched.Value;
+        var body = fetched.Value.Body;
+        var input = fetched.Value.Input;
         var url = body.Url.ToString();
         // frame-ancestors and sandbox come from the final response, after redirects.
         if (!MayLoad(frame, url) || !AllowsEmbedding(parentRealm, frame, url, body))
@@ -744,7 +752,9 @@ public static partial class IFrameBinding
             return;
         }
 
-        var outcome = NavigationResponses.Classify(body.Status, body.Headers, body.Bytes, static essence => ImageTypes.IsSupported(essence));
+        var outcome = input is null
+            ? NavigationResponses.Classify(body.Status, body.Headers, body.Bytes, static essence => ImageTypes.IsSupported(essence))
+            : new NavigationResponseOutcome.Document(new NavigationContent.Html(input.First));
         if (frame.LocalName == "object" && (body.Status is < 200 or >= 300 ||
             outcome is not NavigationResponseOutcome.Document { Content: NavigationContent.Html or NavigationContent.Xml { ContentType: "application/xhtml+xml" } }))
         {
@@ -773,7 +783,7 @@ public static partial class IFrameBinding
                     && OriginAgentClusters.Requested(body.Headers);
                 ctx.ReservedClientId = resultingClientId;
                 LoadIntoFrame(ctx, parent, url, document.Content, body.Policies, embedder, PermissionsPolicyHeader.FromResponse(body.Headers),
-                    requestsOriginAgentCluster, sandboxingFlags, creatorOrigin: null, lifetime, loaded);
+                    requestsOriginAgentCluster, sandboxingFlags, creatorOrigin: null, input, lifetime, loaded);
                 break;
 
             case var other:
@@ -840,14 +850,24 @@ public static partial class IFrameBinding
     private static void LoadIntoFrame(
         BrowsingContext ctx, ParentEnv parent, string url, NavigationContent content, ImmutableArray<ContentSecurityPolicy> policies,
         EmbedderPolicy embedder, PermissionsPolicyHeader permissionsPolicy, bool requestsOriginAgentCluster, SandboxingFlagSet sandboxingFlags,
-        Url.Origin? creatorOrigin, CancellationToken lifetime, Action loaded)
+        Url.Origin? creatorOrigin, FrameInput? input, CancellationToken lifetime, Action loaded)
     {
         // The flags apply before parsing, so <noscript> parses with scripting disabled.
         sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(policies));
         var scripting = !sandboxingFlags.Has(SandboxingFlag.Scripts);
-        var document = scripting && content is NavigationContent.Html html
-            ? NavigatedDocuments.ParseScriptedHtml(html.Body, isIframeSrcdoc: false)
-            : NavigatedDocuments.Create(content, url, scripting);
+        Document document;
+        if (input is not null)
+        {
+            document = new Document { AllowDeclarativeShadowRoots = true, CharacterSet = input.First.EncodingName };
+            DynamicMarkupInsertion.For(document).FeedPageParser(input.First.Text, input.Complete);
+        }
+        else
+        {
+            document = scripting && content is NavigationContent.Html html
+                ? NavigatedDocuments.ParseScriptedHtml(html.Body, isIframeSrcdoc: false)
+                : NavigatedDocuments.Create(content, url, scripting);
+        }
+
         Js.Hosting.DocumentEmbedderPolicies.Open(document, embedder);
         if (requestsOriginAgentCluster)
         {
@@ -868,20 +888,28 @@ public static partial class IFrameBinding
             EnvironmentPolicies.OpenForResponse(document, url, policies);
         }
 
-        RunFrameDocument(ctx, parent, url, lifetime, loaded);
+        RunFrameDocument(ctx, parent, url, input, lifetime, loaded);
     }
 
     // HTML: the frame's new document runs its scripts and reaches "the end".
     // Calls loaded once the document has fired load, which can be from a later task.
-    private static void RunFrameDocument(BrowsingContext ctx, ParentEnv parent, string url, CancellationToken lifetime, Action loaded)
+    private static void RunFrameDocument(BrowsingContext ctx, ParentEnv parent, string url, FrameInput? input, CancellationToken lifetime, Action loaded)
     {
         EnsureRuntime(ctx, parent);
         var session = Backend.StarlingScriptSession.ForRealm(ctx.Runtime!.Realm);
         session?.SetDocumentReadiness(DocumentReadyState.Loading);
         var afterParsing = new List<Element>();
         var asSoonAsPossible = new List<Element>();
-        ExecuteFrameScripts(ctx, parent, url, session, afterParsing, asSoonAsPossible, lifetime, () =>
+        ExecuteFrameScripts(ctx, parent, url, session, afterParsing, asSoonAsPossible, input, lifetime, () =>
         {
+            input?.Close();
+            if (input is { Complete: false })
+            {
+                ShowErrorDocument(ctx, ctx.Document.ActiveSandboxingFlags);
+                loaded();
+                return;
+            }
+
             if (session is null)
             {
                 loaded();
@@ -978,7 +1006,7 @@ public static partial class IFrameBinding
     /// <paramref name="afterParsing"/>; async scripts go to <paramref name="asSoonAsPossible"/>.</summary>
     private static void ExecuteFrameScripts(
         BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session,
-        List<Element> afterParsing, List<Element> asSoonAsPossible, CancellationToken ct, Action then)
+        List<Element> afterParsing, List<Element> asSoonAsPossible, FrameInput? input, CancellationToken ct, Action then)
     {
         if (ctx.Runtime is null)
         {
@@ -1006,12 +1034,12 @@ public static partial class IFrameBinding
             }
         }
 
-        ParseFrameScripts(ctx, parent, frameUrl, session, elements, 0, afterParsing, asSoonAsPossible, ct, then);
+        ParseFrameScripts(ctx, parent, frameUrl, session, elements, 0, afterParsing, asSoonAsPossible, input, ct, then);
     }
 
     private static void ParseFrameScripts(
         BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session, List<Element> elements,
-        int index, List<Element> afterParsing, List<Element> asSoonAsPossible, CancellationToken ct, Action then)
+        int index, List<Element> afterParsing, List<Element> asSoonAsPossible, FrameInput? input, CancellationToken ct, Action then)
     {
         var document = ctx.Document;
         var markup = DynamicMarkupInsertion.For(document);
@@ -1021,7 +1049,7 @@ public static partial class IFrameBinding
         {
             if (Active())
             {
-                ParseFrameScripts(ctx, parent, frameUrl, session, elements, index, afterParsing, asSoonAsPossible, ct, then);
+                ParseFrameScripts(ctx, parent, frameUrl, session, elements, index, afterParsing, asSoonAsPossible, input, ct, then);
             }
         }
 
@@ -1038,7 +1066,7 @@ public static partial class IFrameBinding
                     return;
                 }
 
-                var nextScript = markup.ContinuePageParser(final: true);
+                var nextScript = markup.ContinuePageParser(final: input is null || input.Complete);
                 foreach (var style in markup.TakeParserStyles())
                 {
                     if (style.IsConnected)
@@ -1049,6 +1077,39 @@ public static partial class IFrameBinding
 
                 if (nextScript is null)
                 {
+                    if (input is { Complete: false })
+                    {
+                        var read = input.ReadAsync();
+                        void ContinueInput()
+                        {
+                            if (!Active())
+                            {
+                                return;
+                            }
+
+                            if (!read.IsCompletedSuccessfully)
+                            {
+                                IFrameBindingLog.SubframeNotLoaded(parent.Log, frameUrl, read.Exception?.GetBaseException().Message ?? "Response timed out.");
+                                then();
+                                return;
+                            }
+
+                            markup.FeedPageParser(read.Result.Text, input.Complete);
+                            Resume();
+                        }
+
+                        if (session is not null)
+                        {
+                            session.RunAfterFetch(read, ContinueInput);
+                        }
+                        else
+                        {
+                            read.GetAwaiter().OnCompleted(() => PostToContainer(parent.Realm, ContinueInput));
+                        }
+
+                        return;
+                    }
+
                     then();
                     return;
                 }
@@ -1490,7 +1551,7 @@ public static partial class IFrameBinding
             LoadThenFireLoad(parentRealm, frame, parent, "about:blank",
                 loaded => LoadIntoFrame(ctx, parent, "about:blank", content, [], Js.Hosting.DocumentEmbedderPolicies.Of(frame.OwnerDocument!),
                     PermissionsPolicyHeader.None, requestsOriginAgentCluster: false, DocumentSandboxing.CreationFlags(frame), creatorOrigin: null,
-                    LifetimeOf(parentRealm), loaded));
+                    input: null, LifetimeOf(parentRealm), loaded));
             return;
         }
 
@@ -1581,7 +1642,7 @@ public static partial class IFrameBinding
                     LoadThenFireLoad(parentRealm, frame, parent, url,
                         loaded => LoadIntoFrame(ctx, parent, url, content, [], Js.Hosting.DocumentEmbedderPolicies.Of(ctx.Document),
                             PermissionsPolicyHeader.None, requestsOriginAgentCluster: false, DocumentSandboxing.CreationFlags(frame), result.Creator.Origin,
-                            LifetimeOf(parentRealm), loaded));
+                            input: null, LifetimeOf(parentRealm), loaded));
                 });
                 break;
         }
@@ -1660,7 +1721,7 @@ public static partial class IFrameBinding
         var container = frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.");
         Js.Hosting.DocumentEmbedderPolicies.Open(document, Js.Hosting.DocumentEmbedderPolicies.Of(container));
         Js.Hosting.DocumentReferrers.Open(document, Js.Hosting.DocumentReferrers.PolicyOf(container), WindowBinding.ReferrerSource(parent.Realm, container)?.ToString());
-        RunFrameDocument(ctx, parent, "about:srcdoc", lifetime, loaded);
+        RunFrameDocument(ctx, parent, "about:srcdoc", input: null, lifetime, loaded);
     }
 
     private static void FireLoad(JsRealm parentRealm, Element frame)

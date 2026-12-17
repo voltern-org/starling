@@ -41,6 +41,7 @@ public sealed partial class FontFaceRegistry : IDisposable
     private readonly Dictionary<string, List<RegisteredFace>> _byFamily =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<CssFontFace, ScriptFace> _scriptFaces = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<CssFontFace> _blocking = new(ReferenceEqualityComparer.Instance);
     private readonly ConditionalWeakTable<byte[], StrongBox<DecodedFont?>> _decoded = new();
     private readonly HashSet<FontSpec> _requested = [];
     private readonly Lock _requestedLock = new();
@@ -51,11 +52,62 @@ public sealed partial class FontFaceRegistry : IDisposable
     private Func<byte[], bool>? _accepts;
     private bool _disposed;
 
-    /// <summary>Bumps on every successful registration. Lets consumers that
+    /// <summary>Bumps when faces or fallback visibility change. Lets consumers that
     /// snapshot the registry (the cached text measurer, the paint backend's
     /// font collection) detect a new @font-face without re-parsing fonts on
     /// every use.</summary>
     public int Version { get; private set; }
+
+    /// <summary>Preserves fallback metrics while hiding the ink of a loading face.</summary>
+    public void BlockFallback(CssFontFace face)
+    {
+        ArgumentNullException.ThrowIfNull(face);
+        if (_blocking.Add(face))
+        {
+            Version++;
+        }
+    }
+
+    public void RevealFallback(CssFontFace face)
+    {
+        if (_blocking.Remove(face))
+        {
+            Version++;
+        }
+    }
+
+    internal bool HasBlockingFaces => _blocking.Count > 0;
+
+    internal bool BlocksInk(FontSpec spec, string? text)
+    {
+        if (_tracked is null)
+        {
+            return false;
+        }
+
+        HashSet<int>? points = null;
+        if (text is not null)
+        {
+            points = [];
+            foreach (var rune in text.EnumerateRunes())
+            {
+                points.Add(rune.Value);
+            }
+        }
+
+        var faces = _tracked.Entries;
+        var use = new FontUse(spec, points);
+        var needed = FontFaceDemand.Needed(faces, static f => f.FamilyName, static f => f.UnicodeRanges, [use]);
+        for (var i = 0; i < faces.Count; i++)
+        {
+            if (needed[i] && _blocking.Contains(faces[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Loads <paramref name="fontBytes"/> as a face and registers it with the
@@ -440,6 +492,7 @@ public sealed partial class FontFaceRegistry : IDisposable
 
         _byFamily.Clear();
         _scriptFaces.Clear();
+        _blocking.Clear();
         Version++;
     }
 

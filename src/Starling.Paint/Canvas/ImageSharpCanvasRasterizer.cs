@@ -12,16 +12,13 @@ using SixLabors.ImageSharp.Processing;
 using Starling.Common.Canvas;
 using Starling.Common.Image;
 using Starling.Css.Parser;
+using Starling.Css.Tokenizer;
 using Starling.Css.Values;
+using Starling.Dom;
 using Starling.Layout.Text;
 using Starling.Paint.DisplayList;
 
 namespace Starling.Paint.Canvas;
-
-internal sealed record CanvasFilterChain(string Text, FilterFunction[] Functions) : CanvasFilter(Text)
-{
-    public double Reach { get; } = Math.Ceiling(FilterFunction.HaloPadding(Functions));
-}
 
 /// <summary>
 /// The CPU canvas rasterizer. It shares the font lookup of page paint, so a
@@ -47,7 +44,18 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
 
     public CanvasFilter? ParseFilter(string text, CanvasColor currentColor, double fontSizePx, double rootFontSizePx)
     {
-        var parsed = CssValueParser.Parse(new CssParser(text).ParseComponentValueList());
+        var components = new CssParser(text).ParseComponentValueList();
+        foreach (var component in components)
+        {
+            // The general value parser keeps only the first argument of a quoted URL.
+            if (component is CssFunction fn && fn.Name.Equals("url", StringComparison.OrdinalIgnoreCase)
+                && fn.Values.Any(static part => part is CssTokenValue { Token.Type: CssTokenType.Comma }))
+            {
+                return null;
+            }
+        }
+
+        var parsed = CssValueParser.Parse(components);
         var value = CssCalcResolver.Resolve(parsed, CssResolutionContext.Default with
         {
             FontSizePx = fontSizePx,
@@ -55,6 +63,38 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
             XHeightPx = fontSizePx / 2,
         });
         var color = new CssColor(currentColor.R, currentColor.G, currentColor.B, (byte)Math.Round(currentColor.Alpha * 255));
+        if (value is CssUrl url)
+        {
+            return new CanvasDocumentFilter(text, document => CanvasFilterChain.ResolveSvg(text, document, url.Value));
+        }
+
+        if (value is CssValueList list && list.Values.Any(static item => item is CssUrl))
+        {
+            var steps = new Func<Document, CanvasFilterChain?>[list.Values.Count];
+            for (var i = 0; i < steps.Length; i++)
+            {
+                if (list.Values[i] is CssUrl reference)
+                {
+                    steps[i] = document => CanvasFilterChain.ResolveSvg(text, document, reference.Value);
+                }
+                else if (CssFilter(text, list.Values[i], color) is { } css)
+                {
+                    steps[i] = _ => css;
+                }
+                else
+                {
+                    return null;
+                }
+            }
+
+            return new CanvasDocumentFilter(text, document => CanvasFilterChain.ResolveList(text, document, steps));
+        }
+
+        return CssFilter(text, value, color);
+    }
+
+    private static CanvasFilterChain.Css? CssFilter(string text, CssValue value, CssColor color)
+    {
         if (DisplayListBuilder.ResolveFilterFunctions(value, color) is not { } functions)
         {
             return null;
@@ -75,7 +115,7 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
             }
         }
 
-        return new CanvasFilterChain(text, functions);
+        return new CanvasFilterChain.Css(text, functions);
     }
 
     public CanvasTextMeasure MeasureText(string text, CanvasFont font, CanvasTextOptions options)

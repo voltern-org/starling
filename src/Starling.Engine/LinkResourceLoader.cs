@@ -138,7 +138,7 @@ internal sealed class LinkResourceLoader
 
     // HTML §4.2.8: only matching parser sheets block script. In particular,
     // waiting for every link here could deadlock on an unrelated preload.
-    public async Task ApplyParserStylesAsync(IReadOnlyList<Element> elements, CancellationToken ct)
+    public Task PendingParserStyles(IReadOnlyList<Element> elements)
     {
         StartImports();
         var pending = new PageLoop.PendingLoads();
@@ -168,8 +168,7 @@ internal sealed class LinkResourceLoader
             }
         }
 
-        await pending.WhenSettled().WaitAsync(ct).ConfigureAwait(false);
-        CompleteFinished();
+        return pending.WhenSettled();
     }
 
     /// <summary>Waits for every queued fetch, then completes them in request

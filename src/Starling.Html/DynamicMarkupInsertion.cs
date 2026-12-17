@@ -91,7 +91,7 @@ public sealed class DynamicMarkupInsertion
 
     private DynamicMarkupInsertion(Document document) => _document = document;
 
-    /// <summary>After the first blocking script, the host advances the parser one script at a time.</summary>
+    /// <summary>After a blocking script or a handoff for paint, the host advances the parser one script at a time.</summary>
     public bool HostDrivesParser { get; private set; }
 
     /// <summary>Feeds decoded navigation input. After a blocking script, more input
@@ -127,7 +127,15 @@ public sealed class DynamicMarkupInsertion
     }
 
     /// <summary>Returns the next script, or null when input is exhausted or the parser was aborted.</summary>
-    public Element? ContinuePageParser(bool final) => ReadPageScript(final);
+    public Element? ContinuePageParser(bool final)
+    {
+        if (_parser is { Kind: ParserKind.Navigation })
+        {
+            HostDrivesParser = true;
+        }
+
+        return ReadPageScript(final);
+    }
 
     internal void NoteParserStyle(Element element)
     {

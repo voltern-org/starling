@@ -40,6 +40,8 @@ internal sealed class FontFaceFetcher : IDisposable
 
     private readonly FetchClient _client;
 
+    public bool UsesLiveLoads { get; private set; }
+
     public FontFaceFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, FetchClient client)
     {
         _client = client;
@@ -72,7 +74,8 @@ internal sealed class FontFaceFetcher : IDisposable
     /// fetched. Each sheet entry carries its own base URL so relative
     /// <c>url()</c> values resolve against the sheet that declared them, not
     /// the document (per CSS Cascade §4). <paramref name="uses"/> is called
-    /// once, and only when the sheets hold a <c>@font-face</c> rule.
+    /// once for a snapshot with a <c>@font-face</c> rule. On a live page,
+    /// layout supplies demand to <see cref="LiveFontLoads"/> instead.
     /// </summary>
     /// <returns>Each fetched rule with whether one of its sources loaded, in
     /// document order.</returns>
@@ -88,6 +91,12 @@ internal sealed class FontFaceFetcher : IDisposable
         ArgumentNullException.ThrowIfNull(media);
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(uses);
+
+        UsesLiveLoads = firstPaint;
+        if (firstPaint)
+        {
+            return [];
+        }
 
         // Flatten every @font-face rule with the base URL of the sheet that
         // declared it, enumerating the (possibly lazily-parsed) sheet sequence
@@ -112,9 +121,7 @@ internal sealed class FontFaceFetcher : IDisposable
         var rules = new List<(FontFaceRule Rule, StarlingUrl? BaseUrl)>();
         for (var i = 0; i < declared.Count; i++)
         {
-            // CSS Fonts 4 §4.9: swap has an effectively zero block period.
-            // The live page loads these faces from its layout requests.
-            if (needed[i] && !(firstPaint && declared[i].Display == FontDisplay.Swap))
+            if (needed[i])
             {
                 rules.Add((declared[i], baseUrls[i]));
             }

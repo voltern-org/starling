@@ -233,12 +233,8 @@ internal static class SvgNodeAttributes
                 if (float.TryParse(attr("flood-opacity"), NumberStyles.Float, CultureInfo.InvariantCulture, out var fo))
                 {
                     var px = color.ToPixel<SixLabors.ImageSharp.PixelFormats.Rgba32>();
-                    var a = px.A / 255f * Math.Clamp(fo, 0f, 1f);
-                    if (a > 0)
-                    {
-                        px.A = (byte)Math.Clamp((int)Math.Round(a * 255f), 0, 255);
-                        color = Color.FromPixel(px);
-                    }
+                    px.A = (byte)MathF.Round(px.A * Math.Clamp(fo, 0f, 1f));
+                    color = Color.FromPixel(px);
                 }
 
                 return new SvgFilterEffect.Flood(color);
