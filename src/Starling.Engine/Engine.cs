@@ -1038,14 +1038,14 @@ public sealed partial class StarlingEngine
                     // plus CSS background images, before laying out for paint.
                     // A live page's link loader owns its sheets, so it skips the
                     // sheet fetch, which would wait for sheets added after load.
-                    async Task FetchInjectedAndBackgroundsAsync(bool fetchSheets, Func<Task, Task>? waitForFetches = null)
+                    async Task FetchInjectedAndBackgroundsAsync(bool fetchSheets, CancellationToken token, Func<Task, Task>? waitForFetches = null)
                     {
                         await Task.WhenAll(
-                            images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct, waitForFetches),
-                            fetchSheets ? stylesheets.FetchAllAsync(doc, ct) : Task.CompletedTask
+                            images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, token, waitForFetches),
+                            fetchSheets ? stylesheets.FetchAllAsync(doc, token) : Task.CompletedTask
                         ).ConfigureAwait(false);
                         await images
-                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, ct, waitForFetches)
+                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, token, waitForFetches)
                             .ConfigureAwait(false);
                     }
 
@@ -1100,19 +1100,20 @@ public sealed partial class StarlingEngine
                     }
 
                     // A self-contained script can leave just the DOM for the late-realm path.
-                    if (interactive && !tail.IsCancellationRequested && !doc.HasEventHandlerAttributes && !HasFrames(doc)
+                    var treeScript = interactive && steps is not null && !tail.IsCancellationRequested && !doc.HasEventHandlerAttributes && !HasFrames(doc)
                         && scripts.Scripts is [{ Kind: ScriptElementKind.Classic, Disposition: ScriptDisposition.None } entry]
-                        && entry.Loaded.Result is { IsInline: true, Compile: { } prepared }
-                        && preparation.TryRunDomScript(doc, entry.Element, prepared, ct))
+                        && entry.Loaded is { IsCompletedSuccessfully: true, Result: { IsInline: true, Compile: { } prepared } }
+                        && doc.ElementsByTagName("link").Count == 0 && doc.ElementsByTagName("img").Count == 0
+                        && preparation.TryRunDomScript(doc, entry.Element, prepared, ct);
+                    if (treeScript)
                     {
                         StarlingTelemetry.Counter("engine.script.ok", 1);
-                        hasScripts = false;
                     }
 
                     // ---- Progressive path: run only parser-blocking scripts, paint,
                     // then finish parsing and reflow only if the rest changed the
                     // DOM. Used by the interactive shell. ----
-                    if (onFirstPaint is not null && hasScripts)
+                    if (onFirstPaint is not null && hasScripts && !treeScript)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
                         var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(_layout.Services, images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: true), loopClock, options.WorkQueued, ct);
@@ -1261,7 +1262,7 @@ public sealed partial class StarlingEngine
                             // arrived: re-fetch what they injected.
                             if (changed && !stopped)
                             {
-                                await FetchInjectedAndBackgroundsAsync(fetchSheets: false, waitForFetches).ConfigureAwait(false);
+                                await FetchInjectedAndBackgroundsAsync(fetchSheets: false, ct, waitForFetches).ConfigureAwait(false);
                             }
 
                             if (steps is not null)
@@ -1296,8 +1297,7 @@ public sealed partial class StarlingEngine
                         }
                     }
 
-                    // ---- Live page without script: images load as on a live page, honouring loading=lazy, and the
-                    // page gets a realm only when it first needs one. ----
+                    // Live page without persistent script state. Only a scripted load yields at first paint.
                     if (onFirstPaint is not null)
                     {
                         DisposeScripts();
@@ -1306,22 +1306,66 @@ public sealed partial class StarlingEngine
                         try
                         {
                             doc.UpdateReadiness(DocumentReadyState.Interactive);
-                            HtmlFocus.RunAutofocus(doc);
-                            NavigationTargets.ScrollToFragment(doc, windowState.History.Reload(), layoutHost);
-                            await LoadImagesWithoutRealmAsync(liveImages, layoutHost, viewport.Height, ct).ConfigureAwait(false);
-                            await FetchInjectedAndBackgroundsAsync(fetchSheets: false).ConfigureAwait(false);
+                            if (!treeScript)
+                            {
+                                HtmlFocus.RunAutofocus(doc);
+                                NavigationTargets.ScrollToFragment(doc, windowState.History.Reload(), layoutHost);
+                                await LoadImagesWithoutRealmAsync(liveImages, layoutHost, viewport.Height, ct).ConfigureAwait(false);
+                                await FetchInjectedAndBackgroundsAsync(fetchSheets: false, ct).ConfigureAwait(false);
+                                doc.UpdateReadiness(DocumentReadyState.Complete);
+                            }
                             await defaultText.WaitAsync(ct).ConfigureAwait(false);
-                            doc.UpdateReadiness(DocumentReadyState.Complete);
                             var livePage = BuildPage();
                             var refreshInitiator = livePage.InitiatorFor(null) with { UserActivation = false };
+                            ScriptSession? lateSession = null;
+                            ScriptRealm Start(LateRealmEnvironment environment)
+                            {
+                                lateSession = StartLateRealm(environment, doc, u, http, client, stylesheets, layoutHost, windowState, images, webFonts, liveImages, loopClock, options.WorkQueued);
+                                return new ScriptRealm(lateSession.Session, lateSession.Http, lateSession.Fetcher, lateSession.Links);
+                            }
+
                             var scripting = PageScripting.WithoutRealm(
-                                environment => StartLateRealm(environment, doc, u, http, client, stylesheets, layoutHost, windowState, images, webFonts, liveImages, loopClock, options.WorkQueued),
-                                loopClock,
+                                Start, loopClock,
                                 new LateRealmEnvironment(options.Viewport.Width, options.Viewport.Height, options.DeviceScaleFactor, FrameMs: 0),
                                 liveImages, new LiveFontLoads(new FontFaceFetcher(_loggerFactory, http, client), webFonts, doc, layoutHost, options.WorkQueued), doc, scrollState, layoutHost, windowState, InitialRefresh(doc, refreshInitiator, windowState.History),
                                 (refresh, nowMs) => PendingRefresh(doc, refreshInitiator, windowState.History, refresh, nowMs));
                             livePage.AttachScripting(scripting);
                             resourcesHandedToPage = true;
+                            if (treeScript)
+                            {
+                                RecordInitialStyles(livePage);
+                                onFirstPaint(livePage);
+                                await steps!.YieldAsync(ct).ConfigureAwait(false);
+                                var loadStop = stop!;
+                                try
+                                {
+                                    tail.ThrowIfCancellationRequested();
+                                    lateSession?.Session.FireDomContentLoaded();
+                                    HtmlFocus.RunAutofocus(doc);
+                                    NavigationTargets.ScrollToFragment(doc, windowState.History.Reload(), layoutHost);
+                                    await FetchInjectedAndBackgroundsAsync(fetchSheets: false, tail, task => steps.WaitOutsideAsync(task, tail)).ConfigureAwait(false);
+                                    // Input after first paint can start a window and queue load-delaying work.
+                                    if (lateSession is not null)
+                                    {
+                                        var fonts = new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, layoutHost);
+                                        await FireLoadInTurnsAsync(lateSession, steps, fonts, loadStop, tail).ConfigureAwait(false);
+                                    }
+                                    else
+                                    {
+                                        loadStop.LoadFiring();
+                                        doc.UpdateReadiness(DocumentReadyState.Complete);
+                                    }
+                                }
+                                catch (OperationCanceledException) when (loadStop.IsLoadStopped && !ct.IsCancellationRequested)
+                                {
+                                    liveImages.CancelInFlight();
+                                    lateSession?.Links.CancelInFlight();
+                                    lateSession?.Session.AbortDocumentFetches();
+                                    doc.UpdateReadiness(DocumentReadyState.Complete);
+                                }
+
+                                loadStop.LoadEnded();
+                            }
                             return Result<LaidOutPage, RenderError>.Ok(livePage);
                         }
                         catch
@@ -1340,7 +1384,7 @@ public sealed partial class StarlingEngine
                         canvasPixels = canvasHost.Pixels;
                         await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, canvasHost, AttachImages(images, stylesheets, doc, options, honorLazy: false), ct).ConfigureAwait(false);
                         DisposeScripts();
-                        await FetchInjectedAndBackgroundsAsync(fetchSheets: true).ConfigureAwait(false);
+                        await FetchInjectedAndBackgroundsAsync(fetchSheets: true, ct).ConfigureAwait(false);
                     }
                     else
                     {
@@ -1630,7 +1674,7 @@ public sealed partial class StarlingEngine
     /// font, media or interaction context change, and whenever an animation
     /// or transition changes a style at <paramref name="nowMs"/>.
     /// </summary>
-    private static bool CanPaintExistingTree(LaidOutPage page, long nowMs)
+    internal static bool CanPaintExistingTree(LaidOutPage page, long nowMs)
         // Order matters: the style check feeds the boxes' styles to the
         // animation compositor, which is only sound while they are current.
         => page.RootIsCurrentStaticLayout
@@ -1877,9 +1921,8 @@ public sealed partial class StarlingEngine
         }
     }
 
-    // Starts the realm of a live page that loaded without one. The document has completely loaded, so its links
-    // and images are already the session's, and no parser script waits.
-    private ScriptRealm StartLateRealm(
+    // No parser script waits, and the page already owns its links and images.
+    private ScriptSession StartLateRealm(
         LateRealmEnvironment environment, Document document, StarlingUrl baseUrl, StarlingHttpClient http, FetchClient client,
         StylesheetFetcher stylesheets, BoxLayoutHost layoutHost, WindowState windowState, ImageFetcher images, FontFaceRegistry webFonts,
         ImageFetcher.LiveImages liveImages, LoopClock clock, Action? workQueued)
@@ -1889,7 +1932,7 @@ public sealed partial class StarlingEngine
             new LayoutSize(environment.ViewportWidth, environment.ViewportHeight), environment.DevicePixelRatio, windowState,
             EngineCanvasHost.Create(_layout.Services, images, webFonts, document, client), liveImages, environment.FrameMs, clock, workQueued, CancellationToken.None);
         session.Links.AdoptLoadedDocument(document);
-        return new ScriptRealm(session.Session, session.Http, fetcher, session.Links);
+        return session;
     }
 
     // HTML "shared declarative refresh steps" for a live page without a realm: due on the host's frame clock, which

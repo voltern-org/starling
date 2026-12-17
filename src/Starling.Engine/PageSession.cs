@@ -889,6 +889,14 @@ public sealed partial class PageSession : IAsyncDisposable
         {
             Relayout();
         }
+        // A running window needs the incremental layout session for subsequent script edits.
+        else if (page.Scripting is { HasRealm: false } && !_engine.HasActiveAnimations(page)
+            && StarlingEngine.CanPaintExistingTree(page, _frameTimeMs))
+        {
+            _styledInputs = CurrentLayoutInputs(page);
+            _layoutVersionOutsideControlValues = page.Document.LayoutVersionOutsideControlValues;
+            page.Document.ClearControlValueWrites();
+        }
 
         _lastNavigation = new NavigationResult.Displayed();
     }

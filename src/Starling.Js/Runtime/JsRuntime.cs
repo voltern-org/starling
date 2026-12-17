@@ -110,7 +110,17 @@ public sealed partial class JsRuntime
     /// with <c>new JsRuntime()</c> shares no registry and no regex cache.</summary>
     public JsRuntime CreateRuntimeInSameAgent() => new(Realm.SymbolRegistry) { SourceCache = SourceCache, RegexCache = RegexCache };
 
-    private JsRuntime(Dictionary<string, JsSymbol> symbolRegistry)
+    /// <summary>For host-validated expressions that cannot observe built-ins, prototypes or globals
+    /// other than those supplied by the host. Never use for unrestricted script.</summary>
+    public static JsRuntime CreateForHostExpressions() => new(new JsRealm());
+
+    private JsRuntime(JsRealm realm)
+    {
+        Realm = realm;
+        realm.OwnerRuntime = this;
+    }
+
+    private JsRuntime(Dictionary<string, JsSymbol> symbolRegistry) : this(new JsRealm(symbolRegistry))
     {
         // Realm + intrinsic install is the heavyweight part of JS startup —
         // every realm constructed (per page, per worker) walks the same
@@ -118,12 +128,6 @@ public sealed partial class JsRuntime
         // engine.fetch_html / engine.parse_html in the trace timeline.
         using var realmActivity = RuntimeActivitySource.StartActivity(
             "js.realm.init", ActivityKind.Internal);
-        Realm = new JsRealm(symbolRegistry);
-        // wp:M3-83 — back-reference so host re-entry into THIS realm (e.g. a
-        // foreign $262.createRealm() realm whose eval/functions are invoked from
-        // the host realm's VM) can recover this realm's own primary VM and
-        // publish it as the running execution context. See JsRealm.OwnerRuntime.
-        Realm.OwnerRuntime = this;
         ObjectCtor.Install(Realm);
         FunctionCtor.Install(Realm); // B2-2 — single-line region so the B3-4 merge stays trivial.
         ArrayCtor.Install(Realm);    // B2-4

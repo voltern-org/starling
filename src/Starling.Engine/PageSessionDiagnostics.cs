@@ -31,7 +31,7 @@ internal sealed class PageSessionDiagnostics : ILoggerFactory
         _listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == StarlingTelemetry.SourceName,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => Current.Value == this
+            Sample = (ref ActivityCreationOptions<ActivityContext> options) => options.Name == "net.http" && Current.Value == this
                 ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
             ActivityStarted = activity =>
             {

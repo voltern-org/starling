@@ -121,6 +121,8 @@ A load of a page with scripts returns at the page's first frame. That frame come
   - On a `ManualPageClock`, it runs the rest of the load without frames, as a load did before it returned: until `load`, then up to two seconds more for the fetches the page starts, with an eight-second limit. It returns at once when `PageState.Loading` is false.
 - A new navigation, reload or traversal stops the shown page's load first.
 
+For a single inline classic script, Starling can defer the full window until later script needs it. This applies only when Starling can prove that the script leaves only a DOM edit, such as a change to an element's text. The script still runs before first paint. A listener added at first paint receives the remaining load events.
+
 A page without scripts loads in full before the load returns. To paint the first frame before the load returns, set `PageSession.LoadFrame`. The receiver runs on an engine thread while the session is locked, so it must not call the session. On the wall clock it also receives the first frames of the navigations that the page starts, which the page loop follows while no host call is in progress. If the load then fails or its token is cancelled, `NeedsRenderAsync` is true. The next render then shows the page that was showing before the load. The C interface offers the same frame through `starling_set_load_frame_callback`.
 
 `PageSession.Stop` stops the load in progress, from any thread, as HTML "stop loading a navigable" does:

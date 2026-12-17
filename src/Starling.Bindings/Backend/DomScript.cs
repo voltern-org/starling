@@ -46,7 +46,9 @@ public sealed partial class StarlingScriptEngineFactory
             return false;
         }
 
-        var runtime = new JsRuntime { SourceCache = sourceCache, AbortToken = ct };
+        var runtime = JsRuntime.CreateForHostExpressions();
+        runtime.SourceCache = sourceCache;
+        runtime.AbortToken = ct;
         DomTreeBindings.InstallTreeAccess(runtime.Realm);
         runtime.SetGlobal("document", JsValue.Object(DomWrappers.Wrap(runtime.Realm, document)));
         script.ScriptAlreadyStarted = true;

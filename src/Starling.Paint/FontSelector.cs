@@ -66,6 +66,11 @@ internal sealed class FontSelector
 
     private Font Create(FontSpec spec, float size)
     {
+        if (_registry is not null && _webFaces.Count == 0)
+        {
+            return s_installedOnly.Resolve(spec, size);
+        }
+
         // The stack belongs to this font even if the caller later changes its list.
         var candidates = Candidates(_webFaces, [.. spec.Families], spec.Selection);
         // CSS Fonts 4 §5.2: the primary face must cover the space character.
