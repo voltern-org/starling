@@ -586,7 +586,7 @@ In a horizontal multicolumn container, `column-count`, `column-width`, and `colu
 
 Live pages advance animated GIF, APNG and WebP images on the frame clock. The decoder falls back to a still image above 1,024 frames or 64 MiB of retained pixels per animation. The page's decoded image budget includes every retained frame.
 
-Canvas 2D applies `context.filter` to each draw. It uses the same filter functions as CSS, including `blur()`, `drop-shadow()` and `invert()`. `save()` and `restore()` preserve the filter. An invalid assignment leaves the current filter in place.
+Canvas 2D and OffscreenCanvas 2D apply `context.filter` functions in order before shadows and clipping. They share CSS functions such as `blur()`, `drop-shadow()` and `invert()`. `save()` and `restore()` preserve the filter. `reset()` clears it. An invalid assignment leaves the current filter in place. Starling limits blur and sampling outside the bitmap. It does not support SVG `url()` filters. See [WHATWG HTML §§4.12.5.1.20 and 4.12.5.1.22](https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-filter).
 
 Nested cascade layers stay within their parent layer. Container queries resolve `em` against the container's font. Flex and grid factors that total less than one can leave space unused. For example, a single `0.5fr` track in a 400px grid with no intrinsic minimum takes 200px.
 

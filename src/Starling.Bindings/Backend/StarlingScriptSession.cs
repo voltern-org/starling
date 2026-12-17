@@ -115,14 +115,14 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             // HR Time 3 §4: the time origin is the navigation start, so the page
             // clock begins after the fetch and parse that came before this session.
-            _loop.AdvanceBy((int)Math.Ceiling(options.WindowState.Navigation.Since(System.Diagnostics.Stopwatch.GetTimestamp())));
+            _loop.AdvanceClockTo(Math.Ceiling(options.WindowState.Navigation.Since(System.Diagnostics.Stopwatch.GetTimestamp())));
         }
 
         if (_clock == LoopClock.Stepped && parent is null && options.LateStartFrameMs is { } frameMs)
         {
             // The page has been shown on the host's frame clock since it loaded, so this realm's clock continues
             // from that frame time.
-            _loop.AdvanceBy((int)Math.Clamp(frameMs - _loop.NowMilliseconds, 0, int.MaxValue));
+            _loop.AdvanceClockTo(frameMs);
             _liveStarted = true;
             _livePrevElapsedMs = frameMs;
         }
@@ -954,7 +954,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             if (_clock == LoopClock.Stepped && readiness == DocumentReadyState.Interactive
                 && navigation.Fetch?.Response.ResponseEnd is > 0 and var end)
             {
-                _loop.AdvanceBy((int)Math.Max(0, Math.Ceiling(navigation.Since(end) - _loop.NowMilliseconds)));
+                _loop.AdvanceClockTo(Math.Ceiling(navigation.Since(end)));
             }
 
             performance.NavigationEntry.RecordReadiness(readiness, performance.Now());

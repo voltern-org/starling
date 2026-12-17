@@ -1015,17 +1015,26 @@ public static partial class IFrameBinding
     {
         var document = ctx.Document;
         var markup = DynamicMarkupInsertion.For(document);
-        for (; ReferenceEquals(ctx.Document, document) && !ct.IsCancellationRequested; index++)
+        bool Active() => ReferenceEquals(ctx.Document, document) && !ct.IsCancellationRequested;
+
+        void Resume()
+        {
+            if (Active())
+            {
+                ParseFrameScripts(ctx, parent, frameUrl, session, elements, index, afterParsing, asSoonAsPossible, ct, then);
+            }
+        }
+
+        while (Active())
         {
             if (index == elements.Count)
             {
                 if (session is not null && markup.IsPageParserBlocked)
                 {
-                    // A script inserted by document.write must run on the frame's
-                    // event loop before the tokenizer consumes the original input.
-                    session.RunAfterFetch(session.WhenInsertedScriptsSettle(), () =>
-                        PostToContainer(ctx.Runtime!.Realm, () => ParseFrameScripts(ctx, parent, frameUrl, session,
-                            elements, index, afterParsing, asSoonAsPossible, ct, then)));
+                    // Let the event loop run the written script. An unrelated
+                    // async fetch must not keep the original input paused.
+                    var realm = ctx.Runtime!.Realm;
+                    session.RunAfterFetch(session.WaitForPumpAsync(TimeSpan.FromMilliseconds(20), ct), () => PostToContainer(realm, Resume));
                     return;
                 }
 
@@ -1053,7 +1062,7 @@ public static partial class IFrameBinding
                 }
             }
 
-            var sc = elements[index];
+            var sc = elements[index++];
             if (sc.LocalName is "link" or "style")
             {
                 ctx.Resources?.StartSheet(sc, ct);
@@ -1089,9 +1098,8 @@ public static partial class IFrameBinding
             if (session is not null && kind == ScriptElementKind.Classic && !(hasSrc && (sc.HasAttribute("async") || sc.HasAttribute("defer")))
                 && BlockingSheet(ctx) is { } pending)
             {
-                var waiting = index;
-                session.RunAfterFetch(pending.Fetch, () =>
-                    ParseFrameScripts(ctx, parent, frameUrl, session, elements, waiting, afterParsing, asSoonAsPossible, ct, then));
+                index--;
+                session.RunAfterFetch(pending.Fetch, Resume);
                 return;
             }
 
@@ -1118,16 +1126,13 @@ public static partial class IFrameBinding
             else if (session is not null && FrameScriptFetch(ctx, parent, frameUrl, sc, ct) is { IsCompleted: false } fetch)
             {
                 // HTML §13.2.6.4.8: the parser waits for the parser-blocking script's fetch.
-                var next = index + 1;
                 session.RunAfterFetch(fetch, () =>
                 {
-                    _ = RunFrameScript(ctx, parent, frameUrl, session, sc, parserBlocking: true, ct);
-                    if (!ReferenceEquals(ctx.Document, document))
+                    if (Active())
                     {
-                        return;
+                        _ = RunFrameScript(ctx, parent, frameUrl, session, sc, parserBlocking: true, ct);
+                        Resume();
                     }
-
-                    ParseFrameScripts(ctx, parent, frameUrl, session, elements, next, afterParsing, asSoonAsPossible, ct, then);
                 });
                 return;
             }

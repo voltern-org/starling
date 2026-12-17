@@ -46,8 +46,7 @@ public sealed class WebEventLoop
     // keep the host inside one pass.
     private const int MaxTimerTasksPerPass = 10_000;
 
-    /// <summary>A loop whose clock moves only through <see cref="RunFrame(double)"/>
-    /// and <see cref="AdvanceBy"/>.</summary>
+    /// <summary>A loop with a host-controlled clock.</summary>
     public WebEventLoop()
     {
     }
@@ -363,6 +362,18 @@ public sealed class WebEventLoop
             _nowMs += used;
             _taskTimeMs += used;
         }
+    }
+
+    /// <summary>Includes elapsed time in milliseconds without dispatching tasks or rendering a frame.</summary>
+    public void AdvanceClockTo(double milliseconds)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(milliseconds);
+        if (!double.IsFinite(milliseconds))
+        {
+            throw new ArgumentOutOfRangeException(nameof(milliseconds));
+        }
+
+        _nowMs = Math.Max(_nowMs, milliseconds);
     }
 
     public void AdvanceBy(int milliseconds)
