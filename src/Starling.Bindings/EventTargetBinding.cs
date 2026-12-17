@@ -786,15 +786,7 @@ public static class EventTargetBinding
         Func<JsValue, JsValue[], JsValue> getter,
         Func<JsValue, JsValue[], JsValue>? setter = null)
     {
-        var get = new JsNativeFunction(realm, $"get {name}", 0, getter, isConstructor: false);
-        JsObject? set = null;
-        if (setter is not null)
-        {
-            set = new JsNativeFunction(realm, $"set {name}", 1, setter, isConstructor: false);
-        }
-
-        target.DefineOwnProperty(name,
-            PropertyDescriptor.Accessor(get, set, enumerable: true, configurable: true));
+        target.DefineNativeAccessor(realm, name, getter, setter);
     }
 
     // ---- HTML §8.1.8 — IDL event handler attributes (onload, onerror, …)

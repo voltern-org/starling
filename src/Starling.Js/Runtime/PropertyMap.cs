@@ -19,15 +19,48 @@ internal sealed class PropertyMap
     /// flags, so a flags test also rejects a deleted property.</summary>
     internal const byte Live = 0x80;
 
+    internal sealed class NativeAccessor(JsRealm realm, Func<JsValue, JsValue[], JsValue> get, Func<JsValue, JsValue[], JsValue>? set)
+    {
+        public PropertyDescriptor Create(string name) => PropertyDescriptor.Accessor(
+            new JsNativeFunction(realm, $"get {name}", 0, get),
+            set is null ? null : new JsNativeFunction(realm, $"set {name}", 1, set),
+            enumerable: true, configurable: true);
+    }
+
     /// <summary>One property. <see cref="Flags"/> holds
     /// <see cref="PropertyDescriptor.Flags"/> plus <see cref="Live"/>.</summary>
     internal struct Entry
     {
         public string? Key;
         public JsValue Value;
-        public JsObject? Getter;
+        // Reuse the getter slot rather than growing every dictionary entry.
+        private object? _getterOrPending;
         public JsObject? Setter;
         public byte Flags;
+
+        public readonly JsObject? Getter => (JsObject?)_getterOrPending;
+
+        public void Materialize()
+        {
+            if (_getterOrPending is NativeAccessor pending)
+            {
+                Set(pending.Create(Key!));
+            }
+        }
+
+        public void Set(in PropertyDescriptor desc)
+        {
+            Value = desc.Value;
+            _getterOrPending = desc.Getter;
+            Setter = desc.Setter;
+            Flags = (byte)(desc.Flags | Live);
+        }
+
+        public void Defer(NativeAccessor accessor)
+        {
+            Set(PropertyDescriptor.Accessor(null, null, enumerable: true, configurable: true));
+            _getterOrPending = accessor;
+        }
     }
 
     private const int MinCompactDeleted = 8;
@@ -60,13 +93,22 @@ internal sealed class PropertyMap
 
     /// <summary>The entry at <paramref name="index"/>. The reference is valid
     /// until the next add or delete.</summary>
-    public ref Entry EntryAt(int index) => ref _entries[index];
+    public ref Entry EntryAt(int index)
+    {
+        ref var entry = ref _entries[index];
+        if ((entry.Flags & PropertyDescriptor.AccessorFlag) != 0)
+        {
+            entry.Materialize();
+        }
+
+        return ref entry;
+    }
 
     public bool TryGetValue(string name, out PropertyDescriptor desc)
     {
         if (_indices.TryGetValue(name, out var index))
         {
-            ref var entry = ref _entries[index];
+            ref var entry = ref EntryAt(index);
             desc = PropertyDescriptor.FromFlags(entry.Value, entry.Getter, entry.Setter, entry.Flags);
             return true;
         }
@@ -77,7 +119,11 @@ internal sealed class PropertyMap
 
     /// <summary>Adds <paramref name="name"/> at the end, or replaces its
     /// descriptor in place so it keeps its creation position.</summary>
-    public void Put(string name, in PropertyDescriptor desc)
+    public void Put(string name, in PropertyDescriptor desc) => GetOrAdd(name).Set(desc);
+
+    public void Put(string name, NativeAccessor accessor) => GetOrAdd(name).Defer(accessor);
+
+    private ref Entry GetOrAdd(string name)
     {
         ref var index = ref CollectionsMarshal.GetValueRefOrAddDefault(_indices, name, out var exists);
         if (!exists)
@@ -92,10 +138,7 @@ internal sealed class PropertyMap
 
         ref var entry = ref _entries[index];
         entry.Key = name;
-        entry.Value = desc.Value;
-        entry.Getter = desc.Getter;
-        entry.Setter = desc.Setter;
-        entry.Flags = (byte)(desc.Flags | Live);
+        return ref entry;
     }
 
     public bool Remove(string name)

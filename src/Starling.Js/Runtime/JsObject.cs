@@ -652,6 +652,27 @@ public class JsObject
     public PropertyDescriptor? GetOwnPropertyDescriptor(JsPropertyKey key)
         => key.IsSymbol ? GetOwnPropertyDescriptor(key.AsSymbol) : GetOwnPropertyDescriptor(key.AsString);
 
+    /// <summary>Defines an enumerable, configurable host accessor. Ordinary objects can defer creating
+    /// the realm's function objects until the first descriptor lookup.</summary>
+    public bool DefineNativeAccessor(JsRealm realm, string name, Func<JsValue, JsValue[], JsValue> getter,
+        Func<JsValue, JsValue[], JsValue>? setter)
+    {
+        ArgumentNullException.ThrowIfNull(realm);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(getter);
+        var accessor = new PropertyMap.NativeAccessor(realm, getter, setter);
+        // Exotic definitions and redefinitions must run the usual hooks and descriptor validation.
+        if (GetType() != typeof(JsObject) || !Extensible || HasOwn(name))
+        {
+            return DefineOwnProperty(name, accessor.Create(name));
+        }
+
+        MigrateToDictionary();
+        _properties!.Put(name, accessor);
+        BumpEpochIfPrototype();
+        return true;
+    }
+
     /// <summary>§10.1.6 [[DefineOwnProperty]] (simplified validator). Returns
     /// false when the operation is rejected (e.g. non-configurable conflict
     /// or non-extensible object).</summary>
