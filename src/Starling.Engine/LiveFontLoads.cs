@@ -6,14 +6,12 @@ using Starling.Dom;
 using Starling.Paint;
 using Starling.Url;
 using CssFontFace = Starling.Css.FontLoading.FontFace;
-using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Engine;
 
 /// <summary>
 /// Loads the CSS-connected faces a live page needs (CSS Font Loading 3 §2.2).
-/// Fetches run off the script thread. Faces settle in <see cref="Pump"/>
-/// so promises and events stay on the page's event loop.
+/// Faces settle on the page's event loop, including synchronous fetch failures.
 /// </summary>
 internal sealed class LiveFontLoads : IDisposable
 {
@@ -48,6 +46,7 @@ internal sealed class LiveFontLoads : IDisposable
 
         // The host can capture the first layout before it asks for a frame.
         Start();
+        Settle();
     }
 
     public bool HasPendingLoads => _inFlight.Count != 0;
@@ -245,13 +244,10 @@ internal sealed class LiveFontLoads : IDisposable
             _registry.BlockFallback(face);
         }
 
-        var fetch = FetchAsync(face, baseUrl);
+        var fetch = _fetcher.FetchFaceDataAsync(face, baseUrl, _registry.CanDecode, _stop.Token);
         PageLoop.SignalWhenDone(_workQueued, fetch);
         _inFlight.Add(new Load(face, fetch, blockEnd, swapEnd));
     }
-
-    private Task<byte[]?> FetchAsync(CssFontFace face, StarlingUrl baseUrl) =>
-        Task.Run(() => _fetcher.FetchFaceDataAsync(face, baseUrl, _registry.CanDecode, _stop.Token), _stop.Token);
 
     /// <summary>Cancels the fetches in flight. Their faces never settle: the
     /// page that would observe them is gone.</summary>

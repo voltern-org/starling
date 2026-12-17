@@ -1343,6 +1343,7 @@ public sealed partial class StarlingEngine
 
                         try
                         {
+                            // Keep the navigation callback out of the late realm's closure.
                             var publish = onFirstPaint;
                             async Task WaitForImagesAsync(Task fetch)
                             {

@@ -236,7 +236,7 @@ public sealed partial class PageSession : IAsyncDisposable
     /// <remarks>
     /// <para>On the wall clock a document's load has settled when <c>load</c> has fired and then either the page
     /// has become quiet or 2 s have passed since <c>load</c>. Quiet means no task, promise job or arrived inserted
-    /// script waits in the page or its frames; no frame document, image, link, <c>fetch</c>, XMLHttpRequest,
+    /// script waits in the page or its frames; no frame document, image, font, link, <c>fetch</c>, XMLHttpRequest,
     /// socket handshake, worker message, module or inserted script is in flight; and no timer is due within 2 s of
     /// <c>load</c>. The session's page loop runs the load and decides when the document settles, once per document;
     /// this call waits for that without holding the session, so other calls run meanwhile. A document whose load has
@@ -244,8 +244,8 @@ public sealed partial class PageSession : IAsyncDisposable
     /// waits. The call completes at once on a document that has settled.</para>
     /// <para>On a <see cref="ManualPageClock"/> the call runs the rest of the load without frames between steps:
     /// until <c>load</c> fires or the load stops, then up to 2 s more for the fetches the page starts, and at most
-    /// 8 s in all. Timers and animation frames run ahead of the clock's time within a 2 s clock budget. It
-    /// completes at once when <see cref="PageState.Loading"/> is false.</para>
+    /// 8 s for that phase. Timers and animation frames run ahead of the clock's time within a 2 s clock budget.
+    /// The first call then allows up to 2 s for fonts requested by layout, even after <c>load</c>.</para>
     /// </remarks>
     public Task<PageState> WhenLoadedAsync(CancellationToken ct = default) => _sessionClock switch
     {
