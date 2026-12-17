@@ -920,7 +920,8 @@ public sealed partial class StarlingEngine
             // mode (the deferred phase reads its scripts and the dynamic runner
             // fetches through it), so it can't be a single `using`. Dispose it
             // idempotently once the deferred phase finishes (or on the way out).
-            var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting.ForWindow(windowState), ct);
+            var preparation = _scripting.ForWindow(windowState);
+            var scripts = new ScriptFetcher(_loggerFactory, http, client, preparation, ct);
             var scriptsDisposed = false;
             // The canvas pixels of a snapshot page, which outlive its realm because the page paints its canvases.
             Starling.Common.Image.PixelScope? canvasPixels = null;
@@ -1096,6 +1097,16 @@ public sealed partial class StarlingEngine
                             options.FontSize, staticLayoutInputs, fetched.Status,
                             localStorage: windowState.LocalStorageArea, sessionStorage: windowState.SessionStorageArea,
                             security, http, scrollState: scrollState, canvasPixels: canvasPixels);
+                    }
+
+                    // A self-contained script can leave just the DOM for the late-realm path.
+                    if (interactive && !tail.IsCancellationRequested && !doc.HasEventHandlerAttributes && !HasFrames(doc)
+                        && scripts.Scripts is [{ Kind: ScriptElementKind.Classic, Disposition: ScriptDisposition.None } entry]
+                        && entry.Loaded.Result is { IsInline: true, Compile: { } prepared }
+                        && preparation.TryRunDomScript(doc, entry.Element, prepared, ct))
+                    {
+                        StarlingTelemetry.Counter("engine.script.ok", 1);
+                        hasScripts = false;
                     }
 
                     // ---- Progressive path: run only parser-blocking scripts, paint,

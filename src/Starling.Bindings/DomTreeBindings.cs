@@ -6,6 +6,16 @@ namespace Starling.Bindings;
 
 internal static partial class DomTreeBindings
 {
+    internal static void InstallTreeAccess(JsRealm realm)
+    {
+        realm.NodePrototype = IdlInterfaces.Define<Node>(realm, "Node", null);
+        realm.ElementPrototype = IdlInterfaces.Define<Element>(realm, "Element", "Node");
+        realm.DocumentPrototype = IdlInterfaces.Define<Document>(realm, "Document", "Node");
+        InstallNode(realm);
+        InstallElement(realm);
+        InstallDocument(realm);
+    }
+
     // DOM §4.9 setAttribute(): the value goes through the Trusted Types check of
     // the attribute it lands in, once the name is known. Only an HTML element in
     // an HTML document lower-cases the name. Element.SetAttribute always

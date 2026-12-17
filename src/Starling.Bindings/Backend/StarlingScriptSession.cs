@@ -1963,7 +1963,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 /// and workers of this factory parse through, one partition per site. A
 /// session finds the trees of prepared scripts only when they were prepared
 /// through the factory that <see cref="ForWindow"/> returns for its window.</param>
-public sealed class StarlingScriptEngineFactory(ParsedSourceCache sourceCache) : IScriptEngineFactory
+public sealed partial class StarlingScriptEngineFactory(ParsedSourceCache sourceCache) : IScriptEngineFactory
 {
     public string Name => "starling";
 
