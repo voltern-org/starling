@@ -269,7 +269,7 @@ public sealed partial class PageSession : IAsyncDisposable
                     ct.ThrowIfCancellationRequested();
                 }
 
-                if (_page is not null)
+                if (_page is { HasLayout: true })
                 {
                     RelayoutIfNeeded();
                 }
@@ -328,7 +328,7 @@ public sealed partial class PageSession : IAsyncDisposable
                     return null;
                 }
 
-                if (_page is not null)
+                if (_page is { HasLayout: true })
                 {
                     RelayoutIfNeeded();
                 }
@@ -572,7 +572,7 @@ public sealed partial class PageSession : IAsyncDisposable
     {
         // HTML "navigate": a URL that differs from the current one only by a non-null fragment stays in the live
         // document, even from browser UI, and fires navigate there.
-        if (_page is { } page && Live(page).TryNavigateToFragment(url))
+        if (_page is not null && url.Contains('#') && Live(RequirePage()).TryNavigateToFragment(url))
         {
             Relayout();
             return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
@@ -581,7 +581,7 @@ public sealed partial class PageSession : IAsyncDisposable
         // HTML "navigate to a javascript: URL": the script runs in the current document's next task, never fetched.
         if (url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult(_page is { } current && Live(current).TryNavigateToJavaScriptUrl(url)
+            return Task.FromResult(_page is not null && Live(RequirePage()).TryNavigateToJavaScriptUrl(url)
                 ? Result<PageState, RenderError>.Ok(State())
                 : Result<PageState, RenderError>.Err(new RenderError("A javascript: URL needs a page.")));
         }
@@ -878,14 +878,24 @@ public sealed partial class PageSession : IAsyncDisposable
             _settle = new DocumentSettle();
         }
 
-        StartScriptlessNavigation();
-        _engine.PrepareAnimationFrame(_page, 0, advanceClock: false);
-        AdoptScriptLayout();
+        StartScriptlessNavigation(page);
+        if (page.HasLayout)
+        {
+            InitializeLayout(page);
+        }
+
         old?.Dispose();
+        _lastNavigation = new NavigationResult.Displayed();
+    }
+
+    private void InitializeLayout(LaidOutPage page)
+    {
+        _engine.PrepareAnimationFrame(page, 0, advanceClock: false);
+        AdoptScriptLayout();
         // The load's layout samples no focus styles. A page that focuses an element while it loads,
         // such as a form with autofocus, lays out with them now, so its first frame shows them and
         // its first key lays out only the focused control's text.
-        if (_page.Document.FocusedElement is not null)
+        if (page.Document.FocusedElement is not null)
         {
             Relayout();
         }
@@ -897,8 +907,6 @@ public sealed partial class PageSession : IAsyncDisposable
             _layoutVersionOutsideControlValues = page.Document.LayoutVersionOutsideControlValues;
             page.Document.ClearControlValueWrites();
         }
-
-        _lastNavigation = new NavigationResult.Displayed();
     }
 
     // The shown page's load after its first frame. budget null runs it to its end.
@@ -1038,7 +1046,16 @@ public sealed partial class PageSession : IAsyncDisposable
         return title;
     }
 
-    private LaidOutPage RequirePage() => _page ?? throw new NoPageLoadedException();
+    private LaidOutPage RequirePage()
+    {
+        var page = _page ?? throw new NoPageLoadedException();
+        if (!page.HasLayout)
+        {
+            InitializeLayout(page);
+        }
+
+        return page;
+    }
 
     private static PageStorageItem[] StorageItems(StorageArea area)
         => Array.ConvertAll(area.Snapshot(), static item => new PageStorageItem(item.Key, item.Value));
@@ -1155,8 +1172,8 @@ public sealed partial class PageSession : IAsyncDisposable
         }
 
         // :hover and :active follow the element under the pointer, as the page's styles do.
-        var page = RequirePage();
-        var context = page.Style.InteractionContext;
+        var page = _page ?? throw new NoPageLoadedException();
+        var context = page.HasLayout ? page.Style.InteractionContext : null;
         return page.Document.DescendantElements().Where(el => SelectorMatcher.Matches(list, el, context));
     }
 
@@ -1285,7 +1302,7 @@ public sealed partial class PageSession : IAsyncDisposable
             if (_layoutPending)
             {
                 _layoutPending = false;
-                if (_page is not null)
+                if (_page is { HasLayout: true })
                 {
                     RelayoutIfNeeded();
                 }

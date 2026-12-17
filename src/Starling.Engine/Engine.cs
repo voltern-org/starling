@@ -751,21 +751,16 @@ public sealed partial class StarlingEngine
     // A load lays out without a frame clock, so nothing has told the compositor what
     // the page looked like. Record it, or the first style change after the load would
     // have no before-change style and could not transition.
-    private static void RecordInitialStyles(LaidOutPage page)
+    private static void RecordInitialStyles(Starling.Layout.Box.Box box, Css.Animations.AnimationCompositor compositor)
     {
-        RecordBox(page.Root, page.Style.Compositor);
-
-        static void RecordBox(Starling.Layout.Box.Box box, Css.Animations.AnimationCompositor compositor)
+        if (box.Element is { } element && box.Style is { } style)
         {
-            if (box.Element is { } element && box.Style is { } style)
-            {
-                compositor.RecordInitialStyle(element, style);
-            }
+            compositor.RecordInitialStyle(element, style);
+        }
 
-            foreach (var child in box.Children)
-            {
-                RecordBox(child, compositor);
-            }
+        foreach (var child in box.Children)
+        {
+            RecordInitialStyles(child, compositor);
         }
     }
 
@@ -831,10 +826,10 @@ public sealed partial class StarlingEngine
             StarlingEngineLog.PhaseDone(_log, "fetch_html", pageSw.ElapsedMilliseconds);
             var documentHttp = ownsHttp ? http : http.CreateDocumentScope(document.FinalUrl);
             var laid = await LayoutDocumentAsync(url, document, navigationStart, pageSw, options, ct, documentHttp, onFirstPaint).ConfigureAwait(false);
-            // A page handed over at its first frame recorded its styles then.
-            if (laid.IsOk && options.Tail is not { HandedBack: true })
+            // A session records styles when it builds the first tree, even if that is after load.
+            if (laid.IsOk && options.Tail is null)
             {
-                RecordInitialStyles(laid.Value);
+                RecordInitialStyles(laid.Value.Root, laid.Value.Style.Compositor);
             }
 
             return laid.IsOk
@@ -1056,7 +1051,7 @@ public sealed partial class StarlingEngine
                     // matches the current mutation version (script forced a
                     // prelayout AND nothing has mutated since), reuse it — saves
                     // ~200 ms on real pages by skipping the third full layout pass.
-                    LaidOutPage BuildPage(BoxLayoutHost? reuseHost = null)
+                    LaidOutPage.PageLayoutResult BuildLayout(BoxLayoutHost? reuseHost, CancellationToken token)
                     {
                         Starling.Layout.Box.BlockBox root;
                         Starling.Css.Cascade.StyleEngine style;
@@ -1081,20 +1076,34 @@ public sealed partial class StarlingEngine
                                 // This pass checks late fonts, images, sheet changes and DOM mutations.
                                 (root, style, _) = _layout.LayoutDocumentForScript(
                                     scriptLayout, doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
-                                    options.MediaFor(viewport), scrollState, ct);
+                                    options.MediaFor(viewport), scrollState, token);
                                 scriptLayout = null;
                             }
                             else
                             {
                                 (root, style) = _layout.LayoutDocumentWithStyle(
                                     doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts, nowMs: null,
-                                    options.MediaFor(viewport), ct, scrollState);
+                                    options.MediaFor(viewport), token, scrollState);
                             }
                             staticLayoutInputs = LayoutInputs.Current(doc, images, webFonts, style);
                         }
+
+                        if (steps is not null)
+                        {
+                            RecordInitialStyles(root, style.Compositor);
+                        }
+
+                        return new(root, style, staticLayoutInputs);
+                    }
+
+                    LaidOutPage BuildPage(BoxLayoutHost? reuseHost = null, bool deferLayout = false)
+                    {
+                        var layout = deferLayout
+                            ? new Lazy<LaidOutPage.PageLayoutResult>(() => BuildLayout(null, CancellationToken.None))
+                            : new Lazy<LaidOutPage.PageLayoutResult>(BuildLayout(reuseHost, ct));
                         return new LaidOutPage(
-                            _layout.Services, root, doc, style, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
-                            options.FontSize, staticLayoutInputs, fetched.Status,
+                            _layout.Services, layout, doc, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
+                            options.FontSize, fetched.Status,
                             localStorage: windowState.LocalStorageArea, sessionStorage: windowState.SessionStorageArea,
                             security, http, scrollState: scrollState, canvasPixels: canvasPixels);
                     }
@@ -1200,7 +1209,6 @@ public sealed partial class StarlingEngine
                             if (steps is not null)
                             {
                                 HandOff(page1);
-                                RecordInitialStyles(page1);
                             }
 
                             onFirstPaint(page1);
@@ -1315,7 +1323,8 @@ public sealed partial class StarlingEngine
                                 doc.UpdateReadiness(DocumentReadyState.Complete);
                             }
                             await defaultText.WaitAsync(ct).ConfigureAwait(false);
-                            var livePage = BuildPage();
+                            var livePage = BuildPage(deferLayout: steps is not null && !layoutHost.HasLayout
+                                && CanDeferLayout(doc, windowState.History.Reload()));
                             var refreshInitiator = livePage.InitiatorFor(null) with { UserActivation = false };
                             ScriptSession? lateSession = null;
                             ScriptRealm Start(LateRealmEnvironment environment)
@@ -1333,7 +1342,6 @@ public sealed partial class StarlingEngine
                             resourcesHandedToPage = true;
                             if (treeScript)
                             {
-                                RecordInitialStyles(livePage);
                                 onFirstPaint(livePage);
                                 await steps!.YieldAsync(ct).ConfigureAwait(false);
                                 var loadStop = stop!;
@@ -2769,6 +2777,29 @@ public sealed partial class StarlingEngine
                 doc, options.FontSize, stylesheets.Resolve, options.MediaFor());
             return DocumentFontUses.Collect(doc, style);
         };
+
+    // A fragment, autofocus or a resource can need geometry during load. At-rules
+    // can start animations or load fonts before the host requests a frame.
+    private static bool CanDeferLayout(Document document, string url)
+    {
+        if (url.Contains('#'))
+        {
+            return false;
+        }
+
+        foreach (var element in document.DescendantElements())
+        {
+            if (element.LocalName is "link" or "img" or "video" or "audio" or "svg" or "object" or "embed"
+                || element.LocalName == "meta" && element.HasAttribute("http-equiv")
+                || element.HasAttribute("autofocus") || element.ShadowRoot is not null
+                || element.LocalName == "style" && element.TextContent.Contains('@'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)> EnumerateAuthorSheets(
         Document doc, StylesheetFetcher stylesheets)

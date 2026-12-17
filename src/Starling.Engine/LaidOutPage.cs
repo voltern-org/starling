@@ -40,9 +40,8 @@ public sealed class LaidOutPage : IDisposable
     // The canvas pixels of a one-shot load. They outlive its realm because the page paints its canvases.
     private readonly Starling.Common.Image.PixelScope? _canvasPixels;
     private LayoutSession? _layoutSession;
-    // Null when Root did not come from a layout with no frame timestamp over
-    // these inputs: a relayout successor, or a tree adopted from script.
-    private readonly LayoutInputs? _staticLayoutInputs;
+    internal readonly record struct PageLayoutResult(BlockBox Root, StyleEngine Style, LayoutInputs? StaticInputs);
+    private readonly Lazy<PageLayoutResult> _layout;
     private readonly int _imageVersion;
     private readonly int _webFontVersion;
     private bool _disposed;
@@ -50,9 +49,8 @@ public sealed class LaidOutPage : IDisposable
 
     internal LaidOutPage(
         RenderServices services,
-        BlockBox root,
+        Lazy<PageLayoutResult> layout,
         Document document,
-        StyleEngine style,
         Size viewport,
         string url,
         string? title,
@@ -60,7 +58,6 @@ public sealed class LaidOutPage : IDisposable
         StylesheetFetcher stylesheets,
         FontFaceRegistry webFonts,
         float? defaultFontSize,
-        LayoutInputs? staticLayoutInputs,
         int? httpStatus,
         StorageArea localStorage,
         StorageArea sessionStorage,
@@ -75,9 +72,8 @@ public sealed class LaidOutPage : IDisposable
         ScrollOffsetLookup = ScrollState.GetOffset;
         StickyShiftLookup = ScrollState.GetStickyShift;
         FrameStyleLookup = FrameStyle;
-        Root = root;
+        _layout = layout;
         Document = document;
-        Style = style;
         Viewport = viewport;
         Url = url;
         Title = title;
@@ -92,14 +88,14 @@ public sealed class LaidOutPage : IDisposable
         _scripting = scripting;
         _canvasPixels = canvasPixels;
         DefaultFontSize = defaultFontSize;
-        _staticLayoutInputs = staticLayoutInputs;
         _imageVersion = images.Version;
         _webFontVersion = webFonts.Version;
         StyleSheetVersion = document.StyleSheetVersion;
         DisplayListVersion = System.Threading.Interlocked.Increment(ref _nextVersion);
     }
 
-    public BlockBox Root { get; }
+    internal bool HasLayout => _layout.IsValueCreated;
+    public BlockBox Root => _layout.Value.Root;
     public Document Document { get; }
 
     // The window's own areas, not a lookup by URL: a document with no storage key has a private area.
@@ -203,7 +199,7 @@ public sealed class LaidOutPage : IDisposable
     /// to get an updated <c>ComputedStyle</c> and push the diff onto the
     /// corresponding view — no re-layout needed for cosmetic state changes.
     /// </summary>
-    public StyleEngine Style { get; }
+    public StyleEngine Style => _layout.Value.Style;
 
     public Size Viewport { get; }
     public string Url { get; }
@@ -257,7 +253,7 @@ public sealed class LaidOutPage : IDisposable
     /// at <see cref="Viewport"/> with no frame timestamp would build now.
     /// </summary>
     internal bool RootIsCurrentStaticLayout
-        => _staticLayoutInputs is { } inputs
+        => _layout.Value.StaticInputs is { } inputs
             && inputs == LayoutInputs.Current(Document, _images, _webFonts, Style);
 
     internal StylesheetFetcher Stylesheets => _stylesheets;
@@ -277,8 +273,8 @@ public sealed class LaidOutPage : IDisposable
     {
         _resourcesTransferred = true;
         var successor = new LaidOutPage(
-            Services, root, Document, style, viewport, Url, Title,
-            _images, _stylesheets, _webFonts, DefaultFontSize, staticLayoutInputs: null,
+            Services, new Lazy<PageLayoutResult>(new PageLayoutResult(root, style, null)), Document, viewport, Url, Title,
+            _images, _stylesheets, _webFonts, DefaultFontSize,
             HttpStatus, localStorage: LocalStorage, sessionStorage: SessionStorage, Security, _http, _scripting, ScrollState, _canvasPixels);
         // The incremental session owns the retained tree across reflows, so it
         // rides along to the successor (which now exposes that tree as its Root).

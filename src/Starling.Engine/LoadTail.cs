@@ -43,9 +43,6 @@ internal sealed class LoadTail
     /// it showed its first frame. False while it waits for the network or for the page's tasks.</summary>
     public bool ReadyForTurn => _readyForTurn;
 
-    /// <summary>True once the load has handed a turn back. The host has owned the page since then.</summary>
-    public bool HandedBack { get; private set; }
-
     /// <summary>True when the current turn runs the load to its end, so the load never hands it back.</summary>
     public bool RunsToEnd => Volatile.Read(ref _turnEnds) == long.MaxValue;
 
@@ -118,7 +115,6 @@ internal sealed class LoadTail
             _turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             turn = _turn.Task;
             _waitingOn = waitingOn;
-            HandedBack = true;
             _handedBack.TrySetResult();
         }
 

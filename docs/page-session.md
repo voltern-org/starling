@@ -57,6 +57,8 @@ DOM queries and JavaScript need no viewport output. Set `RenderOptions.Rendering
 
 Use `await frame.ExportAsync(cancellationToken)` for an independent, writable `RenderedBitmap` of that version. Use `await page.CaptureAsync()` for the current viewport without accepting a frame or advancing the clock. Capture uses separate bitmap storage. The default device uses ImageSharp CPU. [Rendering contracts](rendering.md) describes other devices and the limits of texture support.
 
+`ToPng()` encodes pixels losslessly in memory. It favors speed and can produce larger files than `SaveAsPng(path)`.
+
 `RenderOptions`, `ResizeAsync` and `PageState.Viewport` use `Starling.Engine.ViewportSize`, with integer width and height in CSS pixels. Replace `SixLabors.ImageSharp.Size` with `ViewportSize` in existing callers. The page-session API does not expose ImageSharp types; the renderer still uses ImageSharp internally.
 
 ### Fonts
@@ -122,6 +124,8 @@ A load of a page with scripts returns at the page's first frame. That frame come
 - A new navigation, reload or traversal stops the shown page's load first.
 
 For a single inline classic script, Starling can defer the full window until later script needs it. This applies only when Starling can prove that the script leaves only a DOM edit, such as a change to an element's text. The script still runs before first paint. A listener added at first paint receives the remaining load events.
+
+On static pages, `WhenLoadedAsync` and `QueryAsync` can finish before layout. The first frame, geometry read or interaction then pays the layout cost. A `LoadFrame` callback still receives the first frame during navigation.
 
 A page without scripts loads in full before the load returns. To paint the first frame before the load returns, set `PageSession.LoadFrame`. The receiver runs on an engine thread while the session is locked, so it must not call the session. On the wall clock it also receives the first frames of the navigations that the page starts, which the page loop follows while no host call is in progress. If the load then fails or its token is cancelled, `NeedsRenderAsync` is true. The next render then shows the page that was showing before the load. The C interface offers the same frame through `starling_set_load_frame_callback`.
 

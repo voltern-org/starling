@@ -9,9 +9,8 @@ namespace Starling.Engine;
 // hashchange event can have a listener. A javascript: URL starts the realm, which then follows every link and form.
 public sealed partial class PageSession
 {
-    private void StartScriptlessNavigation()
+    private void StartScriptlessNavigation(LaidOutPage page)
     {
-        var page = RequirePage();
         if (page.Scripting is not { HasRealm: false } scripting)
         {
             return;
