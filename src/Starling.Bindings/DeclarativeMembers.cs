@@ -145,7 +145,7 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
         Define(name, e => e.GetAttribute(attr) is { } s ? JsValue.String(s) : JsValue.Null,
             (e, v) =>
             {
-                if (v.IsNull)
+                if (v.IsNullish)
                 {
                     e.RemoveAttribute(attr);
                 }
@@ -463,7 +463,7 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
             {
                 var internals = InternalsReceiver(thisV, name);
                 var v = args.Length > 0 ? args[0] : JsValue.Undefined;
-                internals.SetAriaString(name, v.IsNull ? null : ToDomString(v));
+                internals.SetAriaString(name, v.IsNullish ? null : ToDomString(v));
                 return JsValue.Undefined;
             });
     }

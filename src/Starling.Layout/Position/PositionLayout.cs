@@ -72,7 +72,8 @@ internal sealed class PositionLayout
         // First, apply the cheap "relative" post-translation everywhere so
         // that any positioned ancestor's padding-box rect we read later
         // reflects the shifted position.
-        ApplyRelativeOffsets(root, parentOriginX: 0, parentOriginY: 0);
+        ApplyRelativeOffset(root);
+        ApplyRelativeOffsetsToDescendants(root);
 
         // Then place out-of-flow descendants. We do this as a second pass
         // because resolving a containing block needs ancestors with final
@@ -88,7 +89,41 @@ internal sealed class PositionLayout
     /// Apply <c>position: relative</c> offsets in-place. Siblings are not
     /// re-flowed; only this element's painted box shifts.
     /// </summary>
-    private void ApplyRelativeOffsets(Box.Box box, double parentOriginX, double parentOriginY)
+    private void ApplyRelativeOffsetsToDescendants(Box.Box root)
+    {
+        Stack<(Box.Box Parent, int NextChild)>? pending = null;
+        var parent = root;
+        var index = 0;
+        while (true)
+        {
+            if (index == parent.Children.Count)
+            {
+                if (pending is null || !pending.TryPop(out var frame))
+                {
+                    return;
+                }
+
+                (parent, index) = frame;
+            }
+
+            var child = parent.Children[index++];
+            ApplyRelativeOffset(child);
+            if (child.Children.Count == 0)
+            {
+                continue;
+            }
+
+            if (index < parent.Children.Count)
+            {
+                (pending ??= new()).Push((parent, index));
+            }
+
+            parent = child;
+            index = 0;
+        }
+    }
+
+    private void ApplyRelativeOffset(Box.Box box)
     {
         var props = PropsOf(box);
         if (props.Kind is PositionKind.Relative)
@@ -128,15 +163,6 @@ internal sealed class PositionLayout
             var natural = NaturalFrameOf(box);
             var basis = StickyLayout.PercentageBasis(StickyLayout.ScrollContainerOf(box), _viewport);
             CommitShift(box, natural, StickyLayout.ResolveOffset(natural, cbLocal, props, basis));
-        }
-
-        // Recurse into children with the (possibly shifted) origin baked in.
-        // Origin tracking isn't strictly required for the relative pass —
-        // frames are stored in parent-relative coords — but we keep it here
-        // in case we want to add coverage later.
-        foreach (var child in box.Children)
-        {
-            ApplyRelativeOffsets(child, parentOriginX + box.Frame.X, parentOriginY + box.Frame.Y);
         }
     }
 
@@ -185,13 +211,35 @@ internal sealed class PositionLayout
 
     private void PositionOutOfFlow(Box.Box root)
     {
-        // We need to know, for each box, the document-space offset of its
-        // padding-box top-left so it can serve as a containing block for
-        // any absolutely-positioned descendant. Walk depth-first and keep a
-        // stack of (positioned ancestor → padding-box document rect).
-        var ancestorStack = new System.Collections.Generic.Stack<ContainingBlock>();
-        Walk(root, parentContentOriginX: 0, parentContentOriginY: 0, ancestorStack, root.Style,
-            scroller: null, scrollerPadX: 0, scrollerPadY: 0);
+        var ancestors = new Stack<ContainingBlock>();
+        var pending = new Stack<(Box.Box Parent, int NextChild, Origins Origins, int Depth)>();
+        var rootOrigins = PositionBox(root, default, ancestors, root.Style);
+        pending.Push((root, 0, rootOrigins, ancestors.Count));
+        while (pending.TryPop(out var frame))
+        {
+            var children = frame.Parent.Children;
+            for (var i = frame.NextChild; i < children.Count; i++)
+            {
+                // Restore the parent's containing blocks before each sibling.
+                while (ancestors.Count > frame.Depth)
+                {
+                    ancestors.Pop();
+                }
+
+                var child = children[i];
+                var origins = PositionBox(child, frame.Origins, ancestors, root.Style);
+                if (child.Children.Count != 0)
+                {
+                    if (i + 1 < children.Count)
+                    {
+                        pending.Push((frame.Parent, i + 1, frame.Origins, frame.Depth));
+                    }
+
+                    pending.Push((child, 0, origins, ancestors.Count));
+                    break;
+                }
+            }
+        }
     }
 
     // scroller / scrollerPadX / scrollerPadY: the nearest scrolling-ancestor
@@ -199,9 +247,11 @@ internal sealed class PositionLayout
     // document scroller) and the document-space origin of its padding box —
     // the scrollport origin every sticky constraint is expressed against.
     // Only meaningful when a scroll store is attached.
-    private void Walk(Box.Box box, double parentContentOriginX, double parentContentOriginY, System.Collections.Generic.Stack<ContainingBlock> ancestorStack,
-        ComputedStyle? initialStyle, Box.Box? scroller, double scrollerPadX, double scrollerPadY)
+    private readonly record struct Origins(double ContentX, double ContentY, Box.Box? Scroller, double ScrollerPadX, double ScrollerPadY);
+
+    private Origins PositionBox(Box.Box box, Origins parentOrigins, Stack<ContainingBlock> ancestorStack, ComputedStyle? initialStyle)
     {
+        var (parentContentOriginX, parentContentOriginY, scroller, scrollerPadX, scrollerPadY) = parentOrigins;
         // box.Frame is the *border-box* rect in parent's content-box coords.
         var borderBoxDocX = parentContentOriginX + box.Frame.X;
         var borderBoxDocY = parentContentOriginY + box.Frame.Y;
@@ -325,10 +375,7 @@ internal sealed class PositionLayout
             _block.NoteRelaid(box);
 
             // The placement laid the contents out again at their natural positions, after pass 1 shifted them.
-            foreach (var child in box.Children)
-            {
-                ApplyRelativeOffsets(child, parentOriginX: 0, parentOriginY: 0);
-            }
+            ApplyRelativeOffsetsToDescendants(box);
 
             // After placing, the box's frame is in *parent content* coords,
             // and we want to recurse into its children using its NEW
@@ -347,8 +394,7 @@ internal sealed class PositionLayout
         // Push the padding-box rect for *this* box if it establishes a
         // containing block for absolute or fixed descendants.
         var containsFixed = ContainsFixedDescendants(box, box.Style);
-        var pushed = props.IsContainingBlockForAbsolute || containsFixed;
-        if (pushed)
+        if (props.IsContainingBlockForAbsolute || containsFixed)
         {
             ancestorStack.Push(new ContainingBlock(box, paddingBoxRect, containsFixed));
         }
@@ -363,15 +409,7 @@ internal sealed class PositionLayout
             scrollerPadY = paddingBoxRect.Y;
         }
 
-        foreach (var child in box.Children)
-        {
-            Walk(child, contentOriginX, contentOriginY, ancestorStack, initialStyle, scroller, scrollerPadX, scrollerPadY);
-        }
-
-        if (pushed)
-        {
-            ancestorStack.Pop();
-        }
+        return new Origins(contentOriginX, contentOriginY, scroller, scrollerPadX, scrollerPadY);
     }
 
     /// <summary>

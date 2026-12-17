@@ -24,7 +24,12 @@ public sealed class HtmlTemplateElement : Element
 
     /// <summary>The template's content fragment, created on first access and
     /// owned by a dedicated inert document.</summary>
-    public DocumentFragment Content => _content ??= new Document().CreateDocumentFragment();
+    public DocumentFragment Content => _content ??= new TemplateContents(this) { OwnerDocument = new Document() };
+
+    internal sealed class TemplateContents(HtmlTemplateElement host) : DocumentFragment
+    {
+        internal HtmlTemplateElement Host { get; } = host;
+    }
 
     /// <summary>HTML §13.2.6.4.4: a declarative shadow root template parses
     /// its contents into <paramref name="shadowRoot"/>.</summary>

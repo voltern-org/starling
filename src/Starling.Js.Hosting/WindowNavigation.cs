@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Net;
@@ -421,6 +422,8 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
             return null;
         }
 
+        // The formdata event can change accept-charset after the encoding is selected.
+        var encoding = SubmissionEncoding(form, formDocument);
         if (HtmlFormControls.ConstructEntryList(form, ReferenceEquals(submitter, form) ? null : submitter) is not { } entries)
         {
             return null;
@@ -428,10 +431,28 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
 
         return action.Scheme switch
         {
-            "http" or "https" when post => new FormNavigation(action.ToString(), Encode(entries, Attribute(submitter, form, "formenctype", "enctype"))),
-            "http" or "https" or "file" when !post => new FormNavigation((action with { Query = UrlEncode(entries) }).ToString(), null),
+            "http" or "https" when post => new FormNavigation(action.ToString(), Encode(entries, Attribute(submitter, form, "formenctype", "enctype"), encoding)),
+            "http" or "https" or "file" when !post => new FormNavigation((action with { Query = UrlEncode(entries, encoding) }).ToString(), null),
             _ => null,
         };
+    }
+
+    private static string SubmissionEncoding(Element form, Document document)
+    {
+        if (!form.HasAttribute("accept-charset"))
+        {
+            return WhatwgEncoder.OutputEncoding(document.CharacterSet);
+        }
+
+        foreach (var label in form.TokenListFor("accept-charset"))
+        {
+            if (WhatwgEncodingLabels.TryGetCanonicalName(label) is { } name)
+            {
+                return WhatwgEncoder.OutputEncoding(name);
+            }
+        }
+
+        return WhatwgEncodingLabels.Canonical.Utf8;
     }
 
     private static string? Attribute(Element submitter, Element form, string submitterName, string formName) =>
@@ -440,7 +461,7 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
             : form.GetAttribute(formName);
 
     // HTML "form submission algorithm", the "Submit as entity body" steps. An unknown enctype is urlencoded.
-    private static FormPostBody Encode(IReadOnlyList<FormEntry> entries, string? enctype)
+    private static FormPostBody Encode(IReadOnlyList<FormEntry> entries, string? enctype, string encoding)
     {
         switch (enctype?.Trim().ToLowerInvariant())
         {
@@ -462,12 +483,11 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
 
                 return new FormPostBody(entries, System.Text.Encoding.UTF8.GetBytes(text.ToString()), PlainTextType);
             default:
-                return new FormPostBody(entries, System.Text.Encoding.UTF8.GetBytes(UrlEncode(entries)), UrlEncodedType);
+                return new FormPostBody(entries, System.Text.Encoding.ASCII.GetBytes(UrlEncode(entries, encoding)), UrlEncodedType);
         }
     }
 
-    // URL Standard "application/x-www-form-urlencoded serializer" with UTF-8.
-    private static string UrlEncode(IReadOnlyList<FormEntry> entries)
+    private static string UrlEncode(IReadOnlyList<FormEntry> entries, string encoding)
     {
         var builder = new System.Text.StringBuilder();
         foreach (var entry in entries)
@@ -477,34 +497,31 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
                 builder.Append('&');
             }
 
-            Encode(builder, entry.Name);
+            AppendEncoded(builder, entry.Name, encoding);
             builder.Append('=');
-            Encode(builder, entry.Value);
+            AppendEncoded(builder, entry.Value, encoding);
         }
 
         return builder.ToString();
     }
 
-    private static void Encode(System.Text.StringBuilder builder, string value)
+    private static void AppendEncoded(System.Text.StringBuilder builder, string value, string encoding)
     {
-        Span<byte> bytes = stackalloc byte[4];
-        foreach (var rune in value.EnumerateRunes())
+        const string hex = "0123456789ABCDEF";
+        foreach (var octet in WhatwgEncoder.Encode(value, encoding))
         {
-            if (rune.Value == ' ')
+            var c = (char)octet;
+            if (c == ' ')
             {
                 builder.Append('+');
             }
-            else if (rune.IsAscii && (char.IsAsciiLetterOrDigit((char)rune.Value) || rune.Value is '*' or '-' or '.' or '_'))
+            else if (char.IsAsciiLetterOrDigit(c) || c is '*' or '-' or '.' or '_')
             {
-                builder.Append((char)rune.Value);
+                builder.Append(c);
             }
             else
             {
-                var length = rune.EncodeToUtf8(bytes);
-                for (var i = 0; i < length; i++)
-                {
-                    builder.Append('%').Append(bytes[i].ToString("X2", System.Globalization.CultureInfo.InvariantCulture));
-                }
+                builder.Append('%').Append(hex[octet >> 4]).Append(hex[octet & 15]);
             }
         }
     }
