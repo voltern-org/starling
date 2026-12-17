@@ -79,8 +79,8 @@ public static partial class PropertyRegistry
     public static string Unalias(string name)
         => LegacyAliases.TryGetValue(name, out var target) ? target : name;
 
-    // Build-once / read-many inheritance set, read on every cascade: FrozenSet.
-    private static readonly FrozenSet<PropertyId> Inherited = FrozenSet.ToFrozenSet<PropertyId>(
+    private static readonly PropertyId[] s_all = Enum.GetValues<PropertyId>();
+    private static readonly bool[] Inherited = InheritanceTable(
     [
         PropertyId.Color,
         PropertyId.FontFamily,
@@ -153,7 +153,16 @@ public static partial class PropertyRegistry
         PropertyId.BorderCollapse,
     ]);
 
-    private static readonly PropertyId[] s_all = Enum.GetValues<PropertyId>();
+    private static bool[] InheritanceTable(ReadOnlySpan<PropertyId> properties)
+    {
+        var inherited = new bool[s_all.Length];
+        foreach (var property in properties)
+        {
+            inherited[(int)property] = true;
+        }
+
+        return inherited;
+    }
 
     public static IReadOnlyList<PropertyId> All { get; } = s_all;
 
@@ -186,7 +195,7 @@ public static partial class PropertyRegistry
         return false;
     }
 
-    public static bool Inherits(PropertyId id) => Inherited.Contains(id);
+    public static bool Inherits(PropertyId id) => (uint)id < (uint)Inherited.Length && Inherited[(int)id];
 
     /// <summary>True for a longhand whose value is a single <c>&lt;color&gt;</c>
     /// or a keyword alternative to one.</summary>

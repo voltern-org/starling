@@ -2192,7 +2192,7 @@ public sealed class StyleEngine
 
         public Dictionary<string, List<CustomPropertyValue>> CustomCandidates { get; } = new(StringComparer.Ordinal);
 
-        public Dictionary<PropertyId, CascadedValue> Winners { get; } = [];
+        public CascadedValue?[] Winners { get; } = new CascadedValue?[PropertyRegistry.All.Count];
 
         /// <summary>A nested cascade on the same thread rents a new one.</summary>
         public static MatchScratch Rent()
@@ -2212,7 +2212,7 @@ public sealed class StyleEngine
             }
 
             scratch.CustomCandidates.Clear();
-            scratch.Winners.Clear();
+            Array.Clear(scratch.Winners);
             t_free = scratch;
         }
     }
@@ -2452,7 +2452,7 @@ public sealed class StyleEngine
 
             if (best is not null)
             {
-                winners[kvp.Key] = best;
+                winners[(int)kvp.Key] = best;
             }
         }
 
@@ -2464,7 +2464,8 @@ public sealed class StyleEngine
         foreach (var property in PropertyRegistry.Ids)
         {
             CssValue value;
-            if (winners.TryGetValue(property, out var cascaded))
+            var cascaded = winners[(int)property];
+            if (cascaded is not null)
             {
                 value = ResolveSpecialKeywords(cascaded, property, parentStyle, allCandidates, element, ref substitution);
                 if (cascaded.Value is CssPendingSubstitution pending)
@@ -2605,7 +2606,7 @@ public sealed class StyleEngine
 
         foreach (var property in PropertyRegistry.Ids)
         {
-            if (property == PropertyId.FontSize)
+            if (property == PropertyId.FontSize || values[(int)property] is CssKeyword or CssLength { Unit: CssLengthUnit.Px })
             {
                 continue;
             }
@@ -2656,6 +2657,11 @@ public sealed class StyleEngine
             }
 
             var value = values[(int)property];
+            if (value is CssKeyword or CssLength { Unit: CssLengthUnit.Px })
+            {
+                continue;
+            }
+
             var root = CssCalcResolver.UsesRootFontUnits(value);
             if (root || CssCalcResolver.UsesFontRelativeUnits(value))
             {
