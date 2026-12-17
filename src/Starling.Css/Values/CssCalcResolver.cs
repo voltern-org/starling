@@ -268,7 +268,8 @@ public static class CssCalcResolver
             "rem" => DoMod(GetValue(args[0]), GetValue(args[1]), PreferredUnit(args), args[0].Type, false),
             "abs" => Literal(Math.Abs(GetValue(args[0])), PreferredUnit(args), args[0].Type),
             "sign" => Literal(Math.Sign(GetValue(args[0])), default, NumericType.Number),
-            "round" => DoRound(GetValue(args[0]), GetValue(args[1]), round ? f.Name.AsSpan(6) : "nearest", PreferredUnit(args), args[0].Type),
+            "round" => Literal(CalcEvaluator.Round(GetValue(args[0]), GetValue(args[1]), round ? f.Name.AsSpan(6) : "nearest"),
+                PreferredUnit(args), args[0].Type),
             _ => changed is null ? f : f with { Arguments = changed },
         };
     }
@@ -303,24 +304,6 @@ public static class CssCalcResolver
 
         var v = isMod ? a - Math.Floor(a / b) * b : a - Math.Truncate(a / b) * b;
         return Literal(v, unit, type);
-    }
-
-    private static CalcNode DoRound(double a, double b, ReadOnlySpan<char> strategy, UnitKind unit, NumericType type)
-    {
-        if (b == 0)
-        {
-            return Literal(double.NaN, unit, type);
-        }
-
-        var q = a / b;
-        var rounded = strategy switch
-        {
-            "up" => Math.Ceiling(q),
-            "down" => Math.Floor(q),
-            "to-zero" => Math.Truncate(q),
-            _ => Math.Round(q, MidpointRounding.ToEven),
-        };
-        return Literal(rounded * b, unit, type);
     }
 
     private static CalcNode Combine(CalcOperator op, CalcNode left, CalcNode right, NumericType resultType)
@@ -405,7 +388,7 @@ public static class CssCalcResolver
             _ => new CssCalc(node),
         };
 
-    private static double ToPx(double value, CssLengthUnit unit, CssResolutionContext ctx)
+    internal static double ToPx(double value, CssLengthUnit unit, CssResolutionContext ctx)
         => unit switch
         {
             CssLengthUnit.Px => value,

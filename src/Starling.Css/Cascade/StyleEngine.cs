@@ -59,6 +59,7 @@ public sealed class StyleEngine
     private bool _hasStyleQueries;
     private bool _usesAttr;
     private bool _hasMediaKeyframes;
+    private bool _hasMediaLayers;
 
     /// <summary>Whether a child insert/remove can change the cascade outside the
     /// changed parent's own subtree (because some selector uses <c>:has()</c> or
@@ -508,7 +509,7 @@ public sealed class StyleEngine
                 return false;
             }
 
-            foreach (var path in index.LayerPaths)
+            if (index.LayerPaths.Count > 0)
             {
                 if (!orders.TryGetValue(sheet.Origin, out var order))
                 {
@@ -516,7 +517,7 @@ public sealed class StyleEngine
                     orders.Add(sheet.Origin, order);
                 }
 
-                order.RegisterLayer(path);
+                RegisterLayers(index, order);
             }
         }
 
@@ -602,7 +603,11 @@ public sealed class StyleEngine
                 _mediaMatches = new(ReferenceEqualityComparer.Instance);
                 _counterStyles = null;
                 _registeredProperties = null;
-                if (_hasMediaKeyframes)
+                if (_hasMediaLayers)
+                {
+                    RebuildLayers();
+                }
+                if (_hasMediaKeyframes || _hasMediaLayers)
                 {
                     RebuildKeyframes();
                 }
@@ -685,10 +690,7 @@ public sealed class StyleEngine
     {
         _sheets.Add((sheet, layerOrder));
         var index = IndexFor(sheet, _loggerFactory);
-        foreach (var layerPath in index.LayerPaths)
-        {
-            layerOrder.RegisterLayer(layerPath);
-        }
+        RegisterLayers(index, layerOrder);
 
         _sheetIndexes[sheet] = index;
         _dependencies = null;
@@ -709,6 +711,7 @@ public sealed class StyleEngine
         HasSizeQueries |= index.HasSizeQueries;
         _usesAttr |= index.UsesAttr;
         _hasMediaKeyframes |= index.HasMediaKeyframes;
+        _hasMediaLayers |= index.HasMediaLayers;
     }
 
     private void ClearSheetFlags()
@@ -718,6 +721,37 @@ public sealed class StyleEngine
         HasSizeQueries = false;
         _usesAttr = false;
         _hasMediaKeyframes = false;
+        _hasMediaLayers = false;
+    }
+
+    private void RegisterLayers(SheetIndex index, LayerOrder order)
+    {
+        // CSS Cascade 5 §6.4.3: element-sensitive conditions always contribute.
+        foreach (var (path, conditions) in index.LayerPaths)
+        {
+            if (ConditionsMatch(conditions, element: null))
+            {
+                order.RegisterLayer(path);
+            }
+        }
+    }
+
+    private void RebuildLayers()
+    {
+        foreach (var layers in _layerOrders.Values)
+        {
+            layers.Clear();
+        }
+
+        foreach (var scope in _shadowScopes.Values)
+        {
+            scope.Layers.Clear();
+        }
+
+        foreach (var (sheet, layers) in _sheets)
+        {
+            RegisterLayers(_sheetIndexes[sheet], layers);
+        }
     }
 
     public void RemoveStyleSheet(StyleSheet sheet)
@@ -732,23 +766,7 @@ public sealed class StyleEngine
 
         if (_sheetIndexes.Remove(sheet, out var index) && index.LayerPaths.Count > 0)
         {
-            foreach (var layers in _layerOrders.Values)
-            {
-                layers.Clear();
-            }
-
-            foreach (var scope in _shadowScopes.Values)
-            {
-                scope.Layers.Clear();
-            }
-
-            foreach (var (remaining, layers) in _sheets)
-            {
-                foreach (var path in _sheetIndexes[remaining].LayerPaths)
-                {
-                    layers.RegisterLayer(path);
-                }
-            }
+            RebuildLayers();
         }
         _dependencies = null;
         ClearSheetFlags();
@@ -1030,7 +1048,8 @@ public sealed class StyleEngine
 
         public List<SelectorList> SelectorLists { get; } = [];
 
-        public List<string> LayerPaths { get; } = [];
+        public List<(string Path, IReadOnlyList<RuleCondition> Conditions)> LayerPaths { get; } = [];
+        public bool HasMediaLayers { get; set; }
         public List<NameDefinition<KeyframesRule>> Keyframes { get; } = [];
         public List<NameDefinition<CounterStyleRule>> CounterStyles { get; } = [];
         public List<NameDefinition<PropertiesValues.RegisteredProperty>> RegisteredProperties { get; } = [];
@@ -1313,12 +1332,13 @@ public sealed class StyleEngine
                         ref sourceOrder);
                     break;
                 case AtRule atRule when atRule.Name.Equals("layer", StringComparison.OrdinalIgnoreCase):
+                    index.HasMediaLayers |= conditions.Any(static condition => condition.Kind == RuleConditionKind.Media);
                     var layerNames = ParseLayerNamesFromPrelude(atRule.Prelude);
                     if (!atRule.HasBlock)
                     {
                         foreach (var name in layerNames)
                         {
-                            index.LayerPaths.Add(Combine(currentLayerPath, name));
+                            index.LayerPaths.Add((Combine(currentLayerPath, name), conditions));
                         }
                         break;
                     }
@@ -1335,7 +1355,7 @@ public sealed class StyleEngine
                         layerPath = Combine(currentLayerPath, layerNames[0]);
                     }
 
-                    index.LayerPaths.Add(layerPath);
+                    index.LayerPaths.Add((layerPath, conditions));
                     IndexRules(
                         index,
                         atRule.Rules,

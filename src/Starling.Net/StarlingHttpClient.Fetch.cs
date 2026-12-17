@@ -115,6 +115,28 @@ public sealed partial class StarlingHttpClient
     public async Task<Result<DocumentResponse, FetchFailure>> FetchDocumentAsync(
         NetworkRequest request, int maxBodyBytes, CancellationToken ct)
     {
+        var opened = await OpenDocumentAsync(request, maxBodyBytes, ct).ConfigureAwait(false);
+        if (opened.IsErr)
+        {
+            return Result<DocumentResponse, FetchFailure>.Err(opened.Error);
+        }
+
+        await using var transfer = opened.Value;
+        var body = await transfer.BufferAsync(ct).ConfigureAwait(false);
+        return body.IsErr
+            ? Result<DocumentResponse, FetchFailure>.Err(body.Error)
+            : Result<DocumentResponse, FetchFailure>.Ok(new DocumentResponse(transfer.Response.Status, transfer.Response.Headers, body.Value, transfer.Url)
+            {
+                Referrer = transfer.Referrer,
+                Method = transfer.Method,
+                Timing = transfer.Timing(complete: true),
+                Security = transfer.Security,
+            });
+    }
+
+    internal async Task<Result<DocumentTransfer, FetchFailure>> OpenDocumentAsync(
+        NetworkRequest request, int maxBodyBytes, CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentOutOfRangeException.ThrowIfNegative(maxBodyBytes);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -128,20 +150,31 @@ public sealed partial class StarlingHttpClient
         run = run.Winner;
         if (fetched.IsErr)
         {
-            return Result<DocumentResponse, FetchFailure>.Err(fetched.Error);
+            return Result<DocumentTransfer, FetchFailure>.Err(fetched.Error);
         }
 
-        await using var response = fetched.Value;
-        var body = await BufferBodyAsync(response, run.BufferedBody, maxBodyBytes, ct).ConfigureAwait(false);
-        return body.IsErr
-            ? Result<DocumentResponse, FetchFailure>.Err(body.Error)
-            : Result<DocumentResponse, FetchFailure>.Ok(new DocumentResponse(response.Status, response.Headers, body.Value, run.InternalUrl)
-            {
-                Referrer = run.Referrer,
-                Method = run.Method,
-                Timing = run.Timing(Stopwatch.GetTimestamp()),
-                Security = run.Security,
-            });
+        return Result<DocumentTransfer, FetchFailure>.Ok(new DocumentTransfer(this, fetched.Value, run.BufferedBody,
+            maxBodyBytes, run.InternalUrl, run.Referrer, run.Method, run.Security, run.Timing(Stopwatch.GetTimestamp())));
+    }
+
+    internal sealed class DocumentTransfer(StarlingHttpClient client, NetworkResponse response, byte[]? buffered,
+        int limit, StarlingUrl url, string? referrer, string method, ConnectionSecurity? security, DocumentFetchTiming timing) : IAsyncDisposable
+    {
+        public NetworkResponse Response { get; } = response;
+        public StarlingUrl Url { get; } = url;
+        public string? Referrer { get; } = referrer;
+        public string Method { get; } = method;
+        public ConnectionSecurity? Security { get; } = security;
+        public TimeSpan Timeout => client._options.RequestTimeout;
+        public DocumentFetchTiming Timing(bool complete) => timing with
+        {
+            Response = timing.Response with { ResponseEnd = complete ? Stopwatch.GetTimestamp() : 0 },
+        };
+
+        public ValueTask<Result<byte[], FetchFailure>> BufferAsync(CancellationToken ct) =>
+            client.BufferBodyAsync(Response, buffered, limit, ct);
+
+        public ValueTask DisposeAsync() => Response.DisposeAsync();
     }
 
     private async ValueTask<Result<byte[], FetchFailure>> BufferBodyAsync(NetworkResponse response, byte[]? buffered,

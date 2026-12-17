@@ -284,7 +284,7 @@ public sealed partial class DisplayListBuilder
                 return (new BackgroundTileImage.Gradient(gradient.Value), default);
             case BackgroundImage.Url url when images is not null
                 && images.TryResolveUrl(url.Value, out var resolved):
-                switch (resolved)
+                switch (resolved is AnimatedImage animated ? animated.Current : resolved)
                 {
                     case DecodedImage { Width: > 0, Height: > 0 } decoded:
                         // [Spec] CSS Images 4 §2.2: an image-set() candidate's

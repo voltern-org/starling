@@ -11,9 +11,17 @@ using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using Starling.Common.Canvas;
 using Starling.Common.Image;
+using Starling.Css.Parser;
+using Starling.Css.Values;
 using Starling.Layout.Text;
+using Starling.Paint.DisplayList;
 
 namespace Starling.Paint.Canvas;
+
+internal sealed record CanvasFilterChain(string Text, FilterFunction[] Functions) : CanvasFilter(Text)
+{
+    public double Reach { get; } = Math.Ceiling(FilterFunction.HaloPadding(Functions));
+}
 
 /// <summary>
 /// The CPU canvas rasterizer. It shares the font lookup of page paint, so a
@@ -36,6 +44,39 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     }
 
     public ICanvasSurface CreateSurface(int width, int height, bool opaque) => new ImageSharpCanvasSurface(this, width, height, opaque);
+
+    public CanvasFilter? ParseFilter(string text, CanvasColor currentColor, double fontSizePx, double rootFontSizePx)
+    {
+        var parsed = CssValueParser.Parse(new CssParser(text).ParseComponentValueList());
+        var value = CssCalcResolver.Resolve(parsed, CssResolutionContext.Default with
+        {
+            FontSizePx = fontSizePx,
+            RootFontSizePx = rootFontSizePx,
+            XHeightPx = fontSizePx / 2,
+        });
+        var color = new CssColor(currentColor.R, currentColor.G, currentColor.B, (byte)Math.Round(currentColor.Alpha * 255));
+        if (DisplayListBuilder.ResolveFilterFunctions(value, color) is not { } functions)
+        {
+            return null;
+        }
+
+        for (var i = 0; i < functions.Length; i++)
+        {
+            var function = functions[i];
+            if (!double.IsFinite(function.Amount) || !double.IsFinite(function.OffsetX) || !double.IsFinite(function.OffsetY))
+            {
+                return null;
+            }
+
+            if (function.Kind is FilterFunctionKind.Blur or FilterFunctionKind.DropShadow)
+            {
+                var limit = function.Kind == FilterFunctionKind.Blur ? CanvasBlur.MaxSigma : 2 * CanvasBlur.MaxSigma;
+                functions[i] = function with { Amount = Math.Min(function.Amount, limit) };
+            }
+        }
+
+        return new CanvasFilterChain(text, functions);
+    }
 
     public CanvasTextMeasure MeasureText(string text, CanvasFont font, CanvasTextOptions options)
     {

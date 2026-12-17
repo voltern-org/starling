@@ -948,6 +948,15 @@ internal sealed class StarlingScriptSession : IScriptSession
         // Navigation Timing 2 §3.1: the time before the readiness changes.
         if (PerformanceBinding.For(_runtime.Realm) is { } performance)
         {
+            // A streamed response can outlast the first script. The stepped
+            // clock must include that wait before it records domInteractive.
+            var navigation = performance.NavigationEntry.Navigation;
+            if (_clock == LoopClock.Stepped && readiness == DocumentReadyState.Interactive
+                && navigation.Fetch?.Response.ResponseEnd is > 0 and var end)
+            {
+                _loop.AdvanceBy((int)Math.Max(0, Math.Ceiling(navigation.Since(end) - _loop.NowMilliseconds)));
+            }
+
             performance.NavigationEntry.RecordReadiness(readiness, performance.Now());
         }
 

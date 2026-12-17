@@ -241,7 +241,8 @@ internal sealed partial class ImageFetcher
         /// <summary>Moves media playback of the document and its frames' documents to the frame clock time
         /// <paramref name="nowMs"/> and fires the media events it queues. Returns true when a media element changed.</summary>
         public bool AdvanceMedia(double nowMs, Action<Element, string> fire)
-            => !_detached && ((Media?.Advance(nowMs, fire) ?? false) | (_owner._frames?.AdvanceMedia(nowMs, fire) ?? false));
+            => !_detached && (_owner.AdvanceImages(nowMs) | (Media?.Advance(nowMs, fire) ?? false)
+                | (_owner._frames?.AdvanceMedia(nowMs, fire) ?? false));
 
         /// <summary>Stops scheduling and completing loads for the document.</summary>
         public void Detach()

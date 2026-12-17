@@ -57,12 +57,14 @@ public static class TimersBinding
 
         var setTimeout = new JsNativeFunction(realm, "setTimeout", 1, (_, args) =>
         {
+            IdlMarshal.RequireArguments(realm, args, 1, globalName, "setTimeout");
             var (task, timeout) = ParseTimerArgs(runtime, args, scriptingDisabled, globalName + " setTimeout");
             return JsValue.Number(timers.SetTimeout(task, timeout));
         }, isConstructor: false);
 
         var setInterval = new JsNativeFunction(realm, "setInterval", 1, (_, args) =>
         {
+            IdlMarshal.RequireArguments(realm, args, 1, globalName, "setInterval");
             var (task, timeout) = ParseTimerArgs(runtime, args, scriptingDisabled, globalName + " setInterval");
             return JsValue.Number(timers.SetInterval(task, timeout));
         }, isConstructor: false);
@@ -131,7 +133,7 @@ public static class TimersBinding
     private static (Action Task, int Timeout) ParseTimerArgs(JsRuntime runtime, JsValue[] args, bool scriptingDisabled, string sink)
     {
         var realm = runtime.Realm;
-        var handler = args.Length > 0 ? args[0] : JsValue.Undefined;
+        var handler = args[0];
         Action task;
         if (AbstractOperations.IsCallable(handler))
         {
@@ -198,28 +200,5 @@ public static class TimersBinding
                 ErrorReporting.Report(realm, realm.NewSyntaxError(ex.Message), null, TimerPrefix);
             }
         });
-    }
-
-    internal static bool TryCoerceId(JsValue[] args, out int id)
-    {
-        id = 0;
-        if (args.Length == 0)
-        {
-            return false;
-        }
-
-        var n = JsValue.ToNumber(args[0]);
-        if (double.IsNaN(n) || double.IsInfinity(n))
-        {
-            return false;
-        }
-
-        if (n < int.MinValue || n > int.MaxValue)
-        {
-            return false;
-        }
-
-        id = (int)n;
-        return true;
     }
 }

@@ -603,8 +603,8 @@ public static class SelectorMatcher
                 "option" => HtmlFormControls.OptionSelected(element),
                 _ => false,
             },
-            "disabled" => element.IsFormAssociatedCustomElement ? HtmlFormControls.IsActuallyDisabled(element) : element.HasAttribute("disabled"),
-            "enabled" => element.IsFormAssociatedCustomElement ? !HtmlFormControls.IsActuallyDisabled(element) : !element.HasAttribute("disabled") && IsFormElement(element),
+            "disabled" => CanBeDisabled(element) && HtmlFormControls.IsActuallyDisabled(element),
+            "enabled" => CanBeDisabled(element) && !HtmlFormControls.IsActuallyDisabled(element),
             "required" => HtmlFormControls.MatchesRequired(element),
             "optional" => HtmlFormControls.MatchesOptional(element),
             "placeholder-shown" => HtmlFormControls.MatchesPlaceholderShown(element),
@@ -1068,8 +1068,12 @@ public static class SelectorMatcher
         return '\0';
     }
 
-    private static bool IsFormElement(Element element)
-        => element.LocalName is "input" or "select" or "textarea" or "button" or "fieldset" or "option";
+    private static bool CanBeDisabled(Element element)
+        => element.IsFormAssociatedCustomElement || element is
+        {
+            Namespace: Element.HtmlNamespace,
+            LocalName: "input" or "select" or "textarea" or "button" or "fieldset" or "option" or "optgroup",
+        };
 
     // HTML §4.16.3: a mutable input or textarea, or an editing host or editable element.
     private static bool IsReadWrite(Element element)

@@ -115,10 +115,8 @@ internal sealed class FlexLayout
                 children.Add(c);
                 continue;
             }
-            // CSS Flexbox §4.1: the static position of an absolutely
-            // positioned flex child is as if it were the sole flex item —
-            // approximated as the container's content-box origin
-            // (flex-start / flex-start; align/justify offsets are skipped).
+            // PositionLayout needs the content origin for shrink-to-fit sizing
+            // before it can align the child's used margin box (§4.1).
             c.SetStaticPosition(0, 0);
         }
         if (children.Count == 0)
@@ -691,10 +689,6 @@ internal sealed class FlexLayout
     /// pass without redistribution under-fills the line: x.com's 600px-max
     /// primary column kept 920px of slot reserved, shoving the sidebar
     /// off-screen.
-    /// Simplifications kept from the previous pass (both documented spec
-    /// deviations, not regressions): shrink is weighted by flex-shrink alone
-    /// (the spec scales it by the base size), and a flex-factor sum below 1
-    /// still distributes all the free space.
     /// </summary>
     private static void ResolveFlexibleLengths(Item[] items, int start, int end, double mainSize, double gapTotal)
     {
@@ -714,12 +708,14 @@ internal sealed class FlexLayout
         // direction (growing an item whose base exceeds its hypothetical size
         // would re-violate max immediately; same for shrink vs min).
         var unfrozen = 0;
+        var initialFree = mainSize - gapTotal;
         for (var i = start; i < end; i++)
         {
             var factor = growing ? items[i].Props.Grow : items[i].Props.Shrink;
             items[i].Frozen = factor <= 0
                 || (growing && items[i].Basis > items[i].MainSize)
                 || (!growing && items[i].Basis < items[i].MainSize);
+            initialFree -= items[i].MainPad + items[i].MainMargin + (items[i].Frozen ? items[i].MainSize : items[i].Basis);
             if (!items[i].Frozen)
             {
                 unfrozen++;
@@ -735,16 +731,25 @@ internal sealed class FlexLayout
             // Remaining free space from frozen targets + unfrozen base sizes.
             var used = gapTotal;
             var totalFactor = 0d;
+            var totalWeight = 0d;
             for (var i = start; i < end; i++)
             {
                 used += items[i].MainPad + items[i].MainMargin + (items[i].Frozen ? items[i].MainSize : items[i].Basis);
                 if (!items[i].Frozen)
                 {
-                    totalFactor += DistributionFactor(ref items[i], growing);
+                    totalFactor += growing ? items[i].Props.Grow : items[i].Props.Shrink;
+                    totalWeight += DistributionFactor(ref items[i], growing);
                 }
             }
             var remaining = mainSize - used;
-            var distribute = totalFactor > 0
+            // §9.7 step 4b uses unscaled factors and the original free space,
+            // even after a clamp changes the set of unfrozen items.
+            if (totalFactor < 1 && Math.Abs(initialFree * totalFactor) < Math.Abs(remaining))
+            {
+                remaining = initialFree * totalFactor;
+            }
+
+            var distribute = totalWeight > 0
                 && ((growing && remaining > 0) || (!growing && remaining < 0));
 
             var totalViolation = 0d;
@@ -759,7 +764,7 @@ internal sealed class FlexLayout
                 var target = items[i].Basis;
                 if (distribute)
                 {
-                    target += remaining * (factor / totalFactor);
+                    target += remaining * (factor / totalWeight);
                 }
 
                 var clamped = Math.Max(items[i].MinMain, Math.Min(target, items[i].MaxMain));
@@ -1486,6 +1491,39 @@ internal sealed class FlexLayout
         };
     }
 
+    internal static (double X, double Y) StaticPosition(Box.Box container, Box.Box child, Size viewport)
+    {
+        var width = container.Frame.Width - container.Border.Horizontal - container.Padding.Horizontal;
+        var height = container.Frame.Height - container.Border.Vertical - container.Padding.Vertical;
+        var props = FlexParser.ParseContainer(container.Style, width, height, viewport);
+        var horizontal = props.Axes.MainIsHorizontal;
+        var outerWidth = child.Frame.Width + child.Margin.Horizontal;
+        var outerHeight = child.Frame.Height + child.Margin.Vertical;
+        var free = horizontal ? width - outerWidth : height - outerHeight;
+        var main = props.Justify switch
+        {
+            JustifyContent.FlexEnd => free,
+            JustifyContent.Center => free / 2,
+            JustifyContent.SpaceAround or JustifyContent.SpaceEvenly => Math.Max(0, free) / 2,
+            _ => 0,
+        };
+        if (props.Axes.MainIsReversed)
+        {
+            main = free - main;
+        }
+
+        var align = FlexParser.ParseItem(child.Style).AlignSelf ?? props.Align;
+        var size = horizontal ? height : width;
+        var outer = horizontal ? outerHeight : outerWidth;
+        var cross = ResolveCrossOffset(align, size, outer, props.Wrap == FlexWrap.WrapReverse);
+        if (props.Axes.CrossIsReversed)
+        {
+            cross = size - outer - cross;
+        }
+
+        return horizontal ? (main, cross) : (cross, main);
+    }
+
     private static double ResolveCrossOffset(AlignItems align, double lineCross, double itemCross, bool reverseCross)
     {
         var free = lineCross - itemCross;
@@ -1549,49 +1587,7 @@ internal sealed class FlexLayout
     private static double ItemFirstBaseline(ref readonly Item item)
     {
         var box = item.Box;
-        if (TryFindFirstBaseline(box, box.Border.Top + box.Padding.Top, out var ascent))
-        {
-            return ascent;
-        }
-
-        return item.CrossSize + item.CrossPad + box.Margin.Bottom;
-    }
-
-    /// <summary>
-    /// Depth-first search for the first in-flow text fragment under
-    /// <paramref name="box"/>. <paramref name="contentTop"/> is the offset of
-    /// the box's content area from the flex item's border-box top; fragments
-    /// are stored in their enclosing block's content space, so the first
-    /// fragment's Y + Baseline lands on the alphabetic baseline.
-    /// </summary>
-    private static bool TryFindFirstBaseline(Box.Box box, double contentTop, out double baseline)
-    {
-        foreach (var child in box.Children)
-        {
-            if (child is TextBox tb)
-            {
-                if (tb.Fragments.Count > 0)
-                {
-                    var frag = tb.Fragments[0];
-                    baseline = contentTop + child.Frame.Y + frag.Y + frag.Baseline;
-                    return true;
-                }
-                continue;
-            }
-            // Out-of-flow descendants take no part in the in-flow line boxes,
-            // so they don't contribute a baseline.
-            if (BlockLayout.IsOutOfFlow(child.Style))
-            {
-                continue;
-            }
-
-            if (TryFindFirstBaseline(child, contentTop + child.Frame.Y + child.Border.Top + child.Padding.Top, out baseline))
-            {
-                return true;
-            }
-        }
-        baseline = 0;
-        return false;
+        return box.TextBaseline(last: false, horizontalAxis: false) ?? item.CrossSize + item.CrossPad + box.Margin.Bottom;
     }
 
     private void ResolveBoxModel(Box.Box box, double containerWidth)

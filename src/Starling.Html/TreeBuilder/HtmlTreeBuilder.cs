@@ -97,9 +97,8 @@ public sealed partial class HtmlTreeBuilder
         _resumeAnchors = resumeAnchors;
     }
 
-    /// <summary>HTML §8.4.1 step 17: the script-created parser of an emptied
-    /// document, in the initial insertion mode.</summary>
-    internal static HtmlTreeBuilder ForScriptCreatedParser(Document document, HtmlTokenizer tokenizer,
+    /// <summary>A navigation or script-created parser in the initial insertion mode.</summary>
+    internal static HtmlTreeBuilder ForDocument(Document document, HtmlTokenizer tokenizer,
         DynamicMarkupInsertion dynamic)
     {
         var builder = new HtmlTreeBuilder(tokenizer, document, dynamic, resumeAnchors: null);
@@ -433,6 +432,11 @@ public sealed partial class HtmlTreeBuilder
         if (@namespace == HtmlNs && token.Name == "form" && _formElement is null)
         {
             _formElement = element;
+        }
+
+        if (@namespace == HtmlNs && token.Name is "style" or "link")
+        {
+            _dynamic?.NoteParserStyle(element);
         }
 
         if (@namespace == HtmlNs && token.Name == "script")

@@ -485,7 +485,7 @@ public sealed class BrowserSession : IDisposable
 
     /// <summary>True while the page has an in-flight animation or transition.</summary>
     public bool HasActiveAnimations(LaidOutPage page)
-        => _engine.Value.HasActiveAnimations(page);
+        => _engine.Value.HasActiveAnimations(page) || page.Images.HasAnimatedImages;
 
     /// <summary>
     /// Capture <paramref name="page"/> to a PNG at <paramref name="outputPath"/>.

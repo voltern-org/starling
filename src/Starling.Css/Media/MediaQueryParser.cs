@@ -381,11 +381,6 @@ public sealed class MediaQueryParser
                 }
                 return new MediaFeatureNumber(t.Number);
             }
-            if (t.Type == CssTokenType.Percentage)
-            {
-                _position++;
-                return new MediaFeatureNumber(t.Number / 100d);
-            }
             if (t.Type == CssTokenType.Ident)
             {
                 _position++;

@@ -493,7 +493,7 @@ internal sealed partial class InlineLayout
         // measuring/shaping so the produced glyphs and advances match the
         // transformed string the painter will draw.
         var source = ws.DiscardSpaces ? DiscardWhitespace(run.Text) : run.Text;
-        var text = TextTransforms.Apply(source, style);
+        var text = TextTransforms.ApplyToRun(source, style, run.Owner, keepLength: false);
         Token[][] segments = [];
         if (text.Length > 0)
         {
@@ -1580,13 +1580,13 @@ internal sealed partial class InlineLayout
             return ControlValueFragment(run, controlStyle, x, fontSize, spec, baseline);
         }
 
-        var text = TextTransforms.Apply(NormalizeWhitespace(run.Text), run.Style ?? controlStyle);
+        var text = TextTransforms.ApplyToRun(NormalizeWhitespace(run.Text), run.Style ?? controlStyle, run, keepLength: false);
         return text.Length == 0 ? null : new TextFragment(text, x, 0, _measurer.MeasureWidth(text, fontSize, spec), fontSize, baseline);
     }
 
     private TextFragment? ControlValueFragment(TextBox run, ComputedStyle? controlStyle, double x, double fontSize, FontSpec spec, double baseline)
     {
-        var value = TextTransforms.ApplyKeepingLength(PreserveControlWhitespace(run.Text), run.Style ?? controlStyle);
+        var value = TextTransforms.ApplyToRun(PreserveControlWhitespace(run.Text), run.Style ?? controlStyle, run, keepLength: true);
         if (value.Length == 0)
         {
             return null;

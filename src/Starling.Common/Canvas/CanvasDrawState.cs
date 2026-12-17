@@ -72,6 +72,9 @@ public sealed record CanvasStrokeStyle(double LineWidth, CanvasLineCap LineCap, 
 /// current transform does not apply to them.</summary>
 public sealed record CanvasShadow(CanvasColor Color, double OffsetX, double OffsetY, double Blur);
 
+/// <summary>A rasterizer's resolved filter chain and the exact string assigned by script.</summary>
+public abstract record CanvasFilter(string Text);
+
 /// <summary>
 /// A clipping region as per-pixel coverage over the whole bitmap, row by row.
 /// 255 keeps a pixel and 0 masks it.
@@ -107,6 +110,8 @@ public sealed class CanvasClip
 /// </summary>
 public sealed record CanvasDrawState(CanvasMatrix Transform, double GlobalAlpha, CanvasCompositeOperation Composite)
 {
+    public CanvasFilter? Filter { get; init; }
+
     public CanvasShadow? Shadow { get; init; }
 
     public CanvasClip? Clip { get; init; }

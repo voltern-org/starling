@@ -19,7 +19,17 @@ public sealed record NavigationTiming(long Start, NavigationTimingType Type)
 {
     /// <summary>Null for a document created without a fetch, such as a frame or
     /// a document a host builds directly.</summary>
-    public DocumentFetchTiming? Fetch { get; init; }
+    public DocumentFetchTiming? Fetch { get => _fetch; init => _fetch = value; }
+    private DocumentFetchTiming? _fetch;
+
+    /// <summary>Records the last byte of a response that continued after script started.</summary>
+    public void FinishResponse()
+    {
+        if (_fetch is { } fetch)
+        {
+            _fetch = fetch with { Response = fetch.Response with { ResponseEnd = Stopwatch.GetTimestamp() } };
+        }
+    }
 
     public static NavigationTiming StartNow(NavigationTimingType type) => new(Stopwatch.GetTimestamp(), type);
 

@@ -844,7 +844,10 @@ public static partial class IFrameBinding
     {
         // The flags apply before parsing, so <noscript> parses with scripting disabled.
         sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(policies));
-        var document = NavigatedDocuments.Create(content, url, scriptingEnabled: !sandboxingFlags.Has(SandboxingFlag.Scripts));
+        var scripting = !sandboxingFlags.Has(SandboxingFlag.Scripts);
+        var document = scripting && content is NavigationContent.Html html
+            ? NavigatedDocuments.ParseScriptedHtml(html.Body, isIframeSrcdoc: false)
+            : NavigatedDocuments.Create(content, url, scripting);
         Js.Hosting.DocumentEmbedderPolicies.Open(document, embedder);
         if (requestsOriginAgentCluster)
         {
@@ -957,7 +960,7 @@ public static partial class IFrameBinding
                 return;
             }
 
-            if (RunFrameScript(ctx, parent, url, session, scripts[index], ct) is { } module)
+            if (RunFrameScript(ctx, parent, url, session, scripts[index], parserBlocking: false, ct) is { } module)
             {
                 var next = index + 1;
                 session.RunModuleScriptThen(module, scripts[index],
@@ -983,7 +986,8 @@ public static partial class IFrameBinding
             return;
         }
 
-        // A snapshot: the scripts run while the walk goes on and may change the tree.
+        // Only the prefix through the first blocking script is in the tree.
+        // Snapshot it before running anything that can mutate the document.
         var scripting = !DocumentSandboxing.ScriptingDisabled(ctx.Document);
         var elements = new List<Element>();
         foreach (var element in ctx.Document.DescendantElements())
@@ -1009,8 +1013,46 @@ public static partial class IFrameBinding
         BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session, List<Element> elements,
         int index, List<Element> afterParsing, List<Element> asSoonAsPossible, CancellationToken ct, Action then)
     {
-        for (; index < elements.Count; index++)
+        var document = ctx.Document;
+        var markup = DynamicMarkupInsertion.For(document);
+        for (; ReferenceEquals(ctx.Document, document) && !ct.IsCancellationRequested; index++)
         {
+            if (index == elements.Count)
+            {
+                if (session is not null && markup.IsPageParserBlocked)
+                {
+                    // A script inserted by document.write must run on the frame's
+                    // event loop before the tokenizer consumes the original input.
+                    session.RunAfterFetch(session.WhenInsertedScriptsSettle(), () =>
+                        PostToContainer(ctx.Runtime!.Realm, () => ParseFrameScripts(ctx, parent, frameUrl, session,
+                            elements, index, afterParsing, asSoonAsPossible, ct, then)));
+                    return;
+                }
+
+                var nextScript = markup.ContinuePageParser(final: true);
+                foreach (var style in markup.TakeParserStyles())
+                {
+                    if (style.IsConnected)
+                    {
+                        ctx.Resources?.StartSheet(style, ct);
+                    }
+                }
+
+                if (nextScript is null)
+                {
+                    then();
+                    return;
+                }
+
+                elements.Clear();
+                index = 0;
+                elements.Add(nextScript);
+                if (session is not null)
+                {
+                    StartFrameScript(ctx, parent, frameUrl, nextScript, ct);
+                }
+            }
+
             var sc = elements[index];
             if (sc.LocalName is "link" or "style")
             {
@@ -1079,7 +1121,12 @@ public static partial class IFrameBinding
                 var next = index + 1;
                 session.RunAfterFetch(fetch, () =>
                 {
-                    _ = RunFrameScript(ctx, parent, frameUrl, session, sc, ct);
+                    _ = RunFrameScript(ctx, parent, frameUrl, session, sc, parserBlocking: true, ct);
+                    if (!ReferenceEquals(ctx.Document, document))
+                    {
+                        return;
+                    }
+
                     ParseFrameScripts(ctx, parent, frameUrl, session, elements, next, afterParsing, asSoonAsPossible, ct, then);
                 });
                 return;
@@ -1087,11 +1134,9 @@ public static partial class IFrameBinding
             else
             {
                 // Parser-blocking scripts are classic, so none waits for a module graph.
-                _ = RunFrameScript(ctx, parent, frameUrl, session, sc, ct);
+                _ = RunFrameScript(ctx, parent, frameUrl, session, sc, parserBlocking: true, ct);
             }
         }
-
-        then();
     }
 
     // The fetch of sc's source: the one started before its turn, or, for a module script from the
@@ -1188,7 +1233,7 @@ public static partial class IFrameBinding
     // Runs a classic script, or returns the module script for the caller to run on the session.
     private static Js.Hosting.ModuleScriptBody? RunFrameScript(
         BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session, Element sc,
-        CancellationToken ct)
+        bool parserBlocking, CancellationToken ct)
     {
         var isModule = ScriptElementType.KindOf(sc) == ScriptElementKind.Module;
         string source;
@@ -1236,6 +1281,7 @@ public static partial class IFrameBinding
             }
         }
 
+        var markup = DynamicMarkupInsertion.For(ctx.Document);
         if (session is not null)
         {
             try
@@ -1249,13 +1295,27 @@ public static partial class IFrameBinding
                 }
                 else
                 {
-                    if (TakeStartedCompile(sc, source, label) is { } compile)
+                    void RunClassic()
                     {
-                        session.RunClassicScript(new Backend.StarlingPreparedClassicScript(compile, label), sc, mutedErrors: false);
+                        if (TakeStartedCompile(sc, source, label) is { } compile)
+                        {
+                            session.RunClassicScript(new Backend.StarlingPreparedClassicScript(compile, label), sc, mutedErrors: false);
+                        }
+                        else
+                        {
+                            session.RunClassicScript(source, label, sc);
+                        }
+                    }
+
+                    if (parserBlocking)
+                    {
+                        using var insertion = markup.EnterPageParserScript(sc, external: src is not null);
+                        RunClassic();
                     }
                     else
                     {
-                        session.RunClassicScript(source, label, sc);
+                        using var external = markup.EnterExternalScript();
+                        RunClassic();
                     }
 
                     if (src is not null)
@@ -1282,6 +1342,7 @@ public static partial class IFrameBinding
 
         try
         {
+            using var insertion = markup.EnterPageParserScript(sc, external: src is not null);
             var program = ctx.Runtime!.SourceCache.ParseScript(source);
             var chunk = JsCompiler.Compile(program);
             ctx.Runtime!.WithActiveVm(() =>
@@ -1586,7 +1647,9 @@ public static partial class IFrameBinding
     private static void LoadSrcdocIntoFrame(BrowsingContext ctx, ParentEnv parent, Element frame, string srcdoc, CancellationToken lifetime, Action loaded)
     {
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
-        var document = FrameDocumentParser.ParseIframeSrcdoc(srcdoc, sandboxingFlags);
+        var document = sandboxingFlags.Has(SandboxingFlag.Scripts)
+            ? FrameDocumentParser.ParseIframeSrcdoc(srcdoc, sandboxingFlags)
+            : NavigatedDocuments.ParseScriptedHtml(new DecodedHtml(srcdoc, "UTF-8"), isIframeSrcdoc: true);
         AssignDocument(ctx, document, "about:srcdoc", sandboxingFlags, opaqueOrigin: null, PermissionsPolicyHeader.None);
         EnvironmentPolicies.OpenInherited(document, "about:srcdoc");
         var container = frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.");

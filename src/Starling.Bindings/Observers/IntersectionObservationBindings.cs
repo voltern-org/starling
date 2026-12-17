@@ -23,8 +23,9 @@ internal static partial class IntersectionObservationBindings
         self.Observe(target);
         return JsValue.Undefined;
     }
-    // Host updates deliver their batch synchronously; no entries remain queued between calls.
-    private static partial JsValue IntersectionObserverTakeRecords(JsRealm realm, IntersectionObserver self, JsObject wrapper) => JsValue.Object(new JsArray(realm));
+
+    private static partial JsValue IntersectionObserverTakeRecords(JsRealm realm, IntersectionObserver self, JsObject wrapper) =>
+        JsValue.Object(new JsArray(realm, IntersectionObserverBinding.TakeRecords(self)));
 
     /// <summary>Intersection Observer §2.4 <c>IntersectionObserverEntry</c>
     /// constructor. Converts IntersectionObserverEntryInit, members in

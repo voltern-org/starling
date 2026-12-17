@@ -2,8 +2,8 @@
 namespace Starling.Common.Image;
 
 /// <summary>
-/// A decoded image as layout and paint see it: either a
-/// <see cref="DecodedImage"/> raster or a <see cref="VectorImage"/> that
+/// A decoded image as layout and paint see it: a static or animated
+/// raster or a <see cref="VectorImage"/> that
 /// rasterizes at the size it is drawn.
 /// </summary>
 public abstract class ImageSource

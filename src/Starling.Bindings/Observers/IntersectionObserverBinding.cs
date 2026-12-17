@@ -20,6 +20,24 @@ public static class IntersectionObserverBinding
         public double ViewportWidth;
         public double ViewportHeight;
         public readonly List<IntersectionObserver> Live = new();
+        public bool NotificationQueued;
+
+        public void Notify()
+        {
+            NotificationQueued = false;
+            // A callback can drain another observer's queue or create a new observer.
+            var count = Live.Count;
+            for (var i = 0; i < count; i++)
+            {
+                var observer = Live[i];
+                var state = States.GetValue(observer, static _ => throw new InvalidOperationException());
+                var batch = state.TakeRecords();
+                if (batch.Length != 0)
+                {
+                    state.Callback.InvokeAndReport(IdlInterfaces.Wrap(state.Callback.Realm, observer), batch, observer);
+                }
+            }
+        }
     }
 
     public static void Install(JsRuntime runtime, Document document)
@@ -72,8 +90,8 @@ public static class IntersectionObserverBinding
 
     /// <summary>Intersection Observer §3.2.8 "run the update intersection
     /// observations steps" for every observer of the realm, at
-    /// <paramref name="time"/> ms since the time origin, invoking the callbacks
-    /// that have entries. Returns true when any callback ran.</summary>
+    /// <paramref name="time"/> ms since the time origin. Returns true when
+    /// the update queued entries.</summary>
     public static bool RunPending(JsRuntime runtime, double time)
     {
         if (!Registries.TryGetValue(runtime, out var reg) || reg.Live.Count == 0)
@@ -82,15 +100,29 @@ public static class IntersectionObserverBinding
         }
 
         var host = HostFor(runtime, reg);
-        var delivered = false;
-        // Snapshot the list: a callback may construct or drop observers.
-        foreach (var obs in reg.Live.ToArray())
+        var (width, height) = Viewport(reg, host);
+        var queued = false;
+        foreach (var observer in reg.Live)
         {
-            var (width, height) = Viewport(reg, host);
-            delivered |= Deliver(obs, host, width, height, time);
+            var entries = observer.Update(host, width, height, time);
+            if (entries.Count > 0)
+            {
+                QueueEntries(observer, entries);
+                queued = true;
+            }
         }
 
-        return delivered;
+        if (queued && !reg.NotificationQueued)
+        {
+            reg.NotificationQueued = true;
+            if (!MessagingBinding.TryQueueTask(runtime.Realm, reg.Notify) && !WindowEventLoop.TryPost(runtime.Realm, reg.Notify))
+            {
+                // Standalone runtimes have no task pump.
+                reg.Notify();
+            }
+        }
+
+        return queued;
     }
 
     private static ILayoutHost? HostFor(JsRuntime runtime, ObserverRegistry reg)
@@ -175,7 +207,23 @@ public static class IntersectionObserverBinding
         return (root, rootMargin, scrollMargin, thresholds);
     }
 
-    private static readonly ConditionalWeakTable<IntersectionObserver, IntersectionObservationBindings.IntersectionObserverCallbackAdapter> Callbacks = new();
+    private sealed class ObserverState(IntersectionObservationBindings.IntersectionObserverCallbackAdapter callback)
+    {
+        public IntersectionObservationBindings.IntersectionObserverCallbackAdapter Callback { get; } = callback;
+        public JsValue[] Records = [];
+
+        public JsValue[] TakeRecords()
+        {
+            var records = Records;
+            Records = [];
+            return records;
+        }
+    }
+
+    private static readonly ConditionalWeakTable<IntersectionObserver, ObserverState> States = new();
+
+    internal static JsValue[] TakeRecords(IntersectionObserver observer) =>
+        States.GetValue(observer, static _ => throw new InvalidOperationException()).TakeRecords();
 
     internal static Func<IntersectionObserver> Prepare(IntersectionObservationBindings.IntersectionObserverCallbackAdapter callback, JsValue options)
     {
@@ -192,28 +240,23 @@ public static class IntersectionObserverBinding
                 throw new JsThrow(callback.Realm.NewRangeError(ex.Message));
             }
 
-            Callbacks.Add(observer, callback);
+            States.Add(observer, new ObserverState(callback));
             Registries.GetOrCreateValue(callback.Realm.OwnerRuntime!).Live.Add(observer);
             return observer;
         };
     }
 
-    private static bool Deliver(IntersectionObserver observer, ILayoutHost? host, double viewportWidth, double viewportHeight, double time)
+    private static void QueueEntries(IntersectionObserver observer, IReadOnlyList<IntersectionEntry> entries)
     {
-        var entries = observer.Update(host, viewportWidth, viewportHeight, time);
-        if (entries.Count == 0)
-        {
-            return false;
-        }
-
-        var callback = Callbacks.GetValue(observer, static _ => throw new InvalidOperationException());
-        var realm = callback.Realm;
+        var state = States.GetValue(observer, static _ => throw new InvalidOperationException());
+        var realm = state.Callback.Realm;
         GeometryBindings.InstallWindow(realm);
-        var batch = new JsValue[entries.Count];
+        var offset = state.Records.Length;
+        Array.Resize(ref state.Records, offset + entries.Count);
         for (var i = 0; i < entries.Count; i++)
         {
             var e = entries[i];
-            batch[i] = IdlInterfaces.Wrap(realm, new IntersectionObserverEntry
+            state.Records[offset + i] = IdlInterfaces.Wrap(realm, new IntersectionObserverEntry
             {
                 Time = e.Time,
                 RootBounds = ToRect(e.RootBounds),
@@ -225,9 +268,6 @@ public static class IntersectionObserverBinding
                 Target = e.Target,
             });
         }
-
-        callback.InvokeAndReport(IdlInterfaces.Wrap(realm, observer), batch, observer);
-        return true;
     }
 
     private static DomRectReadOnly ToRect(ViewportRect rect) => new(rect.X, rect.Y, rect.Width, rect.Height);

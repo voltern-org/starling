@@ -153,9 +153,7 @@ public abstract class Box
     /// parent's content-box coordinate space (same space as <see cref="Frame"/>).
     /// Recorded by the flow pass when it skips a `position:absolute|fixed`
     /// child; consumed by <c>PositionLayout</c> when an axis has BOTH insets
-    /// auto. Defaults to (0,0) — the parent's content origin — which is also
-    /// the recorded value for flex containers (sole-item flex-start
-    /// approximation, CSS Flexbox §4.1).
+    /// auto. Flex containers defer alignment until the child's size is known.
     /// </summary>
     internal double StaticX;
     internal double StaticY;
@@ -171,6 +169,38 @@ public abstract class Box
     }
 
     internal Grid.GridLayout.PositioningTracks? GridPositioningTracks;
+
+    // Distance from the top or left border. Non-atomic inline descendants share
+    // the enclosing block's content coordinates with their text fragments.
+    internal double? TextBaseline(bool last, bool horizontalAxis)
+    {
+        var origin = horizontalAxis ? Border.Left + Padding.Left : Border.Top + Padding.Top;
+        for (var i = 0; i < Children.Count; i++)
+        {
+            var child = Children[last ? Children.Count - 1 - i : i];
+            if (child is TextBox text)
+            {
+                if (text.Fragments.Count > 0)
+                {
+                    var fragment = last ? text.Fragments[^1] : text.Fragments[0];
+                    if (fragment.Sideways == horizontalAxis)
+                    {
+                        return origin + (horizontalAxis ? fragment.X + fragment.Width / 2 : fragment.Y + fragment.Baseline);
+                    }
+                }
+
+                continue;
+            }
+
+            if (!Block.BlockLayout.IsOutOfFlow(child.Style) && child.TextBaseline(last, horizontalAxis) is { } baseline)
+            {
+                var offset = horizontalAxis ? child.Frame.X : child.Frame.Y;
+                return origin + (child is InlineBox { Metrics: not null } ? 0 : offset) + baseline;
+            }
+        }
+
+        return null;
+    }
 
     // ---- Margin collapsing (CSS 2.2 §8.3.1), written by block layout ---------
 

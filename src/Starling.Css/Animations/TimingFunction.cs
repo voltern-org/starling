@@ -400,41 +400,36 @@ public enum StepPosition { JumpStart, JumpEnd, JumpNone, JumpBoth }
 /// </summary>
 public sealed record StepsTimingFunction(int StepCount, StepPosition Position) : TimingFunction
 {
-    public override double Evaluate(double t)
-    {
-        // Clamp first; the spec defines values outside [0, 1] to clip to the
-        // endpoint output (no extrapolation beyond steps).
-        t = Math.Clamp(t, 0.0, 1.0);
-        var n = Math.Max(1, StepCount);
+    public override double Evaluate(double t) => Evaluate(t, before: false);
 
-        var step = (int)Math.Floor(t * n);
-        // jump-start shifts every interval up by one — at t=0 the output is
-        // already 1/n. jump-both shifts up by one AND uses n+1 levels.
+    internal double Evaluate(double t, bool before)
+    {
+        var n = Math.Max(1, StepCount);
+        var scaled = t * n;
+        var step = Math.Floor(scaled);
         if (Position is StepPosition.JumpStart or StepPosition.JumpBoth)
         {
             step++;
         }
-        // Edge case at t=1 with jump-end: floor(1.0 * n) == n which would
-        // produce step/n == 1.0 — that's actually correct. With jump-none we
-        // need to cap at (n-1)/(n-1) == 1.0 (divisor is n-1).
-        var divisor = Position == StepPosition.JumpBoth ? n + 1
-            : Position == StepPosition.JumpNone ? Math.Max(1, n - 1)
-            : n;
-        if (Position == StepPosition.JumpNone && t >= 1.0)
+
+        if (before && double.IsInteger(scaled))
         {
-            step = divisor;
+            step--;
         }
 
-        if (step < 0)
+        if (t >= 0 && step < 0)
         {
             step = 0;
         }
 
-        if (step > divisor)
+        var divisor = Position == StepPosition.JumpBoth ? n + 1.0
+            : Position == StepPosition.JumpNone ? Math.Max(1, n - 1)
+            : n;
+        if (t <= 1 && step > divisor)
         {
             step = divisor;
         }
 
-        return (double)step / divisor;
+        return step / divisor;
     }
 }

@@ -13,13 +13,17 @@ namespace Starling.Dom;
 /// </remarks>
 public static class NodeClone
 {
-    /// <summary>Shallow clone — copy node identity (tag/data/etc.) but not
-    /// children. OwnerDocument is preserved.</summary>
-    public static Node Shallow(Node source)
+    /// <summary>Omits light children but includes a clonable shadow tree.</summary>
+    public static Node Shallow(Node source) => Clone(source, deep: false);
+
+    public static Node Deep(Node source) => Clone(source, deep: true);
+
+    private static Node Clone(Node source, bool deep)
     {
         ArgumentNullException.ThrowIfNull(source);
+        using var reactions = new CustomElementReactionScope(source);
         var doc = source.OwnerDocument ?? (source as Document);
-        return source switch
+        Node clone = source switch
         {
             Element el => CloneElementWithState(doc, el),
             CData cd => doc?.CreateCDataSection(cd.Data) ?? new CData(cd.Data),
@@ -34,42 +38,42 @@ public static class NodeClone
                 ?? new DocumentType(dt.Name, dt.PublicId, dt.SystemId),
             _ => source, // unknown node types — pass through
         };
-    }
 
-    /// <summary>Deep clone — recursive subtree copy. Each descendant is
-    /// itself cloned via <see cref="Shallow"/> and re-parented under the
-    /// new top-level clone.</summary>
-    public static Node Deep(Node source)
-    {
-        ArgumentNullException.ThrowIfNull(source);
-        using var reactions = new CustomElementReactionScope(source);
-        var clone = Shallow(source);
         if (ReferenceEquals(clone, source))
         {
             return clone;
         }
 
-        for (var c = source.FirstChild; c is not null; c = c.NextSibling)
+        if (deep)
         {
-            clone.AppendChild(Deep(c));
+            CopyChildren(source, clone);
+            if (source is HtmlTemplateElement template && clone is HtmlTemplateElement copy)
+            {
+                CopyChildren(template.Content, copy.Content);
+            }
         }
 
-        CopyTemplateContents(source, clone);
+        if (source is Element { ShadowRoot: { Clonable: true } root } && clone is Element host)
+        {
+            var shadow = host.AttachShadow(new ShadowRootInit
+            {
+                Mode = root.Mode,
+                DelegatesFocus = root.DelegatesFocus,
+                SlotAssignment = root.SlotAssignment,
+                Clonable = true,
+                Serializable = root.Serializable,
+            });
+            CopyChildren(root, shadow);
+        }
+
         return clone;
     }
 
-    /// <summary>HTML cloning steps for <c>&lt;template&gt;</c>, which apply to a
-    /// subtree clone only: copy the template contents into the clone's contents.</summary>
-    internal static void CopyTemplateContents(Node source, Node clone)
+    private static void CopyChildren(Node source, Node clone)
     {
-        if (source is not HtmlTemplateElement template || clone is not HtmlTemplateElement copy)
+        for (var c = source.FirstChild; c is not null; c = c.NextSibling)
         {
-            return;
-        }
-
-        for (var c = template.Content.FirstChild; c is not null; c = c.NextSibling)
-        {
-            copy.Content.AppendChild(Deep(c));
+            clone.AppendChild(Deep(c));
         }
     }
 

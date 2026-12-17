@@ -32,8 +32,17 @@ public sealed class PreprocessedStream
     // so we buffer it across Feed() calls.
     private bool _pendingCr;
 
-    private readonly GapBuffer _buffer = new();
+    private readonly GapBuffer _buffer;
     private int _pos;
+
+    public PreprocessedStream() => _buffer = new();
+
+    // A synchronous speculative scan shares the input but advances only its own cursor.
+    internal PreprocessedStream(PreprocessedStream source)
+    {
+        _buffer = source._buffer;
+        _pos = source._pos;
+    }
 
     // HTML §13.2.4 "insertion point": dynamic markup insertion inserts input
     // here, and the tokenizer reads no further than here while it is defined.

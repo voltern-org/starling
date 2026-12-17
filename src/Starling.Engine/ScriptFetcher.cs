@@ -16,7 +16,7 @@ namespace Starling.Engine;
 
 /// <summary>
 /// Prepares the parser-inserted <c>&lt;script&gt;</c> elements of a <see cref="Document"/> in document order
-/// (HTML §4.12.1.1 "prepare the script element") and starts every fetch at once. Each entry's kind and
+/// (HTML §4.12.1.1 "prepare the script element") and starts each fetch as its script arrives. Each entry's kind and
 /// <see cref="ScriptDisposition"/> come from its attributes alone, so the engine can run each phase as soon as
 /// that phase's own fetches finish. A failed fetch yields a <see cref="LoadedScriptKind.Failed"/> script that
 /// keeps its place in the order.
@@ -87,28 +87,14 @@ internal sealed class ScriptFetcher : IDisposable
     /// <summary>The document the scripts are fetched for.</summary>
     public FetchClient Client => _client;
 
-    /// <summary>Prepares the document's scripts and waits for every fetch.</summary>
-    public Task FetchAllAsync(Document document, CancellationToken ct)
-    {
-        Prepare(document, ct);
-        return WhenLoadedAsync(static _ => true);
-    }
-
-    /// <summary>Prepares the document's scripts and waits only for the parser-blocking ones. The other fetches
-    /// keep running; the engine awaits each entry's <see cref="ParserScript.Loaded"/> when its turn comes.</summary>
-    public Task FetchBlockingAsync(Document document, CancellationToken ct)
-    {
-        Prepare(document, ct);
-        return WhenLoadedAsync(static script => script.Disposition == ScriptDisposition.None);
-    }
-
     public static bool HasRunnableScripts(Document document)
     {
         ArgumentNullException.ThrowIfNull(document);
 
-        foreach (var script in document.ElementsByTagName("script"))
+        foreach (var node in document.ShadowIncludingDescendants())
         {
-            if (ScriptElementType.KindOf(script) is ScriptElementKind.Classic or ScriptElementKind.Module)
+            if (node is Element { LocalName: "script" } script
+                && ScriptElementType.KindOf(script) is ScriptElementKind.Classic or ScriptElementKind.Module)
             {
                 return true;
             }
@@ -117,12 +103,24 @@ internal sealed class ScriptFetcher : IDisposable
         return false;
     }
 
-    private Task WhenLoadedAsync(Func<ParserScript, bool> include)
+    // The initial tree ends at the first parser-blocking script. Later end
+    // tags go straight to PrepareScript, never through another DOM walk.
+    public Task FetchBlockingAsync(Document document, CancellationToken ct)
     {
-        var loads = new List<Task>(_scripts.Count);
+        ArgumentNullException.ThrowIfNull(document);
+        // The parser can also pause inside a declarative shadow root.
+        foreach (var node in document.ShadowIncludingDescendants())
+        {
+            if (node is Element { LocalName: "script" } script)
+            {
+                PrepareScript(script, ct);
+            }
+        }
+
+        var loads = new List<Task>();
         foreach (var script in _scripts)
         {
-            if (include(script))
+            if (script.Disposition == ScriptDisposition.None)
             {
                 loads.Add(script.Loaded);
             }
@@ -131,61 +129,68 @@ internal sealed class ScriptFetcher : IDisposable
         return Task.WhenAll(loads);
     }
 
-    // The walk is synchronous, so the DOM is read before any fetch continuation
-    // runs. Fetch order is free (browsers fetch speculatively in parallel); the
-    // list keeps document order for execution.
-    private void Prepare(Document document, CancellationToken ct)
+    internal void PrepareScript(Element script, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(document);
-        foreach (var script in document.ElementsByTagName("script"))
+        ct.ThrowIfCancellationRequested();
+        if (script.ScriptAlreadyStarted || !_preparedElements.Add(script))
         {
-            ct.ThrowIfCancellationRequested();
-            // HTML "prepare the script element": a script's URL and its base URL
-            // come from the document base URL when it is prepared.
-            StarlingUrl baseUrl = document.BaseUrl;
-            // A started script belongs to whoever started it, such as the
-            // session's runner for a script that script inserted.
-            if (script.ScriptAlreadyStarted || !_preparedElements.Add(script))
-            {
-                continue;
-            }
-
-            // An empty script is not started, so setting its src later runs it.
-            if (!script.HasAttribute("src") && script.TextContent.Length == 0)
-            {
-                continue;
-            }
-
-            var kind = ScriptElementType.KindOf(script);
-            if (kind == ScriptElementKind.None)
-            {
-                continue;
-            }
-
-            if (kind == ScriptElementKind.ImportMap)
-            {
-                // An import map has no fetch. It registers at its document
-                // position, before any later script or module resolves a specifier.
-                var importMap = new LoadedScript(
-                    script, script.TextContent, baseUrl, IsInline: !script.HasAttribute("src"), ScriptDisposition.None)
-                {
-                    Kind = LoadedScriptKind.ImportMap,
-                };
-                _scripts.Add(new ParserScript(script, kind, ScriptDisposition.None, Task.FromResult<LoadedScript?>(importMap)));
-                continue;
-            }
-
-            if (ScriptElementType.StopsAfterStart(script, kind))
-            {
-                _scripts.Add(new ParserScript(script, kind, ScriptDisposition.None, Task.FromResult<LoadedScript?>(null)));
-                continue;
-            }
-
-            var disposition = kind == ScriptElementKind.Module
-                ? (script.HasAttribute("async") ? ScriptDisposition.Async : ScriptDisposition.Defer)
-                : ClassifyDisposition(script);
-            _scripts.Add(new ParserScript(script, kind, disposition, LoadEntryAsync(script, kind, disposition, baseUrl, ct)));
+            return;
         }
+
+        // An empty script is not started, so setting its src later runs it.
+        if (!script.HasAttribute("src") && script.TextContent.Length == 0)
+        {
+            return;
+        }
+
+        var kind = ScriptElementType.KindOf(script);
+        if (kind == ScriptElementKind.None)
+        {
+            return;
+        }
+
+        var baseUrl = script.OwnerDocument!.BaseUrl;
+        if (kind == ScriptElementKind.ImportMap)
+        {
+            var importMap = new LoadedScript(
+                script, script.TextContent, baseUrl, IsInline: !script.HasAttribute("src"), ScriptDisposition.None)
+            {
+                Kind = LoadedScriptKind.ImportMap,
+            };
+            _scripts.Add(new ParserScript(script, kind, ScriptDisposition.None, Task.FromResult<LoadedScript?>(importMap)));
+            return;
+        }
+
+        if (ScriptElementType.StopsAfterStart(script, kind))
+        {
+            _scripts.Add(new ParserScript(script, kind, ScriptDisposition.None, Task.FromResult<LoadedScript?>(null)));
+            return;
+        }
+
+        var disposition = kind == ScriptElementKind.Module
+            ? (script.HasAttribute("async") ? ScriptDisposition.Async : ScriptDisposition.Defer)
+            : ClassifyDisposition(script);
+        var load = LoadEntryAsync(script, kind, disposition, baseUrl, ct);
+        _scripts.Add(new ParserScript(script, kind, disposition, load));
+
+        // Overlap network waits, but prepare and compile only the real element
+        // once the parser reaches it. A write may change the input or base URL.
+        if (disposition == ScriptDisposition.None && !load.IsCompleted && _client.Csp.IsEmpty
+            && Html.DynamicMarkupInsertion.For(script.OwnerDocument!).NextSpeculativeScript() is { } candidate
+            && candidate.GetAttribute("src") is { Length: > 0 } src
+            && ScriptElementType.KindOf(candidate) == ScriptElementKind.Classic
+            && !ScriptElementType.StopsAfterStart(candidate, ScriptElementKind.Classic)
+            && ResolveAbsolute(src, baseUrl) is { Scheme: "http" or "https" } url)
+        {
+            _ = PreloadAsync(candidate, url, ct);
+        }
+    }
+
+    private async Task PreloadAsync(Element script, StarlingUrl url, CancellationToken ct)
+    {
+        Task fetch = FetchAsync(url, SubresourceFetch.ModeOf(script), ParserInserted(script), CspFor(script),
+            DocumentReferrers.ForElement(script), _client.LocalFiles, ct);
+        await fetch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
     // A fault other than cancellation becomes a failed script, so it neither

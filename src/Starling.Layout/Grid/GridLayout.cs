@@ -28,8 +28,7 @@ namespace Starling.Layout.Grid;
 /// <c>justify-content</c>/<c>align-content</c> is <c>normal</c>/<c>stretch</c>.
 /// </summary>
 /// <remarks>
-/// Out of scope (degrade gracefully): <c>baseline</c>
-/// alignment (falls back to <c>stretch</c>), <c>auto</c> margins, implicit
+/// Out of scope (degrade gracefully): implicit
 /// tracks before line 1 (negative resolved indices clamp to 0), and intrinsic
 /// parent track contributions from subgrid descendants. <c>fit-content(l)</c> is approximated as
 /// <c>min(max-content, l)</c> (no separate min-content floor). Outside an
@@ -196,6 +195,8 @@ internal sealed class GridLayout
         (bool Columns, bool Rows)[]? subgridItems = null;
         (double Min, double Max)?[]? verticalInlineSizes = null;
         var maxContentW = new double[n];
+        BaselineGroups? columnBaselines = null;
+        BaselineGroups? rowBaselines = null;
         for (var i = 0; i < n; i++)
         {
             var item = items[i];
@@ -216,6 +217,33 @@ internal sealed class GridLayout
                 (jAlign[i], aAlign[i]) = (aAlign[i], jAlign[i]);
             }
 
+            var p = placements[i];
+            if (IsBaseline(jAlign[i]))
+            {
+                if (axes.Columns || autoMargin[i].Left || autoMargin[i].Right
+                    || HasBaselineCycle(item, PropertyId.Width, colTracks, p.Col, p.ColSpan, availableWidth))
+                {
+                    jAlign[i] = jAlign[i] == Align.LastBaseline ? Align.End : Align.Start;
+                }
+                else
+                {
+                    columnBaselines ??= new BaselineGroups(n, horizontal: true, reverseX);
+                }
+            }
+
+            if (IsBaseline(aAlign[i]))
+            {
+                if (axes.Rows || autoMargin[i].Top || autoMargin[i].Bottom
+                    || HasBaselineCycle(item, PropertyId.Height, rowTracks, p.Row, p.RowSpan, explicitHeight))
+                {
+                    aAlign[i] = aAlign[i] == Align.LastBaseline ? Align.End : Align.Start;
+                }
+                else
+                {
+                    rowBaselines ??= new BaselineGroups(n, horizontal: false, reverseY);
+                }
+            }
+
             // Max-content contribution: an explicit fixed width wins; percent
             // and calc widths (cyclic vs. the track) measure like auto.
             fixedW[i] = FixedWidth(item.Style);
@@ -227,6 +255,11 @@ internal sealed class GridLayout
                 (verticalInlineSizes ??= new (double Min, double Max)?[n])[i] = sizes;
                 var height = BlockLayout.ContentBoxSize(item,
                     BlockLayout.ResolveHeight(item.Style, PropertyId.Height, null, _viewport, allowAuto: true), horizontal: false);
+                if (fixedW[i] is { } width && IsBaseline(jAlign[i]))
+                {
+                    _block.LayoutVerticalItem(item, height ?? sizes.Max, width, containerWidth, measure: true);
+                }
+
                 maxContentW[i] = fixedW[i] ?? _block.LayoutVerticalItem(item, height ?? sizes.Max, null, containerWidth, measure: true);
             }
             else
@@ -237,6 +270,7 @@ internal sealed class GridLayout
 
         var stretchCols = IsStretchContent(style, horizontalContent);
         double[] colSizes = [], colX = [];
+        double? intrinsicWidth = null;
         void SizeColumns()
         {
             if (subgrid.Columns is { } parentColumns)
@@ -250,12 +284,28 @@ internal sealed class GridLayout
             var colContrib = new double[numCols];
             var outside = new double[n];
             var outer = new double[n];
+            columnBaselines?.Clear();
             for (var i = 0; i < n; i++)
             {
                 // A percentage margin is cyclic here and contributes 0
                 // (css-sizing-3 §5.2.1).
-                outside[i] = pad[i].H + ResolveMargins(items[i], null).Horizontal;
+                var margin = ResolveMargins(items[i], null);
+                outside[i] = pad[i].H + margin.Horizontal;
                 outer[i] = maxContentW[i] + outside[i];
+                if (IsBaseline(jAlign[i]))
+                {
+                    columnBaselines!.Add(i, placements[i], jAlign[i], items[i], maxContentW[i] + pad[i].H, margin);
+                }
+            }
+
+            if (columnBaselines is not null)
+            {
+                for (var i = 0; i < n; i++)
+                {
+                    var shim = columnBaselines.Shim(i);
+                    outside[i] += shim;
+                    outer[i] += shim;
+                }
             }
 
             DistributeContributions(colContrib, maxContentContrib: null, colTracks, placements, rows: false, outer, columnGap);
@@ -277,6 +327,13 @@ internal sealed class GridLayout
             }
 
             colX = TrackPositions(colSizes, colTracks, columnGap, out var totalWidth);
+            // §5.2: min/max-content probes need the tracks and gutters,
+            // including empty tracks, before content alignment moves them.
+            if (availableWidth is null or 0)
+            {
+                intrinsicWidth = totalWidth;
+            }
+
             DistributeContent(colX, colTracks, availableWidth, totalWidth, Keyword(style, horizontalContent));
         }
 
@@ -371,10 +428,27 @@ internal sealed class GridLayout
             effA[i] = subgridItems?[i].Rows == true ? Align.Stretch : (explicitH.HasValue || autoMargin[i].Top || autoMargin[i].Bottom) ? NonStretch(aAlign[i]) : aAlign[i];
 
             outerHeights[i] = blockContent[i] + pad[i].V + item.Margin.Vertical;
+            if (IsBaseline(effA[i]))
+            {
+                if (hasExplicitH[i] && verticalInlineSizes?[i] is null)
+                {
+                    _block.LayoutItem(item, inline[i], blockContent[i], ParentTracks(i, null, null), measure: true);
+                }
+
+                rowBaselines!.Add(i, placements[i], effA[i], item, blockContent[i] + pad[i].V, item.Margin);
+            }
         }
 
         if (!emptyRows)
         {
+            if (rowBaselines is not null)
+            {
+                for (var i = 0; i < n; i++)
+                {
+                    outerHeights[i] += rowBaselines.Shim(i);
+                }
+            }
+
             DistributeContributions(rowContrib, maxContentContrib: null, rowTracks, placements, rows: true, outerHeights, rowGap);
         }
 
@@ -398,7 +472,7 @@ internal sealed class GridLayout
                     var minHeight = !hasExplicitH[i] && verticalInlineSizes?[i] is { } sizes
                         ? sizes.Min
                         : MinimumContentHeight(items[i], blockContent[i], hasExplicitH[i]);
-                    outerHeights[i] = minHeight + pad[i].V + items[i].Margin.Vertical;
+                    outerHeights[i] = minHeight + pad[i].V + items[i].Margin.Vertical + (rowBaselines?.Shim(i) ?? 0);
                 }
 
                 DistributeContributions(rowMin, rowContrib, rowTracks, placements, rows: true, outerHeights, rowGap);
@@ -457,6 +531,8 @@ internal sealed class GridLayout
         }
 
         // --- Final placement --------------------------------------------------
+        columnBaselines?.Clear();
+        rowBaselines?.Clear();
         for (var i = 0; i < n; i++)
         {
             var item = items[i];
@@ -501,15 +577,28 @@ internal sealed class GridLayout
             var y = PlaceOnAxis(rowY[p.Row], cellH, outerH, explicitHeight ?? totalHeight, margin.Top, margin.Bottom,
                 auto.Top, auto.Bottom, areaHeight[i] is null ? effA[i] : NonStretch(aAlign[i]), reverseY);
             item.Frame = new Rect(x, y, outerW, outerH);
+            if (IsBaseline(effJ[i]))
+            {
+                columnBaselines!.Add(i, p, effJ[i], item, outerW, margin);
+            }
+
+            if (IsBaseline(effA[i]))
+            {
+                rowBaselines!.Add(i, p, effA[i], item, outerH, margin);
+            }
         }
+
+        columnBaselines?.AlignItems(items);
+        rowBaselines?.AlignItems(items);
 
         container.GridPositioningTracks = new PositioningTracks(
             new PositioningAxis(colX, colSizes, colLineNames, explicitCols, reverseX, IsRow: vertical),
-            new PositioningAxis(rowY, rowSizes, rowLineNames, explicitRows, reverseY, IsRow: !vertical));
+            new PositioningAxis(rowY, rowSizes, rowLineNames, explicitRows, reverseY, IsRow: !vertical),
+            intrinsicWidth);
         return explicitHeight ?? totalHeight;
     }
 
-    internal sealed record PositioningTracks(PositioningAxis Horizontal, PositioningAxis Vertical)
+    internal sealed record PositioningTracks(PositioningAxis Horizontal, PositioningAxis Vertical, double? IntrinsicWidth)
     {
         public Rect ContainingArea(ComputedStyle? childStyle, Rect paddingBox, Edges padding)
         {
@@ -1574,7 +1663,7 @@ internal sealed class GridLayout
                     break;
                 }
 
-                var unit = (frSpace - reserved) / factors;
+                var unit = (frSpace - reserved) / Math.Max(1, factors);
                 if (unit < 0)
                 {
                     unit = 0;
@@ -1599,13 +1688,14 @@ internal sealed class GridLayout
                 {
                     if (!defs[i].Collapsed && defs[i].MaxKind == SizeKind.Fr && !frozen[i])
                     {
-                        sizes[i] = defs[i].Max * unit;
+                        var target = Math.Max(sizes[i], defs[i].Max * unit);
+                        free -= target - sizes[i];
+                        sizes[i] = target;
                     }
                 }
 
                 break;
             }
-            free = 0;
         }
 
         // §11.8 stretch auto tracks with whatever is left.
@@ -1931,7 +2021,83 @@ internal sealed class GridLayout
     // ====================================================================
 
     /// <summary>Self-alignment of a grid item along one axis.</summary>
-    private enum Align { Stretch, Start, Center, End }
+    private enum Align { Stretch, Start, Center, End, FirstBaseline, LastBaseline }
+
+    private static bool IsBaseline(Align align) => align is Align.FirstBaseline or Align.LastBaseline;
+
+    // CSS Grid §11.3–4: decide fallback before track sizing, even if the
+    // percentage later resolves against a definite grid area.
+    private bool HasBaselineCycle(Box.Box item, PropertyId size, TrackDef[] tracks, int start, int span, double? available)
+    {
+        if (BlockLayout.ResolveLength(item.Style, size, null, _viewport, allowAuto: true) is not null
+            || BlockLayout.ResolveLength(item.Style, size, 0, _viewport, allowAuto: true) is null)
+        {
+            return false;
+        }
+
+        for (var i = start; i < start + span; i++)
+        {
+            var track = tracks[i];
+            if (track.MaxKind == SizeKind.Fr ? available is null : track.MinKind != SizeKind.Px || track.MaxKind != SizeKind.Px)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // CSS Align §9: measure from the start margin edge for first baselines,
+    // the end edge for last. The extra space also contributes to track sizing.
+    private sealed class BaselineGroups(int count, bool horizontal, bool reverse)
+    {
+        private readonly Dictionary<(int Track, bool Last), double> _maxima = [];
+        private readonly (int Track, bool Last, double Distance)?[] _members = new (int, bool, double)?[count];
+
+        public void Clear()
+        {
+            _maxima.Clear();
+            Array.Clear(_members);
+        }
+
+        public void Add(int index, ItemPlacement p, Align align, Box.Box item, double extent, Edges margin)
+        {
+            var last = align == Align.LastBaseline;
+            var track = horizontal ? p.Col : p.Row;
+            if (last)
+            {
+                track += (horizontal ? p.ColSpan : p.RowSpan) - 1;
+            }
+
+            var baseline = item.TextBaseline(last, horizontal) ?? (horizontal ? extent / 2 : extent);
+            var distance = reverse != last
+                ? (horizontal ? margin.Right : margin.Bottom) + extent - baseline
+                : (horizontal ? margin.Left : margin.Top) + baseline;
+            _members[index] = (track, last, distance);
+            if (!_maxima.TryGetValue((track, last), out var max) || distance > max)
+            {
+                _maxima[(track, last)] = distance;
+            }
+        }
+
+        public double Shim(int index) => _members[index] is { } member
+            ? _maxima[(member.Track, member.Last)] - member.Distance : 0;
+
+        public void AlignItems(List<Box.Box> items)
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                if (_members[i] is not { } member)
+                {
+                    continue;
+                }
+
+                var delta = reverse != member.Last ? -Shim(i) : Shim(i);
+                var frame = items[i].Frame;
+                items[i].Frame = horizontal ? frame with { X = frame.X + delta } : frame with { Y = frame.Y + delta };
+            }
+        }
+    }
 
     /// <summary>
     /// Inline-axis (column) alignment: <c>justify-self</c> falls back to the
@@ -1983,7 +2149,13 @@ internal sealed class GridLayout
         => item is ImageBox { Natural: NaturalDimensions.Size };
 
     private static string? Keyword(ComputedStyle? style, PropertyId id)
-        => (style?.Get(id) as CssKeyword)?.Name.ToLowerInvariant();
+        => style?.Get(id) switch
+        {
+            CssKeyword keyword => keyword.Name.ToLowerInvariant(),
+            CssValueList { Values: [CssKeyword { Name: "first" }, CssKeyword { Name: "baseline" }] } => "first baseline",
+            CssValueList { Values: [CssKeyword { Name: "last" }, CssKeyword { Name: "baseline" }] } => "last baseline",
+            _ => null,
+        };
 
     /// <summary>align-content/justify-content normal|stretch (the initial) stretches auto tracks.</summary>
     private static bool IsStretchContent(ComputedStyle? style, PropertyId id)
@@ -1994,7 +2166,8 @@ internal sealed class GridLayout
         "center" => Align.Center,
         "start" or "flex-start" or "self-start" or "left" => Align.Start,
         "end" or "flex-end" or "self-end" or "right" => Align.End,
-        // "stretch", "normal", "legacy", "baseline" (no baseline support), null.
+        "baseline" or "first baseline" => Align.FirstBaseline,
+        "last baseline" => Align.LastBaseline,
         _ => Align.Stretch,
     };
 
@@ -2051,7 +2224,7 @@ internal sealed class GridLayout
     private static double AlignOffset(Align align, double cell, double outer) => align switch
     {
         Align.Center => (cell - outer) / 2d,
-        Align.End => cell - outer,
+        Align.End or Align.LastBaseline => cell - outer,
         _ => 0, // Start and Stretch both anchor at the cell start.
     };
 
@@ -2223,7 +2396,7 @@ internal sealed class GridLayout
 
     /// <summary>
     /// Content width of a measured item, in its own content-box space.
-    /// A flex/grid item carries its content on its children's positioned frames,
+    /// A flex item carries its content on its children's positioned frames,
     /// so read the extent of their margin boxes: centered or end-aligned
     /// children sit far from the start of the measurement box, and that offset
     /// is not content. Any other item reports its content extent.
@@ -2235,8 +2408,7 @@ internal sealed class GridLayout
             return contained;
         }
 
-        if (box.Kind != BoxKind.AnonymousBlock
-            && (BlockLayout.IsFlexContainer(box.Style) || BlockLayout.IsGridContainer(box.Style)))
+        if (box.Kind != BoxKind.AnonymousBlock && BlockLayout.IsFlexContainer(box.Style))
         {
             double start = double.PositiveInfinity, end = 0;
             foreach (var child in box.Children)

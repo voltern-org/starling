@@ -8,7 +8,7 @@ namespace Starling.Dom;
 /// that the mutation observer microtask fires for the signal slots.</summary>
 public static class SlotChangeSignals
 {
-    private static readonly ConditionalWeakTable<Document, SignalSlots> States = new();
+    private static readonly ConditionalWeakTable<Document, MutationNotifications> States = new();
     private static readonly ConditionalWeakTable<ShadowRoot, Dictionary<Element, Node[]>> Signaled = new();
 
     /// <summary>Lets <paramref name="document"/> fire <c>slotchange</c>.
@@ -18,8 +18,11 @@ public static class SlotChangeSignals
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(queueMicrotask);
-        States.AddOrUpdate(document, new SignalSlots(queueMicrotask));
+        Attach(document, new MutationNotifications(queueMicrotask));
     }
+
+    internal static void Attach(Document document, MutationNotifications notifications) =>
+        States.AddOrUpdate(document, notifications);
 
     // DOM §4.2.3 insert and §4.2.4 remove: the steps that assign slottables.
     internal static void ChildrenChanged(Node parent, IReadOnlyList<Node>? added, IReadOnlyList<Node>? removed)
@@ -42,7 +45,7 @@ public static class SlotChangeSignals
         if (parent is Element slot && FlatTree.IsSlotElement(slot) && slot.GetRootNode(default) is ShadowRoot slotRoot
             && slotRoot.AssignedNodes(slot).Count == 0)
         {
-            Signal(state, slot);
+            state.Signal(slot);
         }
     }
 
@@ -105,7 +108,7 @@ public static class SlotChangeSignals
     // Compares each slot's assigned nodes with what script last could have
     // seen and signals every slot whose list changed, in tree order. A slot
     // that left the tree loses its assigned nodes.
-    private static void Reassign(SignalSlots state, ShadowRoot root)
+    private static void Reassign(MutationNotifications state, ShadowRoot root)
     {
         var previous = Signaled.GetValue(root, static _ => new Dictionary<Element, Node[]>(ReferenceEqualityComparer.Instance));
         var current = new Dictionary<Element, Node[]>(ReferenceEqualityComparer.Instance);
@@ -125,7 +128,7 @@ public static class SlotChangeSignals
 
             if (!SameNodes(previous.GetValueOrDefault(slot), assigned))
             {
-                Signal(state, slot);
+                state.Signal(slot);
             }
         }
 
@@ -133,7 +136,7 @@ public static class SlotChangeSignals
         {
             if (!current.ContainsKey(slot) && !ReferenceEquals(slot.GetRootNode(default), root))
             {
-                Signal(state, slot);
+                state.Signal(slot);
             }
         }
 
@@ -158,41 +161,61 @@ public static class SlotChangeSignals
 
         return true;
     }
+}
 
-    // DOM §4.2.2.5 "signal a slot change": append the slot to the signal
-    // slots once, then queue the mutation observer microtask.
-    private static void Signal(SignalSlots state, Element slot)
+internal sealed class MutationNotifications(Action<Action> queueMicrotask)
+{
+    private readonly SortedList<long, Action> _observers = [];
+    private readonly HashSet<Element> _pending = new(ReferenceEqualityComparer.Instance);
+    private readonly List<Element> _slots = [];
+    private long _nextIndex;
+
+    public MutationObserver CreateObserver(Action<MutationObserver> deliver)
     {
-        if (!state.Pending.Add(slot))
+        var index = _nextIndex++;
+        return new MutationObserver(observer =>
         {
-            return;
-        }
+            if (_observers.TryAdd(index, () => deliver(observer)))
+            {
+                QueueIfFirst();
+            }
+        });
+    }
 
-        state.Order.Add(slot);
-        if (state.Order.Count == 1)
+    public void Signal(Element slot)
+    {
+        if (_pending.Add(slot))
         {
-            state.QueueMicrotask(() => Fire(state));
+            _slots.Add(slot);
+            QueueIfFirst();
         }
     }
 
-    // DOM §4.3 "notify mutation observers", steps 3 to 6 for the signal slots.
-    private static void Fire(SignalSlots state)
+    private void QueueIfFirst()
     {
-        var slots = state.Order.ToArray();
-        state.Order.Clear();
-        state.Pending.Clear();
+        if (_observers.Count + _slots.Count == 1)
+        {
+            queueMicrotask(Notify);
+        }
+    }
+
+    // DOM §4.3 snapshots both sets before invoking script. Reentrant changes
+    // can schedule another notification, even for the same slot.
+    private void Notify()
+    {
+        var observers = _observers.Values.ToArray();
+        var slots = _slots.ToArray();
+        _observers.Clear();
+        _slots.Clear();
+        _pending.Clear();
+        foreach (var deliver in observers)
+        {
+            deliver();
+        }
+
         foreach (var slot in slots)
         {
             slot.DispatchEvent(new Event("slotchange", new EventInit(Bubbles: true)) { IsTrusted = true });
         }
-    }
-
-    private sealed class SignalSlots(Action<Action> queueMicrotask)
-    {
-        public Action<Action> QueueMicrotask { get; } = queueMicrotask;
-
-        public HashSet<Element> Pending { get; } = new(ReferenceEqualityComparer.Instance);
-
-        public List<Element> Order { get; } = [];
     }
 }

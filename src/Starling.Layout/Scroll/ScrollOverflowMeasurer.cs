@@ -323,8 +323,7 @@ internal static class ScrollOverflowMeasurer
 
         // CSS Overflow 3 §2.2: the scrollable overflow rectangle always
         // contains the padding box, so it never measures under the scrollport.
-        // Overflow on the side before the scroll origin is unreachable, except
-        // where a reverse flex container's start side is the other end.
+        // Overflow before the scroll origin is unreachable.
         var (reverseX, reverseY) = ReversedAxes(box);
         var rangeX = ScrollRange.Of(0, right - portW);
         var rangeY = ScrollRange.Of(0, bottom - portH);
@@ -342,29 +341,35 @@ internal static class ScrollOverflowMeasurer
         => box.Style is { } style ? ScrollbarAxes.Of(style.Get(PropertyId.OverflowX), style.Get(PropertyId.OverflowY)) : ScrollbarAxes.None;
 
     /// <summary>
-    /// The axes on which a flex container's start side is the right or bottom
-    /// edge: the main axis of <c>row-reverse</c> and <c>column-reverse</c>, and
-    /// the cross axis of <c>wrap-reverse</c>. Its overflow past the left or
-    /// top edge is then reachable with negative offsets (CSS Flexbox 1 §5.1).
+    /// The axes whose start side is the right or bottom edge. Flex reversal
+    /// acts on the logical axes before they map to physical scroll offsets.
     /// </summary>
     private static (bool X, bool Y) ReversedAxes(Box.Box box)
     {
-        if (box.Style is not { } style
-            || style.Get(PropertyId.Display) is not CssKeyword { Name: "flex" or "inline-flex" })
+        if (box.Style is not { } style)
         {
             return (false, false);
         }
 
-        var direction = style.Get(PropertyId.FlexDirection) is CssKeyword d ? d.Name : "row";
-        var column = direction is "column" or "column-reverse";
-        var reverseMain = direction is "row-reverse" or "column-reverse";
-        var reverseCross = style.Get(PropertyId.FlexWrap) is CssKeyword { Name: "wrap-reverse" };
-        return column ? (reverseCross, reverseMain) : (reverseMain, reverseCross);
+        var mode = (style.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "horizontal-tb";
+        var inline = (style.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }) ^ (mode == "sideways-lr");
+        var block = mode is "vertical-rl" or "sideways-rl";
+        if (style.Get(PropertyId.Display) is CssKeyword { Name: "flex" or "inline-flex" })
+        {
+            var direction = (style.Get(PropertyId.FlexDirection) as CssKeyword)?.Name;
+            var column = direction is "column" or "column-reverse";
+            var reverseMain = direction is "row-reverse" or "column-reverse";
+            var reverseCross = style.Get(PropertyId.FlexWrap) is CssKeyword { Name: "wrap-reverse" };
+            inline ^= column ? reverseCross : reverseMain;
+            block ^= column ? reverseMain : reverseCross;
+        }
+
+        return mode == "horizontal-tb" ? (inline, block) : (block, inline);
     }
 
     /// <summary>
     /// The left and top of <paramref name="box"/>'s scrollable overflow,
-    /// relative to its padding box, at most 0. Only reverse flex scrollers
+    /// relative to its padding box, at most 0. Only reversed axes
     /// need it, so it is walked on demand rather than cached.
     /// </summary>
     private static (double Left, double Top) StartExtent(Box.Box box, Compositor.TransformInputs transforms)

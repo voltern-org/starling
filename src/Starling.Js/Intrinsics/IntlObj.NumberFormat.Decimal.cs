@@ -152,7 +152,33 @@ public static partial class IntlObj
                 return FromBigInteger(acc);
             }
 
-            return ParseUnsignedDecimal(new string(s), negative) ?? NaNValue();
+            var number = ParseUnsignedDecimal(new string(s), negative) ?? NaNValue();
+            // ToIntlMathematicalValue preserves exact digits unless the Number
+            // conversion overflows or underflows. Only boundary decades need parsing.
+            if (number.Exponent > 308)
+            {
+                return Infinity(negative);
+            }
+
+            if (number.Exponent < -324)
+            {
+                return Zero(negative);
+            }
+
+            if (number.Exponent is 308 or -324 && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var rounded))
+            {
+                if (double.IsInfinity(rounded))
+                {
+                    return Infinity(negative);
+                }
+
+                if (rounded == 0)
+                {
+                    return Zero(negative);
+                }
+            }
+
+            return number;
         }
 
         private static int HexDigitValue(char c) => c switch
@@ -413,7 +439,7 @@ public static partial class IntlObj
     /// <summary>FormatNumericToString (§15.5.3) minus sign handling: picks the
     /// rounding strategy (incl. morePrecision/lessPrecision arbitration) and
     /// applies trailingZeroDisplay.</summary>
-    private static RawDigits FormatNumericToString(NumberFormatState st, DecimalNum v)
+    private static RawDigits FormatNumericToString(DigitOptions st, DecimalNum v)
     {
         RawDigits result;
         switch (st.RoundingType)

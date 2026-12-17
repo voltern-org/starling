@@ -4,6 +4,8 @@ using System.Text;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
+using Starling.Dom;
+using Starling.Layout.Box;
 
 namespace Starling.Layout.Inline;
 
@@ -16,6 +18,60 @@ namespace Starling.Layout.Inline;
 public static class TextTransforms
 {
     private static readonly SearchValues<char> LineControls = SearchValues.Create("\r\v\f\u0085");
+
+    internal static bool UsesTurkicCase(Element? element)
+    {
+        while (element is not null)
+        {
+            var language = element.GetAttributeNS("http://www.w3.org/XML/1998/namespace", "lang") ?? element.GetAttribute("lang");
+            if (language is not null)
+            {
+                var separator = language.IndexOf('-');
+                var primary = separator < 0 ? language.AsSpan() : language.AsSpan(0, separator);
+                return primary.Equals("tr", StringComparison.OrdinalIgnoreCase) || primary.Equals("az", StringComparison.OrdinalIgnoreCase);
+            }
+
+            element = element.ParentNode is ShadowRoot shadow ? shadow.Host : element.ParentElement;
+        }
+
+        return false;
+    }
+
+    internal static string ApplyToRun(string text, ComputedStyle? style, TextBox run, bool keepLength)
+    {
+        if (style?.Get(PropertyId.TextTransform) is CssKeyword { Name: "uppercase" or "lowercase" or "capitalize" } transform
+            && text.AsSpan().ContainsAny("iıIİ"))
+        {
+            var element = run.TextNode?.ParentElement;
+            for (var box = run.Parent; element is null && box is not null; box = box.Parent)
+            {
+                element = box.Element;
+            }
+
+            if (UsesTurkicCase(element))
+            {
+                if (transform.Name != "lowercase")
+                {
+                    if (!keepLength)
+                    {
+                        return ChangeCase(text, transform.Name == "capitalize", text.AsSpan().ContainsAny(LineControls), null, turkic: true);
+                    }
+
+                    return transform.Name == "capitalize" ? Capitalize(text, turkic: true)
+                        : text.Replace('i', 'İ').Replace('ı', 'I').ToUpperInvariant();
+                }
+
+                if (!keepLength)
+                {
+                    text = text.Replace("I\u0307", "İ", StringComparison.Ordinal);
+                }
+
+                text = text.Replace('I', 'ı').Replace('İ', 'i');
+            }
+        }
+
+        return keepLength ? ApplyKeepingLength(text, style) : Apply(text, style);
+    }
 
     /// <summary>
     /// <paramref name="text"/> as <paramref name="style"/>'s <c>text-transform</c>
@@ -31,7 +87,7 @@ public static class TextTransforms
         var controls = text.AsSpan().ContainsAny(LineControls);
         if (kind == "capitalize" || (kind == "uppercase" && (controls || !Ascii.IsValid(text))))
         {
-            return ChangeCase(text, kind == "capitalize", controls, sourceIndex);
+            return ChangeCase(text, kind == "capitalize", controls, sourceIndex, turkic: false);
         }
 
         AppendIdentity(sourceIndex, text.Length);
@@ -80,7 +136,7 @@ public static class TextTransforms
             case "lowercase":
                 return text.ToLowerInvariant();
             case "capitalize":
-                return Capitalize(text);
+                return Capitalize(text, turkic: false);
             default:
                 return text;
         }
@@ -97,15 +153,19 @@ public static class TextTransforms
         _ => c,
     };
 
-    private static string Capitalize(string text)
+    private static char Upper(char c, bool turkic) => turkic && c is 'i' or 'ı'
+        ? c == 'i' ? 'İ' : 'I'
+        : char.ToUpperInvariant(c);
+
+    private static string Capitalize(string text, bool turkic)
     {
         var atWordStart = true;
         for (var i = 0; i < text.Length; i++)
         {
             var c = text[i];
-            if (atWordStart && char.IsLetter(c) && char.ToUpperInvariant(c) != c)
+            if (atWordStart && char.IsLetter(c) && Upper(c, turkic) != c)
             {
-                return string.Create(text.Length, (text, i), static (output, state) =>
+                return string.Create(text.Length, (text, i, turkic), static (output, state) =>
                 {
                     state.text.CopyTo(output);
                     var atWordStart = true;
@@ -114,7 +174,7 @@ public static class TextTransforms
                         var c = output[j];
                         if (atWordStart && char.IsLetter(c))
                         {
-                            output[j] = char.ToUpperInvariant(c);
+                            output[j] = Upper(c, state.turkic);
                         }
                         atWordStart = char.IsWhiteSpace(c);
                     }
@@ -125,7 +185,7 @@ public static class TextTransforms
         return text;
     }
 
-    private static string ChangeCase(string text, bool title, bool controls, List<int>? sourceIndex)
+    private static string ChangeCase(string text, bool title, bool controls, List<int>? sourceIndex, bool turkic)
     {
         // Count only the length-changing mappings. For title case only
         // the first character after a normalized separator can expand.
@@ -144,7 +204,7 @@ public static class TextTransforms
             AppendIdentity(sourceIndex, length);
             if (!controls && title)
             {
-                return Capitalize(text);
+                return Capitalize(text, turkic);
             }
             sourceIndex = null;
         }
@@ -153,7 +213,7 @@ public static class TextTransforms
             sourceIndex?.EnsureCapacity(length);
         }
 
-        return string.Create(length, (text, title, sourceIndex), static (output, state) =>
+        return string.Create(length, (text, title, sourceIndex, turkic), static (output, state) =>
         {
             var next = 0;
             var atWordStart = true;
@@ -172,7 +232,7 @@ public static class TextTransforms
                 }
                 else
                 {
-                    output[next++] = convert ? char.ToUpperInvariant(c) : c;
+                    output[next++] = convert ? Upper(c, state.turkic) : c;
                     state.sourceIndex?.Add(i);
                 }
             }

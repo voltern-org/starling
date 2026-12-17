@@ -1,17 +1,17 @@
 namespace Starling.Css.Cascade;
 
-// CSS Cascade 5 §6. A per-origin map of dotted layer paths in declaration order.
+// CSS Cascade 5 §6.4.3. Dotted layer paths in normal cascade order.
 // `null`/empty path means "unlayered" — represented by index `UnlayeredIndex`.
 public sealed class LayerOrder
 {
     public const int UnlayeredIndex = -1;
     private readonly Dictionary<string, int> _paths = new(StringComparer.Ordinal);
-    private int _nextIndex;
+    private readonly List<string> _orderedPaths = [];
 
     internal void Clear()
     {
         _paths.Clear();
-        _nextIndex = 0;
+        _orderedPaths.Clear();
     }
 
     public int RegisterLayer(string? dottedPath)
@@ -26,20 +26,25 @@ public sealed class LayerOrder
             return existing;
         }
 
-        // Register each ancestor so `a.b` after `c` keeps `a` before `c` and `a.b` after `a`.
-        var segments = dottedPath.Split('.');
-        var path = string.Empty;
-        var lastIndex = UnlayeredIndex;
-        foreach (var seg in segments)
+        // A new child follows its siblings but precedes its parent's direct
+        // declarations. This keeps each subtree contiguous across sheets.
+        var position = _orderedPaths.Count;
+        foreach (var segment in dottedPath.AsSpan().Split('.'))
         {
-            path = path.Length == 0 ? seg : path + "." + seg;
-            if (!_paths.TryGetValue(path, out lastIndex))
+            var path = dottedPath[..segment.End];
+            if (_paths.TryGetValue(path, out var parent))
             {
-                lastIndex = _nextIndex++;
-                _paths[path] = lastIndex;
+                position = parent;
+                continue;
             }
+
+            _orderedPaths.Insert(position, path);
         }
-        return lastIndex;
+        for (var i = position; i < _orderedPaths.Count; i++)
+        {
+            _paths[_orderedPaths[i]] = i;
+        }
+        return position;
     }
 
     public int GetIndex(string? dottedPath)
@@ -57,12 +62,6 @@ public sealed class LayerOrder
     // Comparator: returns negative if layer `a` is *weaker* (loses) than `b`,
     // positive if stronger, zero if equal. Unlayered is strongest among non-important;
     // for important the caller must invert.
-    //
-    // Layer ordering is a tree (CSS Cascade 5 §6.4.2): a layer's own (direct)
-    // declarations are MORE important than any of its nested sub-layers. So when
-    // one layer is an ancestor of the other, the ancestor's direct rules win —
-    // this is NOT captured by the flat declaration-order index, which is only
-    // correct for sibling / unrelated layers.
     public static int Compare(string? aPath, int aIndex, string? bPath, int bIndex)
     {
         if (aIndex == bIndex)
@@ -79,26 +78,6 @@ public sealed class LayerOrder
         {
             return -1;
         }
-        // Ancestor's direct rules beat its descendant sub-layers (§6.4.2).
-        if (IsAncestor(aPath, bPath))
-        {
-            return 1;
-        }
-
-        if (IsAncestor(bPath, aPath))
-        {
-            return -1;
-        }
-        // Sibling / unrelated layers: later declared (higher index) wins.
         return aIndex.CompareTo(bIndex);
     }
-
-    // True when `ancestor` is a proper layer-path ancestor of `descendant`
-    // (e.g. "outer" is an ancestor of "outer.inner").
-    private static bool IsAncestor(string? ancestor, string? descendant)
-        => !string.IsNullOrEmpty(ancestor)
-            && !string.IsNullOrEmpty(descendant)
-            && descendant.Length > ancestor.Length
-            && descendant.StartsWith(ancestor, StringComparison.Ordinal)
-            && descendant[ancestor.Length] == '.';
 }

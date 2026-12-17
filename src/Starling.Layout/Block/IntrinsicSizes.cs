@@ -325,7 +325,8 @@ internal static class IntrinsicSizes
     /// inline-size-contained box reports its contained width instead.
     /// </summary>
     internal static double ContentExtent(Box.Box box, List<Box.Box>? children = null, bool maxContent = false)
-        => ContainedWidth(box) ?? box.TextControlWidth ?? Walk(box, inInline: false, maxContent, children);
+        => ContainedWidth(box) ?? box.TextControlWidth ?? box.GridPositioningTracks?.IntrinsicWidth
+            ?? Walk(box, inInline: false, maxContent, children);
 
     // inInline: below a non-atomic inline box. Inline layout flattens a block
     // there into the surrounding line (block-in-inline) and never gives it a

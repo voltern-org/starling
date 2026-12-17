@@ -3,8 +3,7 @@ using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
 
-/// <summary>ECMA-402 Intl.ListFormat (§13), Intl.PluralRules (§16), and
-/// Intl.RelativeTimeFormat (§17) with carried en/es/pl locale data.</summary>
+/// <summary>ECMA-402 Intl.ListFormat (§14), Intl.PluralRules (§17), and Intl.RelativeTimeFormat (§18).</summary>
 public static partial class IntlObj
 {
     /// <summary>GetOptionsObject (§10.1.4): undefined becomes an absent bag,
@@ -35,45 +34,76 @@ public static partial class IntlObj
         public string Locale { get; } = locale;
         public string Type { get; } = type;
         public string Style { get; } = style;
+        public ListPatterns Patterns { get; } = ListPatternsFor(locale, type, style);
     }
 
     private static ListPatterns ListPatternsFor(string locale, string type, string style)
     {
         var lang = LanguageOf(locale);
+        var narrow = style == "narrow";
+        var comma = new ListPatterns(", ", ", ", ", ");
+        var space = new ListPatterns(" ", " ", " ");
+        var traditional = lang == "zh" && LocaleGroup(locale) == "zh-Hant";
+        if (traditional && type == "unit" && !narrow)
+        {
+            return space;
+        }
+
         if (type == "unit" && UnitListPatternsByLocale.TryGetValue((lang, style), out var unitPatterns))
         {
             return unitPatterns;
         }
 
-        if (lang == "es")
+        // CLDR 49 listPatterns. Most locales share a pair and end separator.
+        var or = type == "disjunction";
+        if (type == "unit")
         {
-            return type switch
+            return lang switch
             {
-                "disjunction" => new ListPatterns(" o ", ", ", " o "),
-                "unit" => style switch
-                {
-                    "narrow" => new ListPatterns(" ", " ", " "),
-                    "short" => new ListPatterns(" y ", ", ", ", "),
-                    _ => new ListPatterns(" y ", ", ", " y "),
-                },
-                _ => new ListPatterns(" y ", ", ", " y "),
+                "ar" => narrow ? new(" و", " و", " و") : new(" و", "، و", "، و"),
+                "fa" => narrow ? space : new(style == "short" ? "،\u200f " : " و ", "،\u200f ", "، و "),
+                "ja" => narrow ? new("", "", "") : space,
+                "ko" or "ru" or "tr" => space,
+                "th" => narrow ? space : new(style == "long" ? " และ " : " ", " ", " และ "),
+                "fr" or "it" or "pt" when narrow => space,
+                "nl" when style != "long" => comma,
+                "fr" or "it" or "pt" or "nl" or "pl" or "sl" => ListPatternsFor(locale, "conjunction", "long"),
+                _ => narrow ? space : comma,
             };
         }
 
-        return type switch
+        if (!or && narrow && lang is "en" or "fr" or "nl" or "pt" or "ru" or "sv" or "tr")
         {
-            "disjunction" => new ListPatterns(" or ", ", ", ", or "),
-            "unit" => style switch
-            {
-                "narrow" => new ListPatterns(" ", " ", " "),
-                _ => new ListPatterns(", ", ", ", ", "),
-            },
-            _ => style switch
-            {
-                "short" => new ListPatterns(" & ", ", ", ", & "),
-                "narrow" => new ListPatterns(", ", ", ", ", "),
-                _ => new ListPatterns(" and ", ", ", ", and "),
-            },
+            return comma;
+        }
+
+        static ListPatterns Join(string separator) => new(separator, ", ", separator);
+        return lang switch
+        {
+            "ar" => or ? new(" أو ", " أو ", " أو ") : new(" و", " و", " و"),
+            "de" => Join(or ? " oder " : " und "),
+            "en" when locale is "en-GB" or "en-AU" or "en-IN" => Join(or ? " or " : " and "),
+            "es" => Join(or ? " o " : " y "),
+            "fa" when !or && narrow => new("،\u200f ", "،\u200f ", "،\u200f "),
+            "fa" => new(or ? " یا " : " و ", "،\u200f ", or ? "، یا " : "، و "),
+            "fr" => Join(or ? " ou " : " et "),
+            "gv" when !or => comma,
+            "it" => Join(or ? " o " : " e "),
+            "ja" => or ? new("または", "、", "、または") : new("、", "、", "、"),
+            "ko" => Join(or ? " 또는 " : " 및 "),
+            "nl" => Join(or ? " of " : style == "short" ? " & " : " en "),
+            "pl" => Join(or ? " lub " : " i "),
+            "pt" => Join(or ? " ou " : " e "),
+            "ru" or "sr" => Join(or ? " или " : " и "),
+            "sl" => Join(or ? " ali " : " in "),
+            "sv" => Join(or ? " eller " : " och "),
+            "th" => or ? new(style == "long" ? " หรือ " : "หรือ", ", ", " หรือ ") : new("และ", " ", " และ"),
+            "tr" => Join(or ? " veya " : " ve "),
+            "zh" when !or && narrow => new("、", "、", traditional ? "和" : "、"),
+            "zh" => or ? new("或", "、", "或") : new("和", "、", "和"),
+            _ when or => new(" or ", ", ", ", or "),
+            _ when style == "short" => new(" & ", ", ", ", & "),
+            _ => new(" and ", ", ", ", and "),
         };
     }
 
@@ -101,7 +131,7 @@ public static partial class IntlObj
         {
             var lf = RequireListFormat(realm, thisV);
             var items = StringListFrom(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
-            var patterns = ListPatternsFor(lf.Locale, lf.Type, lf.Style);
+            var patterns = lf.Patterns;
             var sb = new System.Text.StringBuilder(32);
             for (var i = 0; i < items.Count; i++)
             {
@@ -119,13 +149,17 @@ public static partial class IntlObj
         {
             var lf = RequireListFormat(realm, thisV);
             var items = StringListFrom(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
-            var patterns = ListPatternsFor(lf.Locale, lf.Type, lf.Style);
+            var patterns = lf.Patterns;
             var parts = new JsArray(realm);
             for (var i = 0; i < items.Count; i++)
             {
                 if (i > 0)
                 {
-                    parts.Push(MakePart(realm, "literal", SeparatorBefore(patterns, items.Count, i)));
+                    var separator = SeparatorBefore(patterns, items.Count, i);
+                    if (separator.Length != 0)
+                    {
+                        parts.Push(MakePart(realm, "literal", separator));
+                    }
                 }
 
                 parts.Push(MakePart(realm, "element", items[i]));
@@ -196,22 +230,10 @@ public static partial class IntlObj
     //                          Intl.PluralRules
     // =====================================================================
 
-    private sealed record IntlPluralRulesState(
-        string Locale,
-        string Language,
-        string Type,
-        string Notation,
-        int MinIntegerDigits,
-        int MinFractionDigits,
-        int MaxFractionDigits,
-        int MinSignificantDigits,
-        int MaxSignificantDigits,
-        bool UseSignificant,
-        int RoundingIncrement,
-        string RoundingMode,
-        string RoundingPriority,
-        string TrailingZeroDisplay,
-        string? CompactDisplay);
+    private sealed record IntlPluralRulesState(string Locale, string Type, string Notation, string? CompactDisplay, DigitOptions Digits)
+    {
+        public string Language { get; } = LanguageOf(Locale);
+    }
 
     private sealed class IntlPluralRulesObject(JsObject prototype, IntlPluralRulesState state) : JsObject(prototype)
     {
@@ -222,8 +244,12 @@ public static partial class IntlObj
     {
         ["ar"] = ["zero", "one", "two", "few", "many", "other"],
         ["en"] = ["one", "other"],
+        ["es"] = ["one", "many", "other"],
         ["fa"] = ["one", "other"],
         ["fr"] = ["one", "many", "other"],
+        ["it"] = ["one", "many", "other"],
+        ["pt"] = ["one", "many", "other"],
+        ["sr"] = ["one", "few", "other"],
         ["gv"] = ["one", "two", "few", "many", "other"],
         ["ko"] = ["other"],
         ["ja"] = ["other"],
@@ -251,56 +277,7 @@ public static partial class IntlObj
             var notation = GetOptionEnum(realm, options, "notation", ["standard", "compact", "scientific", "engineering"], "standard")!;
             var compactDisplay = GetOptionEnum(realm, options, "compactDisplay", ["short", "long"], "short")!;
 
-            // SetNumberFormatDigitOptions (§15.1.6) with mnfd=0, mxfd=3.
-            var mnid = GetNumberOptionSpec(realm, options, "minimumIntegerDigits", 1, 21, 1)!.Value;
-            var mnfdRaw = OptGet(realm, options, "minimumFractionDigits");
-            var mxfdRaw = OptGet(realm, options, "maximumFractionDigits");
-            var mnsdRaw = OptGet(realm, options, "minimumSignificantDigits");
-            var mxsdRaw = OptGet(realm, options, "maximumSignificantDigits");
-            var roundingIncrement = GetNumberOptionSpec(realm, options, "roundingIncrement", 1, 5000, 1)!.Value;
-            if (Array.IndexOf(AllowedRoundingIncrements, roundingIncrement) < 0)
-            {
-                throw new JsThrow(realm.NewRangeError($"Invalid roundingIncrement: {roundingIncrement}"));
-            }
-
-            var roundingMode = GetOptionEnum(realm, options, "roundingMode", RoundingModeValues, "halfExpand")!;
-            var roundingPriority = GetOptionEnum(realm, options, "roundingPriority", ["auto", "morePrecision", "lessPrecision"], "auto")!;
-            var trailingZeroDisplay = GetOptionEnum(realm, options, "trailingZeroDisplay", ["auto", "stripIfInteger"], "auto")!;
-            var hasSd = !(mnsdRaw.IsUndefined && mxsdRaw.IsUndefined);
-            var mnsd = 0;
-            var mxsd = 0;
-            var mnfd = 0;
-            var mxfd = 3;
-            if (hasSd)
-            {
-                mnsd = DefaultNumberOption(realm, mnsdRaw, 1, 21, 1, "minimumSignificantDigits")!.Value;
-                mxsd = DefaultNumberOption(realm, mxsdRaw, mnsd, 21, 21, "maximumSignificantDigits")!.Value;
-            }
-            else
-            {
-                var mnfdOpt = DefaultNumberOption(realm, mnfdRaw, 0, 100, null, "minimumFractionDigits");
-                var mxfdOpt = DefaultNumberOption(realm, mxfdRaw, 0, 100, null, "maximumFractionDigits");
-                if (mnfdOpt is null && mxfdOpt is not null)
-                {
-                    mnfd = 0;
-                    mxfd = mxfdOpt.Value;
-                }
-                else if (mnfdOpt is not null && mxfdOpt is null)
-                {
-                    mnfd = mnfdOpt.Value;
-                    mxfd = Math.Max(3, mnfd);
-                }
-                else if (mnfdOpt is not null && mxfdOpt is not null)
-                {
-                    if (mnfdOpt.Value > mxfdOpt.Value)
-                    {
-                        throw new JsThrow(realm.NewRangeError("minimumFractionDigits is greater than maximumFractionDigits"));
-                    }
-
-                    mnfd = mnfdOpt.Value;
-                    mxfd = mxfdOpt.Value;
-                }
-            }
+            var digits = SetNumberFormatDigitOptions(realm, options, 0, 3, notation);
 
             var locale = DefaultLocale;
             foreach (var tag in requested)
@@ -312,12 +289,7 @@ public static partial class IntlObj
                 }
             }
 
-            var dashIdx = locale.IndexOf('-');
-            var language = dashIdx >= 0 ? locale[..dashIdx] : locale;
-            var state = new IntlPluralRulesState(
-                locale, language, type, notation, mnid, mnfd, mxfd, mnsd, mxsd, hasSd,
-                roundingIncrement, roundingMode, roundingPriority, trailingZeroDisplay,
-                notation == "compact" ? compactDisplay : null);
+            var state = new IntlPluralRulesState(locale, type, notation, notation == "compact" ? compactDisplay : null, digits);
             var instProto = IntlPrototypeFor(realm, newTarget, "PluralRules", proto);
             return JsValue.Object(new IntlPluralRulesObject(instProto, state));
         }, isConstructor: true);
@@ -326,8 +298,8 @@ public static partial class IntlObj
         IntrinsicHelpers.DefineMethod(realm, proto, "select", 1, (thisV, args) =>
         {
             var pr = RequirePluralRules(realm, thisV);
-            var n = PluralRuleNumber(realm, args.Length > 0 ? args[0] : JsValue.Undefined, requireFinite: false);
-            return JsValue.String(SelectPluralFor(pr.State, n));
+            var n = ToIntlMathematicalValue(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+            return JsValue.String(ResolvePlural(pr.State, n).Category);
         });
         IntrinsicHelpers.DefineMethod(realm, proto, "selectRange", 2, (thisV, args) =>
         {
@@ -339,10 +311,18 @@ public static partial class IntlObj
                 throw new JsThrow(realm.NewTypeError("Intl.PluralRules.prototype.selectRange requires two arguments"));
             }
 
-            _ = PluralRuleNumber(realm, a, requireFinite: true);
-            var end = PluralRuleNumber(realm, b, requireFinite: true);
-            // en-family: the range category follows the END of the range.
-            return JsValue.String(SelectPluralFor(pr.State, end));
+            var x = ToIntlMathematicalValue(realm, a);
+            var y = ToIntlMathematicalValue(realm, b);
+            if (x.IsNaN || y.IsNaN)
+            {
+                throw new JsThrow(realm.NewRangeError("Invalid number for Intl.PluralRules"));
+            }
+
+            var start = ResolvePlural(pr.State, x);
+            var end = ResolvePlural(pr.State, y);
+            return JsValue.String(start.Integer == end.Integer && start.Fraction == end.Fraction
+                ? start.Category
+                : SelectPluralRange(pr.State.Language, start.Category, end.Category));
         });
         IntrinsicHelpers.DefineMethod(realm, proto, "resolvedOptions", 0, (thisV, _) =>
         {
@@ -356,24 +336,18 @@ public static partial class IntlObj
                 o.Set("compactDisplay", JsValue.String(st.CompactDisplay));
             }
 
-            o.Set("minimumIntegerDigits", JsValue.Number(st.MinIntegerDigits));
-            if (st.UseSignificant)
-            {
-                o.Set("minimumSignificantDigits", JsValue.Number(st.MinSignificantDigits));
-                o.Set("maximumSignificantDigits", JsValue.Number(st.MaxSignificantDigits));
-            }
-            else
-            {
-                o.Set("minimumFractionDigits", JsValue.Number(st.MinFractionDigits));
-                o.Set("maximumFractionDigits", JsValue.Number(st.MaxFractionDigits));
-            }
-
+            SetResolvedDigits(o, st.Digits);
             var cats = new JsArray(realm);
-            var categories = PluralCategoriesByLanguage.GetValueOrDefault(st.Language)
-                ?? (st.Type == "ordinal" ? ["few", "one", "other", "two"] : ["one", "other"]);
-            if (st.Type == "ordinal" && st.Language is "en" or "en-US")
+            var categories = PluralCategoriesByLanguage.GetValueOrDefault(st.Language) ?? ["one", "other"];
+            if (st.Type == "ordinal")
             {
-                categories = ["one", "two", "few", "other"];
+                categories = st.Language switch
+                {
+                    "en" => ["one", "two", "few", "other"],
+                    "fr" or "es" or "sv" => ["one", "other"],
+                    "it" => ["many", "other"],
+                    _ => ["other"],
+                };
             }
 
             foreach (var c in categories)
@@ -382,29 +356,9 @@ public static partial class IntlObj
             }
 
             o.Set("pluralCategories", JsValue.Object(cats));
-            o.Set("roundingIncrement", JsValue.Number(st.RoundingIncrement));
-            o.Set("roundingMode", JsValue.String(st.RoundingMode));
-            o.Set("roundingPriority", JsValue.String(st.RoundingPriority));
-            o.Set("trailingZeroDisplay", JsValue.String(st.TrailingZeroDisplay));
+            SetResolvedRounding(o, st.Digits);
             return JsValue.Object(o);
         });
-    }
-
-    private static double PluralRuleNumber(JsRealm realm, JsValue value, bool requireFinite)
-    {
-        var prim = AbstractOperations.ToPrimitive(realm.ActiveVm, value, "number");
-        if (prim.IsSymbol || prim.IsBigInt)
-        {
-            throw new JsThrow(realm.NewTypeError("Cannot convert this value to a number"));
-        }
-
-        var n = JsValue.ToNumber(prim);
-        if (requireFinite && (double.IsNaN(n) || double.IsInfinity(n)))
-        {
-            throw new JsThrow(realm.NewRangeError("Invalid number for Intl.PluralRules"));
-        }
-
-        return n;
     }
 
     private static IntlPluralRulesObject RequirePluralRules(JsRealm realm, JsValue thisV)
@@ -412,112 +366,96 @@ public static partial class IntlObj
             ? pr
             : throw new JsThrow(realm.NewTypeError("Intl.PluralRules method called on incompatible receiver"));
 
-    private static string SelectPluralFor(IntlPluralRulesState st, double n)
+    private static (string Category, string Integer, string Fraction) ResolvePlural(IntlPluralRulesState st, DecimalNum n)
     {
-        if (double.IsNaN(n) || double.IsInfinity(n))
+        if (!n.IsFinite)
         {
-            return "other";
+            return ("other", n.IsNaN ? "NaN" : n.Negative ? "-∞" : "∞", "");
         }
 
-        var abs = Math.Abs(n);
+        var digits = FormatNumericToString(st.Digits, n);
+        return (SelectPluralFor(st, digits.Int, digits.Frac), digits.Int, digits.Frac);
+    }
+
+    private static string SelectPluralRange(string language, string start, string end) => language switch
+    {
+        "ru" or "sr" => end,
+        "sl" => end == "one" ? "few" : end,
+        "fr" or "pt" when start == "one" && end == "one" => "one",
+        "de" or "it" or "nl" or "fa" or "tr" when start == "other" && end == "one" => "one",
+        "pl" when start is "many" or "other" && end == "one" => "one",
+        "ar" when start == "zero" && end is "one" or "two" => "zero",
+        "ar" or "pl" when end is "few" or "many" => end,
+        _ => "other",
+    };
+
+    private static string SelectPluralFor(IntlPluralRulesState st, string integer, string fraction)
+    {
+        // CLDR distinguishes numeric equality (n) from visible fraction digits (v).
+        // Read suffixes directly to preserve the low digits of large integers.
+        var whole = fraction.AsSpan().IndexOfAnyExcept('0') < 0;
+        var visible = fraction.Length != 0;
+        var mod10 = integer[^1] - '0';
+        var mod100 = integer.Length > 1 ? (integer[^2] - '0') * 10 + mod10 : mod10;
         if (st.Type == "ordinal")
         {
-            var mod100 = abs % 100;
-            if (mod100 is >= 11 and <= 13)
+            if (!whole)
             {
                 return "other";
             }
 
-            return (abs % 10) switch
+            return st.Language switch
             {
-                1 => "one",
-                2 => "two",
-                3 => "few",
+                "en" when mod10 == 1 && mod100 != 11 => "one",
+                "en" when mod10 == 2 && mod100 != 12 => "two",
+                "en" when mod10 == 3 && mod100 != 13 => "few",
+                "fr" when integer == "1" => "one",
+                "es" when mod10 is 1 or 3 && mod100 != 11 => "one",
+                "sv" when mod10 is 1 or 2 && mod100 is not (11 or 12) => "one",
+                "it" when integer is "8" or "11" or "80" or "800" => "many",
                 _ => "other",
             };
         }
 
-        switch (st.Language)
+        return st.Language switch
         {
-            case "pl":
-                return SelectPluralPl(abs);
-            case "fr":
-                {
-                    if (Math.Floor(abs) is 0 or 1 && abs < 2)
-                    {
-                        return "one";
-                    }
-
-                    if (st.Notation == "compact" && abs >= 1_000_000)
-                    {
-                        return "many";
-                    }
-
-                    if (abs == Math.Floor(abs) && abs != 0 && abs % 1_000_000 == 0)
-                    {
-                        return "many";
-                    }
-
-                    return "other";
-                }
-
-            case "ko" or "ja" or "zh" or "th":
-                return "other";
-            default:
-                return abs == 1 ? "one" : "other";
-        }
+            "ja" or "ko" or "th" or "zh" => "other",
+            "sr" => UnitPluralCategory("sr", integer, fraction),
+            "ar" when !whole => "other",
+            "ar" when integer == "0" => "zero",
+            "ar" when integer == "1" => "one",
+            "ar" when integer == "2" => "two",
+            "ar" => mod100 switch { >= 11 => "many", >= 3 => "few", _ => "other" },
+            "gv" when visible => "many",
+            "gv" => mod10 switch { 1 => "one", 2 => "two", _ => mod100 % 20 == 0 ? "few" : "other" },
+            "sl" when visible => "few",
+            "sl" => mod100 switch { 1 => "one", 2 => "two", 3 or 4 => "few", _ => "other" },
+            "pl" => SelectPluralPl(integer, fraction),
+            "ru" when visible => "other",
+            "ru" when mod10 == 1 && mod100 != 11 => "one",
+            "ru" => mod10 is >= 2 and <= 4 && mod100 is not (>= 12 and <= 14) ? "few" : "many",
+            "fa" => integer == "0" || (whole && integer == "1") ? "one" : "other",
+            "fr" or "es" or "pt" or "it" when integer.Length > 6 &&
+                (st.Notation == "compact" || (!visible && integer.EndsWith("000000", StringComparison.Ordinal))) => "many",
+            "fr" or "pt" when st.Locale != "pt-PT" => integer is "0" or "1" ? "one" : "other",
+            "es" or "tr" => whole && integer == "1" ? "one" : "other",
+            _ => !visible && integer == "1" ? "one" : "other",
+        };
     }
 
-    private static string SelectPlural(string type, double n)
+    private static string SelectPluralPl(string integer, string fraction)
     {
-        if (double.IsNaN(n))
+        if (fraction.Length != 0)
         {
             return "other";
         }
 
-        if (type == "ordinal")
-        {
-            var abs = Math.Abs(n);
-            var mod100 = abs % 100;
-            if (mod100 is >= 11 and <= 13)
-            {
-                return "other";
-            }
-
-            return (abs % 10) switch
-            {
-                1 => "one",
-                2 => "two",
-                3 => "few",
-                _ => "other",
-            };
-        }
-
-        return n == 1 ? "one" : "other";
-    }
-
-    /// <summary>Polish cardinal plural rules over integer values.</summary>
-    private static string SelectPluralPl(double n)
-    {
-        var abs = Math.Abs(n);
-        if (abs == 1)
+        if (integer == "1")
         {
             return "one";
         }
 
-        if (abs != Math.Floor(abs))
-        {
-            return "other";
-        }
-
-        var mod10 = abs % 10;
-        var mod100 = abs % 100;
-        if (mod10 is >= 2 and <= 4 && mod100 is not (>= 12 and <= 14))
-        {
-            return "few";
-        }
-
-        return "many";
+        return integer[^1] is >= '2' and <= '4' && (integer.Length == 1 || integer[^2] != '1') ? "few" : "many";
     }
 
     // =====================================================================
@@ -727,13 +665,14 @@ public static partial class IntlObj
             }
         }
 
-        var abs = Math.Abs(value);
+        var numberState = RtfNumberState(rtf);
+        var numberParts = PartitionNumberPattern(numberState, DecimalNum.FromDouble(Math.Abs(value)), toParts: true, out _, out var plural);
         var unitIndex = Array.IndexOf(RtfUnits, unit);
         string noun;
         if (isPl)
         {
             var forms = PlRtfUnits[rtf.Style][unitIndex];
-            noun = SelectPluralPl(abs) switch
+            noun = plural switch
             {
                 "one" => forms.One,
                 "few" => forms.Few,
@@ -744,7 +683,7 @@ public static partial class IntlObj
         else
         {
             var forms = EnRtfUnits[rtf.Style][unitIndex];
-            noun = abs == 1 ? forms.One : forms.Other;
+            noun = plural == "one" ? forms.One : forms.Other;
         }
 
         var prefix = past ? (isPl ? "" : "") : (isPl ? "za " : "in ");
@@ -754,8 +693,6 @@ public static partial class IntlObj
             result.Add((new NumPart("literal", prefix), null));
         }
 
-        var numberState = RtfNumberState(rtf);
-        var numberParts = PartitionNumberPattern(numberState, DecimalNum.FromDouble(abs));
         for (var i = 0; i < numberParts.Count; i++)
         {
             result.Add((numberParts[i], unit));
@@ -772,7 +709,7 @@ public static partial class IntlObj
         var grouping = rtf.Locale.StartsWith("pl", StringComparison.Ordinal) ? "min2" : "auto";
         return new NumberFormatState(
             rtf.Locale, ResolveNumberSymbols(rtf.Locale, rtf.Culture, grouping), rtf.NumberingSystem, "decimal", null, "symbol", "standard", null, "short",
-            1, 0, 3, 0, 0, "fractionDigits", "standard", "short", grouping, "auto", 1, "halfExpand", "auto");
+            new DigitOptions(), "standard", "short", grouping, "auto");
     }
 
     // =====================================================================

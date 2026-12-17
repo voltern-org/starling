@@ -395,6 +395,27 @@ public abstract class CanvasContext2D
         }
     }
 
+    public string Filter
+    {
+        get => _state.Filter?.Text ?? "none";
+        set
+        {
+            if (value == "none")
+            {
+                _state = _state with { Filter = null };
+                return;
+            }
+
+            var style = ElementStyle();
+            if (Host.Rasterizer.ParseFilter(value, style?.Color ?? CanvasColor.Black,
+                style?.FontSizePx ?? CanvasFontBase.Default.FontSizePx,
+                style?.RootFontSizePx ?? CanvasFontBase.Default.RootFontSizePx) is { } filter)
+            {
+                _state = _state with { Filter = filter };
+            }
+        }
+    }
+
     public void ClearRect(double x, double y, double w, double h)
     {
         if (!Finite(x, y, w, h) || Surface is not { } surface)
@@ -897,6 +918,7 @@ public abstract class CanvasContext2D
 
     private CanvasDrawState DrawState() => new(_state.Transform, _state.GlobalAlpha, _state.Composite)
     {
+        Filter = _state.Filter,
         Shadow = new CanvasShadow(_state.ShadowColor, _state.ShadowOffsetX, _state.ShadowOffsetY, _state.ShadowBlur),
         Clip = _state.Clip,
         ImageFilter = _state.ImageSmoothingEnabled ? CanvasImageFilter.Smooth : CanvasImageFilter.Nearest,
@@ -1113,6 +1135,8 @@ public abstract class CanvasContext2D
         public double ShadowBlur { get; init; }
 
         public CanvasColor ShadowColor { get; init; } = CanvasColor.TransparentBlack;
+
+        public CanvasFilter? Filter { get; init; }
 
         public CanvasFontValue Font { get; init; } = CanvasFontValue.Default;
 

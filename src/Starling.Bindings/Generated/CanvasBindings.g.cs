@@ -195,6 +195,8 @@ internal static partial class CanvasBindings
             JsValue.Number(IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "shadowBlur").ShadowBlur), (thisValue, value) => IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "shadowBlur").ShadowBlur = AbstractOperations.ToNumber(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "shadowColor", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "shadowColor").ShadowColor), (thisValue, value) => IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "shadowColor").ShadowColor = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "filter", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "filter").Filter), (thisValue, value) => IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "filter").Filter = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Operation(realm, prototype, "clearRect", 4, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "clearRect");
@@ -973,6 +975,8 @@ internal static partial class CanvasBindings
             JsValue.Number(IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "shadowBlur").ShadowBlur), (thisValue, value) => IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "shadowBlur").ShadowBlur = AbstractOperations.ToNumber(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "shadowColor", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "shadowColor").ShadowColor), (thisValue, value) => IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "shadowColor").ShadowColor = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "filter", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "filter").Filter), (thisValue, value) => IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "filter").Filter = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Operation(realm, prototype, "clearRect", 4, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "clearRect");

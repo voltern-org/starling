@@ -29,10 +29,10 @@
     "Path2D.constructor", "Path2D.addPath", "Path2D.roundRect"
   ],
   "notImplemented": [
-    "CanvasRenderingContext2D.drawFocusIfNeeded", "CanvasRenderingContext2D.filter", "CanvasRenderingContext2D.lang",
+    "CanvasRenderingContext2D.drawFocusIfNeeded", "CanvasRenderingContext2D.lang",
     "CanvasRenderingContext2D.fontStretch", "CanvasRenderingContext2D.fontVariantCaps", "CanvasRenderingContext2D.wordSpacing",
     "OffscreenCanvas.oncontextlost", "OffscreenCanvas.oncontextrestored",
-    "OffscreenCanvasRenderingContext2D.filter", "OffscreenCanvasRenderingContext2D.lang",
+    "OffscreenCanvasRenderingContext2D.lang",
     "OffscreenCanvasRenderingContext2D.fontStretch", "OffscreenCanvasRenderingContext2D.fontVariantCaps", "OffscreenCanvasRenderingContext2D.wordSpacing"
   ]
 }

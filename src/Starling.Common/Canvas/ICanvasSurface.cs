@@ -23,6 +23,9 @@ public interface ICanvasRasterizer
     /// sizes are positive; the caller bounds the area.</summary>
     ICanvasSurface CreateSurface(int width, int height, bool opaque);
 
+    /// <summary>Resolves relative lengths at assignment time. Returns null for an invalid filter list.</summary>
+    CanvasFilter? ParseFilter(string text, CanvasColor currentColor, double fontSizePx, double rootFontSizePx);
+
     CanvasTextMeasure MeasureText(string text, CanvasFont font, CanvasTextOptions options);
 
     /// <summary>Whether the device point (x, y) is inside the stroke of the

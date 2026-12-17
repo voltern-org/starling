@@ -140,22 +140,29 @@ public static class CalcEvaluator
         {
             var a = GetAbsoluteValue(args[0]);
             var b = GetAbsoluteValue(args[1]);
-            if (b == 0)
-            {
-                return MakeLiteral(double.NaN, GetPreferredUnit(args), args[0].Type);
-            }
-
-            var q = a / b;
-            var rounded = strategy switch
-            {
-                "up" => Math.Ceiling(q),
-                "down" => Math.Floor(q),
-                "to-zero" => Math.Truncate(q),
-                _ => Math.Round(q, MidpointRounding.ToEven),
-            };
-            return MakeLiteral(rounded * b, GetPreferredUnit(args), args[0].Type);
+            return MakeLiteral(Round(a, b, strategy), GetPreferredUnit(args), args[0].Type);
         }
         return new CalcFunction("round-" + strategy, args, args[0].Type);
+    }
+
+    internal static double Round(double value, double interval, ReadOnlySpan<char> strategy)
+    {
+        if (interval == 0)
+        {
+            return double.NaN;
+        }
+
+        var step = Math.Abs(interval);
+        var q = value / step;
+        var rounded = strategy switch
+        {
+            "up" => Math.Ceiling(q),
+            "down" => Math.Floor(q),
+            "to-zero" => Math.Truncate(q),
+            // CSS Values 4 §10.3 breaks ties toward positive infinity, even for negative values.
+            _ => q - Math.Floor(q) < 0.5 ? Math.Floor(q) : Math.Ceiling(q),
+        };
+        return rounded * step;
     }
 
     private static CalcNode ModRem(string name, CalcNode[] args)

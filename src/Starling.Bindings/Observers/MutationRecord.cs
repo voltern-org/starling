@@ -7,27 +7,20 @@ namespace Starling.Bindings;
 
 internal static partial class MutationObservationBindings
 {
+    private static readonly ConditionalWeakTable<JsRealm, MutationNotifications> Notifications = new();
+
+    internal static MutationNotifications NotificationsFor(JsRealm realm) =>
+        Notifications.GetValue(realm, static r => new MutationNotifications(r.Microtasks.Enqueue));
+
     private static partial Func<MutationObserver> ConstructMutationObserver(JsRealm realm, MutationCallbackAdapter callback) => () =>
-    {
-        bool queued = false;
-        return new MutationObserver(observer =>
+        NotificationsFor(realm).CreateObserver(observer =>
         {
-            if (queued)
+            var records = observer.TakeRecords();
+            if (records.Count != 0)
             {
-                return;
+                callback.InvokeAndReport(IdlInterfaces.Wrap(realm, observer), WrapRecords(realm, records), observer);
             }
-            queued = true;
-            realm.Microtasks.Enqueue(() =>
-            {
-                queued = false;
-                var records = observer.TakeRecords();
-                if (records.Count != 0)
-                {
-                    callback.InvokeAndReport(IdlInterfaces.Wrap(realm, observer), WrapRecords(realm, records), observer);
-                }
-            });
         });
-    };
 
     private static partial JsValue MutationObserverObserve(JsRealm realm, MutationObserver self, JsValue[] args)
     {

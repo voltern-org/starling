@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using Starling.Common.Canvas;
+using Starling.Paint.Backend;
 using Starling.Paint.Compositing;
 using Starling.Paint.DisplayList;
 
@@ -22,6 +23,15 @@ internal abstract class CanvasLayer(Rectangle area)
     /// inside <see cref="Area"/>.</summary>
     public abstract void Sample(int x, int y, out float r, out float g, out float b, out float a);
 
+    public virtual void CopyAlpha(int x, int y, Span<byte> output)
+    {
+        for (var i = 0; i < output.Length; i++)
+        {
+            Sample(x + i, y, out _, out _, out _, out var alpha);
+            output[i] = (byte)MathF.Round(alpha * 255f);
+        }
+    }
+
     private sealed class EmptyLayer() : CanvasLayer(Rectangle.Empty)
     {
         public override void Sample(int x, int y, out float r, out float g, out float b, out float a) => r = g = b = a = 0;
@@ -37,7 +47,7 @@ internal sealed class CoverageLayer(CanvasCoverage coverage, CanvasSampler sampl
         coverage.Alpha.AsSpan((y - Area.Y) * Area.Width + x - Area.X, width);
 
     /// <summary>Writes one row of the source alpha for the layer's shadow.</summary>
-    public void CopyAlpha(int x, int y, Span<byte> output)
+    public override void CopyAlpha(int x, int y, Span<byte> output)
     {
         var coverage = RowCoverage(x, y, output.Length);
         var constant = sampler.IsConstantAcrossRow;
@@ -83,6 +93,52 @@ internal sealed class CoverageLayer(CanvasCoverage coverage, CanvasSampler sampl
         b *= k;
         a *= k;
     }
+}
+
+internal sealed class FilteredLayer(Rectangle area, Image<Rgba32> image) : CanvasLayer(area), IDisposable
+{
+    public static FilteredLayer Create(CoverageLayer source, CanvasFilterChain filter, double globalAlpha)
+    {
+        var area = source.Area;
+        var input = new Image<Rgba32>(area.Width, area.Height);
+        Image<Rgba32>? output = null;
+        try
+        {
+            input.ProcessPixelRows(rows =>
+            {
+                for (var y = 0; y < area.Height; y++)
+                {
+                    var row = MemoryMarshal.AsBytes(rows.GetRowSpan(y));
+                    for (var x = 0; x < area.Width; x++)
+                    {
+                        source.Sample(area.X + x, area.Y + y, out var r, out var g, out var b, out var a);
+                        var k = (float)globalAlpha;
+                        CanvasCompositor.Store(row, x * 4, r * k, g * k, b * k, a * k);
+                    }
+                }
+            });
+            output = ImageSharpBackend.ApplyFilterChain(input, filter.Functions, 1, BlurEdge.Transparent);
+            return new FilteredLayer(area, output);
+        }
+        finally
+        {
+            if (!ReferenceEquals(input, output))
+            {
+                input.Dispose();
+            }
+        }
+    }
+
+    public override void Sample(int x, int y, out float r, out float g, out float b, out float a)
+    {
+        var pixel = image[x - Area.X, y - Area.Y];
+        a = pixel.A / 255f;
+        r = pixel.R / 255f * a;
+        g = pixel.G / 255f * a;
+        b = pixel.B / 255f * a;
+    }
+
+    public void Dispose() => image.Dispose();
 }
 
 /// <summary>One color shown through a byte alpha mask.</summary>
@@ -186,7 +242,7 @@ internal static class CanvasCompositor
     }
 
     /// <summary>Writes premultiplied floats as straight-alpha bytes.</summary>
-    public static void Store(byte[] target, int offset, float r, float g, float b, float a)
+    public static void Store(Span<byte> target, int offset, float r, float g, float b, float a)
     {
         a = Math.Clamp(a, 0f, 1f);
         var alpha = (byte)MathF.Round(a * 255f);

@@ -95,7 +95,7 @@ public sealed partial class StarlingEngine
         }
 
         return Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(
-            new FetchedDocument(new NavigationContent.Html(HtmlEncodingSniffer.Decode(contentType: null, file.Value)), url)
+            new FetchedDocument(Html.NavigatedDocuments.ParseScriptedHtml(HtmlEncodingSniffer.Decode(contentType: null, file.Value), isIframeSrcdoc: false), url)
             {
                 Status = null,
                 Security = null,
@@ -132,7 +132,7 @@ public sealed partial class StarlingEngine
     /// <summary>HTML "create navigation params from a srcdoc resource" for about:blank: an empty HTML document. A
     /// page's navigation gives it the initiator's origin and base URL; the host's gives it an opaque origin.</summary>
     private static FetchedDocument AboutBlankDocument(StarlingUrl url, DocumentRequest request) =>
-        new(new NavigationContent.Html(new DecodedHtml("", WhatwgEncodingLabels.Canonical.Utf8)), url)
+        new(Html.NavigatedDocuments.ParseScriptedHtml(new DecodedHtml("", WhatwgEncodingLabels.Canonical.Utf8), isIframeSrcdoc: false), url)
         {
             Status = null,
             Security = null,
@@ -151,7 +151,7 @@ public sealed partial class StarlingEngine
     /// <summary>HTML "evaluate a javascript: URL": the result string as a UTF-8 HTML response at the document's
     /// own URL, in its creator's origin, sending no referrer.</summary>
     private static FetchedDocument JavaScriptResultDocument(StarlingUrl url, DocumentContent.JavaScriptResult result, DocumentRequest request) =>
-        new(new NavigationContent.Html(new DecodedHtml(result.Html, WhatwgEncodingLabels.Canonical.Utf8)), url)
+        new(Html.NavigatedDocuments.ParseScriptedHtml(new DecodedHtml(result.Html, WhatwgEncodingLabels.Canonical.Utf8), isIframeSrcdoc: false), url)
         {
             Status = null,
             Security = null,
@@ -226,7 +226,7 @@ public sealed partial class StarlingEngine
             ServiceWorker = serviceWorker,
             TopLevelSite = site,
         };
-        var fetched = await http.FetchDocumentAsync(request, GuardedFetch.MaxResponseBytes, ct).ConfigureAwait(false);
+        var fetched = await http.OpenDocumentAsync(request, GuardedFetch.MaxResponseBytes, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
             return Result<NavigationResponse, RenderError>.Err(fetched.Error.Kind == FetchFailureKind.OutsideSite
@@ -235,45 +235,76 @@ public sealed partial class StarlingEngine
         }
 
         // HTML "create navigation params by fetching": a redirect that turns the POST into a GET drops the POST resource.
-        var sent = page is { Post: not null } && fetched.Value.Method != "POST" ? page with { Post = null } : documentRequest;
-        return Result<NavigationResponse, RenderError>.Ok(Classify(fetched.Value, sent, clientId));
-    }
+        var transfer = fetched.Value;
+        var sent = page is { Post: not null } && transfer.Method != "POST" ? page with { Post = null } : documentRequest;
+        var response = transfer.Response;
+        var finalUrl = transfer.Url;
+        var isHttp = finalUrl.IsHttp || finalUrl.IsHttps;
+        int? status = isHttp ? response.Status : null;
+        headers = response.Headers;
+        var disposition = headers.GetFirst("Content-Disposition");
+        var embedderPolicy = finalUrl.IsPotentiallyTrustworthy ? EmbedderPolicies.FromResponse(headers) : EmbedderPolicy.UnsafeNone;
 
-    /// <summary>Sorts a navigation response with the classification frames share.</summary>
-    private static NavigationResponse Classify(DocumentResponse response, DocumentRequest request, string clientId)
-    {
-        var headers = response.Headers;
-        var isHttp = response.Url.IsHttp || response.Url.IsHttps;
-        var embedderPolicy = response.Url.IsPotentiallyTrustworthy ? EmbedderPolicies.FromResponse(headers) : EmbedderPolicy.UnsafeNone;
-        return NavigationResponses.Classify(isHttp ? response.Status : null, headers, response.Body, static essence => ImageTypes.IsSupported(essence)) switch
-        {
-            NavigationResponseOutcome.NoContent noContent => new NavigationResponse.NoContent(noContent.Status),
-            NavigationResponseOutcome.Download download => new NavigationResponse.Download(new DownloadResponse(response.Url.ToString(), download.MimeType,
-                ContentDisposition.Filename(headers.GetFirst("Content-Disposition"), response.Url), response.Body)),
-            NavigationResponseOutcome.Document document => new NavigationResponse.Document(new FetchedDocument(document.Content, response.Url)
+        Result<NavigationResponse, RenderError> Loaded(Document doc, HtmlDocumentInput? input, NavigationContent? resource) =>
+            Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(new FetchedDocument(doc, finalUrl)
             {
-                Status = isHttp ? response.Status : null,
-                Security = response.Security,
-                Timing = response.Timing,
+                Input = input,
+                Resource = resource,
+                Status = status,
+                Security = transfer.Security,
+                Timing = transfer.Timing(complete: input is null),
                 Policies = CspList.PoliciesOf(headers),
                 EmbedderPolicy = embedderPolicy,
-                OpenerPolicy = response.Url.IsPotentiallyTrustworthy ? OpenerPolicies.FromResponse(headers, embedderPolicy) : OpenerPolicy.UnsafeNone,
-                RequestsOriginAgentCluster = response.Url.IsPotentiallyTrustworthy && OriginAgentClusters.Requested(headers),
+                OpenerPolicy = finalUrl.IsPotentiallyTrustworthy ? OpenerPolicies.FromResponse(headers, embedderPolicy) : OpenerPolicy.UnsafeNone,
+                RequestsOriginAgentCluster = finalUrl.IsPotentiallyTrustworthy && OriginAgentClusters.Requested(headers),
                 PermissionsPolicy = PermissionsPolicyHeader.FromResponse(headers),
                 ReferrerPolicy = Referrers.ParseHeader(headers),
-                Referrer = response.Referrer,
-                Request = request,
+                Referrer = transfer.Referrer,
+                Request = sent,
                 Creator = null,
                 ClientId = clientId,
-            }),
+            }));
+
+        // A supplied HTML type cannot be overridden by byte sniffing. Other types
+        // still need the shared navigation classifier, including downloads.
+        if (isHttp && status is not (204 or 205) && response.Body is not null && !ContentDisposition.IsAttachment(disposition)
+            && headers.GetLast("Content-Type") is { } type && MimeTypeRecord.Parse(type)?.Essence == "text/html")
+        {
+            var input = new HtmlDocumentInput(transfer);
+            var handedOff = false;
+            try
+            {
+                await input.ReadAsync(ct).ConfigureAwait(false);
+                var result = Loaded(input.Document, input.Complete ? null : input, null);
+                handedOff = !input.Complete;
+                return result;
+            }
+            finally
+            {
+                if (!handedOff)
+                {
+                    await input.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+        }
+
+        await using var buffered = transfer;
+        var body = await transfer.BufferAsync(ct).ConfigureAwait(false);
+        if (body.IsErr)
+        {
+            return Result<NavigationResponse, RenderError>.Err(new RenderError($"Network error fetching {url}: {body.Error.Message}"));
+        }
+
+        return NavigationResponses.Classify(status, headers, body.Value, static essence => ImageTypes.IsSupported(essence)) switch
+        {
+            NavigationResponseOutcome.NoContent noContent => Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.NoContent(noContent.Status)),
+            NavigationResponseOutcome.Download download => Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Download(new DownloadResponse(finalUrl.ToString(), download.MimeType,
+                ContentDisposition.Filename(disposition, finalUrl), body.Value))),
+            NavigationResponseOutcome.Document { Content: NavigationContent.Html html } => Loaded(Html.NavigatedDocuments.ParseScriptedHtml(html.Body, isIframeSrcdoc: false), null, null),
+            NavigationResponseOutcome.Document document => Loaded(Html.NavigatedDocuments.Create(document.Content, finalUrl.ToString(), scriptingEnabled: true), null, document.Content),
             var other => throw new InvalidOperationException($"Unknown navigation outcome {other}."),
         };
     }
-
-    /// <summary>HTML "loading a document": the document a response's body becomes. Page JavaScript
-    /// runs, so HTML parses with the scripting flag (HTML §13.2).</summary>
-    private static Document CreateDocument(NavigationContent content, StarlingUrl url) =>
-        Html.NavigatedDocuments.Create(content, url.ToString(), scriptingEnabled: true);
 }
 
 /// <summary>What a top-level load produced.</summary>
@@ -311,10 +342,13 @@ internal abstract record NavigationResponse
 }
 
 /// <summary>A fetched document response.</summary>
-/// <param name="Source">The body and the kind of document it becomes.</param>
+/// <param name="Dom">The parsed tree up to the first blocking script.</param>
 /// <param name="FinalUrl">The URL after redirects. Relative URLs in the document resolve against it.</param>
-internal sealed record FetchedDocument(NavigationContent Source, StarlingUrl FinalUrl)
+internal sealed record FetchedDocument(Document Dom, StarlingUrl FinalUrl)
 {
+    public HtmlDocumentInput? Input { get; init; }
+    public NavigationContent? Resource { get; init; }
+
     /// <summary>The HTTP status, or null for a document that did not come over HTTP, such as a file.</summary>
     public required int? Status { get; init; }
 

@@ -1360,6 +1360,9 @@ public sealed partial class DisplayListBuilder
             case MarkerContent.Image { Source: DecodedImage raster }:
                 Emit(list, new DrawImage(rect, raster), rect, current, cull);
                 break;
+            case MarkerContent.Image { Source: AnimatedImage animated }:
+                Emit(list, new DrawImage(rect, animated.Current), rect, current, cull);
+                break;
             case MarkerContent.Image { Source: VectorImage vector }:
                 Emit(list, new DrawVectorImage(rect, vector, rect), rect, current, cull);
                 break;
@@ -1866,7 +1869,7 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        var decoded = (DecodedImage)source;
+        var decoded = source is AnimatedImage animated ? animated.Current : (DecodedImage)source;
         if (imgX == contentX && imgY == contentY && fitW == contentW && fitH == contentH)
         {
             Draw(new DrawImage(contentRect, decoded), contentRect);
@@ -3455,7 +3458,7 @@ public sealed partial class DisplayListBuilder
     /// invalidates the whole list — when any entry fails to resolve.
     /// <paramref name="currentColor"/> supplies the drop-shadow default color.
     /// </summary>
-    private static FilterFunction[]? ResolveFilterFunctions(CssValue? value, CssColor currentColor)
+    internal static FilterFunction[]? ResolveFilterFunctions(CssValue? value, CssColor currentColor)
     {
         switch (value)
         {
@@ -3487,7 +3490,13 @@ public sealed partial class DisplayListBuilder
 
     private static FilterFunction? ResolveFilterFunction(CssFunctionValue fn, CssColor currentColor)
     {
-        var arg = fn.Arguments.Count > 0 ? fn.Arguments[0] : null;
+        if (fn.Arguments.Count > 1)
+        {
+            return null;
+        }
+
+        // The generic CSS parser represents empty parentheses as one empty list.
+        var arg = fn.Arguments.Count == 0 || fn.Arguments[0] is CssValueList { Values.Count: 0 } ? null : fn.Arguments[0];
         switch (fn.Name)
         {
             case "blur":
@@ -3495,7 +3504,7 @@ public sealed partial class DisplayListBuilder
                 return arg switch
                 {
                     null => new FilterFunction(FilterFunctionKind.Blur, 0),
-                    CssLength len => new FilterFunction(FilterFunctionKind.Blur, Math.Max(0, Starling.Layout.Block.BlockLayout.ToPx(len))),
+                    CssLength { Value: >= 0 } len => new FilterFunction(FilterFunctionKind.Blur, Starling.Layout.Block.BlockLayout.ToPx(len)),
                     CssNumber { Value: 0 } => new FilterFunction(FilterFunctionKind.Blur, 0),
                     _ => null,
                 };
@@ -3563,8 +3572,8 @@ public sealed partial class DisplayListBuilder
     private static FilterFunction? ResolveDropShadowFunction(CssFunctionValue fn, CssColor currentColor)
     {
         double? ox = null, oy = null;
-        double blur = 0;
-        CssColor color = currentColor;
+        double? blur = null;
+        CssColor? color = null;
 
         for (var a = 0; a < fn.Arguments.Count; a++)
         {
@@ -3588,11 +3597,11 @@ public sealed partial class DisplayListBuilder
                     case not null when length is { } px && oy is null:
                         oy = px;
                         break;
-                    case not null when length is { } px:
-                        blur = Math.Max(0, px);
+                    case not null when length is { } px && px >= 0 && blur is null:
+                        blur = px;
                         break;
-                    case CssColor c:
-                        color = c;
+                    case CssColor or CssKeyword { Name: "currentcolor" } when color is null && (i == 0 || i == values.Count - 1):
+                        color = values[i] as CssColor ?? currentColor;
                         break;
                     default:
                         return null;
@@ -3605,6 +3614,6 @@ public sealed partial class DisplayListBuilder
             return null; // both offsets are required
         }
 
-        return new FilterFunction(FilterFunctionKind.DropShadow, blur, ox.Value, oy.Value, color);
+        return new FilterFunction(FilterFunctionKind.DropShadow, blur ?? 0, ox.Value, oy.Value, color ?? currentColor);
     }
 }

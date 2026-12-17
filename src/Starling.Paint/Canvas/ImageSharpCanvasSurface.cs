@@ -359,7 +359,21 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
             return;
         }
 
-        var area = CanvasCoverage.PixelArea(deviceBounds, Bounds);
+        var filter = state.Filter as CanvasFilterChain;
+        var padding = 0;
+        var globalAlpha = state.GlobalAlpha;
+        if (filter is not null)
+        {
+            // HTML drawing model: global alpha applies to the filter input, not its output.
+            state = state with { GlobalAlpha = 1 };
+            // A large offset can cross the bitmap but must not allocate a layer as large as the offset.
+            var spread = (float)Math.Min(MaxShadowOffset, filter.Reach);
+            deviceBounds.Inflate(spread, spread);
+            padding = (int)Math.Min(CanvasBlur.Extent(CanvasBlur.MaxSigma), filter.Reach);
+        }
+
+        // Intersect the filter's output extent with the input that can reach the bitmap.
+        var area = CanvasCoverage.PixelArea(deviceBounds, Rectangle.Inflate(Bounds, padding, padding));
         if (ActiveShadow(state.Shadow) is { } shadow)
         {
             // The shadow lands on the bitmap only from shape pixels within its
@@ -370,7 +384,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
             var dy = (int)Math.Round(Math.Clamp(shadow.OffsetY, -MaxShadowOffset, MaxShadowOffset));
             var sigma = shadow.Blur / 2;
             var extent = CanvasBlur.Extent(sigma);
-            var reach = Rectangle.Inflate(Bounds, extent, extent);
+            var reach = Rectangle.Inflate(Bounds, extent + padding, extent + padding);
             reach.Offset(-dx, -dy);
             var shadowArea = CanvasCoverage.PixelArea(deviceBounds, reach);
             if (!shadowArea.IsEmpty)
@@ -381,7 +395,9 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
                 var union = Rectangle.Union(area, shadowArea);
                 var shared = !area.IsEmpty && (long)union.Width * union.Height <= (long)area.Width * area.Height + (long)shadowArea.Width * shadowArea.Height;
                 using var coverage = rasterize(shared ? union : shadowArea);
-                var source = new CoverageLayer(coverage, sampler);
+                var layer = new CoverageLayer(coverage, sampler);
+                using var filtered = filter is null ? null : FilteredLayer.Create(layer, filter, globalAlpha);
+                CanvasLayer source = filtered is null ? layer : filtered;
                 CompositeShadow(source, shadowArea, shadow.Color, dx, dy, sigma, extent, state);
                 if (shared)
                 {
@@ -391,8 +407,16 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
             }
         }
 
-        using var shape = area.IsEmpty ? null : rasterize(area);
-        Composite(shape is null ? CanvasLayer.Empty : new CoverageLayer(shape, sampler), state);
+        if (area.IsEmpty)
+        {
+            Composite(CanvasLayer.Empty, state);
+            return;
+        }
+
+        using var shape = rasterize(area);
+        var paint = new CoverageLayer(shape, sampler);
+        using var result = filter is null ? null : FilteredLayer.Create(paint, filter, globalAlpha);
+        Composite(result is null ? paint : result, state);
     }
 
     private static CanvasShadow? ActiveShadow(CanvasShadow? shadow) =>
@@ -400,7 +424,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
 
     // HTML §4.12.5.1.19: the shadow is the source alpha, blurred, offset and
     // colored with the shadow color.
-    private void CompositeShadow(CoverageLayer source, Rectangle sourceArea, CanvasColor color, int dx, int dy, double sigma, int extent, CanvasDrawState state)
+    private void CompositeShadow(CanvasLayer source, Rectangle sourceArea, CanvasColor color, int dx, int dy, double sigma, int extent, CanvasDrawState state)
     {
         var area = Rectangle.Inflate(sourceArea, extent, extent);
         var length = checked(area.Width * area.Height);

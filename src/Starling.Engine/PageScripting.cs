@@ -314,10 +314,20 @@ public sealed class PageScripting : IDisposable
 
         // Media plays on the frame clock that the host moves, so a stepped host decides how far playback goes.
         mutated |= _images.AdvanceMedia(Css.Animations.AnimationTimeline.For(_document).Document.Now, FireImageEvent);
-        return UpdateIntersectionObservations(viewportHeight) | mutated;
+
+        // A stepped clock has no task turns between frames. Run newly queued notifications
+        // before the host paints, without giving an existing task backlog a second budget.
+        var canRunNotifications = _clock == LoopClock.Stepped && !HasRunnableTasks;
+        mutated |= UpdateIntersectionObservations(viewportHeight);
+        if (canRunNotifications && Session is { HasRunnableTasks: true } session)
+        {
+            mutated |= session.RunTasks(Stopwatch.GetTimestamp() + (long)(FrameTaskBudget.TotalSeconds * Stopwatch.Frequency));
+        }
+
+        return mutated;
     }
 
-    /// <summary>The longest the task step of a frame on a wall clock runs tasks and timers after their first.</summary>
+    /// <summary>The longest a frame task step runs tasks and timers after their first.</summary>
     private static readonly TimeSpan FrameTaskBudget = TimeSpan.FromMilliseconds(8);
 
     /// <summary>

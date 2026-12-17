@@ -99,7 +99,7 @@ internal sealed class SvgMarkupTree : ISvgReferences
 
     /// <summary>
     /// Sets the presentation fields of <paramref name="node"/>: its declared
-    /// style from <paramref name="sheet"/> rules, presentation attributes and
+    /// style from presentation attributes, <paramref name="sheet"/> rules and
     /// then the <paramref name="style"/> declarations, which win; and the
     /// properties read straight from the style declaration or else the
     /// attribute, through <paramref name="attr"/>.
@@ -107,17 +107,17 @@ internal sealed class SvgMarkupTree : ISvgReferences
     internal static void Present(SvgNode node, string name, Func<string, string?> attr, string? style, SvgStyleSheet? sheet)
     {
         var declared = new SvgStyleDelta();
-        if (sheet is { IsEmpty: false })
-        {
-            sheet.Apply(declared, name, attr("class"));
-        }
-
         foreach (var attribute in s_presentationAttributes)
         {
             if (attr(attribute) is { } value)
             {
                 declared.Declare(attribute, value);
             }
+        }
+
+        if (sheet is { IsEmpty: false })
+        {
+            sheet.Apply(declared, name, attr("class"));
         }
 
         declared.DeclareAll(style);

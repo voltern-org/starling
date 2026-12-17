@@ -71,7 +71,8 @@ public sealed class PerformanceNavigationTiming : PerformanceEntry
 
     internal double RequestStart => At(Navigation.Fetch?.Response.RequestStart);
     internal double ResponseStart => At(Navigation.Fetch?.Response.ResponseStart);
-    internal double ResponseEnd => At(Navigation.Fetch?.Response.ResponseEnd);
+    internal double? ResponseEndTime => Navigation.Fetch?.Response.ResponseEnd is 0 ? null : At(Navigation.Fetch?.Response.ResponseEnd);
+    internal double ResponseEnd => ResponseEndTime ?? 0;
 
     // A document without a fetch has every fetch milestone at its time origin.
     private double At(long? timestamp) => timestamp is { } value ? Navigation.Since(value) : 0;
@@ -121,7 +122,7 @@ public sealed class PerformanceTiming(PerformanceNavigationTiming entry, double 
     public long SecureConnectionStart => Epoch(entry.SecureConnectionStart);
     public long RequestStart => Epoch(entry.RequestStart);
     public long ResponseStart => Epoch(entry.ResponseStart);
-    public long ResponseEnd => Epoch(entry.ResponseEnd);
+    public long ResponseEnd => Epoch(entry.ResponseEndTime);
     public long DomLoading => Epoch(entry.DomLoadingTime);
     public long DomInteractive => Epoch(entry.DomInteractiveTime);
     public long DomContentLoadedEventStart => Epoch(entry.DomContentLoadedEventStartTime);

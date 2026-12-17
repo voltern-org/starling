@@ -13,6 +13,44 @@ internal sealed partial class ImageFetcher
     private readonly Dictionary<string, LinkedListNode<CacheEntry>> _byUrl = new(StringComparer.Ordinal);
     private readonly HashSet<string> _requestedCssUrls = new(StringComparer.Ordinal);
     private readonly LinkedList<CacheEntry> _usage = [];
+    private readonly List<AnimatedImage> _animations = [];
+
+    public int AnimationVersion { get; private set; }
+
+    public bool HasAnimatedImages
+    {
+        get
+        {
+            lock (_cacheLock)
+            {
+                return _animations.Count != 0;
+            }
+        }
+    }
+
+    private bool AdvanceImages(double nowMs)
+    {
+        var changed = false;
+        lock (_cacheLock)
+        {
+            for (var i = _animations.Count - 1; i >= 0; i--)
+            {
+                var animation = _animations[i];
+                changed |= animation.Advance(nowMs);
+                if (animation.Finished)
+                {
+                    _animations.RemoveAt(i);
+                }
+            }
+        }
+
+        if (changed)
+        {
+            AnimationVersion++;
+        }
+
+        return changed;
+    }
 
     // An image that layout or paint resolved for CSS since the last sweep counts as in use.
     private long _cssEpoch;
@@ -55,6 +93,11 @@ internal sealed partial class ImageFetcher
 
             var node = _usage.AddLast(new CacheEntry(key, image, lease));
             _entries.Add(image, node);
+            if (image is AnimatedImage animated)
+            {
+                _animations.Add(animated);
+            }
+
             _fetched[key] = fetched;
             if (indexUrl)
             {
@@ -199,6 +242,11 @@ internal sealed partial class ImageFetcher
         var entry = node.Value;
         _usage.Remove(node);
         _entries.Remove(entry.Image);
+        if (entry.Image is AnimatedImage animated)
+        {
+            _animations.Remove(animated);
+        }
+
         entry.Lease.Release();
 
         // A parallel decode may have replaced a URL since this entry arrived.
@@ -237,6 +285,7 @@ internal sealed partial class ImageFetcher
             }
 
             _usage.Clear();
+            _animations.Clear();
             _entries.Clear();
             _byUrl.Clear();
             _fetched.Clear();

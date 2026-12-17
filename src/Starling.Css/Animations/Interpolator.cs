@@ -7,8 +7,8 @@ using Starling.Css.Values;
 namespace Starling.Css.Animations;
 
 /// <summary>
-/// Per-property value interpolation. CSS Transitions / Animations sample
-/// the from/to values at progress <c>p ∈ [0, 1]</c> per CSS Values 4 §5.
+/// Per-property value interpolation. Easing can produce progress outside
+/// [0, 1], so only exact endpoints bypass interpolation.
 /// The interpolator dispatches on value type because the rules differ:
 /// numeric and length values lerp directly, colors lerp in sRGB component
 /// space, and transform lists either lerp pairwise (matching function
@@ -81,12 +81,12 @@ public static partial class Interpolator
             return InterpolateDimensions(from, to, progress, pair: property != PropertyId.MaxHeight);
         }
 
-        if (progress <= 0)
+        if (progress == 0)
         {
             return from;
         }
 
-        if (progress >= 1)
+        if (progress == 1)
         {
             return to;
         }

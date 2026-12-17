@@ -555,6 +555,11 @@ public sealed partial class HtmlTreeBuilder
                 FlushText();
                 if (!_openElements.IsEmpty)
                 {
+                    if (_openElements.Current is { Namespace: HtmlNs, LocalName: "script" } incomplete)
+                    {
+                        incomplete.ScriptAlreadyStarted = true;
+                    }
+
                     _openElements.Pop();
                 }
 

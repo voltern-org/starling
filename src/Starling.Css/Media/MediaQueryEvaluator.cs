@@ -1,3 +1,5 @@
+using Starling.Css.Values;
+
 namespace Starling.Css.Media;
 
 // MQ5 §3-§17 evaluator. Pure function over (query, context).
@@ -28,7 +30,8 @@ public static class MediaQueryEvaluator
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(ctx);
         var typeMatch = MatchType(query.MediaType, ctx);
-        bool? condition = query.Condition is null ? true : EvaluateCondition(query.Condition, feature => EvaluateFeature(feature, ctx));
+        bool? condition = query.Condition is null ? true : EvaluateCondition(query.Condition,
+            feature => EvaluateFeature(feature, ctx, CssResolutionContext.Default));
         var result = typeMatch & condition;
         return (query.Modifier == MediaQueryModifier.Not ? !result : result) == true;
     }
@@ -73,12 +76,12 @@ public static class MediaQueryEvaluator
         return result;
     }
 
-    internal static bool? EvaluateFeature(MediaFeature feat, MediaContext ctx)
+    internal static bool? EvaluateFeature(MediaFeature feat, MediaContext ctx, CssResolutionContext lengths)
         => feat switch
         {
             MediaFeatureBoolean b => EvaluateBoolean(b.Name, ctx),
-            MediaFeaturePlain p => EvaluatePlain(p.Name, p.Value, ctx),
-            MediaFeatureRange r => EvaluateRange(r, ctx),
+            MediaFeaturePlain p => EvaluatePlain(p.Name, p.Value, ctx, lengths),
+            MediaFeatureRange r => EvaluateRange(r, ctx, lengths),
             _ => null,
         };
 
@@ -108,7 +111,7 @@ public static class MediaQueryEvaluator
             _ => TryGetNumericContext(name, ctx, out var numeric) ? numeric != 0 : null,
         };
 
-    private static bool? EvaluatePlain(string name, MediaFeatureValue? value, MediaContext ctx)
+    private static bool? EvaluatePlain(string name, MediaFeatureValue? value, MediaContext ctx, CssResolutionContext lengths)
     {
         if (value is null)
         {
@@ -118,30 +121,30 @@ public static class MediaQueryEvaluator
         // min-/max- prefixes are sugar for >= / <=.
         if (name.StartsWith("min-", StringComparison.OrdinalIgnoreCase))
         {
-            return CompareNumeric(name[4..], value, ctx, RangeOp.GreaterOrEqual);
+            return CompareNumeric(name[4..], value, ctx, lengths, RangeOp.GreaterOrEqual);
         }
 
         if (name.StartsWith("max-", StringComparison.OrdinalIgnoreCase))
         {
-            return CompareNumeric(name[4..], value, ctx, RangeOp.LessOrEqual);
+            return CompareNumeric(name[4..], value, ctx, lengths, RangeOp.LessOrEqual);
         }
 
         // discrete-keyword features
         return value is MediaFeatureIdent ident
             ? EvaluateKeyword(name, ident.Name, ctx)
-            : CompareNumeric(name, value, ctx, RangeOp.Equal);
+            : CompareNumeric(name, value, ctx, lengths, RangeOp.Equal);
     }
 
-    private static bool? EvaluateRange(MediaFeatureRange r, MediaContext ctx)
+    private static bool? EvaluateRange(MediaFeatureRange r, MediaContext ctx, CssResolutionContext lengths)
     {
         // double form: `v1 op1 name op2 v2` — treat as (name op1-rev v1) AND (name op2 v2)
-        var first = r.V1 is null ? null : CompareNumeric(r.Name, r.V1, ctx, r.V2 is null ? r.Op1 : ReverseOp(r.Op1));
+        var first = r.V1 is null ? null : CompareNumeric(r.Name, r.V1, ctx, lengths, r.V2 is null ? r.Op1 : ReverseOp(r.Op1));
         if (r.V2 is null)
         {
             return first;
         }
 
-        var second = CompareNumeric(r.Name, r.V2, ctx, r.Op2);
+        var second = CompareNumeric(r.Name, r.V2, ctx, lengths, r.Op2);
         return first.HasValue && second.HasValue ? first.Value && second.Value : null;
     }
 
@@ -277,14 +280,14 @@ public static class MediaQueryEvaluator
         _ => null,
     };
 
-    private static bool? CompareNumeric(string name, MediaFeatureValue value, MediaContext ctx, RangeOp op)
+    private static bool? CompareNumeric(string name, MediaFeatureValue value, MediaContext ctx, CssResolutionContext lengths, RangeOp op)
     {
         if (!TryGetNumericContext(name, ctx, out var contextValue))
         {
             return null;
         }
 
-        var rhs = ResolveValue(name, value);
+        var rhs = ResolveValue(name, value, lengths);
         if (double.IsNaN(rhs))
         {
             return null;
@@ -328,41 +331,57 @@ public static class MediaQueryEvaluator
         }
     }
 
-    private static double ResolveValue(string featureName, MediaFeatureValue value)
-        => value switch
-        {
-            MediaFeatureNumber n => n.Value,
-            MediaFeatureRatio r => r.AsDouble,
-            MediaFeatureDimension d => NormalizeDimension(featureName, d),
-            MediaFeatureIdent => double.NaN,
-            _ => double.NaN,
-        };
-
-    // Length features need px; resolution feature needs dppx.
-    private static double NormalizeDimension(string feature, MediaFeatureDimension d)
+    private static double ResolveValue(string featureName, MediaFeatureValue value, CssResolutionContext lengths)
     {
-        if (feature == "resolution")
+        if (featureName is "width" or "height" or "inline-size" or "block-size" or "device-width" or "device-height")
         {
-            return d.Unit switch
+            return value switch
             {
-                "dppx" or "x" => d.Value,
-                "dpi" => d.Value / 96d,
-                "dpcm" => d.Value * 2.54d / 96d,
+                MediaFeatureNumber { Value: 0 } => 0,
+                MediaFeatureDimension d when LengthUnit(d.Unit) is { } unit => CssCalcResolver.ToPx(d.Value, unit, lengths),
                 _ => double.NaN,
             };
         }
-        // length → px
-        return d.Unit switch
+
+        if (featureName == "resolution" && value is MediaFeatureDimension resolution)
         {
-            "px" => d.Value,
-            "pt" => d.Value * 4d / 3d,
-            "pc" => d.Value * 16d,
-            "in" => d.Value * 96d,
-            "cm" => d.Value * 96d / 2.54d,
-            "mm" => d.Value * 96d / 25.4d,
-            "q" => d.Value * 96d / 101.6d,
-            "em" or "rem" => d.Value * 16d,
+            return resolution.Unit switch
+            {
+                "dppx" or "x" => resolution.Value,
+                "dpi" => resolution.Value / 96d,
+                "dpcm" => resolution.Value * 2.54d / 96d,
+                _ => double.NaN,
+            };
+        }
+
+        return value switch
+        {
+            MediaFeatureNumber n => n.Value,
+            MediaFeatureRatio r => r.AsDouble,
             _ => double.NaN,
         };
     }
+
+    internal static bool IsFontLength(MediaFeatureValue? value) =>
+        value is MediaFeatureDimension d && LengthUnit(d.Unit) is { } unit && !unit.IsAbsolute();
+
+    private static CssLengthUnit? LengthUnit(string unit) => unit switch
+    {
+        "px" => CssLengthUnit.Px,
+        "pt" => CssLengthUnit.Pt,
+        "pc" => CssLengthUnit.Pc,
+        "in" => CssLengthUnit.In,
+        "cm" => CssLengthUnit.Cm,
+        "mm" => CssLengthUnit.Mm,
+        "q" => CssLengthUnit.Q,
+        "em" => CssLengthUnit.Em,
+        "rem" => CssLengthUnit.Rem,
+        "ex" => CssLengthUnit.Ex,
+        "cap" => CssLengthUnit.Cap,
+        "ch" => CssLengthUnit.Ch,
+        "ic" => CssLengthUnit.Ic,
+        "lh" => CssLengthUnit.Lh,
+        "rlh" => CssLengthUnit.Rlh,
+        _ => null,
+    };
 }

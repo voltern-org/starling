@@ -39,16 +39,13 @@ public static class AnimationFrameBinding
             var handler = args[0];
             var id = loop.RequestAnimationFrame(timestamp =>
                 InvokeCallback(runtime, handler, timestamp));
-            return JsValue.Number(id);
+            return JsValue.Number(unchecked((uint)id));
         }, isConstructor: false);
 
         var caf = new JsNativeFunction(realm, "cancelAnimationFrame", 1, (_, args) =>
         {
-            if (TimersBinding.TryCoerceId(args, out var id))
-            {
-                loop.CancelAnimationFrame(id);
-            }
-
+            IdlMarshal.RequireArguments(realm, args, 1, "Window", "cancelAnimationFrame");
+            loop.CancelAnimationFrame(IdlMarshal.ToUnsignedLong(realm, args[0]));
             return JsValue.Undefined;
         }, isConstructor: false);
 

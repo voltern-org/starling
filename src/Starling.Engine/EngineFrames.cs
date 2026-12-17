@@ -624,7 +624,7 @@ public sealed partial class StarlingEngine
                 Document.LayoutInvalidationVersion,
                 Document.StyleSheetVersion,
                 HashCode.Combine(CanvasElements.ContentVersion(Document), HtmlVideoFrames.ContentVersion(Document),
-                    HtmlMediaControls.Version(Document)),
+                    HtmlMediaControls.Version(Document), _images.AnimationVersion),
                 FrameSurfaces.ContentVersion(Document),
                 _images.Version,
                 _webFonts.Version,
@@ -663,7 +663,7 @@ public sealed partial class StarlingEngine
                         }
 
                         var outcomes = await _fontFaces
-                            .FetchAllAsync(_owner._engine.EnumerateAuthorSheets(Document, _stylesheets), Document.Fonts.Media, _webFonts, _owner._engine.FontUsesOf(Document, _stylesheets, options), ct)
+                            .FetchAllAsync(_owner._engine.EnumerateAuthorSheets(Document, _stylesheets), Document.Fonts.Media, _webFonts, _owner._engine.FontUsesOf(Document, _stylesheets, options), firstPaint: false, ct)
                             .ConfigureAwait(false);
                         FontFaceFetcher.RecordOutcomes(Document, outcomes);
                     }

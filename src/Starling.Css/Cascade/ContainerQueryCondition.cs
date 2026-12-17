@@ -29,7 +29,8 @@ internal sealed class ContainerQueryCondition(MediaQuery query)
         MediaQueryEvaluator.EvaluateCondition(condition, feature => feature switch
         {
             ContainerStyleFeature property when style is not null => MatchesStyle(property, style, container),
-            _ when size is not null && FeaturesOf(feature) != ContainerFeatures.None => MediaQueryEvaluator.EvaluateFeature(feature, size),
+            _ when size is not null && FeaturesOf(feature) != ContainerFeatures.None =>
+                MediaQueryEvaluator.EvaluateFeature(feature, size, style?.LengthContext ?? CssResolutionContext.Default),
             _ => null,
         }) == true;
 
@@ -93,9 +94,22 @@ internal sealed class ContainerQueryCondition(MediaQuery query)
         MediaConditionNot not => RequiredFeatures(not.Inner),
         MediaConditionAnd and => Union(and.Parts),
         MediaConditionOr or => Union(or.Parts),
-        MediaConditionFeature feature => FeaturesOf(feature.Feature),
+        MediaConditionFeature feature => RequiredFeatures(feature.Feature),
         _ => ContainerFeatures.None,
     };
+
+    private static ContainerFeatures RequiredFeatures(MediaFeature feature)
+    {
+        var axes = FeaturesOf(feature);
+        // Font-relative thresholds depend on the selected container's style as well as its size.
+        var readsFont = feature switch
+        {
+            MediaFeaturePlain plain => MediaQueryEvaluator.IsFontLength(plain.Value),
+            MediaFeatureRange range => MediaQueryEvaluator.IsFontLength(range.V1) || MediaQueryEvaluator.IsFontLength(range.V2),
+            _ => false,
+        };
+        return axes != ContainerFeatures.None && readsFont ? axes | ContainerFeatures.Style : axes;
+    }
 
     private static ContainerFeatures Union(IReadOnlyList<MediaCondition> parts)
     {

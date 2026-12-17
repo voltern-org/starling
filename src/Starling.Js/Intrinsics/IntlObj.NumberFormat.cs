@@ -21,19 +21,24 @@ public static partial class IntlObj
         string CurrencySign,
         string? Unit,
         string UnitDisplay,
-        int MinIntegerDigits,
-        int MinFractionDigits,
-        int MaxFractionDigits,
-        int MinSignificantDigits,
-        int MaxSignificantDigits,
-        string RoundingType,
+        DigitOptions Digits,
         string Notation,
         string CompactDisplay,
         string UseGrouping,
-        string SignDisplay,
-        int RoundingIncrement,
-        string RoundingMode,
-        string TrailingZeroDisplay);
+        string SignDisplay);
+
+    private sealed record DigitOptions
+    {
+        public int MinIntegerDigits { get; init; } = 1;
+        public int MinFractionDigits { get; init; }
+        public int MaxFractionDigits { get; init; } = 3;
+        public int MinSignificantDigits { get; init; }
+        public int MaxSignificantDigits { get; init; }
+        public string RoundingType { get; init; } = "fractionDigits";
+        public int RoundingIncrement { get; init; } = 1;
+        public string RoundingMode { get; init; } = "halfExpand";
+        public string TrailingZeroDisplay { get; init; } = "auto";
+    }
 
     private sealed class IntlNumberFormatObject(JsObject prototype, NumberFormatState state) : JsObject(prototype)
     {
@@ -158,7 +163,7 @@ public static partial class IntlObj
 
     private static string FormatNumberText(NumberFormatState st, DecimalNum value)
     {
-        var parts = PartitionNumberPattern(st, value, toParts: false, out var separators);
+        var parts = PartitionNumberPattern(st, value, toParts: false, out var separators, out _);
         string? digits = st.NumberingSystem == "latn" ? null : NumberingSystemDigits.GetValueOrDefault(st.NumberingSystem);
         if (separators == 0 && parts.Count == 1 && (digits is null || !HasDigits(parts[0])))
         {
@@ -263,7 +268,20 @@ public static partial class IntlObj
 
         var notation = GetOptionEnum(realm, options, "notation", ["standard", "scientific", "engineering", "compact"], "standard")!;
 
-        // SetNumberFormatDigitOptions (§15.1.6)
+        var currencyDigits = style == "currency" && notation == "standard" ? CurrencyDigits(currency!) : (int?)null;
+        var digits = SetNumberFormatDigitOptions(realm, options, currencyDigits ?? 0, currencyDigits ?? (style == "percent" ? 0 : 3), notation);
+        var compactDisplay = GetOptionEnum(realm, options, "compactDisplay", ["short", "long"], "short")!;
+        var defaultUseGrouping = notation == "compact" ? "min2" : "auto";
+        var useGrouping = GetUseGroupingOption(realm, options, defaultUseGrouping);
+        var signDisplay = GetOptionEnum(realm, options, "signDisplay", ["auto", "never", "always", "exceptZero", "negative"], "auto")!;
+
+        return new NumberFormatState(
+            localeName, ResolveNumberSymbols(localeName, culture, useGrouping), nu, style, currency, currencyDisplay, currencySign, unit, unitDisplay,
+            digits, notation, compactDisplay, useGrouping, signDisplay);
+    }
+
+    private static DigitOptions SetNumberFormatDigitOptions(JsRealm realm, JsObject? options, int mnfdDefault, int mxfdDefault, string notation)
+    {
         var mnid = GetNumberOptionSpec(realm, options, "minimumIntegerDigits", 1, 21, 1)!.Value;
         var mnfdRaw = OptGet(realm, options, "minimumFractionDigits");
         var mxfdRaw = OptGet(realm, options, "maximumFractionDigits");
@@ -279,17 +297,9 @@ public static partial class IntlObj
         var roundingPriority = GetOptionEnum(realm, options, "roundingPriority", ["auto", "morePrecision", "lessPrecision"], "auto")!;
         var trailingZeroDisplay = GetOptionEnum(realm, options, "trailingZeroDisplay", ["auto", "stripIfInteger"], "auto")!;
 
-        int mnfdDefault, mxfdDefault;
-        if (style == "currency" && notation == "standard")
+        if (roundingIncrement != 1)
         {
-            var cDigits = CurrencyDigits(currency!);
-            mnfdDefault = cDigits;
-            mxfdDefault = cDigits;
-        }
-        else
-        {
-            mnfdDefault = 0;
-            mxfdDefault = style == "percent" ? 0 : 3;
+            mxfdDefault = mnfdDefault;
         }
 
         var hasSd = !(mnsdRaw.IsUndefined && mxsdRaw.IsUndefined);
@@ -380,15 +390,18 @@ public static partial class IntlObj
             }
         }
 
-        var compactDisplay = GetOptionEnum(realm, options, "compactDisplay", ["short", "long"], "short")!;
-        var defaultUseGrouping = notation == "compact" ? "min2" : "auto";
-        var useGrouping = GetUseGroupingOption(realm, options, defaultUseGrouping);
-        var signDisplay = GetOptionEnum(realm, options, "signDisplay", ["auto", "never", "always", "exceptZero", "negative"], "auto")!;
-
-        return new NumberFormatState(
-            localeName, ResolveNumberSymbols(localeName, culture, useGrouping), nu, style, currency, currencyDisplay, currencySign, unit, unitDisplay,
-            mnid, mnfd, mxfd, mnsd, mxsd, roundingType, notation, compactDisplay, useGrouping, signDisplay,
-            roundingIncrement, roundingMode, trailingZeroDisplay);
+        return new DigitOptions
+        {
+            MinIntegerDigits = mnid,
+            MinFractionDigits = mnfd,
+            MaxFractionDigits = mxfd,
+            MinSignificantDigits = mnsd,
+            MaxSignificantDigits = mxsd,
+            RoundingType = roundingType,
+            RoundingIncrement = roundingIncrement,
+            RoundingMode = roundingMode,
+            TrailingZeroDisplay = trailingZeroDisplay,
+        };
     }
 
     private static JsValue OptGet(JsRealm realm, JsObject? options, string name)

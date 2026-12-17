@@ -2616,7 +2616,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
     /// returned image may differ from the input; intermediates are disposed
     /// here, the caller owns the input and the returned image.
     /// </summary>
-    private static Image<Rgba32> ApplyFilterChain(Image<Rgba32> layer, IReadOnlyList<FilterFunction> filters, float scale, BlurEdge edge)
+    internal static Image<Rgba32> ApplyFilterChain(Image<Rgba32> layer, IReadOnlyList<FilterFunction> filters, float scale, BlurEdge edge)
     {
         var original = layer;
         for (var i = 0; i < filters.Count; i++)

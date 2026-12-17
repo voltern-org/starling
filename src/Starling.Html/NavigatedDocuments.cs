@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common;
+using Starling.Common.Encoding;
 using Starling.Dom;
 
 namespace Starling.Html;
@@ -8,6 +9,21 @@ namespace Starling.Html;
 /// top-level document and a frame alike.</summary>
 public static class NavigatedDocuments
 {
+    /// <summary>Parses buffered HTML up to the first blocking script. The host resumes
+    /// with <see cref="DynamicMarkupInsertion.ContinuePageParser"/> after each script.</summary>
+    public static Document ParseScriptedHtml(DecodedHtml html, bool isIframeSrcdoc)
+    {
+        ArgumentNullException.ThrowIfNull(html);
+        var document = new Document
+        {
+            AllowDeclarativeShadowRoots = true,
+            IsIframeSrcdocDocument = isIframeSrcdoc,
+            CharacterSet = html.EncodingName,
+        };
+        DynamicMarkupInsertion.For(document).FeedPageParser(html.Text, final: true);
+        return document;
+    }
+
     /// <summary>Builds the document for <paramref name="content"/> at <paramref name="url"/>.</summary>
     /// <param name="content">The kind of document and its decoded body.</param>
     /// <param name="url">The document's URL, which an image or media document's element loads.</param>

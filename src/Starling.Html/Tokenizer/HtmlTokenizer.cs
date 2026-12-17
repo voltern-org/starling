@@ -47,6 +47,12 @@ public sealed partial class HtmlTokenizer(IParseErrorSink? errorSink = null)
         => _emitted.Enqueue((uint)codePoint < (uint)AsciiTokens.Length ? AsciiTokens[codePoint] : new CharacterToken(codePoint));
 
     private readonly PreprocessedStream _stream = new();
+
+    // Only valid just after a script end tag, in Data with no outstanding tokens.
+    private HtmlTokenizer(PreprocessedStream input) : this(errorSink: null) => _stream = new(input);
+
+    internal HtmlTokenizer SpeculativeScanner() => new(_stream);
+
     private readonly Queue<HtmlToken> _emitted = new();
     private readonly IParseErrorSink _errors = errorSink ?? IParseErrorSink.Null;
 

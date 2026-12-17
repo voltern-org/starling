@@ -16,7 +16,7 @@ public sealed record DecodedHtml(string Text, string EncodingName);
 /// </summary>
 public static partial class HtmlEncodingSniffer
 {
-    private const int PrescanLength = 1024 * 4;
+    public const int PrescanLength = 1024 * 4;
 
     static HtmlEncodingSniffer()
     {
@@ -164,7 +164,7 @@ public static partial class HtmlEncodingSniffer
         _ => TryGetEncoding(encodingName) ?? System.Text.Encoding.UTF8,
     };
 
-    internal static (string Name, int Length)? SniffBom(ReadOnlySpan<byte> body) => body switch
+    public static (string Name, int Length)? SniffBom(ReadOnlySpan<byte> body) => body switch
     {
         [0xEF, 0xBB, 0xBF, ..] => (WhatwgEncodingLabels.Canonical.Utf8, 3),
         [0xFE, 0xFF, ..] => (WhatwgEncodingLabels.Canonical.Utf16Be, 2),
@@ -184,7 +184,7 @@ public static partial class HtmlEncodingSniffer
         }
     }
 
-    private static string? TransportEncoding(string? contentType)
+    public static string? TransportEncoding(string? contentType)
     {
         var header = contentType.AsSpan();
         foreach (Range range in header.Split(';'))
@@ -200,7 +200,8 @@ public static partial class HtmlEncodingSniffer
         return null;
     }
 
-    private static string? PrescanMeta(ReadOnlySpan<byte> body)
+    /// <summary>Returns the encoding declared in the initial HTML bytes, or null if none was found.</summary>
+    public static string? PrescanMeta(ReadOnlySpan<byte> body)
     {
         var bytes = body[..Math.Min(body.Length, PrescanLength)];
         while (true)

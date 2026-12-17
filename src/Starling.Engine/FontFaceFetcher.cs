@@ -81,6 +81,7 @@ internal sealed class FontFaceFetcher : IDisposable
         MediaContext media,
         FontFaceRegistry registry,
         Func<IReadOnlyList<FontUse>> uses,
+        bool firstPaint,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(sheets);
@@ -111,7 +112,9 @@ internal sealed class FontFaceFetcher : IDisposable
         var rules = new List<(FontFaceRule Rule, StarlingUrl? BaseUrl)>();
         for (var i = 0; i < declared.Count; i++)
         {
-            if (needed[i])
+            // CSS Fonts 4 §4.9: swap has an effectively zero block period.
+            // The live page loads these faces from its layout requests.
+            if (needed[i] && !(firstPaint && declared[i].Display == FontDisplay.Swap))
             {
                 rules.Add((declared[i], baseUrls[i]));
             }

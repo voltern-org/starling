@@ -111,7 +111,7 @@ internal sealed partial class InlineLayout
         }
 
         var textStyle = run.Style ?? textarea.Style;
-        var context = ParagraphContextFor(textarea.Style, textStyle, contentWidth);
+        var context = ParagraphContextFor(textarea.Element!, textarea.Style, textStyle, contentWidth);
         var holder = TextareaLayouts.GetOrCreateValue(textarea.Element!);
         if (run.IsPlaceholder)
         {
@@ -125,7 +125,7 @@ internal sealed partial class InlineLayout
             return;
         }
 
-        var key = ParagraphKey(textarea.Style, textStyle, contentWidth);
+        var key = ParagraphKey(context);
         var environment = _measurer.FontEnvironment;
         TextareaAssembly? assembly;
         if (holder.Last is { } last && Equals(last.Environment, environment) && string.Equals(last.Key, key, StringComparison.Ordinal))
@@ -188,7 +188,7 @@ internal sealed partial class InlineLayout
             return ContentSizedCaretWidth;
         }
 
-        var context = ParagraphContextFor(textarea.Style?.WithOverrides(StartAligned), run.Style ?? textarea.Style, UnwrappedWidth);
+        var context = ParagraphContextFor(textarea.Element!, textarea.Style?.WithOverrides(StartAligned), run.Style ?? textarea.Style, UnwrappedWidth);
         var fragments = new List<TextFragment>();
         LayParagraphs(run.Text, 0, run.Text.Length, 0, context, fragments, [], [], [], []);
         var width = 0d;
@@ -270,13 +270,13 @@ internal sealed partial class InlineLayout
         box.TextControl = new TextControlLayout(run, new TextControlLines([line]), starts, ends, showsPlaceholder: false);
     }
 
-    private ParagraphContext ParagraphContextFor(ComputedStyle? containerStyle, ComputedStyle? textStyle, double width)
+    private ParagraphContext ParagraphContextFor(Element element, ComputedStyle? containerStyle, ComputedStyle? textStyle, double width)
     {
         var fontSize = ResolveFontSize(textStyle);
         var spec = ResolveFontSpec(textStyle);
         var lineHeight = ResolveLineHeight(textStyle, fontSize, spec);
         var laterStyle = containerStyle?.WithOverrides(NoTextIndent);
-        return new ParagraphContext(containerStyle, laterStyle, textStyle, width, WhiteSpaceMode.Resolve(textStyle), lineHeight,
+        return new ParagraphContext(element, containerStyle, laterStyle, textStyle, width, WhiteSpaceMode.Resolve(textStyle), lineHeight,
             _measurer.Baseline(fontSize, spec, lineHeight),
             EmptyLineX(containerStyle, fontSize, width), EmptyLineX(laterStyle, fontSize, width));
     }
@@ -388,8 +388,7 @@ internal sealed partial class InlineLayout
             var firstParagraph = paragraphStart == 0;
             var laid = paragraphEnd == paragraphStart
                 ? EmptyParagraph(firstParagraph ? context.EmptyLineX : context.LaterEmptyLineX, context.LineHeight, context.Baseline)
-                : LayoutParagraph(text[paragraphStart..paragraphEnd], firstParagraph ? context.ContainerStyle : context.LaterStyle,
-                    context.TextStyle, context.Width, context.WhiteSpace.CollapseSpaces);
+                : LayoutParagraph(text[paragraphStart..paragraphEnd], firstParagraph ? context.ContainerStyle : context.LaterStyle, context);
             slots.Add(new ParagraphSlot(paragraphStart, paragraphEnd - paragraphStart, y, laid.Height, fragments.Count,
                 laid.Fragments.Length, lines.Count, laid.Lines.Length));
             foreach (var fragment in laid.Fragments)
@@ -488,11 +487,12 @@ internal sealed partial class InlineLayout
         return null;
     }
 
-    private static string ParagraphKey(ComputedStyle? containerStyle, ComputedStyle? textStyle, double width)
+    private static string ParagraphKey(ParagraphContext context)
     {
         var key = new StringBuilder();
-        key.Append(width.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
-        foreach (var style in (ReadOnlySpan<ComputedStyle?>)[containerStyle, textStyle])
+        key.Append(context.Width.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+        key.Append('|').Append(TextTransforms.UsesTurkicCase(context.Element));
+        foreach (var style in (ReadOnlySpan<ComputedStyle?>)[context.ContainerStyle, context.TextStyle])
         {
             foreach (var property in ParagraphProperties)
             {
@@ -526,17 +526,17 @@ internal sealed partial class InlineLayout
             [0],
             [new ParagraphLine(0, 0, 0, lineHeight, [(float)x])]);
 
-    private ParagraphLines LayoutParagraph(string paragraph, ComputedStyle? containerStyle, ComputedStyle? textStyle, double width, bool collapse)
+    private ParagraphLines LayoutParagraph(string paragraph, ComputedStyle? containerStyle, ParagraphContext context)
     {
-        var container = new BlockBox(containerStyle, element: null);
-        var run = new TextBox(paragraph, textStyle);
+        var container = new BlockBox(containerStyle, context.Element);
+        var run = new TextBox(paragraph, context.TextStyle);
         container.AppendChild(run);
-        var height = LayoutLines(container, width, measure: false, floats: null, verticalLines: false, editableValue: true);
+        var height = LayoutLines(container, context.Width, measure: false, floats: null, verticalLines: false, editableValue: true);
         _tokens.Remove(run);
 
         var fragments = run.Fragments.ToArray();
-        var rendered = TextTransforms.Apply(paragraph, textStyle);
-        var (starts, ends) = AlignFragments(rendered, fragments, collapse);
+        var rendered = TextTransforms.ApplyToRun(paragraph, context.TextStyle, run, keepLength: false);
+        var (starts, ends) = AlignFragments(rendered, fragments, context.WhiteSpace.CollapseSpaces);
         if (rendered.Length != paragraph.Length)
         {
             ScaleOffsets(starts, rendered.Length, paragraph.Length);
@@ -675,7 +675,7 @@ internal sealed partial class InlineLayout
 
     /// <summary>What a textarea's paragraphs are laid out with: the first paragraph's style,
     /// which keeps <c>text-indent</c>, the later paragraphs' style, the run's style and the width.</summary>
-    private readonly record struct ParagraphContext(ComputedStyle? ContainerStyle, ComputedStyle? LaterStyle, ComputedStyle? TextStyle,
+    private readonly record struct ParagraphContext(Element Element, ComputedStyle? ContainerStyle, ComputedStyle? LaterStyle, ComputedStyle? TextStyle,
         double Width, WhiteSpaceMode WhiteSpace, double LineHeight, double Baseline, double EmptyLineX, double LaterEmptyLineX);
 
     /// <summary>A paragraph of the value at offset <see cref="Start"/>, <see cref="Length"/> code units

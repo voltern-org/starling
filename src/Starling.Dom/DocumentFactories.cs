@@ -69,33 +69,7 @@ public static class DocumentFactories
 
     extension(Node node)
     {
-        public Node CloneNode(bool deep)
-        {
-            if (node is ShadowRoot)
-            {
-                throw DomException.Create("NotSupportedError", "A shadow root cannot be cloned.");
-            }
-
-            // Other node kinds retain their identity in this API.
-            if (node is not (Element or CharacterData or DocumentFragment or DocumentType))
-            {
-                return node;
-            }
-
-            using var reactions = new CustomElementReactionScope(node);
-            var clone = NodeClone.Shallow(node);
-            if (deep)
-            {
-                for (var child = node.FirstChild; child is not null; child = child.NextSibling)
-                {
-                    clone.AppendChild(child.CloneNode(true));
-                }
-
-                NodeClone.CopyTemplateContents(node, clone);
-            }
-
-            return clone;
-        }
+        public Node CloneNode(bool deep) => deep ? NodeClone.Deep(node) : NodeClone.Shallow(node);
     }
 
     private const string XmlNamespace = "http://www.w3.org/XML/1998/namespace";

@@ -31,8 +31,7 @@ namespace Starling.Layout.Position;
 ///   <c>auto</c> uses the hypothetical position the flow pass recorded on
 ///   the box (<see cref="Box.Box.StaticX"/>/<c>StaticY</c> — CSS 2.1
 ///   §10.3.7/§10.6.4), approximated as the stack cursor at the parent's
-///   left content edge; sibling margin collapse and the flex sole-item
-///   alignment offsets are not replayed.</item>
+///   left content edge; sibling margin collapse is not replayed.</item>
 ///   <item>Margin auto on positioned elements: not yet centered against the
 ///   containing block; margins resolve to their computed value (zero by
 ///   default).</item>
@@ -104,28 +103,11 @@ internal sealed class PositionLayout
             var topPx = props.Top.Resolve(cbHeight);
             var bottomPx = props.Bottom.Resolve(cbHeight);
 
-            // CSS 2.1 §9.4.3: if both left & right are non-auto, `right`
-            // is ignored for LTR. Same for top/bottom: `bottom` is ignored
-            // when both set. So `left`/`top` win; otherwise either side can
-            // shift (right = -right offset, bottom = -bottom offset).
-            double dx = 0, dy = 0;
-            if (leftPx is { } lx)
-            {
-                dx = lx;
-            }
-            else if (rightPx is { } rx)
-            {
-                dx = -rx;
-            }
-
-            if (topPx is { } ty)
-            {
-                dy = ty;
-            }
-            else if (bottomPx is { } by)
-            {
-                dy = -by;
-            }
+            // Opposing non-auto insets favor the containing block's start edge.
+            var style = box.Parent?.Style;
+            var (reverseX, reverseY) = ReversedAxes(ModeOf(style), style);
+            var dx = reverseX ? -rightPx ?? leftPx ?? 0 : leftPx ?? -rightPx ?? 0;
+            var dy = reverseY ? -bottomPx ?? topPx ?? 0 : topPx ?? -bottomPx ?? 0;
 
             var natural = NaturalFrameOf(box);
             CommitShift(box, natural, natural.Translate(dx, dy));
@@ -320,6 +302,21 @@ internal sealed class PositionLayout
                 staticDocX: parentContentOriginX + box.StaticX,
                 staticDocY: parentContentOriginY + box.StaticY, containingStyle: found?.Box.Style ?? initialStyle);
 
+            if (box.Parent is { Kind: not BoxKind.AnonymousBlock } parent && BlockLayout.IsFlexContainer(parent.Style))
+            {
+                var staticX = props.Left.Resolve(cb.Width) is null && props.Right.Resolve(cb.Width) is null;
+                var staticY = props.Top.Resolve(cb.Height) is null && props.Bottom.Resolve(cb.Height) is null;
+                if (staticX || staticY)
+                {
+                    var (x, y) = Flex.FlexLayout.StaticPosition(parent, box, _viewport);
+                    box.Frame = box.Frame with
+                    {
+                        X = staticX ? x + box.Margin.Left : box.Frame.X,
+                        Y = staticY ? y + box.Margin.Top : box.Frame.Y,
+                    };
+                }
+            }
+
             // The placement re-laid this box wholesale (out-of-flow boxes have
             // no reuse key), so its scroll-extent chain is stale and an
             // out-of-flow scroller owes a scoped re-measure. Conservative on
@@ -403,9 +400,7 @@ internal sealed class PositionLayout
         }
 
         var containingVertical = containingMode is not WritingMode.HorizontalTb;
-        var containingRtl = containingStyle?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
-        var reverseX = containingMode is WritingMode.VerticalRl or WritingMode.SidewaysRl;
-        var reverseY = containingVertical && (containingRtl ^ (containingMode is WritingMode.SidewaysLr));
+        var (reverseX, reverseY) = ReversedAxes(containingMode, containingStyle);
 
         // Resolve explicit width/height (auto → null). ResolveAxis consumes
         // BORDER-BOX sizes, so a resolved content-box width/height gets the
@@ -645,11 +640,7 @@ internal sealed class PositionLayout
             }
         }
 
-        var containingRtl = containingStyle?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
-        var reverseX = containingMode is WritingMode.VerticalRl or WritingMode.SidewaysRl ||
-            (containingMode is WritingMode.HorizontalTb && containingRtl);
-        var reverseY = containingMode is not WritingMode.HorizontalTb &&
-            (containingRtl ^ (containingMode is WritingMode.SidewaysLr));
+        var (reverseX, reverseY) = ReversedAxes(containingMode, containingStyle);
 
         var (x, _, usedWidth, marginLeft, marginRight) = ResolveAxis(
             props.Left, props.Right, containingRect.X, widthBasis, contentWidth + horizontalEdges,
@@ -673,6 +664,13 @@ internal sealed class PositionLayout
         min ??= BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, minProp, basis, _viewport), horizontal);
         max ??= BlockLayout.ContentBoxSize(box, BlockLayout.ResolveMaxLength(box.Style, maxProp, basis, _viewport), horizontal);
         return System.Math.Max(min ?? 0, System.Math.Min(max ?? double.PositiveInfinity, size));
+    }
+
+    private static (bool X, bool Y) ReversedAxes(WritingMode mode, ComputedStyle? style)
+    {
+        var rtl = style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
+        return mode is WritingMode.HorizontalTb ? (rtl, false)
+            : (mode is WritingMode.VerticalRl or WritingMode.SidewaysRl, rtl ^ (mode is WritingMode.SidewaysLr));
     }
 
     private static WritingMode ModeOf(ComputedStyle? style) => (style?.Get(PropertyId.WritingMode) as CssKeyword)?.Name switch

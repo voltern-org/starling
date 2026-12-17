@@ -57,9 +57,11 @@ public sealed class TransitionEngine
     /// <summary>The document animation state that holds every transition.</summary>
     public DocumentAnimations Document { get; }
 
-    private sealed class Entry(CssTransition transition)
+    private sealed class Entry(CssTransition transition, CssValue reversingAdjustedStart, double shorteningFactor)
     {
         public CssTransition Transition { get; } = transition;
+        public CssValue ReversingAdjustedStart { get; } = reversingAdjustedStart;
+        public double ShorteningFactor { get; } = shorteningFactor;
 
         // True once transitionstart was queued (the playback head entered
         // the active phase).
@@ -132,6 +134,8 @@ public sealed class TransitionEngine
             return;
         }
 
+        var reversingAdjustedStart = fromValue;
+        var shorteningFactor = 1.0;
         if (prior is not null)
         {
             // The live host re-runs the cascade every animation frame, so the
@@ -142,11 +146,28 @@ public sealed class TransitionEngine
                 return;
             }
 
+            if (CssValueEquality.DeepEquals(fromValue, newValue))
+            {
+                Cancel(key, prior);
+                return;
+            }
+
+            // CSS Transitions 1 §3 measures successive reversals against the
+            // full distance, not just the last shortened segment.
+            if (CssValueEquality.DeepEquals(prior.ReversingAdjustedStart, newValue)
+                && prior.Transition.Effect?.ComputedTiming.Progress is { } progress)
+            {
+                reversingAdjustedStart = prior.Transition.To;
+                shorteningFactor = Math.Min(1, Math.Abs(progress * prior.ShorteningFactor + (1 - prior.ShorteningFactor)));
+            }
+
             Cancel(key, prior);
         }
 
-        var created = new Entry(new CssTransition(
-            Document, element, property, fromValue, newValue, layer.DurationMs, layer.DelayMs, layer.TimingFunction));
+        var delay = layer.DelayMs < 0 ? layer.DelayMs * shorteningFactor : layer.DelayMs;
+        var transition = new CssTransition(
+            Document, element, property, fromValue, newValue, layer.DurationMs * shorteningFactor, delay, layer.TimingFunction);
+        var created = new Entry(transition, reversingAdjustedStart, shorteningFactor);
         Add(key, created);
         // transitionrun fires when the transition is created — the start of
         // its delay phase (CSS Transitions 2 §events). transitionstart waits

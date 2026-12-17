@@ -2,6 +2,9 @@
 using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using Starling.Css.Cssom;
+using Starling.Css.FontLoading;
+using Starling.Css.Media;
+using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Hosting;
@@ -131,6 +134,42 @@ internal sealed class LinkResourceLoader
         {
             Process(element);
         }
+    }
+
+    // HTML §4.2.8: only matching parser sheets block script. In particular,
+    // waiting for every link here could deadlock on an unrelated preload.
+    public async Task ApplyParserStylesAsync(IReadOnlyList<Element> elements, CancellationToken ct)
+    {
+        StartImports();
+        var pending = new PageLoop.PendingLoads();
+        foreach (var element in elements)
+        {
+            if (!element.IsConnected || element.HasAttribute("disabled")
+                || (element.GetAttribute("media") is { Length: > 0 } media
+                    && !MediaQueryEvaluator.Evaluate(MediaQueryParser.ParseList(new CssParser(media).ParseComponentValueList()), element.OwnerDocument!.Fonts.Media)))
+            {
+                continue;
+            }
+
+            lock (_pending)
+            {
+                if (HasRelToken(element, "stylesheet") && _current.TryGetValue(element, out var request))
+                {
+                    pending.Add(request.Fetch);
+                }
+
+                foreach (var import in _imports)
+                {
+                    if (import.Sheet.OwnerNode == element)
+                    {
+                        pending.Add(import.Fetch);
+                    }
+                }
+            }
+        }
+
+        await pending.WhenSettled().WaitAsync(ct).ConfigureAwait(false);
+        CompleteFinished();
     }
 
     /// <summary>Waits for every queued fetch, then completes them in request

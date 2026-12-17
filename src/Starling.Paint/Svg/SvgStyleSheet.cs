@@ -16,8 +16,11 @@ namespace Starling.Paint.Svg;
 /// </remarks>
 internal sealed partial class SvgStyleSheet
 {
-    private readonly Dictionary<string, List<(string Prop, string Value)>> _byClass = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<(string Prop, string Value)>> _byElement = new(StringComparer.OrdinalIgnoreCase);
+    private readonly record struct Declaration(string Property, string Value, int Order);
+
+    private readonly Dictionary<string, List<Declaration>> _byClass = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<Declaration>> _byElement = new(StringComparer.OrdinalIgnoreCase);
+    private int _nextOrder;
 
     [GeneratedRegex(@"/\*.*?\*/", RegexOptions.Singleline)]
     private static partial Regex CommentRegex();
@@ -80,24 +83,41 @@ internal sealed partial class SvgStyleSheet
     {
         if (_byElement.TryGetValue(elementName, out var elemDecls))
         {
-            foreach (var (p, v) in elemDecls)
+            foreach (var declaration in elemDecls)
             {
-                style.Declare(p, v);
+                style.Declare(declaration.Property, declaration.Value);
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(classAttr))
+        if (_byClass.Count == 0 || string.IsNullOrWhiteSpace(classAttr))
         {
+            return;
+        }
+
+        // Equal specificity follows stylesheet order, not the order of class tokens.
+        if (!_byClass.TryGetValue(classAttr, out var matches))
+        {
+            if (classAttr.AsSpan().IndexOfAny(" \t\r\n") < 0)
+            {
+                return;
+            }
+
+            matches = [];
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var cls in classAttr.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
-                if (_byClass.TryGetValue(cls, out var clsDecls))
+                if (seen.Add(cls) && _byClass.TryGetValue(cls, out var clsDecls))
                 {
-                    foreach (var (p, v) in clsDecls)
-                    {
-                        style.Declare(p, v);
-                    }
+                    matches.AddRange(clsDecls);
                 }
             }
+
+            matches.Sort(static (a, b) => a.Order.CompareTo(b.Order));
+        }
+
+        foreach (var declaration in matches)
+        {
+            style.Declare(declaration.Property, declaration.Value);
         }
     }
 
@@ -109,9 +129,9 @@ internal sealed partial class SvgStyleSheet
         return parts.Length == 0 ? selector.Trim() : parts[^1];
     }
 
-    private static List<(string, string)> ParseDecls(string body)
+    private List<Declaration> ParseDecls(string body)
     {
-        var list = new List<(string, string)>();
+        var list = new List<Declaration>();
         foreach (var decl in body.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             int colon = decl.IndexOf(':');
@@ -120,13 +140,13 @@ internal sealed partial class SvgStyleSheet
                 continue;
             }
 
-            list.Add((decl[..colon].Trim(), decl[(colon + 1)..].Trim()));
+            list.Add(new Declaration(decl[..colon].Trim(), decl[(colon + 1)..].Trim(), _nextOrder++));
         }
         return list;
     }
 
     private static void Append(
-        Dictionary<string, List<(string, string)>> map, string key, List<(string, string)> decls)
+        Dictionary<string, List<Declaration>> map, string key, List<Declaration> decls)
     {
         if (!map.TryGetValue(key, out var list))
         {

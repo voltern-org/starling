@@ -320,12 +320,9 @@ public sealed partial class StarlingEngine
         // redirects to `https://www.google.com/`, where its `/images/...` resolve.
         u = fetched.FinalUrl;
 
+        await using var input = fetched.Input;
         var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched);
-        Document doc;
-        using (StarlingTelemetry.Span("engine", "parse_html"))
-        {
-            doc = CreateDocument(fetched.Source, u);
-        }
+        var doc = fetched.Dom;
 
         var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles, options.WebRtc);
         if (roz.Checkpoint(RenderStage.ParsedHtml) is { } parseErr)
@@ -341,7 +338,10 @@ public sealed partial class StarlingEngine
         // RenderAsync rasters the page at one device pixel per CSS pixel.
         var pagePixels = new Starling.Common.Image.PixelBudget(ImageLoadLimits.Default.MaxDecodedBytes);
         using var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, rasterScale: 1, http, depth: 0, pagePixels), pagePixels);
-        images.UseDocumentResponse(u, fetched.Source);
+        if (fetched.Resource is { } resource)
+        {
+            images.UseDocumentResponse(u, resource);
+        }
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
         using var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting.ForWindow(windowState), ct);
 
@@ -352,7 +352,7 @@ public sealed partial class StarlingEngine
 
         // Start the stylesheet request first. Fonts are discovered once it arrives.
         var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
-        var scriptsFetch = scripts.FetchAllAsync(doc, ct);
+        var scriptsFetch = scripts.FetchBlockingAsync(doc, ct);
 
         async Task FetchSheetsThenFontsAsync()
         {
@@ -360,7 +360,7 @@ public sealed partial class StarlingEngine
             using (StarlingTelemetry.Span("engine", "fetch_fonts"))
             {
                 var fontOutcomes = await fontFaceFetcher
-                    .FetchAllAsync(EnumerateAuthorSheets(doc, stylesheets), doc.Fonts.Media, webFonts, FontUsesOf(doc, stylesheets, options), ct)
+                    .FetchAllAsync(EnumerateAuthorSheets(doc, stylesheets), doc.Fonts.Media, webFonts, FontUsesOf(doc, stylesheets, options), firstPaint: false, ct)
                     .ConfigureAwait(false);
                 FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
             }
@@ -400,9 +400,6 @@ public sealed partial class StarlingEngine
         var canvasHost = EngineCanvasHost.Create(_layout.Services, images, webFonts, doc, client) with { PixelsEndWithRealm = false };
         using var canvasPixels = new EndsAtDispose(canvasHost.Pixels);
         {
-            // The script downloads were kicked off above and have been running
-            // concurrently with the stylesheet/font fetch; await their
-            // completion now, before any script executes.
             using (StarlingTelemetry.Span("engine", "fetch_scripts"))
             {
                 await scriptsFetch.ConfigureAwait(false);
@@ -469,7 +466,14 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
-                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, canvasHost, AttachImages(images, stylesheets, doc, options, honorLazy: false), ct).ConfigureAwait(false);
+                    try
+                    {
+                        await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, canvasHost, AttachImages(images, stylesheets, doc, options, honorLazy: false), input, ct).ConfigureAwait(false);
+                    }
+                    catch (IOException ex) when (input is { Complete: false })
+                    {
+                        return Fail(ex.Message);
+                    }
                 }
                 StarlingEngineLog.LayoutHostStats(_log, jsLayoutHost.RelayoutCount, jsLayoutHost.FreshHits);
                 // Surface which attribute names drove the mutation-version bumps
@@ -823,6 +827,7 @@ public sealed partial class StarlingEngine
 
         if (fetched.IsOk && fetched.Value is NavigationResponse.Document { Fetched: var document })
         {
+            await using var input = document.Input;
             StarlingEngineLog.PhaseDone(_log, "fetch_html", pageSw.ElapsedMilliseconds);
             var documentHttp = ownsHttp ? http : http.CreateDocumentScope(document.FinalUrl);
             var laid = await LayoutDocumentAsync(url, document, navigationStart, pageSw, options, ct, documentHttp, onFirstPaint).ConfigureAwait(false);
@@ -877,7 +882,7 @@ public sealed partial class StarlingEngine
             // The page's layout and script hooks capture options for the page's life, and the load hooks capture the
             // outgoing page.
             options = options.WithoutLoadHooks();
-            var doc = CreateDocument(fetched.Source, u);
+            var doc = fetched.Dom;
             doc.InitializeVisibilityState(options.Visibility);
             HtmlFocus.InitializeSystemFocus(doc, !options.Unfocused);
             var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles, options.WebRtc);
@@ -900,7 +905,10 @@ public sealed partial class StarlingEngine
             // displayed page owns these resources — the catch must not free them.
             var pagePixels = new Starling.Common.Image.PixelBudget(ImageLoadLimits.Default.MaxDecodedBytes);
             var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, (float)options.DeviceScaleFactor, http, depth: 0, pagePixels), pagePixels);
-            images.UseDocumentResponse(u, fetched.Source);
+            if (fetched.Resource is { } resource)
+            {
+                images.UseDocumentResponse(u, resource);
+            }
             var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
             var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
@@ -940,13 +948,12 @@ public sealed partial class StarlingEngine
                 // semantics. Interactive callers split the critical path:
                 // parser-blocking scripts and CSS/fonts can delay first paint,
                 // but images and defer/async/module scripts settle after the
-                // first visible frame. Every script fetch starts here either way.
+                // first visible frame.
                 // A frame's document loads into a window, so frames need a session too. A live page without any of
                 // these starts its realm later, when it first needs one.
                 var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || HasFrames(doc);
                 // Keep the navigation callback out of the layout hooks that outlive this load.
                 var isSnapshot = onFirstPaint is null;
-                var interactive = !isSnapshot && hasScripts;
                 // Fonts depend on the @font-face rules in the stylesheets, not on
                 // the images — chain the font fetch onto the stylesheet fetch and
                 // run it alongside the image fetch so web fonts start as soon as
@@ -954,15 +961,13 @@ public sealed partial class StarlingEngine
                 using (var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client))
                 {
                     var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
-                    var scriptsFetch = interactive
-                        ? scripts.FetchBlockingAsync(doc, tail)
-                        : scripts.FetchAllAsync(doc, ct);
+                    var scriptsFetch = scripts.FetchBlockingAsync(doc, tail);
 
                     async Task FetchSheetsThenFontsAsync()
                     {
                         await sheetsFetch.ConfigureAwait(false);
                         var fontOutcomes = await fontFaceFetcher
-                            .FetchAllAsync(EnumerateAuthorSheets(doc, stylesheets), doc.Fonts.Media, webFonts, FontUsesOf(doc, stylesheets, options), ct)
+                            .FetchAllAsync(EnumerateAuthorSheets(doc, stylesheets), doc.Fonts.Media, webFonts, FontUsesOf(doc, stylesheets, options), firstPaint: steps is not null, ct)
                             .ConfigureAwait(false);
                         FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
                     }
@@ -1155,7 +1160,7 @@ public sealed partial class StarlingEngine
                                 Activity.Current?.SetTag("script.count", scripts.Scripts.Count);
                                 Activity.Current?.SetTag("script.module_count", ModuleScriptCount(scripts));
                                 var critSw = System.Diagnostics.Stopwatch.StartNew();
-                                await RunParserBlockingScriptsAsync(session, ct, tail).ConfigureAwait(false);
+                                await RunParserBlockingScriptsAsync(session, fetched.Input, windowState.Navigation, ct, tail).ConfigureAwait(false);
                                 critSw.Stop();
                                 StarlingEngineLog.CriticalScriptsDone(_log, critSw.ElapsedMilliseconds,
                                     scripts.Scripts.Count, ModuleScriptCount(scripts),
@@ -1390,7 +1395,7 @@ public sealed partial class StarlingEngine
                         var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
                         var canvasHost = EngineCanvasHost.Create(_layout.Services, images, webFonts, doc, client) with { PixelsEndWithRealm = false };
                         canvasPixels = canvasHost.Pixels;
-                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, canvasHost, AttachImages(images, stylesheets, doc, options, honorLazy: false), ct).ConfigureAwait(false);
+                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, canvasHost, AttachImages(images, stylesheets, doc, options, honorLazy: false), fetched.Input, ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync(fetchSheets: true, ct).ConfigureAwait(false);
                     }
@@ -1425,6 +1430,11 @@ public sealed partial class StarlingEngine
                 if (ex is OperationCanceledException)
                 {
                     ct.ThrowIfCancellationRequested();
+                }
+
+                if (ex is IOException && fetched.Input is { Complete: false })
+                {
+                    return Result<LaidOutPage, RenderError>.Err(new RenderError(ex.Message));
                 }
 
                 throw;
@@ -1872,7 +1882,7 @@ public sealed partial class StarlingEngine
     private async Task RunScriptsAsync(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, UsedFontFaceLoads fonts, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
-        CanvasHost canvasHost, ImageFetcher.LiveImages images, CancellationToken ct)
+        CanvasHost canvasHost, ImageFetcher.LiveImages images, HtmlDocumentInput? input, CancellationToken ct)
     {
         // One span over the whole execution phase — compile + run, the
         // DOMContentLoaded/load events, and the microtask/timer/dynamic-script
@@ -1889,7 +1899,7 @@ public sealed partial class StarlingEngine
         var session = BeginParserScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, images, LoopClock.Stepped, workQueued: null, ct);
         try
         {
-            await RunParserBlockingScriptsAsync(session, ct, CancellationToken.None).ConfigureAwait(false);
+            await RunParserBlockingScriptsAsync(session, input, windowState.Navigation, ct, CancellationToken.None).ConfigureAwait(false);
             await FinishParsingAsync(session, steps: null, ct).ConfigureAwait(false);
             await SettleAndFireLoadAsync(session, SettleMode.Snapshot, fonts, loadStop: null, ct).ConfigureAwait(false);
         }
@@ -2107,8 +2117,6 @@ public sealed partial class StarlingEngine
         return session;
     }
 
-    // A session for a document the parser is still building: its parser links load, and its parser-inserted
-    // scripts run as if the parser were still at work.
     private ScriptSession BeginParserScripts(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
@@ -2118,28 +2126,84 @@ public sealed partial class StarlingEngine
             canvasHost, images, lateStartFrameMs: null, clock, workQueued, ct);
         session.Links.QueueParserLinks(document);
         session.Session.SetDocumentReadiness(DocumentReadyState.Loading);
-        MarkParserScriptsStarted(session);
         return session;
     }
 
     /// <summary>
     /// The parser-blocking scripts in document order, then readiness <c>interactive</c> (HTML §13.2.7 "the end"
-    /// step 2). Their fetches have finished; the other scripts' fetches may still run.
+    /// step 2). Each blocking script sees the tree up to its own end tag.
     /// </summary>
     // stopped is cancelled when a stop aborts the parser: no further script runs, and the stop has already set
     // the readiness.
-    private async Task RunParserBlockingScriptsAsync(ScriptSession s, CancellationToken ct, CancellationToken stopped)
+    private async Task RunParserBlockingScriptsAsync(ScriptSession s, HtmlDocumentInput? input, NavigationTiming navigation,
+        CancellationToken ct, CancellationToken stopped)
     {
         var markup = Html.DynamicMarkupInsertion.For(s.Document);
-        foreach (var script in s.Fetcher.Scripts)
+        var index = 0;
+        var fetchToken = stopped.CanBeCanceled ? stopped : ct;
+        async Task ApplyParserStylesAsync()
         {
-            if (stopped.IsCancellationRequested)
+            if (markup.TakeParserStyles() is { Count: > 0 } styles)
             {
-                return;
+                try
+                {
+                    await s.Links.ApplyParserStylesAsync(styles, fetchToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stopped.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    // The stopped document keeps the tree it already parsed.
+                }
+            }
+        }
+
+        while (!stopped.IsCancellationRequested)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (index == s.Fetcher.Scripts.Count)
+            {
+                if (markup.ContinuePageParser(final: input is null or { Complete: true }) is { } next)
+                {
+                    s.Fetcher.PrepareScript(next, fetchToken);
+                    continue;
+                }
+
+                if (input is null or { Complete: true })
+                {
+                    await ApplyParserStylesAsync().ConfigureAwait(false);
+                    break;
+                }
+
+                try
+                {
+                    await input.ReadAsync(fetchToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stopped.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (input.Complete)
+                {
+                    navigation.FinishResponse();
+                }
+
+                continue;
             }
 
-            if (script.Disposition == ScriptDisposition.None && script.Loaded.Result is { } loaded)
+            var script = s.Fetcher.Scripts[index++];
+            if (script.Kind != ScriptElementKind.ImportMap)
             {
+                s.Session.MarkScriptStarted(script.Element);
+            }
+
+            if (script.Disposition == ScriptDisposition.None && await script.Loaded.ConfigureAwait(false) is { } loaded)
+            {
+                await ApplyParserStylesAsync().ConfigureAwait(false);
+                if (stopped.IsCancellationRequested)
+                {
+                    return;
+                }
+
                 ExecuteScript(s, loaded, ct);
                 // [HTML] A script that this one wrote blocks the parser until its
                 // fetch completes. The event loop runs tasks meanwhile.
@@ -2414,20 +2478,6 @@ public sealed partial class StarlingEngine
         {
             StarlingTelemetry.Counter("engine.script.console_errors", s.ConsoleErrors);
             Activity.Current?.SetTag("script.console_errors", s.ConsoleErrors);
-        }
-    }
-
-    // HTML "prepare the script element" sets "already started" before a script
-    // runs, so moving a parser script never runs it a second time. An import
-    // map is started by the session when it registers.
-    private static void MarkParserScriptsStarted(ScriptSession s)
-    {
-        foreach (var script in s.Fetcher.Scripts)
-        {
-            if (script.Kind != ScriptElementKind.ImportMap)
-            {
-                s.Session.MarkScriptStarted(script.Element);
-            }
         }
     }
 

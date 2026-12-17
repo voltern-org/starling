@@ -219,7 +219,7 @@ public static partial class IntlObj
 
         var magnitude = x.Exponent;
         var exponent = ExponentForMagnitude(st, g, magnitude);
-        var result = FormatNumericToString(st, x.Shift(-exponent));
+        var result = FormatNumericToString(st.Digits, x.Shift(-exponent));
         if (result.Rounded.IsZero || result.Rounded.Exponent == magnitude - exponent)
         {
             return exponent;
@@ -489,15 +489,15 @@ public static partial class IntlObj
     };
 
     private static List<NumPart> PartitionNumberPattern(NumberFormatState st, DecimalNum x) =>
-        PartitionNumberPattern(st, x, toParts: true, out _);
+        PartitionNumberPattern(st, x, toParts: true, out _, out _);
 
-    private static List<NumPart> PartitionNumberPattern(NumberFormatState st, DecimalNum x, bool toParts, out int separators)
+    private static List<NumPart> PartitionNumberPattern(NumberFormatState st, DecimalNum x, bool toParts, out int separators, out string plural)
     {
         separators = 0;
         var g = st.Symbols.Locale;
         var num = st.Style == "unit" ? new List<NumPart>(6) : new List<NumPart>();
         string sign;
-        var plural = "other";
+        plural = "other";
         if (x.IsNaN)
         {
             sign = st.SignDisplay == "always" ? "+" : "";
@@ -512,14 +512,14 @@ public static partial class IntlObj
         {
             var work = st.Style == "percent" ? x.Shift(2) : x;
             var exponent = ComputeExponent(st, g, work);
-            var result = FormatNumericToString(st, work.Shift(-exponent));
+            var result = FormatNumericToString(st.Digits, work.Shift(-exponent));
             var roundedZero = result.Rounded.IsZero;
             sign = SignFor(st, x.Negative, roundedZero);
-            plural = UnitPluralCategory(g, result.Int, result.Frac);
+            plural = g == "pl" ? SelectPluralPl(result.Int, result.Frac) : UnitPluralCategory(g, result.Int, result.Frac);
             var intD = result.Int;
-            if (intD.Length < st.MinIntegerDigits)
+            if (intD.Length < st.Digits.MinIntegerDigits)
             {
-                intD = intD.PadLeft(st.MinIntegerDigits, '0');
+                intD = intD.PadLeft(st.Digits.MinIntegerDigits, '0');
             }
 
             separators = st.Symbols.SeparatorCount(intD.Length);
@@ -877,6 +877,21 @@ public static partial class IntlObj
             obj.Set("unitDisplay", JsValue.String(st.UnitDisplay));
         }
 
+        SetResolvedDigits(obj, st.Digits);
+        obj.Set("useGrouping", st.UseGrouping == "false" ? JsValue.False : JsValue.String(st.UseGrouping));
+        obj.Set("notation", JsValue.String(st.Notation));
+        if (st.Notation == "compact")
+        {
+            obj.Set("compactDisplay", JsValue.String(st.CompactDisplay));
+        }
+
+        obj.Set("signDisplay", JsValue.String(st.SignDisplay));
+        SetResolvedRounding(obj, st.Digits);
+        return JsValue.Object(obj);
+    }
+
+    private static void SetResolvedDigits(JsObject obj, DigitOptions st)
+    {
         obj.Set("minimumIntegerDigits", JsValue.Number(st.MinIntegerDigits));
         if (st.RoundingType != "significantDigits")
         {
@@ -889,20 +904,14 @@ public static partial class IntlObj
             obj.Set("minimumSignificantDigits", JsValue.Number(st.MinSignificantDigits));
             obj.Set("maximumSignificantDigits", JsValue.Number(st.MaxSignificantDigits));
         }
+    }
 
-        obj.Set("useGrouping", st.UseGrouping == "false" ? JsValue.False : JsValue.String(st.UseGrouping));
-        obj.Set("notation", JsValue.String(st.Notation));
-        if (st.Notation == "compact")
-        {
-            obj.Set("compactDisplay", JsValue.String(st.CompactDisplay));
-        }
-
-        obj.Set("signDisplay", JsValue.String(st.SignDisplay));
+    private static void SetResolvedRounding(JsObject obj, DigitOptions st)
+    {
         obj.Set("roundingIncrement", JsValue.Number(st.RoundingIncrement));
         obj.Set("roundingMode", JsValue.String(st.RoundingMode));
         obj.Set("roundingPriority", JsValue.String(
             st.RoundingType is "morePrecision" or "lessPrecision" ? st.RoundingType : "auto"));
         obj.Set("trailingZeroDisplay", JsValue.String(st.TrailingZeroDisplay));
-        return JsValue.Object(obj);
     }
 }

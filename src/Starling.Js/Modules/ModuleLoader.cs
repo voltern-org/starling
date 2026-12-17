@@ -312,10 +312,8 @@ public sealed partial class ModuleLoader
             : null;
     }
 
-    /// <summary>Lazily build (and cache) a module's <c>import.meta</c> object.
-    /// §16.2.1.9 HostGetImportMetaProperties supplies at least <c>url</c> (the
-    /// module's resolved URL). The object inherits from <c>Object.prototype</c>
-    /// per the spec's note that import.meta is an ordinary extensible object.</summary>
+    // HTML HostGetImportMetaProperties: a detached resolve function still uses
+    // its defining module, even if script replaces import.meta.url.
     private JsObject GetOrBuildMeta(ModuleRecord record)
     {
         if (record.Meta is not null)
@@ -323,8 +321,14 @@ public sealed partial class ModuleLoader
             return record.Meta;
         }
 
-        var meta = _runtime.Realm.NewOrdinaryObject();
+        var realm = _runtime.Realm;
+        var meta = realm.NewOrdinaryObject();
         meta.Set("url", JsValue.String(record.Url));
+        meta.Set("resolve", JsValue.Object(new JsNativeFunction(realm, "resolve", 1, (_, args) =>
+        {
+            var specifier = AbstractOperations.ToStringJs(realm.ActiveVm, args.Length == 0 ? JsValue.Undefined : args[0]);
+            return JsValue.String(ResolveOrThrow(specifier, record.Url));
+        }, isConstructor: false)));
         record.Meta = meta;
         return meta;
     }

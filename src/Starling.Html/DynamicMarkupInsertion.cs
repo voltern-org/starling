@@ -66,14 +66,6 @@ public sealed class DynamicMarkupScriptHost
 /// <c>write()</c>, <c>writeln()</c> and <c>close()</c>, with the
 /// ignore-destructive-writes and throw-on-dynamic-markup-insertion counters.
 /// </summary>
-/// <remarks>
-/// The page parser parses the whole response before any script runs. A write
-/// from a parser-blocking script therefore goes to a parser resumed just after
-/// that script (<see cref="HtmlTreeBuilder.ResumeAfter"/>), which inserts in
-/// front of the content the page parser already placed after it. After
-/// <c>open()</c>, a script-created parser builds the emptied document as the
-/// standard describes.
-/// </remarks>
 public sealed class DynamicMarkupInsertion
 {
     /// <summary>The deepest nesting of parser-executed scripts. A write from a
@@ -85,6 +77,7 @@ public sealed class DynamicMarkupInsertion
 
     private readonly Document _document;
     private ActiveParser? _parser;
+    private List<Element>? _parserStyles;
     private Element? _pageParserScript;
     private Element? _pendingParsingBlockingScript;
     private int _scriptNestingLevel;
@@ -97,6 +90,132 @@ public sealed class DynamicMarkupInsertion
     private int _callDepth;
 
     private DynamicMarkupInsertion(Document document) => _document = document;
+
+    /// <summary>After the first blocking script, the host advances the parser one script at a time.</summary>
+    public bool HostDrivesParser { get; private set; }
+
+    /// <summary>Feeds decoded navigation input. After a blocking script, more input
+    /// stays in the tokenizer until the host resumes the parser.</summary>
+    public void FeedPageParser(ReadOnlySpan<char> text, bool final)
+    {
+        if (HostDrivesParser)
+        {
+            if (_parser is { Kind: ParserKind.Navigation } parser)
+            {
+                parser.Tokenizer.Feed(text);
+            }
+            return;
+        }
+
+        if (_parser is null)
+        {
+            var tokenizer = new HtmlTokenizer();
+            _parser = new ActiveParser(tokenizer, HtmlTreeBuilder.ForDocument(_document, tokenizer, this), ParserKind.Navigation);
+        }
+
+        _parser.Tokenizer.Feed(text);
+        while (ReadPageScript(final) is { } script)
+        {
+            if (ScriptElementType.KindOf(script) == ScriptElementKind.Classic
+                && !ScriptElementType.StopsAfterStart(script, ScriptElementKind.Classic)
+                && (script.HasAttribute("src") ? !script.HasAttribute("async") && !script.HasAttribute("defer") : script.FirstChild is not null))
+            {
+                HostDrivesParser = true;
+                return;
+            }
+        }
+    }
+
+    /// <summary>Returns the next script, or null when input is exhausted or the parser was aborted.</summary>
+    public Element? ContinuePageParser(bool final) => ReadPageScript(final);
+
+    internal void NoteParserStyle(Element element)
+    {
+        // The initial resource pass already handles the tree before the first pause.
+        if (HostDrivesParser && _parser is { Kind: ParserKind.Navigation })
+        {
+            (_parserStyles ??= []).Add(element);
+        }
+    }
+
+    /// <summary>Returns the style and link elements parsed since the last script barrier.</summary>
+    public IReadOnlyList<Element> TakeParserStyles()
+    {
+        var styles = _parserStyles;
+        _parserStyles = null;
+        return styles is null ? Array.Empty<Element>() : styles;
+    }
+
+    /// <summary>HTML §13.2.8: returns a detached fetch candidate for an adjacent
+    /// script. Stops at other markup that could change the parsing or request context.</summary>
+    public Element? NextSpeculativeScript()
+    {
+        if (_parser is not { Kind: ParserKind.Navigation } parser)
+        {
+            return null;
+        }
+
+        var scan = parser.Tokenizer.SpeculativeScanner();
+        HtmlToken? token;
+        do
+        {
+            token = scan.ReadToken();
+        }
+        while (token is CommentToken or CharacterToken { CodePoint: ' ' or '\t' or '\n' or '\f' });
+
+        if (token is not StartTagToken { Name: "script" } start)
+        {
+            return null;
+        }
+
+        scan.SetState(TokenizerState.ScriptData);
+        if (scan.ReadToken() is not EndTagToken { Name: "script" })
+        {
+            return null;
+        }
+
+        var script = _document.CreateElement("script");
+        foreach (var attr in start.Attributes)
+        {
+            script.SetAttribute(attr.Name, attr.Value);
+        }
+
+        return script;
+    }
+
+    private Element? ReadPageScript(bool final)
+    {
+        if (_parser is not { Kind: ParserKind.Navigation } parser)
+        {
+            return null;
+        }
+
+        while (!parser.Builder.IsFinished)
+        {
+            if (parser.Builder.PumpUntilScript() is { } script)
+            {
+                // The parser suppressed connection-time preparation. The host
+                // now applies the normal preparation steps at the end tag.
+                script.ScriptAlreadyStarted = false;
+                if (script.IsConnected)
+                {
+                    return script;
+                }
+            }
+            else if (!final)
+            {
+                return null;
+            }
+            else if (!parser.Builder.IsFinished)
+            {
+                // EOF must not terminate a write at the last script in the input.
+                parser.Tokenizer.EndOfInput();
+            }
+        }
+
+        _parser = null;
+        return null;
+    }
 
     /// <summary>The state of <paramref name="document"/>, created on first use.</summary>
     public static DynamicMarkupInsertion For(Document document)
@@ -133,6 +252,11 @@ public sealed class DynamicMarkupInsertion
         ArgumentNullException.ThrowIfNull(script);
         var previous = _pageParserScript;
         _pageParserScript = script;
+        if (_parser is { Kind: ParserKind.Navigation } parser)
+        {
+            parser.Tokenizer.SaveAndSetInsertionPointAtCursor();
+        }
+
         _scriptNestingLevel++;
         if (external)
         {
@@ -169,10 +293,11 @@ public sealed class DynamicMarkupInsertion
             return;
         }
 
-        // The page parser continues after the script: written markup that
-        // waited behind a parser-blocking script is parsed now, with no
-        // insertion point, and the resumed parser ends with it.
-        resumed.Tokenizer.ClearInsertionPoint();
+        if (resumed.Kind == ParserKind.Resumed)
+        {
+            resumed.Tokenizer.ClearInsertionPoint();
+        }
+
         PumpPageParser(resumed);
     }
 
@@ -181,7 +306,14 @@ public sealed class DynamicMarkupInsertion
         Pump(resumed);
         if (ReferenceEquals(_parser, resumed) && _pendingParsingBlockingScript is null)
         {
-            _parser = null;
+            if (resumed.Kind == ParserKind.Navigation)
+            {
+                resumed.Tokenizer.RestoreInsertionPoint();
+            }
+            else
+            {
+                _parser = null;
+            }
         }
     }
 
@@ -310,7 +442,7 @@ public sealed class DynamicMarkupInsertion
         // Steps 17 and 18.
         var tokenizer = new HtmlTokenizer();
         tokenizer.SaveAndSetInsertionPointAtCursor();
-        _parser = new ActiveParser(tokenizer, HtmlTreeBuilder.ForScriptCreatedParser(_document, tokenizer, this), IsScriptCreated: true);
+        _parser = new ActiveParser(tokenizer, HtmlTreeBuilder.ForDocument(_document, tokenizer, this), ParserKind.ScriptCreated);
 
         // Step 19.
         _document.UpdateReadiness(DocumentReadyState.Loading);
@@ -373,7 +505,7 @@ public sealed class DynamicMarkupInsertion
     {
         var tokenizer = new HtmlTokenizer();
         tokenizer.SaveAndSetInsertionPointAtCursor();
-        return new ActiveParser(tokenizer, HtmlTreeBuilder.ResumeAfter(script, tokenizer, this), IsScriptCreated: false);
+        return new ActiveParser(tokenizer, HtmlTreeBuilder.ResumeAfter(script, tokenizer, this), ParserKind.Resumed);
     }
 
     // HTML §8.4.3 step 11 and the script end tag steps of §13.2.6.4.8: parse
@@ -521,7 +653,12 @@ public sealed class DynamicMarkupInsertion
         _document.UpdateReadiness(DocumentReadyState.Complete);
     }
 
-    private sealed record ActiveParser(HtmlTokenizer Tokenizer, HtmlTreeBuilder Builder, bool IsScriptCreated);
+    private enum ParserKind { Navigation, ScriptCreated, Resumed }
+
+    private sealed record ActiveParser(HtmlTokenizer Tokenizer, HtmlTreeBuilder Builder, ParserKind Kind)
+    {
+        internal bool IsScriptCreated => Kind == ParserKind.ScriptCreated;
+    }
 
     /// <summary>The run of one parser-blocking script by the page parser.</summary>
     public readonly struct ParserScriptScope : IDisposable

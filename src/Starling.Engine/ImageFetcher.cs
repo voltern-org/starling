@@ -762,7 +762,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// <exception cref="ImageDecodeException">The bytes are not a supported raster image.</exception>
     /// <exception cref="SvgDecodeException">The bytes are not a valid SVG.</exception>
     internal static ImageSource Decode(ReadOnlyMemory<byte> bytes, PixelBudget? budget) =>
-        ImageFormatSniffer.LooksLikeSvg(bytes.Span) ? SvgImage.Parse(bytes.Span, currentColor: null, budget) : RasterImageDecoder.Decode(bytes);
+        ImageFormatSniffer.LooksLikeSvg(bytes.Span) ? SvgImage.Parse(bytes.Span, currentColor: null, budget)
+            : budget is null ? RasterImageDecoder.Decode(bytes) : RasterImageDecoder.DecodeForDisplay(bytes, budget.CapacityBytes);
 
     private static StarlingUrl? ResolveAbsolute(string src, StarlingUrl? baseUrl)
     {
