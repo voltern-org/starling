@@ -336,7 +336,9 @@ The HTML parser pauses at each blocking script's end tag. The script sees only t
 
 Starling decodes explicit `text/html` HTTP responses as they arrive for top-level pages and script-enabled iframes. A blocking script can run before the response ends. Without a byte order mark or transport encoding, Starling waits for an encoding declaration, 1,024 bytes or 500 ms after the first bytes, whichever comes first. Frames with scripts disabled and responses that need MIME sniffing still buffer. First paint does not change `document.readyState`. The parser sets `interactive` only when it finishes.
 
-Buffered and streaming HTML use the same Big5, EUC-KR and ISO-2022-JP decoders. Document-relative HTTP and HTTPS URLs use the document encoding for the query. GET forms and URL-encoded POST forms use the document encoding unless `accept-charset` selects another encoding. An unrecognized list falls back to UTF-8. Multipart and plain-text submissions still use UTF-8.
+Buffered and streaming HTML use the same Big5, EUC-KR, EUC-JP, Shift_JIS and ISO-2022-JP decoders. Document-relative HTTP and HTTPS URLs use the document encoding for the query. GET forms and URL-encoded POST forms use the document encoding unless `accept-charset` selects another encoding. An unrecognized list falls back to UTF-8. Multipart and plain-text submissions still use UTF-8.
+
+When a `srcdoc` load starts another `srcdoc` load in the same container, the container queues the new load. The current script returns before the next document runs.
 
 `appendHTML`, `prependHTML`, `beforeHTML`, `afterHTML` and `replaceWithHTML` use the paste sanitizer. Their `Unsafe` variants omit this filter by default. Sanitizer options support only the `default` preset and `removeElements`. Sanitized fragments cannot attach declarative shadow roots. Starling does not support trusted parser options.
 

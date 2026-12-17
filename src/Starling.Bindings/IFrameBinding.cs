@@ -157,6 +157,7 @@ public static partial class IFrameBinding
         ILoggerFactory LoggerFactory)
     {
         public ILogger Log { get; } = LoggerFactory.CreateLogger(typeof(IFrameBinding));
+        public bool LoadingSrcdoc { get; set; }
     }
 
     /// <summary>Register the parent realm's environment so subframes can
@@ -1701,10 +1702,36 @@ public static partial class IFrameBinding
             return false;
         }
 
-        AbortFrameFetch(frame);
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
-        LoadThenFireLoad(parentRealm, frame, parentEnv, "about:srcdoc",
-            loaded => LoadSrcdocIntoFrame(EnsureContext(frame), parentEnv, frame, srcdoc, LifetimeOf(parentRealm), loaded));
+        // A load handler can reinsert its own frame with a fresh browsing context.
+        // Queue the navigation on the container so the current script can unwind.
+        if (parentEnv.LoadingSrcdoc)
+        {
+            var pending = BeginFrameFetch(frame, LifetimeOf(parentRealm));
+            PostToContainer(parentRealm, () =>
+            {
+                var cancelled = pending.IsCancellationRequested;
+                EndFrameFetch(frame, pending);
+                if (!cancelled)
+                {
+                    TryLoadSrcdoc(parentRealm, frame);
+                }
+            });
+            return true;
+        }
+
+        AbortFrameFetch(frame);
+        parentEnv.LoadingSrcdoc = true;
+        try
+        {
+            LoadThenFireLoad(parentRealm, frame, parentEnv, "about:srcdoc",
+                loaded => LoadSrcdocIntoFrame(EnsureContext(frame), parentEnv, frame, srcdoc, LifetimeOf(parentRealm), loaded));
+        }
+        finally
+        {
+            parentEnv.LoadingSrcdoc = false;
+        }
+
         return true;
     }
 

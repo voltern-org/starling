@@ -8,7 +8,7 @@ namespace Starling.Common.Encoding;
 /// <summary>Encoding §§11–13. Preserve a pending lead byte or escape sequence across network reads.</summary>
 internal sealed class LegacyDecoder
 {
-    private enum Mode { Korean, Big5, Ascii, Roman, Katakana, Jis }
+    private enum Mode { Korean, Big5, ShiftJis, EucJp, Jis0212, Ascii, Roman, Katakana, Jis }
 
     private readonly JsonElement _index;
     private Mode _mode;
@@ -26,6 +26,8 @@ internal sealed class LegacyDecoder
     {
         Names.EucKr => new(Mode.Korean, "euc-kr"),
         Names.Big5 => new(Mode.Big5, "big5"),
+        Names.ShiftJis => new(Mode.ShiftJis, "jis0208"),
+        Names.EucJp => new(Mode.EucJp, "jis0208"),
         Names.Iso2022Jp => new(Mode.Ascii, "jis0208"),
         _ => null,
     };
@@ -33,7 +35,7 @@ internal sealed class LegacyDecoder
     public string Read(ReadOnlySpan<byte> bytes, bool final)
     {
         var result = new StringBuilder(bytes.Length);
-        if (_mode is Mode.Big5 or Mode.Korean)
+        if (_mode is Mode.Big5 or Mode.Korean or Mode.ShiftJis or Mode.EucJp or Mode.Jis0212)
         {
             foreach (byte b in bytes)
             {
@@ -41,8 +43,25 @@ internal sealed class LegacyDecoder
                 {
                     var lead = _lead;
                     _lead = 0;
+                    if (_mode == Mode.EucJp && lead == 0x8F && b is >= 0xA1 and <= 0xFE)
+                    {
+                        _mode = Mode.Jis0212;
+                        _lead = b;
+                        continue;
+                    }
+
+                    if (_mode == Mode.EucJp && lead == 0x8E && b is >= 0xA1 and <= 0xDF)
+                    {
+                        result.Append((char)(0xFF61 + b - 0xA1));
+                        continue;
+                    }
+
                     int pointer = _mode switch
                     {
+                        Mode.EucJp or Mode.Jis0212 when lead >= 0xA1 && b is >= 0xA1 and <= 0xFE =>
+                            (lead - 0xA1) * 94 + b - 0xA1,
+                        Mode.ShiftJis when b is >= 0x40 and <= 0x7E or >= 0x80 and <= 0xFC =>
+                            (lead - (lead < 0xA0 ? 0x81 : 0xC1)) * 188 + b - (b < 0x7F ? 0x40 : 0x41),
                         Mode.Korean when b is >= 0x41 and <= 0xFE => (lead - 0x81) * 190 + b - 0x41,
                         Mode.Big5 when b is >= 0x40 and <= 0x7E or >= 0xA1 and <= 0xFE =>
                             (lead - 0x81) * 157 + b - (b < 0x7F ? 0x40 : 0x62),
@@ -57,14 +76,32 @@ internal sealed class LegacyDecoder
                             result.Append((char)b);
                         }
                     }
+
+                    if (_mode == Mode.Jis0212)
+                    {
+                        _mode = Mode.EucJp;
+                    }
                 }
-                else if (b is >= 0x81 and <= 0xFE)
+                else if (b < 128 || (_mode == Mode.ShiftJis && b == 128))
+                {
+                    result.Append((char)b);
+                }
+                else if (_mode == Mode.ShiftJis && b is >= 0xA1 and <= 0xDF)
+                {
+                    result.Append((char)(0xFF61 + b - 0xA1));
+                }
+                else if (_mode switch
+                {
+                    Mode.ShiftJis => b is >= 0x81 and <= 0x9F or >= 0xE0 and <= 0xFC,
+                    Mode.EucJp => b is 0x8E or 0x8F or >= 0xA1 and <= 0xFE,
+                    _ => b is >= 0x81 and <= 0xFE,
+                })
                 {
                     _lead = b;
                 }
                 else
                 {
-                    result.Append(b < 128 ? (char)b : '�');
+                    result.Append('�');
                 }
             }
         }
@@ -98,7 +135,14 @@ internal sealed class LegacyDecoder
             return true;
         }
 
-        if (pointer < 0 || _index[pointer] is not { ValueKind: JsonValueKind.Number } entry)
+        if (_mode == Mode.ShiftJis && pointer is >= 8836 and <= 10715)
+        {
+            result.Append((char)(0xE000 + pointer - 8836));
+            return true;
+        }
+
+        var index = _mode == Mode.Jis0212 ? EncodingIndexes.Get("jis0212") : _index;
+        if (pointer < 0 || index[pointer] is not { ValueKind: JsonValueKind.Number } entry)
         {
             return false;
         }
