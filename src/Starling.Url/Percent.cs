@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Text;
+using Starling.Common.Encoding;
 
 namespace Starling.Url;
 
@@ -80,6 +81,37 @@ internal static class Percent
             sb.Append(HexUpper(buf[i] >> 4));
             sb.Append(HexUpper(buf[i] & 0xF));
         }
+    }
+
+    public static string EncodeQuery(ReadOnlySpan<char> input, string scheme, string encodingName)
+    {
+        var special = SpecialSchemes.IsSpecial(scheme);
+        var set = special ? Set.SpecialQuery : Set.Query;
+        var output = new StringBuilder(input.Length);
+        if (!special || scheme is "ws" or "wss" || encodingName == WhatwgEncodingLabels.Canonical.Utf8)
+        {
+            foreach (var rune in input.EnumerateRunes())
+            {
+                AppendEncoded(output, rune.Value, set);
+            }
+        }
+        else
+        {
+            // Encode the complete query so ISO-2022-JP can keep its shift state.
+            foreach (byte b in WhatwgEncoder.EncodeQuery(input.ToString(), encodingName))
+            {
+                if (IsInSet(b, set))
+                {
+                    output.Append('%').Append(HexUpper(b >> 4)).Append(HexUpper(b & 15));
+                }
+                else
+                {
+                    output.Append((char)b);
+                }
+            }
+        }
+
+        return output.ToString();
     }
 
     /// <summary>

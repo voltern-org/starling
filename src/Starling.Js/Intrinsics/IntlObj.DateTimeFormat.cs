@@ -57,28 +57,25 @@ public static partial class IntlObj
         throw new JsThrow(realm.NewTypeError("Intl.DateTimeFormat method called on incompatible receiver"));
     }
 
-    private static JsNativeFunction CreateDateTimeFormatCtor(JsRealm realm, JsObject proto)
+    private static JsNativeFunction CreateDateTimeFormatCtor(JsRealm realm, JsObject proto, JsSymbol fallbackSymbol)
     {
-        var ctor = new JsNativeFunction(realm, "DateTimeFormat", 0, (newTarget, args) =>
+        var ctor = CreateFormatterCtor(realm, "DateTimeFormat", proto, fallbackSymbol, (instProto, args) =>
         {
             var state = CreateDateTimeFormatState(
                 realm,
                 args.Length > 0 ? args[0] : JsValue.Undefined,
                 args.Length > 1 ? args[1] : JsValue.Undefined,
                 "any", "date", null);
-            var instProto = IntlPrototypeFor(realm, newTarget, "DateTimeFormat", proto);
-            return JsValue.Object(new IntlDateTimeFormatObject(instProto, state));
-        }, isConstructor: true);
-        ctor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
-        proto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
-        IntrinsicHelpers.DefineMethod(realm, ctor, "supportedLocalesOf", 1,
-            (_, args) => SupportedLocalesOf(realm, args, IsAvailableLocale));
+            return new IntlDateTimeFormatObject(instProto, state);
+        });
+
+        IntlDateTimeFormatObject Unwrap(JsValue receiver) => RequireDateTimeFormat(realm,
+            UnwrapFormatter<IntlDateTimeFormatObject>(realm, receiver, ctor, fallbackSymbol));
+
         proto.DefineOwnProperty("format", PropertyDescriptor.Accessor(
             new JsNativeFunction(realm, "get format", 0, (thisV, _) =>
             {
-                var dtf = RequireDateTimeFormat(realm, thisV);
+                var dtf = Unwrap(thisV);
                 dtf.BoundFormat ??= new JsNativeFunction(realm, "", 1, (_, fargs) =>
                 {
                     return JsValue.String(DtfJoinParts(DtfFormatValue(realm, dtf.State, fargs.Length > 0 ? fargs[0] : JsValue.Undefined)));
@@ -103,7 +100,7 @@ public static partial class IntlObj
         IntrinsicHelpers.DefineMethod(realm, proto, "formatRangeToParts", 2,
             (thisV, args) => DtfFormatRangeImpl(realm, thisV, args, toParts: true));
         IntrinsicHelpers.DefineMethod(realm, proto, "resolvedOptions", 0,
-            (thisV, _) => DtfResolvedOptions(realm, RequireDateTimeFormat(realm, thisV).State));
+            (thisV, _) => DtfResolvedOptions(realm, Unwrap(thisV).State));
         proto.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String("Intl.DateTimeFormat"), writable: false, enumerable: false, configurable: true));
         return ctor;

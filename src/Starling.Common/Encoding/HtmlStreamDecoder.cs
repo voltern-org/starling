@@ -10,6 +10,7 @@ public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int ma
     private const int ChunkSize = 16384;
     private const int PrescanWaitBytes = 1024;
     private Decoder? _decoder;
+    private LegacyDecoder? _legacy;
     private string? _name;
     private int _charCapacity;
     private (Task<int> Read, byte[] Buffer)? _pending;
@@ -26,7 +27,7 @@ public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int ma
             var buffer = bytes.AsMemory(0, ChunkSize);
             var skip = 0;
             int count;
-            if (_decoder is null)
+            if (_name is null)
             {
                 count = await stream.ReadAsync(buffer, ct).ConfigureAwait(false);
                 if (buffer.Span[..count] is [0xEF] or [0xEF, 0xBB] or [0xFE] or [0xFF])
@@ -44,9 +45,13 @@ public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int ma
                 }
 
                 _name ??= HtmlEncodingSniffer.DetermineEncodingName(contentType, buffer.Span[..count]);
-                var encoding = HtmlEncodingSniffer.DecoderFor(_name);
-                _decoder = encoding.GetDecoder();
-                _charCapacity = encoding.GetMaxCharCount(ChunkSize);
+                _legacy = LegacyDecoder.Create(_name);
+                if (_legacy is null)
+                {
+                    var encoding = HtmlEncodingSniffer.DecoderFor(_name);
+                    _decoder = encoding.GetDecoder();
+                    _charCapacity = encoding.GetMaxCharCount(ChunkSize);
+                }
             }
             else if (_pending is { } pending)
             {
@@ -71,11 +76,16 @@ public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int ma
                 return new DecodedHtml(BytesRead == count && count > 0 ? "\uFFFD" : "", _name);
             }
 
+            if (_legacy is not null)
+            {
+                return new DecodedHtml(_legacy.Read(buffer.Span[skip..count], Complete), _name);
+            }
+
             var chars = ArrayPool<char>.Shared.Rent(_charCapacity);
             try
             {
-                var written = _decoder.GetChars(buffer.Span[skip..count], chars, Complete);
-                return new DecodedHtml(new string(chars, 0, written), _name!);
+                var written = _decoder!.GetChars(buffer.Span[skip..count], chars, Complete);
+                return new DecodedHtml(new string(chars, 0, written), _name);
             }
             finally
             {

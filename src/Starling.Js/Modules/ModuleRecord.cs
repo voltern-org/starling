@@ -23,6 +23,10 @@ public sealed class ModuleRecord
     /// as the module map key (one record per resolved URL).</summary>
     public string Url { get; }
 
+    // ResolveExport compares binding identity across star paths, so every
+    // source import of this record must use the same cell.
+    internal Cell? ModuleSource { get; init; }
+
     /// <summary>Compiled module body. Parameter / upvalue slots correspond to
     /// the imported-binding cells supplied at instantiation, in
     /// <see cref="ImportEntries"/> order.</summary>

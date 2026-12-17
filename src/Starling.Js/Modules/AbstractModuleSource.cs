@@ -8,12 +8,22 @@ namespace Starling.Js.Modules;
 /// <summary>
 /// Source phase imports, %AbstractModuleSource%: the abstract base of module
 /// source objects. It is not a global; hosts reach it here (test262 exposes it
-/// as <c>$262.AbstractModuleSource</c>). Starling has no module type with a
-/// source phase, so no object carries a [[ModuleSourceClassName]] slot.
+/// as <c>$262.AbstractModuleSource</c>).
 /// </summary>
 public static class AbstractModuleSource
 {
     private static readonly ConditionalWeakTable<JsRealm, JsObject> Intrinsics = new();
+
+    private sealed class SourceObject(JsObject prototype, string className) : JsObject(prototype)
+    {
+        public string ClassName { get; } = className;
+    }
+
+    internal static JsObject CreateSource(JsRealm realm, string className)
+    {
+        var prototype = new JsObject(GetIntrinsic(realm).Get("prototype").AsObject);
+        return new SourceObject(prototype, className);
+    }
 
     /// <summary>The realm's %AbstractModuleSource% constructor, created on first
     /// use.</summary>
@@ -37,7 +47,9 @@ public static class AbstractModuleSource
         // get %AbstractModuleSource%.prototype[@@toStringTag]: the receiver's
         // [[ModuleSourceClassName]], or undefined when it has none.
         var tagGetter = new JsNativeFunction(realm, "get [Symbol.toStringTag]", 0,
-            (_, _) => JsValue.Undefined, isConstructor: false);
+            (receiver, _) => receiver.AsObjectOrNull is SourceObject source
+                ? JsValue.String(source.ClassName)
+                : JsValue.Undefined, isConstructor: false);
         proto.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Accessor(tagGetter, setter: null, enumerable: false, configurable: true));
         return ctor;

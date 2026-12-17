@@ -26,8 +26,9 @@ public static partial class IntlObj
         var collatorProto = realm.NewOrdinaryObject();
         var localeProto = realm.NewOrdinaryObject();
 
-        var dateTimeFormatCtor = CreateDateTimeFormatCtor(realm, dateTimeFormatProto);
-        var numberFormatCtor = CreateNumberFormatCtor(realm, numberFormatProto);
+        var fallbackSymbol = new JsSymbol("IntlLegacyConstructedSymbol");
+        var dateTimeFormatCtor = CreateDateTimeFormatCtor(realm, dateTimeFormatProto, fallbackSymbol);
+        var numberFormatCtor = CreateNumberFormatCtor(realm, numberFormatProto, fallbackSymbol);
         var collatorCtor = CreateCollatorCtor(realm, collatorProto);
         var localeCtor = CreateLocaleCtor(realm, localeProto);
 
@@ -50,6 +51,50 @@ public static partial class IntlObj
 
         realm.GlobalObject.DefineOwnProperty("Intl",
             PropertyDescriptor.Data(JsValue.Object(intl), writable: true, enumerable: false, configurable: true));
+    }
+
+    private static JsNativeFunction CreateFormatterCtor(JsRealm realm, string name, JsObject proto,
+        JsSymbol fallbackSymbol, Func<JsObject, JsValue[], JsObject> create)
+    {
+        JsNativeFunction? ctor = null;
+        ctor = new JsNativeFunction(realm, name, 0, (receiver, args) =>
+        {
+            var constructing = IntrinsicHelpers.IsConstructInvocation(receiver);
+            var instProto = constructing ? IntlPrototypeFor(realm, receiver, name, proto) : proto;
+            var formatter = JsValue.Object(create(instProto, args));
+            if (constructing || !FunctionCtor.OrdinaryHasInstance(realm, JsValue.Object(ctor!), receiver))
+            {
+                return formatter;
+            }
+
+            var descriptor = PropertyDescriptor.Data(formatter, writable: false, enumerable: false, configurable: false);
+            if (!receiver.AsObject.DefineOwnProperty(fallbackSymbol, descriptor))
+            {
+                throw new JsThrow(realm.NewTypeError($"Cannot define legacy Intl.{name} formatter"));
+            }
+
+            return receiver;
+        }, isConstructor: true);
+        ctor.DefineOwnProperty("prototype",
+            PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
+        proto.DefineOwnProperty("constructor",
+            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
+        IntrinsicHelpers.DefineMethod(realm, ctor, "supportedLocalesOf", 1,
+            (_, args) => SupportedLocalesOf(realm, args, IsAvailableLocale));
+        return ctor;
+    }
+
+    // Only format and resolvedOptions accept a legacy wrapper. Real slots take precedence.
+    private static JsValue UnwrapFormatter<T>(JsRealm realm, JsValue receiver, JsNativeFunction ctor,
+        JsSymbol fallbackSymbol) where T : JsObject
+    {
+        if (receiver.IsObject && receiver.AsObject is not T &&
+            FunctionCtor.OrdinaryHasInstance(realm, JsValue.Object(ctor), receiver))
+        {
+            return AbstractOperations.Get(realm.ActiveVm, receiver.AsObject, JsPropertyKey.Symbol(fallbackSymbol));
+        }
+
+        return receiver;
     }
 
     private static JsNativeFunction CreateCollatorCtor(JsRealm realm, JsObject proto)

@@ -35,13 +35,7 @@ public static partial class HtmlEncodingSniffer
 
         var name = DetermineEncodingName(contentType, body);
 
-        // Encoding §4.8: the replacement decoder emits one U+FFFD for any non-empty input.
-        if (name == WhatwgEncodingLabels.Canonical.Replacement)
-        {
-            return new DecodedHtml(body.IsEmpty ? "" : "�", name);
-        }
-
-        return new DecodedHtml(DecoderFor(name).GetString(body), name);
+        return DecodeBody(body, name);
     }
 
     /// <summary>Decodes a text or XML document: byte order mark, then the
@@ -57,12 +51,7 @@ public static partial class HtmlEncodingSniffer
         var name = TransportEncoding(contentType) is { } transport
             ? transport
             : WhatwgEncodingLabels.Canonical.Utf8;
-        if (name == WhatwgEncodingLabels.Canonical.Replacement)
-        {
-            return new DecodedHtml(body.IsEmpty ? "" : "\uFFFD", name);
-        }
-
-        return new DecodedHtml(DecoderFor(name).GetString(body), name);
+        return DecodeBody(body, name);
     }
 
     /// <summary>[Encoding] "decode": a byte order mark selects its encoding, else
@@ -74,12 +63,7 @@ public static partial class HtmlEncodingSniffer
             return new DecodedHtml(DecoderFor(bom.Name).GetString(body[bom.Length..]), bom.Name);
         }
 
-        if (encodingName == WhatwgEncodingLabels.Canonical.Replacement)
-        {
-            return new DecodedHtml(body.IsEmpty ? "" : "\uFFFD", encodingName);
-        }
-
-        return new DecodedHtml(DecoderFor(encodingName).GetString(body), encodingName);
+        return DecodeBody(body, encodingName);
     }
 
     /// <summary>Decodes an XML document as RFC 7303 §3 and XML 1.0 Appendix F order it: the byte order
@@ -102,12 +86,17 @@ public static partial class HtmlEncodingSniffer
                 [0x00, 0x3C, 0x00, 0x3F, ..] => WhatwgEncodingLabels.Canonical.Utf16Be,
                 _ => XmlDeclarationEncoding(body) ?? WhatwgEncodingLabels.Canonical.Utf8,
             };
+        return DecodeBody(body, name);
+    }
+
+    private static DecodedHtml DecodeBody(ReadOnlySpan<byte> body, string name)
+    {
         if (name == WhatwgEncodingLabels.Canonical.Replacement)
         {
             return new DecodedHtml(body.IsEmpty ? "" : "\uFFFD", name);
         }
 
-        return new DecodedHtml(DecoderFor(name).GetString(body), name);
+        return new DecodedHtml(LegacyDecoder.Create(name)?.Read(body, final: true) ?? DecoderFor(name).GetString(body), name);
     }
 
     // XML 1.0 §4.3.3: the EncodingDecl of an XML declaration at the very start. Bytes readable as ASCII

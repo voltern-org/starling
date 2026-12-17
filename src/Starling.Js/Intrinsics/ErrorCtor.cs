@@ -198,19 +198,26 @@ public static class ErrorCtor
             var toStringFn = new JsNativeFunction(realm, "toString", 0,
                 (thisV, _) => ToStringImpl(realm, thisV), isConstructor: false);
             proto.DefineOwnProperty("toString", PropertyDescriptor.BuiltinMethod(JsValue.Object(toStringFn)));
-            var stackGetter = new JsNativeFunction(realm, "get stack", 0,
-                (thisV, _) => thisV.IsObject ? ToStringImpl(realm, thisV) : JsValue.Undefined, isConstructor: false);
-            // A getter alone would make every strict-mode assignment to an error's stack throw.
-            // The assignment creates a data property on the receiver and leaves Error.prototype as it is.
+
+            var stackGetter = new JsNativeFunction(realm, "get stack", 0, (thisV, _) =>
+            {
+                var receiver = RequireStackReceiver(realm, thisV);
+                return receiver.IsErrorExotic ? ToStringImpl(realm, thisV) : JsValue.Undefined;
+            }, isConstructor: false);
             var stackSetter = new JsNativeFunction(realm, "set stack", 1, (thisV, args) =>
             {
-                if (!thisV.IsObject || ReferenceEquals(thisV.AsObject, proto))
+                var receiver = RequireStackReceiver(realm, thisV);
+                if (args.Length == 0 || !args[0].IsString)
+                {
+                    throw new JsThrow(realm.NewTypeError("Error.prototype.stack requires a string"));
+                }
+
+                if (ReferenceEquals(receiver, proto))
                 {
                     throw new JsThrow(realm.NewTypeError("Error.prototype.stack setter called on an incompatible receiver"));
                 }
 
-                var receiver = thisV.AsObject;
-                var value = args.Length > 0 ? args[0] : JsValue.Undefined;
+                var value = args[0];
                 var stored = receiver.HasOwn("stack")
                     ? AbstractOperations.Set(realm.ActiveVm, receiver, "stack", value)
                     : receiver.DefineOwnProperty("stack",
@@ -225,6 +232,16 @@ public static class ErrorCtor
             proto.DefineOwnProperty("stack",
                 PropertyDescriptor.Accessor(stackGetter, stackSetter, enumerable: false, configurable: true));
         }
+    }
+
+    private static JsObject RequireStackReceiver(JsRealm realm, JsValue receiver)
+    {
+        if (!receiver.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError("Error.prototype.stack called on a non-object"));
+        }
+
+        return receiver.AsObject;
     }
 
     /// <summary>§20.5.3.4 Error.prototype.toString. Read <c>this.name</c>

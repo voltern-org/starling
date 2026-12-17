@@ -2,4 +2,7 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Encoding/indexes.json" LogicalName="Starling.Encoding.Indexes" />
+  </ItemGroup>
 </Project>

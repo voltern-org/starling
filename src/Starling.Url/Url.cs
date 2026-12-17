@@ -49,7 +49,7 @@ public sealed record Url(
     {
         var authority = Host is not null || IsFile;
         var prefix = authority ? "://" : ":";
-        var credentials = authority && !string.IsNullOrEmpty(Username);
+        var credentials = authority && (!string.IsNullOrEmpty(Username) || !string.IsNullOrEmpty(Password));
         if (!credentials && Port is null && Query is null && Fragment is null)
         {
             return string.Concat(Scheme, prefix, Host, Path);

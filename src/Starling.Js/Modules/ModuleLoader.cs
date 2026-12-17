@@ -206,12 +206,11 @@ public sealed partial class ModuleLoader
         JsPromise evalPromise;
         try
         {
-            // A source text module and a JSON module have no source phase.
             if (phase == Ast.ImportPhase.Source)
             {
-                LoadFromGraph(load, load.Root);
-                throw new JsThrow(realm.NewSyntaxError(
-                    $"Module '{load.Root.Url}' has no source phase representation"));
+                var source = SourceCell(LoadFromGraph(load, load.Root));
+                PromiseCtor.Resolve(realm, result, source.Value);
+                return;
             }
 
             record = Walk(load);
@@ -426,6 +425,7 @@ public sealed partial class ModuleLoader
     /// kind the module type needs, is a failed fetch.</summary>
     private ModuleRecord CreateModule(ModuleKey key, ModuleContent content) => (key.Type, content) switch
     {
+        (ModuleType.JavaScript, ModuleContent.HostSource source) => CreateHostSourceModule(key.Url, source.ClassName),
         (ModuleType.JavaScript, ModuleContent.Script script) => CreateSourceTextModule(key.Url, TakeCompiled(key.Url, script.Compile)),
         (ModuleType.Json, ModuleContent.Text text) => CreateDefaultExportModule(key.Url, JsonObj.ParseText(_runtime.Realm, text.Source)),
         (ModuleType.Text, ModuleContent.Text text) => CreateDefaultExportModule(key.Url, JsValue.String(text.Source)),
@@ -474,6 +474,17 @@ public sealed partial class ModuleLoader
 
     private JsThrow FetchFailed(string url)
         => new(_runtime.Realm.NewError(_runtime.Realm.TypeErrorPrototype, $"Failed to fetch module: {url}"));
+
+    private ModuleRecord CreateHostSourceModule(string url, string className)
+    {
+        var compiled = JsCompiler.CompileModule(new JsParser("").ParseModule(), url);
+        var record = new ModuleRecord(url, compiled.Chunk, compiled.Imports, compiled.Exports, compiled.RequestedModules)
+        {
+            ModuleSource = new Cell(JsValue.Object(AbstractModuleSource.CreateSource(_runtime.Realm, className))),
+        };
+        _bindingOrders[record] = compiled.BindingOrder;
+        return record;
+    }
 
     /// <summary>CreateDefaultExportSyntheticModule: a module whose only export
     /// is <c>default</c>, bound to <paramref name="value"/>. JSON, text and
@@ -546,14 +557,10 @@ public sealed partial class ModuleLoader
         // Link dependencies first (depth-first) so their export cells exist.
         foreach (var dep in record.RequestedModules)
         {
-            if (dep.Phase == Ast.ImportPhase.Source)
+            if (dep.Phase != Ast.ImportPhase.Source)
             {
-                // GetModuleSource of a source text or JSON module throws.
-                throw new JsThrow(_runtime.Realm.NewSyntaxError(
-                    $"Module '{dep.Specifier}' has no source phase representation"));
+                InnerModuleLinking(Resolve(dep, record.Url), stack);
             }
-
-            InnerModuleLinking(Resolve(dep, record.Url), stack);
         }
 
         // Build the upvalue table for the body in BindingOrder slot order.
@@ -615,7 +622,7 @@ public sealed partial class ModuleLoader
             // Only indirect (`export { x } from`) and named-star
             // (`export * as ns`) entries can fail to resolve; a local export or a
             // bare `export *` either has a cell or contributes no single name.
-            if (e.IsLocal)
+            if (e.IsLocal || e.ModuleRequest?.Phase == Ast.ImportPhase.Source)
             {
                 continue;
             }
@@ -645,12 +652,20 @@ public sealed partial class ModuleLoader
         }
     }
 
+    private Cell SourceCell(ModuleRecord module) => module.ModuleSource
+        ?? throw new JsThrow(_runtime.Realm.NewSyntaxError($"Module '{module.Url}' has no source phase representation"));
+
     /// <summary>§16.2.1.5.3-style ResolveExport, reduced to cell resolution: find
     /// the <see cref="Cell"/> that backs <paramref name="entry"/>'s imported name
     /// in the exporting module (following indirect/star re-exports).</summary>
     private Cell ResolveImportCell(ModuleRecord importer, ModuleImportEntry entry)
     {
         var target = Resolve(entry.ModuleRequest, importer.Url);
+        if (entry.ModuleRequest.Phase == Ast.ImportPhase.Source)
+        {
+            return SourceCell(target);
+        }
+
         // Ensure the target's cells exist (it may be later in link order under a
         // cycle); allocating here is idempotent with EnsureLocalCells.
         EnsureLocalCells(target);
@@ -710,6 +725,11 @@ public sealed partial class ModuleLoader
             if (!e.IsLocal && !e.IsStar && e.ExportName == exportName && e.ImportName is not null)
             {
                 var dep = Resolve(e.ModuleRequest!, module.Url);
+                if (e.ModuleRequest!.Phase == Ast.ImportPhase.Source)
+                {
+                    return SourceCell(dep);
+                }
+
                 var c = ResolveExportCell(dep, e.ImportName, seen);
                 if (c is not null)
                 {
@@ -852,6 +872,11 @@ public sealed partial class ModuleLoader
 
         foreach (var depSpec in module.RequestedModules)
         {
+            if (depSpec.Phase == Ast.ImportPhase.Source)
+            {
+                continue;
+            }
+
             var required = Resolve(depSpec, module.Url);
             if (depSpec.Phase == Ast.ImportPhase.Defer)
             {
@@ -995,6 +1020,11 @@ public sealed partial class ModuleLoader
 
         foreach (var request in module.RequestedModules)
         {
+            if (request.Phase == Ast.ImportPhase.Source)
+            {
+                continue;
+            }
+
             foreach (var m in GatherAsynchronousTransitiveDependencies(Resolve(request, module.Url), seen))
             {
                 if (!result.Contains(m))
@@ -1025,7 +1055,7 @@ public sealed partial class ModuleLoader
 
         foreach (var request in module.RequestedModules)
         {
-            if (!ReadyForSyncExecution(Resolve(request, module.Url), seen))
+            if (request.Phase != Ast.ImportPhase.Source && !ReadyForSyncExecution(Resolve(request, module.Url), seen))
             {
                 return false;
             }
@@ -1495,6 +1525,11 @@ public interface IModuleHost
     /// null for the entry module) into an absolute module-map key. Return null on
     /// failure. The loader may ask for the same pair more than once.</summary>
     string? Resolve(string specifier, string? referrer);
+
+    /// <summary>For a built-in module with a source object and no exports,
+    /// return its source class name instead of fetching JavaScript. Return
+    /// null for ordinary modules.</summary>
+    string? GetModuleSourceClassName(string resolvedUrl) => null;
 
     /// <summary>Start fetching the source text of an already-resolved module
     /// URL. A null result means the module is unavailable, and the import

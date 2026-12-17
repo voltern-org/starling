@@ -94,27 +94,24 @@ public static partial class IntlObj
         return protoV.IsObject ? protoV.AsObject : currentProto;
     }
 
-    private static JsNativeFunction CreateNumberFormatCtor(JsRealm realm, JsObject proto)
+    private static JsNativeFunction CreateNumberFormatCtor(JsRealm realm, JsObject proto, JsSymbol fallbackSymbol)
     {
-        var ctor = new JsNativeFunction(realm, "NumberFormat", 0, (newTarget, args) =>
+        var ctor = CreateFormatterCtor(realm, "NumberFormat", proto, fallbackSymbol, (instProto, args) =>
         {
             var state = CreateNumberFormatState(
                 realm,
                 args.Length > 0 ? args[0] : JsValue.Undefined,
                 args.Length > 1 ? args[1] : JsValue.Undefined);
-            var instProto = IntlPrototypeFor(realm, newTarget, "NumberFormat", proto);
-            return JsValue.Object(new IntlNumberFormatObject(instProto, state));
-        }, isConstructor: true);
-        ctor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
-        proto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
-        IntrinsicHelpers.DefineMethod(realm, ctor, "supportedLocalesOf", 1,
-            (_, args) => SupportedLocalesOf(realm, args, IsAvailableLocale));
+            return new IntlNumberFormatObject(instProto, state);
+        });
+
+        IntlNumberFormatObject Unwrap(JsValue receiver) => RequireNumberFormat(realm,
+            UnwrapFormatter<IntlNumberFormatObject>(realm, receiver, ctor, fallbackSymbol));
+
         proto.DefineOwnProperty("format", PropertyDescriptor.Accessor(
             new JsNativeFunction(realm, "get format", 0, (thisV, _) =>
             {
-                var nf = RequireNumberFormat(realm, thisV);
+                var nf = Unwrap(thisV);
                 nf.BoundFormat ??= new JsNativeFunction(realm, "", 1,
                     (_, args) => JsValue.String(FormatNumberValue(realm, nf.State, args.Length > 0 ? args[0] : JsValue.Undefined)),
                     isConstructor: false);
@@ -139,7 +136,7 @@ public static partial class IntlObj
         IntrinsicHelpers.DefineMethod(realm, proto, "formatRangeToParts", 2,
             (thisV, args) => FormatRangeImpl(realm, thisV, args, toParts: true));
         IntrinsicHelpers.DefineMethod(realm, proto, "resolvedOptions", 0,
-            (thisV, _) => NumberFormatResolvedOptions(realm, RequireNumberFormat(realm, thisV).State));
+            (thisV, _) => NumberFormatResolvedOptions(realm, Unwrap(thisV).State));
         proto.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String("Intl.NumberFormat"), writable: false, enumerable: false, configurable: true));
         return ctor;

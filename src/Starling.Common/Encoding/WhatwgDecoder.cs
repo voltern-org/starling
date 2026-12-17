@@ -15,20 +15,7 @@ public static class WhatwgDecoder
     /// dropped; otherwise <paramref name="fallbackEncodingName"/>, an Encoding
     /// Standard name, decodes the bytes.</summary>
     public static string Decode(ReadOnlySpan<byte> bytes, string fallbackEncodingName)
-    {
-        if (HtmlEncodingSniffer.SniffBom(bytes) is { } bom)
-        {
-            return HtmlEncodingSniffer.DecoderFor(bom.Name).GetString(bytes[bom.Length..]);
-        }
-
-        // The replacement decoder emits one U+FFFD for any non-empty input.
-        if (fallbackEncodingName == WhatwgEncodingLabels.Canonical.Replacement)
-        {
-            return bytes.IsEmpty ? "" : "�";
-        }
-
-        return HtmlEncodingSniffer.DecoderFor(fallbackEncodingName).GetString(bytes);
-    }
+        => HtmlEncodingSniffer.DecodeWith(fallbackEncodingName, bytes).Text;
 
     /// <summary>"UTF-8 decode": drops a UTF-8 byte order mark only.</summary>
     public static string Utf8Decode(ReadOnlySpan<byte> bytes) =>

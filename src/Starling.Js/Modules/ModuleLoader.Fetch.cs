@@ -459,6 +459,11 @@ public sealed partial class ModuleLoader
 
     private async Task<ModuleContent> FetchContentAsync(ModuleKey key, CancellationToken cancellationToken)
     {
+        if (key.Type == ModuleType.JavaScript && _host.GetModuleSourceClassName(key.Url) is { } className)
+        {
+            return new ModuleContent.HostSource(className);
+        }
+
         if (key.Type == ModuleType.Bytes)
         {
             var bytes = await _host.FetchBytesAsync(key.Url, cancellationToken).ConfigureAwait(false);
@@ -559,6 +564,8 @@ internal abstract record ModuleContent
     }
 
     public sealed record Text(string Source) : ModuleContent;
+
+    public sealed record HostSource(string ClassName) : ModuleContent;
 
     /// <summary>A JavaScript module's source and its compile, which may still run.</summary>
     public sealed record Script(PendingCompile<ModuleCompilation> Compile) : ModuleContent;

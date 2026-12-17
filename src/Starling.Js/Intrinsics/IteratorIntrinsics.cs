@@ -116,8 +116,16 @@ public static class IteratorIntrinsics
             (thisV, args) => MakeCountedHelper(realm, thisV, args, isTake: true));
         IntrinsicHelpers.DefineMethod(realm, iterProto, "drop", 1,
             (thisV, args) => MakeCountedHelper(realm, thisV, args, isTake: false));
+        IntrinsicHelpers.DefineMethod(realm, iterProto, "chunks", 1,
+            (thisV, args) => MakeBufferedHelper(realm, thisV, args, sliding: false));
+        IntrinsicHelpers.DefineMethod(realm, iterProto, "windows", 1,
+            (thisV, args) => MakeBufferedHelper(realm, thisV, args, sliding: true));
 
         // ---- Eager consumers (§27.1.4.x) ----------------------------------
+        IntrinsicHelpers.DefineMethod(realm, iterProto, "includes", 1,
+            (thisV, args) => Includes(realm, thisV, args));
+        IntrinsicHelpers.DefineMethod(realm, iterProto, "join", 1,
+            (thisV, args) => Join(realm, thisV, args));
         IntrinsicHelpers.DefineMethod(realm, iterProto, "reduce", 1,
             (thisV, args) => Reduce(realm, thisV, args));
         IntrinsicHelpers.DefineMethod(realm, iterProto, "toArray", 0,
@@ -551,6 +559,80 @@ public static class IteratorIntrinsics
         return JsValue.Object(helper);
     }
 
+    private static JsValue MakeBufferedHelper(JsRealm realm, JsValue thisV, JsValue[] args, bool sliding)
+    {
+        if (!thisV.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError("Iterator helper called on non-object"));
+        }
+
+        if (args.Length == 0 || !args[0].IsNumber || !double.IsInteger(args[0].AsNumber))
+        {
+            CloseIteratorObject(realm, thisV.AsObject, new JsThrow(realm.NewTypeError("Size must be an integer")));
+        }
+
+        var size = args[0].AsNumber;
+        if (size is < 1 or > uint.MaxValue)
+        {
+            CloseIteratorObject(realm, thisV.AsObject, new JsThrow(realm.NewRangeError("Size out of range")));
+        }
+
+        var allowPartial = !sliding;
+        if (sliding && args.Length > 1 && !args[1].IsUndefined)
+        {
+            if (!args[1].IsString || args[1].AsString is not ("only-full" or "allow-partial"))
+            {
+                CloseIteratorObject(realm, thisV.AsObject, new JsThrow(realm.NewTypeError("Invalid undersized mode")));
+            }
+
+            allowPartial = args[1].AsString == "allow-partial";
+        }
+
+        var helper = new JsIteratorHelper(realm, [GetIteratorDirect(realm, thisV.AsObject)]);
+        var buffer = new Queue<JsValue>();
+        helper.StepFn = h =>
+        {
+            // A partial yield has already observed exhaustion. Never step the source again.
+            if (h.Records[0].Done)
+            {
+                return (true, JsValue.Undefined);
+            }
+
+            while (IteratorStepValue(realm, h.Records, 0, out var value))
+            {
+                if (buffer.Count == size)
+                {
+                    buffer.Dequeue();
+                }
+
+                buffer.Enqueue(value);
+                if (buffer.Count == size)
+                {
+                    break;
+                }
+            }
+
+            if (h.Records[0].Done && (!allowPartial || buffer.Count == 0 || buffer.Count == size))
+            {
+                return (true, JsValue.Undefined);
+            }
+
+            var result = new JsArray(realm, buffer.Count);
+            foreach (var item in buffer)
+            {
+                result.Push(item);
+            }
+
+            if (!sliding || h.Records[0].Done)
+            {
+                buffer.Clear();
+            }
+
+            return (false, JsValue.Object(result));
+        };
+        return JsValue.Object(helper);
+    }
+
     private static JsValue MakeCountedHelper(JsRealm realm, JsValue thisV, JsValue[] args, bool isTake)
     {
         if (!thisV.IsObject)
@@ -729,6 +811,88 @@ public static class IteratorIntrinsics
         Some,
         Every,
         Find,
+    }
+
+    private static JsValue Includes(JsRealm realm, JsValue thisV, JsValue[] args)
+    {
+        if (!thisV.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError("Iterator.prototype.includes called on non-object"));
+        }
+
+        var search = args.Length > 0 ? args[0] : JsValue.Undefined;
+        var remaining = 0d;
+        if (args.Length > 1 && !args[1].IsUndefined)
+        {
+            if (!args[1].IsNumber || !(double.IsInteger(args[1].AsNumber) || double.IsInfinity(args[1].AsNumber)))
+            {
+                CloseIteratorObject(realm, thisV.AsObject,
+                    new JsThrow(realm.NewTypeError("Skipped elements must be an integer or infinity")));
+            }
+
+            remaining = args[1].AsNumber;
+            if (remaining < 0 || (double.IsFinite(remaining) && remaining > 9007199254740991d))
+            {
+                CloseIteratorObject(realm, thisV.AsObject, new JsThrow(realm.NewRangeError("Skip count out of range")));
+            }
+        }
+
+        var records = new[] { GetIteratorDirect(realm, thisV.AsObject) };
+        while (IteratorStepValue(realm, records, 0, out var value))
+        {
+            if (remaining > 0)
+            {
+                remaining--;
+            }
+            else if (AbstractOperations.SameValueZero(value, search))
+            {
+                IteratorCloseAll(realm, records);
+                return JsValue.Boolean(true);
+            }
+        }
+
+        return JsValue.Boolean(false);
+    }
+
+    private static JsValue Join(JsRealm realm, JsValue thisV, JsValue[] args)
+    {
+        if (!thisV.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError("Iterator.prototype.join called on non-object"));
+        }
+
+        string ConvertOrClose(JsValue value)
+        {
+            try
+            {
+                return AbstractOperations.ToStringJs(realm.ActiveVm, value);
+            }
+            catch (JsThrow ex)
+            {
+                CloseIteratorObject(realm, thisV.AsObject, ex);
+                throw;
+            }
+        }
+
+        var separator = args.Length > 0 && !args[0].IsUndefined ? ConvertOrClose(args[0]) : ",";
+        var records = new[] { GetIteratorDirect(realm, thisV.AsObject) };
+        var result = new System.Text.StringBuilder();
+        var first = true;
+        while (IteratorStepValue(realm, records, 0, out var value))
+        {
+            if (!first)
+            {
+                result.Append(separator);
+            }
+
+            first = false;
+            if (!value.IsNullish)
+            {
+                result.Append(ConvertOrClose(value));
+            }
+        }
+
+        return JsValue.String(result.ToString());
     }
 
     private static JsValue Reduce(JsRealm realm, JsValue thisV, JsValue[] args)

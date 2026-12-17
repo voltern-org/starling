@@ -48,13 +48,26 @@ public static class UrlParser
     /// against it per §4.4.
     /// </summary>
     public static Result<Url, ParseError> Parse(string input, Url? baseUrl)
+        => Parse(input, baseUrl, Common.Encoding.WhatwgEncodingLabels.Canonical.Utf8);
+
+    public static Result<Url, ParseError> Parse(string input, Url? baseUrl, string encodingName)
     {
         // Strip leading/trailing C0 controls + space per §4.4 preamble.
-        var trimmed = input.AsSpan().Trim();
+        var trimmed = input.AsSpan();
+        while (!trimmed.IsEmpty && trimmed[0] <= ' ')
+        {
+            trimmed = trimmed[1..];
+        }
+
+        while (!trimmed.IsEmpty && trimmed[^1] <= ' ')
+        {
+            trimmed = trimmed[..^1];
+        }
+
         if (trimmed.Length == 0)
         {
             // An empty relative reference is the base without its fragment.
-            return baseUrl is null
+            return baseUrl is null || UrlComponents.HasOpaquePath(baseUrl)
                 ? Result<Url, ParseError>.Err(ParseError.Empty)
                 : Result<Url, ParseError>.Ok(baseUrl with { Fragment = null });
         }
@@ -63,7 +76,7 @@ public static class UrlParser
         // sources like HTML attributes are concerned).
         var clean = StripTabsAndNewlines(trimmed);
 
-        var sm = new StateMachine(clean, baseUrl);
+        var sm = new StateMachine(clean, baseUrl, encodingName);
         return sm.Run();
     }
 
@@ -118,6 +131,7 @@ public static class UrlParser
     {
         private readonly ReadOnlySpan<char> _input;
         private readonly Url? _base;
+        private readonly string _encodingName;
         private int _i;
         private State _state = State.SchemeStart;
 
@@ -137,10 +151,11 @@ public static class UrlParser
         private bool _atSignSeen;
         private bool _isSpecial;
 
-        public StateMachine(ReadOnlySpan<char> input, Url? baseUrl)
+        public StateMachine(ReadOnlySpan<char> input, Url? baseUrl, string encodingName)
         {
             _input = input;
             _base = baseUrl;
+            _encodingName = encodingName;
         }
 
         public Result<Url, ParseError> Run()
@@ -181,13 +196,29 @@ public static class UrlParser
                 State.PathStart => StepPathStart(c),
                 State.Path => StepPath(c),
                 State.OpaquePath => StepOpaquePath(c),
-                State.Query => StepQuery(c),
+                State.Query => StepQuery(),
                 State.Fragment => StepFragment(c),
                 _ => null,
             };
         }
 
-        private bool IsEof(char c) => c == 0xFFFF;
+        private bool IsEof(char c) => c == 0xFFFF && _i == _input.Length;
+
+        private int Scalar(char c)
+        {
+            if (!char.IsSurrogate(c))
+            {
+                return c;
+            }
+
+            if (_i + 1 < _input.Length && Rune.TryCreate(c, _input[_i + 1], out var rune))
+            {
+                _i++;
+                return rune.Value;
+            }
+
+            return Rune.ReplacementChar.Value;
+        }
 
         // §4.4.1 scheme start state
         private Result<Url, ParseError>? StepSchemeStart(char c)
@@ -278,24 +309,7 @@ public static class UrlParser
             {
                 return Result<Url, ParseError>.Err(ParseError.MissingScheme);
             }
-            if (_base.IsSpecial)
-            {
-                // Relative state will rebuild _pathSegments; only the opaque
-                // branch should inherit _opaquePath. The previous unconditional
-                // assignment masked the rebuilt segments in Run()'s output.
-                _state = State.Relative;
-            }
-            else
-            {
-                _state = State.OpaquePath;
-                _opaquePath = _base.Path;
-            }
-            _pathSegments = SplitPath(_base.Path);
-            _host = _base.Host;
-            _port = _base.Port;
-            _username = _base.Username;
-            _password = _base.Password;
-            _query = _base.Query;
+            _state = _base.IsFile ? State.File : State.Relative;
             _i--; // reprocess
             return null;
         }
@@ -328,14 +342,19 @@ public static class UrlParser
         // §4.4.1 relative state
         private Result<Url, ParseError>? StepRelative(char c)
         {
-            // base inherited fields are already set in NoScheme. A path or an
-            // authority replaces the base query.
+            // Both no-scheme references and same-scheme special URLs enter here.
+            _host = _base!.Host;
+            _port = _base.Port;
+            _username = _base.Username;
+            _password = _base.Password;
             if (c == '/' || (_isSpecial && c == '\\'))
             {
                 _query = null;
                 _state = State.RelativeSlash;
                 return null;
             }
+            _pathSegments = SplitPath(_base.Path);
+            _query = _base.Query;
             if (c == '?')
             {
                 _query = "";
@@ -354,10 +373,7 @@ public static class UrlParser
             }
             // Anything else: pop last path segment, reprocess in Path.
             _query = null;
-            if (_pathSegments.Count > 0)
-            {
-                _pathSegments.RemoveAt(_pathSegments.Count - 1);
-            }
+            ShortenPath();
 
             _state = State.Path;
             _i--;
@@ -368,8 +384,6 @@ public static class UrlParser
         {
             if (_isSpecial && (c == '/' || c == '\\'))
             {
-                // Protocol-relative ("//host/path"): a fresh authority follows,
-                // so the base path inherited in NoScheme must not leak in.
                 ClearInheritedAuthority();
                 _state = State.SpecialAuthorityIgnoreSlashes;
                 return null;
@@ -380,10 +394,6 @@ public static class UrlParser
                 _state = State.Authority;
                 return null;
             }
-            // Reprocess as Path with single leading /. An absolute-path relative
-            // URL (e.g. "/other" against "https://x/dir/page") replaces the
-            // base's path entirely, so drop the inherited segments here.
-            _pathSegments.Clear();
             _state = State.Path;
             _i--;
             return null;
@@ -431,25 +441,36 @@ public static class UrlParser
         {
             if (c == '@')
             {
-                if (_atSignSeen)
-                {
-                    // Multiple @ is a parse error but we keep going by
-                    // percent-encoding the @ into username.
-                }
-                _atSignSeen = true;
                 var userPass = _buffer.ToString();
                 _buffer.Clear();
-                // Split on first ':' for user/pass.
-                var colon = userPass.IndexOf(':');
-                if (colon < 0)
+                if (_atSignSeen)
                 {
-                    _username = userPass.Length > 0 ? userPass : null;
+                    _buffer.Append("%40");
+                }
+                _atSignSeen = true;
+                foreach (var rune in userPass.EnumerateRunes())
+                {
+                    if (rune.Value == ':' && _password is null)
+                    {
+                        _username += _buffer.ToString();
+                        _password = "";
+                        _buffer.Clear();
+                    }
+                    else
+                    {
+                        Percent.AppendEncoded(_buffer, rune.Value, Percent.Set.Userinfo);
+                    }
+                }
+
+                if (_password is null)
+                {
+                    _username += _buffer.ToString();
                 }
                 else
                 {
-                    _username = userPass[..colon];
-                    _password = userPass[(colon + 1)..];
+                    _password += _buffer.ToString();
                 }
+                _buffer.Clear();
                 return null;
             }
             if (IsEof(c) || c == '/' || c == '?' || c == '#' || (_isSpecial && c == '\\'))
@@ -497,7 +518,7 @@ public static class UrlParser
                     return Result<Url, ParseError>.Err(ParseError.MalformedAuthority);
                 }
 
-                var hostResult = HostParser.Parse(_buffer.ToString(), _isSpecial);
+                var hostResult = _buffer.Length == 0 ? HostParser.Result.Ok("") : HostParser.Parse(_buffer.ToString(), _isSpecial);
                 if (!hostResult.IsOk)
                 {
                     return MapHostError(hostResult.Err!.Value);
@@ -544,6 +565,20 @@ public static class UrlParser
             return Result<Url, ParseError>.Err(ParseError.InvalidPort);
         }
 
+        private static bool StartsWithDrive(ReadOnlySpan<char> path) =>
+            path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] is ':' or '|'
+                && (path.Length == 2 || path[2] is '/' or '\\' or '?' or '#');
+
+        private void ShortenPath()
+        {
+            if (_pathSegments.Count == 0 || (_scheme == "file" && _pathSegments.Count == 1 && StartsWithDrive(_pathSegments[0])))
+            {
+                return;
+            }
+
+            _pathSegments.RemoveAt(_pathSegments.Count - 1);
+        }
+
         // §4.4.1 file state
         private Result<Url, ParseError>? StepFile(char c)
         {
@@ -576,6 +611,14 @@ public static class UrlParser
                 }
 
                 _query = null;
+                if (StartsWithDrive(_input[_i..]))
+                {
+                    _pathSegments.Clear();
+                }
+                else
+                {
+                    ShortenPath();
+                }
                 _state = State.Path;
                 _i--;
                 return null;
@@ -595,6 +638,10 @@ public static class UrlParser
             if (_base?.Scheme == "file")
             {
                 _host = _base.Host;
+                if (!StartsWithDrive(_input[_i..]) && StartsWithDrive(_base.Path.AsSpan(1)))
+                {
+                    _pathSegments.Add(_base.Path.Substring(1, 2));
+                }
             }
             _state = State.Path;
             _i--;
@@ -605,6 +652,13 @@ public static class UrlParser
         {
             if (IsEof(c) || c == '/' || c == '\\' || c == '?' || c == '#')
             {
+                if (_buffer.Length == 2 && StartsWithDrive(_buffer.ToString()))
+                {
+                    _state = State.Path;
+                    _i--;
+                    return null;
+                }
+
                 if (_buffer.Length == 0)
                 {
                     // empty file host → null
@@ -684,10 +738,7 @@ public static class UrlParser
 
                 if (IsDoubleDotSegment(seg))
                 {
-                    if (_pathSegments.Count > 0)
-                    {
-                        _pathSegments.RemoveAt(_pathSegments.Count - 1);
-                    }
+                    ShortenPath();
 
                     if (c != '/' && !(_isSpecial && c == '\\'))
                     {
@@ -703,6 +754,11 @@ public static class UrlParser
                 }
                 else
                 {
+                    if (_scheme == "file" && _pathSegments.Count == 0 && seg.Length == 2 && StartsWithDrive(seg))
+                    {
+                        seg = string.Concat(seg.AsSpan(0, 1), ":");
+                    }
+
                     _pathSegments.Add(seg);
                 }
 
@@ -721,7 +777,7 @@ public static class UrlParser
                 return null;
             }
             // Append percent-encoded form to buffer.
-            Percent.AppendEncoded(_buffer, c, Percent.Set.Path);
+            Percent.AppendEncoded(_buffer, Scalar(c), Percent.Set.Path);
             return null;
         }
 
@@ -749,28 +805,22 @@ public static class UrlParser
 
             // One builder for the whole path keeps long data: and javascript: URLs linear.
             _opaqueBuilder ??= new StringBuilder(_opaquePath, _input.Length - _i + (_opaquePath?.Length ?? 0));
-            Percent.AppendEncoded(_opaqueBuilder, c, Percent.Set.C0Control);
+            Percent.AppendEncoded(_opaqueBuilder, Scalar(c), Percent.Set.C0Control);
             return null;
         }
 
-        private Result<Url, ParseError>? StepQuery(char c)
+        private Result<Url, ParseError>? StepQuery()
         {
-            if (c == '#')
+            var rest = _input[_i..];
+            int hash = rest.IndexOf('#');
+            _query = Percent.EncodeQuery(hash < 0 ? rest : rest[..hash], _scheme, _encodingName);
+            _i += hash < 0 ? rest.Length : hash;
+            if (hash >= 0)
             {
-                _query = _buffer.ToString();
-                _buffer.Clear();
                 _fragment = "";
                 _state = State.Fragment;
-                return null;
             }
-            if (IsEof(c))
-            {
-                _query = _buffer.ToString();
-                _buffer.Clear();
-                return null;
-            }
-            var set = _isSpecial ? Percent.Set.SpecialQuery : Percent.Set.Query;
-            Percent.AppendEncoded(_buffer, c, set);
+
             return null;
         }
 
@@ -782,7 +832,7 @@ public static class UrlParser
                 _buffer.Clear();
                 return null;
             }
-            Percent.AppendEncoded(_buffer, c, Percent.Set.Fragment);
+            Percent.AppendEncoded(_buffer, Scalar(c), Percent.Set.Fragment);
             return null;
         }
 

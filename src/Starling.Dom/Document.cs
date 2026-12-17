@@ -908,7 +908,7 @@ public sealed class Document : Node
     public Url.Url? ResolveUrl(string url)
     {
         ArgumentNullException.ThrowIfNull(url);
-        return Starling.Url.UrlParser.Parse(url, BaseUrl) is { IsOk: true } parsed ? parsed.Value : null;
+        return Starling.Url.UrlParser.Parse(url, BaseUrl, CharacterSet) is { IsOk: true } parsed ? parsed.Value : null;
     }
 
     internal void NoteElementOwned(Element element)
@@ -962,7 +962,7 @@ public sealed class Document : Node
             return;
         }
 
-        var parsed = Starling.Url.UrlParser.Parse(first.GetAttribute("href") ?? "", FallbackBaseUrl);
+        var parsed = Starling.Url.UrlParser.Parse(first.GetAttribute("href") ?? "", FallbackBaseUrl, CharacterSet);
         var url = parsed is { IsOk: true } && parsed.Value.Scheme is not ("data" or "javascript") ? parsed.Value : null;
         _frozenBaseUrl = new FrozenBaseUrl(first, url);
     }
