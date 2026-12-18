@@ -100,6 +100,10 @@ internal static class HostParser
                 return Result.Fail(Error.Empty);
             }
         }
+        else if (HasInvalidPunycodeLabel(decoded))
+        {
+            return Result.Fail(Error.InvalidCharacter);
+        }
 
         foreach (var ch in decoded)
         {
@@ -341,6 +345,35 @@ internal static class HostParser
 
     // UTS #46 maps these Basic Multilingual Plane code points to nothing.
     // The platform IDNA mapping keeps some of them.
+    // UTS #46 §4 step 4: an ASCII "xn--" label must decode to a label that is
+    // not empty and not all ASCII. The status table that would also reject a
+    // decoded label with mapped code points is not available here.
+    private static bool HasInvalidPunycodeLabel(string domain)
+    {
+        foreach (var range in domain.AsSpan().Split('.'))
+        {
+            var label = domain.AsSpan(range);
+            if (!label.StartsWith("xn--", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (Ascii.IsValid(Idna.GetUnicode(label.ToString())))
+                {
+                    return true;
+                }
+            }
+            catch (ArgumentException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static string RemoveIgnored(string domain)
     {
         var sb = new StringBuilder(domain.Length);

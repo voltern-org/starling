@@ -50,7 +50,7 @@ internal static class Percent
             Set.Fragment => c is ' ' or '"' or '<' or '>' or '`',
             Set.Query => c is ' ' or '"' or '#' or '<' or '>',
             Set.SpecialQuery => c is ' ' or '"' or '#' or '<' or '>' or '\'',
-            Set.Path => c is ' ' or '"' or '#' or '<' or '>' or '?' or '`' or '{' or '}',
+            Set.Path => c is ' ' or '"' or '#' or '<' or '>' or '?' or '^' or '`' or '{' or '}',
             Set.Userinfo => c is ' ' or '"' or '#' or '<' or '>' or '?' or '`'
                 or '{' or '}' or '/' or ':' or ';' or '=' or '@'
                 or '[' or '\\' or ']' or '^' or '|',

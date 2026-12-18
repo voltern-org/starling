@@ -805,6 +805,15 @@ public static class UrlParser
 
             // One builder for the whole path keeps long data: and javascript: URLs linear.
             _opaqueBuilder ??= new StringBuilder(_opaquePath, _input.Length - _i + (_opaquePath?.Length ?? 0));
+
+            // URL §4.4 opaque path state: a space just before the query or the
+            // fragment is encoded, so the serialized path keeps it.
+            if (c == ' ' && _i + 1 < _input.Length && _input[_i + 1] is '?' or '#')
+            {
+                _opaqueBuilder.Append("%20");
+                return null;
+            }
+
             Percent.AppendEncoded(_opaqueBuilder, Scalar(c), Percent.Set.C0Control);
             return null;
         }

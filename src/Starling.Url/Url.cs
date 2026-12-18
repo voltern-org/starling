@@ -48,7 +48,9 @@ public sealed record Url(
     public override string ToString()
     {
         var authority = Host is not null || IsFile;
-        var prefix = authority ? "://" : ":";
+        // URL §4.5 serializer: without a host, a path whose first segment is
+        // empty gets "/." so that it does not read back as an authority.
+        var prefix = authority ? "://" : Path.StartsWith("//", StringComparison.Ordinal) ? ":/." : ":";
         var credentials = authority && (!string.IsNullOrEmpty(Username) || !string.IsNullOrEmpty(Password));
         if (!credentials && Port is null && Query is null && Fragment is null)
         {
