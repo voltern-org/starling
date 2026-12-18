@@ -140,6 +140,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         if (document is not null)
         {
             HtmlFocus.SetRevealer(document, RevealFocused);
+            document.SvgLengthContext = SvgLengthContext;
         }
     }
 
@@ -177,6 +178,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _laidOutVersion = document.LayoutInvalidationVersion;
         _laidOut = false;
         HtmlFocus.SetRevealer(document, RevealFocused);
+        document.SvgLengthContext = SvgLengthContext;
     }
 
     public ILayoutHost? ForFrame(Element frame, Document document)
@@ -620,18 +622,66 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return true;
     }
 
-    public ISvgGeometry? GetSvgGeometry(Element element, Dom.Svg.SvgGeometryQuery query)
+    private (double Width, double Height, double FontSize)? SvgLengthContext(Element element)
     {
-        EnsureFresh("getBBox");
-        if (InlineSvgScene.OutermostSvg(element) is not { } svg || svg.OwnerDocument is not { } document
-            || !BoxByElement.TryGetValue(svg, out var svgBox))
+        EnsureFresh("SVGLength.value");
+        if (_style?.Compute(element, context: null, _cascadeCache)?.Get(PropertyId.FontSize) is not CssLength font)
         {
             return null;
         }
 
-        var (x, y, width, height) = InlineSvgHitTest.ContentBox(svgBox);
-        return InlineSvgScene.For(document).Geometry(element, width, height, query) is { } geometry
-            ? new SvgGeometry(geometry, ContentToViewport(svgBox, x, y))
+        var (width, height) = SvgViewportSize(element) ?? (_style.MediaContext.ViewportWidthPx, _style.MediaContext.ViewportHeightPx);
+        return (width, height, font.Value);
+    }
+
+    private (double Width, double Height)? SvgViewportSize(Element element)
+    {
+        for (var ancestor = element.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+        {
+            if (ancestor is not Dom.Svg.SvgSvgElement svg)
+            {
+                continue;
+            }
+
+            if (Dom.Svg.SvgViewport.ViewBox(svg.GetAttribute("viewBox")) is { } viewBox)
+            {
+                return (viewBox.Width, viewBox.Height);
+            }
+
+            if (BoxByElement.TryGetValue(svg, out var box))
+            {
+                var (_, _, width, height) = InlineSvgHitTest.ContentBox(box);
+                return (width, height);
+            }
+
+            return Dom.Svg.SvgViewport.Size(element);
+        }
+
+        return null;
+    }
+
+    public ISvgGeometry? GetSvgGeometry(Element element, Dom.Svg.SvgGeometryQuery query)
+    {
+        EnsureFresh("getBBox");
+        if (InlineSvgScene.OutermostSvg(element) is { OwnerDocument: { } document } svg
+            && BoxByElement.TryGetValue(svg, out var svgBox))
+        {
+            var (x, y, width, height) = InlineSvgHitTest.ContentBox(svgBox);
+            if (InlineSvgScene.For(document).Geometry(element, width, height, query) is { } geometry)
+            {
+                return new SvgGeometry(geometry, ContentToViewport(svgBox, x, y));
+            }
+        }
+
+        if (query != Dom.Svg.SvgGeometryQuery.Outline || element is not Dom.Svg.SvgGeometryElement shape
+            || _style?.Compute(element, context: null, _cascadeCache) is not { } style)
+        {
+            return null;
+        }
+
+        Vector2? viewport = SvgViewportSize(element) is { } size ? new Vector2((float)size.Width, (float)size.Height) : null;
+        return InlineSvgScene.UnrenderedOutline(shape, style, viewport) is { } outline
+            ? new SvgGeometry(outline, Matrix3x2.Identity)
             : null;
     }
 
@@ -1743,7 +1793,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 && InlineSvgScene.OutermostSvg(element) is { } svg && BoxByElement.TryGetValue(svg, out var outer))
             {
                 var (_, _, width, height) = InlineSvgHitTest.ContentBox(outer);
-                var basis = Dom.Svg.SvgViewport.Size(element) ?? (width, height);
+                var basis = SvgViewportSize(element) ?? (width, height);
                 var size = propertyName == "width"
                     ? computed.UsedLengthPx(PropertyId.Width, basis.Width, CssResolutionContext.Default)
                     : computed.UsedLengthPx(PropertyId.Height, basis.Height, CssResolutionContext.Default);

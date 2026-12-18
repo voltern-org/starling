@@ -158,7 +158,15 @@ public sealed class SvgLength
             };
         }
 
-        if (unit == SvgLengthUnit.Percentage && SvgViewport.Size(_owner.Element) is { } viewport)
+        var element = _owner.Element;
+        var context = element.OwnerDocument?.SvgLengthContext?.Invoke(element);
+        if (unit is SvgLengthUnit.Ems or SvgLengthUnit.Exs && context is { } font)
+        {
+            return unit == SvgLengthUnit.Ems ? font.FontSize : font.FontSize / 2;
+        }
+
+        var size = context is { } layout ? (layout.Width, layout.Height) : SvgViewport.Size(element);
+        if (unit == SvgLengthUnit.Percentage && size is { } viewport)
         {
             return _direction switch
             {

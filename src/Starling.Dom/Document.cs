@@ -46,6 +46,9 @@ public sealed class Document : Node
     /// violation itself. The host sets it once, when the document gains a policy.</summary>
     public Func<Element, InlineStyleKind, string, bool>? InlineStyleCheck { get; set; }
 
+    /// <summary>Supplies the SVG user-space viewport and font size in pixels when layout is available.</summary>
+    public Func<Element, (double Width, double Height, double FontSize)?>? SvgLengthContext { get; set; }
+
     public int MutationVersion { get; private set; }
 
     internal void BumpMutationVersion() => MutationVersion++;

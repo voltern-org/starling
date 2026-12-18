@@ -448,6 +448,32 @@ public sealed class InlineSvgScene
         return hits;
     }
 
+    // Non-rendered subtrees can skip scene updates, so read the current shape directly.
+    public static SvgElementGeometry? UnrenderedOutline(SvgGeometryElement element, ComputedStyle style, Vector2? viewport)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(style);
+        if (SvgNodeAttributes.Create(element.LocalName, null, element) is not SvgNode.Shape shape)
+        {
+            return null;
+        }
+
+        string? Attr(string name) => AttributeOf(element, name);
+        SvgNodeAttributes.Read(shape, element.LocalName, Attr, style);
+        if (shape.Geometry.UsesViewport && viewport is null)
+        {
+            return null;
+        }
+
+        SvgMarkupTree.Present(shape, element.LocalName, Attr, Declarations(element, style, null), sheet: null);
+        return new SvgElementGeometry(OutermostSvg(element) ?? element, default, Matrix3x2.Identity, Matrix3x2.Identity,
+            shape.PathFor(viewport.GetValueOrDefault()), IsKeyword(style.Get(PropertyId.FillRule), "evenodd"), StrokeWidthOf(style))
+        {
+            Shape = shape,
+            Pen = shape.InPlaceStyle(new SvgStyle()),
+        };
+    }
+
     /// <summary>
     /// The geometry of <paramref name="element"/>, a descendant of an inline
     /// svg whose content box is <paramref name="width"/> x
@@ -460,7 +486,7 @@ public sealed class InlineSvgScene
             || !_images.TryGetValue(svg, out var image)
             || !_nodes.TryGetValue(element, out var entry)
             || !ReferenceEquals(entry.Node.Root, image.Root)
-            || (query != SvgGeometryQuery.Outline && !Rendered(entry.Node, query)))
+            || !Rendered(entry.Node, query))
         {
             return null;
         }
