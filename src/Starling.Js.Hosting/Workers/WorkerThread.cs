@@ -93,8 +93,18 @@ public sealed class WorkerThread : IDisposable
 
         // The registration ends with the thread, so a page that starts many
         // short-lived workers does not pile up callbacks on its lifetime.
-        _lifetimeRegistration = _lifetime.Register(Terminate);
-        _thread.Start();
+        try
+        {
+            _lifetimeRegistration = _lifetime.Register(Terminate);
+            _thread.Start();
+        }
+        catch
+        {
+            Interlocked.Decrement(ref s_running);
+            _lifetimeRegistration.Dispose();
+            DiscardTasks();
+            throw;
+        }
     }
 
     /// <summary>Queue a task. <paramref name="hold"/> is disposed once the task

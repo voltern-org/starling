@@ -50,7 +50,6 @@ public static partial class WorkerBinding
             _partition = partition;
             _quota = start.Quota;
             Options = options;
-            Http = new StarlingHttpClient(http);
             Thread = new WorkerThread(thread =>
             {
                 var (scope, steps) = WorkerScope.Create(thread, this, start);
@@ -58,6 +57,16 @@ public static partial class WorkerBinding
                 return steps;
             }, _ => FireFetchError(), Exit, CancellationToken.None);
             Thread.Post(() => _scope!.Boot(), null);
+            Http = new StarlingHttpClient(http);
+            try
+            {
+                Thread.Start();
+            }
+            catch
+            {
+                Http.Dispose();
+                throw;
+            }
         }
 
         public SharedOptions Options { get; }
@@ -187,10 +196,8 @@ public static partial class WorkerBinding
                 if (!partition.TryGetValue(key, out var run) || run.Thread.IsClosing)
                 {
                     CheckQuota(page);
-                    page.Quota.Reserve(realm);
-                    run = new SharedRun(partition, key, options, start, page.Http);
+                    run = page.Quota.Launch(realm, () => new SharedRun(partition, key, options, start, page.Http));
                     partition[key] = run;
-                    run.Thread.Start();
                 }
                 else if (options != run.Options)
                 {

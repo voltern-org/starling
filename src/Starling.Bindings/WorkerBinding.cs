@@ -17,12 +17,23 @@ internal sealed class WorkerQuota
 {
     private int _running;
 
-    public void Reserve(JsRealm realm)
+    public T Launch<T>(JsRealm realm, Func<T> launch)
     {
         if (Interlocked.Increment(ref _running) > WorkerBinding.MaxRunningWorkers)
         {
             Release();
             throw DomExceptionBinding.Throw(realm, "QuotaExceededError", "Too many running workers.");
+        }
+
+        // Only a started thread releases its slot from the exit callback.
+        try
+        {
+            return launch();
+        }
+        catch
+        {
+            Release();
+            throw;
         }
     }
 
@@ -195,9 +206,6 @@ public static partial class WorkerBinding
 
     private static readonly ConditionalWeakTable<JsRealm, PageWorkers> Pages = [];
 
-    public static void Install(JsRuntime runtime, StarlingHttpClient http, Document document)
-        => Install(runtime, http, document, null);
-
     internal static void Install(JsRuntime runtime, StarlingHttpClient http, Document document, WorkerStart? owner)
     {
         ArgumentNullException.ThrowIfNull(runtime);
@@ -284,8 +292,7 @@ public static partial class WorkerBinding
             lock (page.Workers)
             {
                 CheckQuota(page);
-                page.Quota.Reserve(realm);
-                var worker = DedicatedWorkerHandle.Start(page.Runtime, page.Http, page.Lifetime.Token, start);
+                var worker = page.Quota.Launch(realm, () => DedicatedWorkerHandle.Start(page.Runtime, page.Http, page.Lifetime.Token, start));
                 page.Workers.Add(worker);
                 return worker;
             }
