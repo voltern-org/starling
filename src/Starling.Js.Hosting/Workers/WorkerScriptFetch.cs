@@ -74,7 +74,7 @@ public static class WorkerScriptFetch
                 WorkerScriptKind.ImportedModule or WorkerScriptKind.ImportedJsonModule or WorkerScriptKind.ImportedTextModule => RequestMode.Cors,
                 _ => RequestMode.SameOrigin,
             };
-            var request = GuardedFetch.Request(url, client, "*/*", mode, credentials, metadata, cache);
+            var request = GuardedFetch.Request(url, client, GuardedFetch.ScriptAccept(destination), mode, credentials, metadata, cache);
             var fetched = await http.FetchSubresourceAsync(request, MaxScriptBytes, ct).ConfigureAwait(false);
             if (fetched.IsErr)
             {

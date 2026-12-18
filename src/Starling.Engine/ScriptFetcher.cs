@@ -21,15 +21,18 @@ namespace Starling.Engine;
 /// </summary>
 internal sealed class ScriptFetcher : IDisposable
 {
+    // A server can vary the response by Accept or Sec-Fetch-Dest for the same URL.
+    private readonly record struct FetchKey(string Url, CorsSettings Cors, RequestDestination Destination);
+
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private readonly Func<StarlingHttpClient> _httpFactory;
     // Concurrent because external fetches run in parallel; their cache writes
     // (on the network continuation) can race.
-    private readonly ConcurrentDictionary<string, (ScriptSource Source, StarlingUrl ResponseUrl)> _byUrl = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<FetchKey, (ScriptSource Source, StarlingUrl ResponseUrl)> _byUrl = new();
     // A second request for a URL joins the fetch in flight, so the server
     // sees one request. Lazy: GetOrAdd can build a value it then discards.
-    private readonly ConcurrentDictionary<string, Lazy<Task<(ScriptSource? Source, bool PolicyBlocked)>>> _inFlight = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<FetchKey, Lazy<Task<(ScriptSource? Source, bool PolicyBlocked)>>> _inFlight = new();
     private readonly List<ParserScript> _scripts = new();
     private readonly HashSet<Element> _preparedElements = new(ReferenceEqualityComparer.Instance);
     private StarlingHttpClient? _sharedHttp;
@@ -376,7 +379,7 @@ internal sealed class ScriptFetcher : IDisposable
             return (await FetchUncachedAsync(url, key: null, cors, metadata, client, ct).ConfigureAwait(false)).Source;
         }
 
-        var key = cors == CorsSettings.NoCors ? url.ToString() : $"{cors}|{url}";
+        var key = new FetchKey(url.ToString(), cors, metadata.Destination);
         while (true)
         {
             if (_byUrl.TryGetValue(key, out var cached))
@@ -420,7 +423,7 @@ internal sealed class ScriptFetcher : IDisposable
     }
 
     private async Task<(ScriptSource? Source, bool PolicyBlocked)> FetchOnceAsync(
-        StarlingUrl url, string key, CorsSettings cors, RequestMetadata metadata, FetchClient client, CancellationToken ct)
+        StarlingUrl url, FetchKey key, CorsSettings cors, RequestMetadata metadata, FetchClient client, CancellationToken ct)
     {
         try
         {
@@ -434,13 +437,14 @@ internal sealed class ScriptFetcher : IDisposable
 
     // Caches the body under key, or not at all when key is null.
     private async Task<(ScriptSource? Source, bool PolicyBlocked)> FetchUncachedAsync(
-        StarlingUrl url, string? key, CorsSettings cors, RequestMetadata metadata, FetchClient client, CancellationToken ct)
+        StarlingUrl url, FetchKey? key, CorsSettings cors, RequestMetadata metadata, FetchClient client, CancellationToken ct)
     {
         using var _ = StarlingTelemetry.Span("engine", "fetch_script");
-        Activity.Current?.SetTag("url", key ?? url.ToString());
+        Activity.Current?.SetTag("url", key?.Url ?? url.ToString());
 
         var fetched = await GuardedFetch.FetchSubresourceAsync(
-            () => _sharedHttp ??= _httpFactory(), url, client, cors, "*/*", metadata, RequestCache.Default, ct).ConfigureAwait(false);
+            () => _sharedHttp ??= _httpFactory(), url, client, cors, GuardedFetch.ScriptAccept(metadata.Destination),
+            metadata, RequestCache.Default, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
             ScriptFetcherLog.ScriptFetchFailed(_log, url.ToString(), fetched.Error);
@@ -452,9 +456,9 @@ internal sealed class ScriptFetcher : IDisposable
         // A file: response has no header, so its extension names its type.
         var contentType = fetched.Value.ContentType ?? (fetched.Value.Url.IsFile ? LocalFileGuard.ContentTypeOf(fetched.Value.Url) : null);
         var source = ScriptSource.FromResponse(fetched.Value.Bytes, contentType, !fetched.Value.CorsSameOrigin);
-        if (key is not null)
+        if (key is { } cacheKey)
         {
-            _byUrl[key] = (source, fetched.Value.Url);
+            _byUrl[cacheKey] = (source, fetched.Value.Url);
         }
 
         StarlingTelemetry.Counter("engine.fetch.script", 1);

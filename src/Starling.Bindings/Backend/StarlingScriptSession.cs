@@ -900,7 +900,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             ModuleType.Json => Net.Csp.RequestDestination.Json,
             ModuleType.Css => Net.Csp.RequestDestination.Style,
-            ModuleType.Text => Net.Csp.RequestDestination.Empty,
+            ModuleType.Text => Net.Csp.RequestDestination.Text,
             _ => Net.Csp.RequestDestination.Script,
         };
         var fetched = await _fetcher(url, CorsSettings.Anonymous,
