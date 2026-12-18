@@ -452,7 +452,7 @@ public static partial class IFrameBinding
         var child = ctx.WindowObject!;
         var realm = ctx.Runtime!.Realm;
         var self = new FrameRef(ctx);
-        EventTargetBinding.DefineAccessor(realm, child, "parent", (_, _) => WindowValue(realm, self.Parent()));
+        IdlInterfaces.ReplaceableGetter(realm, child, "parent", _ => WindowValue(realm, self.Parent()));
         WindowBinding.SetTop(realm, () => WindowValue(realm, self.Top()));
         EventTargetBinding.DefineAccessor(realm, child, "frameElement", (_, _) =>
             ctx.Frame.OwnerDocument is { } container && IsSameOrigin(realm, container) && WindowBinding.ActiveRealm(container) is { } containerRealm

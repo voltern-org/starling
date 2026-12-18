@@ -51,6 +51,8 @@ Script and module loads of 1,024 characters or more through the [parsed-source c
 
 In a page session, same-origin windows share the `Symbol.for()` registry. Each frame keeps its own global object. A different origin or a dedicated worker gets a separate registry.
 
+An iframe script can replace `window.parent` with a local value. This leaves the frame hierarchy and `window.top` unchanged.
+
 ## Parsed-source cache
 
 Script and module loads parse through a `ParsedSourceCache`. Loading a source text that is still in the cache skips the parse. Each load still compiles and runs its own bytecode.
