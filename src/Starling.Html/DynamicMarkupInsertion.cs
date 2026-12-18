@@ -241,6 +241,13 @@ public sealed class DynamicMarkupInsertion
         return States.GetValue(document, static d => new DynamicMarkupInsertion(d));
     }
 
+    /// <summary>HTML "scripting is enabled" for <paramref name="document"/>: a
+    /// window runs its scripts and its sandbox does not block them. A null
+    /// document has no scripting.</summary>
+    public static bool ScriptingEnabledFor(Document? document) =>
+        document is not null && States.TryGetValue(document, out var state) && state.ScriptHost is not null
+        && !document.ActiveSandboxingFlags.Has(SandboxingFlag.Scripts);
+
     /// <summary>Runs the document's written scripts, or null when the document
     /// has no scripting.</summary>
     public DynamicMarkupScriptHost? ScriptHost { get; set; }

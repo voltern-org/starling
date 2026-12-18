@@ -185,7 +185,8 @@ public static class ElementMarkup
             return HtmlTreeBuilder.ParseFragmentForInsertion(markup, context, document, sanitizer, runScripts, allowDeclarativeShadowRoots: false);
         }
 
-        var fragment = HtmlTreeBuilder.ParseFragment(markup, context, document, scriptingEnabled: false, allowDeclarativeShadowRoots: false, allowContentPatching: true);
+        var fragment = HtmlTreeBuilder.ParseFragment(markup, context, document, DynamicMarkupInsertion.ScriptingEnabledFor(context.OwnerDocument),
+            allowDeclarativeShadowRoots: false, allowContentPatching: true);
         foreach (var node in fragment.Descendants())
         {
             if (node is Element { LocalName: "script" } script)

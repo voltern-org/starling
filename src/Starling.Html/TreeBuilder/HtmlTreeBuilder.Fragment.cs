@@ -42,7 +42,8 @@ public sealed partial class HtmlTreeBuilder
     }
 
     private HtmlTreeBuilder(HtmlTokenizer tokenizer, Element fragmentContext, Document fragmentDocument, AdjustedInsertion fragment)
-        : this(tokenizer, fragmentContext, fragmentDocument, errorCounter: null, scriptingEnabled: false)
+        : this(tokenizer, fragmentContext, fragmentDocument, errorCounter: null,
+            scriptingEnabled: DynamicMarkupInsertion.ScriptingEnabledFor(fragmentContext.OwnerDocument))
     {
         _adjusted = fragment;
     }
@@ -83,7 +84,7 @@ public sealed partial class HtmlTreeBuilder
     {
         if (context.Namespace == HtmlNs)
         {
-            tokenizer.SetState(InitialTokenizerStateFor(context.LocalName));
+            tokenizer.SetState(InitialTokenizerStateFor(context.LocalName, DynamicMarkupInsertion.ScriptingEnabledFor(context.OwnerDocument)));
         }
 
         var document = new Document
@@ -307,11 +308,11 @@ public sealed partial class HtmlTreeBuilder
 
         try
         {
-            return host.AttachShadow(new ShadowRootInit
+            return host.AttachDeclarativeShadow(new ShadowRootInit
             {
                 Mode = mode,
                 DelegatesFocus = template.HasAttribute("shadowrootdelegatesfocus"),
-                SlotAssignment = SlotAssignmentMode.Named,
+                SlotAssignment = SlotAssignmentOf(template.GetAttribute("shadowrootslotassignment")),
                 Clonable = template.HasAttribute("shadowrootclonable"),
                 Serializable = template.HasAttribute("shadowrootserializable"),
             });

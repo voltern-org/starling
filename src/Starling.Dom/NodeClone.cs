@@ -63,6 +63,7 @@ public static class NodeClone
                 Clonable = true,
                 Serializable = root.Serializable,
             });
+            shadow.IsDeclarative = root.IsDeclarative;
             CopyChildren(root, shadow);
         }
 

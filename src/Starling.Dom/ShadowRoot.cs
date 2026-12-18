@@ -71,6 +71,11 @@ public sealed class ShadowRoot : DocumentFragment
 
     public bool Serializable { get; }
 
+    /// <summary>DOM "declarative": the HTML parser attached the root from a
+    /// <c>template</c> with <c>shadowrootmode</c>, and no script has taken it
+    /// over with <c>attachShadow()</c>.</summary>
+    public bool IsDeclarative { get; internal set; }
+
     /// <summary>The nodes assigned to <paramref name="slot"/>, in tree order
     /// (DOM §4.2.2.3 "find slottables"). Empty when the slot is not the first
     /// slot of its name in this tree.</summary>

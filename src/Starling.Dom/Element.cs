@@ -185,7 +185,8 @@ public class Element : Node
 
     /// <summary>DOM §4.9 "attach a shadow root". Throws "NotSupportedError"
     /// for an element that cannot be a host or already is one, and for a
-    /// custom element whose definition disables shadow roots.</summary>
+    /// custom element whose definition disables shadow roots. A host with a
+    /// declarative shadow root of the same mode gives that root, emptied.</summary>
     public ShadowRoot AttachShadow(ShadowRootInit init)
     {
         ArgumentNullException.ThrowIfNull(init);
@@ -199,9 +200,20 @@ public class Element : Node
             throw DomException.Create("NotSupportedError", "The custom element definition disables shadow roots.");
         }
 
-        if (ShadowRoot is not null)
+        if (ShadowRoot is { } current)
         {
-            throw DomException.Create("NotSupportedError", "The element already hosts a shadow root.");
+            if (!current.IsDeclarative || current.Mode != init.Mode)
+            {
+                throw DomException.Create("NotSupportedError", "The element already hosts a shadow root.");
+            }
+
+            while (current.FirstChild is { } child)
+            {
+                current.RemoveChild(child);
+            }
+
+            current.IsDeclarative = false;
+            return current;
         }
 
         var shadow = new ShadowRoot(this, init)
@@ -217,6 +229,16 @@ public class Element : Node
             document.RecordSlotAssignmentChange(this);
         }
 
+        return shadow;
+    }
+
+    /// <summary>HTML §13.2.6.4.4, a template start tag with
+    /// <c>shadowrootmode</c>: attaches a shadow root and sets its
+    /// "declarative" flag. The caller checks that this element is not a host.</summary>
+    public ShadowRoot AttachDeclarativeShadow(ShadowRootInit init)
+    {
+        var shadow = AttachShadow(init);
+        shadow.IsDeclarative = true;
         return shadow;
     }
 

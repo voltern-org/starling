@@ -290,11 +290,11 @@ public sealed partial class HtmlTreeBuilder
         {
             try
             {
-                shadow = host.AttachShadow(new ShadowRootInit
+                shadow = host.AttachDeclarativeShadow(new ShadowRootInit
                 {
                     Mode = mode,
                     DelegatesFocus = HasAttribute(start, "shadowrootdelegatesfocus"),
-                    SlotAssignment = SlotAssignmentMode.Named,
+                    SlotAssignment = SlotAssignmentOf(AttributeValue(start, "shadowrootslotassignment")),
                     Clonable = HasAttribute(start, "shadowrootclonable"),
                     Serializable = HasAttribute(start, "shadowrootserializable"),
                 });
@@ -342,18 +342,24 @@ public sealed partial class HtmlTreeBuilder
         return "closed".Equals(value, StringComparison.OrdinalIgnoreCase) ? ShadowRootMode.Closed : null;
     }
 
-    private static bool HasAttribute(StartTagToken start, string name)
+    private static bool HasAttribute(StartTagToken start, string name) => AttributeValue(start, name) is not null;
+
+    private static string? AttributeValue(StartTagToken start, string name)
     {
         foreach (var attribute in start.Attributes)
         {
             if (attribute.Name == name)
             {
-                return true;
+                return attribute.Value;
             }
         }
 
-        return false;
+        return null;
     }
+
+    // The shadowrootslotassignment attribute: only its Manual state changes the default.
+    private static SlotAssignmentMode SlotAssignmentOf(string? value) =>
+        "manual".Equals(value, StringComparison.OrdinalIgnoreCase) ? SlotAssignmentMode.Manual : SlotAssignmentMode.Named;
 
     /// <summary>§13.2.6.4.4 — the "in head" / "in template" &lt;/template&gt;
     /// end-tag steps, shared by every mode that delegates template closing.</summary>

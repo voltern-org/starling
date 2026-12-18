@@ -375,6 +375,7 @@ public static class WindowBinding
             TrustedParserOptions.Install(realm);
             DomParsingBindings.InstallParseHtml(realm);
             DomParsingBindings.InstallPositionalHtml(realm);
+            DomParsingBindings.InstallTemplateFor(realm);
             DomParsingBindings.InstallStreamHtml(realm);
         }
 

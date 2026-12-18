@@ -26,6 +26,18 @@ internal static partial class DomParsingBindings
             return JsValue.Undefined;
         });
 
+    /// <summary>HTML §4.12.3 <c>HTMLTemplateElement.htmlFor</c>, which reflects
+    /// the <c>for</c> attribute of a template that patches content. The WebRef
+    /// snapshot that IdlGen reads does not have the member.</summary>
+    internal static void InstallTemplateFor(JsRealm realm)
+    {
+        var members = new DeclarativeMembers(realm, "HTMLTemplateElement");
+        if (members.Interface("HTMLTemplateElement"))
+        {
+            members.Str("htmlFor", "for");
+        }
+    }
+
     // Each method has a safe form and an Unsafe form, which is a Trusted Types
     // sink. The methods of NonDocumentTypeChildNode use the sink name "Node".
     private static void InstallHtmlMethods(JsRealm realm, (string Name, Position Position)[] methods, int requiredArguments, HtmlMethod method)

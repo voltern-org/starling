@@ -228,7 +228,7 @@ public sealed partial class HtmlTreeBuilder
         // §13.4 step 4: tokenizer state implied by the context element.
         if (contextElement.Namespace == HtmlNs)
         {
-            tokenizer.SetState(InitialTokenizerStateFor(contextElement.LocalName));
+            tokenizer.SetState(InitialTokenizerStateFor(contextElement.LocalName, scriptingEnabled));
         }
 
         tokenizer.Feed(markup);
@@ -302,13 +302,13 @@ public sealed partial class HtmlTreeBuilder
         return null;
     }
 
-    private static TokenizerState InitialTokenizerStateFor(string contextLocalName)
+    private static TokenizerState InitialTokenizerStateFor(string contextLocalName, bool scriptingEnabled)
         => contextLocalName switch
         {
             "title" or "textarea" => TokenizerState.Rcdata,
             "style" or "xmp" or "iframe" or "noembed" or "noframes" => TokenizerState.Rawtext,
             "script" => TokenizerState.ScriptData,
-            "noscript" => TokenizerState.Rawtext,
+            "noscript" when scriptingEnabled => TokenizerState.Rawtext,
             "plaintext" => TokenizerState.Plaintext,
             _ => TokenizerState.Data,
         };
