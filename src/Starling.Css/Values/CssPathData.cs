@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Globalization;
 using System.Text;
 using Starling.Css.Cssom;
+using Starling.Dom.Svg;
 
 namespace Starling.Css.Values;
 
@@ -36,8 +36,7 @@ public static class CssPathData
 
     private static bool Read(string data, List<CssPathSegment> segments)
     {
-        var i = 0;
-        SkipSeparators(data, ref i, allowComma: false);
+        var i = SvgValueParser.SkipWhitespace(data, 0);
         if (i >= data.Length)
         {
             return true;
@@ -60,17 +59,18 @@ public static class CssPathData
             if (count == 0)
             {
                 segments.Add(new CssPathSegment('Z', []));
-                SkipSeparators(data, ref i, allowComma: false);
+                i = SvgValueParser.SkipWhitespace(data, i);
                 continue;
             }
 
             var first = true;
             while (true)
             {
-                SkipSeparators(data, ref i, allowComma: !first);
+                var comma = SkipSeparator(data, ref i, allowComma: !first);
+
                 if (i >= data.Length || !StartsNumber(data[i]))
                 {
-                    if (first)
+                    if (first || comma)
                     {
                         return false;
                     }
@@ -83,11 +83,12 @@ public static class CssPathData
                 {
                     if (a > 0)
                     {
-                        SkipSeparators(data, ref i, allowComma: true);
+                        SkipSeparator(data, ref i, allowComma: true);
                     }
 
                     var isFlag = command is 'A' or 'a' && a is 3 or 4;
-                    if (!(isFlag ? TryReadFlag(data, ref i, out args[a]) : TryReadNumber(data, ref i, out args[a])))
+                    if (!(isFlag ? TryReadFlag(data, ref i, out args[a]) : SvgValueParser.TryReadNumber(data, ref i, out args[a]))
+                        || !float.IsFinite((float)args[a]))
                     {
                         return false;
                     }
@@ -191,17 +192,16 @@ public static class CssPathData
 
     private static bool StartsNumber(char c) => c is (>= '0' and <= '9') or '-' or '+' or '.';
 
-    private static void SkipSeparators(string s, ref int i, bool allowComma)
+    private static bool SkipSeparator(string s, ref int i, bool allowComma)
     {
-        while (i < s.Length && (char.IsWhiteSpace(s[i]) || (allowComma && s[i] == ',')))
+        i = SvgValueParser.SkipWhitespace(s, i);
+        if (allowComma && i < s.Length && s[i] == ',')
         {
-            if (s[i] == ',')
-            {
-                allowComma = false;
-            }
-
-            i++;
+            i = SvgValueParser.SkipWhitespace(s, i + 1);
+            return true;
         }
+
+        return false;
     }
 
     private static bool TryReadFlag(string s, ref int i, out double value)
@@ -214,60 +214,5 @@ public static class CssPathData
 
         value = s[i++] - '0';
         return true;
-    }
-
-    private static bool TryReadNumber(string s, ref int i, out double value)
-    {
-        var start = i;
-        if (i < s.Length && s[i] is '+' or '-')
-        {
-            i++;
-        }
-
-        var digits = 0;
-        while (i < s.Length && char.IsAsciiDigit(s[i]))
-        {
-            i++;
-            digits++;
-        }
-
-        if (i < s.Length && s[i] == '.')
-        {
-            i++;
-            while (i < s.Length && char.IsAsciiDigit(s[i]))
-            {
-                i++;
-                digits++;
-            }
-        }
-
-        if (digits == 0)
-        {
-            value = 0;
-            return false;
-        }
-
-        if (i < s.Length && s[i] is 'e' or 'E')
-        {
-            var mark = i++;
-            if (i < s.Length && s[i] is '+' or '-')
-            {
-                i++;
-            }
-
-            var exponentDigits = 0;
-            while (i < s.Length && char.IsAsciiDigit(s[i]))
-            {
-                i++;
-                exponentDigits++;
-            }
-
-            if (exponentDigits == 0)
-            {
-                i = mark;
-            }
-        }
-
-        return double.TryParse(s.AsSpan(start, i - start), NumberStyles.Float, CultureInfo.InvariantCulture, out value) && double.IsFinite(value);
     }
 }
