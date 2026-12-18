@@ -31,17 +31,30 @@ internal sealed partial class ImageFetcher
     private bool AdvanceImages(double nowMs)
     {
         var changed = false;
+        var svgChanged = false;
         lock (_cacheLock)
         {
             for (var i = _animations.Count - 1; i >= 0; i--)
             {
                 var animation = _animations[i];
-                changed |= animation.Advance(nowMs);
+                if (animation.Advance(nowMs))
+                {
+                    changed = true;
+                    svgChanged |= _entries[animation].Value.Claimants?.Exists(static claimant =>
+                        claimant.TryGetTarget(out var element) && element is Dom.Svg.SvgImageElement { IsConnected: true }) == true;
+                }
+
                 if (animation.Finished)
                 {
                     _animations.RemoveAt(i);
                 }
             }
+        }
+
+        // The inline SVG scene captures its image frames before display list construction.
+        if (svgChanged)
+        {
+            Interlocked.Increment(ref _version);
         }
 
         if (changed)
