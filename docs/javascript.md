@@ -4,6 +4,8 @@ Starling runs the scripts that respond to clicks, update page content and load m
 
 The engine targets the current ECMAScript and ECMA-402 (Intl) drafts and the stage 3 proposals below. Decorators must return `undefined`. Test262 measures conformance to JavaScript language standards. Check web APIs and rendering separately.
 
+Page scripts throw a `ReferenceError` when they read an unbound identifier. To check for a missing global, use `typeof missingName` or `window.missingName`. They return the string `"undefined"` and the value `undefined`, respectively.
+
 ## Features after ES2024
 
 | Feature | Current behavior | Limits |

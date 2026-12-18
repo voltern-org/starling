@@ -139,13 +139,6 @@ internal sealed class StarlingScriptSession : IScriptSession
             _runtime.JoinEventLoop(parent.Root._runtime);
             _consoleSink = (level, message) => parent._consoleSink(level, message);
         }
-        // wp:M3-68 — page JS reads many host globals this engine doesn't
-        // implement yet (and pages routinely probe `someGlobal` directly). Keep
-        // unresolved global reads lenient (yield undefined, the legacy behavior)
-        // for the page realm so a missing host global degrades gracefully instead
-        // of throwing a ReferenceError and breaking the page. (The strict,
-        // spec-correct default stays on for Test262 / the default realm.)
-        _runtime.Realm.ThrowOnUnresolvedGlobalRead = false;
 
         // HR Time 3 §2.1: the wall clock and the monotonic clock count at the
         // same rate. Date.now() therefore advances with the simulated loop clock

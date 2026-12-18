@@ -507,13 +507,9 @@ public sealed partial class JsRealm
     /// "active execution context" TypeError, matching prior behavior.</summary>
     public JsRuntime? OwnerRuntime { get; internal set; }
 
-    /// <summary>wp:M3-68 — §6.2.5.5: reading a bare free identifier that resolves
-    /// to no binding throws a ReferenceError. Default <c>true</c> (spec-correct;
-    /// what Test262 expects). An embedder can set this <c>false</c> so unresolved
-    /// global reads yield <c>undefined</c> instead — used by the browser page
-    /// realm to gracefully degrade host globals it hasn't implemented yet rather
-    /// than crash a page. See also <see cref="LenientGlobalNames"/> for a
-    /// per-name opt-out while the flag stays on.</summary>
+    /// <summary>Unresolved identifier reads throw a ReferenceError by default
+    /// (ECMAScript §6.2.5.5). Set this to <c>false</c> to return <c>undefined</c>
+    /// instead, or use <see cref="LenientGlobalNames"/> for individual names.</summary>
     public bool ThrowOnUnresolvedGlobalRead { get; set; } = true;
 
     /// <summary>wp:M3-68 — names that stay lenient (read → <c>undefined</c>)
