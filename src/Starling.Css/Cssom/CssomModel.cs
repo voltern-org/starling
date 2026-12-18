@@ -2,6 +2,7 @@ using System.Text;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
+using Starling.Css.Tokenizer;
 using Starling.Css.Values;
 
 namespace Starling.Css.Cssom;
@@ -587,7 +588,48 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             return;
         }
 
+        if (IsCustom(key))
+        {
+            if (CustomValueText(stored, declaration.Value) is not { } text)
+            {
+                return;
+            }
+
+            stored = text;
+        }
+
         Set(new Written(declaration, stored));
+    }
+
+    // The text that setProperty stores for a custom property, or null for a
+    // value with a semicolon or `!` outside a block (CSS Variables 1 §2). A
+    // value keeps its text when a semicolon can follow it. One that ends
+    // inside a block, string, comment or escape would take the semicolon in,
+    // so it serializes from its tokens, which ends each of them. The parsed
+    // list serializes as its authored text, and a copy of it as its tokens.
+    private static string? CustomValueText(string value, IReadOnlyList<CssComponentValue> tokens)
+    {
+        var tokenizer = new CssTokenizer(value + ";");
+        var depth = 0;
+        while (true)
+        {
+            var token = tokenizer.NextToken();
+            switch (token.Type)
+            {
+                case CssTokenType.Eof:
+                    return Cascade.ComputedStyle.SerializeCustomProperty([.. tokens]);
+                case CssTokenType.Function or CssTokenType.LeftParen or CssTokenType.LeftSquare or CssTokenType.LeftBrace:
+                    depth++;
+                    break;
+                case CssTokenType.RightParen or CssTokenType.RightSquare or CssTokenType.RightBrace when depth > 0:
+                    depth--;
+                    break;
+                case CssTokenType.Semicolon when depth == 0:
+                    return tokenizer.NextToken().Type == CssTokenType.Eof ? value : null;
+                case CssTokenType.Delim when depth == 0 && token.Delimiter == '!':
+                    return null;
+            }
+        }
     }
 
     // CSSOM §6.6.1 "set a CSS declaration". The new declaration takes the

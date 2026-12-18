@@ -89,7 +89,10 @@ public static class CssValueSerializer
         => function.Values.Any(static v => v is Parser.CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } }
             && ident.Equals("from", StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>Canonicalize a property value, or null if it is invalid.</summary>
+    /// <summary>Canonicalize a property value, or null if it is invalid. A
+    /// semicolon or <c>!</c> outside a block makes the value invalid (CSS
+    /// Syntax 3 §5.4.6). A block that the value leaves open ends with the
+    /// value (CSS Syntax 3 §5.4.8), so the result closes it.</summary>
     public static string? Canonicalize(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -97,14 +100,38 @@ public static class CssValueSerializer
         var sb = new StringBuilder(Math.Min(value.Length, 4096));
         var any = false;
         var pendingWhitespace = false;
+        var depth = 0;
 
         while (true)
         {
             var t = tokenizer.NextToken();
             switch (t.Type)
             {
+                case CssTokenType.Function or CssTokenType.LeftParen or CssTokenType.LeftSquare or CssTokenType.LeftBrace:
+                    depth++;
+                    break;
+                case CssTokenType.RightParen or CssTokenType.RightSquare or CssTokenType.RightBrace when depth > 0:
+                    depth--;
+                    break;
+            }
+
+            switch (t.Type)
+            {
                 case CssTokenType.Eof:
-                    return any ? sb.ToString() : null;
+                    if (!any)
+                    {
+                        return null;
+                    }
+
+                    if (depth > 0)
+                    {
+                        AppendOpenBlockEnds(sb, value);
+                    }
+
+                    return sb.ToString();
+                case CssTokenType.Semicolon when depth == 0:
+                case CssTokenType.Delim when depth == 0 && t.Delimiter == '!':
+                    return null;
                 case CssTokenType.Whitespace:
                     if (any)
                     {
@@ -137,6 +164,39 @@ public static class CssValueSerializer
                     }
                     AppendToken(sb, t, custom: false);
                     any = true;
+                    break;
+            }
+        }
+    }
+
+    // The end brackets of the blocks that the value leaves open, innermost first.
+    private static void AppendOpenBlockEnds(StringBuilder sb, string value)
+    {
+        var tokenizer = new CssTokenizer(value);
+        var ends = new Stack<char>();
+        while (true)
+        {
+            var t = tokenizer.NextToken();
+            switch (t.Type)
+            {
+                case CssTokenType.Eof:
+                    while (ends.TryPop(out var end))
+                    {
+                        sb.Append(end);
+                    }
+
+                    return;
+                case CssTokenType.Function or CssTokenType.LeftParen:
+                    ends.Push(')');
+                    break;
+                case CssTokenType.LeftSquare:
+                    ends.Push(']');
+                    break;
+                case CssTokenType.LeftBrace:
+                    ends.Push('}');
+                    break;
+                case CssTokenType.RightParen or CssTokenType.RightSquare or CssTokenType.RightBrace when ends.Count > 0:
+                    ends.Pop();
                     break;
             }
         }

@@ -60,9 +60,8 @@ internal static class ShorthandSerializer
             "animation" => Layers(v, Animation, "none"),
             "grid-row" or "grid-column" => GridLines(v[0], v[1]),
             "grid-area" => GridArea(v),
-            "grid-template" or "grid" => v[2] == "none"
-                ? v[0] == "none" && v[1] == "none" ? "none" : $"{v[0]} / {v[1]}"
-                : string.Empty,
+            "grid-template" => GridTemplate(v[0], v[1], v[2]),
+            "grid" => Grid(v),
             "scroll-timeline" or "view-timeline" => v[1] == "block" ? v[0] : $"{v[0]} {v[1]}",
             "container" => v[1] == "normal" ? v[0] : $"{v[0]} / {v[1]}",
             "marker" => v[0] == v[1] && v[0] == v[2] ? v[0] : string.Empty,
@@ -329,18 +328,57 @@ internal static class ShorthandSerializer
         return string.Join(", ", layers);
     }
 
-    // Longhand order: image, mode, position, size, repeat, origin, clip, composite.
-    private static string Mask(string[] v)
+    private static string GridTemplate(string rows, string columns, string areas) => areas == "none"
+        ? rows == "none" && columns == "none" ? "none" : $"{rows} / {columns}"
+        : string.Empty;
+
+    // Longhand order: template rows, template columns, template areas, auto
+    // flow, auto rows, auto columns. CSS Grid 2 §7.8: a grid value sets the
+    // explicit grid, or one axis of it with auto-flow for the other axis.
+    private static string Grid(string[] v)
     {
-        if (v[0] == "none")
+        var (rows, columns, flow, autoRows, autoColumns) = (v[0], v[1], v[3], v[4], v[5]);
+        if (flow == "row" && autoRows == "auto" && autoColumns == "auto")
         {
-            return "none";
+            return GridTemplate(rows, columns, v[2]);
         }
 
-        var parts = new List<string> { v[0] };
-        if (v[2] is not ("0% 0%" or "left top"))
+        if (v[2] != "none")
         {
-            parts.Add(v[3] == "auto" ? v[2] : $"{v[2]} / {v[3]}");
+            return string.Empty;
+        }
+
+        var dense = flow is "dense" or "row dense" or "column dense" ? " dense" : string.Empty;
+        if (flow is "column" or "column dense")
+        {
+            return columns == "none" && autoRows == "auto"
+                ? $"{rows} / auto-flow{dense}{(autoColumns == "auto" ? string.Empty : $" {autoColumns}")}"
+                : string.Empty;
+        }
+
+        return rows == "none" && autoColumns == "auto"
+            ? $"auto-flow{dense}{(autoRows == "auto" ? string.Empty : $" {autoRows}")} / {columns}"
+            : string.Empty;
+    }
+
+    // Longhand order: image, mode, position, size, repeat, origin, clip,
+    // composite. A size follows a position, so a size without an authored
+    // position takes the initial one.
+    private static string Mask(string[] v)
+    {
+        var parts = new List<string>();
+        if (v[0] != "none")
+        {
+            parts.Add(v[0]);
+        }
+
+        if (v[3] != "auto")
+        {
+            parts.Add($"{v[2]} / {v[3]}");
+        }
+        else if (v[2] is not ("0% 0%" or "left top"))
+        {
+            parts.Add(v[2]);
         }
 
         foreach (var (component, initial) in new[] { (v[4], "repeat"), (v[5], "border-box"), (v[6], "border-box"), (v[7], "add"), (v[1], "match-source") })
@@ -351,7 +389,7 @@ internal static class ShorthandSerializer
             }
         }
 
-        return string.Join(' ', parts);
+        return parts.Count == 0 ? "none" : string.Join(' ', parts);
     }
 
     // Longhand order: property, duration, timing function, delay.

@@ -2123,13 +2123,51 @@ public static partial class PropertyRegistry
         }
     }
 
+    // CSS Grid 2 §7.8: grid sets the explicit grid from a grid-template value,
+    // or one axis of it with auto-flow for the other axis. It resets the
+    // implicit grid properties that its value leaves out.
     private static IEnumerable<PropertyDeclaration> ExpandGrid(List<CssValue> values, bool important)
     {
-        // TODO(lane-B): Full grid shorthand parsing — for now route as grid-template.
-        foreach (var item in ExpandGridTemplate(values, important))
+        var (before, after) = SplitOnSlash(values);
+        var rowFlow = before.Exists(IsAutoFlow);
+        if (!rowFlow && after?.Exists(IsAutoFlow) != true)
         {
-            yield return item;
+            foreach (var item in ExpandGridTemplate(values, important))
+            {
+                yield return item;
+            }
+
+            yield return new PropertyDeclaration(PropertyId.GridAutoFlow, new CssKeyword("row"), important);
+            yield return new PropertyDeclaration(PropertyId.GridAutoRows, new CssKeyword("auto"), important);
+            yield return new PropertyDeclaration(PropertyId.GridAutoColumns, new CssKeyword("auto"), important);
+            yield break;
         }
+
+        // The grammar gives the auto-flow side a slash and a track list on the other side.
+        var flowSide = rowFlow ? before : after!;
+        var tracks = Join(rowFlow ? after! : before);
+        var dense = flowSide.Exists(static value => value is CssKeyword { Name: "dense" });
+        var direction = new CssKeyword(rowFlow ? "row" : "column");
+        var sizes = Join(flowSide.FindAll(static value => !IsAutoFlow(value) && value is not CssKeyword { Name: "dense" }));
+        var none = new CssKeyword("none");
+        var auto = new CssKeyword("auto");
+
+        yield return new PropertyDeclaration(PropertyId.GridTemplateAreas, none, important);
+        yield return new PropertyDeclaration(PropertyId.GridTemplateRows, rowFlow ? none : tracks, important);
+        yield return new PropertyDeclaration(PropertyId.GridTemplateColumns, rowFlow ? tracks : none, important);
+        yield return new PropertyDeclaration(
+            PropertyId.GridAutoFlow, dense ? new CssValueList([direction, new CssKeyword("dense")]) : direction, important);
+        yield return new PropertyDeclaration(PropertyId.GridAutoRows, rowFlow ? sizes : auto, important);
+        yield return new PropertyDeclaration(PropertyId.GridAutoColumns, rowFlow ? auto : sizes, important);
+
+        static bool IsAutoFlow(CssValue value) => value is CssKeyword { Name: "auto-flow" };
+
+        static CssValue Join(List<CssValue> list) => list.Count switch
+        {
+            0 => new CssKeyword("auto"),
+            1 => list[0],
+            _ => new CssValueList(list),
+        };
     }
 
     private static IEnumerable<PropertyDeclaration> ExpandBorderSide(
@@ -2618,7 +2656,11 @@ public static partial class PropertyRegistry
         ["grid-column-gap"] = [PropertyId.ColumnGap],
         ["container"] = [PropertyId.ContainerName, PropertyId.ContainerType],
         ["grid-template"] = [PropertyId.GridTemplateRows, PropertyId.GridTemplateColumns, PropertyId.GridTemplateAreas],
-        ["grid"] = [PropertyId.GridTemplateRows, PropertyId.GridTemplateColumns, PropertyId.GridTemplateAreas],
+        ["grid"] =
+        [
+            PropertyId.GridTemplateRows, PropertyId.GridTemplateColumns, PropertyId.GridTemplateAreas,
+            PropertyId.GridAutoFlow, PropertyId.GridAutoRows, PropertyId.GridAutoColumns,
+        ],
         ["grid-column"] = [PropertyId.GridColumnStart, PropertyId.GridColumnEnd],
         ["grid-row"] = [PropertyId.GridRowStart, PropertyId.GridRowEnd],
         ["grid-area"] = [PropertyId.GridRowStart, PropertyId.GridColumnStart, PropertyId.GridRowEnd, PropertyId.GridColumnEnd],
@@ -2692,7 +2734,7 @@ public static partial class PropertyRegistry
     private static readonly FrozenSet<string> LegacyShorthands =
         new[]
         {
-            "grid", "grid-gap", "grid-row-gap", "grid-column-gap", "-webkit-mask",
+            "grid-gap", "grid-row-gap", "grid-column-gap", "-webkit-mask",
             "page-break-before", "page-break-after", "page-break-inside",
         }.ToFrozenSet(StringComparer.Ordinal);
 
