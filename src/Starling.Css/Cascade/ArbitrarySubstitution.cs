@@ -26,7 +26,9 @@ internal static class ArbitrarySubstitution
     // CSS Values 5 appendix A "Safely Handling Overly-Long Substitution": a
     // limit on what the functions of one value expand into, so that custom
     // properties which each read the one before twice cannot take memory
-    // without bound. The length of a value is about its length as text.
+    // without bound. The length of a value is about its length as text. A
+    // result that nests deeper than the parser allows is over the limit too,
+    // as the code that reads a value recurses into it.
     private const int MaxSubstitutedLength = 2 * 1024 * 1024;
 
     // Animation frames parse apart from the cascade: their values change every frame and would
@@ -145,17 +147,19 @@ internal static class ArbitrarySubstitution
         where TLookup : ICustomPropertyLookup
     {
         var budget = MaxSubstitutedLength;
-        return TrySubstitute(values, customProperties, element, output, ref budget);
+        return TrySubstitute(values, customProperties, element, output, ref budget, depth: 0);
     }
 
     // budget is the length that the result can still take. It is negative
-    // after a failure only when the result went over the limit.
+    // after a failure only when the result went over the limit. depth is the
+    // number of functions and blocks around the values in the result.
     private static bool TrySubstitute<TLookup>(
         IReadOnlyList<CssComponentValue> values,
         TLookup customProperties,
         Element element,
         List<CssComponentValue> output,
-        ref int budget)
+        ref int budget,
+        int depth)
         where TLookup : ICustomPropertyLookup
     {
         for (var i = 0; i < values.Count; i++)
@@ -163,7 +167,7 @@ internal static class ArbitrarySubstitution
             switch (values[i])
             {
                 case CssFunction function when CssValueParser.IsSubstitutionFunction(function.Name):
-                    if (!TrySubstituteReference(function, customProperties, element, output, ref budget))
+                    if (!TrySubstituteReference(function, customProperties, element, output, ref budget, depth))
                     {
                         return false;
                     }
@@ -172,9 +176,9 @@ internal static class ArbitrarySubstitution
 
                 case CssFunction function when CssValueParser.ContainsSubstitutionFunction(function.Values):
                     {
-                        budget -= function.Name.Length + 2;
+                        budget = depth < CssParser.MaxNestingDepth ? budget - function.Name.Length - 2 : -1;
                         var arguments = new List<CssComponentValue>(function.Values.Count);
-                        if (budget < 0 || !TrySubstitute(function.Values, customProperties, element, arguments, ref budget))
+                        if (budget < 0 || !TrySubstitute(function.Values, customProperties, element, arguments, ref budget, depth + 1))
                         {
                             return false;
                         }
@@ -185,9 +189,9 @@ internal static class ArbitrarySubstitution
 
                 case CssSimpleBlock block when CssValueParser.ContainsSubstitutionFunction(block.Values):
                     {
-                        budget -= 2;
+                        budget = depth < CssParser.MaxNestingDepth ? budget - 2 : -1;
                         var contents = new List<CssComponentValue>(block.Values.Count);
-                        if (budget < 0 || !TrySubstitute(block.Values, customProperties, element, contents, ref budget))
+                        if (budget < 0 || !TrySubstitute(block.Values, customProperties, element, contents, ref budget, depth + 1))
                         {
                             return false;
                         }
@@ -197,7 +201,7 @@ internal static class ArbitrarySubstitution
                     }
 
                 default:
-                    if (!TryCharge(values[i], ref budget))
+                    if (!TryCharge(values[i], ref budget, depth))
                     {
                         return false;
                     }
@@ -213,7 +217,7 @@ internal static class ArbitrarySubstitution
     // Takes the length of value from budget. The walk ends when the budget
     // does, so a value that shares its parts many times costs no more than
     // the limit to measure.
-    private static bool TryCharge(CssComponentValue value, ref int budget)
+    private static bool TryCharge(CssComponentValue value, ref int budget, int depth)
     {
         switch (value)
         {
@@ -221,22 +225,22 @@ internal static class ArbitrarySubstitution
                 budget -= 1 + token.Token.Value.Length;
                 return budget >= 0;
             case CssFunction function:
-                budget -= function.Name.Length + 2;
-                return budget >= 0 && TryCharge(function.Values, ref budget);
+                budget = depth < CssParser.MaxNestingDepth ? budget - function.Name.Length - 2 : -1;
+                return budget >= 0 && TryCharge(function.Values, ref budget, depth + 1);
             case CssSimpleBlock block:
-                budget -= 2;
-                return budget >= 0 && TryCharge(block.Values, ref budget);
+                budget = depth < CssParser.MaxNestingDepth ? budget - 2 : -1;
+                return budget >= 0 && TryCharge(block.Values, ref budget, depth + 1);
             default:
                 budget--;
                 return budget >= 0;
         }
     }
 
-    private static bool TryCharge(IReadOnlyList<CssComponentValue> values, ref int budget)
+    private static bool TryCharge(IReadOnlyList<CssComponentValue> values, ref int budget, int depth)
     {
         for (var i = 0; i < values.Count; i++)
         {
-            if (!TryCharge(values[i], ref budget))
+            if (!TryCharge(values[i], ref budget, depth))
             {
                 return false;
             }
@@ -250,12 +254,13 @@ internal static class ArbitrarySubstitution
         TLookup customProperties,
         Element element,
         List<CssComponentValue> output,
-        ref int budget)
+        ref int budget,
+        int depth)
         where TLookup : ICustomPropertyLookup
     {
         var start = output.Count;
         var budgetAtStart = budget;
-        if (TrySubstituteValue(reference, customProperties, element, output, ref budget))
+        if (TrySubstituteValue(reference, customProperties, element, output, ref budget, depth))
         {
             return true;
         }
@@ -291,7 +296,7 @@ internal static class ArbitrarySubstitution
             fallback.Add(reference.Values[i]);
         }
 
-        return TrySubstitute(fallback, customProperties, element, output, ref budget);
+        return TrySubstitute(fallback, customProperties, element, output, ref budget, depth);
     }
 
     private static bool TrySubstituteValue<TLookup>(
@@ -299,14 +304,15 @@ internal static class ArbitrarySubstitution
         TLookup customProperties,
         Element element,
         List<CssComponentValue> output,
-        ref int budget)
+        ref int budget,
+        int depth)
         where TLookup : ICustomPropertyLookup
     {
         if (reference.Name.Equals("var", StringComparison.OrdinalIgnoreCase))
         {
             return FirstIdent(reference.Values) is { } name
                 && customProperties.TryGetValue(name, out var value)
-                && TrySubstitute(value, customProperties, element, output, ref budget);
+                && TrySubstitute(value, customProperties, element, output, ref budget, depth);
         }
 
         if (reference.Name.Equals("attr", StringComparison.OrdinalIgnoreCase))
@@ -321,7 +327,7 @@ internal static class ArbitrarySubstitution
 
             for (var i = start; i < output.Count; i++)
             {
-                if (!TryCharge(output[i], ref budget))
+                if (!TryCharge(output[i], ref budget, depth))
                 {
                     return false;
                 }
@@ -332,7 +338,7 @@ internal static class ArbitrarySubstitution
 
         return CssValueParser.Parse([reference]) is CssEnvReference env
             && EnvironmentVariables.TryGetValue(env, out var envValue)
-            && TrySubstitute(envValue, customProperties, element, output, ref budget);
+            && TrySubstitute(envValue, customProperties, element, output, ref budget, depth);
     }
 
     // CSS Values 5 §8.7.1: an untyped attr() is the attribute as a string; a

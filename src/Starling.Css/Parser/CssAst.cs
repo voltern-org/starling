@@ -74,6 +74,7 @@ public sealed class SourcedComponentValues : IReadOnlyList<CssComponentValue>
     private readonly IReadOnlyList<CssComponentValue> values;
     private Func<string>? _build;
     private string? _text;
+    private readonly int _pendingTextDepth;
 
     public SourcedComponentValues(IReadOnlyList<CssComponentValue> values, string text)
     {
@@ -89,6 +90,15 @@ public sealed class SourcedComponentValues : IReadOnlyList<CssComponentValue>
 
     /// <summary>The base URL of the style sheet that declared the value; null for the document's.</summary>
     internal Starling.Url.Url? BaseUrl { get; init; }
+
+    /// <summary>The number of values, this one included, whose text the
+    /// first read of <see cref="Text"/> builds one inside the other; 0 once
+    /// the text exists.</summary>
+    internal int PendingTextDepth
+    {
+        get => _text is null ? _pendingTextDepth : 0;
+        init => _pendingTextDepth = value;
+    }
 
     public string Text
     {

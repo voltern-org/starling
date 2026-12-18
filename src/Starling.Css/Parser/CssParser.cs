@@ -10,7 +10,7 @@ public sealed class CssParser
     private readonly string _source;
     // The consumers of the parsed tree recurse into it. Past this depth a
     // block or function stays a run of tokens, and a rule has no contents.
-    private const int MaxNestingDepth = 128;
+    internal const int MaxNestingDepth = 128;
 
     private int _position;
     private int _declarationCount;

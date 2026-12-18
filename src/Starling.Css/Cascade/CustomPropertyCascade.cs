@@ -83,7 +83,8 @@ internal static class CustomPropertyCascade
             // CSS Variables 1 §3.3: a property on a reference cycle is invalid
             // at computed-value time. An inherited value holds no reference, so
             // every cycle runs through the element's own declarations.
-            foreach (var name in FindCyclicProperties(own, unresolved))
+            var order = new List<string>(unresolved.Count);
+            foreach (var name in FindCyclicProperties(own, unresolved, unresolved, order))
             {
                 registrations.TryGetValue(name, out var registration);
                 own[name] = InvalidAtComputedValueTime(name, registration, inherited);
@@ -91,7 +92,7 @@ internal static class CustomPropertyCascade
             }
 
             var resolver = new Resolver(inherited, inherited, own, unresolved, registrations, element);
-            foreach (var name in declared.Keys)
+            foreach (var name in order)
             {
                 resolver.Resolve(name);
             }
@@ -138,14 +139,20 @@ internal static class CustomPropertyCascade
 
         own[name] = value;
         unresolved.Add(name);
-        foreach (var cyclic in FindCyclicProperties(own, unresolved))
+        var order = new List<string>();
+        foreach (var cyclic in FindCyclicProperties(own, unresolved, [name], order))
         {
             registrations.TryGetValue(cyclic, out var registration);
             own[cyclic] = InvalidAtComputedValueTime(cyclic, registration, inherited);
             unresolved.Remove(cyclic);
         }
 
-        new Resolver(computed, inherited, own, unresolved, registrations, element).Resolve(name);
+        var resolver = new Resolver(computed, inherited, own, unresolved, registrations, element);
+        foreach (var reached in order)
+        {
+            resolver.Resolve(reached);
+        }
+
         return own[name];
     }
 
@@ -290,52 +297,82 @@ internal static class CustomPropertyCascade
     /// <summary>The names among <paramref name="candidates"/> that lie on a
     /// reference cycle: the strongly connected components with more than one
     /// member, and the properties that reference themselves.</summary>
+    // The candidates on a reference cycle that the roots reach. `order` takes
+    // the other candidates that the roots reach, each after the candidates
+    // it references, so resolution in that order starts no other resolution.
+    // The search keeps its own stack: a chain of references can be longer
+    // than the call stack allows.
     private static List<string> FindCyclicProperties(
         Dictionary<string, IReadOnlyList<CssComponentValue>?> own,
-        HashSet<string> candidates)
+        HashSet<string> candidates,
+        IEnumerable<string> roots,
+        List<string> order)
     {
-        var edges = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var name in candidates)
-        {
-            var references = new HashSet<string>(StringComparer.Ordinal);
-            CollectVarReferences(own[name]!, references);
-            references.IntersectWith(candidates);
-            edges[name] = [.. references];
-        }
-
+        var edges = new Dictionary<string, string[]>(StringComparer.Ordinal);
         var cyclic = new List<string>();
         var index = new Dictionary<string, int>(StringComparer.Ordinal);
         var lowLink = new Dictionary<string, int>(StringComparer.Ordinal);
         var stack = new Stack<string>();
         var onStack = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var name in candidates)
+        var walk = new Stack<(string Node, int Next)>();
+        foreach (var root in roots)
         {
-            if (!index.ContainsKey(name))
+            if (index.ContainsKey(root))
             {
-                Visit(name);
+                continue;
+            }
+
+            Enter(root);
+            while (walk.Count > 0)
+            {
+                var (node, next) = walk.Pop();
+                var references = edges[node];
+                var entered = false;
+                for (; next < references.Length && !entered; next++)
+                {
+                    var reference = references[next];
+                    if (!index.ContainsKey(reference))
+                    {
+                        walk.Push((node, next + 1));
+                        Enter(reference);
+                        entered = true;
+                    }
+                    else if (onStack.Contains(reference))
+                    {
+                        lowLink[node] = Math.Min(lowLink[node], index[reference]);
+                    }
+                }
+
+                if (entered)
+                {
+                    continue;
+                }
+
+                Leave(node, references);
+                if (walk.Count > 0)
+                {
+                    var parent = walk.Peek().Node;
+                    lowLink[parent] = Math.Min(lowLink[parent], lowLink[node]);
+                }
             }
         }
 
         return cyclic;
 
-        void Visit(string node)
+        void Enter(string node)
         {
             index[node] = lowLink[node] = index.Count;
             stack.Push(node);
             onStack.Add(node);
-            foreach (var next in edges[node])
-            {
-                if (!index.ContainsKey(next))
-                {
-                    Visit(next);
-                    lowLink[node] = Math.Min(lowLink[node], lowLink[next]);
-                }
-                else if (onStack.Contains(next))
-                {
-                    lowLink[node] = Math.Min(lowLink[node], index[next]);
-                }
-            }
+            var references = new HashSet<string>(StringComparer.Ordinal);
+            CollectVarReferences(own[node]!, references);
+            references.IntersectWith(candidates);
+            edges[node] = [.. references];
+            walk.Push((node, 0));
+        }
 
+        void Leave(string node, string[] references)
+        {
             if (lowLink[node] != index[node])
             {
                 return;
@@ -351,9 +388,13 @@ internal static class CustomPropertyCascade
             }
             while (!string.Equals(member, node, StringComparison.Ordinal));
 
-            if (component.Count > 1 || edges[node].Contains(node))
+            if (component.Count > 1 || references.Contains(node))
             {
                 cyclic.AddRange(component);
+            }
+            else
+            {
+                order.Add(node);
             }
         }
     }
@@ -449,15 +490,35 @@ internal static class CustomPropertyCascade
             var names = new HashSet<string>(StringComparer.Ordinal);
             CollectVarReferences(declared, names);
             var referenced = new Dictionary<string, IReadOnlyList<CssComponentValue>?>(names.Count, StringComparer.Ordinal);
+            var pending = 0;
             foreach (var name in names)
             {
                 referenced[name] = TryGetValue(name, out var value) ? value : null;
+                if (value is SourcedComponentValues reference)
+                {
+                    pending = Math.Max(pending, reference.PendingTextDepth);
+                }
             }
 
-            return new SourcedComponentValues(
+            var result = new SourcedComponentValues(
                 substituted,
-                () => SubstitutionText.Substitute(sourced.Text, referenced) ?? ComputedStyle.SerializeCustomProperty(substituted));
+                () => SubstitutionText.Substitute(sourced.Text, referenced) ?? ComputedStyle.SerializeCustomProperty(substituted))
+            {
+                PendingTextDepth = pending + 1,
+            };
+
+            // The text of a value builds from the texts of the values it
+            // reads. A long chain builds its text here in parts, so the first
+            // read of the last value does not recurse through the chain.
+            if (result.PendingTextDepth >= MaxPendingTextDepth)
+            {
+                _ = result.Text;
+            }
+
+            return result;
         }
+
+        private const int MaxPendingTextDepth = 64;
 
         public bool TryGetValue(string name, [MaybeNullWhen(false)] out IReadOnlyList<CssComponentValue> value)
         {
