@@ -484,12 +484,14 @@ public static class WindowBinding
     // selector, or names a pseudo-element without a computed style here, has
     // no declarations. The legacy one-colon form names the CSS 2
     // pseudo-elements only.
-    private static ComputedStyleDeclaration ComputedStyle(JsRealm realm, Element element, string pseudoElement)
+    internal static ComputedStyleDeclaration ComputedStyle(JsRealm realm, Element element, string pseudoElement)
     {
-        var host = LayoutHostForRealm(realm);
         if (!pseudoElement.StartsWith(':'))
         {
-            return new ComputedStyleDeclaration(name => host?.GetComputedProperty(element, name) ?? string.Empty);
+            return new ComputedStyleDeclaration(
+                () => HasComputedStyle(realm, element),
+                name => StyleHost(realm, element)?.GetComputedProperty(element, name) ?? string.Empty,
+                () => StyleHost(realm, element)?.GetComputedCustomPropertyNames(element) ?? []);
         }
 
         // The tokenizer resolves escapes, so `:bef\ore` names ::before.
@@ -509,7 +511,49 @@ public static class WindowBinding
         }
 
         var cssName = kind.ToCssName();
-        return new ComputedStyleDeclaration(property => host?.GetComputedPseudoProperty(element, cssName, property) ?? string.Empty);
+        return new ComputedStyleDeclaration(
+            () => HasComputedStyle(realm, element),
+            property => StyleHost(realm, element)?.GetComputedPseudoProperty(element, cssName, property) ?? string.Empty,
+            () => []);
+    }
+
+    // The layout of the element's own document computes its style, also for a
+    // call from the window of another document.
+    private static ILayoutHost? StyleHost(JsRealm realm, Element element) =>
+        element.OwnerDocument is { } document && !ReferenceEquals(document, AssociatedDocument(realm))
+            ? LayoutHostForDocument(document)
+            : LayoutHostForRealm(realm);
+
+    // CSSOM §9 getComputedStyle step 5: an element has a computed style when
+    // it is in the flat tree of a document with a browsing context, and each
+    // container of that browsing context is being rendered.
+    private static bool HasComputedStyle(JsRealm realm, Element element)
+    {
+        if (element.OwnerDocument is not { } document || !FlatTree.Contains(element))
+        {
+            return false;
+        }
+
+        while (true)
+        {
+            if (ActiveRealm(document) is null && IFrameBinding.WindowForDocument(realm, document) is null)
+            {
+                return false;
+            }
+
+            if (Hosting.FrameContext.FrameOf(document) is not { } frame)
+            {
+                return true;
+            }
+
+            if (frame.OwnerDocument is not { } container || ReferenceEquals(container, document)
+                || LayoutHostForDocument(container) is not { } layout || !layout.TryGetBoundingClientRect(frame, out _))
+            {
+                return false;
+            }
+
+            document = container;
+        }
     }
 
     /// <summary>Build (or return cached) Location object for a document. The

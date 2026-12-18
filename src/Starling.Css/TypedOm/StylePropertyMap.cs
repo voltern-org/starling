@@ -26,17 +26,9 @@ public class StylePropertyMapReadOnly
     private static readonly ConditionalWeakTable<Element, StylePropertyMap> Inline = [];
     private static readonly ConditionalWeakTable<CssomStyleRule, StylePropertyMap> Rules = [];
 
-    private readonly Func<IEnumerable<string>> _customPropertyNames;
-
     private protected StylePropertyMapReadOnly(CssStyleDeclaration declarations)
-        : this(declarations, () => [])
-    {
-    }
-
-    private StylePropertyMapReadOnly(CssStyleDeclaration declarations, Func<IEnumerable<string>> customPropertyNames)
     {
         Declarations = declarations;
-        _customPropertyNames = customPropertyNames;
     }
 
     private protected CssStyleDeclaration Declarations { get; }
@@ -49,11 +41,8 @@ public class StylePropertyMapReadOnly
     public static StylePropertyMap ForRule(CssomStyleRule rule) =>
         Rules.GetValue(rule, r => new StylePropertyMap(r.Style));
 
-    /// <summary>A read-only map of computed values. A computed declaration lists
-    /// only longhands, so <paramref name="customPropertyNames"/> supplies the custom
-    /// properties to iterate; it is read on each iteration.</summary>
-    public static StylePropertyMapReadOnly ForComputedStyle(ComputedStyleDeclaration computed, Func<IEnumerable<string>> customPropertyNames) =>
-        new(computed, customPropertyNames);
+    /// <summary>A read-only map of computed values.</summary>
+    public static StylePropertyMapReadOnly ForComputedStyle(ComputedStyleDeclaration computed) => new(computed);
 
     /// <summary>The first iteration of the property, or null when it has no value.</summary>
     /// <exception cref="CssTypeError">The name is not a CSS property.</exception>
@@ -83,14 +72,6 @@ public class StylePropertyMapReadOnly
         {
             string name = Declarations.ItemName(i);
             if (name.Length != 0 && Declarations.GetPropertyValue(name).Length != 0)
-            {
-                names.Add(name);
-            }
-        }
-
-        foreach (string name in _customPropertyNames())
-        {
-            if (CssValueSource.IsCustom(name) && Declarations.GetPropertyValue(name).Length != 0)
             {
                 names.Add(name);
             }

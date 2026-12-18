@@ -42,6 +42,45 @@ public static class FlatTree
         return new FlatChildren(parent.FirstChild, assigned: null);
     }
 
+    /// <summary>True when <paramref name="element"/> is in the flat tree of a
+    /// document: it is connected, no ancestor is a child of a shadow host that
+    /// no slot takes, and no ancestor is fallback content of a slot that has
+    /// assigned nodes.</summary>
+    public static bool Contains(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        if (!element.IsConnected)
+        {
+            return false;
+        }
+
+        Node node = element;
+        while (node.ParentNode is { } parent)
+        {
+            switch (parent)
+            {
+                case ShadowRoot shadow:
+                    node = shadow.Host;
+                    break;
+                case Element { ShadowRoot: { } shadow }:
+                    if (shadow.AssignedSlot(node) is not { } assignedSlot)
+                    {
+                        return false;
+                    }
+
+                    node = assignedSlot;
+                    break;
+                case Element slot when IsSlotElement(slot) && slot.GetRootNode(default) is ShadowRoot root && root.AssignedNodes(slot).Count > 0:
+                    return false;
+                default:
+                    node = parent;
+                    break;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>The element whose computed style <paramref name="element"/>
     /// inherits from: the host for a child of a shadow root, the assigned slot
     /// for a child of a host, else the parent element. A child of a host that

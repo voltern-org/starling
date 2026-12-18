@@ -204,26 +204,28 @@ public sealed class InlineStyleDeclaration(Element element) : CssStyleProperties
 /// getComputedStyle). It lists every longhand and cannot be modified.</summary>
 public sealed class ComputedStyleDeclaration : CssStyleProperties
 {
+    private readonly Func<bool> _hasStyle;
     private readonly Func<string, string> _resolve;
-    private readonly IReadOnlyList<string> _longhands;
+    private readonly Func<IReadOnlyCollection<string>> _customPropertyNames;
 
     /// <summary>The style that <paramref name="resolve"/> reads.</summary>
+    /// <param name="hasStyle">False while the element has no computed style,
+    /// as for an element that is not rendered. The declaration then has no
+    /// declarations.</param>
     /// <param name="resolve">The resolved value of a longhand or custom
     /// property, by name; empty when the property has none.</param>
-    public ComputedStyleDeclaration(Func<string, string> resolve)
-        : this(resolve, PropertyRegistry.LonghandNames)
+    /// <param name="customPropertyNames">The custom properties that have a
+    /// computed value. The declaration lists them after the longhands.</param>
+    public ComputedStyleDeclaration(Func<bool> hasStyle, Func<string, string> resolve, Func<IReadOnlyCollection<string>> customPropertyNames)
     {
-    }
-
-    private ComputedStyleDeclaration(Func<string, string> resolve, IReadOnlyList<string> longhands)
-    {
+        _hasStyle = hasStyle;
         _resolve = resolve;
-        _longhands = longhands;
+        _customPropertyNames = customPropertyNames;
     }
 
     /// <summary>The declaration of a pseudo-element that does not exist: it
     /// has no declarations.</summary>
-    public static ComputedStyleDeclaration Empty() => new(_ => string.Empty, []);
+    public static ComputedStyleDeclaration Empty() => new(() => false, _ => string.Empty, () => []);
 
     public override string CssText
     {
@@ -231,13 +233,31 @@ public sealed class ComputedStyleDeclaration : CssStyleProperties
         set => throw ReadOnly();
     }
 
-    public override int Count => _longhands.Count;
+    public override int Count => _hasStyle() ? PropertyRegistry.LonghandNames.Count + _customPropertyNames().Count : 0;
 
-    public override string ItemName(int index) =>
-        index >= 0 && index < _longhands.Count ? _longhands[index] : string.Empty;
+    public override string ItemName(int index)
+    {
+        if (index < 0 || !_hasStyle())
+        {
+            return string.Empty;
+        }
+
+        var longhands = PropertyRegistry.LonghandNames;
+        if (index < longhands.Count)
+        {
+            return longhands[index];
+        }
+
+        return _customPropertyNames().ElementAtOrDefault(index - longhands.Count) ?? string.Empty;
+    }
 
     public override string GetPropertyValue(string property)
     {
+        if (!_hasStyle())
+        {
+            return string.Empty;
+        }
+
         if (property.StartsWith("--", StringComparison.Ordinal))
         {
             return _resolve(property);

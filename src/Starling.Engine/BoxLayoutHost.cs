@@ -47,6 +47,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // The second and later boxes of an element whose inline box splits around
     // a block-level child.
     private readonly Dictionary<Element, List<Box>> _indexedSplits = new(ReferenceEqualityComparer.Instance);
+    // The boxes of ::before and ::after, by originating element.
+    private readonly Dictionary<(Element Element, PseudoElement Pseudo), Box> _indexedGenerated = [];
     private readonly BoxGeometry _geometry;
     private readonly List<Rect> _fragmentScratch = [];
     private readonly List<int> _sourceIndexScratch = [];
@@ -89,6 +91,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // The inputs besides the DOM that the held layout read.
     private Func<HeldLayoutInputs>? _heldInputs;
     private HeldLayoutInputs _laidOutInputs;
+    // The frame inputs that the held cascade read. A cascade built without a layout reads them too.
+    private FrameLayoutInputs _cascadeFrameInputs;
     // Counts the layouts the host has held, for GeometryVersion.
     private int _layoutGeneration;
     private bool _laidOut;
@@ -339,6 +343,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _relayoutValues = relayoutValues;
         _heldInputs = heldInputs;
         _laidOutInputs = heldInputs();
+        _cascadeFrameInputs = _laidOutInputs.Frame;
         // Live sessions replace the load-time callback, which captured the
         // original viewport and navigation cancellation token.
         _relayout = relayout;
@@ -382,6 +387,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             // The boxes stay the same objects, so the index holds.
             _laidOutVersion = _document.LayoutInvalidationVersion;
             _cascadeReadyVersion = _laidOutVersion;
+            _cascadeFrameInputs = _laidOutInputs.Frame;
             _layoutGeneration++;
             return;
         }
@@ -405,6 +411,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         if (_heldInputs is not null)
         {
             _laidOutInputs = _heldInputs();
+            _cascadeFrameInputs = _laidOutInputs.Frame;
         }
     }
 
@@ -420,9 +427,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
 
         var current = _document?.LayoutInvalidationVersion ?? 0;
+        // A frame document's media queries and viewport units read the size
+        // of its frame element, which changes without a mutation of the
+        // frame document.
+        var frameInputs = _heldInputs?.Invoke().Frame ?? default;
         // Already have a fresh cascade for this mutation version (either from
         // a previous layout or a previous cascade-only build).
-        if (_style is not null && _cascadeReadyVersion == current)
+        if (_style is not null && _cascadeReadyVersion == current && frameInputs == _cascadeFrameInputs)
         {
             FreshHits++;
             return;
@@ -432,6 +443,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             _style = _cascadeOnlyBuilder();
             _cascadeCache = new CascadeCache();
             _cascadeReadyVersion = current;
+            _cascadeFrameInputs = frameInputs;
             CascadeOnlyHits++;
             return;
         }
@@ -470,6 +482,15 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
     }
 
+    private Dictionary<(Element Element, PseudoElement Pseudo), Box> GeneratedBoxes
+    {
+        get
+        {
+            EnsureIndexed();
+            return _indexedGenerated;
+        }
+    }
+
     private Dictionary<Element, List<Box>> SplitBoxes
     {
         get
@@ -489,15 +510,19 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _indexedElements.Clear();
         _indexedTexts.Clear();
         _indexedSplits.Clear();
+        _indexedGenerated.Clear();
         if (_root is not null)
         {
-            Index(_root);
+            Index(_root, owner: null);
         }
 
         _indexed = true;
     }
 
-    private void Index(Box box)
+    // owner is the element of the nearest ancestor box that has one. A
+    // generated box is a child of its element's box or of an anonymous box
+    // inside it.
+    private void Index(Box box, Element? owner)
     {
         if (box.Element is { } e && !_indexedElements.TryAdd(e, box))
         {
@@ -510,6 +535,11 @@ internal sealed class BoxLayoutHost : ILayoutHost
             pieces.Add(box);
         }
 
+        if (box.GeneratedFor is { } pseudo && owner is not null)
+        {
+            _indexedGenerated.TryAdd((owner, pseudo), box);
+        }
+
         if (box is TextBox { TextNode: { } text } textBox)
         {
             _indexedTexts[text] = textBox;
@@ -517,7 +547,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         foreach (var child in box.Children)
         {
-            Index(child);
+            Index(child, box.Element ?? owner);
         }
     }
 
@@ -1781,7 +1811,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
             }
 
             if (includeAnimations && hasBox && (UsedSize(box!, computed, propertyName)
-                ?? UsedInset(box!, computed, propertyName)) is { } used)
+                ?? UsedInset(box!, computed, propertyName)
+                ?? UsedMargin(box!, computed, propertyName)) is { } used)
             {
                 return used;
             }
@@ -1808,8 +1839,14 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 return ComputedStyle.ToCssText(new CssLength(Math.Max(0, size), CssLengthUnit.Px));
             }
 
+            if (includeAnimations && UsedLineHeight(computed, propertyName) is { } lineHeight)
+            {
+                return lineHeight;
+            }
+
             var transformBox = hasBox ? BoxTransform.Context(box!, computed) : (TransformContext?)null;
-            return computed.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element), transformBox);
+            return computed.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element), transformBox,
+                generatesBox: hasBox || (computed.Get(PropertyId.Display) is not CssKeyword { Name: "contents" } && !IsInDisplayNoneSubtree(element, computed)));
         }
         catch
         {
@@ -1860,6 +1897,35 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
 
         return ComputedStyle.ToCssText(new CssLength(Math.Max(0, size), CssLengthUnit.Px));
+    }
+
+    // [Spec] CSSOM 9: a margin resolves to its used value when it applies to
+    // the box. Layout gives an auto or percentage margin its length; a margin
+    // does not apply to a table part other than a caption.
+    private static string? UsedMargin(Box box, ComputedStyle style, string propertyName)
+    {
+        if (box.Kind is BoxKind.Inline or BoxKind.Text || !PropertyRegistry.TryGetPropertyId(propertyName, out var side))
+        {
+            return null;
+        }
+
+        side = StyleEngine.PhysicalProperty(style, side);
+        if (side is not (PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft)
+            || style.Get(side) is CssLength { Unit: CssLengthUnit.Px }
+            || style.Get(PropertyId.Display) is CssKeyword { Name: var display } && display.StartsWith("table-", StringComparison.OrdinalIgnoreCase)
+                && !display.Equals("table-caption", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var used = side switch
+        {
+            PropertyId.MarginTop => box.Margin.Top,
+            PropertyId.MarginRight => box.Margin.Right,
+            PropertyId.MarginBottom => box.Margin.Bottom,
+            _ => box.Margin.Left,
+        };
+        return ComputedStyle.ToCssText(new CssLength(used == 0 ? 0 : used, CssLengthUnit.Px));
     }
 
     // CSSOM §9. In-flow percentages use the content box. An absolute or
@@ -1942,6 +2008,46 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return ComputedStyle.ToCssText(new CssLength(length.Value == 0 ? 0 : length.Value, CssLengthUnit.Px));
     }
 
+    // [Spec] CSSOM 9: line-height resolves to normal or to its used value. A
+    // number or a percentage scales the font size.
+    private static string? UsedLineHeight(ComputedStyle style, string propertyName)
+    {
+        if (!propertyName.Equals("line-height", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        double? factor = style.Get(PropertyId.LineHeight) switch
+        {
+            CssNumber number => number.Value,
+            CssPercentage percentage => percentage.Value / 100,
+            _ => null,
+        };
+        return factor is { } scale && style.Get(PropertyId.FontSize) is CssLength { Unit: CssLengthUnit.Px } fontSize
+            ? ComputedStyle.ToCssText(new CssLength(scale * fontSize.Value, CssLengthUnit.Px))
+            : null;
+    }
+
+    // True when the element or a flat tree ancestor has display: none. The
+    // element and its pseudo-elements then generate no box.
+    private bool IsInDisplayNoneSubtree(Element element, ComputedStyle style)
+    {
+        if (style.Get(PropertyId.Display) is CssKeyword { Name: "none" })
+        {
+            return true;
+        }
+
+        for (var ancestor = FlatTree.InheritanceParent(element); ancestor is not null; ancestor = FlatTree.InheritanceParent(ancestor))
+        {
+            if (_style!.Compute(ancestor, context: null, _cascadeCache)?.Get(PropertyId.Display) is CssKeyword { Name: "none" })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private ComputedStyle? ParentBoxStyle(Element element)
     {
         for (var parent = element.ParentElement; parent is not null; parent = parent.ParentElement)
@@ -1964,7 +2070,20 @@ internal sealed class BoxLayoutHost : ILayoutHost
             return string.Empty;
         }
 
-        EnsureComputedStyleFresh("getComputedStyle::" + pseudoElement + ":" + propertyName);
+        var trigger = "getComputedStyle::" + pseudoElement + ":" + propertyName;
+        var kind = PseudoElementHelpers.FromName(pseudoElement);
+        // The used size of a generated box needs its layout.
+        var sized = kind is PseudoElement.Before or PseudoElement.After
+            && (propertyName.Equals("width", StringComparison.OrdinalIgnoreCase) || propertyName.Equals("height", StringComparison.OrdinalIgnoreCase));
+        if (sized)
+        {
+            EnsureFresh(trigger);
+        }
+        else
+        {
+            EnsureComputedStyleFresh(trigger);
+        }
+
         if (_style is null)
         {
             return string.Empty;
@@ -1973,14 +2092,26 @@ internal sealed class BoxLayoutHost : ILayoutHost
         try
         {
             var elementStyle = _style.Compute(element, context: null, _cascadeCache);
-            var kind = PseudoElementHelpers.FromName(pseudoElement);
             var pseudo = _style.ComputePseudoElement(element, kind, elementStyle);
             if (pseudo is not null && element.OwnerDocument is { } document)
             {
                 pseudo = AnimationTimeline.For(document).Compositor.SamplePseudoElement(element, kind, pseudo);
             }
 
-            return pseudo?.GetResolvedPropertyValue(propertyName, elementStyle, transformBox: null) ?? string.Empty;
+            if (pseudo is null)
+            {
+                return string.Empty;
+            }
+
+            // [Spec] CSSOM 9: a pseudo-element with display: none or contents has no used size.
+            if (sized && pseudo.Get(PropertyId.Display) is not CssKeyword { Name: "none" or "contents" }
+                && GeneratedBoxes.TryGetValue((element, kind), out var box) && UsedSize(box, pseudo, propertyName) is { } size)
+            {
+                return size;
+            }
+
+            return UsedLineHeight(pseudo, propertyName)
+                ?? pseudo.GetResolvedPropertyValue(propertyName, elementStyle, transformBox: null, generatesBox: elementStyle is not null && !IsInDisplayNoneSubtree(element, elementStyle));
         }
         catch
         {

@@ -668,13 +668,17 @@ public sealed class ComputedStyle
     /// The resolved value of <paramref name="name"/> (CSSOM §9), which
     /// <c>getComputedStyle</c> returns. <paramref name="parentBox"/> is the
     /// style of the element whose box contains this one, past any
-    /// <c>display: contents</c> ancestors, or null at the root. An <c>auto</c>
-    /// minimum size resolves to <c>0px</c> unless the box is a flex or grid
-    /// item (css-sizing-3 §5.2). <paramref name="transformBox"/> is the
-    /// reference box of the element's box, or null when it has no box;
-    /// <c>transform</c> then resolves to its computed function list.
+    /// <c>display: contents</c> ancestors, or null at the root.
+    /// <paramref name="generatesBox"/> is false when the element or an
+    /// ancestor has <c>display: none</c>, or the element has
+    /// <c>display: contents</c>. An <c>auto</c> minimum size stays
+    /// <c>auto</c> for a box that is a flex or grid item or has a preferred
+    /// aspect ratio, and resolves to <c>0px</c> otherwise (css-sizing-3 §5.2).
+    /// <paramref name="transformBox"/> is the reference box of the element's
+    /// box, or null when it has no box; <c>transform</c> then resolves to its
+    /// computed function list.
     /// </summary>
-    public string GetResolvedPropertyValue(string name, ComputedStyle? parentBox, TransformContext? transformBox)
+    public string GetResolvedPropertyValue(string name, ComputedStyle? parentBox, TransformContext? transformBox, bool generatesBox)
     {
         if (!PropertyRegistry.TryGetPropertyId(name, out var property))
         {
@@ -725,7 +729,9 @@ public sealed class ComputedStyle
 
         return value switch
         {
-            CssKeyword { Name: "auto" } => IsFlexOrGridItem(parentBox) ? "auto" : "0px",
+            CssKeyword { Name: "auto" } => generatesBox && (IsFlexOrGridItem(parentBox) || Get(PropertyId.AspectRatio) is not CssKeyword { Name: "auto" })
+                ? "auto"
+                : "0px",
             CssNumber { Value: 0 } => "0px",
             _ => ToCssText(value),
         };
