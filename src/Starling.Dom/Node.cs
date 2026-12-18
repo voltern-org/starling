@@ -1035,6 +1035,11 @@ public abstract class Node : EventTarget
         HtmlMediaElements.ChildrenChanged(this, child);
         // HTML §4.2.6 "update a style block": inserting a style element, or
         // changing the children of one, replaces its sheet.
+        if (this is Element { LocalName: "style" } styleParent)
+        {
+            HtmlStyleElements.ChildrenChanged(styleParent);
+        }
+
         if (child.IsConnectedToDocument && (IsStyleElement(this) || HoldsStyleElement(child)))
         {
             (OwnerDocument ?? this as Document)?.NotifyStyleSheetsChanged();
@@ -1271,6 +1276,11 @@ public abstract class Node : EventTarget
             var document = parent.OwnerDocument ?? parent as Document;
             document?.RecordLayoutMutation(parent, LayoutChangeKind.ChildRemoved);
             document?.RecordSlotTreeChange(parent, this);
+        }
+
+        if (parent is Element { LocalName: "style" } styleParent)
+        {
+            HtmlStyleElements.ChildrenChanged(styleParent);
         }
 
         if (removesSheet)

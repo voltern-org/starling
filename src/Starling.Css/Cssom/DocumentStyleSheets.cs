@@ -7,7 +7,7 @@ namespace Starling.Css.Cssom;
 
 public static class DocumentStyleSheets
 {
-    private sealed record ElementSheet(string Source, CssomStyleSheet Sheet);
+    private sealed record ElementSheet(string Source, int ChildListVersion, CssomStyleSheet Sheet);
 
     private static readonly ConditionalWeakTable<Element, ElementSheet> ElementSheets = new();
     private static readonly ConditionalWeakTable<Element, CssomStyleSheet> LinkSheets = new();
@@ -107,9 +107,12 @@ public static class DocumentStyleSheets
                     return null;
                 }
 
-                if (!ElementSheets.TryGetValue(element, out var entry) || !string.Equals(entry.Source, source, StringComparison.Ordinal))
+                // HTML "update a style block" runs after each change of the child list, also one that keeps the text.
+                var version = HtmlStyleElements.ChildListVersion(element);
+                if (!ElementSheets.TryGetValue(element, out var entry) || entry.ChildListVersion != version
+                    || !string.Equals(entry.Source, source, StringComparison.Ordinal))
                 {
-                    entry = new(source, new CssomStyleSheet(CssParser.ParseStyleSheet(source, StyleOrigin.Author), element, href: null, originClean: true));
+                    entry = new(source, version, new CssomStyleSheet(CssParser.ParseStyleSheet(source, StyleOrigin.Author), element, href: null, originClean: true));
                     ElementSheets.AddOrUpdate(element, entry);
                 }
 
