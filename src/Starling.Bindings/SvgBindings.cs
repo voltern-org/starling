@@ -55,11 +55,12 @@ internal static partial class SvgBindings
         Geometry(realm, self) is { } geometry ? WrapMatrix(realm, geometry.ScreenCtm) : JsValue.Null;
 
     private static partial JsValue SVGGeometryElementGetTotalLength(JsRealm realm, SvgGeometryElement self, JsObject wrapper) =>
-        JsValue.Number((float)(Geometry(realm, self)?.TotalLength ?? 0));
+        JsValue.Number((float)Outline(realm, self).TotalLength);
 
     private static partial JsValue SVGGeometryElementGetPointAtLength(JsRealm realm, SvgGeometryElement self, JsObject wrapper, float distance)
     {
-        var (x, y) = Geometry(realm, self)?.PointAtLength(distance) ?? (0, 0);
+        var (x, y) = Outline(realm, self).PointAtLength(distance)
+            ?? throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The path has no point.");
         GeometryBindings.InstallWindow(realm);
         return IdlInterfaces.Wrap(realm, new DomPoint(x, y, 0, 1));
     }
@@ -67,17 +68,21 @@ internal static partial class SvgBindings
     private static partial JsValue SVGGeometryElementIsPointInFill(JsRealm realm, SvgGeometryElement self, JsValue[] args)
     {
         var point = GeometryBindings.ToPointInit(realm, IdlMarshal.Argument(args, 0));
-        return JsValue.Boolean(Geometry(realm, self)?.IsPointInFill(point.X, point.Y) == true);
+        return JsValue.Boolean(Outline(realm, self).IsPointInFill(point.X, point.Y));
     }
 
     private static partial JsValue SVGGeometryElementIsPointInStroke(JsRealm realm, SvgGeometryElement self, JsValue[] args)
     {
         var point = GeometryBindings.ToPointInit(realm, IdlMarshal.Argument(args, 0));
-        return JsValue.Boolean(Geometry(realm, self)?.IsPointInStroke(point.X, point.Y) == true);
+        return JsValue.Boolean(Outline(realm, self).IsPointInStroke(point.X, point.Y));
     }
 
     private static ISvgGeometry? Geometry(JsRealm realm, Starling.Dom.Element element) =>
-        WindowBinding.LayoutHostForRealm(realm)?.GetSvgGeometry(element);
+        WindowBinding.LayoutHostForRealm(realm)?.GetSvgGeometry(element, SvgGeometryQuery.Graphics);
+
+    private static ISvgGeometry Outline(JsRealm realm, SvgGeometryElement element) =>
+        WindowBinding.LayoutHostForRealm(realm)?.GetSvgGeometry(element, SvgGeometryQuery.Outline)
+        ?? throw DomExceptionBinding.Throw(realm, "InvalidStateError", "Cannot compute the element's geometry.");
 
     private static JsValue WrapMatrix(JsRealm realm, AffineMatrix m)
     {

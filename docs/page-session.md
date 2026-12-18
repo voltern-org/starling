@@ -696,7 +696,9 @@ In horizontal text, layout keeps floats and positioned boxes with their surround
 
 An absolutely positioned box in vertical writing mode can shrink to fit its content height. Its containing block determines the basis for percentage margins and padding. When both insets on an axis are automatic, layout uses the static position from block, inline or Grid layout. Grid lines can define the containing area for an absolutely positioned descendant.
 
-SVG paint and geometry queries use the complete segments before the first path data error. A path with only a `moveto` has zero length. `getPointAtLength()` returns the move position without creating a painted segment.
+SVG paint and geometry queries use the complete segments before the first path data error. A path with only a `moveto` has zero length. `getPointAtLength()` returns the move position. It throws `InvalidStateError` if the path has no point. Circles and ellipses start at the rightmost point and run clockwise.
+
+SVG definitions have no client rectangles. A shape under `display: none` can still provide its outline for length and point queries if its outer SVG has layout. If the engine cannot compute the outline, these queries throw `InvalidStateError`.
 
 SVG shapes use the CSS cascade for `x`, `y`, `cx`, `cy`, `r`, `rx`, `ry`, `width` and `height` where they apply. Paint, hit testing and geometry queries use the same dimensions. The SVG DOM `baseVal` still reflects the attribute. A presentation attribute accepts a number in user units. A nonzero CSS length needs a unit.
 

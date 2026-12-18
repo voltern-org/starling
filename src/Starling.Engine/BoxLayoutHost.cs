@@ -610,7 +610,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
 
         var (x, y, width, height) = InlineSvgHitTest.ContentBox(svgBox);
-        if (InlineSvgScene.For(document).Geometry(element, width, height) is not { } geometry)
+        if (InlineSvgScene.For(document).Geometry(element, width, height, Dom.Svg.SvgGeometryQuery.LayoutBox) is not { } geometry)
         {
             return false;
         }
@@ -620,7 +620,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return true;
     }
 
-    public ISvgGeometry? GetSvgGeometry(Element element)
+    public ISvgGeometry? GetSvgGeometry(Element element, Dom.Svg.SvgGeometryQuery query)
     {
         EnsureFresh("getBBox");
         if (InlineSvgScene.OutermostSvg(element) is not { } svg || svg.OwnerDocument is not { } document
@@ -630,7 +630,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
 
         var (x, y, width, height) = InlineSvgHitTest.ContentBox(svgBox);
-        return InlineSvgScene.For(document).Geometry(element, width, height) is { } geometry
+        return InlineSvgScene.For(document).Geometry(element, width, height, query) is { } geometry
             ? new SvgGeometry(geometry, ContentToViewport(svgBox, x, y))
             : null;
     }
@@ -659,11 +659,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         public double TotalLength => geometry.TotalLength;
 
-        public (double X, double Y) PointAtLength(double distance)
-        {
-            var point = geometry.PointAtLength(distance);
-            return (point.X, point.Y);
-        }
+        public (double X, double Y)? PointAtLength(double distance) =>
+            geometry.PointAtLength(distance) is { } point ? (point.X, point.Y) : null;
 
         public bool IsPointInFill(double x, double y) => geometry.IsPointInFill(x, y);
 

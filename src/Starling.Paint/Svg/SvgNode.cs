@@ -714,6 +714,29 @@ internal abstract record SvgGeometry
         }
     }
 
+    // SVG 2 §§10.3–10.4: the equivalent path starts at three o'clock and runs clockwise.
+    private static IPath? Oval(float cx, float cy, float rx, float ry)
+    {
+        if (rx <= 0 || ry <= 0)
+        {
+            return null;
+        }
+
+        const float k = 0.5522847498f;
+        var right = new PointF(cx + rx, cy);
+        var bottom = new PointF(cx, cy + ry);
+        var left = new PointF(cx - rx, cy);
+        var top = new PointF(cx, cy - ry);
+        var path = new PathBuilder();
+        path.MoveTo(right);
+        path.AddCubicBezier(right, new PointF(right.X, cy + ry * k), new PointF(cx + rx * k, bottom.Y), bottom);
+        path.AddCubicBezier(bottom, new PointF(cx - rx * k, bottom.Y), new PointF(left.X, cy + ry * k), left);
+        path.AddCubicBezier(left, new PointF(left.X, cy - ry * k), new PointF(cx - rx * k, top.Y), top);
+        path.AddCubicBezier(top, new PointF(cx + rx * k, top.Y), new PointF(right.X, cy - ry * k), right);
+        path.CloseFigure();
+        return path.Build();
+    }
+
     public sealed record Circle(SvgLength? Cx, SvgLength? Cy, SvgLength? R) : SvgGeometry
     {
         public override bool UsesViewport => Cx?.UsesViewport == true || Cy?.UsesViewport == true || R?.UsesViewport == true;
@@ -724,7 +747,7 @@ internal abstract record SvgGeometry
             var cy = Cy?.Resolve(viewport.Y) ?? 0;
             // SVG 1.1 §10.4: a percentage r is of the normalized viewport diagonal.
             var r = R?.Resolve(MathF.Sqrt(((viewport.X * viewport.X) + (viewport.Y * viewport.Y)) / 2f)) ?? 0;
-            return r <= 0 ? null : new EllipsePolygon(cx, cy, 2f * r, 2f * r);
+            return Oval(cx, cy, r, r);
         }
     }
 
@@ -738,7 +761,7 @@ internal abstract record SvgGeometry
             var cy = Cy?.Resolve(viewport.Y) ?? 0;
             var rx = Rx?.Resolve(viewport.X) ?? Ry?.Resolve(viewport.Y) ?? 0;
             var ry = Ry?.Resolve(viewport.Y) ?? rx;
-            return rx <= 0 || ry <= 0 ? null : new EllipsePolygon(cx, cy, 2f * rx, 2f * ry);
+            return Oval(cx, cy, rx, ry);
         }
     }
 
@@ -802,7 +825,7 @@ internal abstract record SvgGeometry
     }
 
     /// <summary>A <c>&lt;path&gt;</c>'s parsed <c>d</c>, null when it draws nothing.</summary>
-    public sealed record PathData(IPath? Path, Vector2 Start) : SvgGeometry
+    public sealed record PathData(IPath? Path, Vector2? Start) : SvgGeometry
     {
         public override bool UsesViewport => false;
 

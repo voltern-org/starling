@@ -166,10 +166,9 @@ public interface ILayoutHost
 
     /// <summary>
     /// [Spec] SVG 2 §8: the geometry of <paramref name="element"/>, an element
-    /// inside an inline svg, in the current layout. Null when it is not
-    /// rendered there. Default: null.
+    /// inside an inline svg, in the current layout. Null when unavailable.
     /// </summary>
-    ISvgGeometry? GetSvgGeometry(Element element) => null;
+    ISvgGeometry? GetSvgGeometry(Element element, Dom.Svg.SvgGeometryQuery query) => null;
 
     /// <summary>Metrics modelled on the HTMLElement layout
     /// properties: <c>offsetWidth</c> / <c>offsetHeight</c> include the
@@ -408,8 +407,8 @@ public interface ISvgGeometry
     double TotalLength { get; }
 
     /// <summary>The outline point <paramref name="distance"/> along it, clamped to the
-    /// outline; the origin for an element that is not a shape.</summary>
-    (double X, double Y) PointAtLength(double distance);
+    /// outline; null when the path has no point.</summary>
+    (double X, double Y)? PointAtLength(double distance);
 
     /// <summary>True when the point is in the fill area by the element's fill rule.</summary>
     bool IsPointInFill(double x, double y);

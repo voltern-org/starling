@@ -25,7 +25,7 @@ internal static class SvgPathParser
     public static IPath? Parse(string? d) => ParseGeometry(d).Path;
 
     // SVG 2 §9.6: a lone moveto locates a point but creates no stroke or fill.
-    public static (IPath? Path, Vector2 Start) ParseGeometry(string? d)
+    public static (IPath? Path, Vector2? Start) ParseGeometry(string? d)
     {
         if (string.IsNullOrWhiteSpace(d))
         {
@@ -241,7 +241,7 @@ internal static class SvgPathParser
 
         return Done();
 
-        (IPath? Path, Vector2 Start) Done() => (any ? pb.Build() : null, start);
+        (IPath? Path, Vector2? Start) Done() => (any ? pb.Build() : null, lastCmd == '\0' ? null : start);
     }
 
     private static PointF ToPoint(Vector2 v) => new(v.X, v.Y);

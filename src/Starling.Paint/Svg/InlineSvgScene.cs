@@ -9,6 +9,7 @@ using Starling.Css.Properties;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Dom.Svg;
 using Starling.Layout.Tree;
 
 namespace Starling.Paint.Svg;
@@ -450,17 +451,16 @@ public sealed class InlineSvgScene
     /// <summary>
     /// The geometry of <paramref name="element"/>, a descendant of an inline
     /// svg whose content box is <paramref name="width"/> x
-    /// <paramref name="height"/> CSS px. Null when no sync has reached it or
-    /// <c>display: none</c> hides it.
+    /// <paramref name="height"/> CSS px. Null when the requested geometry is unavailable.
     /// </summary>
-    public SvgElementGeometry? Geometry(Element element, double width, double height)
+    public SvgElementGeometry? Geometry(Element element, double width, double height, SvgGeometryQuery query)
     {
         ArgumentNullException.ThrowIfNull(element);
         if (OutermostSvg(element) is not { } svg
             || !_images.TryGetValue(svg, out var image)
             || !_nodes.TryGetValue(element, out var entry)
             || !ReferenceEquals(entry.Node.Root, image.Root)
-            || !Rendered(entry.Node))
+            || (query != SvgGeometryQuery.Outline && !Rendered(entry.Node, query)))
         {
             return null;
         }
@@ -533,10 +533,17 @@ public sealed class InlineSvgScene
         _ => 1f,
     };
 
-    private bool Rendered(SvgNode node)
+    private bool Rendered(SvgNode node, SvgGeometryQuery query)
     {
         for (var current = node; current is not null; current = current.Parent)
         {
+            // SVG 2 §3.2: definitions have geometry but no CSSOM View client rectangles.
+            if (query == SvgGeometryQuery.LayoutBox && current is SvgNode.Group { Kind: SvgGroupKind.Defs or SvgGroupKind.Symbol }
+                or SvgNode.PaintServer or SvgNode.Mask or SvgNode.Marker or SvgNode.Filter or SvgNode.ClipPath)
+            {
+                return false;
+            }
+
             if (current.Element is not { } element || !_nodes.TryGetValue(element, out var entry)
                 || IsKeyword(entry.Style.Get(PropertyId.Display), "none"))
             {
@@ -995,14 +1002,14 @@ public sealed record SvgElementGeometry(
     public double TotalLength => Path is null ? 0 : SvgRenderer.OutlineLength(Path);
 
     /// <summary>The outline point <paramref name="distance"/> along it, clamped to the outline.</summary>
-    public Vector2 PointAtLength(double distance)
+    public Vector2? PointAtLength(double distance)
     {
         if (Path is not null && SvgRenderer.PointAlong(Path, distance) is { } point)
         {
             return point;
         }
 
-        return Shape?.Geometry is SvgGeometry.PathData data ? data.Start : Vector2.Zero;
+        return Shape?.Geometry is SvgGeometry.PathData data ? data.Start : null;
     }
 
     /// <summary>True when the user-space point is in the fill area by the fill rule.</summary>

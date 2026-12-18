@@ -21,6 +21,14 @@ public abstract class SvgGraphicsElement : SvgElement
     public SvgStringList SystemLanguage => _systemLanguage ??= new SvgStringList(this, "systemLanguage");
 }
 
+public enum SvgGeometryQuery
+{
+    Unknown,
+    LayoutBox,
+    Graphics,
+    Outline,
+}
+
 /// <summary><c>SVGGeometryElement</c> (SVG 2 §4.4.3).</summary>
 public abstract class SvgGeometryElement : SvgGraphicsElement
 {

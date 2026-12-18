@@ -358,7 +358,7 @@ public sealed partial class PageSession
         var y = outer.BorderBox.Y + outer.Border.Top + outer.Padding.Top;
         var width = outer.BorderBox.Width - outer.Border.Left - outer.Border.Right - outer.Padding.Left - outer.Padding.Right;
         var height = outer.BorderBox.Height - outer.Border.Top - outer.Border.Bottom - outer.Padding.Top - outer.Padding.Bottom;
-        if (InlineSvgScene.For(document).Geometry(element, width, height) is not { } geometry)
+        if (InlineSvgScene.For(document).Geometry(element, width, height, Dom.Svg.SvgGeometryQuery.LayoutBox) is not { } geometry)
         {
             return null;
         }
