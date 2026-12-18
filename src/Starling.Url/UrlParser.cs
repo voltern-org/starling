@@ -17,7 +17,7 @@ namespace Starling.Url;
 /// <para>
 /// Known gaps:
 /// <list type="bullet">
-///   <item>IDNA Punycode (xn--) is not performed. ASCII domains pass through.</item>
+///   <item>Platform IDNA processing can enforce DNS length limits on internationalized domains.</item>
 ///   <item>Base-URL resolution (relative URLs against a base) is implemented
 ///         for the common cases but not exhaustively spec-compliant.</item>
 /// </list>
@@ -664,10 +664,6 @@ public static class UrlParser
                     // empty file host → null
                     _host = null;
                 }
-                else if (_buffer.ToString().Equals("localhost", StringComparison.OrdinalIgnoreCase))
-                {
-                    _host = null;
-                }
                 else
                 {
                     var hostResult = HostParser.Parse(_buffer.ToString(), isSpecial: true);
@@ -676,7 +672,7 @@ public static class UrlParser
                         return MapHostError(hostResult.Err!.Value);
                     }
 
-                    _host = hostResult.Host;
+                    _host = hostResult.Host == "localhost" ? null : hostResult.Host;
                 }
                 _buffer.Clear();
                 _state = State.PathStart;

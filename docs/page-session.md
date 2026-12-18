@@ -346,6 +346,8 @@ Starling decodes explicit `text/html` HTTP responses as they arrive for top-leve
 
 Buffered and streaming HTML use the same Big5, EUC-KR, EUC-JP, Shift_JIS and ISO-2022-JP decoders. Document-relative HTTP and HTTPS URLs use the document encoding for the query. GET forms and URL-encoded POST forms use the document encoding unless `accept-charset` selects another encoding. An unrecognized list falls back to UTF-8. Multipart and plain-text submissions still use UTF-8.
 
+GET forms replace the action URL's query for `http:`, `https:`, `file:` and `data:`. For a `data:` iframe, the query also forms part of the decoded document.
+
 When a `srcdoc` load starts another `srcdoc` load in the same container, the container queues the new load. The current script returns before the next document runs.
 
 `appendHTML`, `prependHTML`, `beforeHTML`, `afterHTML` and `replaceWithHTML` use the paste sanitizer. Their `Unsafe` variants omit this filter by default. Sanitizer options support only the `default` preset and `removeElements`. Sanitized fragments cannot attach declarative shadow roots. Starling does not support trusted parser options.

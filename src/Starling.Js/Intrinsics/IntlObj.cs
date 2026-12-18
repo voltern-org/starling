@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Globalization;
+using Starling.Common.Text;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;

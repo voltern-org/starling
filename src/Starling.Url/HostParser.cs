@@ -1,15 +1,16 @@
 using System.Globalization;
 using System.Text;
+using Starling.Common.Text;
 
 namespace Starling.Url;
 
 /// <summary>
-/// Host parser per WHATWG URL §4.5
+/// Host parser per WHATWG URL §3.5
 /// (<see href="https://url.spec.whatwg.org/#host-parsing"/>).
 /// </summary>
 /// <remarks>
 /// Implements the decision tree of IPv6 address, opaque host, domain and IPv4
-/// number. A domain goes through <see cref="IdnMapping"/> for UTS #46.
+/// number. A domain goes through UTS #46 mapping before Punycode conversion.
 /// </remarks>
 internal static class HostParser
 {
@@ -64,28 +65,15 @@ internal static class HostParser
             return Result.Ok(OpaqueHostString(input));
         }
 
-        // Special host:
-        //   - percent-decode
-        //   - lowercase
-        //   - validate no forbidden chars
-        //   - try IPv4-numeric form
-        var decoded = Percent.Decode(input).ToLowerInvariant();
+        var domain = Percent.Decode(input);
+        var decoded = Ascii.IsValid(domain) ? domain.ToLowerInvariant() : MapDomain(domain);
+        if (decoded is null || HasInvalidPunycodeLabel(decoded))
+        {
+            return Result.Fail(Error.InvalidCharacter);
+        }
+
         if (!Ascii.IsValid(decoded))
         {
-            // §4.5 "domain to ASCII": UTS #46 processing. U+FFFD, which an
-            // invalid percent-encoded byte decodes to, is disallowed, and a
-            // domain that maps to nothing, such as a lone soft hyphen, fails.
-            if (decoded.Contains('\uFFFD'))
-            {
-                return Result.Fail(Error.InvalidCharacter);
-            }
-
-            decoded = RemoveIgnored(decoded);
-            if (decoded.Length == 0)
-            {
-                return Result.Fail(Error.Empty);
-            }
-
             try
             {
                 decoded = Idna.GetAscii(decoded);
@@ -94,15 +82,11 @@ internal static class HostParser
             {
                 return Result.Fail(Error.InvalidCharacter);
             }
-
-            if (decoded.Length == 0)
-            {
-                return Result.Fail(Error.Empty);
-            }
         }
-        else if (HasInvalidPunycodeLabel(decoded))
+
+        if (decoded.Length == 0)
         {
-            return Result.Fail(Error.InvalidCharacter);
+            return Result.Fail(Error.Empty);
         }
 
         foreach (var ch in decoded)
@@ -343,11 +327,7 @@ internal static class HostParser
     // §4.5 forbidden domain code points: the host ones, the C0 controls, % and U+007F.
     private static bool IsForbiddenDomainCodePoint(char c) => IsForbiddenHostCodePoint(c) || c <= 0x1F || c is '%' or '\u007F';
 
-    // UTS #46 maps these Basic Multilingual Plane code points to nothing.
-    // The platform IDNA mapping keeps some of them.
-    // UTS #46 §4 step 4: an ASCII "xn--" label must decode to a label that is
-    // not empty and not all ASCII. The status table that would also reject a
-    // decoded label with mapped code points is not available here.
+    // UTS #46 §4: decoded labels must already be valid, without further mapping.
     private static bool HasInvalidPunycodeLabel(string domain)
     {
         foreach (var range in domain.AsSpan().Split('.'))
@@ -360,7 +340,8 @@ internal static class HostParser
 
             try
             {
-                if (Ascii.IsValid(Idna.GetUnicode(label.ToString())))
+                var unicode = Idna.GetUnicode(label.ToString());
+                if (Ascii.IsValid(unicode) || MapDomain(unicode) != unicode)
                 {
                     return true;
                 }
@@ -374,19 +355,37 @@ internal static class HostParser
         return false;
     }
 
-    private static string RemoveIgnored(string domain)
+    // Invariant globalization supplies Punycode but skips UTS #46 mapping and NFC.
+    private static string? MapDomain(string domain)
     {
         var sb = new StringBuilder(domain.Length);
-        foreach (var c in domain)
+        foreach (var rune in domain.EnumerateRunes())
         {
-            if (c is not ('\u00AD' or '\u034F' or (>= '\u180B' and <= '\u180F') or '\u200B' or '\u2060' or '\u2064'
-                or (>= '\uFE00' and <= '\uFE0F') or '\uFEFF'))
+            var index = IdnaData.Starts.BinarySearch(rune.Value);
+            if (index < 0)
             {
-                sb.Append(c);
+                index = ~index - 1;
+            }
+
+            var mapping = IdnaData.Mappings[IdnaData.Offsets[index]..IdnaData.Offsets[index + 1]];
+            if (mapping is [0xFFFD])
+            {
+                return null;
+            }
+
+            if (mapping is [0])
+            {
+                sb.Append(rune);
+                continue;
+            }
+
+            foreach (var unit in mapping)
+            {
+                sb.Append((char)unit);
             }
         }
 
-        return sb.ToString();
+        return StringNormalization.Normalize(sb.ToString(), compatibility: false, compose: true);
     }
 
     // §4.5 "ends in a number checker".

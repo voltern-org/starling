@@ -432,7 +432,7 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
         return action.Scheme switch
         {
             "http" or "https" when post => new FormNavigation(action.ToString(), Encode(entries, Attribute(submitter, form, "formenctype", "enctype"), encoding)),
-            "http" or "https" or "file" when !post => new FormNavigation((action with { Query = UrlEncode(entries, encoding) }).ToString(), null),
+            "http" or "https" or "file" or "data" when !post => new FormNavigation((action with { Query = UrlEncode(entries, encoding) }).ToString(), null),
             _ => null,
         };
     }

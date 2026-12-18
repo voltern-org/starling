@@ -1,14 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
 using System.Text;
 
-namespace Starling.Js.Intrinsics;
+namespace Starling.Common.Text;
 
-/// <summary>Unicode normalization (UAX #15) for String.prototype.normalize
-/// and localeCompare. The host runs with invariant globalization, where
+/// <summary>Unicode normalization (UAX #15) for JavaScript and URL hosts.
+/// The host runs with invariant globalization, where
 /// <c>string.Normalize</c> is a no-op, so the engine carries its own tables
 /// (generated from the Unicode Character Database 16.0): single-level
 /// canonical/compatibility decompositions, nonzero combining classes, and
 /// primary composite pairs. Hangul decomposition/composition is algorithmic.</summary>
-internal static class StringNormalization
+public static class StringNormalization
 {
     private const int SBase = 0xAC00, LBase = 0x1100, VBase = 0x1161, TBase = 0x11A7;
     private const int LCount = 19, VCount = 21, TCount = 28, NCount = VCount * TCount, SCount = LCount * NCount;
@@ -23,7 +24,7 @@ internal static class StringNormalization
     // are built once and published safely.
     private static readonly Lazy<Tables> s_tables = new(BuildTables, LazyThreadSafetyMode.ExecutionAndPublication);
 
-    internal static string Normalize(string s, bool compatibility, bool compose)
+    public static string Normalize(string s, bool compatibility, bool compose)
     {
         var ascii = true;
         for (var i = 0; i < s.Length; i++)
@@ -201,7 +202,7 @@ internal static class StringNormalization
 
     /// <summary>Canonical combining class lookup for special-casing
     /// conditions (Before_Dot, More_Above, After_Soft_Dotted).</summary>
-    internal static int CombiningClassOf(int cp) => CombiningClass(cp);
+    public static int CombiningClassOf(int cp) => CombiningClass(cp);
 
     private static Tables BuildTables()
     {
