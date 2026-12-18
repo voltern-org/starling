@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO.Pipelines;
 using System.Net;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common;
@@ -80,6 +81,9 @@ public sealed partial class StarlingHttpClient : IDisposable
             AllowAutoRedirect = false,
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.All,
+            // Preserve the UTF-8 bytes that EventSource already put in this header.
+            RequestHeaderEncodingSelector = static (name, _) =>
+                name.Equals("Last-Event-ID", StringComparison.OrdinalIgnoreCase) ? Encoding.Latin1 : null,
             ConnectTimeout = options.ConnectTimeout,
             PooledConnectionIdleTimeout = TimeSpan.FromSeconds(60),
             EnableMultipleHttp2Connections = true,

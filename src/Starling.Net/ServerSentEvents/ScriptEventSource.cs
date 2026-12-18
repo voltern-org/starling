@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers;
+using System.Text;
 using Starling.Common;
 using Starling.Net.Csp;
 using Starling.Net.Fetch;
@@ -297,7 +298,9 @@ public sealed class ScriptEventSource
         headers.Set("Accept", "text/event-stream");
         if (lastEventId.Length > 0)
         {
-            headers.Set("Last-Event-ID", lastEventId);
+            // HTML §9.2.3: Fetch headers are byte strings, including when a service worker reads them.
+            headers.Set("Last-Event-ID", Ascii.IsValid(lastEventId) ? lastEventId
+                : Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(lastEventId)));
         }
 
         var result = await client.FetchAsync(new NetworkRequest
