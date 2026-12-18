@@ -247,7 +247,8 @@ internal static partial class SvgRenderer
 
         if (node is SvgNode.Image image)
         {
-            return ImageArea(image, viewport).Bounds;
+            var area = ImageArea(image, viewport).Bounds;
+            return area.Width > 0 && area.Height > 0 ? area : null;
         }
 
         if (depth > MaxBoundingBoxDepth || node is not (SvgNode.Group { Kind: SvgGroupKind.G or SvgGroupKind.Anchor or SvgGroupKind.Switch } or SvgNode.OuterSvg or SvgNode.Viewport))

@@ -1794,6 +1794,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             {
                 var (_, _, width, height) = InlineSvgHitTest.ContentBox(outer);
                 if (element is Dom.Svg.SvgImageElement && element.OwnerDocument is { } owner
+                    && computed.Get(propertyName == "width" ? PropertyId.Width : PropertyId.Height) is CssKeyword { Name: "auto" }
                     && InlineSvgScene.For(owner).Geometry(element, width, height, Dom.Svg.SvgGeometryQuery.Graphics) is { } image)
                 {
                     var bounds = image.BoundingBox;
