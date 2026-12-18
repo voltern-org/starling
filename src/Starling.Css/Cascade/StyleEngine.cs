@@ -3380,25 +3380,51 @@ public sealed class StyleEngine
     {
         foreach (var name in s_svgPresentationAttributes)
         {
-            Add(name, ref order);
+            if (element.GetAttribute(name) is { } attribute)
+            {
+                Add(name, attribute, ref order);
+            }
         }
 
-        foreach (var (name, _) in SvgGeometryProperties(element))
+        foreach (var (name, id) in SvgGeometryProperties(element))
         {
-            Add(name, ref order);
+            if (element.GetAttribute(name) is not { } attribute)
+            {
+                continue;
+            }
+
+            // SVG 2 §6.6: a bare number is a length in user units. Avoid tokenizing
+            // a synthetic CSS declaration for every coordinate of every shape.
+            var text = attribute.AsSpan().Trim(" \t\r\n");
+            var index = 0;
+            if (!Dom.Svg.SvgValueParser.TryReadNumber(text, ref index, out var number) || index != text.Length)
+            {
+                Add(name, attribute, ref order);
+                continue;
+            }
+
+            if (!float.IsFinite((float)number)
+                || (number < 0 && id is PropertyId.R or PropertyId.Rx or PropertyId.Ry or PropertyId.Width or PropertyId.Height))
+            {
+                continue;
+            }
+
+            var length = number == 0 ? CssLength.Zero : new CssLength(number, CssLengthUnit.Px);
+            AddCandidate(candidates, id, new CascadedValue(length, false, StyleOrigin.Author, false, default, order++, PresentationAttributeLayerIndex)
+            {
+                ContextRank = OwnTreeContextRank,
+                ScopeProximity = UnscopedProximity,
+            });
         }
 
-        void Add(string name, ref int declarationOrder)
+        void Add(string name, string attribute, ref int declarationOrder)
         {
-            if (element.GetAttribute(name) is not { } attribute
-                || (name == "transform" ? TransformAttributeAsCss(attribute) : attribute) is not { } value)
+            if ((name == "transform" ? TransformAttributeAsCss(attribute) : attribute) is not { } value)
             {
                 return;
             }
 
-            // SVG 2 §6.6: a presentation attribute's length may omit its unit, meaning user units.
-            if (name is "font-size" or "width" or "height" or "x" or "y" or "cx" or "cy" or "r" or "rx" or "ry"
-                && Dom.Svg.SvgValueParser.TryParseNumber(value, out _))
+            if (name == "font-size" && Dom.Svg.SvgValueParser.TryParseNumber(value, out _))
             {
                 value = value.TrimEnd() + "px";
             }
@@ -3565,14 +3591,19 @@ public sealed class StyleEngine
                     ContextRank = contextRank,
                     ScopeProximity = scopeProximity,
                 };
-                if (!candidates.TryGetValue(parsed.Id, out var list))
-                {
-                    candidates[parsed.Id] = list = new List<CascadedValue>();
-                }
-
-                list.Add(candidate);
+                AddCandidate(candidates, parsed.Id, candidate);
             }
         }
+    }
+
+    private static void AddCandidate(Dictionary<PropertyId, List<CascadedValue>> candidates, PropertyId id, CascadedValue candidate)
+    {
+        if (!candidates.TryGetValue(id, out var list))
+        {
+            candidates[id] = list = new List<CascadedValue>();
+        }
+
+        list.Add(candidate);
     }
 
     private static readonly ConditionalWeakTable<CssDeclaration, PropertyDeclaration[]> s_parsedDeclarations = new();

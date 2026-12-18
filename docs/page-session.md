@@ -698,7 +698,7 @@ An absolutely positioned box in vertical writing mode can shrink to fit its cont
 
 SVG paint and geometry queries use the complete segments before the first path data error. A path with only a `moveto` has zero length. `getPointAtLength()` returns the move position. It throws `InvalidStateError` if the path has no point. Circles and ellipses start at the rightmost point and run clockwise.
 
-SVG definitions have no client rectangles. A shape under `display: none` can still provide its outline for length and point queries if its outer SVG has layout. If the engine cannot compute the outline, these queries throw `InvalidStateError`.
+SVG definitions have no client rectangles. Length and point queries can measure a detached or hidden shape from its current attributes and style. If the engine cannot compute the outline, these queries throw `InvalidStateError`.
 
 SVG shapes use the CSS cascade for `x`, `y`, `cx`, `cy`, `r`, `rx`, `ry`, `width` and `height` where they apply. Paint, hit testing and geometry queries use the same dimensions. The SVG DOM `baseVal` still reflects the attribute. A presentation attribute accepts a number in user units. A nonzero CSS length needs a unit.
 
