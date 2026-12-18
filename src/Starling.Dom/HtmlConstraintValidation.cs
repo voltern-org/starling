@@ -366,6 +366,7 @@ public static partial class HtmlFormControls
 
     public static void SetCustomValidity(Element element, string message)
     {
+        message = NormalizeNewlines(message);
         if (element.CustomValidationMessage != message)
         {
             element.CustomValidationMessage = message;
