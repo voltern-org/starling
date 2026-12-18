@@ -262,7 +262,7 @@ public static class GuardedFetch
         }
     }
 
-    private static NetworkRequest Request(
+    public static NetworkRequest Request(
         StarlingUrl url, FetchClient client, string accept, RequestMode mode, RequestCredentials credentials, RequestMetadata metadata,
         RequestCache cache)
     {

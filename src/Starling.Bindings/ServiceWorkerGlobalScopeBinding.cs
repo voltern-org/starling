@@ -315,7 +315,7 @@ internal sealed partial class ServiceWorkerScope
 
         var kind = type == ModuleType.Json ? WorkerScriptKind.ImportedJsonModule : WorkerScriptKind.ImportedModule;
         var cache = _jobs.ImportsCacheMode(_registration, _start.Http.TimeProvider);
-        var fetched = await WorkerScriptFetch.FetchAsync(_start.Http, url, null, ScriptClient(), kind, cache, ct).ConfigureAwait(false);
+        var fetched = await WorkerScriptFetch.FetchAsync(_start.Http, url, null, ScriptClient(), kind, RequestCredentials.SameOrigin, cache, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
             return null;
@@ -544,7 +544,7 @@ internal sealed partial class ServiceWorkerScope
                 }
 
                 var cache = _jobs.ImportsCacheMode(_registration, _start.Http.TimeProvider);
-                var fetched = WorkerScriptFetch.FetchAsync(_start.Http, url, null, ScriptClient(), WorkerScriptKind.ImportedScript, cache, _thread.Termination)
+                var fetched = WorkerScriptFetch.FetchAsync(_start.Http, url, null, ScriptClient(), WorkerScriptKind.ImportedScript, RequestCredentials.SameOrigin, cache, _thread.Termination)
                     .GetAwaiter().GetResult();
                 if (fetched.IsErr)
                 {

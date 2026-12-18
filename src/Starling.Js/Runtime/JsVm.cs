@@ -8165,6 +8165,15 @@ public sealed class JsThrow : Exception
     internal List<JsStackFrame> StackFrames { get; } = [];
     internal bool GeneratedStackAttached { get; set; }
 
+    public static JsThrow FromParseError(JsRealm realm, Parse.JsParseException error, string sourceName)
+    {
+        ArgumentNullException.ThrowIfNull(realm);
+        ArgumentNullException.ThrowIfNull(error);
+        var exception = new JsThrow(realm.NewSyntaxError(error.Message));
+        exception.AddStackFrame(new JsStackFrame("", sourceName, error.Position.Line, error.Position.Column));
+        return exception;
+    }
+
     internal void AddStackFrame(JsStackFrame frame)
     {
         if (StackFrames.Count > 0 && StackFrames[^1].Equals(frame))

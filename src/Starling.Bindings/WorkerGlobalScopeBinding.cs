@@ -32,6 +32,8 @@ internal sealed class SharedWorkerGlobalScopeHost : WorkerGlobalScopeHost;
 /// URL and origin that the worker's same-origin fetch compares with.</summary>
 internal sealed record WorkerStart(StarlingUrl ScriptUrl, FetchClient Creator, string Name, bool IsModule, WorkerNavigator Navigator)
 {
+    public required RequestCredentials ModuleCredentials { get; init; }
+
     /// <summary>The entry a <c>blob:</c> script URL resolved to when the
     /// constructor parsed it, so revoking the URL afterwards does not stop the worker.</summary>
     public BlobUrlEntry? ScriptBlob { get; init; }
@@ -107,8 +109,14 @@ internal sealed class WorkerScope
 
         // The fetch and the compile run while the thread installs the realm.
         // Neither reads the realm.
-        var kind = start.IsModule ? WorkerScriptKind.ModuleWorker : WorkerScriptKind.ClassicWorker;
-        _scriptFetch = WorkerScriptFetch.FetchAsync(owner.Http, start.ScriptUrl, start.ScriptBlob, start.Creator, kind, RequestCache.Default, thread.Termination);
+        var kind = (start.IsModule, owner is DedicatedWorkerHandle) switch
+        {
+            (true, true) => WorkerScriptKind.ModuleWorker,
+            (true, false) => WorkerScriptKind.ModuleSharedWorker,
+            (false, true) => WorkerScriptKind.ClassicWorker,
+            (false, false) => WorkerScriptKind.ClassicSharedWorker,
+        };
+        _scriptFetch = WorkerScriptFetch.FetchAsync(owner.Http, start.ScriptUrl, start.ScriptBlob, start.Creator, kind, start.ModuleCredentials, RequestCache.Default, thread.Termination);
         _scriptCompile = _scriptFetch.ContinueWith(
             fetched => CompileFetched(fetched, start, thread.Termination),
             CancellationToken.None,
@@ -410,14 +418,21 @@ internal sealed class WorkerScope
 
         foreach (var (url, blob) in urls)
         {
-            var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, WorkerClient(), WorkerScriptKind.ImportedScript, RequestCache.Default, _thread.Termination)
+            var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, WorkerClient(), WorkerScriptKind.ImportedScript, RequestCredentials.SameOrigin, RequestCache.Default, _thread.Termination)
                 .GetAwaiter().GetResult();
             if (fetched.IsErr)
             {
                 throw DomExceptionBinding.Throw(realm, "NetworkError", $"Failed to execute 'importScripts': {fetched.Error}");
             }
 
-            WorkerRealms.RunClassic(_runtime, fetched.Value.Source, fetched.Value.Url.ToString(), rethrow: true);
+            try
+            {
+                WorkerRealms.RunClassic(_runtime, fetched.Value.Source, fetched.Value.Url.ToString(), rethrow: true);
+            }
+            catch (JsThrow) when (fetched.Value.MutedErrors)
+            {
+                throw DomExceptionBinding.Throw(realm, "NetworkError", "The imported script failed.");
+            }
         }
     }
 
@@ -491,7 +506,7 @@ internal sealed class WorkerScope
         var kind = type == ModuleType.Json ? WorkerScriptKind.ImportedJsonModule : WorkerScriptKind.ImportedModule;
 
         var blob = url.IsBlob ? FileApiBinding.ResolveSameOrigin(Realm, url) : null;
-        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, WorkerClient(), kind, RequestCache.Default, ct).ConfigureAwait(false);
+        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, WorkerClient(), kind, _start.ModuleCredentials, RequestCache.Default, ct).ConfigureAwait(false);
         return fetched.IsOk ? fetched.Value.Source : null;
     }
 }
@@ -676,10 +691,9 @@ internal static class WorkerRealms
         }
         catch (JsParseException ex)
         {
-            var error = realm.NewSyntaxError(ex.Message);
             if (rethrow)
             {
-                throw new JsThrow(error);
+                throw JsThrow.FromParseError(realm, ex, label);
             }
 
             ErrorReporting.ReportParseError(realm, ex, label);

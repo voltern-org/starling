@@ -76,6 +76,7 @@ public sealed partial class StarlingHttpClient
             : Result<SubresourceResponse, FetchFailure>.Ok(
                 new SubresourceResponse(response.Type, response.Status, response.Headers.GetFirst("Content-Type"), body.Value, run.InternalUrl)
                 {
+                    Headers = response.Headers,
                     PublicImage = request.Metadata.Destination == Csp.RequestDestination.Image && response.Type == ResponseType.Basic
                         && run.InternalUrl.IsHttps && response.Headers.Get("Cache-Control") is { } control
                         && System.Net.Http.Headers.CacheControlHeaderValue.TryParse(control, out var directives)

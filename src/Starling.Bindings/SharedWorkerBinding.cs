@@ -4,6 +4,7 @@ using Starling.Dom.Events;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Runtime;
 using Starling.Net;
+using Starling.Net.Fetch;
 using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
 
 namespace Starling.Bindings;
@@ -11,7 +12,7 @@ namespace Starling.Bindings;
 public static partial class WorkerBinding
 {
     private sealed record SharedKey(string Url, string Name);
-    private sealed record SharedOptions(bool Module, string Credentials, bool ExtendedLifetime, bool Secure);
+    private sealed record SharedOptions(bool Module, RequestCredentials Credentials, bool ExtendedLifetime, bool Secure);
 
     // Cache name maps are scoped to one storage key in one browser session.
     // A data: script uses the constructor's partition, not its own opaque origin.
@@ -151,13 +152,13 @@ public static partial class WorkerBinding
             var text = TrustedTypeSinks.ScriptUrl(realm, args[0], "SharedWorker constructor");
             var value = IdlMarshal.Argument(args, 1);
             var dictionary = value.IsObject ? value.AsObject : null;
-            var credentials = Enum(realm, dictionary, "credentials", "same-origin", "omit", "same-origin", "include");
+            var credentials = Credentials(realm, dictionary);
             var nameValue = value.IsObject || value.IsNullish ? IdlMarshal.DictionaryMember(realm, dictionary, "name") : value;
             var name = nameValue.IsUndefined ? "" : IdlMarshal.ToDomString(realm, nameValue);
             var module = Enum(realm, dictionary, "type", "classic", "classic", "module") == "module";
             var extended = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, dictionary, "extendedLifetime"));
             var page = PageFor(realm);
-            var start = Prepare(page, text, name, module, "SharedWorker");
+            var start = Prepare(page, text, name, module, credentials, "SharedWorker");
             var options = new SharedOptions(module, credentials, extended, start.IsSecureContext);
             return () => Connect(page, start, options);
         });

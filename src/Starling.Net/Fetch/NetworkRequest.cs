@@ -265,6 +265,7 @@ public sealed class NetworkResponse : IAsyncDisposable
 /// <param name="Url">The last URL after redirects, also for an opaque response.</param>
 public sealed record SubresourceResponse(ResponseType Type, int Status, string? ContentType, byte[] Body, StarlingUrl Url)
 {
+    public required HttpHeaders Headers { get; init; }
     internal bool PublicImage { get; init; }
 }
 

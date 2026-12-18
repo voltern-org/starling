@@ -95,7 +95,10 @@ public static class ServiceWorkerScriptFetch
         }
 
         return Result<WorkerScript, ServiceWorkerFetchFailure>.Ok(
-            new WorkerScript(scriptUrl, WorkerScriptFetch.Utf8Decode(response.Body.ToArray()), CspList.PoliciesOf(response.Headers)));
+            new WorkerScript(scriptUrl, WorkerScriptFetch.Utf8Decode(response.Body.ToArray()), CspList.PoliciesOf(response.Headers))
+            {
+                MutedErrors = false,
+            });
     }
 
     /// <summary>Service Workers "Update": true when a script in <paramref name="worker"/>'s

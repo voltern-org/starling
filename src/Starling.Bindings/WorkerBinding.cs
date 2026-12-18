@@ -6,6 +6,7 @@ using Starling.Js.Hosting.Workers;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Net;
+using Starling.Net.Fetch;
 using Starling.Url;
 using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
 
@@ -238,11 +239,11 @@ public static partial class WorkerBinding
         IdlMarshal.RequireArguments(realm, args, 1, "Worker", "constructor");
         var text = TrustedTypeSinks.ScriptUrl(realm, args[0], "Worker constructor");
         var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), "WorkerOptions");
-        var isModule = Enum(realm, options, "type", "classic", "classic", "module") == "module";
-        Enum(realm, options, "credentials", "same-origin", "omit", "same-origin", "include");
+        var credentials = Credentials(realm, options);
         var nameValue = IdlMarshal.DictionaryMember(realm, options, "name");
         var name = nameValue.IsUndefined ? "" : IdlMarshal.ToDomString(realm, nameValue);
-        var start = Prepare(page, text, name, isModule, "Worker");
+        var isModule = Enum(realm, options, "type", "classic", "classic", "module") == "module";
+        var start = Prepare(page, text, name, isModule, credentials, "Worker");
         return () =>
         {
             lock (page.Workers)
@@ -266,7 +267,15 @@ public static partial class WorkerBinding
         }
     }
 
-    private static WorkerStart Prepare(PageWorkers page, string text, string name, bool isModule, string constructor)
+    private static RequestCredentials Credentials(JsRealm realm, JsObject? options) =>
+        Enum(realm, options, "credentials", "same-origin", "omit", "same-origin", "include") switch
+        {
+            "omit" => RequestCredentials.Omit,
+            "include" => RequestCredentials.Include,
+            _ => RequestCredentials.SameOrigin,
+        };
+
+    private static WorkerStart Prepare(PageWorkers page, string text, string name, bool isModule, RequestCredentials credentials, string constructor)
     {
         var realm = page.Runtime.Realm;
         var baseUrl = page.Document.BaseUrl;
@@ -293,6 +302,7 @@ public static partial class WorkerBinding
         };
         return new WorkerStart(parsed.Value, creator, name, isModule, navigator)
         {
+            ModuleCredentials = isModule ? credentials : RequestCredentials.SameOrigin,
             ScriptBlob = parsed.Value.IsBlob ? FileApiBinding.ResolveSameOrigin(realm, parsed.Value) : null,
             IsSecureContext = EnvironmentOrigins.IsSecureContext(realm),
             SourceCache = realm.OwnerRuntime?.SourceCache ?? ParsedSourceCache.Shared.NewPartition(),
