@@ -173,7 +173,8 @@ internal sealed class GridLineNames
 
     private void Read(CssValue value, int autoRepeats, int? lastSubgridLine, ref int line)
     {
-        if (line > lastSubgridLine)
+        var lastLine = lastSubgridLine ?? GridLayout.TrackLimit + 1;
+        if (line > lastLine)
         {
             return;
         }
@@ -206,9 +207,9 @@ internal sealed class GridLineNames
                 break;
             case CssFunctionValue { Name: "repeat", Arguments.Count: >= 2 } repeat:
                 var count = repeat.Arguments[0] is CssNumber number
-                    ? (int)(lastSubgridLine is { } limit ? Math.Min(number.Value, limit) : number.Value)
+                    ? (int)Math.Min(number.Value, lastLine)
                     : autoRepeats;
-                for (var i = 0; i < count && line <= (lastSubgridLine ?? int.MaxValue); i++)
+                for (var i = 0; i < count && line <= lastLine; i++)
                 {
                     for (var j = 1; j < repeat.Arguments.Count; j++)
                     {

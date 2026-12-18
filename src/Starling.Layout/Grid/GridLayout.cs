@@ -39,6 +39,9 @@ namespace Starling.Layout.Grid;
 /// </remarks>
 internal sealed class GridLayout
 {
+    // CSS Grid 2 §5.4: bound expansion before allocating tracks or indexing line names.
+    internal const int TrackLimit = 10_000;
+
     private readonly BlockLayout _block;
     private readonly Size _viewport;
 
@@ -706,7 +709,7 @@ internal sealed class GridLayout
         {
             // CSS Grid §5.4 allows a finite implicit grid. Keep every
             // explicit track and at least 10,000 tracks on this axis.
-            var limit = Math.Max(10_000, explicitTracks);
+            var limit = Math.Max(TrackLimit, explicitTracks);
             if (Start >= limit)
             {
                 return new AxisSpec { Start = limit - 1, Span = 1 };
@@ -1215,22 +1218,22 @@ internal sealed class GridLayout
         {
             var count = AutoRepeatCount(defs, repeatBody, autoRepeatAvailable, gap);
             autoRepeats = count;
-            var expanded = new List<TrackDef>(defs.Count + count * repeatBody.Count);
+            var expanded = new List<TrackDef>(Math.Min(TrackLimit, defs.Count + count * repeatBody.Count));
             for (var i = 0; i < repeatAt; i++)
             {
                 expanded.Add(defs[i]);
             }
 
-            for (var r = 0; r < count; r++)
+            for (var r = 0; r < count && expanded.Count < TrackLimit; r++)
             {
-                for (var b = 0; b < repeatBody.Count; b++)
+                for (var b = 0; b < repeatBody.Count && expanded.Count < TrackLimit; b++)
                 {
                     var d = repeatBody[b];
                     d.AutoFit = autoFit;
                     expanded.Add(d);
                 }
             }
-            for (var i = repeatAt; i < defs.Count; i++)
+            for (var i = repeatAt; i < defs.Count && expanded.Count < TrackLimit; i++)
             {
                 expanded.Add(defs[i]);
             }
@@ -1242,6 +1245,11 @@ internal sealed class GridLayout
 
     private void AppendTrackDefs(CssValue value, List<TrackDef> defs, double? basis, ref int repeatAt, ref List<TrackDef>? repeatBody, ref bool autoFit)
     {
+        if (defs.Count >= TrackLimit)
+        {
+            return;
+        }
+
         switch (value)
         {
             case CssValueList list:
@@ -1263,9 +1271,10 @@ internal sealed class GridLayout
                         AppendTrackDefs(f.Arguments[a], body, basis, ref bAt, ref bBody, ref bFit);
                     }
 
-                    for (var r = 0; r < (int)cnt; r++)
+                    var count = (int)Math.Min(cnt, TrackLimit);
+                    for (var r = 0; r < count && defs.Count < TrackLimit; r++)
                     {
-                        for (var b = 0; b < body.Count; b++)
+                        for (var b = 0; b < body.Count && defs.Count < TrackLimit; b++)
                         {
                             defs.Add(body[b]);
                         }
@@ -1437,8 +1446,7 @@ internal sealed class GridLayout
             }
         }
         var numer = avail - otherSum - gap * (others.Count - 1);
-        var count = (int)Math.Floor(numer / denom + 1e-9);
-        return count < 1 ? 1 : count;
+        return (int)Math.Clamp(Math.Floor(numer / denom + 1e-9), 1, TrackLimit);
     }
 
     private static double DefiniteSize(TrackDef def)
