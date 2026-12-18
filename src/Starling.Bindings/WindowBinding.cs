@@ -357,11 +357,15 @@ public static class WindowBinding
         GeometryBindings.InstallWindow(realm);
         SvgBindings.Install(realm);
         DomParsingBindings.Install(realm);
-        DomParsingBindings.InstallParseHtmlUnsafe(realm);
-        SanitizerBindings.Install(realm);
-        TrustedParserOptions.Install(realm);
-        DomParsingBindings.InstallPositionalHtml(realm);
-        DomParsingBindings.InstallStreamHtml(realm);
+        if (IdlInterfaces.TryBeginGroup(realm, "HtmlParsing"))
+        {
+            DomParsingBindings.InstallParseHtmlUnsafe(realm);
+            SanitizerBindings.Install(realm);
+            TrustedParserOptions.Install(realm);
+            DomParsingBindings.InstallPositionalHtml(realm);
+            DomParsingBindings.InstallStreamHtml(realm);
+        }
+
         CssomBindings.InstallDeferringStyleAttributes(realm);
         CanvasBindings.Install(realm, options.CanvasHost);
         MediaCaptureBinding.Install(realm, state.MediaCapture);
