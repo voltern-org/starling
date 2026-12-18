@@ -264,6 +264,11 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         }
 
         var name = PropertyRegistry.Unalias(declared);
+        if (name == "d" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssPathShape path)
+        {
+            text = path.ToString();
+        }
+
         if (!PropertyRegistry.TryGetLonghands(name, out var grammar))
         {
             return PropertyRegistry.TryGetPropertyId(name, out var id) ? Single(LonghandNames[(int)id], id) : Single(declared, null);
@@ -1179,4 +1184,3 @@ public interface IStyleSheet
     /// <summary>The sheet that imports this one; null for a sheet that no rule imports.</summary>
     CssomStyleSheet? ParentStyleSheet { get; }
 }
-

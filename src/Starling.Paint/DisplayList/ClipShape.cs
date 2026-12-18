@@ -92,6 +92,13 @@ public abstract record ClipShape
                     var (x0, y0) = points[i];
                     var (x1, y1) = points[(i + 1) % points.Count];
                     var side = ((x1 - x0) * (y - y0)) - ((x - x0) * (y1 - y0));
+                    // SVG 2 §13.4: the boundary belongs to the fill under either rule.
+                    if (side == 0 && x >= Math.Min(x0, x1) && x <= Math.Max(x0, x1)
+                        && y >= Math.Min(y0, y1) && y <= Math.Max(y0, y1))
+                    {
+                        return true;
+                    }
+
                     if (y0 <= y)
                     {
                         if (y1 > y && side > 0)
