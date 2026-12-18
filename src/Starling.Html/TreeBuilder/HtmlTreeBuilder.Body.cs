@@ -96,8 +96,18 @@ public sealed partial class HtmlTreeBuilder
                 return;
 
             case EndOfFileToken:
-                if (_templateInsertionModes.Count > 0) { HandleInTemplate(token); return; }
-                return; // stop parsing.
+                if (_templateInsertionModes.Count > 0)
+                {
+                    HandleInTemplate(token);
+                    return;
+                }
+
+                while (!_openElements.IsEmpty)
+                {
+                    _openElements.Pop();
+                }
+
+                return;
 
             case EndTagToken { Name: "body" }:
                 if (!_openElements.HasInScope("body"))
@@ -179,13 +189,9 @@ public sealed partial class HtmlTreeBuilder
                 _framesetOk = false;
                 return;
 
-            // The end-tag block list (§13.2.6.4.7) is the start-tag block list
-            // plus listing/pre. "p" is excluded — it is itself an implied-end-tag,
-            // so it needs the dedicated </p> handler below (which exempts p) rather
-            // than the generic GenerateImpliedEndTags()/PopUntilNamed path that
-            // would drain the stack. button keeps its own case below.
+            // The dedicated </p> handler exempts p from implied end tags.
             case EndTagToken end when end.Name != "p"
-                && (AddressBlockTags.Contains(end.Name) || end.Name is "listing" or "pre"):
+                && (AddressBlockTags.Contains(end.Name) || end.Name is "button" or "listing" or "pre" or "select"):
                 if (!_openElements.HasInScope(end.Name))
                 {
                     return;
@@ -317,6 +323,16 @@ public sealed partial class HtmlTreeBuilder
                 return;
 
             case StartTagToken { Name: "input" } start:
+                if (_fragmentContext is { Namespace: HtmlNs, LocalName: "select" })
+                {
+                    return;
+                }
+
+                if (_openElements.HasInScope("select"))
+                {
+                    _openElements.PopUntilNamed("select");
+                }
+
                 ReconstructActiveFormattingElements();
                 InsertHtmlElement(start);
                 _openElements.Pop();
@@ -336,6 +352,11 @@ public sealed partial class HtmlTreeBuilder
 
             case StartTagToken { Name: "hr" } start:
                 ClosePIfInButtonScope();
+                if (_openElements.HasInScope("select"))
+                {
+                    GenerateImpliedEndTags();
+                }
+
                 InsertHtmlElement(start);
                 _openElements.Pop();
                 _framesetOk = false;
@@ -372,17 +393,28 @@ public sealed partial class HtmlTreeBuilder
                 return;
 
             case StartTagToken { Name: "select" } start:
+                if (_fragmentContext is { Namespace: HtmlNs, LocalName: "select" })
+                {
+                    return;
+                }
+
+                if (_openElements.HasInScope("select"))
+                {
+                    _openElements.PopUntilNamed("select");
+                    return;
+                }
+
                 ReconstructActiveFormattingElements();
                 InsertHtmlElement(start);
                 _framesetOk = false;
-                _mode = _mode is InsertionMode.InTable or InsertionMode.InCaption
-                    or InsertionMode.InTableBody or InsertionMode.InRow or InsertionMode.InCell
-                    ? InsertionMode.InSelectInTable
-                    : InsertionMode.InSelect;
                 return;
 
             case StartTagToken start when start.Name is "optgroup" or "option":
-                if (_openElements.Current is { Namespace: HtmlNs, LocalName: "option" })
+                if (_openElements.HasInScope("select"))
+                {
+                    GenerateImpliedEndTags(except: start.Name == "option" ? "optgroup" : null);
+                }
+                else if (_openElements.Current is { Namespace: HtmlNs, LocalName: "option" })
                 {
                     _openElements.Pop();
                 }

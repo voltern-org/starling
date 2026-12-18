@@ -22,8 +22,6 @@ internal enum InsertionMode : byte
     InTableBody,
     InRow,
     InCell,
-    InSelect,
-    InSelectInTable,
     InTemplate,
     AfterBody,
     InFrameset,

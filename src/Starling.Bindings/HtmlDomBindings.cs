@@ -93,7 +93,7 @@ internal static partial class HtmlDomBindings
             throw DomException.Create("NotSupportedError", "Documents and shadow roots cannot be imported.");
         }
 
-        return IdlMarshal.Wrap(realm, NodeClone.Clone(node, self, deep));
+        return IdlMarshal.Wrap(realm, NodeClone.Clone(node, self, deep, excludeDescendant: null));
     }
 
     private static partial JsValue DocumentCreateEvent(JsRealm realm, Document self, JsObject wrapper, string @interface) =>

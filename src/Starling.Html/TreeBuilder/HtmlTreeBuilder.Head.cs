@@ -245,6 +245,7 @@ public sealed partial class HtmlTreeBuilder
         if (!TryResumeExistingBody())
         {
             InsertHtmlElement(Synthetic("body"));
+            _framesetOk = true;
             _mode = InsertionMode.InBody;
         }
 

@@ -14,11 +14,11 @@ namespace Starling.Dom;
 public static class NodeClone
 {
     /// <summary>Omits light children but includes a clonable shadow tree.</summary>
-    public static Node Shallow(Node source) => Clone(source, source.OwnerDocument, deep: false);
+    public static Node Shallow(Node source) => Clone(source, source.OwnerDocument, deep: false, excludeDescendant: null);
 
-    public static Node Deep(Node source) => Clone(source, source.OwnerDocument, deep: true);
+    public static Node Deep(Node source) => Clone(source, source.OwnerDocument, deep: true, excludeDescendant: null);
 
-    internal static Node Clone(Node source, Document? doc, bool deep)
+    internal static Node Clone(Node source, Document? doc, bool deep, Predicate<Node>? excludeDescendant)
     {
         ArgumentNullException.ThrowIfNull(source);
         using var reactions = new CustomElementReactionScope(doc ?? source);
@@ -46,10 +46,10 @@ public static class NodeClone
 
         if (deep)
         {
-            CopyChildren(source, clone);
+            CopyChildren(source, clone, excludeDescendant);
             if (source is HtmlTemplateElement template && clone is HtmlTemplateElement copy)
             {
-                CopyChildren(template.Content, copy.Content);
+                CopyChildren(template.Content, copy.Content, excludeDescendant);
             }
         }
 
@@ -64,7 +64,7 @@ public static class NodeClone
                 Serializable = root.Serializable,
             });
             shadow.IsDeclarative = root.IsDeclarative;
-            CopyChildren(root, shadow);
+            CopyChildren(root, shadow, excludeDescendant);
         }
 
         return clone;
@@ -83,11 +83,14 @@ public static class NodeClone
         return copy;
     }
 
-    private static void CopyChildren(Node source, Node clone)
+    internal static void CopyChildren(Node source, Node clone, Predicate<Node>? excludeDescendant)
     {
         for (var c = source.FirstChild; c is not null; c = c.NextSibling)
         {
-            clone.AppendChild(Clone(c, clone.OwnerDocument, deep: true));
+            if (excludeDescendant?.Invoke(c) != true)
+            {
+                clone.AppendChild(Clone(c, clone.OwnerDocument, deep: true, excludeDescendant));
+            }
         }
     }
 

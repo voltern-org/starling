@@ -31,6 +31,11 @@ internal sealed class StackOfOpenElements
     {
         var top = _items[^1];
         _items.RemoveAt(_items.Count - 1);
+        if (IsHtmlNamed(top, "option"))
+        {
+            HtmlFormControls.OptionChildrenParsed(top);
+        }
+
         return top;
     }
 
@@ -63,8 +68,7 @@ internal sealed class StackOfOpenElements
     {
         while (_items.Count > 0)
         {
-            var popped = _items[^1];
-            _items.RemoveAt(_items.Count - 1);
+            var popped = Pop();
             if (IsHtmlNamed(popped, localName))
             {
                 return;
@@ -77,8 +81,7 @@ internal sealed class StackOfOpenElements
     {
         while (_items.Count > 0)
         {
-            var popped = _items[^1];
-            _items.RemoveAt(_items.Count - 1);
+            var popped = Pop();
             foreach (var n in localNames)
             {
                 if (IsHtmlNamed(popped, n))
@@ -94,8 +97,7 @@ internal sealed class StackOfOpenElements
     {
         while (_items.Count > 0)
         {
-            var popped = _items[^1];
-            _items.RemoveAt(_items.Count - 1);
+            var popped = Pop();
             if (popped == target)
             {
                 return;
@@ -120,7 +122,7 @@ internal sealed class StackOfOpenElements
 
     private static readonly string[] DefaultScope =
     [
-        "applet", "caption", "html", "table", "td", "th", "marquee", "object", "template",
+        "applet", "caption", "html", "table", "td", "th", "marquee", "object", "select", "template",
     ];
 
     public bool HasInScope(string localName) => HasInScope(localName, DefaultScope);
@@ -135,28 +137,6 @@ internal sealed class StackOfOpenElements
 
     public bool HasInTableScope(string localName)
         => HasInScope(localName, ["html", "table", "template"], includeForeign: false);
-
-    /// <summary>§13.2.4.2 "has an element in select scope" — inverted: every
-    /// element except optgroup/option is a terminator.</summary>
-    public bool HasInSelectScope(string localName)
-    {
-        for (var i = _items.Count - 1; i >= 0; i--)
-        {
-            var node = _items[i];
-            if (IsHtmlNamed(node, localName))
-            {
-                return true;
-            }
-
-            if (node.Namespace == Html && node.LocalName is "optgroup" or "option")
-            {
-                continue;
-            }
-
-            return false;
-        }
-        return false;
-    }
 
     private bool HasInScope(string localName, string[] list, string? extra = null, string? extra2 = null, bool includeForeign = true)
     {

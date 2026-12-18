@@ -421,8 +421,6 @@ public sealed partial class HtmlTreeBuilder
             case InsertionMode.InTableBody: HandleInTableBody(token); break;
             case InsertionMode.InRow: HandleInRow(token); break;
             case InsertionMode.InCell: HandleInCell(token); break;
-            case InsertionMode.InSelect: HandleInSelect(token); break;
-            case InsertionMode.InSelectInTable: HandleInSelectInTable(token); break;
             case InsertionMode.InTemplate: HandleInTemplate(token); break;
             case InsertionMode.AfterBody: HandleAfterBody(token); break;
             case InsertionMode.InFrameset: HandleInFrameset(token); break;
@@ -569,6 +567,13 @@ public sealed partial class HtmlTreeBuilder
         if (_adjusted is not null)
         {
             InsertSanitizedElement(element, parent, before, alreadySanitized: false);
+            return;
+        }
+
+        // A script can move a table directly under the document. Fostered
+        // elements still go on the stack, but cannot become a second root.
+        if (parent is Document { DocumentElement: not null })
+        {
             return;
         }
 
@@ -784,26 +789,6 @@ public sealed partial class HtmlTreeBuilder
             {
                 switch (node.LocalName)
                 {
-                    case "select":
-                        if (!last)
-                        {
-                            for (var j = i - 1; j >= 1; j--)
-                            {
-                                var ancestor = _openElements[j];
-                                if (ancestor is { Namespace: HtmlNs, LocalName: "template" })
-                                {
-                                    break;
-                                }
-
-                                if (ancestor is { Namespace: HtmlNs, LocalName: "table" })
-                                {
-                                    _mode = InsertionMode.InSelectInTable;
-                                    return;
-                                }
-                            }
-                        }
-                        _mode = InsertionMode.InSelect;
-                        return;
                     case "td":
                     case "th":
                         if (!last) { _mode = InsertionMode.InCell; return; }

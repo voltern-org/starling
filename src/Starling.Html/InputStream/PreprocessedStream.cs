@@ -67,14 +67,10 @@ public sealed class PreprocessedStream
 
         if (_pendingCr)
         {
-            _buffer.InsertNormalized(_buffer.Count, "\n");
-            if (chars[0] == '\n')
-            {
-                chars = chars[1..];
-            }
+            _buffer.InsertNormalized(_buffer.Count, "\r");
         }
 
-        _pendingCr = !chars.IsEmpty && chars[^1] == '\r';
+        _pendingCr = chars[^1] == '\r';
         _buffer.InsertNormalized(_buffer.Count, _pendingCr ? chars[..^1] : chars);
     }
 
@@ -87,7 +83,7 @@ public sealed class PreprocessedStream
         if (_pendingCr)
         {
             _pendingCr = false;
-            _buffer.InsertNormalized(_buffer.Count, "\n");
+            _buffer.InsertNormalized(_buffer.Count, "\r");
         }
     }
 
@@ -184,7 +180,7 @@ public sealed class PreprocessedStream
     /// <summary>
     /// Inserts <paramref name="chars"/> just before the insertion point and
     /// moves the insertion point past them (HTML §8.4.3 "document write
-    /// steps" step 10). Newlines are normalized within the inserted text.
+    /// steps" step 10). Newlines are normalized across successive writes.
     /// </summary>
     /// <exception cref="InvalidOperationException">The insertion point is
     /// undefined.</exception>
@@ -218,11 +214,29 @@ public sealed class PreprocessedStream
 
         public int Count => _items.Length - (_gapEnd - _gapStart);
 
-        public int this[int index] => index < _gapStart ? _items[index] : _items[index + _gapEnd - _gapStart];
+        public int this[int index]
+        {
+            get
+            {
+                var c = index < _gapStart ? _items[index] : _items[index + _gapEnd - _gapStart];
+                return c == '\r' ? '\n' : c;
+            }
+        }
 
         public int InsertNormalized(int index, ReadOnlySpan<char> chars)
         {
             MoveGapTo(index);
+            // A trailing CR is readable immediately as LF. Retain its identity
+            // until the next write at this position, even across nested scripts.
+            if (!chars.IsEmpty && index > 0 && _items[index - 1] == '\r')
+            {
+                _items[index - 1] = '\n';
+                if (chars[0] == '\n')
+                {
+                    chars = chars[1..];
+                }
+            }
+
             if (_gapEnd - _gapStart < chars.Length)
             {
                 Grow(chars.Length);
@@ -234,8 +248,8 @@ public sealed class PreprocessedStream
             {
                 chars[..cr].CopyTo(_items.AsSpan(_gapStart));
                 _gapStart += cr;
-                _items[_gapStart++] = '\n';
                 chars = chars[(cr + 1)..];
+                _items[_gapStart++] = chars.IsEmpty ? '\r' : '\n';
                 if (!chars.IsEmpty && chars[0] == '\n')
                 {
                     chars = chars[1..];

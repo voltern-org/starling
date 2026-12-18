@@ -1561,6 +1561,47 @@ public static partial class HtmlFormControls
 
     // ---- select and option ------------------------------------------------------------------
 
+    // HTML §4.10.10: when the option was inserted, its children had not yet been parsed.
+    internal static void OptionChildrenParsed(Element option)
+    {
+        if (!OptionSelected(option) || SelectOf(option) is not { } select || select.HasAttribute("multiple"))
+        {
+            return;
+        }
+
+        var targets = select.DescendantElements().Where(static element =>
+            element is { Namespace: Element.HtmlNamespace, LocalName: "selectedcontent" } && IsEnabledSelectedContent(element)).ToArray();
+        foreach (var target in targets)
+        {
+            var fragment = option.OwnerDocument!.CreateDocumentFragment();
+            NodeClone.CopyChildren(option, fragment, static node => node is
+                Element { Namespace: Element.HtmlNamespace, LocalName: "script" or "frame" or "iframe" or "embed" or "object" }
+                or Element { Namespace: Svg.SvgElement.SvgNamespace, LocalName: "script" });
+            target.ReplaceAll(fragment);
+        }
+    }
+
+    private static bool IsEnabledSelectedContent(Element element)
+    {
+        var foundSelect = false;
+        for (var ancestor = element.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+        {
+            if (ancestor.Namespace != Element.HtmlNamespace)
+            {
+                continue;
+            }
+
+            if (ancestor.LocalName is "option" or "selectedcontent" || (ancestor.LocalName == "select" && foundSelect))
+            {
+                return false;
+            }
+
+            foundSelect |= ancestor.LocalName == "select";
+        }
+
+        return foundSelect;
+    }
+
     /// <summary>The select's list of options: option children and option children of optgroup children.</summary>
     public static IReadOnlyList<Element> Options(Element select)
     {
