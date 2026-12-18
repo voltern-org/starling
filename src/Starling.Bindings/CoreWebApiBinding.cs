@@ -36,7 +36,15 @@ public static class CoreWebApiBinding
     {
         EventTargetBinding.DefineMethod(realm, realm.GlobalObject, "structuredClone", (_, args) =>
         {
-            return StructuredClone.Deserialize(realm, StructuredClone.Serialize(realm, args.Length > 0 ? args[0] : JsValue.Undefined));
+            IdlMarshal.RequireArguments(realm, args, 1, "WindowOrWorkerGlobalScope", "structuredClone");
+            var transfer = MessagingBinding.ReadTransferOptions(realm, IdlMarshal.Argument(args, 1));
+            if (transfer.Count == 0)
+            {
+                return StructuredClone.Deserialize(realm, StructuredClone.Serialize(realm, args[0]));
+            }
+
+            var message = MessagingBinding.Serialize(realm, args[0], transfer, source: null, sameAgentCluster: true);
+            return StructuredClone.Deserialize(realm, message.Data, MessagingBinding.Adopt(realm, message.Ports));
         }, 1);
     }
 

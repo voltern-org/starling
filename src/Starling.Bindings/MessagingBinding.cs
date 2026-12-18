@@ -459,7 +459,12 @@ internal static class MessagingBinding
             return Iterate(realm, second);
         }
 
-        var options = IdlMarshal.ToDictionary(realm, second, "StructuredSerializeOptions");
+        return ReadTransferOptions(realm, second);
+    }
+
+    internal static List<JsValue> ReadTransferOptions(JsRealm realm, JsValue value)
+    {
+        var options = IdlMarshal.ToDictionary(realm, value, "StructuredSerializeOptions");
         var transfer = IdlMarshal.DictionaryMember(realm, options, "transfer");
         return transfer.IsUndefined ? [] : Iterate(realm, transfer);
     }
@@ -488,7 +493,12 @@ internal static class MessagingBinding
                 throw DomExceptionBinding.Throw(realm, "DataCloneError", "The transfer list contains a value twice.");
             }
 
-            if (obj is JsArrayBuffer { IsShared: false, IsImmutable: false } buffer)
+            if (obj is JsArrayBuffer { IsShared: true })
+            {
+                throw DomExceptionBinding.Throw(realm, "DataCloneError", "A SharedArrayBuffer cannot be transferred.");
+            }
+
+            if (obj is JsArrayBuffer { IsImmutable: false } buffer)
             {
                 if (buffer.IsDetached)
                 {

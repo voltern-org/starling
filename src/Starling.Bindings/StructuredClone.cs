@@ -104,7 +104,10 @@ internal static class StructuredClone
                 JsMap => new Value.Map(),
                 JsSet => new Value.Set(),
                 JsArray a => new Value.Array((uint)a.LengthLong),
-                JsArrayBuffer { IsDetached: false, IsShared: false } b => new Value.Buffer(b.GetSpan().ToArray()),
+                // HTML §2.7.4 requires concrete isolation even within one agent cluster.
+                JsArrayBuffer { IsShared: true } => throw DomExceptionBinding.Throw(realm, "DataCloneError",
+                    "Cloning a SharedArrayBuffer requires cross-origin isolation."),
+                JsArrayBuffer { IsDetached: false } b => new Value.Buffer(b.GetSpan().ToArray()),
                 JsTypedArray { IsOutOfBounds: false } a when ElementTypes.TryGetValue(a.Kind, out var type) => new Value.TypedArray(type,
                     (Value.Buffer)Visit(JsValue.Object(a.Buffer)), a.ByteOffset, a.Length),
                 JsDataView { IsOutOfBounds: false } d => new Value.DataView((Value.Buffer)Visit(JsValue.Object(d.Buffer)), d.ByteOffset, d.ViewByteLength),

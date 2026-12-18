@@ -513,6 +513,7 @@ A secure top-level response with `Cross-Origin-Opener-Policy: same-origin` and a
 
 - `window.originAgentCluster` is true in the page and its frames. Setting `document.domain` to a parent domain does nothing. Other values still throw `SecurityError`.
 - `window.crossOriginIsolated` stays false. Even an isolated page session shares its process with its frames and does not enforce process separation per group.
+- `structuredClone()` and `postMessage()` throw `DataCloneError` for a `SharedArrayBuffer` or a view over one, even in the same agent cluster. A shared buffer cannot appear in a transfer list. A rejected shared buffer leaves ordinary buffers in that list attached.
 - Each fetched top-level response decides the group again. An `about:blank` or `javascript:` URL result keeps the group of the document it replaces. Frames ignore the header.
 - Starling does not read the report-only header or send reports.
 
