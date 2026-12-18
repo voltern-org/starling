@@ -587,6 +587,12 @@ public static partial class HtmlFormControls
 
     private static void UpdateRadioGroups(Node parent, Node child, bool inserted)
     {
+        // The fragment parser's synthetic root is not the radios' destination.
+        if (child.OwnerDocument is { IsFragmentParserDocument: true })
+        {
+            return;
+        }
+
         // In a detached tree only acquiring an ancestor form can change a group.
         // Do not rescan a detached subtree each time a wrapper is added.
         if (!parent.IsConnected && (!inserted || parent is not Element container

@@ -235,7 +235,11 @@ public sealed partial class HtmlTreeBuilder
         tokenizer.EndOfInput();
 
         // §13.4 step 1: the fragment parser's own document carries its "allow declarative shadow roots".
-        var fragmentDocument = new Document { AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots };
+        var fragmentDocument = new Document
+        {
+            AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots,
+            IsFragmentParserDocument = true,
+        };
         var builder = new HtmlTreeBuilder(tokenizer, contextElement, fragmentDocument, errorCounter, scriptingEnabled)
         {
             _contentPatchingAllowed = allowContentPatching,

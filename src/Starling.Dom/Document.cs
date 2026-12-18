@@ -817,6 +817,8 @@ public sealed class Document : Node
     /// and fragment parsing.</summary>
     public bool AllowDeclarativeShadowRoots { get; init; }
 
+    internal bool IsFragmentParserDocument { get; init; }
+
     /// <summary>HTML "an iframe srcdoc document": the parser never puts it in quirks
     /// or limited-quirks mode, whatever its doctype.</summary>
     public bool IsIframeSrcdocDocument { get; init; }
