@@ -6,6 +6,7 @@ using Starling.Js.Hosting;
 using Starling.Css.Animations;
 using Starling.Css.Cascade;
 using Starling.Css.FontLoading;
+using Starling.Css.Media;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Css.Transforms;
@@ -14,6 +15,7 @@ using Starling.Dom;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
+using Starling.Layout.Scroll;
 using Starling.Paint;
 using Starling.Paint.Svg;
 
@@ -1489,19 +1491,14 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// the offset is paint/hit-test state, and the repaint rides the store's
     /// pending-event flag, which the shells' frame pump drains.</summary>
     public void SetScrollOffset(Element element, double x, double y)
-    {
-        if (_scrollState is null)
-        {
-            return;
-        }
-
-        EnsureFresh("scroll-write");
-        _scrollState.Write(element, x, y);
-    }
+        => SetScrollDestination(element, x, y, relative: false);
 
     /// <summary>Document-scroller variant of <see cref="SetScrollOffset"/>
     /// (window.scrollTo / scrollBy, root-element scrollTop/scrollLeft).</summary>
     public void SetRootScrollOffset(double x, double y)
+        => SetScrollDestination(null, x, y, relative: false);
+
+    public void SetScrollDestination(Element? element, double x, double y, bool relative)
     {
         if (_scrollState is null)
         {
@@ -1509,7 +1506,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
 
         EnsureFresh("scroll-write");
-        _scrollState.WriteRoot(x, y);
+        _scrollState.WriteDestination(element, x, y, relative);
     }
 
     public IReadOnlyList<Element> HitTestAll(double x, double y)
@@ -1606,6 +1603,81 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // The relayout's box-tree build composes every element's style, which is
     // where CSS animations and transitions observe style changes.
     public void FlushStyle() => EnsureFresh("flushStyle");
+
+    private int _scrollSheetVersion = -1;
+    private (int Layout, int Offset)? _sampledScrollInputs;
+
+    public bool SnapshotScrollQueries()
+    {
+        if (_document is null || _scrollState is null)
+        {
+            return false;
+        }
+
+        if (_scrollSheetVersion != _document.StyleSheetVersion)
+        {
+            EnsureCascadeFresh("scroll-state");
+            _scrollSheetVersion = _document.StyleSheetVersion;
+        }
+
+        if (_style?.HasScrollQueries != true)
+        {
+            return false;
+        }
+
+        EnsureFresh("scroll-state");
+        var inputs = (_layoutGeneration, _scrollState.OffsetVersion);
+        if (_sampledScrollInputs == inputs)
+        {
+            return false;
+        }
+
+        _sampledScrollInputs = inputs;
+        var frame = new Dictionary<Element, ScrollQuerySnapshot>(ReferenceEqualityComparer.Instance);
+        foreach (var (element, box) in BoxByElement)
+        {
+            if (box.Style is not { } style || !QueryContainer.HasType(style, "scroll-state"))
+            {
+                continue;
+            }
+
+            var root = element == _document.DocumentElement;
+            var state = _scrollState.Root;
+            var scrollable = ScrollEdges.None;
+            var scroller = root || _scrollState.TryGet(element, out state);
+            if (scroller)
+            {
+                if (root ? _scrollState.ViewportOverflow.X != ViewportOverflowValue.Hidden
+                    : style.Get(PropertyId.OverflowX) is CssKeyword { Name: "auto" or "scroll" })
+                {
+                    scrollable |= (state.OffsetX > state.RangeX.Min ? ScrollEdges.Left : 0)
+                        | (state.OffsetX < state.RangeX.Max ? ScrollEdges.Right : 0);
+                }
+
+                if (root ? _scrollState.ViewportOverflow.Y != ViewportOverflowValue.Hidden
+                    : style.Get(PropertyId.OverflowY) is CssKeyword { Name: "auto" or "scroll" })
+                {
+                    scrollable |= (state.OffsetY > state.RangeY.Min ? ScrollEdges.Top : 0)
+                        | (state.OffsetY < state.RangeY.Max ? ScrollEdges.Bottom : 0);
+                }
+            }
+
+            var (x, y) = _scrollState.GetStickyShift(element);
+            var stuck = (x > 0 ? ScrollEdges.Left : x < 0 ? ScrollEdges.Right : 0)
+                | (y > 0 ? ScrollEdges.Top : y < 0 ? ScrollEdges.Bottom : 0);
+            frame[element] = new ScrollQuerySnapshot(scrollable, stuck,
+                scroller ? _scrollState.LastRelativeScroll(root ? null : element) : null);
+        }
+
+        if (!ScrollQuerySnapshot.Publish(_document, frame))
+        {
+            return false;
+        }
+
+        _document.InvalidateScrollQueries();
+        EnsureFresh("scroll-state");
+        return true;
+    }
 
     private string ComputedProperty(Element element, string propertyName, bool includeAnimations)
     {

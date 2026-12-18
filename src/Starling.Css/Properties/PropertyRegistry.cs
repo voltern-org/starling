@@ -957,7 +957,7 @@ public static partial class PropertyRegistry
                     yield return new PropertyDeclaration(PropertyId.ContainerName,
                         names.Count == 1 ? names[0] : new CssValueList(names), important);
                     yield return new PropertyDeclaration(PropertyId.ContainerType,
-                        type is [var t] ? t : new CssKeyword("normal"), important);
+                        type switch { [var t] => t, { Count: > 1 } => new CssValueList(type), _ => new CssKeyword("normal") }, important);
                     break;
                 }
 

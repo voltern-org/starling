@@ -623,6 +623,7 @@ public sealed class StyleEngine
 
     /// <summary>Whether matching a style rule can require a measured query container.</summary>
     public bool HasSizeQueries { get; private set; }
+    public bool HasScrollQueries { get; private set; }
 
     /// <summary>Each size query container, used for <c>cq*</c> units and
     /// <c>@container</c> size queries. Returns null for an element that is not a
@@ -709,6 +710,7 @@ public sealed class StyleEngine
         _structuralRebuildSensitive |= index.UsesHasOrEmpty;
         _hasStyleQueries |= index.HasStyleQueries;
         HasSizeQueries |= index.HasSizeQueries;
+        HasScrollQueries |= index.HasScrollQueries;
         _usesAttr |= index.UsesAttr;
         _hasMediaKeyframes |= index.HasMediaKeyframes;
         _hasMediaLayers |= index.HasMediaLayers;
@@ -719,6 +721,7 @@ public sealed class StyleEngine
         _structuralRebuildSensitive = false;
         _hasStyleQueries = false;
         HasSizeQueries = false;
+        HasScrollQueries = false;
         _usesAttr = false;
         _hasMediaKeyframes = false;
         _hasMediaLayers = false;
@@ -1056,6 +1059,7 @@ public sealed class StyleEngine
         public bool HasMediaKeyframes { get; set; }
         public bool HasStyleQueries { get; set; }
         public bool HasSizeQueries { get; set; }
+        public bool HasScrollQueries { get; set; }
 
         public bool UsesHasOrEmpty { get; set; }
 
@@ -1321,6 +1325,7 @@ public sealed class StyleEngine
                     var condition = new RuleCondition(RuleConditionKind.Container, atRule);
                     index.HasStyleQueries |= condition.ContainerQueries.Any(static query => query.QueriesStyle);
                     index.HasSizeQueries |= condition.ContainerQueries.Any(static query => query.QueriesSize);
+                    index.HasScrollQueries |= condition.ContainerQueries.Any(static query => query.QueriesScroll);
                     IndexRules(
                         index,
                         atRule.Rules,
@@ -2960,7 +2965,7 @@ public sealed class StyleEngine
             }
 
             var eligible = size ?? (query.QueriesSize && style is not null ? QueryContainer.FromContentBox(style, 0, 0) : null);
-            if (!query.CanQuery(eligible))
+            if (!query.CanQuery(eligible) || (query.QueriesScroll && !QueryContainer.HasType(style!, "scroll-state")))
             {
                 continue;
             }

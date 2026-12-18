@@ -121,7 +121,7 @@ public static class ScrollController
     private static void Apply(ScrollStateStore store, DomElement element, double dx, double dy)
     {
         store.TryGet(element, out var state); // found by FindScroller, so present
-        store.Write(element, state.OffsetX + dx, state.OffsetY + dy);
+        store.WriteDestination(element, state.OffsetX + dx, state.OffsetY + dy, relative: true);
     }
 
     private static bool IsScrollKeyword(CssValue? value)

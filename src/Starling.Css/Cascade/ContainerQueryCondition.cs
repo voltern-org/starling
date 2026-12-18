@@ -17,6 +17,7 @@ internal enum ContainerFeatures
     Style = 16,
     Unsupported = 32,
     UnitBasis = 64,
+    Scroll = 128,
 }
 
 internal sealed class ContainerQueryCondition(string? name, MediaCondition? condition)
@@ -24,7 +25,8 @@ internal sealed class ContainerQueryCondition(string? name, MediaCondition? cond
     private readonly ContainerFeatures _required = RequiredFeatures(condition);
 
     public string? Name { get; } = name;
-    public bool QueriesStyle => condition is null || (_required & ContainerFeatures.Style) != 0;
+    public bool QueriesScroll => (_required & ContainerFeatures.Scroll) != 0;
+    public bool QueriesStyle => condition is null || QueriesScroll || (_required & ContainerFeatures.Style) != 0;
     public bool QueriesSize => (_required & (ContainerFeatures.Width | ContainerFeatures.Height | ContainerFeatures.Inline | ContainerFeatures.Block)) != 0;
     public bool ReadsUnitBasis => (_required & ContainerFeatures.UnitBasis) != 0;
 
@@ -73,6 +75,7 @@ internal sealed class ContainerQueryCondition(string? name, MediaCondition? cond
         return MediaQueryEvaluator.EvaluateCondition(condition, feature => feature switch
         {
             ContainerStyleFeature property when style is not null => MatchesStyle(property, style, container),
+            ContainerScrollFeature scroll when style is not null => scroll.Matches(container, style),
             _ when size is not null => MediaQueryEvaluator.EvaluateFeature(ResolveThresholds(feature), size, lengths),
             _ => null,
         }) == true;
@@ -200,6 +203,11 @@ internal sealed class ContainerQueryCondition(string? name, MediaCondition? cond
 
     private static ContainerFeatures FeaturesOf(MediaFeature feature)
     {
+        if (feature is ContainerScrollFeature scroll)
+        {
+            return scroll.IsSupported ? ContainerFeatures.Scroll : ContainerFeatures.Unsupported;
+        }
+
         if (feature is ContainerStyleFeature)
         {
             return ContainerFeatures.Style;

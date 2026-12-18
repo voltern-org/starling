@@ -434,7 +434,7 @@ public static class WindowBinding
 
         var cur = host.GetRootScrollMetrics();
         NodeBindings.ParseScrollArgs(args, relative, cur.ScrollLeft, cur.ScrollTop, out var x, out var y);
-        host.SetRootScrollOffset(x, y);
+        host.SetScrollDestination(null, x, y, relative);
         return JsValue.Undefined;
     }
 

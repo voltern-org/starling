@@ -503,7 +503,7 @@ internal sealed partial class BlockLayout
 
         return style.Get(PropertyId.OverflowX) is CssKeyword { Name: "visible" or "clip" }
             && style.Get(PropertyId.OverflowY) is CssKeyword { Name: "visible" or "clip" }
-            && style.Get(PropertyId.ContainerType) is CssKeyword { Name: "normal" }
+            && style.Get(PropertyId.ContainerType) is CssKeyword { Name: "normal" or "scroll-state" }
             && style.Get(PropertyId.ColumnCount) is CssKeyword { Name: "auto" }
             && style.Get(PropertyId.ColumnWidth) is CssKeyword { Name: "auto" }
             && !box.HasLayoutOrPaintContainment(style);

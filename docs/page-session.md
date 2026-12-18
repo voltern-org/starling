@@ -637,6 +637,8 @@ Both contexts apply `context.filter` functions in order before shadows and clipp
 
 Nested cascade layers stay within their parent layer. Each comma-separated `@container` condition selects its own ancestor. A name alone matches a container with that name. An unsupported feature prevents selection for that condition. If the selected container has no principal box, its size is unknown. Size thresholds resolve `em` and `var()` against the selected container and `cq*` units against its ancestors.
 
+Scripted frames sample `scroll-state()` after animation callbacks and before resize observations. `scrollable` tests reachable overflow. `stuck` tests sticky offsets. `scrolled` tracks the last relative movement on each axis. Absolute writes preserve those directions. Starling does not evaluate `snapped` or resample within a resize observation loop. See [CSS Conditional Rules Level 5 §6.3](https://www.w3.org/TR/css-conditional-5/#scroll-state-container).
+
 Flex and grid factors that total less than one can leave space unused. For example, a single `0.5fr` track in a 400px grid with no intrinsic minimum takes 200px.
 
 An auto-height grid treats percentage rows as `auto` when it measures its height. It then resolves the percentages against that height. The rows can overflow without increasing the grid's height.

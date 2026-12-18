@@ -98,6 +98,13 @@ public sealed class Document : Node
 
     internal void BumpRenderInvalidationVersion() => RenderInvalidationVersion++;
 
+    public void InvalidateScrollQueries()
+    {
+        NoteStyleInputChange();
+        BumpLayoutInvalidationVersion();
+        BumpRenderInvalidationVersion();
+    }
+
     /// <summary>True once layout has built a box for a <c>title</c>, <c>script</c> or other element
     /// that has none by default. From then on a mutation inside one counts as a rendering change.</summary>
     public bool UnrenderedElementsHaveBoxes { get; private set; }

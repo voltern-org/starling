@@ -7,7 +7,7 @@ namespace Starling.Css.Media;
 // MQ5 §2/§4: parse a `<media-query-list>` from a stream of CSS component values.
 public sealed class MediaQueryParser
 {
-    private enum FeatureKind { Unknown, Media, Size, Style }
+    private enum FeatureKind { Unknown, Media, Size, Style, Scroll }
 
     private readonly IReadOnlyList<CssComponentValue> _values;
     private int _position;
@@ -220,7 +220,12 @@ public sealed class MediaQueryParser
         if (Current is CssFunction fn)
         {
             _position++;
-            return _kind != FeatureKind.Style && fn.Name.Equals("style", StringComparison.OrdinalIgnoreCase)
+            if (_kind == FeatureKind.Size && fn.Name.Equals("scroll-state", StringComparison.OrdinalIgnoreCase))
+            {
+                return ParseInsideParens(fn.Values, FeatureKind.Scroll);
+            }
+
+            return _kind == FeatureKind.Size && fn.Name.Equals("style", StringComparison.OrdinalIgnoreCase)
                 ? ParseInsideParens(fn.Values, FeatureKind.Style)
                 : new MediaConditionFeature(new MediaFeatureBoolean("__unknown__"));
         }
@@ -254,6 +259,16 @@ public sealed class MediaQueryParser
 
         var feature = sub.ParseFeature();
         sub.SkipWs();
+        if (kind == FeatureKind.Scroll)
+        {
+            feature = feature switch
+            {
+                MediaFeatureBoolean boolean => new ContainerScrollFeature(boolean.Name, null),
+                MediaFeaturePlain { Value: MediaFeatureIdent value } plain => new ContainerScrollFeature(plain.Name, value.Name),
+                _ => new MediaFeatureBoolean("__unknown__"),
+            };
+        }
+
         return new MediaConditionFeature(sub.IsEnd ? feature : new MediaFeatureBoolean("__unknown__"));
     }
 

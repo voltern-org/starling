@@ -627,7 +627,7 @@ public static class NodeBindings
         {
             var r = host.GetRootScrollMetrics();
             ParseScrollArgs(args, relative, r.ScrollLeft, r.ScrollTop, out var rx, out var ry);
-            host.SetRootScrollOffset(rx, ry);
+            host.SetScrollDestination(null, rx, ry, relative);
             return JsValue.Undefined;
         }
         if (!host.TryGetScrollMetrics(e, out var m))
@@ -636,7 +636,7 @@ public static class NodeBindings
         }
 
         ParseScrollArgs(args, relative, m.ScrollLeft, m.ScrollTop, out var x, out var y);
-        host.SetScrollOffset(e, x, y);
+        host.SetScrollDestination(e, x, y, relative);
         return JsValue.Undefined;
     }
 

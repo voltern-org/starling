@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Starling.Css.Media;
 using Starling.Dom;
 
 namespace Starling.Layout.Scroll;
@@ -99,6 +100,7 @@ public sealed class ScrollStateStore
         public double X, Y;             // clamped offset
         public double PortW, PortH;     // scrollport = padding box
         public ScrollRange RangeX, RangeY;
+        public ScrollEdges Scrolled;
         public bool Pending;            // scroll event owed to this target
         public int Generation;          // last layout pass that measured this entry
         public int MovedAt;             // OffsetVersion after the offset last moved
@@ -141,6 +143,9 @@ public sealed class ScrollStateStore
     /// overflow = page extent, offset = root scroll position (synced from the
     /// shell's root scroller in v1).</summary>
     public ScrollState Root => Snapshot(in _root);
+
+    public ScrollEdges LastRelativeScroll(Element? element) =>
+        element is null ? _root.Scrolled : _entries.GetValueOrDefault(element).Scrolled;
 
     /// <summary>The viewport's overflow from the last layout: <c>auto</c> on both axes before one.</summary>
     public ViewportOverflow ViewportOverflow => _viewportOverflow;
@@ -312,30 +317,32 @@ public sealed class ScrollStateStore
     public void Write(Element element, double x, double y)
     {
         ArgumentNullException.ThrowIfNull(element);
-        AssertNotInLayoutPass();
-        var existed = _entries.TryGetValue(element, out var e); // default entry: zero geometry
-        // A box with no measured geometry clamps to (0,0); skip materializing
-        // an all-zero entry for it (reconcile would drop it anyway).
-        var moved = WriteEntry(ref e, x, y);
-        if (moved)
-        {
-            e.MovedAt = ++OffsetVersion;
-        }
-
-        if (moved || existed)
-        {
-            _entries[element] = e;
-        }
+        WriteDestination(element, x, y, relative: false);
     }
 
     /// <summary>Root-scroller variant of <see cref="Write"/>. The shells sync
     /// their root scroll position through here in v1.</summary>
-    public void WriteRoot(double x, double y)
+    public void WriteRoot(double x, double y) => WriteDestination(null, x, y, relative: false);
+
+    /// <summary>Coordinates are resolved CSS pixel offsets. Only relative operations change scroll direction.
+    /// A null element targets the viewport.</summary>
+    public void WriteDestination(Element? element, double x, double y, bool relative)
     {
         AssertNotInLayoutPass();
-        if (WriteEntry(ref _root, x, y))
+        var entry = element is null ? _root : _entries.GetValueOrDefault(element);
+        if (!WriteEntry(ref entry, x, y, relative))
         {
-            _root.MovedAt = ++OffsetVersion;
+            return;
+        }
+
+        entry.MovedAt = ++OffsetVersion;
+        if (element is null)
+        {
+            _root = entry;
+        }
+        else
+        {
+            _entries[element] = entry;
         }
     }
 
@@ -679,7 +686,7 @@ public sealed class ScrollStateStore
 
     /// <summary>Clamp-and-store an offset write into <paramref name="e"/>.
     /// Returns true when the offset moved (flag set).</summary>
-    private static bool WriteEntry(ref Entry e, double x, double y)
+    private static bool WriteEntry(ref Entry e, double x, double y, bool relative)
     {
         if (double.IsNaN(x))
         {
@@ -696,6 +703,16 @@ public sealed class ScrollStateStore
         if (nx == e.X && ny == e.Y)
         {
             return false;
+        }
+
+        if (relative && nx != e.X)
+        {
+            e.Scrolled = (e.Scrolled & ScrollEdges.Y) | (nx > e.X ? ScrollEdges.Right : ScrollEdges.Left);
+        }
+
+        if (relative && ny != e.Y)
+        {
+            e.Scrolled = (e.Scrolled & ScrollEdges.X) | (ny > e.Y ? ScrollEdges.Bottom : ScrollEdges.Top);
         }
 
         e.X = nx;

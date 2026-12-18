@@ -21,18 +21,36 @@ public sealed record QueryContainer(double Width, double? Height)
     /// <summary>Returns null when the box's style has no size containment for queries.</summary>
     public static QueryContainer? FromContentBox(ComputedStyle style, double width, double height)
     {
-        if (style.Get(PropertyId.ContainerType) is not CssKeyword { Name: "size" or "inline-size" } type)
+        var both = HasType(style, "size");
+        if (!both && !HasType(style, "inline-size"))
         {
             return null;
         }
 
         var vertical = style.Get(PropertyId.WritingMode) is CssKeyword { Name: not "horizontal-tb" };
-        return new QueryContainer(width, type.Name == "size" || vertical ? height : null)
+        return new QueryContainer(width, both || vertical ? height : null)
         {
             IsVertical = vertical,
-            SupportsWidth = type.Name == "size" || !vertical,
+            SupportsWidth = both || !vertical,
             Names = NamesOf(style),
         };
+    }
+
+    public static bool HasType(ComputedStyle style, string type)
+    {
+        var value = style.Get(PropertyId.ContainerType);
+        if (value is CssValueList list)
+        {
+            foreach (var item in list.Values)
+            {
+                if (item is CssKeyword k && k.Name == type)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return value is CssKeyword keyword && keyword.Name == type;
     }
 
     internal static IReadOnlyList<string> NamesOf(ComputedStyle style) => style.Get(PropertyId.ContainerName) switch

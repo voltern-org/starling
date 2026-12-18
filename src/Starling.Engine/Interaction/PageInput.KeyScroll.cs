@@ -69,6 +69,13 @@ public sealed partial class PageInput
         }
 
         var distance = scroll.Distance(target);
+        if (scroll is KeyScroll.Edge)
+        {
+            var (element, _) = ScrollController.FindScroller(store, start, distance, vertical: true);
+            ScrollChain.ScrollTo(store, element, target.OffsetX, target.OffsetY + distance);
+            return;
+        }
+
         ScrollChain.Scroll(store, start, scroll.Vertical ? 0 : distance, scroll.Vertical ? distance : 0);
     }
 

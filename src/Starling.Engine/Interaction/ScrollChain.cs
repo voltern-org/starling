@@ -23,7 +23,10 @@ internal static class ScrollChain
         if (remaining != (0, 0))
         {
             var root = store.Root;
-            store.UserScrollRoot(root.OffsetX + remaining.X, root.OffsetY + remaining.Y);
+            store.WriteDestination(null,
+                store.ViewportOverflow.X == ViewportOverflowValue.Hidden ? root.OffsetX : root.OffsetX + remaining.X,
+                store.ViewportOverflow.Y == ViewportOverflowValue.Hidden ? root.OffsetY : root.OffsetY + remaining.Y,
+                relative: true);
         }
     }
 

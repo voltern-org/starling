@@ -197,6 +197,9 @@ public interface ILayoutHost
     {
     }
 
+    /// <summary>Sample scroll query containers after animation callbacks and before resize observations.</summary>
+    bool SnapshotScrollQueries() => false;
+
     /// <summary>Computed value of <paramref name="propertyName"/> on the
     /// <paramref name="pseudoElement"/> (<c>"before"</c>, <c>"after"</c> or
     /// <c>"marker"</c>) of <paramref name="element"/>, formatted as
@@ -245,6 +248,19 @@ public interface ILayoutHost
     /// <c>scrollTop</c>/<c>scrollLeft</c> setters. Default: ignored.</summary>
     void SetRootScrollOffset(double x, double y)
     {
+    }
+
+    /// <summary>Resolved CSS pixel offsets for scrollTo or scrollBy. Null targets the viewport.</summary>
+    void SetScrollDestination(Element? element, double x, double y, bool relative)
+    {
+        if (element is null)
+        {
+            SetRootScrollOffset(x, y);
+        }
+        else
+        {
+            SetScrollOffset(element, x, y);
+        }
     }
 
     /// <summary>Evaluates a CSS media query string (e.g. <c>"(max-width:

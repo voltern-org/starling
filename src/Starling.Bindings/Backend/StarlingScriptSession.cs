@@ -1103,6 +1103,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         var settling = !_dynamicRunner.HasPending && !HasPendingHostAsyncWork
             && (unreported || (_loop.PendingTimerCount == 0 && _loop.PendingAnimationFrameCount == 0
                 && _loop.PendingIdleCallbackCount == 0));
+        _options.LayoutHost?.SnapshotScrollQueries();
         if (Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling))
         {
             return true;
@@ -1367,6 +1368,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         _dynamicRunner.RunReady();
         RunFrameAt(now);
         RunTaskBatch();
+        _options.LayoutHost?.SnapshotScrollQueries();
         Observers.ResizeObserverBinding.Update(_runtime, now, settling: false);
 
         foreach (var frame in _frames.ToArray())
@@ -1696,13 +1698,14 @@ internal sealed class StarlingScriptSession : IScriptSession
         // A stepped frame with no elapsed time runs no timers, and the loop's queued tasks are ready whatever the clock.
         _loop.RunQueuedTasks();
         MessagingBinding.RunPendingTasks(_runtime, System.Diagnostics.Stopwatch.GetTimestamp() + (long)(WindowTaskBudget.TotalSeconds * System.Diagnostics.Stopwatch.Frequency), atLeastOne: true);
+        var queriesChanged = _options.LayoutHost?.SnapshotScrollQueries() == true;
         Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling: false);
         foreach (var frame in _frames.ToArray())
         {
             frame.PumpLiveFrameWindow(_loop.NowMilliseconds);
         }
 
-        return _document.MutationVersion != before;
+        return queriesChanged || _document.MutationVersion != before;
     }
 
     // Moves the clock by the host's elapsed time since the last frame, at most 1 s per frame. The rest of a longer
