@@ -124,7 +124,7 @@ public static class NodeBindings
                 parentPrototype.Get("constructor").AsObject, htmlConstructor: true);
         }
 
-        var tagMap = new Dictionary<string, JsObject>(Generated.DeclarativeMembersGenerated.HtmlTags.Length, StringComparer.OrdinalIgnoreCase);
+        var tagMap = new Dictionary<string, JsObject>(Generated.DeclarativeMembersGenerated.HtmlTags.Length, StringComparer.Ordinal);
         foreach (var (tag, interfaceName) in Generated.DeclarativeMembersGenerated.HtmlTags)
         {
             tagMap[tag] = protosByInterface[interfaceName];
@@ -145,7 +145,7 @@ public static class NodeBindings
             ["http://www.w3.org/2000/svg"] = svgProto,
             ["http://www.w3.org/1998/Math/MathML"] = InstallElementInterface(realm, elProto, "MathMLElement", elCtor, htmlConstructor: false),
         }.ToFrozenDictionary(StringComparer.Ordinal));
-        realm.HtmlInterfacePrototypesByTag = tagMap.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+        realm.HtmlInterfacePrototypesByTag = tagMap.ToFrozenDictionary(StringComparer.Ordinal);
     }
 
     private static JsObject InstallElementInterface(
@@ -427,13 +427,9 @@ public static class NodeBindings
         var textCtor = new JsNativeFunction(realm, "Text", 1, (newTarget, args) =>
         {
             IdlInterfaces.RequireNew(realm, newTarget, "Text");
-            var data = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
-            // Create a detached text node (ownerDocument is null).
-            var doc = realm.DocumentPrototype is not null
-                ? new Document()
-                : new Document();
             var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "Text", textProto);
-            return JsValue.Object(DomWrappers.WrapWithProto(realm, new Text(data), prototype));
+            var text = WindowBinding.AssociatedDocument(realm).CreateTextNode(OptionalData(realm, args));
+            return JsValue.Object(DomWrappers.WrapWithProto(realm, text, prototype));
         }, isConstructor: true);
         textCtor.SetPrototypeOf(cdCtor);
         textCtor.DefineOwnProperty("prototype",
@@ -464,9 +460,9 @@ public static class NodeBindings
         var commentCtor = new JsNativeFunction(realm, "Comment", 1, (newTarget, args) =>
         {
             IdlInterfaces.RequireNew(realm, newTarget, "Comment");
-            var data = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
             var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "Comment", commentProto);
-            return JsValue.Object(DomWrappers.WrapWithProto(realm, new Comment(data), prototype));
+            var comment = WindowBinding.AssociatedDocument(realm).CreateComment(OptionalData(realm, args));
+            return JsValue.Object(DomWrappers.WrapWithProto(realm, comment, prototype));
         }, isConstructor: true);
         commentCtor.SetPrototypeOf(cdCtor);
         commentCtor.DefineOwnProperty("prototype",
@@ -750,6 +746,12 @@ public static class NodeBindings
         realm.GlobalObject.DefineOwnProperty("Attr",
             PropertyDescriptor.Data(JsValue.Object(attrCtor), writable: true, enumerable: false, configurable: true));
     }
+
+    // DOM §4.11/§4.14 Text and Comment constructors: `optional DOMString data = ""`,
+    // so undefined takes the default. The node document is the current global's
+    // associated Document.
+    private static string OptionalData(JsRealm realm, JsValue[] args) =>
+        args.Length > 0 && !args[0].IsUndefined ? IdlMarshal.ToDomString(realm, args[0]) : "";
 
     private static JsNativeFunction MakeIllegalCtor(JsRealm realm, string name) =>
         new JsNativeFunction(realm, name, 0,

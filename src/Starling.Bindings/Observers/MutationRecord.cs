@@ -78,9 +78,8 @@ internal static partial class MutationObservationBindings
     private static partial JsValue MutationRecordAttributeName(JsRealm realm, MutationRecord self, JsObject wrapper) =>
         IdlMarshal.WrapString((self as MutationRecord.Attribute)?.Name);
 
-    // The DOM reports attribute changes by local name only, so no record
-    // carries a namespace.
-    private static partial JsValue MutationRecordAttributeNamespace(JsRealm realm, MutationRecord self, JsObject wrapper) => JsValue.Null;
+    private static partial JsValue MutationRecordAttributeNamespace(JsRealm realm, MutationRecord self, JsObject wrapper) =>
+        IdlMarshal.WrapString((self as MutationRecord.Attribute)?.Namespace);
 
     private static partial JsValue MutationRecordOldValue(JsRealm realm, MutationRecord self, JsObject wrapper) => IdlMarshal.WrapString(self switch
     {

@@ -351,8 +351,10 @@ public static class EventTargetBinding
             "uievent" or "uievents" => new UiEvent(""),
             "storageevent" => new Starling.Js.Hosting.StorageEvent(""),
             "textevent" => new TextEvent(""),
-            // Interfaces in the table that Starling has no dedicated subtype for.
-            "devicemotionevent" or "deviceorientationevent" or "dragevent" or "messageevent" => new Event(""),
+            "dragevent" => new Starling.Js.Hosting.DragEvent("", default),
+            "messageevent" => MessagingBinding.CreateLegacyEvent(realm),
+            // Starling does not implement these interfaces of the table.
+            "devicemotionevent" or "deviceorientationevent" => new Event(""),
             // "touchevent" is in the table only when the legacy touch APIs are
             // exposed, which Starling does not do.
             _ => null,
@@ -367,6 +369,11 @@ public static class EventTargetBinding
         if (host is CustomEvent custom)
         {
             return JsValue.Object(Track(realm, new JsCustomEventWrapper(realm.CustomEventPrototype!, custom, JsValue.Null)));
+        }
+
+        if (host is MessageEventHost)
+        {
+            return JsValue.Object(MessagingBinding.Wrap(realm, host));
         }
 
         return JsValue.Object(WrapHostEvent(realm, host));

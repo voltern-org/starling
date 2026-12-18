@@ -677,6 +677,14 @@ internal static class MessagingBinding
         EventTargetBinding.ResolveHost(thisV) as MessagePortHost
             ?? throw new JsThrow(realm.NewTypeError("Illegal invocation: receiver is not a MessagePort"));
 
+    /// <summary>The MessageEvent that <c>document.createEvent("MessageEvent")</c> returns.</summary>
+    internal static Event CreateLegacyEvent(JsRealm realm) => new MessageEventHost("", default, FrozenArray(realm, []));
+
+    /// <summary>The script object of a MessageEvent this realm created.</summary>
+    internal static JsObject Wrap(JsRealm realm, Event ev) =>
+        EventTargetBinding.Track(realm, new JsEventWrapper(
+            States.TryGetValue(realm, out var state) ? state.MessageEventPrototype : throw new InvalidOperationException("MessageEvent is not installed."), ev));
+
     private static JsArray FrozenArray(JsRealm realm, JsObject[] items)
     {
         var array = new JsArray(realm, Array.ConvertAll(items, JsValue.Object));

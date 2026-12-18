@@ -1448,12 +1448,19 @@ public static partial class IFrameBinding
         }
 
         var src = FrameSource(frame);
+        var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         if (string.IsNullOrEmpty(src))
         {
+            // HTML "shared attribute processing steps": an iframe without a src shows
+            // about:blank, and its initial insertion runs the iframe load event steps.
+            if (frame.LocalName == "iframe")
+            {
+                ShowAboutBlank(parentRealm, frame, parentEnv, initialInsertion: true);
+            }
+
             return;
         }
 
-        var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         var resolved = ResolveAgainstDocument(frame, src);
         if (frame.LocalName == "object" && ParseUrl(resolved) is not { Scheme: "http" or "https" or "file" or "blob" or "data" })
         {
