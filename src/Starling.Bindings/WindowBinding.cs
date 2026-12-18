@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Starling.Bindings.Observers;
 using Starling.Css.Cssom;
 using Starling.Css.Selectors;
+using Starling.Css.Tokenizer;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Hosting = Starling.Js.Hosting;
@@ -459,8 +460,10 @@ public static class WindowBinding
     }
 
     // CSSOM §9 getComputedStyle steps 3 and 4: a pseudoElt that starts with a
-    // colon selects a pseudo-element; one Starling does not generate has no
-    // declarations. The legacy one-colon form names the CSS 2 pseudo-elements only.
+    // colon selects a pseudo-element; one that is not a pseudo-element
+    // selector, or names a pseudo-element without a computed style here, has
+    // no declarations. The legacy one-colon form names the CSS 2
+    // pseudo-elements only.
     private static ComputedStyleDeclaration ComputedStyle(JsRealm realm, Element element, string pseudoElement)
     {
         var host = LayoutHostForRealm(realm);
@@ -469,11 +472,18 @@ public static class WindowBinding
             return new ComputedStyleDeclaration(name => host?.GetComputedProperty(element, name) ?? string.Empty);
         }
 
-        var name = pseudoElement.StartsWith("::", StringComparison.Ordinal) ? pseudoElement[2..] : pseudoElement[1..];
+        // The tokenizer resolves escapes, so `:bef\ore` names ::before.
+        var (name, legacyForm) = CssTokenizer.Tokenize(pseudoElement) switch
+        {
+            [{ Type: CssTokenType.Colon }, { Type: CssTokenType.Colon }, { Type: CssTokenType.Ident, Value: var ident }, { Type: CssTokenType.Eof }] => (ident, false),
+            [{ Type: CssTokenType.Colon }, { Type: CssTokenType.Ident, Value: var ident }, { Type: CssTokenType.Eof }] => (ident, true),
+            _ => (string.Empty, false),
+        };
         var kind = PseudoElementHelpers.FromName(name);
         var legacy = kind is PseudoElement.Before or PseudoElement.After or PseudoElement.FirstLine or PseudoElement.FirstLetter;
-        if (kind is not (PseudoElement.Before or PseudoElement.After or PseudoElement.Marker)
-            || (!pseudoElement.StartsWith("::", StringComparison.Ordinal) && !legacy))
+        if (kind is not (PseudoElement.Before or PseudoElement.After or PseudoElement.Marker
+                or PseudoElement.Placeholder or PseudoElement.Backdrop or PseudoElement.FileSelectorButton)
+            || (legacyForm && !legacy))
         {
             return ComputedStyleDeclaration.Empty();
         }

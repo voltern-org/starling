@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Dom;
 
@@ -100,32 +102,87 @@ public abstract class CssStyleProperties : CssStyleDeclaration
     }
 }
 
-/// <summary>The inline style of an element, read and written through its
-/// <c>style</c> attribute.</summary>
+/// <summary>The inline style of an element (CSSOM §6.6.1): the declaration
+/// block that its <c>style</c> attribute parses to. An edit writes the
+/// block back to the attribute.</summary>
 public sealed class InlineStyleDeclaration(Element element) : CssStyleProperties
 {
+    // The block of the attribute value it was parsed from, so reads between
+    // two writes of the attribute parse it once.
+    private static readonly ConditionalWeakTable<Element, Parsed> Blocks = [];
+
+    private sealed record Parsed(string Attribute, CssomDeclarationBlock Block);
+
     public override string CssText
     {
-        get => element.CssText;
-        set => element.CssText = value;
+        get => Block().CssText;
+        set => Edit(block => block.CssText = value);
     }
 
-    public override int Count => InlineStyleProperties.Entries(element).Count;
+    public override int Count => Block().Count;
 
-    public override string ItemName(int index)
-    {
-        var entries = InlineStyleProperties.Entries(element);
-        return index >= 0 && index < entries.Count ? entries[index].Name : string.Empty;
-    }
+    public override string ItemName(int index) => Block().ItemName(index);
 
-    public override string GetPropertyValue(string property) => element.GetPropertyValue(property);
+    public override string GetPropertyValue(string property) => Block().GetPropertyValue(property);
 
-    public override string GetPropertyPriority(string property) => string.Empty;
+    public override string GetPropertyPriority(string property) => Block().GetPropertyPriority(property);
 
     public override void SetProperty(string property, string value, string? priority) =>
-        element.SetProperty(property, value, priority ?? string.Empty);
+        Edit(block => block.SetProperty(property, value, priority));
 
-    public override string RemoveProperty(string property) => element.RemoveProperty(property);
+    public override string RemoveProperty(string property)
+    {
+        var old = string.Empty;
+        Edit(block => old = block.RemoveProperty(property));
+        return old;
+    }
+
+    private CssomDeclarationBlock Block()
+    {
+        var attribute = element.GetAttribute("style") ?? string.Empty;
+        if (Blocks.TryGetValue(element, out var parsed) && parsed.Attribute == attribute)
+        {
+            return parsed.Block;
+        }
+
+        var block = new CssomDeclarationBlock(new CssParser(attribute).ParseDeclarationList());
+        Blocks.AddOrUpdate(element, new Parsed(attribute, block));
+        return block;
+    }
+
+    // CSSOM §6.6.1 "update style attribute for": the attribute changes only
+    // when a declaration did, so an edit without effect queues no mutation record.
+    private void Edit(Action<CssomDeclarationBlock> edit)
+    {
+        var block = Block();
+        var changed = false;
+        block.Changed = () => changed = true;
+        try
+        {
+            edit(block);
+        }
+        finally
+        {
+            block.Changed = null;
+        }
+
+        if (!changed)
+        {
+            return;
+        }
+
+        var attribute = block.WrittenText;
+        Blocks.AddOrUpdate(element, new Parsed(attribute, block));
+        if (attribute.Length == 0)
+        {
+            element.RemoveAttribute("style");
+        }
+        else
+        {
+            InlineStylePolicy.CssomWrote(element, attribute);
+            element.SetAttribute("style", attribute);
+        }
+    }
 }
 
 /// <summary>The resolved style of an element or pseudo-element (CSSOM §9
@@ -171,7 +228,7 @@ public sealed class ComputedStyleDeclaration : CssStyleProperties
             return _resolve(property);
         }
 
-        var name = property.ToLowerInvariant();
+        var name = PropertyRegistry.Unalias(property.ToLowerInvariant());
         if (PropertyRegistry.TryGetPropertyId(name, out _))
         {
             return _resolve(name);

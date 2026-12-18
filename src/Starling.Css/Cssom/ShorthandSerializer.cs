@@ -36,6 +36,7 @@ internal static class ShorthandSerializer
                 v[0] == v[1] ? v[0] : $"{v[0]} {v[1]}",
             "text-wrap" => v[1] == "auto" ? v[0] : v[0] == "wrap" ? v[1] : $"{v[0]} {v[1]}",
             "grid-row-gap" or "grid-column-gap" => v[0],
+            "page-break-before" or "page-break-after" or "page-break-inside" => PageBreak(shorthand, v[0]),
             "border-top" or "border-right" or "border-bottom" or "border-left" or "border-inline-start" or "border-inline-end"
                 or "border-block-start" or "border-block-end" or "outline" or "flex" or "flex-flow" => string.Join(' ', v),
             "border" => v[0] == v[1] && v[0] == v[2] && v[0] == v[3] && v[4] == v[5] && v[4] == v[6] && v[4] == v[7]
@@ -63,9 +64,169 @@ internal static class ShorthandSerializer
                 ? v[0] == "none" && v[1] == "none" ? "none" : $"{v[0]} / {v[1]}"
                 : string.Empty,
             "scroll-timeline" or "view-timeline" => v[1] == "block" ? v[0] : $"{v[0]} {v[1]}",
+            "container" => v[1] == "normal" ? v[0] : $"{v[0]} / {v[1]}",
+            "marker" => v[0] == v[1] && v[0] == v[2] ? v[0] : string.Empty,
+
+            // Longhand order: weight, style.
+            "font-synthesis" => (v[0], v[1]) switch
+            {
+                ("auto", "auto") => "weight style",
+                ("auto", "none") => "weight",
+                ("none", "auto") => "style",
+                ("none", "none") => "none",
+                _ => string.Empty,
+            },
+            "text-decoration" => NonInitial(longhands, v),
             _ => string.Empty,
         };
     }
+
+    /// <summary>The specified value of <paramref name="shorthand"/> from the
+    /// specified values of its longhands, with components at their initial
+    /// value left out; empty when a longhand has no value or this serializer
+    /// cannot express the longhands as the shorthand.</summary>
+    /// <param name="shorthand">A shorthand name that <see cref="PropertyRegistry.TryGetLonghands"/> knows.</param>
+    /// <param name="longhands">Its longhands, in the order <see cref="PropertyRegistry.TryGetLonghands"/> gives.</param>
+    /// <param name="value">The specified value of a longhand; not a CSS-wide keyword.</param>
+    public static string SerializeSpecified(string shorthand, IReadOnlyList<PropertyId> longhands, Func<PropertyId, string> value)
+    {
+        var v = new string[longhands.Count];
+        for (var i = 0; i < v.Length; i++)
+        {
+            v[i] = value(longhands[i]);
+            if (v[i].Length == 0)
+            {
+                return string.Empty;
+            }
+        }
+
+        switch (shorthand)
+        {
+            case "margin" or "padding" or "inset" or "border-width" or "border-style" or "border-color"
+                or "scroll-margin" or "scroll-padding":
+                return Sides(v[0], v[1], v[2], v[3]);
+            case "overflow" or "gap" or "grid-gap" or "place-items" or "place-content" or "place-self" or "overscroll-behavior"
+                or "margin-inline" or "margin-block" or "padding-inline" or "padding-block" or "inset-inline" or "inset-block"
+                or "border-inline-width" or "border-inline-style" or "border-inline-color"
+                or "border-block-width" or "border-block-style" or "border-block-color":
+                return v[0] == v[1] ? v[0] : $"{v[0]} {v[1]}";
+            case "grid-row-gap" or "grid-column-gap":
+                return v[0];
+            case "page-break-before" or "page-break-after" or "page-break-inside":
+                return PageBreak(shorthand, v[0]);
+            case "border-top" or "border-right" or "border-bottom" or "border-left" or "border-inline-start" or "border-inline-end"
+                or "border-block-start" or "border-block-end" or "outline" or "column-rule" or "flex-flow" or "list-style":
+                return NonInitial(shorthand, longhands, v, 0, longhands.Count);
+            case "border":
+                for (var group = 0; group < 12; group += 4)
+                {
+                    if (v[group] != v[group + 1] || v[group] != v[group + 2] || v[group] != v[group + 3])
+                    {
+                        return string.Empty;
+                    }
+                }
+
+                // The sides come first, so one side stands for all four.
+                return AllInitial(longhands, v, 12, 5)
+                    ? NonInitial(shorthand, [longhands[0], longhands[4], longhands[8]], [v[0], v[4], v[8]], 0, 3)
+                    : string.Empty;
+            case "border-image":
+                return AllInitial(longhands, v, 0, v.Length) ? "none" : string.Empty;
+            case "border-inline" or "border-block":
+                return v[0] == v[3] && v[1] == v[4] && v[2] == v[5] ? NonInitial(shorthand, longhands, v, 0, 3) : string.Empty;
+            case "flex":
+                return string.Join(' ', v);
+            case "grid-row" or "grid-column":
+                return GridLines(v[0], v[1]);
+            case "grid-area":
+                return GridArea(v);
+            default:
+                return string.Empty;
+        }
+    }
+
+    // The values that differ from their initial value, in longhand order;
+    // the first value when every one is initial.
+    private static string NonInitial(IReadOnlyList<PropertyId> longhands, string[] v)
+    {
+        var parts = new List<string>(v.Length);
+        for (var i = 0; i < v.Length; i++)
+        {
+            if (!IsInitial(longhands[i], v[i]))
+            {
+                parts.Add(v[i]);
+            }
+        }
+
+        return parts.Count == 0 ? v[0] : string.Join(' ', parts);
+    }
+
+    // The components that differ from their initial value, in the order the
+    // shorthand serializes them. A shorthand cannot be empty, so its first
+    // component stands in when every one is initial.
+    private static string NonInitial(string shorthand, IReadOnlyList<PropertyId> longhands, string[] v, int start, int count)
+    {
+        // list-style lists its longhands as type, position, image.
+        ReadOnlySpan<int> order = shorthand == "list-style" ? [1, 2, 0] : count == 2 ? [0, 1] : [0, 1, 2];
+        var parts = new List<string>(count);
+        foreach (var index in order)
+        {
+            if (!IsInitial(longhands[start + index], v[start + index]))
+            {
+                parts.Add(v[start + index]);
+            }
+        }
+
+        return parts.Count == 0 ? v[start + order[0]] : string.Join(' ', parts);
+    }
+
+    private static bool AllInitial(IReadOnlyList<PropertyId> longhands, string[] v, int start, int count)
+    {
+        for (var i = start; i < start + count; i++)
+        {
+            if (!IsInitial(longhands[i], v[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsInitial(PropertyId longhand, string value) =>
+        value.Equals(InitialText(longhand), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when two specified values of <paramref name="longhand"/>
+    /// are the same text or the keyword and number that CSS Fonts 4 §2.2 and
+    /// §2.3 define as equal.</summary>
+    internal static bool SameValue(PropertyId longhand, string a, string b) =>
+        a.Equals(b, StringComparison.OrdinalIgnoreCase)
+        || (longhand, a, b) is (PropertyId.FontWeight, "normal", "400") or (PropertyId.FontWeight, "400", "normal")
+            or (PropertyId.FontWeight, "bold", "700") or (PropertyId.FontWeight, "700", "bold")
+            or (PropertyId.FontStretch, "normal", "100%") or (PropertyId.FontStretch, "100%", "normal");
+
+    /// <summary>The initial value of <paramref name="longhand"/> as a
+    /// declaration writes it.</summary>
+    internal static string InitialText(PropertyId longhand)
+    {
+        var name = PropertyRegistry.Name(longhand);
+
+        // The registry holds the computed width of the medium keyword.
+        return name.StartsWith("border-", StringComparison.Ordinal) && name.EndsWith("-width", StringComparison.Ordinal)
+            && !name.StartsWith("border-image", StringComparison.Ordinal)
+            ? "medium"
+            : Cascade.ComputedStyle.ToCssText(PropertyRegistry.InitialValue(longhand)).ToLowerInvariant();
+    }
+
+    // CSS Fragmentation 3 §3.1: a legacy page-break shorthand has a value only
+    // for the break values it can name, and names page as always.
+    private static string PageBreak(string shorthand, string value) => value switch
+    {
+        "auto" or "avoid" => value,
+        "page" when shorthand != "page-break-inside" => "always",
+        "left" or "right" when shorthand != "page-break-inside" => value,
+        _ => string.Empty,
+    };
 
     // Longhand order: source, slice, width, outset, repeat.
     private static bool IsInitialBorderImage(ReadOnlySpan<string> v)

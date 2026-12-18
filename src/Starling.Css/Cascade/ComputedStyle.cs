@@ -627,11 +627,24 @@ public sealed class ComputedStyle
 
     private static string SerializePropertyValue(PropertyId property, CssValue value)
     {
+        if (property is PropertyId.Content)
+        {
+            return ContentText(value);
+        }
+
         // Compositing 1 §3.4.3: one comma-separated entry per layer.
         return property is PropertyId.BackgroundBlendMode && value is CssValueList modes
             ? string.Join(", ", modes.Values.Select(ToCssText))
             : ToCssText(value);
     }
+
+    // CSSOM 6.7.2: a string in a content list serializes with its quotes.
+    private static string ContentText(CssValue value) => value switch
+    {
+        CssString text => Selectors.SelectorSerializer.SerializeString(text.Value),
+        CssValueList list => string.Join(' ', list.Values.Select(ContentText)),
+        _ => ToCssText(value),
+    };
 
     /// <summary>
     /// CSS Variables 1 §4.1: a custom property value serializes as the author
@@ -681,15 +694,26 @@ public sealed class ComputedStyle
 
         // [Spec] CSSOM 6.7.2: a color resolves to its used value. currentcolor,
         // in a color or a shadow, and the auto of caret-color and outline-color
-        // use the color property.
+        // use the color property. A system color resolves to its color.
         var value = Get(property);
+        var color = WithSystemColors(Get(PropertyId.Color));
         if (property is PropertyId.CaretColor or PropertyId.OutlineColor && value is CssKeyword { Name: var keyword }
             && keyword.Equals("auto", StringComparison.OrdinalIgnoreCase))
         {
-            return ToCssText(Get(PropertyId.Color));
+            return ToCssText(color);
         }
 
-        if (WithCurrentColor(value, Get(PropertyId.Color)) is var used && !ReferenceEquals(used, value))
+        if (property is PropertyId.BoxShadow)
+        {
+            return ResolvedBoxShadow(WithCurrentColor(WithSystemColors(value), color), color);
+        }
+
+        if (PropertyRegistry.IsColorProperty(property))
+        {
+            value = WithSystemColors(value);
+        }
+
+        if (WithCurrentColor(value, color) is var used && !ReferenceEquals(used, Get(property)))
         {
             return ToCssText(used);
         }
@@ -941,6 +965,62 @@ public sealed class ComputedStyle
             default:
                 builder.Append(ToCssText(value));
                 break;
+        }
+    }
+
+    // CSS Backgrounds 3 6.1: each layer serializes as its color, its four
+    // lengths and then inset. A value that is not a shadow list keeps its text.
+    private static string ResolvedBoxShadow(CssValue value, CssValue color)
+    {
+        var shadow = CssBoxShadowParser.Parse(value);
+        if (shadow.IsNone)
+        {
+            return ToCssText(value);
+        }
+
+        var text = new StringBuilder();
+        foreach (var layer in shadow.Layers)
+        {
+            if (text.Length > 0)
+            {
+                text.Append(", ");
+            }
+
+            text.Append(ToCssText((CssValue?)layer.Color ?? color))
+                .Append(' ').Append(layer.OffsetX)
+                .Append(' ').Append(layer.OffsetY)
+                .Append(' ').Append(layer.Blur)
+                .Append(' ').Append(layer.Spread);
+            if (layer.Inset)
+            {
+                text.Append(" inset");
+            }
+        }
+
+        return text.ToString();
+    }
+
+    // value with every system color keyword in it replaced by its color; value itself when it holds none.
+    private static CssValue WithSystemColors(CssValue value)
+    {
+        switch (value)
+        {
+            case CssKeyword { Name: var name } when SystemColors.TryGet(name, out var system):
+                return system;
+            case CssValueList list:
+                CssValue[]? items = null;
+                for (var i = 0; i < list.Values.Count; i++)
+                {
+                    if (WithSystemColors(list.Values[i]) is var item && !ReferenceEquals(item, list.Values[i]))
+                    {
+                        items ??= [.. list.Values];
+                        items[i] = item;
+                    }
+                }
+
+                return items is null ? value : new CssValueList(items);
+            default:
+                return value;
         }
     }
 

@@ -661,6 +661,14 @@ public static partial class PropertyRegistry
                 }
 
                 break;
+            // CSS Fragmentation 3 §3.1: the page-break properties are legacy
+            // shorthands of the break properties, and always stands for page.
+            case "page-break-before" or "page-break-after" or "page-break-inside":
+                yield return new PropertyDeclaration(
+                    ShorthandLonghands[name][0],
+                    values is [CssKeyword { Name: "always" }] ? new CssKeyword("page") : values[0],
+                    important);
+                break;
             case "margin":
                 foreach (var item in Box(PropertyId.MarginTop, PropertyId.MarginRight, PropertyId.MarginBottom, PropertyId.MarginLeft, values, important))
                 {
@@ -2604,6 +2612,9 @@ public static partial class PropertyRegistry
         ["gap"] = [PropertyId.RowGap, PropertyId.ColumnGap],
         ["grid-gap"] = [PropertyId.RowGap, PropertyId.ColumnGap],
         ["grid-row-gap"] = [PropertyId.RowGap],
+        ["page-break-before"] = [PropertyId.BreakBefore],
+        ["page-break-after"] = [PropertyId.BreakAfter],
+        ["page-break-inside"] = [PropertyId.BreakInside],
         ["grid-column-gap"] = [PropertyId.ColumnGap],
         ["container"] = [PropertyId.ContainerName, PropertyId.ContainerType],
         ["grid-template"] = [PropertyId.GridTemplateRows, PropertyId.GridTemplateColumns, PropertyId.GridTemplateAreas],
@@ -2677,6 +2688,41 @@ public static partial class PropertyRegistry
     public static IReadOnlyList<string> LonghandNames { get; } =
         [.. All.Select(ToCssName).Where(name => !ShorthandLonghands.ContainsKey(name)).Order(StringComparer.Ordinal)];
 
+    // Names that set the longhands of another shorthand.
+    private static readonly FrozenSet<string> LegacyShorthands =
+        new[]
+        {
+            "grid", "grid-gap", "grid-row-gap", "grid-column-gap", "-webkit-mask",
+            "page-break-before", "page-break-after", "page-break-inside",
+        }.ToFrozenSet(StringComparer.Ordinal);
+
+    private static FrozenDictionary<PropertyId, string[]>? s_shorthandsByLonghand;
+
+    /// <summary>The shorthands that set <paramref name="longhand"/>, in the
+    /// preferred order of CSSOM §6.7.2 "serialize a CSS declaration block":
+    /// the shorthand with the most longhands first, then by name. A legacy
+    /// name for another shorthand is left out.</summary>
+    internal static IReadOnlyList<string> ShorthandsOf(PropertyId longhand)
+    {
+        s_shorthandsByLonghand ??= ShorthandLonghands
+            .Where(static pair => !LegacyShorthands.Contains(pair.Key))
+            .SelectMany(static pair => pair.Value.Select(id => (Longhand: id, Shorthand: pair.Key, pair.Value.Length)))
+            .GroupBy(static item => item.Longhand)
+            .ToFrozenDictionary(
+                static group => group.Key,
+                static group => group.OrderByDescending(static item => item.Length)
+                    .ThenBy(static item => item.Shorthand, StringComparer.Ordinal)
+                    .Select(static item => item.Shorthand)
+                    .ToArray());
+        return s_shorthandsByLonghand.TryGetValue(longhand, out var shorthands) ? shorthands : [];
+    }
+
+    /// <summary>True for a CSS-wide keyword (CSS Cascade 5 §7.3).</summary>
+    internal static bool IsCssWideKeyword(ReadOnlySpan<char> text)
+        => text.Equals("inherit", StringComparison.OrdinalIgnoreCase) || text.Equals("initial", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("unset", StringComparison.OrdinalIgnoreCase) || text.Equals("revert", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("revert-layer", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Every property name that <see cref="Parse"/> accepts: the
     /// longhands, the shorthands and the legacy <c>-webkit-</c> aliases.</summary>
     public static IReadOnlyList<string> SupportedNames { get; } =
@@ -2687,7 +2733,8 @@ public static partial class PropertyRegistry
     ];
 
     private static bool IsColorLike(CssValue value)
-        => value is CssColor or CssKeyword { Name: "currentColor" or "transparent" } or CssFunctionValue { Name: "rgb" or "rgba" or "hsl" or "hsla" or "hwb" or "lab" or "lch" or "oklab" or "oklch" or "color" };
+        => value is CssColor or CssKeyword { Name: "currentColor" or "transparent" } or CssFunctionValue { Name: "rgb" or "rgba" or "hsl" or "hsla" or "hwb" or "lab" or "lch" or "oklab" or "oklch" or "color" }
+            || (value is CssKeyword { Name: var keyword } && SystemColors.TryGet(keyword, out _));
 
     private static bool IsBorderStyle(CssValue value)
         => value is CssKeyword { Name: "none" or "hidden" or "dotted" or "dashed" or "solid" or "double" or "groove" or "ridge" or "inset" or "outset" };
