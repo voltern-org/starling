@@ -50,6 +50,9 @@ internal sealed class FlexLayout
     /// container, or null when <c>height: auto</c>. Used as the main basis
     /// for column direction and as the cross basis for row direction.</param>
     public double Layout(Box.Box container, double containerWidth, double? explicitHeight)
+        => LayoutCore(container, containerWidth, explicitHeight, measureWidth: false);
+
+    private double LayoutCore(Box.Box container, double containerWidth, double? explicitHeight, bool measureWidth)
     {
         container.FirstFlexLineBreak = ColumnLayout.Break.Allowed;
         container.LastFlexLineBreak = ColumnLayout.Break.Allowed;
@@ -130,7 +133,7 @@ internal sealed class FlexLayout
         for (var i = 0; i < children.Count; i++)
         {
             var child = children[i];
-            ResolveBoxModel(child, containerWidth);
+            ResolveBoxModel(child, measureWidth ? IntrinsicSizes.ProbeWidth : containerWidth);
             var itemProps = FlexParser.ParseItem(child.Style);
             var basis = ResolveBasis(child, itemProps, props, containerWidth, explicitHeight, mainIsDefinite);
             var minMain = ResolveMinMainSize(child, props, containerWidth, explicitHeight, basis);
@@ -172,16 +175,34 @@ internal sealed class FlexLayout
         StableOrderSort(items);
 
         // ---- step 3: collect items into flex lines (CSS Flexbox §9.3) ----
-        // Wrapping needs a definite main size to break against: rows always
-        // have one (the container width); a column wraps only when its height
-        // is definite — with `height: auto` the container grows to fit, so
-        // nothing ever overflows onto a second line. Lines stack along the
-        // cross axis (downward for rows, rightward for columns).
+        // A maximum can constrain line collection without making an auto
+        // height definite for percentage bases.
+        var wrapLimit = !props.Axes.MainIsHorizontal && props.IsWrap && !mainIsDefinite
+            ? BlockLayout.ContentBoxSize(container, BlockLayout.ResolveMaxLength(container.Style, PropertyId.MaxHeight, null, _viewport), horizontal: false)
+            : null;
         // A second pass distributes the calculated height among the items.
         // The auto basis was indefinite when collecting lines (Flexbox §9.2).
         var calculatedAutoColumn = !props.Axes.MainIsHorizontal
             && container.Style?.Get(PropertyId.Height) is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" } };
-        var lines = BreakIntoLines(items, props, mainSize, mainIsDefinite && !calculatedAutoColumn);
+        var lines = BreakIntoLines(items, props, wrapLimit ?? mainSize, (mainIsDefinite || wrapLimit.HasValue) && !calculatedAutoColumn);
+        if (lines.Count > 1 && !mainIsDefinite && !props.Axes.MainIsHorizontal)
+        {
+            // All columns flex and justify within the same used height (§9.3).
+            var tallest = 0d;
+            foreach (var (start, count) in lines)
+            {
+                var height = props.MainGap * (count - 1);
+                for (int i = start; i < start + count; i++)
+                {
+                    height += items[i].MainOuter;
+                }
+
+                tallest = Math.Max(tallest, height);
+            }
+
+            mainSize = Math.Max(minMainFloor ?? 0, Math.Min(tallest, wrapLimit ?? double.PositiveInfinity));
+            mainIsDefinite = true;
+        }
 
         // ---- step 4: measure each line — main-axis distribution plus each
         // item's hypothetical cross size; the line's natural cross size is
@@ -194,13 +215,24 @@ internal sealed class FlexLayout
             var (start, count) = lines[li];
             var (cross, usedMain, justifyMain) = MeasureLine(
                 items, start, count, props, mainSize, mainIsDefinite, minMainFloor,
-                containerWidth, crossSize);
+                measureWidth ? IntrinsicSizes.ProbeWidth : containerWidth, crossSize);
             lineCross[li] = cross;
             lineJustifyMain[li] = justifyMain;
             if (usedMain > maxUsedMain)
             {
                 maxUsedMain = usedMain;
             }
+        }
+
+        if (measureWidth)
+        {
+            if (props.Axes.MainIsHorizontal)
+            {
+                return maxUsedMain;
+            }
+
+            // §9.9.2: sum the natural line sizes before align-content stretches them.
+            return lineCross.Sum() + (props.CrossGap * (lines.Count - 1));
         }
 
         // ---- step 5: align-content — size and place the lines in the
@@ -1213,6 +1245,11 @@ internal sealed class FlexLayout
 
         if (props.Axes.MainIsHorizontal)
         {
+            if (props.BalanceLines > 1)
+            {
+                return LayoutCore(box, IntrinsicSizes.ProbeWidth, null, measureWidth: true);
+            }
+
             // Row flex: sum of items' outer natural widths + (n-1) * MainGap.
             double sum = 0;
             foreach (var item in items)
@@ -1226,13 +1263,13 @@ internal sealed class FlexLayout
             return sum;
         }
 
-        // Column flex: cross axis is horizontal — natural width is the max of
-        // items' outer natural widths.
+        // §9.9.2 uses the largest contribution as available width for each column.
         double max = 0;
         foreach (var item in items)
         {
-            ResolveBoxModel(item, containerWidth);
-            var outer = ItemNaturalWidth(item, props, containerWidth)
+            var basis = props.IsWrap ? IntrinsicSizes.ProbeWidth : containerWidth;
+            ResolveBoxModel(item, basis);
+            var outer = ItemNaturalWidth(item, props, basis)
                         + item.Padding.Horizontal + item.Border.Horizontal
                         + item.Margin.Horizontal;
             if (outer > max)
@@ -1240,6 +1277,15 @@ internal sealed class FlexLayout
                 max = outer;
             }
         }
+        if (props.IsWrap)
+        {
+            var height = _block.ClampedHeight(box, null);
+            if (height.HasValue || props.BalanceLines > 1 || BlockLayout.ResolveMaxLength(box.Style, PropertyId.MaxHeight, null, _viewport).HasValue)
+            {
+                return LayoutCore(box, max, height, measureWidth: true);
+            }
+        }
+
         return max;
     }
 

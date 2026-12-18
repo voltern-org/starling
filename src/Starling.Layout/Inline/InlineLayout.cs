@@ -1307,8 +1307,12 @@ internal sealed partial class InlineLayout
             {
                 var measureBlock = new Block.BlockLayout(_measurer, viewport, _hasFirstLetterRules);
                 var measureFlex = new Starling.Layout.Flex.FlexLayout(measureBlock, viewport);
-                var maxContent = measureFlex.NaturalWidth(box, availableWidth);
-                subWidth = ShrinkToFit(box, maxContent, shrinkAvailable, () => measureFlex.Layout(box, 0, null));
+                subWidth = box.Style?.Get(PropertyId.Width) switch
+                {
+                    CssKeyword { Name: "min-content" } => measureFlex.MinContentWidth(box),
+                    CssKeyword { Name: "max-content" } => measureFlex.NaturalWidth(box, availableWidth),
+                    _ => ShrinkToFit(box, measureFlex.NaturalWidth(box, availableWidth), shrinkAvailable, () => measureFlex.Layout(box, 0, null)),
+                };
             }
 
             subWidth = ClampAtomicWidth(box, subWidth, availableWidth);
