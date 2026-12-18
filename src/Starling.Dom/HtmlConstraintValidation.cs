@@ -6,7 +6,7 @@ using Starling.RegExp;
 
 namespace Starling.Dom;
 
-/// <summary>A live view of an element's validity states (HTML §4.10.20.3). Each read
+/// <summary>A live view of an element's validity states (HTML §4.10.21.3). Each read
 /// evaluates the constraints again.</summary>
 public sealed class ValidityState
 {
@@ -29,7 +29,7 @@ public sealed class ValidityState
     public bool Valid => Current.Valid;
 }
 
-/// <summary>Constraint validation (HTML §4.10.20).</summary>
+/// <summary>Constraint validation (HTML §4.10.21).</summary>
 public static partial class HtmlFormControls
 {
     // A compiled pattern, or null when the pattern does not compile with the v flag.
@@ -55,13 +55,8 @@ public static partial class HtmlFormControls
         switch (element.LocalName)
         {
             case "input":
-                var type = InputType(element);
-                if (type is "hidden" or "reset" or "button")
-                {
-                    return false;
-                }
-
-                return !(HtmlInputTypes.SupportsReadOnly(type) && element.HasAttribute("readonly"));
+                // HTML §4.10.5.3.3 bars even types where readonly does not affect mutability.
+                return !element.HasAttribute("readonly") && InputType(element) is not ("hidden" or "reset" or "button");
             case "button":
                 return InputType(element) == "submit";
             case "textarea":
@@ -71,6 +66,7 @@ public static partial class HtmlFormControls
         }
     }
 
+    /// <summary>Validity states remain observable even when the control is barred from validation.</summary>
     public static FormValidityState Validity(Element element)
     {
         // A form-associated custom element suffers exactly from the flags its
@@ -78,11 +74,6 @@ public static partial class HtmlFormControls
         if (element.FormAssociated is { } face)
         {
             return face.Flags;
-        }
-
-        if (!WillValidate(element))
-        {
-            return FormValidityState.None;
         }
 
         var customError = element.CustomValidationMessage.Length > 0;
@@ -96,7 +87,8 @@ public static partial class HtmlFormControls
                     var (tooLong, tooShort) = LengthMismatch(element, value);
                     return FormValidityState.None with
                     {
-                        ValueMissing = element.HasAttribute("required") && value.Length == 0,
+                        ValueMissing = element.HasAttribute("required") && value.Length == 0
+                            && !element.HasAttribute("readonly") && !IsActuallyDisabled(element),
                         TooLong = tooLong,
                         TooShort = tooShort,
                         CustomError = customError,
@@ -129,7 +121,7 @@ public static partial class HtmlFormControls
             CustomError: customError);
     }
 
-    // [HTML] §4.10.20.3 badInput: the user agent cannot convert the typed text to a value. Only the types whose
+    // [HTML] §4.10.21.3 badInput: the user agent cannot convert the typed text to a value. Only the types whose
     // sanitization empties unparseable text can hold such text; Chrome and Firefox report no valueMissing for it.
     private static bool HasBadInput(Element input, string type, string value)
         => value.Length == 0 && input.UserText is { Length: > 0 }
@@ -164,7 +156,7 @@ public static partial class HtmlFormControls
             case "file":
                 return input.HasAttribute("required");
             default:
-                return HtmlInputTypes.SupportsRequired(type) && input.HasAttribute("required") && value.Length == 0;
+                return HtmlInputTypes.SupportsRequired(type) && input.HasAttribute("required") && value.Length == 0 && IsMutable(input);
         }
     }
 
@@ -243,6 +235,8 @@ public static partial class HtmlFormControls
     {
         try
         {
+            // The anchor group can balance unmatched parentheses in an invalid pattern.
+            _ = new RegexParser(pattern, RegexFlags.UnicodeSets).Parse();
             return CompiledRegex.Compile("^(?:" + pattern + ")$", RegexFlags.UnicodeSets);
         }
         catch (RegexSyntaxException)
@@ -399,7 +393,7 @@ public static partial class HtmlFormControls
         return false;
     }
 
-    /// <summary>HTML §4.10.20.2: statically validate the constraints of a form. Fires invalid
+    /// <summary>HTML §4.10.21.2: statically validate the constraints of a form. Fires invalid
     /// at each invalid control and returns those controls.</summary>
     public static IReadOnlyList<Element> StaticallyValidate(Element form)
     {
