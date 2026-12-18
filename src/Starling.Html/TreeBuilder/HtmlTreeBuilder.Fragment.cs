@@ -148,8 +148,8 @@ public sealed partial class HtmlTreeBuilder
 
     /// <summary>HTML "run a fragment parser": processes tokens until the
     /// tokenizer needs more input, the parser is aborted, or the parser
-    /// reaches the end tag of an HTML <c>script</c>. Returns that script, or
-    /// null. Pending text is flushed.</summary>
+    /// reaches the end tag of an HTML or SVG <c>script</c>. Returns that
+    /// script, or null. Pending text is flushed.</summary>
     internal Element? PumpFragment()
     {
         var fragment = _adjusted ?? throw new InvalidOperationException("Not a fragment parser.");

@@ -43,11 +43,26 @@ public sealed class DynamicMarkupScriptHost
     /// found, or null for a script-created parser.</summary>
     public required Action<Element, Element?> QueueDeferredScript { get; init; }
 
-    /// <summary>HTML §13.2.7 "the end" for a fragment parser of the HTML
-    /// streaming methods: runs the scripts that
-    /// <see cref="QueueDeferredScript"/> received without a page parser
-    /// script, in order, each once it is ready.</summary>
-    public required Action RunStreamedDeferredScripts { get; init; }
+    /// <summary>Adds a script to the list of scripts that will execute when
+    /// the fragment parser of an HTML stream has finished parsing. Each
+    /// stream has its own list.</summary>
+    public required Action<HtmlFragmentStream, Element> QueueStreamedDeferredScript { get; init; }
+
+    /// <summary>HTML §13.2.7 "the end" for the fragment parser of an HTML
+    /// stream: queues a task that runs the scripts that
+    /// <see cref="QueueStreamedDeferredScript"/> received for the stream, in
+    /// order, each once it is ready.</summary>
+    public required Action<HtmlFragmentStream> RunStreamedDeferredScripts { get; init; }
+
+    /// <summary>HTML §13.2.7 "abort a parser" for the fragment parser of an
+    /// HTML stream: the stream's deferred scripts never run, and neither does
+    /// the pending parsing-blocking script in the second argument.</summary>
+    public required Action<HtmlFragmentStream, Element?> AbandonStreamedScripts { get; init; }
+
+    /// <summary>HTML "perform a microtask checkpoint", when the JavaScript
+    /// execution context stack is empty. With script on the stack it does
+    /// nothing.</summary>
+    public required Action PerformMicrotaskCheckpoint { get; init; }
 
     /// <summary>Prepares a parser-inserted import map.</summary>
     public required Action<Element> PrepareImportMap { get; init; }

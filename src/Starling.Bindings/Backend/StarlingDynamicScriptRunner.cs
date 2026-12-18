@@ -58,6 +58,13 @@ internal sealed class StarlingDynamicScriptRunner
     // A script-created parser has finished: the steps that follow its deferred scripts.
     private Action? _afterParsingDone;
 
+    // HTML "list of scripts that will execute when the document has finished parsing" of each HTML stream that
+    // still parses. A fragment parser has its own Document, so each stream has its own list.
+    private readonly Dictionary<Html.HtmlFragmentStream, Queue<PreparedScript>> _streamDeferred = [];
+
+    // The lists of the streams that finished parsing. None is empty. Their scripts run in order, each once ready.
+    private readonly List<Queue<PreparedScript>> _finishedStreamDeferred = [];
+
     // The parsing-blocking scripts that parsers wait for, prepared once each.
     // A null entry is a script that does not run.
     private readonly Dictionary<Element, PreparedScript?> _parsingBlocking = [];
@@ -111,7 +118,7 @@ internal sealed class StarlingDynamicScriptRunner
     /// instead and do not count.</summary>
     public bool HasPending =>
         _unprepared.Count > 0 || _inOrder.Count > 0 || _asSoonAsPossible.Count > 0 || _afterParsingDone is not null
-        || _blockedParsers.Count > 0 || _loadWaits.Count > 0 || _fetchWaits.Count > 0;
+        || _finishedStreamDeferred.Count > 0 || _blockedParsers.Count > 0 || _loadWaits.Count > 0 || _fetchWaits.Count > 0;
 
     /// <summary>Queue a script-inserted external classic script or module
     /// script that the session has marked started. Its async state, read when
@@ -141,15 +148,39 @@ internal sealed class StarlingDynamicScriptRunner
         then();
     }
 
-    /// <summary>HTML §13.2.7 "the end" for a fragment parser of the HTML
-    /// streaming methods: run its deferred scripts in order, each once ready.
-    /// A script-created parser that is finishing keeps its own completion.</summary>
-    public void RunStreamedDeferred()
+    /// <summary>Queue a script for the list of scripts that will execute when
+    /// <paramref name="stream"/> has finished parsing.</summary>
+    public void StartStreamDeferred(Html.HtmlFragmentStream stream, Element script) =>
+        _unprepared.Add(new Started.StreamDeferred(script, stream));
+
+    /// <summary>HTML §13.2.7 "the end" for the fragment parser of an HTML
+    /// stream: queues a task, after which the deferred scripts of
+    /// <paramref name="stream"/> run in order, each once ready. The promise
+    /// that the stream's close returned so settles before they run.</summary>
+    public void FinishStream(Html.HtmlFragmentStream stream)
     {
         PrepareStarted();
-        if (_afterParsing.Exists(static entry => entry.Writer is null))
+        if (_streamDeferred.Remove(stream, out var scripts))
         {
-            _afterParsingDone ??= static () => { };
+            PopoverBindings.QueueTask(_runtime.Realm, () =>
+            {
+                _finishedStreamDeferred.Add(scripts);
+                _workQueued?.Invoke();
+            });
+        }
+    }
+
+    /// <summary>HTML §13.2.7 "abort a parser" for the fragment parser of an
+    /// HTML stream: the deferred scripts of <paramref name="stream"/> never
+    /// run, and neither does <paramref name="blocking"/>, the
+    /// parsing-blocking script it waited for.</summary>
+    public void AbandonStream(Html.HtmlFragmentStream stream, Element? blocking)
+    {
+        _unprepared.RemoveAll(started => started is Started.StreamDeferred deferred && ReferenceEquals(deferred.Stream, stream));
+        _streamDeferred.Remove(stream);
+        if (blocking is not null && _parsingBlocking.Remove(blocking, out var prepared) && prepared is not null)
+        {
+            _blockedParsers.RemoveAll(blocked => ReferenceEquals(blocked.Script, prepared));
         }
     }
 
@@ -296,6 +327,18 @@ internal sealed class StarlingDynamicScriptRunner
             ran = true;
         }
 
+        while (_finishedStreamDeferred.Find(static scripts => scripts.Peek().IsReady) is { } scripts)
+        {
+            var next = scripts.Dequeue();
+            if (scripts.Count == 0)
+            {
+                _finishedStreamDeferred.Remove(scripts);
+            }
+
+            Execute(next);
+            ran = true;
+        }
+
         return RunScriptCreatedDeferred() || ran;
     }
 
@@ -356,6 +399,11 @@ internal sealed class StarlingDynamicScriptRunner
             AddInFlight(ref fetches, script);
         }
 
+        foreach (var script in StreamDeferred)
+        {
+            AddInFlight(ref fetches, script);
+        }
+
         foreach (var (fetch, _) in _fetchWaits)
         {
             if (!fetch.IsCompleted)
@@ -390,13 +438,19 @@ internal sealed class StarlingDynamicScriptRunner
         _modules.HasFetchesInFlight || _modules.HasCompletedFetches
         || _inOrder.Any(static script => !script.IsReady) || _asSoonAsPossible.Exists(static script => !script.IsReady)
         || _afterParsing.Exists(static entry => !entry.Script.IsReady)
+        || StreamDeferred.Any(static script => !script.IsReady)
         || _blockedParsers.Exists(static blocked => !blocked.Script.IsReady)
         || _loadWaits.Exists(static wait => !wait.Script.IsReady)
         || _fetchWaits.Exists(static wait => !wait.Fetch.IsCompleted);
 
     private bool HasReady =>
         (_inOrder.TryPeek(out var head) && head.IsReady) || _asSoonAsPossible.Exists(static script => script.IsReady)
+        || _finishedStreamDeferred.Exists(static scripts => scripts.Peek().IsReady)
         || (_afterParsingDone is not null && _afterParsing.Find(static entry => entry.Writer is null) is not { Script.IsReady: false });
+
+    // The deferred scripts of every HTML stream that have not run yet.
+    private IEnumerable<PreparedScript> StreamDeferred =>
+        _streamDeferred.Values.Concat(_finishedStreamDeferred).SelectMany(static scripts => scripts);
 
     private PreparedScript? TakeReady()
     {
@@ -444,6 +498,15 @@ internal sealed class StarlingDynamicScriptRunner
                     break;
                 case Started.ParserDeferred deferred:
                     _afterParsing.Add((deferred.Writer, prepared));
+                    break;
+                case Started.StreamDeferred deferred:
+                    if (!_streamDeferred.TryGetValue(deferred.Stream, out var scripts))
+                    {
+                        scripts = new Queue<PreparedScript>();
+                        _streamDeferred.Add(deferred.Stream, scripts);
+                    }
+
+                    scripts.Enqueue(prepared);
                     break;
             }
         }
@@ -740,6 +803,8 @@ internal sealed class StarlingDynamicScriptRunner
         public sealed record ParserAsync(Element Script) : Started(Script);
 
         public sealed record ParserDeferred(Element Script, Element? Writer) : Started(Script);
+
+        public sealed record StreamDeferred(Element Script, Html.HtmlFragmentStream Stream) : Started(Script);
     }
 
     /// <summary>A prepared script waiting for its turn to run.</summary>

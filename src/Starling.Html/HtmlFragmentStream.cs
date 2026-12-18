@@ -105,9 +105,21 @@ public sealed class HtmlFragmentStream
     /// <summary>HTML "abort a fragment parser".</summary>
     public void Abort()
     {
+        if (IsAborted)
+        {
+            return;
+        }
+
         IsAborted = true;
+        var pending = _blockingScript;
         _blockingScript = null;
         _builder.AbortFragment();
+
+        // A parser that reached the end of its input has handed its deferred scripts to a task.
+        if (!_finishReported)
+        {
+            ScriptHost?.AbandonStreamedScripts(this, pending);
+        }
     }
 
     private DynamicMarkupScriptHost? ScriptHost =>
@@ -151,6 +163,14 @@ public sealed class HtmlFragmentStream
                     break;
                 }
 
+                // HTML §13.2.6.4.8, the script end tag: a microtask checkpoint comes before the parser
+                // prepares the script. A microtask can abort the parser, and the script then does not run.
+                ScriptHost?.PerformMicrotaskCheckpoint();
+                if (IsAborted)
+                {
+                    break;
+                }
+
                 Prepare(script);
             }
         }
@@ -163,7 +183,7 @@ public sealed class HtmlFragmentStream
         {
             _finishReported = true;
             _init.Finished();
-            ScriptHost?.RunStreamedDeferredScripts();
+            ScriptHost?.RunStreamedDeferredScripts(this);
         }
     }
 
@@ -190,7 +210,15 @@ public sealed class HtmlFragmentStream
             return;
         }
 
-        if (!ReferenceEquals(script.OwnerDocument, _scriptDocument) || ScriptElementType.StopsAfterStart(script, kind))
+        if (!ReferenceEquals(script.OwnerDocument, _scriptDocument))
+        {
+            return;
+        }
+
+        // The parser marked an HTML script at its start tag. An SVG script that the parser processes is
+        // marked here, so a later insertion does not run it again.
+        script.ScriptAlreadyStarted = true;
+        if (ScriptElementType.StopsAfterStart(script, kind))
         {
             return;
         }
@@ -204,7 +232,7 @@ public sealed class HtmlFragmentStream
                 host.QueueAsyncScript(script);
                 return;
             case ScriptElementKind.Module:
-                host.QueueDeferredScript(script, null);
+                host.QueueStreamedDeferredScript(this, script);
                 return;
         }
 
@@ -218,7 +246,7 @@ public sealed class HtmlFragmentStream
         }
         else if (script.HasAttribute("defer"))
         {
-            host.QueueDeferredScript(script, null);
+            host.QueueStreamedDeferredScript(this, script);
         }
         else
         {

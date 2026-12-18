@@ -99,7 +99,17 @@ public sealed partial class HtmlTreeBuilder
                 return;
 
             case EndTagToken { Name: "script" } when _openElements.Current is { Namespace: SvgNs, LocalName: "script" }:
+                FlushText();
+                var svgScript = _openElements.Current;
                 _openElements.Pop();
+
+                // HTML §13.2.6.5: the end tag processes the SVG script. A fragment parser hands it to its
+                // caller, which prepares it when the parser runs scripts.
+                if (_adjusted is not null)
+                {
+                    _scriptReady = svgScript;
+                }
+
                 return;
 
             case EndTagToken end:
