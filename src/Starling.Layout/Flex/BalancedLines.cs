@@ -40,9 +40,40 @@ internal sealed class BalancedLines
             return [(0, end)];
         }
 
+        // For equal lengths, moving an item from a longer line to a shorter
+        // one reduces squared error until counts differ by at most one.
+        if (count == end || IsUniform(prefix))
+        {
+            var lines = new List<(int, int)>(count);
+            int start = 0;
+            for (int line = 0; line < count; line++)
+            {
+                int length = prefix[1] == 0
+                    ? (line == 0 ? end - count + 1 : 1)
+                    : (end / count) + (line < end % count ? 1 : 0);
+                lines.Add((start, length));
+                start += length;
+            }
+
+            return lines;
+        }
+
         var layout = new BalancedLines(prefix, limit, count);
         layout.Split(0, end, count);
         return layout._lines;
+    }
+
+    private static bool IsUniform(double[] prefix)
+    {
+        for (int i = 2; i < prefix.Length; i++)
+        {
+            if (prefix[i] - prefix[i - 1] != prefix[1])
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // Carry the optimal middle break through two rolling cost rows. Reconstructing
