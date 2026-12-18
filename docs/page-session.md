@@ -415,7 +415,9 @@ Dedicated and shared workers can create dedicated workers. Each child resolves r
 
 Event handler properties such as `port.onmessage` retain objects but invoke only functions. To use an object with a `handleEvent` method, pass it to `addEventListener`.
 
-A worker script must be same-origin with the page, or be a `data:` URL or a same-origin `blob:` URL. The constructor resolves a `blob:` URL at once, so revoking it right after `new Worker()` is safe. An HTTP response must have a JavaScript MIME type. `importScripts()` and module imports always need one. A module worker's graph loads on the worker's event loop. Messages the page posts meanwhile wait until the worker's script has run, and the worker handles messages while a top-level `await` waits.
+A worker script must be same-origin with the page, or be a `data:` URL or a same-origin `blob:` URL. The constructor resolves a `blob:` URL at once, so revoking it right after `new Worker()` is safe. HTTP entry scripts, `importScripts()` and JavaScript module imports require a JavaScript MIME type. JSON imports require a JSON MIME type. Dedicated and shared workers decode `with { type: "text" }` imports as UTF-8 regardless of MIME type or charset. Workers reject CSS modules.
+
+A module worker's graph loads on the worker's event loop. Messages the page posts meanwhile wait until the worker's script has run, and the worker handles messages while a top-level `await` waits.
 
 Module workers use the constructor's `credentials` option for the entry script, static imports and dynamic imports. The default is `same-origin`. Classic workers ignore this option. If an opaque script throws during `importScripts()`, the caller receives `NetworkError` instead of the script's exception.
 

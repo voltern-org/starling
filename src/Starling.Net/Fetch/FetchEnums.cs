@@ -88,6 +88,7 @@ public static class FetchKeywords
         RequestDestination.Worker => "worker",
         RequestDestination.Document => "document",
         RequestDestination.Json => "json",
+        RequestDestination.Text => "text",
         _ => throw new ArgumentOutOfRangeException(nameof(value)),
     };
 

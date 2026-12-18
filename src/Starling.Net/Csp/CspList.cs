@@ -34,6 +34,7 @@ public enum RequestDestination
 
     /// <summary>A JSON module script. <c>connect-src</c> governs it.</summary>
     Json,
+    Text,
 }
 
 /// <summary>A request's parser metadata (Fetch §2.2.5).</summary>

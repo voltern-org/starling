@@ -29,6 +29,7 @@ public enum WorkerScriptKind
     ImportedJsonModule,
     ClassicSharedWorker,
     ModuleSharedWorker,
+    ImportedTextModule,
 }
 
 /// <summary>Fetches worker scripts with the request mode and MIME type rules of HTML §8.1.3.</summary>
@@ -60,6 +61,7 @@ public static class WorkerScriptFetch
             WorkerScriptKind.ClassicWorker or WorkerScriptKind.ModuleWorker => RequestDestination.Worker,
             WorkerScriptKind.ClassicSharedWorker or WorkerScriptKind.ModuleSharedWorker => RequestDestination.SharedWorker,
             WorkerScriptKind.ImportedJsonModule => RequestDestination.Json,
+            WorkerScriptKind.ImportedTextModule => RequestDestination.Text,
             WorkerScriptKind.ImportedScript or WorkerScriptKind.ImportedModule => RequestDestination.Script,
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
@@ -69,7 +71,7 @@ public static class WorkerScriptFetch
             var mode = kind switch
             {
                 WorkerScriptKind.ImportedScript => RequestMode.NoCors,
-                WorkerScriptKind.ImportedModule or WorkerScriptKind.ImportedJsonModule => RequestMode.Cors,
+                WorkerScriptKind.ImportedModule or WorkerScriptKind.ImportedJsonModule or WorkerScriptKind.ImportedTextModule => RequestMode.Cors,
                 _ => RequestMode.SameOrigin,
             };
             var request = GuardedFetch.Request(url, client, "*/*", mode, credentials, metadata, cache);
@@ -151,8 +153,8 @@ public static class WorkerScriptFetch
     private static Result<WorkerScript, string> Checked(
         StarlingUrl url, string? contentType, byte[] body, WorkerScriptKind kind, HttpHeaders? headers, bool mutedErrors)
     {
-        // HTML "fetch a classic worker script" exempts responses of other
-        // schemes from the MIME check for web compatibility.
+        // HTML §8.1.4.2 decodes text modules as UTF-8 regardless of MIME type.
+        // Only HTTP(S) responses need a MIME check for classic worker entries.
         if (kind == WorkerScriptKind.ImportedJsonModule)
         {
             if (contentType is null || MimeTypeRecord.Parse(contentType) is not { } type || !MimeSniffing.IsJson(type))
@@ -160,7 +162,8 @@ public static class WorkerScriptFetch
                 return Fail($"{url} has the MIME type '{contentType}', which is not a JSON MIME type");
             }
         }
-        else if ((kind is not (WorkerScriptKind.ClassicWorker or WorkerScriptKind.ClassicSharedWorker) || headers is not null)
+        else if (kind != WorkerScriptKind.ImportedTextModule
+            && (kind is not (WorkerScriptKind.ClassicWorker or WorkerScriptKind.ClassicSharedWorker) || headers is not null)
             && !IsJavaScriptMimeType(contentType))
         {
             return Fail($"{url} has the MIME type '{contentType}', which is not a JavaScript MIME type");
