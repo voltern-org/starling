@@ -52,7 +52,7 @@ public sealed partial class StarlingScriptEngineFactory
         DomTreeBindings.InstallTreeAccess(runtime.Realm);
         runtime.SetGlobal("document", JsValue.Object(DomWrappers.Wrap(runtime.Realm, document)));
         script.ScriptAlreadyStarted = true;
-        document.CurrentScript = script;
+        document.CurrentScript = script.IsInShadowTree ? null : script;
         try
         {
             using var span = StarlingTelemetry.Span("js", $"run {prepared.Label} ({prepared.Source.Length} chars)");

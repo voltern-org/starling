@@ -630,9 +630,8 @@ internal sealed class StarlingScriptSession : IScriptSession
             }
         }
         // HTML §8.1.4.4 "run a classic script" (via §4.12.1 "execute the script
-        // element"): document.currentScript is the element while it runs, then
-        // the previous value. Shadow-root scripts would report null, but this
-        // DOM has no shadow roots.
+        // element"): document.currentScript is the element while it runs, or
+        // null for an element in a shadow tree, then the previous value.
         // HTML "prepare the script element": an inline script runs its Trusted
         // Types-checked text (step 5), and only if CSP allows it (step 19).
         if (element is { LocalName: "script" } script && ScriptElementType.SourceAttribute(script) is null)
@@ -650,7 +649,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         var previousScript = _document.CurrentScript;
-        _document.CurrentScript = element;
+        _document.CurrentScript = element is { IsInShadowTree: true } ? null : element;
         try
         {
             Chunk chunk;

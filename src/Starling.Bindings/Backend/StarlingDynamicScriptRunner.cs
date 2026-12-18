@@ -635,7 +635,8 @@ internal sealed class StarlingDynamicScriptRunner
             {
                 if (document is not null)
                 {
-                    document.CurrentScript = script;
+                    // HTML "execute the script element": null for a script in a shadow tree.
+                    document.CurrentScript = script.IsInShadowTree ? null : script;
                 }
 
                 // The continuation that sets the compile runs with the fetch, so it has finished.
