@@ -683,7 +683,7 @@ public class PageLayout
         Func<Element, StyleSheet?>? externalStylesheet,
         ColorScheme colorScheme,
         double resolution)
-        => BuildStyleEngine(document, defaultFontSize, externalStylesheet, CreateMediaContext(viewport, colorScheme, resolution));
+        => BuildStyleEngine(document, defaultFontSize, externalStylesheet, CreateMediaContext(viewport, colorScheme, resolution), webFonts: null);
 
     /// <summary>Builds the document's cascade with the host's media features. Pass the
     /// <paramref name="webFonts"/> that layout uses, so font-relative lengths resolve
@@ -693,7 +693,7 @@ public class PageLayout
         float? defaultFontSize,
         Func<Element, StyleSheet?>? externalStylesheet,
         MediaContext media,
-        FontFaceRegistry? webFonts = null)
+        FontFaceRegistry? webFonts)
     {
         ArgumentNullException.ThrowIfNull(document);
         using (StarlingTelemetry.Span("paint", "style_cascade.standalone"))

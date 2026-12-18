@@ -34,7 +34,7 @@ public static class NavigationResponses
     /// <param name="body">The response body.</param>
     /// <param name="rendersImage">Whether the engine renders an image of a MIME type, given its essence.</param>
     /// <param name="parentEncoding">The encoding an HTML document in a frame inherits from its container, or null.</param>
-    public static NavigationResponseOutcome Classify(int? status, HttpHeaders headers, byte[] body, Func<string, bool> rendersImage, string? parentEncoding = null)
+    public static NavigationResponseOutcome Classify(int? status, HttpHeaders headers, byte[] body, Func<string, bool> rendersImage, string? parentEncoding)
     {
         ArgumentNullException.ThrowIfNull(headers);
         ArgumentNullException.ThrowIfNull(body);

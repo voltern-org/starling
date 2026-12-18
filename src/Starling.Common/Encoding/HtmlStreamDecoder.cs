@@ -6,7 +6,7 @@ namespace Starling.Common.Encoding;
 
 /// <summary>Decodes successive chunks of one HTML response. The caller owns the stream.
 /// <paramref name="parentEncoding"/> is the encoding a nested document inherits, or null.</summary>
-public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int maxBytes, string? parentEncoding = null)
+public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int maxBytes, string? parentEncoding)
 {
     private const int ChunkSize = 16384;
     private const int PrescanWaitBytes = 1024;

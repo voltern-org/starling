@@ -2896,7 +2896,7 @@ public sealed partial class StarlingEngine
         {
             using var _ = StarlingTelemetry.Span("engine", "font_uses");
             var style = _layout.BuildStyleEngine(
-                doc, options.FontSize, stylesheets.Resolve, options.MediaFor());
+                doc, options.FontSize, stylesheets.Resolve, options.MediaFor(), webFonts: null);
             return DocumentFontUses.Collect(doc, style);
         };
 
@@ -2987,7 +2987,7 @@ public sealed partial class StarlingEngine
 
     /// <summary>The decoder <see cref="HtmlEncodingSniffer"/> selects for a document response.</summary>
     internal static Encoding ResolveEncoding(string? contentType, ReadOnlySpan<byte> body)
-        => HtmlEncodingSniffer.DecoderFor(HtmlEncodingSniffer.DetermineEncodingName(contentType, body));
+        => HtmlEncodingSniffer.DecoderFor(HtmlEncodingSniffer.DetermineEncodingName(contentType, body, parentEncoding: null));
 
     internal static string ExtractDisplayText(Document doc)
     {

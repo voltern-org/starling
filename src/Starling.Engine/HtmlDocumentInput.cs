@@ -24,7 +24,7 @@ internal sealed class HtmlDocumentInput : IAsyncDisposable
         _deadline = new CancellationTokenSource(transfer.Timeout);
         _parser = DynamicMarkupInsertion.For(Document);
         var headers = transfer.Response.Headers;
-        _decoder = new HtmlStreamDecoder(transfer.Response.Body!, headers.GetLast("Content-Type"), GuardedFetch.MaxResponseBytes);
+        _decoder = new HtmlStreamDecoder(transfer.Response.Body!, headers.GetLast("Content-Type"), GuardedFetch.MaxResponseBytes, parentEncoding: null);
         _length = long.TryParse(headers.GetFirst("Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture, out var length) ? length : -1;
     }
 

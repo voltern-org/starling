@@ -95,7 +95,7 @@ public sealed partial class StarlingEngine
         }
 
         return Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(
-            new FetchedDocument(Html.NavigatedDocuments.ParseScriptedHtml(HtmlEncodingSniffer.Decode(contentType: null, file.Value), isIframeSrcdoc: false), url)
+            new FetchedDocument(Html.NavigatedDocuments.ParseScriptedHtml(HtmlEncodingSniffer.Decode(contentType: null, file.Value, parentEncoding: null), isIframeSrcdoc: false), url)
             {
                 Status = null,
                 Security = null,
@@ -295,7 +295,7 @@ public sealed partial class StarlingEngine
             return Result<NavigationResponse, RenderError>.Err(new RenderError($"Network error fetching {url}: {body.Error.Message}"));
         }
 
-        return NavigationResponses.Classify(status, headers, body.Value, static essence => ImageTypes.IsSupported(essence)) switch
+        return NavigationResponses.Classify(status, headers, body.Value, static essence => ImageTypes.IsSupported(essence), parentEncoding: null) switch
         {
             NavigationResponseOutcome.NoContent noContent => Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.NoContent(noContent.Status)),
             NavigationResponseOutcome.Download download => Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Download(new DownloadResponse(finalUrl.ToString(), download.MimeType,

@@ -27,7 +27,7 @@ public static partial class HtmlEncodingSniffer
     /// algorithm selects. <paramref name="contentType"/> may be null when the
     /// transport carries no type, as for a local file. <paramref name="parentEncoding"/> is the
     /// encoding a nested document inherits, or null; see <see cref="InheritedEncoding"/>.</summary>
-    public static DecodedHtml Decode(string? contentType, ReadOnlySpan<byte> body, string? parentEncoding = null)
+    public static DecodedHtml Decode(string? contentType, ReadOnlySpan<byte> body, string? parentEncoding)
     {
         if (SniffBom(body) is { } bom)
         {
@@ -123,7 +123,7 @@ public static partial class HtmlEncodingSniffer
     }
 
     /// <summary>Returns the Encoding Standard name the sniffing algorithm selects.</summary>
-    public static string DetermineEncodingName(string? contentType, ReadOnlySpan<byte> body, string? parentEncoding = null)
+    public static string DetermineEncodingName(string? contentType, ReadOnlySpan<byte> body, string? parentEncoding)
     {
         if (SniffBom(body) is { } bom)
         {

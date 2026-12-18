@@ -297,7 +297,7 @@ public sealed class XhrRequest : XhrEventTarget
     /// order mark and a <c>&lt;meta&gt;</c> prescan, else UTF-8.</summary>
     public DecodedHtml DecodeHtmlDocument() => FinalEncoding is { } name
         ? HtmlEncodingSniffer.DecodeWith(name, ResponseBytes.Span)
-        : HtmlEncodingSniffer.Decode(null, ResponseBytes.Span);
+        : HtmlEncodingSniffer.Decode(null, ResponseBytes.Span, parentEncoding: null);
 
     /// <summary>Decodes an XML <c>document</c> response by the XML encoding rules, where the
     /// final MIME type's charset counts as the transport charset.</summary>
