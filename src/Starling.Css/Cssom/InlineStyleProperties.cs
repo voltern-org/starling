@@ -104,7 +104,12 @@ public static class InlineStyleProperties
 
             if (NormalizeName(decl[..colon]).Equals(name, StringComparison.Ordinal))
             {
-                return decl[(colon + 1)..].Trim();
+                // CSSOM §6.7.2 getPropertyValue serializes the parsed value, as
+                // setProperty stores it. A custom property keeps its tokens.
+                var value = decl[(colon + 1)..].Trim();
+                return name.StartsWith("--", StringComparison.Ordinal)
+                    ? value
+                    : CssValueSerializer.CanonicalizeDeclaration(name, value) ?? value;
             }
         }
         return "";

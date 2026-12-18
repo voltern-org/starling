@@ -84,8 +84,13 @@ public sealed record AttributeSelector(
     /// the HTML namespace, or in a non-HTML document, match it case-sensitively.</summary>
     public required string WrittenName { get; init; }
 
-    /// <summary>True for <c>[*|name]</c>. Otherwise only attributes in no namespace match.</summary>
-    public required bool AnyNamespace { get; init; }
+    /// <summary>CSS Namespaces 3 §6.4: null for <c>[*|name]</c>, which matches any namespace; empty for no
+    /// namespace (<c>[|name]</c> or no prefix); otherwise the URI of the declared prefix.</summary>
+    public required string? NamespaceUri { get; init; }
+
+    /// <summary>The prefix as written: null when there is none, <c>*</c> or empty for <c>[*|name]</c> and
+    /// <c>[|name]</c>.</summary>
+    public string? Prefix { get; init; }
 }
 
 /// <summary>How an attribute selector compares values (Selectors 4 §6.3).</summary>

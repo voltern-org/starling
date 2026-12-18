@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Starling.Common.Text;
 using Starling.Dom;
 
 namespace Starling.Css.Selectors;
@@ -459,7 +460,8 @@ public static class SelectorMatcher
 
     private static bool MatchesType(TypeSelector selector, Element element)
     {
-        if (!element.LocalName.Equals(selector.LocalName, StringComparison.OrdinalIgnoreCase))
+        // Selectors 4 §6.1: type selectors fold only ASCII letters.
+        if (!Starling.Common.Text.AsciiCase.EqualsIgnoreCase(element.LocalName, selector.LocalName))
         {
             return false;
         }
@@ -493,7 +495,7 @@ public static class SelectorMatcher
         for (var i = 0; i < attributes.Count; i++)
         {
             var attribute = attributes[i];
-            if ((selector.AnyNamespace || attribute.Namespace is null) &&
+            if ((selector.NamespaceUri is null || (attribute.Namespace ?? string.Empty) == selector.NamespaceUri) &&
                 attribute.LocalName.Equals(name, StringComparison.Ordinal) &&
                 MatchesAttributeValue(selector, attribute.Value, htmlDefaultInsensitive && attribute.Namespace is null))
             {
@@ -525,21 +527,36 @@ public static class SelectorMatcher
             AttributeValueCase.Sensitive => false,
             _ => htmlDefaultInsensitive,
         };
-        var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        // Selectors 4 §6.3: `i` and the HTML default compare ASCII case-insensitively.
+        if (ignoreCase)
+        {
+            return selector.Operator switch
+            {
+                AttributeOperator.Equals => AsciiCase.EqualsIgnoreCase(actual, expected),
+                AttributeOperator.Includes => ContainsAttributeWord(actual, expected, ignoreCase: true),
+                AttributeOperator.DashMatch => AsciiCase.StartsWithIgnoreCase(actual, expected) &&
+                    (actual.Length == expected.Length || actual[expected.Length] == '-'),
+                AttributeOperator.Prefix => AsciiCase.StartsWithIgnoreCase(actual, expected),
+                AttributeOperator.Suffix => AsciiCase.EndsWithIgnoreCase(actual, expected),
+                AttributeOperator.Substring => AsciiCase.ContainsIgnoreCase(actual, expected),
+                _ => false,
+            };
+        }
+
         return selector.Operator switch
         {
-            AttributeOperator.Equals => actual.Equals(expected, comparison),
-            AttributeOperator.Includes => ContainsAttributeWord(actual, expected, comparison),
-            AttributeOperator.DashMatch => actual.StartsWith(expected, comparison) &&
+            AttributeOperator.Equals => actual.Equals(expected, StringComparison.Ordinal),
+            AttributeOperator.Includes => ContainsAttributeWord(actual, expected, ignoreCase: false),
+            AttributeOperator.DashMatch => actual.StartsWith(expected, StringComparison.Ordinal) &&
                 (actual.Length == expected.Length || actual[expected.Length] == '-'),
-            AttributeOperator.Prefix => actual.StartsWith(expected, comparison),
-            AttributeOperator.Suffix => actual.EndsWith(expected, comparison),
-            AttributeOperator.Substring => actual.Contains(expected, comparison),
+            AttributeOperator.Prefix => actual.StartsWith(expected, StringComparison.Ordinal),
+            AttributeOperator.Suffix => actual.EndsWith(expected, StringComparison.Ordinal),
+            AttributeOperator.Substring => actual.Contains(expected, StringComparison.Ordinal),
             _ => false,
         };
     }
 
-    private static bool ContainsAttributeWord(ReadOnlySpan<char> value, ReadOnlySpan<char> expected, StringComparison comparison)
+    private static bool ContainsAttributeWord(ReadOnlySpan<char> value, ReadOnlySpan<char> expected, bool ignoreCase)
     {
         int start = 0;
         for (int i = 0; i < value.Length; i++)
@@ -549,14 +566,17 @@ public static class SelectorMatcher
                 continue;
             }
 
-            if (i > start && value[start..i].Equals(expected, comparison))
+            if (i > start && WordEquals(value[start..i], expected, ignoreCase))
             {
                 return true;
             }
             start = i + 1;
         }
-        return start < value.Length && value[start..].Equals(expected, comparison);
+        return start < value.Length && WordEquals(value[start..], expected, ignoreCase);
     }
+
+    private static bool WordEquals(ReadOnlySpan<char> word, ReadOnlySpan<char> expected, bool ignoreCase)
+        => ignoreCase ? AsciiCase.EqualsIgnoreCase(word, expected) : word.SequenceEqual(expected);
 
     private static bool MatchesPseudoClass(
         PseudoClassSelector selector,

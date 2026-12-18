@@ -461,7 +461,7 @@ public sealed partial class StarlingEngine
                 // script touches `.visibility` before any geometry is read.
                 Starling.Css.Cascade.StyleEngine BuildCascadeOnly()
                     => _layout.BuildStyleEngine(
-                        doc, options.FontSize, stylesheets.Resolve, options.MediaFor(viewport));
+                        doc, options.FontSize, stylesheets.Resolve, options.MediaFor(viewport), webFonts);
                 jsLayoutHost = new BoxLayoutHost(doc, Relayout, BuildCascadeOnly, scrollState, images.Frames);
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
@@ -1028,7 +1028,7 @@ public sealed partial class StarlingEngine
                     // purely-cascaded properties — see RenderAsync.
                     Starling.Css.Cascade.StyleEngine BuildCascadeOnly()
                         => _layout.BuildStyleEngine(
-                            doc, options.FontSize, stylesheets.Resolve, options.MediaFor(viewport));
+                            doc, options.FontSize, stylesheets.Resolve, options.MediaFor(viewport), webFonts);
 
                     // Re-fetch resources a script run injected (new <img> / <link>),
                     // plus CSS background images, before laying out for paint.

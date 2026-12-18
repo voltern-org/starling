@@ -158,7 +158,17 @@ public static class SelectorSerializer
 
     private static void AppendAttribute(StringBuilder sb, AttributeSelector attribute)
     {
-        sb.Append(attribute.AnyNamespace ? "[*|" : "[");
+        sb.Append('[');
+        if (attribute.Prefix is "*")
+        {
+            sb.Append("*|");
+        }
+        else if (attribute.Prefix is { Length: > 0 } prefix && attribute.NamespaceUri is { Length: > 0 })
+        {
+            // CSSOM §6.6.2: a prefix that maps to no namespace is not written.
+            AppendIdent(sb, prefix);
+            sb.Append('|');
+        }
         AppendIdent(sb, attribute.Name);
         if (attribute.Operator != AttributeOperator.Exists)
         {

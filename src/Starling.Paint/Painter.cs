@@ -685,17 +685,22 @@ public class PageLayout
         double resolution)
         => BuildStyleEngine(document, defaultFontSize, externalStylesheet, CreateMediaContext(viewport, colorScheme, resolution));
 
-    /// <summary>Builds the document's cascade with the host's media features.</summary>
+    /// <summary>Builds the document's cascade with the host's media features. Pass the
+    /// <paramref name="webFonts"/> that layout uses, so font-relative lengths resolve
+    /// with the same measured metrics as the laid-out styles.</summary>
     public StyleEngine BuildStyleEngine(
         Document document,
         float? defaultFontSize,
         Func<Element, StyleSheet?>? externalStylesheet,
-        MediaContext media)
+        MediaContext media,
+        FontFaceRegistry? webFonts = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         using (StarlingTelemetry.Span("paint", "style_cascade.standalone"))
         {
-            return CreateStyleEngine(document, defaultFontSize, externalStylesheet, _loggerFactory, media);
+            var style = CreateStyleEngine(document, defaultFontSize, externalStylesheet, _loggerFactory, media);
+            style.FontMetrics = MeasurementsFor(webFonts).Metrics;
+            return style;
         }
     }
 

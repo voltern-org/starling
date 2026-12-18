@@ -530,7 +530,7 @@ public sealed partial class StarlingEngine
             }
 
             private Starling.Css.Cascade.StyleEngine BuildCascade()
-                => _owner._engine._layout.BuildStyleEngine(Document, _owner._options.FontSize, _stylesheets.Resolve, Media());
+                => _owner._engine._layout.BuildStyleEngine(Document, _owner._options.FontSize, _stylesheets.Resolve, Media(), _webFonts);
 
             private (Starling.Layout.Box.BlockBox Root, Starling.Css.Cascade.StyleEngine Style) LayOut()
             {

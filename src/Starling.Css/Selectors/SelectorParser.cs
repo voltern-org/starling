@@ -248,6 +248,13 @@ public sealed class SelectorParser
                 break;
             }
 
+            // Selectors 4 §17: compounds need a combinator between them, so a type
+            // selector cannot follow a subclass selector, as in `[a]b`.
+            if (parts.Count > 0 && pendingCombinator == SelectorCombinator.None)
+            {
+                throw new FormatException("A combinator must sit between two compound selectors.");
+            }
+
             EnforcePseudoElementPosition(compound);
 
             // Preserve an explicit leading combinator (e.g. `> a` inside `:has()`) on the first part.
@@ -385,7 +392,7 @@ public sealed class SelectorParser
         _context.Namespaces.TryGetValue(string.Empty, out defaultNamespace);
         if (TryConsumeIdent(out var name))
         {
-            selector = new TypeSelector(name.ToLowerInvariant()) { NamespaceUri = defaultNamespace };
+            selector = new TypeSelector(Starling.Common.Text.AsciiCase.Lowercase(name)) { NamespaceUri = defaultNamespace };
             return true;
         }
 
@@ -439,7 +446,7 @@ public sealed class SelectorParser
 
         if (TryConsumeIdent(out var localName))
         {
-            selector = new TypeSelector(localName.ToLowerInvariant(), ns) { NamespaceUri = ns == "" ? "" : uri };
+            selector = new TypeSelector(Starling.Common.Text.AsciiCase.Lowercase(localName), ns) { NamespaceUri = ns == "" ? "" : uri };
             return true;
         }
         if (TryConsumeDelimiter('*'))
@@ -814,23 +821,32 @@ public sealed class SelectorParser
             }
         }
 
-        // Selectors 4 §6.6: `*|name` matches the name in any namespace, while
-        // `|name` and a bare name match only attributes in no namespace. No other
-        // prefix is declared, so the selector is invalid.
+        // CSS Namespaces 3 §6.4: `*|name` matches the name in any namespace,
+        // `|name` and a bare name match only attributes in no namespace, and an
+        // undeclared prefix makes the selector invalid.
         var index = 0;
-        var anyNamespace = false;
+        string? namespaceUri = string.Empty;
+        string? prefix = null;
         if (IsAttributeToken(tokens, 0, '*') && IsAttributeToken(tokens, 1, '|') && IsIdentAt(tokens, 2))
         {
-            anyNamespace = true;
+            namespaceUri = null;
+            prefix = "*";
             index = 2;
         }
         else if (IsAttributeToken(tokens, 0, '|') && IsIdentAt(tokens, 1))
         {
+            prefix = string.Empty;
             index = 1;
         }
         else if (IsIdentAt(tokens, 0) && IsAttributeToken(tokens, 1, '|') && IsIdentAt(tokens, 2))
         {
-            return false;
+            prefix = tokens[0].Value;
+            if (!_context.Namespaces.TryGetValue(prefix, out namespaceUri))
+            {
+                return false;
+            }
+
+            index = 2;
         }
 
         if (!IsIdentAt(tokens, index))
@@ -839,14 +855,15 @@ public sealed class SelectorParser
         }
 
         var writtenName = tokens[index].Value;
-        var name = writtenName.ToLowerInvariant();
+        var name = Starling.Common.Text.AsciiCase.Lowercase(writtenName);
         index++;
         if (index == tokens.Count)
         {
             selector = new AttributeSelector(name, AttributeOperator.Exists, null, AttributeValueCase.DocumentDefault)
             {
                 WrittenName = writtenName,
-                AnyNamespace = anyNamespace,
+                NamespaceUri = namespaceUri,
+                Prefix = prefix,
             };
             return true;
         }
@@ -889,11 +906,12 @@ public sealed class SelectorParser
         if (IsIdentAt(tokens, index))
         {
             var modifier = tokens[index].Value;
-            if (modifier.Equals("i", StringComparison.OrdinalIgnoreCase))
+            // Selectors 4 §6.3: the flag is ASCII case-insensitive, so U+0131 is not `i`.
+            if (modifier is "i" or "I")
             {
                 valueCase = AttributeValueCase.Insensitive;
             }
-            else if (modifier.Equals("s", StringComparison.OrdinalIgnoreCase))
+            else if (modifier is "s" or "S")
             {
                 valueCase = AttributeValueCase.Sensitive;
             }
@@ -913,7 +931,8 @@ public sealed class SelectorParser
         selector = new AttributeSelector(name, op, attributeValue, valueCase)
         {
             WrittenName = writtenName,
-            AnyNamespace = anyNamespace,
+            NamespaceUri = namespaceUri,
+            Prefix = prefix,
         };
         return true;
     }
