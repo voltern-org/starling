@@ -464,6 +464,30 @@ internal sealed class GridLayout
         {
             var stretchRows = IsStretchContent(style, verticalContent);
             rowSizes = SizeTracks(rowTracks, rowContrib, autoMinContrib: null, explicitHeight, rowGap, stretchRows);
+            if (explicitHeight is null && Array.Exists(rowTracks, static track => track.DeferredSize is not null && !track.Collapsed))
+            {
+                // CSS Grid 2 §7.2.1: freeze the intrinsic height before resolving
+                // percentages. Spanning items now share space with fixed tracks.
+                TrackPositions(rowSizes, rowTracks, rowGap, out var intrinsicHeight);
+                explicitHeight = intrinsicHeight;
+                rowGap = ResolveGap(style, verticalGap, intrinsicHeight);
+                foreach (ref var track in rowTracks.AsSpan())
+                {
+                    if (!track.Collapsed && track.DeferredSize is { } value)
+                    {
+                        TryParseTrackDef(value, intrinsicHeight, out track);
+                    }
+                }
+
+                if (!emptyRows)
+                {
+                    Array.Clear(rowContrib);
+                    DistributeContributions(rowContrib, maxContentContrib: null, rowTracks, placements, rows: true, outerHeights, rowGap);
+                }
+
+                rowSizes = SizeTracks(rowTracks, rowContrib, autoMinContrib: null, explicitHeight, rowGap, stretchRows);
+            }
+
             if (!emptyRows && NeedsMinimumContributions(rowTracks, rowContrib, rowSizes, explicitHeight, rowGap))
             {
                 var rowMin = new double[numRows];
@@ -1155,10 +1179,11 @@ internal sealed class GridLayout
 
     private struct TrackDef
     {
-        public SizeKind MinKind;
+        public CssValue? DeferredSize;
         public double Min;
-        public SizeKind MaxKind;
         public double Max;
+        public SizeKind MinKind;
+        public SizeKind MaxKind;
         public bool AutoFit;   // produced by repeat(auto-fit, ...)
         public bool Collapsed; // auto-fit track with no items
     }
@@ -1288,6 +1313,11 @@ internal sealed class GridLayout
                     }
 
                     def = new TrackDef { MinKind = minK, Min = minV, MaxKind = maxK, Max = maxV };
+                    if (basis is null && (f.Arguments[0] is CssPercentage or CssCalc || f.Arguments[1] is CssPercentage or CssCalc))
+                    {
+                        def.DeferredSize = value;
+                    }
+
                     return true;
                 }
             case CssFunctionValue { Name: "fit-content" } f when f.Arguments.Count == 1:
@@ -1296,6 +1326,11 @@ internal sealed class GridLayout
                     def = limit is { } px
                         ? new TrackDef { MinKind = SizeKind.Auto, MaxKind = SizeKind.FitContent, Max = px }
                         : AutoDef();
+                    if (basis is null && limit is null && f.Arguments[0] is CssPercentage or CssCalc)
+                    {
+                        def.DeferredSize = value;
+                    }
+
                     return true;
                 }
             case CssDimension { Unit: "fr" } d:
@@ -1327,6 +1362,7 @@ internal sealed class GridLayout
                     if (value is CssPercentage or CssCalc)
                     {
                         def = AutoDef();
+                        def.DeferredSize = value;
                         return true;
                     }
                     return false;
