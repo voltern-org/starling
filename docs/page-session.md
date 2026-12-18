@@ -662,6 +662,8 @@ Block, image and flex layout resolve `calc-size()` against automatic and intrins
 
 Flex lines size first and last baseline groups separately. Items with automatic cross-axis margins do not contribute to either group.
 
+Flex alignment uses negative free space when items or lines overflow. `safe` content alignment falls back to logical start, or to the scroll origin in scroll containers.
+
 Wrapping columns share the tallest column’s height, subject to height limits. Their max-content width includes each column and the gaps between columns.
 
 `flex-wrap: balance` minimizes squared unused space across lines before flex growth or shrinkage. `flex-line-count` sets a minimum number of lines for balanced containers. These properties follow the CSS Flexbox Level 2 editor’s draft.

@@ -292,7 +292,7 @@ internal sealed class FlexLayout
             }
 
             var free = containerCross - linesTotal;
-            if (props.ContentAlign == AlignContent.Stretch && free > 0)
+            if (props.ContentAlign.Value == AlignContent.Stretch && free > 0)
             {
                 // §8.4 `stretch`: split the positive free space equally among
                 // the lines, growing each line's cross size.
@@ -305,7 +305,7 @@ internal sealed class FlexLayout
                 free = 0;
             }
             (leadingCross, betweenCross) = ResolveCrossAxisSpacing(
-                props.ContentAlign, free, lines.Count, props.CrossGap, props.Wrap == FlexWrap.WrapReverse);
+                props.ContentAlign.Resolve(free), free, lines.Count, props.CrossGap, props.Wrap == FlexWrap.WrapReverse);
         }
 
         // ---- step 6: position each line's items at the line's final cross
@@ -537,7 +537,7 @@ internal sealed class FlexLayout
             item.CrossSize = item.ClampCross(crossSelf);
             var extent = item.CrossSize + item.CrossPad;
             var outer = extent + item.CrossMargin;
-            var align = item.Props.AlignSelf ?? props.Align;
+            var align = (item.Props.AlignSelf ?? props.Align).Value;
             var horizontal = props.Axes.MainIsHorizontal;
             if (align is not (AlignItems.Baseline or AlignItems.LastBaseline)
                 || AutoMargins(item.Box, horizontal, mainAxis: false) != (false, false)
@@ -566,7 +566,7 @@ internal sealed class FlexLayout
             usedMain += items[i].MainOuter;
             if (items[i].BaselineOffset is { } distance)
             {
-                var isLast = (items[i].Props.AlignSelf ?? props.Align) == AlignItems.LastBaseline;
+                var isLast = (items[i].Props.AlignSelf ?? props.Align).Value == AlignItems.LastBaseline;
                 items[i].BaselineOffset = isLast ? -last.After - distance : first.Before - distance;
             }
         }
@@ -597,7 +597,7 @@ internal sealed class FlexLayout
         {
             // An item with an auto cross margin does not stretch (§8.1).
             var (crossAutoStart, crossAutoEnd) = AutoMargins(items[i].Box, props.Axes.MainIsHorizontal, mainAxis: false);
-            if ((items[i].Props.AlignSelf ?? props.Align) == AlignItems.Stretch
+            if ((items[i].Props.AlignSelf ?? props.Align).Value == AlignItems.Stretch
                 && !crossAutoStart && !crossAutoEnd
                 && ChildCrossSizeIsAuto(items[i].Box, props, crossIndefinite))
             {
@@ -632,7 +632,7 @@ internal sealed class FlexLayout
         var autoMainShare = autoMainCount > 0 ? Math.Max(0, justifyMain - usedMain) / autoMainCount : 0;
         var (leadingMain, betweenMain) = autoMainShare > 0
             ? (0, props.MainGap)
-            : ResolveMainAxisSpacing(props.Justify, justifyMain, usedMain, count, props.MainGap);
+            : ResolveMainAxisSpacing(props.Justify, justifyMain - usedMain, count, props.MainGap);
 
         var cursor = leadingMain;
         for (var i = start; i < end; i++)
@@ -650,8 +650,8 @@ internal sealed class FlexLayout
             // mirror the logical position while keeping paint order.
             var mainPos = (props.Axes.MainIsReversed ? justifyMain - cursor - mainOuter : cursor) + mainStartMargin;
 
-            var align = item.Props.AlignSelf ?? props.Align;
             var crossOuter = crossExtent + item.CrossMargin;
+            var align = (item.Props.AlignSelf ?? props.Align).Resolve(lineCrossSize - crossOuter);
             var (crossAutoStart, crossAutoEnd) = AutoMargins(item.Box, props.Axes.MainIsHorizontal, mainAxis: false);
 
             // When cross-start is the bottom or right edge,
@@ -1004,7 +1004,7 @@ internal sealed class FlexLayout
 
         var (autoStart, autoEnd) = AutoMargins(child, props.Axes.MainIsHorizontal, mainAxis: false);
         if (props.IsWrap || containerCross is not { } available || autoStart || autoEnd
-            || (itemProps.AlignSelf ?? props.Align) != AlignItems.Stretch
+            || (itemProps.AlignSelf ?? props.Align).Value != AlignItems.Stretch
             || child.Style?.Get(crossProperty) is not CssKeyword { Name: "auto" })
         {
             return null;
@@ -1526,10 +1526,9 @@ internal sealed class FlexLayout
     /// The <c>gap</c> property is honoured as a minimum between items: the
     /// space-* distributions add on top.
     /// </summary>
-    private static (double Leading, double Between) ResolveMainAxisSpacing(JustifyContent justify, double mainSize, double usedMain, int itemCount, double gap)
+    private static (double Leading, double Between) ResolveMainAxisSpacing(FlexAlignment<JustifyContent> justify, double free, int itemCount, double gap)
     {
-        var free = Math.Max(0, mainSize - usedMain);
-        return justify switch
+        return justify.Resolve(free) switch
         {
             JustifyContent.FlexEnd => (free, gap),
             JustifyContent.Center => (free / 2d, gap),
@@ -1552,13 +1551,7 @@ internal sealed class FlexLayout
         var outerWidth = child.Frame.Width + child.Margin.Horizontal;
         var outerHeight = child.Frame.Height + child.Margin.Vertical;
         var free = horizontal ? width - outerWidth : height - outerHeight;
-        var main = props.Justify switch
-        {
-            JustifyContent.FlexEnd => free,
-            JustifyContent.Center => free / 2,
-            JustifyContent.SpaceAround or JustifyContent.SpaceEvenly => Math.Max(0, free) / 2,
-            _ => 0,
-        };
+        var main = ResolveMainAxisSpacing(props.Justify, free, 1, 0).Leading;
         if (props.Axes.MainIsReversed)
         {
             main = free - main;
@@ -1567,7 +1560,7 @@ internal sealed class FlexLayout
         var align = FlexParser.ParseItem(child.Style).AlignSelf ?? props.Align;
         var size = horizontal ? height : width;
         var outer = horizontal ? outerHeight : outerWidth;
-        var cross = ResolveCrossOffset(align, size, outer, props.Wrap == FlexWrap.WrapReverse);
+        var cross = ResolveCrossOffset(align.Resolve(size - outer), size, outer, props.Wrap == FlexWrap.WrapReverse);
         if (props.Axes.CrossIsReversed)
         {
             cross = size - outer - cross;
@@ -1605,11 +1598,6 @@ internal sealed class FlexLayout
             AlignContent.End => reverseCross ? AlignContent.FlexStart : AlignContent.FlexEnd,
             _ => align,
         };
-
-        if (free < 0)
-        {
-            free = 0;
-        }
 
         return align switch
         {

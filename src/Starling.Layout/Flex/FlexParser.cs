@@ -61,7 +61,7 @@ internal static class FlexParser
 
         // `align-items: normal` resolves to `stretch` in flex containers
         // (CSS Box Alignment §5.3).
-        var align = MapAlignItems(Keyword(style, PropertyId.AlignItems, "stretch"));
+        var align = MapAlignItems(style, PropertyId.AlignItems, Keyword(style, PropertyId.AlignItems, "stretch"));
 
         // `align-content: normal` behaves as `stretch` in flex containers
         // (CSS Box Alignment §6.2). Baseline content-distribution takes its
@@ -84,7 +84,19 @@ internal static class FlexParser
         var rowGap = ResolveGap(style, PropertyId.RowGap, horizontal ? heightBasis : widthBasis, viewport);
         var columnGap = ResolveGap(style, PropertyId.ColumnGap, horizontal ? widthBasis : heightBasis, viewport);
 
-        return new FlexContainerProps(axes, wrap, justify, align, contentAlign,
+        // CSS Align §4.3–4.4: distributed values fall back to safe alignment.
+        // Logical start can be opposite flex-start on either reversed axis.
+        var safeMain = IsSafe(style, PropertyId.JustifyContent)
+            || justify is JustifyContent.SpaceAround or JustifyContent.SpaceBetween or JustifyContent.SpaceEvenly;
+        var safeCross = IsSafe(style, PropertyId.AlignContent)
+            || contentAlign is AlignContent.SpaceAround or AlignContent.SpaceBetween or AlignContent.SpaceEvenly;
+        // CSSWG #11937: scroll containers align toward the scroll origin.
+        var scrolling = style?.Get(PropertyId.OverflowX) is CssKeyword { Name: not ("visible" or "clip") }
+            || style?.Get(PropertyId.OverflowY) is CssKeyword { Name: not ("visible" or "clip") };
+        var mainStart = scrolling ? JustifyContent.FlexStart : logicalStart;
+        var crossStart = scrolling ? AlignContent.FlexStart : AlignContent.Start;
+        return new FlexContainerProps(axes, wrap, new(justify, safeMain ? mainStart : justify), align,
+            new(contentAlign, safeCross ? crossStart : contentAlign),
             row ? columnGap : rowGap, row ? rowGap : columnGap)
         {
             BalanceLines = balance ? (int)Math.Clamp(NumberOr(style, PropertyId.FlexLineCount, 1), 1, int.MaxValue) : 0,
@@ -102,24 +114,31 @@ internal static class FlexParser
         // `align-self: auto` (the initial) defers to the container's
         // align-items at layout time (CSS Flexbox §8.3).
         var self = Keyword(style, PropertyId.AlignSelf, "auto");
-        AlignItems? alignSelf = self == "auto" ? null : MapAlignItems(self);
+        FlexAlignment<AlignItems>? alignSelf = self == "auto" ? null : MapAlignItems(style, PropertyId.AlignSelf, self);
         return new FlexItemProps(grow, Math.Max(0, shrink), basis, order, alignSelf);
     }
 
     /// <summary>Map an align-items/align-self keyword to its enum value;
     /// <c>normal</c>, <c>stretch</c>, and anything unrecognised land on
     /// stretch (CSS Box Alignment §5.3).</summary>
-    private static AlignItems MapAlignItems(string keyword) => keyword switch
+    private static FlexAlignment<AlignItems> MapAlignItems(ComputedStyle? style, PropertyId id, string keyword)
     {
-        "flex-start" => AlignItems.FlexStart,
-        "flex-end" => AlignItems.FlexEnd,
-        "start" or "self-start" => AlignItems.Start,
-        "end" or "self-end" => AlignItems.End,
-        "center" => AlignItems.Center,
-        "baseline" or "first baseline" => AlignItems.Baseline,
-        "last baseline" => AlignItems.LastBaseline,
-        _ => AlignItems.Stretch,
-    };
+        var align = keyword switch
+        {
+            "flex-start" => AlignItems.FlexStart,
+            "flex-end" => AlignItems.FlexEnd,
+            "start" or "self-start" => AlignItems.Start,
+            "end" or "self-end" => AlignItems.End,
+            "center" => AlignItems.Center,
+            "baseline" or "first baseline" => AlignItems.Baseline,
+            "last baseline" => AlignItems.LastBaseline,
+            _ => AlignItems.Stretch,
+        };
+        return new(align, IsSafe(style, id) ? AlignItems.Start : align);
+    }
+
+    private static bool IsSafe(ComputedStyle? style, PropertyId id)
+        => style?.Get(id) is CssValueList { Values: [CssKeyword { Name: "safe" }, _] };
 
     /// <summary>
     /// Resolve a child's <c>flex-basis</c> to a fixed pixel length, or
@@ -169,6 +188,7 @@ internal static class FlexParser
         return style?.Get(id) switch
         {
             CssKeyword k => k.Name.ToLowerInvariant(),
+            CssValueList { Values: [CssKeyword { Name: "safe" or "unsafe" }, CssKeyword value] } => value.Name,
             CssValueList { Values: [CssKeyword { Name: "first" }, CssKeyword { Name: "baseline" }] } => "first baseline",
             CssValueList { Values: [CssKeyword { Name: "last" }, CssKeyword { Name: "baseline" }] } => "last baseline",
             _ => fallback,

@@ -51,12 +51,17 @@ internal enum AlignContent : byte
     SpaceEvenly,
 }
 
+internal readonly record struct FlexAlignment<T>(T Value, T Overflow) where T : struct, Enum
+{
+    public T Resolve(double free) => free < 0 ? Overflow : Value;
+}
+
 internal readonly record struct FlexContainerProps(
     FlexAxes Axes,
     FlexWrap Wrap,
-    JustifyContent Justify,
-    AlignItems Align,
-    AlignContent ContentAlign,
+    FlexAlignment<JustifyContent> Justify,
+    FlexAlignment<AlignItems> Align,
+    FlexAlignment<AlignContent> ContentAlign,
     double MainGap,
     double CrossGap)
 {
@@ -78,4 +83,4 @@ internal readonly record struct FlexItemProps(
     double Shrink,
     double? Basis,
     int Order,
-    AlignItems? AlignSelf);
+    FlexAlignment<AlignItems>? AlignSelf);
