@@ -257,17 +257,13 @@ public sealed partial class HtmlTreeBuilder
                         }
                     }
                     ReconstructActiveFormattingElements();
-                    var el = InsertHtmlElement(start);
-                    _activeFormatting.Add(el, start.Attributes);
+                    _activeFormatting.Add(InsertHtmlElement(start), start);
                 }
                 return;
 
             case StartTagToken start when FormattingTags.Contains(start.Name):
                 ReconstructActiveFormattingElements();
-                {
-                    var el = InsertHtmlElement(start);
-                    _activeFormatting.Add(el, start.Attributes);
-                }
+                _activeFormatting.Add(InsertHtmlElement(start), start);
                 return;
 
             case StartTagToken { Name: "nobr" } start:
@@ -277,10 +273,7 @@ public sealed partial class HtmlTreeBuilder
                     RunAdoptionAgency("nobr");
                     ReconstructActiveFormattingElements();
                 }
-                {
-                    var el = InsertHtmlElement(start);
-                    _activeFormatting.Add(el, start.Attributes);
-                }
+                _activeFormatting.Add(InsertHtmlElement(start), start);
                 return;
 
             case EndTagToken end when end.Name is "a" or "nobr" || FormattingTags.Contains(end.Name):

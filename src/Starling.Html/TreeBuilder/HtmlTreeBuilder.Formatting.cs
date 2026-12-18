@@ -1,7 +1,6 @@
 using System.Collections.Frozen;
 using Starling.Dom;
 using Starling.Html.Sanitization;
-using Starling.Html.Tokenizer;
 
 namespace Starling.Html.TreeBuilder;
 
@@ -38,7 +37,7 @@ public sealed partial class HtmlTreeBuilder
             return;
         }
 
-        if (_activeFormatting[^1].Element is not { } last || _openElements.Contains(last))
+        if (_activeFormatting[^1] is not { } last || _openElements.Contains(last))
         {
             return;
         }
@@ -48,7 +47,7 @@ public sealed partial class HtmlTreeBuilder
         while (i > 0)
         {
             i--;
-            var entry = _activeFormatting[i].Element;
+            var entry = _activeFormatting[i];
             if (entry is null || _openElements.Contains(entry))
             {
                 i++; // Advance to the entry after the marker/open element.
@@ -58,43 +57,10 @@ public sealed partial class HtmlTreeBuilder
 
         for (; i < _activeFormatting.Count; i++)
         {
-            if (_activeFormatting[i].Element is not { } entry)
-            {
-                continue;
-            }
-            var clone = CloneElement(entry);
-            InsertElementAtAppropriatePlace(clone);
-            _openElements.Push(clone);
-            _activeFormatting.ReplaceAt(i, clone);
+            var element = InsertHtmlElement(_activeFormatting.TokenAt(i));
+            _activeFormatting.ReplaceAt(i, element);
         }
     }
-
-    private Element CloneElement(Element src)
-    {
-        Element clone = src.Namespace == HtmlNs
-            ? _document.CreateElement(src.LocalName)
-            : _document.CreateElementNS(src.Namespace, QualifiedName(src.Prefix, src.LocalName));
-        if (src.IsValue is { } isValue)
-        {
-            clone.SetIsValue(isValue);
-        }
-
-        foreach (var a in src.Attributes)
-        {
-            if (string.IsNullOrEmpty(a.Namespace))
-            {
-                clone.SetAttribute(a.LocalName, a.Value);
-            }
-            else
-            {
-                clone.SetAttributeNS(a.Namespace, QualifiedName(a.Prefix, a.LocalName), a.Value);
-            }
-        }
-        return clone;
-    }
-
-    private static string QualifiedName(string? prefix, string localName)
-        => string.IsNullOrEmpty(prefix) ? localName : $"{prefix}:{localName}";
 
     /// <summary>§13.2.6.4.7 "adoption agency algorithm".</summary>
     private void RunAdoptionAgency(string subject)
@@ -146,6 +112,7 @@ public sealed partial class HtmlTreeBuilder
 
             var commonAncestor = _openElements[feIndex - 1];
             var bookmark = _activeFormatting.IndexOf(formattingElement);
+            var formattingToken = _activeFormatting.TokenAt(bookmark);
 
             var node = furthestBlock;
             Element? lastNode = furthestBlock;
@@ -213,8 +180,7 @@ public sealed partial class HtmlTreeBuilder
                     continue;
                 }
 
-                // Create a clone, replacing the entry in both AFE and the stack.
-                var clone = CloneElement(node);
+                var clone = CreateElementForToken(_activeFormatting.TokenAt(afeIndex), HtmlNs);
                 _activeFormatting.ReplaceAt(afeIndex, clone);
                 var stackIdx = _openElements.IndexOf(node);
                 _openElements.ReplaceAt(stackIdx, clone);
@@ -272,7 +238,7 @@ public sealed partial class HtmlTreeBuilder
 
             // Create a new element for the formatting element, move furthestBlock's
             // children into it, then append it to furthestBlock.
-            var newElement = CloneElement(formattingElement);
+            var newElement = CreateElementForToken(formattingToken, HtmlNs);
             if (_adjusted is null)
             {
                 MoveChildren(furthestBlock, newElement);
@@ -285,10 +251,8 @@ public sealed partial class HtmlTreeBuilder
 
             // Update the AFE list: remove the old FE entry, insert the new one at bookmark.
             var oldAfe = _activeFormatting.IndexOf(formattingElement);
-            IReadOnlyList<HtmlAttribute> tokenAttributes = [];
             if (oldAfe >= 0)
             {
-                tokenAttributes = _activeFormatting[oldAfe].TokenAttributes;
                 _activeFormatting.RemoveAt(oldAfe);
                 if (oldAfe < bookmark)
                 {
@@ -305,7 +269,7 @@ public sealed partial class HtmlTreeBuilder
                 bookmark = _activeFormatting.Count;
             }
 
-            _activeFormatting.Insert(bookmark, newElement, tokenAttributes);
+            _activeFormatting.Insert(bookmark, newElement, formattingToken);
 
             // Update the stack: remove FE, insert newElement just below furthestBlock.
             _openElements.Remove(formattingElement);

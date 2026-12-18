@@ -11,37 +11,22 @@ namespace Starling.Html.TreeBuilder;
 /// </summary>
 internal sealed class ActiveFormattingElements
 {
-    /// <summary>One entry: a real element, or a marker when <see cref="Element"/> is null.</summary>
-    internal readonly struct Entry
-    {
-        public readonly Element? Element;
+    // Scripts and sanitizers can change the element's attributes. HTML uses the
+    // original token for reconstruction and adoption. A null entry is a marker.
+    private readonly record struct Entry(Element Element, StartTagToken Token);
 
-        /// <summary>The attributes of the token that the element was created
-        /// for. A sanitizer can remove some of them from the element.</summary>
-        public readonly IReadOnlyList<HtmlAttribute> TokenAttributes;
-
-        private Entry(Element? element, IReadOnlyList<HtmlAttribute> tokenAttributes)
-        {
-            Element = element;
-            TokenAttributes = tokenAttributes;
-        }
-
-        public bool IsMarker => Element is null;
-        public static Entry Marker => new(null, []);
-        public static Entry For(Element element, IReadOnlyList<HtmlAttribute> tokenAttributes) => new(element, tokenAttributes);
-    }
-
-    private readonly List<Entry> _items = [];
+    private readonly List<Entry?> _items = [];
 
     public int Count => _items.Count;
-    public Entry this[int i] => _items[i];
+    public Element? this[int i] => _items[i]?.Element;
+    public StartTagToken TokenAt(int index) => _items[index]!.Value.Token;
 
-    public void AddMarker() => _items.Add(Entry.Marker);
+    public void AddMarker() => _items.Add(null);
 
     /// <summary>§13.2.4.3 "push onto the list of active formatting elements",
     /// including the Noah's Ark clause that caps identical entries at three.
     /// The clause compares the attributes of the tokens, not of the elements.</summary>
-    public void Add(Element element, IReadOnlyList<HtmlAttribute> tokenAttributes)
+    public void Add(Element element, StartTagToken token)
     {
         // Noah's Ark: count entries equal to this one back to the last marker (or
         // the start of the list). If there are already 3, drop the earliest.
@@ -49,15 +34,14 @@ internal sealed class ActiveFormattingElements
         var earliestMatch = -1;
         for (var i = _items.Count - 1; i >= 0; i--)
         {
-            var existing = _items[i].Element;
-            if (existing is null)
+            if (_items[i] is not { } existing)
             {
                 break; // marker
             }
 
-            if (string.Equals(existing.LocalName, element.LocalName, StringComparison.Ordinal)
-                && string.Equals(existing.Namespace, element.Namespace, StringComparison.Ordinal)
-                && SameAttributes(_items[i].TokenAttributes, tokenAttributes))
+            if (string.Equals(existing.Token.Name, token.Name, StringComparison.Ordinal)
+                && string.Equals(existing.Element.Namespace, element.Namespace, StringComparison.Ordinal)
+                && SameAttributes(existing.Token.Attributes, token.Attributes))
             {
                 matchCount++;
                 earliestMatch = i;
@@ -68,16 +52,14 @@ internal sealed class ActiveFormattingElements
             _items.RemoveAt(earliestMatch);
         }
 
-        _items.Add(Entry.For(element, tokenAttributes));
+        _items.Add(new Entry(element, token));
     }
 
-    /// <summary>Inserts an element that the parser created for the token with
-    /// <paramref name="tokenAttributes"/>.</summary>
-    public void Insert(int index, Element element, IReadOnlyList<HtmlAttribute> tokenAttributes) =>
-        _items.Insert(index, Entry.For(element, tokenAttributes));
+    public void Insert(int index, Element element, StartTagToken token) =>
+        _items.Insert(index, new Entry(element, token));
 
     /// <summary>Replaces the element of an entry with a new element for the same token.</summary>
-    public void ReplaceAt(int index, Element element) => _items[index] = Entry.For(element, _items[index].TokenAttributes);
+    public void ReplaceAt(int index, Element element) => _items[index] = _items[index]!.Value with { Element = element };
 
     public void RemoveAt(int index) => _items.RemoveAt(index);
 
@@ -85,7 +67,7 @@ internal sealed class ActiveFormattingElements
     {
         for (var i = _items.Count - 1; i >= 0; i--)
         {
-            if (_items[i].Element == element)
+            if (_items[i]?.Element == element)
             {
                 _items.RemoveAt(i);
                 return true;
@@ -98,7 +80,7 @@ internal sealed class ActiveFormattingElements
     {
         for (var i = _items.Count - 1; i >= 0; i--)
         {
-            if (_items[i].Element == element)
+            if (_items[i]?.Element == element)
             {
                 return true;
             }
@@ -111,7 +93,7 @@ internal sealed class ActiveFormattingElements
     {
         for (var i = _items.Count - 1; i >= 0; i--)
         {
-            if (_items[i].Element == element)
+            if (_items[i]?.Element == element)
             {
                 return i;
             }
@@ -128,7 +110,7 @@ internal sealed class ActiveFormattingElements
         {
             var last = _items[^1];
             _items.RemoveAt(_items.Count - 1);
-            if (last.IsMarker)
+            if (last is null)
             {
                 return;
             }
@@ -142,7 +124,7 @@ internal sealed class ActiveFormattingElements
     {
         for (var i = _items.Count - 1; i >= 0; i--)
         {
-            var el = _items[i].Element;
+            var el = _items[i]?.Element;
             if (el is null)
             {
                 return null; // marker
