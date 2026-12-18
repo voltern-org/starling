@@ -34,7 +34,7 @@ public static class RangeFragmentParsing
                 element = document.CreateElement("body", Element.HtmlNamespace);
             }
 
-            return HtmlTreeBuilder.ParseFragment(markup, element, document, scriptingEnabled: false, allowDeclarativeShadowRoots: false);
+            return HtmlTreeBuilder.ParseFragment(markup, element, document, scriptingEnabled: false, allowDeclarativeShadowRoots: false, allowContentPatching: true);
         }
     }
 }

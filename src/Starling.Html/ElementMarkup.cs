@@ -150,7 +150,7 @@ public static class ElementMarkup
     private static void UnsafelySetHtml(Node target, Element context, string html)
     {
         using var reactions = new CustomElementReactionScope(context);
-        var fragment = HtmlTreeBuilder.ParseFragment(html, context, context.OwnerDocument ?? new Document(), scriptingEnabled: false, allowDeclarativeShadowRoots: true);
+        var fragment = HtmlTreeBuilder.ParseFragment(html, context, context.OwnerDocument ?? new Document(), scriptingEnabled: false, allowDeclarativeShadowRoots: true, allowContentPatching: true);
         MarkScriptsStarted(fragment);
         target.ReplaceChildren([fragment]);
     }
@@ -173,7 +173,7 @@ public static class ElementMarkup
 
     private static DocumentFragment ParseFragment(Element context, string markup)
     {
-        var fragment = HtmlTreeBuilder.ParseFragment(markup, context, context.OwnerDocument ?? new Document(), scriptingEnabled: false, allowDeclarativeShadowRoots: false);
+        var fragment = HtmlTreeBuilder.ParseFragment(markup, context, context.OwnerDocument ?? new Document(), scriptingEnabled: false, allowDeclarativeShadowRoots: false, allowContentPatching: true);
         foreach (var node in fragment.Descendants())
         {
             if (node is Element { LocalName: "script" } script)

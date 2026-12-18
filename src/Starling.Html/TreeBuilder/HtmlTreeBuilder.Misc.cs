@@ -13,6 +13,7 @@ public sealed partial class HtmlTreeBuilder
             case CharacterToken { CodePoint: 0 }: return;
             case CharacterToken c: InsertCharacter(c.CodePoint); return;
             case CommentToken comment: InsertComment(comment); return;
+            case ProcessingInstructionToken instruction: InsertProcessingInstruction(instruction); return;
             case DoctypeToken: return;
             case StartTagToken { Name: "html" }: HandleInBody(token); return;
             case StartTagToken { Name: "option" } start:
@@ -149,6 +150,7 @@ public sealed partial class HtmlTreeBuilder
         {
             case CharacterToken:
             case CommentToken:
+            case ProcessingInstructionToken:
             case DoctypeToken:
                 HandleInBody(token);
                 return;
@@ -220,6 +222,7 @@ public sealed partial class HtmlTreeBuilder
                 InsertCharacter(c.CodePoint);
                 return;
             case CommentToken comment: InsertComment(comment); return;
+            case ProcessingInstructionToken instruction: InsertProcessingInstruction(instruction); return;
             case DoctypeToken: return;
             case StartTagToken { Name: "html" }: HandleInBody(token); return;
             case StartTagToken { Name: "frameset" } start:
@@ -259,6 +262,7 @@ public sealed partial class HtmlTreeBuilder
                 InsertCharacter(c.CodePoint);
                 return;
             case CommentToken comment: InsertComment(comment); return;
+            case ProcessingInstructionToken instruction: InsertProcessingInstruction(instruction); return;
             case DoctypeToken: return;
             case StartTagToken { Name: "html" }: HandleInBody(token); return;
             case EndTagToken { Name: "html" }:
@@ -285,6 +289,9 @@ public sealed partial class HtmlTreeBuilder
             case CommentToken comment:
                 InsertComment(comment, overrideParent: _openElements[0]);
                 return;
+            case ProcessingInstructionToken instruction:
+                InsertProcessingInstruction(instruction, overrideParent: _openElements[0]);
+                return;
             case DoctypeToken: return;
             case StartTagToken { Name: "html" }: HandleInBody(token); return;
             case EndTagToken { Name: "html" }:
@@ -307,6 +314,7 @@ public sealed partial class HtmlTreeBuilder
         switch (token)
         {
             case CommentToken comment: InsertComment(comment, overrideParent: _document); return;
+            case ProcessingInstructionToken instruction: InsertProcessingInstruction(instruction, overrideParent: _document); return;
             case DoctypeToken: HandleInBody(token); return;
             case CharacterToken c when IsWhitespaceChar(c.CodePoint): HandleInBody(token); return;
             case StartTagToken { Name: "html" }: HandleInBody(token); return;
@@ -321,6 +329,7 @@ public sealed partial class HtmlTreeBuilder
         switch (token)
         {
             case CommentToken comment: InsertComment(comment, overrideParent: _document); return;
+            case ProcessingInstructionToken instruction: InsertProcessingInstruction(instruction, overrideParent: _document); return;
             case DoctypeToken: HandleInBody(token); return;
             case CharacterToken c when IsWhitespaceChar(c.CodePoint): HandleInBody(token); return;
             case StartTagToken { Name: "html" }: HandleInBody(token); return;

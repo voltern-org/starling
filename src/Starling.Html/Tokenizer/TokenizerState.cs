@@ -92,6 +92,12 @@ public enum TokenizerState
     CdataSectionBracket,
     CdataSectionEnd,
 
+    ProcessingInstructionOpen,
+    ProcessingInstructionTarget,
+    AfterProcessingInstructionTarget,
+    ProcessingInstructionData,
+    ProcessingInstructionQuestionable,
+
     CharacterReference,
     NamedCharacterReference,
     AmbiguousAmpersand,

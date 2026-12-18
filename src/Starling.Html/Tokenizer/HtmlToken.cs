@@ -84,6 +84,10 @@ public sealed record EndTagToken(
 /// <summary>HTML comment content.</summary>
 public sealed record CommentToken(string Data) : HtmlToken;
 
+/// <summary>A processing instruction (WHATWG HTML §13.2.5.72 to §13.2.5.76).
+/// The target keeps the case of the source.</summary>
+public sealed record ProcessingInstructionToken(string Target, string Data) : HtmlToken;
+
 /// <summary>
 /// DOCTYPE. The tree builder decides quirks vs. limited-quirks vs. no-quirks
 /// from these fields per §13.2.6.2; the tokenizer just reports.

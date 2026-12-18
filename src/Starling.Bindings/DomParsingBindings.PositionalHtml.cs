@@ -99,15 +99,20 @@ internal static partial class DomParsingBindings
             _ => node,
         };
         using var reactions = new CustomElementReactionScope(parent);
+        // The filters below run after the parser. A template they remove must not patch the fragment first.
+        var sanitizes = sink is null || (!sanitizer.IsUndefined && !sanitizer.IsObject);
+        var removesTemplates = sanitizes || remove?.Contains((Element.HtmlNamespace, "template")) == true;
+
         // A declarative root can attach directly to the live context before a post-parse filter sees it.
         var fragment = HtmlTreeBuilder.ParseFragment(html, context, parent.OwnerDocument ?? new Document(),
-            scriptingEnabled: false, allowDeclarativeShadowRoots: sink is not null && sanitizer.IsUndefined);
+            scriptingEnabled: false, allowDeclarativeShadowRoots: sink is not null && sanitizer.IsUndefined,
+            allowContentPatching: !removesTemplates);
         if (remove is not null)
         {
             FilterChildren(fragment, remove);
         }
 
-        if (sink is null || (!sanitizer.IsUndefined && !sanitizer.IsObject))
+        if (sanitizes)
         {
             PasteSanitizer.Sanitize(fragment);
         }

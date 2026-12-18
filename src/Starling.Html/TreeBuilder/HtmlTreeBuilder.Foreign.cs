@@ -48,6 +48,9 @@ public sealed partial class HtmlTreeBuilder
             case CommentToken comment:
                 InsertComment(comment);
                 return;
+            case ProcessingInstructionToken instruction:
+                InsertProcessingInstruction(instruction);
+                return;
             case DoctypeToken:
                 return;
 
@@ -64,6 +67,15 @@ public sealed partial class HtmlTreeBuilder
 
                     _openElements.Pop();
                 }
+
+                // A template that patches SVG or MathML content keeps the
+                // token out: its content has no HTML parent to break out to.
+                if (!_openElements.IsEmpty && _openElements.Current is HtmlTemplateElement breakoutTarget
+                    && ParserNamespace(breakoutTarget) != HtmlNs)
+                {
+                    return;
+                }
+
                 // Reprocess using the current insertion mode's HTML rules directly
                 // (not the foreign dispatcher — in the fragment case the adjusted
                 // current node would route straight back here).
@@ -76,7 +88,7 @@ public sealed partial class HtmlTreeBuilder
                     // adjusted current node, so the new element inherits its namespace.
                     if (AdjustedCurrentNode is { } acn)
                     {
-                        InsertForeignElement(start, acn.Namespace);
+                        InsertForeignElement(start, ParserNamespace(acn));
                         if (start.SelfClosing)
                         {
                             _openElements.Pop();
@@ -113,6 +125,12 @@ public sealed partial class HtmlTreeBuilder
         var i = _openElements.Count - 1;
         var node = _openElements[i];
         // (parse error if names mismatch — not tracked for the tree result.)
+        if (node is HtmlTemplateElement)
+        {
+            ForeignEndTagAtTemplate(end);
+            return;
+        }
+
         while (true)
         {
             // The token name is already lowercased by the tokenizer; compare
@@ -130,11 +148,26 @@ public sealed partial class HtmlTreeBuilder
             }
 
             node = _openElements[i];
+            if (node is HtmlTemplateElement)
+            {
+                ForeignEndTagAtTemplate(end);
+                return;
+            }
+
             if (node.Namespace == HtmlNs)
             {
                 ProcessUsingInsertionMode(end);
                 return;
             }
+        }
+    }
+
+    // §13.2.6.5 "any other end tag", when the walk reaches a template element.
+    private void ForeignEndTagAtTemplate(EndTagToken end)
+    {
+        if (end.Name == "template")
+        {
+            HandleInHead(end);
         }
     }
 

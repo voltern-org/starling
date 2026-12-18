@@ -245,7 +245,8 @@ public sealed class DynamicMarkupInsertion
     public int IgnoreDestructiveWritesCounter { get; private set; }
 
     /// <summary>HTML §8.4: greater than zero while the parser creates an
-    /// element whose custom element constructor can run.</summary>
+    /// element whose custom element constructor can run, or removes the
+    /// nodes that a content patch replaces.</summary>
     internal int ThrowOnDynamicMarkupInsertionCounter { get; set; }
 
     private bool InsertionPointDefined => _parser is { Tokenizer.HasInsertionPoint: true } || _pageParserScript is not null;
@@ -508,7 +509,7 @@ public sealed class DynamicMarkupInsertion
 
         if (ThrowOnDynamicMarkupInsertionCounter > 0)
         {
-            throw DomException.Create("InvalidStateError", "Dynamic markup insertion is not allowed while the parser creates a custom element.");
+            throw DomException.Create("InvalidStateError", "Dynamic markup insertion is not allowed while the parser creates a custom element or prepares a content patch.");
         }
     }
 

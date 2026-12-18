@@ -34,4 +34,22 @@ public sealed class HtmlTemplateElement : Element
     /// <summary>HTML §13.2.6.4.4: a declarative shadow root template parses
     /// its contents into <paramref name="shadowRoot"/>.</summary>
     internal void UseAsTemplateContents(ShadowRoot shadowRoot) => _content = shadowRoot;
+
+    /// <summary>The patch that the HTML parser applies with this template,
+    /// from "prepare content patching" until the template end tag. Null
+    /// otherwise: the parser then inserts into <see cref="Content"/>.</summary>
+    internal TemplateContentPatch? ContentPatch { get; set; }
 }
+
+/// <summary>HTML §4.12.3: the insertion target, the insertion start marker,
+/// the insertion end marker and the template content namespace of a template
+/// element that patches content.</summary>
+/// <param name="InsertionTarget">The parent of the start marker when the patch started.</param>
+/// <param name="StartMarker">The <c>marker</c> or <c>start</c> processing instruction.</param>
+/// <param name="EndMarker">Null when the range runs to the end of the insertion target.</param>
+/// <param name="ContentNamespace">The HTML, SVG or MathML namespace.</param>
+internal sealed record TemplateContentPatch(
+    Node InsertionTarget,
+    ProcessingInstruction StartMarker,
+    ProcessingInstruction? EndMarker,
+    string ContentNamespace);

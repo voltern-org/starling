@@ -41,6 +41,7 @@ public sealed partial class HtmlTreeBuilder
                 return;
 
             case CommentToken comment: InsertComment(comment); return;
+            case ProcessingInstructionToken instruction: InsertProcessingInstruction(instruction); return;
             case DoctypeToken: return;
 
             case StartTagToken { Name: "html" } start:

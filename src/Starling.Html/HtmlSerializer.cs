@@ -98,7 +98,7 @@ public static class HtmlSerializer
                     sb.Append("<!--").Append(comment.Data).Append("-->");
                     break;
                 case ProcessingInstruction pi:
-                    sb.Append("<?").Append(pi.Target).Append(' ').Append(pi.Data).Append('>');
+                    sb.Append("<?").Append(pi.Target).Append(' ').Append(pi.Data).Append("?>");
                     break;
                 case DocumentType doctype:
                     sb.Append("<!DOCTYPE ").Append(doctype.Name).Append('>');

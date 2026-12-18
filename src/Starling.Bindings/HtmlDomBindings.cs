@@ -566,7 +566,7 @@ internal static partial class HtmlDomBindings
     };
 
     internal static DocumentFragment ParseEditingFragment(Element context, string markup) =>
-        HtmlTreeBuilder.ParseFragment(markup, context, context.OwnerDocument!, scriptingEnabled: false, allowDeclarativeShadowRoots: false);
+        HtmlTreeBuilder.ParseFragment(markup, context, context.OwnerDocument!, scriptingEnabled: false, allowDeclarativeShadowRoots: false, allowContentPatching: true);
 
     private static partial JsValue DocumentQueryCommandEnabled(JsRealm realm, Document self, JsObject wrapper, string commandId) =>
         JsValue.Boolean(self.Editor.QueryCommandEnabled(commandId));

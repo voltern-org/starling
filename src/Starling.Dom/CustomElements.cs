@@ -58,6 +58,10 @@ internal interface ICustomElementHost
     /// [CEReactions] scope.</summary>
     void RunIsolated(Action action);
 
+    /// <summary>True when "look up a custom element definition" finds a
+    /// definition for the element's namespace, local name and is value.</summary>
+    bool HasDefinitionFor(Element element);
+
     /// <summary>True when the definition that applies to the element disables
     /// shadow roots.</summary>
     bool DisablesShadow(Element element);

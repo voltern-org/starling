@@ -36,9 +36,6 @@ public enum HtmlParseError
     /// <summary>EOF before the tag name in <c>&lt;</c> or <c>&lt;/</c>.</summary>
     EofBeforeTagName,
 
-    /// <summary>e.g. <c>&lt;?</c> outside any other tag state.</summary>
-    UnexpectedQuestionMarkInsteadOfTagName,
-
     /// <summary>e.g. <c>&lt;@</c> — <c>&lt;</c> followed by something other than alpha / <c>!</c> / <c>/</c> / <c>?</c>.</summary>
     InvalidFirstCharacterOfTagName,
 
@@ -150,6 +147,20 @@ public enum HtmlParseError
 
     /// <summary>Numeric reference points at a C0 / C1 control that isn't whitespace.</summary>
     ControlCharacterReference,
+
+    // Processing instruction states -----------------------------------------
+
+    /// <summary>EOF inside a processing instruction, such as <c>&lt;?</c> or <c>&lt;?marker name=</c>.</summary>
+    EofInProcessingInstruction,
+
+    /// <summary><c>&lt;?</c> followed by something other than an ASCII alpha or <c>_</c>.</summary>
+    InvalidFirstCharacterOfProcessingInstructionTarget,
+
+    /// <summary>A target character other than an ASCII alphanumeric, <c>-</c> or <c>_</c>.</summary>
+    InvalidProcessingInstructionTarget,
+
+    /// <summary>A target that matches <c>xml</c> or <c>xml-stylesheet</c> without regard to ASCII case.</summary>
+    DisallowedProcessingInstructionTarget,
 }
 
 /// <summary>

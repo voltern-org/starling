@@ -91,6 +91,8 @@ public sealed partial class HtmlTokenizer(IParseErrorSink? errorSink = null)
 
     // --- Comment + doctype builders ----------------------------------------
     private readonly StringBuilder _commentData = new();
+    private string _processingInstructionTarget = "";
+    private readonly StringBuilder _processingInstructionData = new();
     private readonly StringBuilder _doctypeName = new();
     private bool _doctypeNameSet;
     private readonly StringBuilder _doctypePublicId = new();
@@ -311,6 +313,14 @@ public sealed partial class HtmlTokenizer(IParseErrorSink? errorSink = null)
                 DispatchCommentState(state, c);
                 return;
 
+            case TokenizerState.ProcessingInstructionOpen:
+            case TokenizerState.ProcessingInstructionTarget:
+            case TokenizerState.AfterProcessingInstructionTarget:
+            case TokenizerState.ProcessingInstructionData:
+            case TokenizerState.ProcessingInstructionQuestionable:
+                DispatchProcessingInstructionState(state, c);
+                return;
+
             // Character-reference states.
             case TokenizerState.CharacterReference:
             case TokenizerState.NamedCharacterReference:
@@ -430,6 +440,16 @@ public sealed partial class HtmlTokenizer(IParseErrorSink? errorSink = null)
             case TokenizerState.CdataSectionBracket:
             case TokenizerState.CdataSectionEnd:
                 StepCommentEof();
+                _eofProcessed = true;
+                return true;
+
+            case TokenizerState.ProcessingInstructionOpen:
+            case TokenizerState.ProcessingInstructionTarget:
+            case TokenizerState.AfterProcessingInstructionTarget:
+            case TokenizerState.ProcessingInstructionData:
+            case TokenizerState.ProcessingInstructionQuestionable:
+                _errors.Report(HtmlParseError.EofInProcessingInstruction, _line, _column);
+                _emitted.Enqueue(EndOfFileToken.Instance);
                 _eofProcessed = true;
                 return true;
 

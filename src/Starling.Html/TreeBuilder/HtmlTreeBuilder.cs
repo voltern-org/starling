@@ -54,6 +54,10 @@ public sealed partial class HtmlTreeBuilder
 
     private readonly Element? _fragmentContext;
 
+    // False for a fragment parser whose caller removes template elements
+    // from the result, as the parser sanitizer configuration of HTML does.
+    private bool _contentPatchingAllowed = true;
+
     // Dynamic markup insertion (HTML §8.4). Set for a parser that document.write
     // feeds: it reports each parsed script end tag and guards custom element
     // creation with the throw-on-dynamic-markup-insertion counter.
@@ -202,15 +206,18 @@ public sealed partial class HtmlTreeBuilder
     /// <summary>Tokenizer seam (§13.2.5.42): a <c>&lt;![CDATA[</c> is a real CDATA
     /// section only when the adjusted current node is a non-HTML element.</summary>
     private bool AdjustedCurrentNodeIsForeign()
-        => AdjustedCurrentNode is { } acn && acn.Namespace != HtmlNs;
+        => AdjustedCurrentNode is { } acn && ParserNamespace(acn) != HtmlNs;
 
     /// <summary>
     /// HTML fragment parsing algorithm (§13.4). Parses <paramref name="markup"/>
     /// in the context of <paramref name="contextElement"/> and returns the
-    /// resulting nodes as a detached <see cref="DocumentFragment"/>.
+    /// resulting nodes as a detached <see cref="DocumentFragment"/>. When
+    /// <paramref name="allowContentPatching"/> is false, a <c>template</c> with
+    /// a <c>for</c> attribute patches nothing: the caller has a sanitizer that
+    /// removes <c>template</c> elements from the result.
     /// </summary>
     public static DocumentFragment ParseFragment(string markup, Element contextElement,
-        Document ownerDocument, bool scriptingEnabled, bool allowDeclarativeShadowRoots)
+        Document ownerDocument, bool scriptingEnabled, bool allowDeclarativeShadowRoots, bool allowContentPatching)
     {
         ArgumentNullException.ThrowIfNull(markup);
         ArgumentNullException.ThrowIfNull(contextElement);
@@ -229,7 +236,10 @@ public sealed partial class HtmlTreeBuilder
 
         // §13.4 step 1: the fragment parser's own document carries its "allow declarative shadow roots".
         var fragmentDocument = new Document { AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots };
-        var builder = new HtmlTreeBuilder(tokenizer, contextElement, fragmentDocument, errorCounter, scriptingEnabled);
+        var builder = new HtmlTreeBuilder(tokenizer, contextElement, fragmentDocument, errorCounter, scriptingEnabled)
+        {
+            _contentPatchingAllowed = allowContentPatching,
+        };
         tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
         return builder.RunFragment(ownerDocument);
     }
@@ -359,7 +369,7 @@ public sealed partial class HtmlTreeBuilder
         var acn = AdjustedCurrentNode;
         var useHtml =
             acn is null ||
-            acn.Namespace == HtmlNs ||
+            ParserNamespace(acn) == HtmlNs ||
             (IsMathMlTextIntegrationPoint(acn) && token is StartTagToken stMi && stMi.Name is not "mglyph" and not "malignmark") ||
             (IsMathMlTextIntegrationPoint(acn) && token is CharacterToken) ||
             (acn.Namespace == MathMlNs && acn.LocalName == "annotation-xml" && token is StartTagToken { Name: "svg" }) ||
@@ -477,7 +487,7 @@ public sealed partial class HtmlTreeBuilder
 
             if (lastTemplate is not null && (lastTable is null || lastTemplateIdx > lastTableIdx))
             {
-                parent = ((HtmlTemplateElement)lastTemplate).Content;
+                parent = lastTemplate;
             }
             else if (lastTable is null)
             {
@@ -500,6 +510,14 @@ public sealed partial class HtmlTreeBuilder
 
         if (parent is HtmlTemplateElement tmpl)
         {
+            if (tmpl.ContentPatch is { } patch)
+            {
+                // A script can move or remove the end marker. New nodes then
+                // go to the end of the insertion target.
+                var end = patch.EndMarker;
+                return (patch.InsertionTarget, end is not null && ReferenceEquals(end.ParentNode, patch.InsertionTarget) ? end : null);
+            }
+
             parent = tmpl.Content;
         }
 
@@ -617,6 +635,21 @@ public sealed partial class HtmlTreeBuilder
         }
         var (parent, before) = AppropriatePlaceForInserting();
         parent.InsertBefore(_document.CreateComment(token.Data), before);
+    }
+
+    /// <summary>§13.2.6.1 "insert a processing instruction". A non-null
+    /// <paramref name="overrideParent"/> receives the node as its last child.</summary>
+    private void InsertProcessingInstruction(ProcessingInstructionToken token, Node? overrideParent = null)
+    {
+        var instruction = _document.CreateProcessingInstruction(token.Target, token.Data);
+        if (overrideParent is not null)
+        {
+            overrideParent.AppendChild(instruction);
+            return;
+        }
+
+        var (parent, before) = AppropriatePlaceForInserting();
+        parent.InsertBefore(instruction, before);
     }
 
     private static bool IsWhitespaceChar(int c)

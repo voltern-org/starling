@@ -175,13 +175,8 @@ public sealed partial class HtmlTokenizer
                 break;
 
             case '?':
-                // §13.2.5.6: parse error; create empty comment; reconsume in
-                // bogus comment state.
-                _errors.Report(
-                    HtmlParseError.UnexpectedQuestionMarkInsteadOfTagName,
-                    _line, _column);
-                _commentData.Clear();
-                Reconsume(c, TokenizerState.BogusComment);
+                _tempBuffer.Clear();
+                _state = TokenizerState.ProcessingInstructionOpen;
                 break;
 
             default:

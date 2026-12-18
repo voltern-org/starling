@@ -43,6 +43,7 @@ public sealed partial class HtmlTreeBuilder
                 HandleInTableText(token);
                 return;
             case CommentToken comment: InsertComment(comment); return;
+            case ProcessingInstructionToken instruction: InsertProcessingInstruction(instruction); return;
             case DoctypeToken: return;
 
             case StartTagToken { Name: "caption" } start:
@@ -221,6 +222,7 @@ public sealed partial class HtmlTreeBuilder
                 InsertCharacter(c.CodePoint);
                 return;
             case CommentToken comment: InsertComment(comment); return;
+            case ProcessingInstructionToken instruction: InsertProcessingInstruction(instruction); return;
             case DoctypeToken: return;
             case StartTagToken { Name: "html" }: HandleInBody(token); return;
             case StartTagToken { Name: "col" } start:

@@ -33,6 +33,9 @@ internal static class TokenizingHtmlParser
                 case CommentToken comment:
                     stack.Peek().AppendChild(new Comment(comment.Data));
                     break;
+                case ProcessingInstructionToken instruction:
+                    stack.Peek().AppendChild(new ProcessingInstruction(instruction.Target, instruction.Data));
+                    break;
                 case DoctypeToken:
                 case EndOfFileToken:
                     break;

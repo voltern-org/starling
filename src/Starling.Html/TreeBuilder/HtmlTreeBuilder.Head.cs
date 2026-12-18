@@ -24,6 +24,9 @@ public sealed partial class HtmlTreeBuilder
             case CommentToken comment:
                 InsertComment(comment, overrideParent: _document);
                 return;
+            case ProcessingInstructionToken instruction:
+                InsertProcessingInstruction(instruction, overrideParent: _document);
+                return;
             case DoctypeToken doctype:
                 _document.AppendChild(_document.CreateDocumentType(
                     doctype.Name ?? "", doctype.PublicId ?? "", doctype.SystemId ?? ""));
@@ -45,6 +48,7 @@ public sealed partial class HtmlTreeBuilder
         {
             case DoctypeToken: return;
             case CommentToken comment: InsertComment(comment, overrideParent: _document); return;
+            case ProcessingInstructionToken instruction: InsertProcessingInstruction(instruction, overrideParent: _document); return;
             case CharacterToken c when IsWhitespaceChar(c.CodePoint): return;
             case StartTagToken { Name: "html" } start:
                 {
@@ -74,6 +78,7 @@ public sealed partial class HtmlTreeBuilder
         {
             case CharacterToken c when IsWhitespaceChar(c.CodePoint): return;
             case CommentToken comment: InsertComment(comment); return;
+            case ProcessingInstructionToken instruction: InsertProcessingInstruction(instruction); return;
             case DoctypeToken: return;
             case StartTagToken { Name: "html" }: HandleInBody(token); return;
             case StartTagToken { Name: "head" } start:
@@ -100,6 +105,7 @@ public sealed partial class HtmlTreeBuilder
                 InsertCharacter(c.CodePoint);
                 return;
             case CommentToken comment: InsertComment(comment); return;
+            case ProcessingInstructionToken instruction: InsertProcessingInstruction(instruction); return;
             case DoctypeToken: return;
             case StartTagToken { Name: "html" }: HandleInBody(token); return;
             case StartTagToken start when start.Name is "base" or "basefont" or "bgsound" or "link" or "meta":
@@ -123,15 +129,16 @@ public sealed partial class HtmlTreeBuilder
                 ParseGenericText(start, TokenizerState.ScriptData);
                 return;
             case StartTagToken start when start.Name == "template":
-                if (!TryInsertDeclarativeShadowRoot(start))
-                {
-                    InsertHtmlElement(start);
-                }
-
+                // Content patching replaces the template insertion mode that these steps push.
                 _activeFormatting.AddMarker();
                 _framesetOk = false;
                 _mode = InsertionMode.InTemplate;
                 _templateInsertionModes.Push(InsertionMode.InTemplate);
+                if (!TryInsertDeclarativeShadowRoot(start) && !TryStartContentPatch(start))
+                {
+                    InsertHtmlElement(start);
+                }
+
                 return;
             case EndTagToken { Name: "template" }:
                 HandleTemplateEndTag();
@@ -165,6 +172,7 @@ public sealed partial class HtmlTreeBuilder
                 return;
             case CharacterToken c when IsWhitespaceChar(c.CodePoint): HandleInHead(token); return;
             case CommentToken: HandleInHead(token); return;
+            case ProcessingInstructionToken: HandleInHead(token); return;
             case StartTagToken start when start.Name is "basefont" or "bgsound" or "link"
                                                        or "meta" or "noframes" or "style":
                 HandleInHead(token);
@@ -190,6 +198,7 @@ public sealed partial class HtmlTreeBuilder
                 InsertCharacter(c.CodePoint);
                 return;
             case CommentToken comment: InsertComment(comment); return;
+            case ProcessingInstructionToken instruction: InsertProcessingInstruction(instruction); return;
             case DoctypeToken: return;
             case StartTagToken { Name: "html" }: HandleInBody(token); return;
             case StartTagToken { Name: "body" } start when TryResumeExistingBody():
@@ -347,6 +356,7 @@ public sealed partial class HtmlTreeBuilder
         }
 
         GenerateImpliedEndTagsThoroughly();
+        FinishContentPatch();
         _openElements.PopUntilNamed("template");
         _activeFormatting.ClearToLastMarker();
         if (_templateInsertionModes.Count > 0)

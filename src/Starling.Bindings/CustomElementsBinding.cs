@@ -734,6 +734,8 @@ internal sealed class CustomElementRegistry : ICustomElementHost
         EnqueueCallback(element, definition.ConnectedCallback);
     }
 
+    public bool HasDefinitionFor(Element element) => Lookup(element) is not null;
+
     public bool DisablesShadow(Element element) =>
         (DefinitionOf(element) ?? Lookup(element)) is { DisableShadow: true };
 
