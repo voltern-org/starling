@@ -631,7 +631,9 @@ Canvas 2D and OffscreenCanvas 2D use the CSS color parser. An invalid `rgb()` or
 
 Both contexts apply `context.filter` functions in order before shadows and clipping. They share CSS functions such as `blur()`, `drop-shadow()` and `invert()`. A canvas with a document resolves SVG filters such as `url(#tint)` on each draw. A missing, non-filter or external target disables the filter list. `save()` and `restore()` preserve the filter. `reset()` clears it. An invalid assignment leaves the current filter in place. Starling limits blur and sampling outside the bitmap. See [WHATWG HTML §§4.12.5.1.20–22](https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-filter).
 
-Nested cascade layers stay within their parent layer. Container queries resolve `em` against the container's font. Flex and grid factors that total less than one can leave space unused. For example, a single `0.5fr` track in a 400px grid with no intrinsic minimum takes 200px.
+Nested cascade layers stay within their parent layer. Each comma-separated `@container` condition selects its own ancestor. A name alone matches a container with that name. An unsupported feature prevents selection for that condition. If the selected container has no principal box, its size is unknown. Size thresholds resolve `em` and `var()` against the selected container and `cq*` units against its ancestors.
+
+Flex and grid factors that total less than one can leave space unused. For example, a single `0.5fr` track in a 400px grid with no intrinsic minimum takes 200px.
 
 An auto-height grid treats percentage rows as `auto` when it measures its height. It then resolves the percentages against that height. The rows can overflow without increasing the grid's height.
 

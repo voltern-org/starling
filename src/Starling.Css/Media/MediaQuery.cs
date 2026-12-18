@@ -1,4 +1,5 @@
 using Starling.Css.Parser;
+using Starling.Css.Values;
 
 namespace Starling.Css.Media;
 
@@ -37,6 +38,10 @@ public sealed record MediaFeatureRange(string Name, RangeOp Op1, MediaFeatureVal
 public enum RangeOp { None, Less, LessOrEqual, Greater, GreaterOrEqual, Equal }
 
 public abstract record MediaFeatureValue;
+
+internal sealed record ContainerSizeExpression(CssValue Value) : MediaFeatureValue;
+
+internal sealed record ContainerSizeSubstitution(IReadOnlyList<CssComponentValue> Tokens) : MediaFeatureValue;
 
 public sealed record MediaFeatureNumber(double Value) : MediaFeatureValue;
 

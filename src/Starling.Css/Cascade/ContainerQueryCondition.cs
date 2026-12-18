@@ -15,24 +15,93 @@ internal enum ContainerFeatures
     Inline = 4,
     Block = 8,
     Style = 16,
+    Unsupported = 32,
+    UnitBasis = 64,
 }
 
-internal sealed class ContainerQueryCondition(MediaQuery query)
+internal sealed class ContainerQueryCondition(string? name, MediaCondition? condition)
 {
-    private readonly ContainerFeatures _required = RequiredFeatures(query.Condition);
+    private readonly ContainerFeatures _required = RequiredFeatures(condition);
 
-    public bool QueriesStyle => (_required & ContainerFeatures.Style) != 0;
-    public bool QueriesSize => (_required & ~ContainerFeatures.Style) != 0;
+    public string? Name { get; } = name;
+    public bool QueriesStyle => condition is null || (_required & ContainerFeatures.Style) != 0;
+    public bool QueriesSize => (_required & (ContainerFeatures.Width | ContainerFeatures.Height | ContainerFeatures.Inline | ContainerFeatures.Block)) != 0;
+    public bool ReadsUnitBasis => (_required & ContainerFeatures.UnitBasis) != 0;
 
-    public bool Matches(MediaContext? size, ComputedStyle? style, Element container) =>
-        query is { MediaType: null, Condition: { } condition } &&
-        MediaQueryEvaluator.EvaluateCondition(condition, feature => feature switch
+    public static IReadOnlyList<ContainerQueryCondition> ParseList(IReadOnlyList<CssComponentValue> prelude)
+    {
+        var parser = new MediaQueryParser(prelude);
+        var queries = new List<ContainerQueryCondition>();
+        do
+        {
+            if (!parser.TryReadContainerCondition(out var name, out var condition))
+            {
+                return [];
+            }
+
+            // CSS Conditional 5: an unsupported feature disqualifies this
+            // condition even under `or`, but not its comma-separated siblings.
+            var query = new ContainerQueryCondition(name, condition);
+            if ((query._required & ContainerFeatures.Unsupported) == 0)
+            {
+                queries.Add(query);
+            }
+        }
+        while (parser.ConsumeComma());
+
+        return queries;
+    }
+
+    public bool Matches(MediaContext? size, ComputedStyle? style, Element container, (double Width, double Height)? unitBasis)
+    {
+        if (condition is null)
+        {
+            return true;
+        }
+
+        var lengths = style?.LengthContext ?? CssResolutionContext.Default;
+        if (unitBasis is { } basis)
+        {
+            lengths = lengths with
+            {
+                ContainerWidthPx = basis.Width,
+                ContainerHeightPx = basis.Height,
+                WritingMode = size?.VerticalContainer == true ? WritingMode.VerticalRl : WritingMode.HorizontalTb,
+            };
+        }
+
+        return MediaQueryEvaluator.EvaluateCondition(condition, feature => feature switch
         {
             ContainerStyleFeature property when style is not null => MatchesStyle(property, style, container),
-            _ when size is not null && FeaturesOf(feature) != ContainerFeatures.None =>
-                MediaQueryEvaluator.EvaluateFeature(feature, size, style?.LengthContext ?? CssResolutionContext.Default),
+            _ when size is not null => MediaQueryEvaluator.EvaluateFeature(ResolveThresholds(feature), size, lengths),
             _ => null,
         }) == true;
+
+        MediaFeature ResolveThresholds(MediaFeature feature) => feature switch
+        {
+            MediaFeaturePlain { Value: ContainerSizeSubstitution } plain => plain with { Value = Resolve(plain.Value) },
+            MediaFeatureRange range when range.V1 is ContainerSizeSubstitution || range.V2 is ContainerSizeSubstitution
+                => range with { V1 = Resolve(range.V1), V2 = Resolve(range.V2) },
+            _ => feature,
+        };
+
+        MediaFeatureValue? Resolve(MediaFeatureValue? threshold)
+        {
+            if (threshold is not ContainerSizeSubstitution substitution)
+            {
+                return threshold;
+            }
+
+            var substituted = new List<CssComponentValue>();
+            if (!ArbitrarySubstitution.TrySubstitute(substitution.Tokens, new ArbitrarySubstitution.MapLookup(style!.CustomProperties), container, substituted))
+            {
+                return threshold;
+            }
+
+            var value = CssValueParser.Parse(substituted);
+            return value is CssKeyword keyword ? new MediaFeatureIdent(keyword.Name) : new ContainerSizeExpression(value);
+        }
+    }
 
     public bool CanQuery(QueryContainer? container)
     {
@@ -101,15 +170,22 @@ internal sealed class ContainerQueryCondition(MediaQuery query)
     private static ContainerFeatures RequiredFeatures(MediaFeature feature)
     {
         var axes = FeaturesOf(feature);
-        // Font-relative thresholds depend on the selected container's style as well as its size.
-        var readsFont = feature switch
+        return feature switch
         {
-            MediaFeaturePlain plain => MediaQueryEvaluator.IsFontLength(plain.Value),
-            MediaFeatureRange range => MediaQueryEvaluator.IsFontLength(range.V1) || MediaQueryEvaluator.IsFontLength(range.V2),
-            _ => false,
+            MediaFeaturePlain plain => axes | Dependencies(plain.Value),
+            MediaFeatureRange range => axes | Dependencies(range.V1) | Dependencies(range.V2),
+            _ => axes,
         };
-        return axes != ContainerFeatures.None && readsFont ? axes | ContainerFeatures.Style : axes;
     }
+
+    // A substitution can introduce a container unit after selection.
+    private static ContainerFeatures Dependencies(MediaFeatureValue? value) => value switch
+    {
+        ContainerSizeSubstitution => ContainerFeatures.Style | ContainerFeatures.UnitBasis,
+        ContainerSizeExpression expression when CssCalcResolver.UsesContainerUnits(expression.Value) => ContainerFeatures.Style | ContainerFeatures.UnitBasis,
+        ContainerSizeExpression => ContainerFeatures.Style,
+        _ => ContainerFeatures.None,
+    };
 
     private static ContainerFeatures Union(IReadOnlyList<MediaCondition> parts)
     {
@@ -143,7 +219,7 @@ internal sealed class ContainerQueryCondition(MediaQuery query)
             "inline-size" or "min-inline-size" or "max-inline-size" => ContainerFeatures.Inline,
             "block-size" or "min-block-size" or "max-block-size" => ContainerFeatures.Block,
             "aspect-ratio" or "min-aspect-ratio" or "max-aspect-ratio" or "orientation" => ContainerFeatures.Width | ContainerFeatures.Height,
-            _ => ContainerFeatures.None,
+            _ => ContainerFeatures.Unsupported,
         };
     }
 }

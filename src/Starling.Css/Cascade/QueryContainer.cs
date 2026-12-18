@@ -55,4 +55,5 @@ public readonly record struct ContainerRead(string? Name, double? Width, double?
     internal ContainerQueryCondition? Query { get; init; }
     internal bool ForPseudoElement { get; init; }
     internal bool IsVertical { get; init; }
+    internal (double Width, double Height)? UnitBasis { get; init; }
 }

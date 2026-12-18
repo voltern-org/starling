@@ -1,14 +1,17 @@
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
+using Starling.Css.Values;
 
 namespace Starling.Css.Media;
 
 // MQ5 §2/§4: parse a `<media-query-list>` from a stream of CSS component values.
 public sealed class MediaQueryParser
 {
+    private enum FeatureKind { Unknown, Media, Size, Style }
+
     private readonly IReadOnlyList<CssComponentValue> _values;
     private int _position;
-    private bool _styleFeatures;
+    private FeatureKind _kind = FeatureKind.Media;
 
     public MediaQueryParser(IReadOnlyList<CssComponentValue> values)
     {
@@ -18,6 +21,47 @@ public sealed class MediaQueryParser
 
     public static MediaQueryList ParseList(IReadOnlyList<CssComponentValue> values)
         => new MediaQueryParser(values).ParseList();
+
+    internal bool TryReadContainerCondition(out string? name, out MediaCondition? condition)
+    {
+        _kind = FeatureKind.Size;
+        name = null;
+        condition = null;
+        SkipWs();
+        if (Current is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } } && !PeekIdentEquals("not"))
+        {
+            if (PeekIdentEquals("none") || PeekIdentEquals("and") || PeekIdentEquals("or") || PeekIdentEquals("default")
+                || PeekIdentEquals("inherit") || PeekIdentEquals("initial") || PeekIdentEquals("unset")
+                || PeekIdentEquals("revert") || PeekIdentEquals("revert-layer"))
+            {
+                return false;
+            }
+
+            name = ident;
+            _position++;
+            SkipWs();
+            if (IsEnd || Current is CssTokenValue { Token.Type: CssTokenType.Comma })
+            {
+                return true;
+            }
+        }
+
+        var negate = PeekIdentEquals("not");
+        if (negate)
+        {
+            _position++;
+            SkipWs();
+        }
+
+        if (Current is not (CssSimpleBlock { StartToken: CssTokenType.LeftParen } or CssFunction))
+        {
+            return false;
+        }
+
+        condition = negate ? new MediaConditionNot(ParseConditionInParens()) : ParseConditionAll();
+        SkipWs();
+        return IsEnd || Current is CssTokenValue { Token.Type: CssTokenType.Comma };
+    }
 
     public MediaQueryList ParseList()
     {
@@ -170,14 +214,14 @@ public sealed class MediaQueryParser
             // It can be either a nested condition or a feature.
             // If the inner content starts with `not`/`(` → nested condition.
             // Else → feature.
-            return ParseInsideParens(block.Values, _styleFeatures);
+            return ParseInsideParens(block.Values, _kind);
         }
 
         if (Current is CssFunction fn)
         {
             _position++;
-            return !_styleFeatures && fn.Name.Equals("style", StringComparison.OrdinalIgnoreCase)
-                ? ParseInsideParens(fn.Values, styleFeatures: true)
+            return _kind != FeatureKind.Style && fn.Name.Equals("style", StringComparison.OrdinalIgnoreCase)
+                ? ParseInsideParens(fn.Values, FeatureKind.Style)
                 : new MediaConditionFeature(new MediaFeatureBoolean("__unknown__"));
         }
 
@@ -190,20 +234,20 @@ public sealed class MediaQueryParser
         return new MediaConditionFeature(new MediaFeatureBoolean("__unknown__"));
     }
 
-    private static MediaCondition ParseInsideParens(IReadOnlyList<CssComponentValue> values, bool styleFeatures)
+    private static MediaCondition ParseInsideParens(IReadOnlyList<CssComponentValue> values, FeatureKind kind)
     {
-        // Filter is unwieldy here; use a sub-parser.
-        var sub = new MediaQueryParser(values) { _styleFeatures = styleFeatures };
+        var sub = new MediaQueryParser(values) { _kind = kind };
         sub.SkipWs();
-        // Nested: `( not ... )` or `( (...) and ... )`
+        // A function before a comparison is a threshold, not a nested query.
         if (sub.PeekIdentEquals("not") ||
-            sub.Current is CssSimpleBlock { StartToken: CssTokenType.LeftParen } or CssFunction)
+            sub.Current is CssSimpleBlock { StartToken: CssTokenType.LeftParen } ||
+            sub.Current is CssFunction && !(kind == FeatureKind.Size && sub.LooksLikeRangeContinuation(1)))
         {
             return sub.ParseConditionAll();
         }
 
         // Otherwise it must be a feature.
-        if (styleFeatures)
+        if (kind == FeatureKind.Style)
         {
             return new MediaConditionFeature(sub.ParseStyleFeature());
         }
@@ -355,13 +399,27 @@ public sealed class MediaQueryParser
 
     private MediaFeatureValue ParseFeatureValue()
     {
+        if (_kind == FeatureKind.Size && Current is CssFunction function)
+        {
+            _position++;
+            CssComponentValue[] tokens = [function];
+            return CssValueParser.ContainsSubstitutionFunction(tokens)
+                ? new ContainerSizeSubstitution(tokens)
+                : new ContainerSizeExpression(CssValueParser.Parse(tokens));
+        }
+
         if (Current is CssTokenValue tv)
         {
             var t = tv.Token;
             if (t.Type == CssTokenType.Dimension)
             {
                 _position++;
-                // ratio like `16/9` not natively a token — handled via Number / Number below.
+                if (_kind == FeatureKind.Size && Enum.TryParse<CssLengthUnit>(t.Unit, ignoreCase: true, out var unit)
+                    && !unit.IsAbsolute() && Enum.IsDefined(unit))
+                {
+                    return new ContainerSizeExpression(new CssLength(t.Number, unit));
+                }
+
                 return new MediaFeatureDimension(t.Number, t.Unit.ToLowerInvariant());
             }
             if (t.Type == CssTokenType.Number)
@@ -406,7 +464,7 @@ public sealed class MediaQueryParser
         return false;
     }
 
-    private bool ConsumeComma()
+    internal bool ConsumeComma()
     {
         if (Current is CssTokenValue { Token.Type: CssTokenType.Comma })
         {

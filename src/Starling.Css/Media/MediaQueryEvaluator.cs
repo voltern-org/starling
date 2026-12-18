@@ -333,6 +333,17 @@ public static class MediaQueryEvaluator
 
     private static double ResolveValue(string featureName, MediaFeatureValue value, CssResolutionContext lengths)
     {
+        if (value is ContainerSizeExpression expression)
+        {
+            var resolved = CssCalcResolver.Resolve(expression.Value, lengths);
+            return resolved switch
+            {
+                CssLength length when featureName is "width" or "height" or "inline-size" or "block-size" => length.Value,
+                CssNumber number when number.Value == 0 || featureName == "aspect-ratio" => number.Value,
+                _ => double.NaN,
+            };
+        }
+
         if (featureName is "width" or "height" or "inline-size" or "block-size" or "device-width" or "device-height")
         {
             return value switch
@@ -361,9 +372,6 @@ public static class MediaQueryEvaluator
             _ => double.NaN,
         };
     }
-
-    internal static bool IsFontLength(MediaFeatureValue? value) =>
-        value is MediaFeatureDimension d && LengthUnit(d.Unit) is { } unit && !unit.IsAbsolute();
 
     private static CssLengthUnit? LengthUnit(string unit) => unit switch
     {

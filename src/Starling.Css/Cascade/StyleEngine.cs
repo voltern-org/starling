@@ -645,8 +645,8 @@ public sealed class StyleEngine
     public (double? Width, double? Height) ContainerSizeFor(Element element, string? name) => FindContainerSize(element, name);
 
     /// <summary>Whether a size or axis used by a computed style changed after layout.</summary>
-    public bool ContainerReadChanged(Element element, ContainerRead read) => read.Query is { } query
-        ? ReadQueryContainer(element, read.ForPseudoElement, read.Name, query, matching: null, cache: null).Read != read
+    public bool ContainerReadChanged(Element element, ContainerRead read, CascadeCache cache) => read.Query is { } query
+        ? ReadQueryContainer(element, read.ForPseudoElement, query, matching: null, cache).Read != read
         : FindContainerSize(element, read.Name) != (read.Width, read.Height);
 
     // The container sizes the cascade on this thread read since the last style
@@ -2902,7 +2902,7 @@ public sealed class StyleEngine
                 cache?.NoteStyleQuery(element);
             }
 
-            var (read, container, style) = ReadQueryContainer(element, matching?.PseudoElement is not null, condition.ContainerName, query, matching, cache);
+            var (read, container, style) = ReadQueryContainer(element, matching?.PseudoElement is not null, query, matching, cache);
             if (query.QueriesSize)
             {
                 TrackContainerRead(element, read);
@@ -2916,7 +2916,7 @@ public sealed class StyleEngine
                     ViewportHeightPx = read.Height ?? 0,
                     VerticalContainer = read.IsVertical,
                 } : null;
-                if (query.Matches(size, style, container))
+                if (query.Matches(size, style, container, read.UnitBasis))
                 {
                     return true;
                 }
@@ -2927,9 +2927,9 @@ public sealed class StyleEngine
     }
 
     private (ContainerRead Read, Element? Container, ComputedStyle? Style) ReadQueryContainer(
-        Element element, bool forPseudoElement, string? name, ContainerQueryCondition query, SelectorMatchContext? matching, CascadeCache? cache)
+        Element element, bool forPseudoElement, ContainerQueryCondition query, SelectorMatchContext? matching, CascadeCache? cache)
     {
-        var read = new ContainerRead(name, null, null) { Query = query, ForPseudoElement = forPseudoElement };
+        var read = new ContainerRead(query.Name, null, null) { Query = query, ForPseudoElement = forPseudoElement };
         if (!query.QueriesStyle && ContainerSizeLookup is null)
         {
             return (read, null, null);
@@ -2940,7 +2940,9 @@ public sealed class StyleEngine
         {
             var size = ContainerSizeLookup?.Invoke(parent);
             ComputedStyle? style = null;
-            if (query.QueriesStyle)
+            // A boxless ancestor can still select the query. Its size is
+            // unknown, so an outer box must not supply the missing dimensions.
+            if (query.QueriesStyle || size is null)
             {
                 cache ??= new CascadeCache();
                 if (!cache.TryGet(parent, out style))
@@ -2963,12 +2965,18 @@ public sealed class StyleEngine
                 continue;
             }
 
-            if (name is not null && !(style is not null ? QueryContainer.NamesOf(style) : size!.Names).Contains(name, StringComparer.Ordinal))
+            if (query.Name is { } name && !(style is not null ? QueryContainer.NamesOf(style) : size!.Names).Contains(name, StringComparer.Ordinal))
             {
                 continue;
             }
 
-            return (read with { Width = size?.QueryWidth, Height = size?.Height, IsVertical = size?.IsVertical == true }, parent, style);
+            return (read with
+            {
+                Width = size?.QueryWidth,
+                Height = size?.Height,
+                IsVertical = size?.IsVertical == true,
+                UnitBasis = query.ReadsUnitBasis ? ResolveContainerSize(parent) : null,
+            }, parent, style);
         }
 
         return (read, null, null);
@@ -4145,11 +4153,7 @@ internal sealed class RuleCondition
                 SupportsResult = TryEvaluateSupports(rule.Prelude);
                 break;
             case RuleConditionKind.Container:
-                (ContainerName, QueryList) = TryParseContainerQueryList(rule.Prelude);
-                if (QueryList is not null)
-                {
-                    ContainerQueries = [.. QueryList.Queries.Select(static query => new ContainerQueryCondition(query))];
-                }
+                ContainerQueries = ContainerQueryCondition.ParseList(rule.Prelude);
                 break;
         }
     }
@@ -4157,9 +4161,6 @@ internal sealed class RuleCondition
     public RuleConditionKind Kind { get; }
     public MediaQueryList? QueryList { get; }
     public IReadOnlyList<ContainerQueryCondition> ContainerQueries { get; } = [];
-
-    /// <summary>The <c>&lt;container-name&gt;</c> of a container rule, or null.</summary>
-    public string? ContainerName { get; }
     public bool SupportsResult { get; }
 
     private static MediaQueryList? TryParseMediaQueryList(IReadOnlyList<CssComponentValue> values)
@@ -4184,41 +4185,5 @@ internal sealed class RuleCondition
         {
             return false;
         }
-    }
-
-    private static (string? Name, MediaQueryList? Query) TryParseContainerQueryList(IReadOnlyList<CssComponentValue> prelude)
-    {
-        string? name = null;
-        var conditionStart = 0;
-        for (var i = 0; i < prelude.Count; i++)
-        {
-            if (prelude[i] is CssTokenValue { Token.Type: CssTokenType.Whitespace })
-            {
-                conditionStart = i + 1;
-                continue;
-            }
-
-            if (prelude[i] is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } }
-                && !ident.Equals("not", StringComparison.OrdinalIgnoreCase))
-            {
-                name = ident;
-                conditionStart = i + 1;
-            }
-
-            break;
-        }
-
-        if (conditionStart >= prelude.Count)
-        {
-            return (name, null);
-        }
-
-        var condition = new List<CssComponentValue>(prelude.Count - conditionStart);
-        for (var i = conditionStart; i < prelude.Count; i++)
-        {
-            condition.Add(prelude[i]);
-        }
-
-        return (name, TryParseMediaQueryList(condition));
     }
 }

@@ -186,11 +186,11 @@ internal static class QueryContainers
     private static Func<Element, QueryContainer?>? Lookup(Dictionary<Element, QueryContainer> sizes)
         => sizes.Count == 0 ? null : el => sizes.TryGetValue(el, out var size) ? size : null;
 
-    private static bool ReadsChanged(StyleEngine style, Element element, IReadOnlyList<ContainerRead> reads)
+    private static bool ReadsChanged(StyleEngine style, CascadeCache cache, Element element, IReadOnlyList<ContainerRead> reads)
     {
         foreach (var read in reads)
         {
-            if (style.ContainerReadChanged(element, read))
+            if (style.ContainerReadChanged(element, read, cache))
             {
                 return true;
             }
@@ -216,7 +216,7 @@ internal static class QueryContainers
         var requeried = new List<Element>();
         foreach (var (_, read) in reads)
         {
-            if (ReadsChanged(style, read.Element, read.Reads))
+            if (ReadsChanged(style, cache, read.Element, read.Reads))
             {
                 requeried.Add(read.Element);
             }
@@ -228,7 +228,7 @@ internal static class QueryContainers
         foreach (var (element, computed) in cache.ElementEntries)
         {
             if (reads.TryGetValue(computed, out var read)
-                && ReadsChanged(style, element, read.Reads))
+                && ReadsChanged(style, cache, element, read.Reads))
             {
                 stale.Add(element);
             }
