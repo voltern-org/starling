@@ -963,6 +963,12 @@ public sealed partial class StarlingEngine
                     var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
                     scripts.PrepareScripts(doc, tail);
 
+                    // Images already parsed can download alongside blocking sheets.
+                    if (steps is not null && doc.ElementsByTagName("img").Count != 0)
+                    {
+                        AttachImages(images, stylesheets, doc, options, honorLazy: true).StartNetworkImages();
+                    }
+
                     async Task FetchSheetsThenFontsAsync()
                     {
                         await sheetsFetch.ConfigureAwait(false);
@@ -1129,7 +1135,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts && !treeScript)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
-                        var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(_layout.Services, images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: true), loopClock, options.WorkQueued, ct);
+                        var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(_layout.Services, images, webFonts, doc, client), images.Live ?? AttachImages(images, stylesheets, doc, options, honorLazy: true), loopClock, options.WorkQueued, ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         var loadStop = stop!;
@@ -1319,7 +1325,7 @@ public sealed partial class StarlingEngine
                     {
                         DisposeScripts();
                         var layoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
-                        var liveImages = AttachImages(images, stylesheets, doc, options, honorLazy: true);
+                        var liveImages = images.Live ?? AttachImages(images, stylesheets, doc, options, honorLazy: true);
                         LaidOutPage? shown = null;
                         ScriptSession? lateSession = null;
                         LaidOutPage BuildLivePage()
