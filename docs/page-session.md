@@ -389,13 +389,15 @@ Within the two seconds after `load`, a dedicated worker holds the page while it 
 
 Each dedicated or shared worker runs on its own thread with its own JavaScript runtime. A page can use at most 64 worker threads at once. Creating another throws `QuotaExceededError`. Disposing or navigating away from the page terminates its dedicated workers and waits for their threads to end. That works even for a worker stuck in an endless loop, because the runtime stops script when its worker is terminated.
 
+Dedicated and shared workers can create dedicated workers. Each child resolves relative URLs against its creator's script URL. Descendants share the creator's thread limit. When a worker ends, Starling terminates its children.
+
 `new SharedWorker(url, options)` connects windows in the same session and storage partition to one worker per URL and name. Each connection has its own `port`. The worker receives that port in a `connect` event. A type, credentials, secure context or `extendedLifetime` mismatch fires `error` at the new connection. The worker ends when the last owner leaves. Starling does not extend its lifetime beyond that point or route shared worker fetches through service workers.
 
 A worker script must be same-origin with the page, or be a `data:` URL or a same-origin `blob:` URL. The constructor resolves a `blob:` URL at once, so revoking it right after `new Worker()` is safe. An HTTP response must have a JavaScript MIME type. `importScripts()` and module imports always need one. A module worker's graph loads on the worker's event loop. Messages the page posts meanwhile wait until the worker's script has run, and the worker handles messages while a top-level `await` waits.
 
 Module workers use the constructor's `credentials` option for the entry script, static imports and dynamic imports. The default is `same-origin`. Classic workers ignore this option. If an opaque script throws during `importScripts()`, the caller receives `NetworkError` instead of the script's exception.
 
-Dedicated workers have `fetch`, asynchronous `XMLHttpRequest`, `WebSocket`, `EventSource`, streams, timers, messaging, `crypto`, `performance`, `console`, `URL` with blob URLs, text encoding, `Blob`, `File`, geometry types and [WebAssembly on supported platforms](#webassembly). They do not have `FileReader`, `indexedDB`, nested workers or `SharedWorker`. A secure page and its workers share [Cache Storage](cache-storage.md) and can register [service workers](service-workers.md). A worker's `console` lines go to the page console. Blob URLs that a worker creates are revoked when it ends.
+Dedicated workers have `fetch`, asynchronous `XMLHttpRequest`, `WebSocket`, `EventSource`, streams, timers, messaging, `crypto`, `performance`, `console`, `URL` with blob URLs, text encoding, `Blob`, `File`, geometry types and [WebAssembly on supported platforms](#webassembly). They do not have `FileReader`, `indexedDB` or `SharedWorker`. A secure page and its workers share [Cache Storage](cache-storage.md) and can register [service workers](service-workers.md). A worker's `console` lines go to the page console. Blob URLs that a worker creates are revoked when it ends.
 
 ## Origins and storage
 

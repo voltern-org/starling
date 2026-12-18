@@ -12,6 +12,23 @@ using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
 
 namespace Starling.Bindings;
 
+// A nested constructor must not get a fresh thread allowance.
+internal sealed class WorkerQuota
+{
+    private int _running;
+
+    public void Reserve(JsRealm realm)
+    {
+        if (Interlocked.Increment(ref _running) > WorkerBinding.MaxRunningWorkers)
+        {
+            Release();
+            throw DomExceptionBinding.Throw(realm, "QuotaExceededError", "Too many running workers.");
+        }
+    }
+
+    public void Release() => Interlocked.Decrement(ref _running);
+}
+
 internal interface IWorkerOwner
 {
     StarlingHttpClient Http { get; }
@@ -48,7 +65,17 @@ internal sealed class DedicatedWorkerHandle : IWorkerOwner
             var (scope, steps) = WorkerScope.Create(thread, this, start);
             _scope = scope;
             return steps;
-        }, Faulted, () => _scope?.Exit(), pageLifetime);
+        }, Faulted, () =>
+        {
+            try
+            {
+                _scope?.Exit();
+            }
+            finally
+            {
+                start.Quota.Release();
+            }
+        }, pageLifetime);
     }
 
     public StarlingHttpClient Http { get; }
@@ -154,8 +181,10 @@ public static partial class WorkerBinding
 
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
 
-    private sealed class PageWorkers(JsRuntime runtime, StarlingHttpClient http, Document document)
+    private sealed class PageWorkers(JsRuntime runtime, StarlingHttpClient http, Document document, WorkerStart? owner)
     {
+        public WorkerNavigator? Navigator { get; } = owner?.Navigator;
+        public WorkerQuota Quota { get; } = owner?.Quota ?? new WorkerQuota();
         public JsRuntime Runtime { get; } = runtime;
         public StarlingHttpClient Http { get; } = http;
         public Document Document { get; } = document;
@@ -167,6 +196,9 @@ public static partial class WorkerBinding
     private static readonly ConditionalWeakTable<JsRealm, PageWorkers> Pages = [];
 
     public static void Install(JsRuntime runtime, StarlingHttpClient http, Document document)
+        => Install(runtime, http, document, null);
+
+    internal static void Install(JsRuntime runtime, StarlingHttpClient http, Document document, WorkerStart? owner)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(http);
@@ -178,11 +210,14 @@ public static partial class WorkerBinding
             return;
         }
 
-        Pages.Add(realm, new PageWorkers(runtime, http, document));
+        Pages.Add(realm, new PageWorkers(runtime, http, document, owner));
         WorkersBindings.Install(realm);
-        InstallSharedWorker(realm);
         Register<DedicatedWorkerHandle>();
-        Register<SharedConnection>();
+        if (owner is null)
+        {
+            InstallSharedWorker(realm);
+            Register<SharedConnection>();
+        }
 
         void Register<T>() where T : class => IdlInterfaces.RegisterWrapper<T>(realm, (prototype, implementation) =>
         {
@@ -249,6 +284,7 @@ public static partial class WorkerBinding
             lock (page.Workers)
             {
                 CheckQuota(page);
+                page.Quota.Reserve(realm);
                 var worker = DedicatedWorkerHandle.Start(page.Runtime, page.Http, page.Lifetime.Token, start);
                 page.Workers.Add(worker);
                 return worker;
@@ -287,9 +323,18 @@ public static partial class WorkerBinding
 
         var client = UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document));
         var clientUrl = client.IsOk ? client.Value : parsed.Value;
-        var window = WindowBinding.NavigatorFor(realm) ?? throw new InvalidOperationException("Worker needs a window.");
         // A data: worker has an opaque origin and no storage key.
-        var navigator = new WorkerNavigator(window, parsed.Value.IsData ? null : window.Storage.Shelf);
+        WorkerNavigator navigator;
+        if (page.Navigator is { } parent)
+        {
+            navigator = new WorkerNavigator(parent, parsed.Value.IsData ? null : parent.Storage.Shelf);
+        }
+        else
+        {
+            var window = WindowBinding.NavigatorFor(realm) ?? throw new InvalidOperationException("Worker needs a window.");
+            navigator = new WorkerNavigator(window, parsed.Value.IsData ? null : window.Storage.Shelf);
+        }
+
         var serviceWorkers = constructor == "Worker" && ServiceWorkerBinding.ContainerFor(realm) is { Closed: false } container
             ? new DedicatedWorkerServiceWorkers(container.Environment, parsed.Value.IsBlob ? container.ControllerRecord : null, parsed.Value,
                 parsed.Value.IsData ? null : container.Environment.StorageKey)
@@ -302,6 +347,7 @@ public static partial class WorkerBinding
         };
         return new WorkerStart(parsed.Value, creator, name, isModule, navigator)
         {
+            Quota = page.Quota,
             ModuleCredentials = isModule ? credentials : RequestCredentials.SameOrigin,
             ScriptBlob = parsed.Value.IsBlob ? FileApiBinding.ResolveSameOrigin(realm, parsed.Value) : null,
             IsSecureContext = EnvironmentOrigins.IsSecureContext(realm),

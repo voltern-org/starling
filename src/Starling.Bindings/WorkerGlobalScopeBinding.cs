@@ -33,6 +33,7 @@ internal sealed class SharedWorkerGlobalScopeHost : WorkerGlobalScopeHost;
 internal sealed record WorkerStart(StarlingUrl ScriptUrl, FetchClient Creator, string Name, bool IsModule, WorkerNavigator Navigator)
 {
     public required RequestCredentials ModuleCredentials { get; init; }
+    public required WorkerQuota Quota { get; init; }
 
     /// <summary>The entry a <c>blob:</c> script URL resolved to when the
     /// constructor parsed it, so revoking the URL afterwards does not stop the worker.</summary>
@@ -95,6 +96,7 @@ internal sealed class WorkerScope
         else
         {
             _host = new SharedWorkerGlobalScopeHost();
+            AgentClusters.StartSharedWorkerCluster(Realm);
         }
 
         DocumentLocalFiles.Set(_clientDocument, start.Creator.LocalFiles.ForNested(start.ScriptUrl, sandboxedOrigin: false));
@@ -266,6 +268,7 @@ internal sealed class WorkerScope
     /// created (File API §8.3, the worker's environment is gone).</summary>
     public void Exit()
     {
+        WorkerBinding.Shutdown(_runtime);
         _bootHold?.Dispose();
         _bootHold = null;
         if (_start.ServiceWorkers is { } serviceWorkers)
@@ -325,6 +328,7 @@ internal sealed class WorkerScope
         WebGLBindings.Install(Realm);
         WebGLBindings.InstallPresentation(Realm, _thread.Loop);
         InstallGlobalScope();
+        WorkerBinding.Install(_runtime, _owner.Http, _clientDocument, _start);
         XhrBinding.Install(_runtime, _owner.Http, _clientDocument);
         if (_owner is DedicatedWorkerHandle)
         {

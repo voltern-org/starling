@@ -41,12 +41,14 @@ public static partial class WorkerBinding
         private readonly SharedKey _key;
         private readonly Dictionary<SharedKey, SharedRun> _partition;
         private readonly List<SharedConnection> _connections = [];
+        private readonly WorkerQuota _quota;
         private WorkerScope? _scope;
 
         public SharedRun(Dictionary<SharedKey, SharedRun> partition, SharedKey key, SharedOptions options, WorkerStart start, StarlingHttpClient http)
         {
             _key = key;
             _partition = partition;
+            _quota = start.Quota;
             Options = options;
             Http = new StarlingHttpClient(http);
             Thread = new WorkerThread(thread =>
@@ -105,6 +107,7 @@ public static partial class WorkerBinding
             }
             finally
             {
+                _quota.Release();
                 Http.Dispose();
             }
         }
@@ -184,6 +187,7 @@ public static partial class WorkerBinding
                 if (!partition.TryGetValue(key, out var run) || run.Thread.IsClosing)
                 {
                     CheckQuota(page);
+                    page.Quota.Reserve(realm);
                     run = new SharedRun(partition, key, options, start, page.Http);
                     partition[key] = run;
                     run.Thread.Start();

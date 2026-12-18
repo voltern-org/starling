@@ -17,6 +17,9 @@ internal static class AgentClusters
 {
     private static readonly ConditionalWeakTable<JsRealm, string> Workers = [];
 
+    // A shared worker and its dedicated descendants form a new cluster, independent of every window.
+    public static void StartSharedWorkerCluster(JsRealm worker) => Workers.Add(worker, $"shared {Guid.NewGuid():N}");
+
     /// <summary>Puts the dedicated worker of <paramref name="worker"/> in its owner's cluster,
     /// <paramref name="ownerCluster"/> from <see cref="Of"/> on the owner's thread.</summary>
     public static void JoinOwner(JsRealm worker, string ownerCluster) => Workers.AddOrUpdate(worker, ownerCluster);
