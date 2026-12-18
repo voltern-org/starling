@@ -2,6 +2,7 @@
 using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Starling.Common.Encoding;
 
 namespace Starling.Dom;
 
@@ -1133,7 +1134,7 @@ public static partial class HtmlFormControls
     /// entry list.</summary>
     public static IReadOnlyList<FormEntry>? ConstructEntryList(Element form, Element? submitter = null)
     {
-        if (ConstructFormDataEntries(form, submitter) is not { } entries)
+        if (ConstructFormDataEntries(form, submitter, WhatwgEncodingLabels.Canonical.Utf8) is not { } entries)
         {
             return null;
         }
@@ -1161,7 +1162,7 @@ public static partial class HtmlFormControls
     /// formdata handler fires the formdata event and returns the entries the
     /// listeners left. Null while the form is already constructing its entry
     /// list, as from a formdata listener.</summary>
-    public static IReadOnlyList<FormDataEntry>? ConstructFormDataEntries(Element form, Element? submitter = null)
+    public static IReadOnlyList<FormDataEntry>? ConstructFormDataEntries(Element form, Element? submitter, string encoding)
     {
         ArgumentNullException.ThrowIfNull(form);
         if (form.LocalName != "form")
@@ -1177,7 +1178,7 @@ public static partial class HtmlFormControls
         var entries = new List<FormDataEntry>();
         foreach (var control in FormControls(form))
         {
-            AppendEntries(entries, control, submitter);
+            AppendEntries(entries, control, submitter, encoding);
         }
 
         if (form.OwnerDocument is not { } document || !FormDataHandlers.TryGetValue(document, out var handler))
@@ -1347,7 +1348,7 @@ public static partial class HtmlFormControls
         }
     }
 
-    private static void AppendEntries(List<FormDataEntry> entries, Element control, Element? submitter)
+    private static void AppendEntries(List<FormDataEntry> entries, Element control, Element? submitter, string encoding)
     {
         if (IsActuallyDisabled(control) || HasDatalistAncestor(control))
         {
@@ -1410,7 +1411,7 @@ public static partial class HtmlFormControls
                     return;
                 }
 
-                var value = type == "hidden" && Ascii.EqualsIgnoreCase(name, "_charset_") ? "UTF-8" : Value(control);
+                var value = type == "hidden" && Ascii.EqualsIgnoreCase(name, "_charset_") ? encoding : Value(control);
                 entries.Add(new FormDataEntry.Text(name, value));
                 return;
             case "textarea":

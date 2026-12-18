@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Text;
+using Starling.Common.Encoding;
 using Starling.Url;
 
 namespace Starling.Net;
@@ -100,14 +101,14 @@ public sealed class WebFormData
         return form;
     }
 
-    public byte[] SerializeMultipart(out string contentType)
+    public byte[] SerializeMultipart(string encoding, out string contentType)
     {
         const string Prefix = "multipart/form-data; boundary=";
         contentType = $"{Prefix}----starling-formdata-{Guid.NewGuid():N}";
         var boundary = contentType.AsSpan(Prefix.Length);
-        var size = WriteMultipart(default, boundary);
+        var size = WriteMultipart(default, boundary, encoding);
         var body = GC.AllocateUninitializedArray<byte>(size);
-        if (WriteMultipart(body, boundary) != size)
+        if (WriteMultipart(body, boundary, encoding) != size)
         {
             throw new InvalidOperationException("The form changed during serialization.");
         }
@@ -115,7 +116,7 @@ public sealed class WebFormData
         return body;
     }
 
-    private int WriteMultipart(Span<byte> destination, ReadOnlySpan<char> boundary)
+    private int WriteMultipart(Span<byte> destination, ReadOnlySpan<char> boundary, string encoding)
     {
         var writer = new MultipartWriter(destination);
         foreach (var entry in _entries)
@@ -123,12 +124,12 @@ public sealed class WebFormData
             writer.Write("--"u8);
             writer.Write(boundary, Encoding.ASCII);
             writer.Write("\r\nContent-Disposition: form-data; name=\""u8);
-            writer.WriteEscaped(entry.Name);
+            writer.WriteEscaped(entry.Name, encoding);
             switch (entry)
             {
                 case Entry.Binary file:
                     writer.Write("\"; filename=\""u8);
-                    writer.WriteEscaped(file.FileName);
+                    writer.WriteEscaped(file.FileName, encoding);
                     writer.Write("\"\r\nContent-Type: "u8);
                     writer.Write(file.Value.Type.Length == 0 ? "application/octet-stream" : file.Value.Type, Encoding.ASCII);
                     writer.Write("\r\n\r\n"u8);
@@ -136,7 +137,15 @@ public sealed class WebFormData
                     break;
                 case Entry.Text text:
                     writer.Write("\"\r\n\r\n"u8);
-                    writer.Write(text.Value, Encoding.UTF8);
+                    if (encoding == WhatwgEncodingLabels.Canonical.Utf8)
+                    {
+                        writer.Write(text.Value, Encoding.UTF8);
+                    }
+                    else
+                    {
+                        writer.Write(WhatwgEncoder.Encode(text.Value, encoding));
+                    }
+
                     break;
             }
 
@@ -172,20 +181,28 @@ public sealed class WebFormData
             Length = checked(Length + bytes);
         }
 
-        // HTML multipart names and filenames escape LF, CR and quote.
-        public void WriteEscaped(ReadOnlySpan<char> value)
+        // HTML §4.10.22.8 escapes bytes after encoding. ISO-2022-JP can produce
+        // a quote byte even when the original name contains no quote.
+        public void WriteEscaped(string name, string encoding)
         {
+            if (encoding == WhatwgEncodingLabels.Canonical.Utf8 && name.AsSpan().IndexOfAny('\n', '\r', '"') < 0)
+            {
+                Write(name, Encoding.UTF8);
+                return;
+            }
+
+            ReadOnlySpan<byte> value = WhatwgEncoder.Encode(name, encoding);
             while (true)
             {
-                var index = value.IndexOfAny('\n', '\r', '"');
+                var index = value.IndexOfAny((byte)'\n', (byte)'\r', (byte)'"');
                 if (index < 0)
                 {
-                    Write(value, Encoding.ASCII);
+                    Write(value);
                     return;
                 }
 
-                Write(value[..index], Encoding.ASCII);
-                Write(value[index] switch { '\n' => "%0A"u8, '\r' => "%0D"u8, _ => "%22"u8 });
+                Write(value[..index]);
+                Write(value[index] switch { (byte)'\n' => "%0A"u8, (byte)'\r' => "%0D"u8, _ => "%22"u8 });
                 value = value[(index + 1)..];
             }
         }

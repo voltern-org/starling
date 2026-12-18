@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Starling.Bindings.Streams;
 using Starling.Common;
+using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Js.Runtime;
 using Starling.Net.Csp;
@@ -334,7 +335,7 @@ public static class FetchBinding
 
         if (IdlInterfaces.Unwrap<WebFormData>(body) is { } form)
         {
-            return () => (form.SerializeMultipart(out var type), type);
+            return () => (form.SerializeMultipart(WhatwgEncodingLabels.Canonical.Utf8, out var type), type);
         }
 
         if (IdlInterfaces.Unwrap<Url.UrlSearchParams>(body) is { } searchParams)

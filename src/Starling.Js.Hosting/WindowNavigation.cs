@@ -423,8 +423,8 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
         }
 
         // The formdata event can change accept-charset after the encoding is selected.
-        var encoding = SubmissionEncoding(form, formDocument);
-        if (HtmlFormControls.ConstructFormDataEntries(form, ReferenceEquals(submitter, form) ? null : submitter) is not { } entries)
+        var encoding = SubmissionEncoding(form);
+        if (HtmlFormControls.ConstructFormDataEntries(form, ReferenceEquals(submitter, form) ? null : submitter, encoding) is not { } entries)
         {
             return null;
         }
@@ -437,11 +437,11 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
         };
     }
 
-    private static string SubmissionEncoding(Element form, Document document)
+    public static string SubmissionEncoding(Element form)
     {
         if (!form.HasAttribute("accept-charset"))
         {
-            return WhatwgEncoder.OutputEncoding(document.CharacterSet);
+            return WhatwgEncoder.OutputEncoding(form.OwnerDocument?.CharacterSet ?? WhatwgEncodingLabels.Canonical.Utf8);
         }
 
         foreach (var label in form.TokenListFor("accept-charset"))
@@ -467,7 +467,7 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
         switch (enctype?.Trim().ToLowerInvariant())
         {
             case MultipartType:
-                var body = WebFormFile.ToFormData(formData).SerializeMultipart(out var contentType);
+                var body = WebFormFile.ToFormData(formData).SerializeMultipart(encoding, out var contentType);
                 return new FormPostBody(entries, body, contentType);
             case PlainTextType:
                 var text = new System.Text.StringBuilder();
@@ -476,7 +476,7 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
                     text.Append(entry.Name).Append('=').Append(entry.Value).Append("\r\n");
                 }
 
-                return new FormPostBody(entries, System.Text.Encoding.UTF8.GetBytes(text.ToString()), PlainTextType);
+                return new FormPostBody(entries, WhatwgEncoder.Encode(text.ToString(), encoding), PlainTextType);
             default:
                 return new FormPostBody(entries, System.Text.Encoding.ASCII.GetBytes(UrlEncode(entries, encoding)), UrlEncodedType);
         }

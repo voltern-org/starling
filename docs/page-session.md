@@ -245,7 +245,7 @@ Read `control.validity` for live constraint flags. An input with `disabled` or `
 
 A checked radio that joins a group clears the previous choice. Radios share a group when they have the same nonempty name, tree and form owner. Detached controls use the nearest ancestor form, even with a `form` attribute.
 
-`FormData` and form submission use `UTF-8` for hidden inputs named `_charset_`. The name ignores ASCII case. The input keeps its original value.
+`new FormData(form)` uses `UTF-8` for hidden inputs named `_charset_`. Form submission uses the selected encoding's canonical name. The name comparison ignores ASCII case. The input keeps its original value. A `formdata` listener can edit the entries. Changes to `accept-charset` affect only later submissions.
 
 An `<input type=file>` accepts a `FileList` from script. A required file input needs at least one file. `value` shows `C:\fakepath\` and the first file name. Assigning an empty string clears the list. A nonempty string raises `InvalidStateError`. Starling does not open local paths or provide a file picker.
 
@@ -381,7 +381,7 @@ The HTML parser pauses at each blocking script's end tag. The script sees only t
 
 Starling decodes explicit `text/html` HTTP responses as they arrive for top-level pages and script-enabled iframes. A blocking script can run before the response ends. Without a byte order mark or transport encoding, Starling waits for an encoding declaration, 1,024 bytes or 500 ms after the first bytes, whichever comes first. Frames with scripts disabled and responses that need MIME sniffing still buffer. First paint does not change `document.readyState`. The parser sets `interactive` only when it finishes.
 
-Buffered and streaming HTML use the same Big5, EUC-KR, EUC-JP, Shift_JIS and ISO-2022-JP decoders. Document-relative HTTP and HTTPS URLs use the document encoding for the query. GET forms and URL-encoded POST forms use the document encoding unless `accept-charset` selects another encoding. An unrecognized list falls back to UTF-8. Multipart and plain-text submissions still use UTF-8.
+Buffered and streaming HTML use the same Big5, EUC-KR, EUC-JP, Shift_JIS and ISO-2022-JP decoders. Document-relative HTTP and HTTPS URLs use the document encoding for the query. Forms use the document's output encoding unless `accept-charset` selects another encoding. An unrecognized list falls back to UTF-8. Multipart submissions encode field names, text values and file names. File contents keep their original bytes.
 
 GET forms replace the action URL's query for `http:`, `https:`, `file:` and `data:`. For a `data:` iframe, the query also forms part of the decoded document.
 
