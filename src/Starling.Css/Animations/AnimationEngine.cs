@@ -77,6 +77,10 @@ public sealed class AnimationEngine
     /// cancelled script animation changes what paints with no DOM mutation and nothing in flight.</summary>
     public int ScriptChangeVersion => Document.ChangeVersion;
 
+    /// <summary>Inputs to script geometry reads. Seeking or canceling can change
+    /// geometry at the same time and without a DOM mutation.</summary>
+    public (int Version, double? TimeMs) ScriptLayoutInputs => (Document.ChangeVersion, Document.Targets.Any() ? Document.Now : null);
+
     /// <summary>Total CSS animation instances across all elements; for tests.</summary>
     public int ActiveCount
     {

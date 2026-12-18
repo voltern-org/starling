@@ -349,6 +349,7 @@ public sealed class LayoutSession
         Version++;
         _laidOutWith = null;
         var missedChanges = document.StyleChangeDrains != _scriptBuild?.Drains;
+        var nowMs = _style.AnimationEngine.NowMs;
         var logComplete = QueryContainers.DrainStyleChanges(document, out var changes) && !missedChanges;
         var built = _scriptBuild;
         // Cleared until this layout completes: an aborted pass leaves the tree
@@ -372,7 +373,7 @@ public sealed class LayoutSession
                 && built.TopLayer.SequenceEqual(document.TopLayer)
                 && ResetRecount()
                 && RestyleChanged(changes, ruleChangeRoots, built.Styles)
-                && RecountIfNeeded(nowMs: null))
+                && RecountIfNeeded(nowMs))
             {
                 var scoped = scroll is not null && cachesWereCoherent;
                 RunLayout(measurer, viewport, abort, incremental: true, scrollSink: scoped ? _relaidScrollers : null);
@@ -380,7 +381,7 @@ public sealed class LayoutSession
                 {
                     if (VerifyAgainstFullRebuild)
                     {
-                        Verify(document, viewport, measurer, nowMs: null, abort);
+                        Verify(document, viewport, measurer, nowMs, abort);
                     }
 
                     if (scoped)
@@ -393,14 +394,14 @@ public sealed class LayoutSession
                     }
 
                     _scrollCachesCoherent = scroll is not null;
-                    _scriptBuild = built with { Drains = document.StyleChangeDrains };
+                    _scriptBuild = built with { Drains = document.StyleChangeDrains, Animations = _style.AnimationEngine.ScriptLayoutInputs };
                     return _root!;
                 }
 
                 ResetScrollQueue();
             }
 
-            var builtStyles = FullBuild(document, viewport, measurer, nowMs: null, abort);
+            var builtStyles = FullBuild(document, viewport, measurer, nowMs, abort);
             MeasureScroll(scroll, viewport);
             _scrollCachesCoherent = scroll is not null;
             if (QueryContainers.ConvergedSizes(document) is { } sizes)
@@ -408,6 +409,7 @@ public sealed class LayoutSession
                 _scriptBuild = new ScriptBuild(_style.CaptureRuleInputs(), sizes, _style.ContainerSizeLookup, measurer, _images.Version)
                 {
                     Drains = document.StyleChangeDrains,
+                    Animations = _style.AnimationEngine.ScriptLayoutInputs,
                     Styles = builtStyles,
                     Interaction = _style.InteractionContext,
                     TopLayer = [.. document.TopLayer],
@@ -1408,7 +1410,7 @@ public sealed class LayoutSession
 
         foreach (var element in elements)
         {
-            if (!HasAncestorIn(element, elements) && !RebuildWithin(element, styles, restyle: true, nowMs: null))
+            if (!HasAncestorIn(element, elements) && !RebuildWithin(element, styles, restyle: true, _style.AnimationEngine.NowMs))
             {
                 return false;
             }
@@ -1517,6 +1519,8 @@ public sealed class LayoutSession
         /// <summary>The style change log drain count after that layout.</summary>
         public required int Drains { get; init; }
 
+        public required (int Version, double? TimeMs) Animations { get; init; }
+
         /// <summary>The computed styles the tree holds, which a restyle
         /// updates in place.</summary>
         public required CascadeCache Styles { get; init; }
@@ -1531,6 +1535,7 @@ public sealed class LayoutSession
 
         public bool Holds(StyleEngine style, ITextMeasurer measurer, IImageResolver images)
             => ReferenceEquals(measurer, Measurer)
+                && style.AnimationEngine.ScriptLayoutInputs == Animations
                 && images.Version == ImageVersion
                 && ReferenceEquals(style.ContainerSizeLookup, ContainerLookup)
                 && StyleEngine.SameInteractionState(style.InteractionContext, Interaction)

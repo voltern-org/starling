@@ -1599,7 +1599,9 @@ internal sealed partial class BlockLayout
         var transferred = TransferredHeight(box, width, containerHeight, contentHeight);
         var contained = IntrinsicSizes.ContainedHeight(box);
         var natural = transferred ?? contained ?? contentHeight;
-        if (transferred is null && box.Style?.Get(PropertyId.Height) is CssCalcSize size)
+        // An unresolved percentage basis makes the whole height behave as
+        // auto. Only a keyword basis takes the measured size as its input.
+        if (transferred is null && box.Style?.Get(PropertyId.Height) is CssCalcSize { SizingBasis: CssKeyword } size)
         {
             natural = ApplySize(box, size, natural, containerHeight, horizontal: false);
         }
@@ -1672,7 +1674,7 @@ internal sealed partial class BlockLayout
         }
 
         var transferred = IntrinsicSizes.RatioContentHeight(child, usedWidth, ratio);
-        if (child.Style?.Get(PropertyId.Height) is CssCalcSize size)
+        if (child.Style?.Get(PropertyId.Height) is CssCalcSize { SizingBasis: CssKeyword } size)
         {
             transferred = ApplySize(child, size, transferred, containerHeight, horizontal: false);
         }

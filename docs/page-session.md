@@ -649,7 +649,9 @@ A declaration must match its property's grammar, or the engine drops it and an e
 
 Block, image and flex layout resolve `calc-size()` against automatic and intrinsic sizes. A percentage in the calculation contributes zero when its basis is indefinite. Out-of-flow sizing remains incomplete.
 
-Compatible `calc-size()` values interpolate their calculations against a common basis. The inherited `interpolate-size: allow-keywords` lets a length or percentage interpolate with a sizing keyword. The default is `numeric-only`. Individual keyframes support `animation-composition`. Animated width and height can still return a stale used size.
+Compatible `calc-size()` values interpolate their calculations against a common basis. The inherited `interpolate-size: allow-keywords` lets a length or percentage interpolate with a sizing keyword. The default is `numeric-only`. Individual keyframes support `animation-composition`.
+
+Script reads of geometry and used sizes sample animations at the document clock time, including before the first paint. Seeking or canceling an animation invalidates the previous layout even when the DOM has not changed.
 
 These properties parse and compute but do not change layout or paint: `accent-color`, `anchor-name`, `anchor-scope`, `animation-composition`, `animation-range-start`, `animation-range-end`, `animation-timeline`, `baseline-source`, `color-scheme`, `contain-intrinsic-block-size`, `contain-intrinsic-inline-size`, `hyphens`, `line-break`, `mask-clip`, `mask-composite`, `mask-origin`, `overflow-clip-margin`, `position-anchor`, `position-area`, `quotes`, `scroll-behavior`, the `scroll-margin-*` and `scroll-padding-*` longhands, `scroll-snap-align`, `scroll-snap-stop`, `scroll-snap-type`, `scroll-timeline-*`, `scrollbar-gutter`, `shape-image-threshold`, `text-align-last`, `text-underline-position`, `timeline-scope`, `transition-behavior` and `view-timeline-*`.
 

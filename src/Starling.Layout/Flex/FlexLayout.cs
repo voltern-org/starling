@@ -183,7 +183,11 @@ internal sealed class FlexLayout
         // is definite — with `height: auto` the container grows to fit, so
         // nothing ever overflows onto a second line. Lines stack along the
         // cross axis (downward for rows, rightward for columns).
-        var lines = BreakIntoLines(items, props, mainSize, mainIsDefinite);
+        // A second pass distributes the calculated height among the items.
+        // The auto basis was indefinite when collecting lines (Flexbox §9.2).
+        var calculatedAutoColumn = !props.Axes.MainIsHorizontal
+            && container.Style?.Get(PropertyId.Height) is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" } };
+        var lines = BreakIntoLines(items, props, mainSize, mainIsDefinite && !calculatedAutoColumn);
 
         // ---- step 4: measure each line — main-axis distribution plus each
         // item's hypothetical cross size; the line's natural cross size is

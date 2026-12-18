@@ -517,7 +517,8 @@ public sealed partial class StarlingEngine
                 }
 
                 var (width, height) = Viewport();
-                return new HeldLayoutInputs(ScriptChangeVersion: 0, TimeMs: null, _images.Version, _webFonts.Version,
+                var (version, time) = Css.Animations.AnimationTimeline.For(Document).Animations.ScriptLayoutInputs;
+                return new HeldLayoutInputs(version, time, _images.Version, _webFonts.Version,
                     new FrameLayoutInputs(width, height, Document.StyleSheetVersion, Volatile.Read(ref _loadedCount)));
             }
 

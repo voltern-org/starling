@@ -86,7 +86,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // layout was made.
     private Func<BlockBox, bool>? _relayoutValues;
     private int _laidOutOutsideValues;
-    // The inputs besides the DOM that the held layout read; null before a page adopts the host.
+    // The inputs besides the DOM that the held layout read.
     private Func<HeldLayoutInputs>? _heldInputs;
     private HeldLayoutInputs _laidOutInputs;
     // Counts the layouts the host has held, for GeometryVersion.
@@ -154,7 +154,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// </summary>
     /// <remarks><paramref name="frames"/> lays out the documents that the document's frame elements show, for
     /// script in their windows; null gives those windows no layout. <paramref name="heldInputs"/> returns the
-    /// inputs besides the DOM that <paramref name="relayout"/> reads; null for a host that a page adopts later.</remarks>
+    /// inputs besides the DOM that <paramref name="relayout"/> reads; defaults to the document timeline.</remarks>
     public BoxLayoutHost(Document document, Func<string?, (BlockBox Root, StyleEngine Style)> relayout,
         Func<StyleEngine>? cascadeOnlyBuilder = null,
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null,
@@ -169,7 +169,11 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _relayout = relayout;
         _cascadeOnlyBuilder = cascadeOnlyBuilder;
         _frames = frames;
-        _heldInputs = heldInputs;
+        _heldInputs = heldInputs ?? (() =>
+        {
+            var (version, time) = AnimationTimeline.For(document).Animations.ScriptLayoutInputs;
+            return new HeldLayoutInputs(version, time, 0, 0);
+        });
         _laidOutVersion = document.LayoutInvalidationVersion;
         _laidOut = false;
         HtmlFocus.SetRevealer(document, RevealFocused);
