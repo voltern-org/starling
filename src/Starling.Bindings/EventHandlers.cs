@@ -193,10 +193,10 @@ internal static class EventHandlers
             ? CurrentValue(type, handler)
             : JsValue.Null;
 
-    /// <summary>The IDL attribute setter. A non-callable value sets null.</summary>
+    /// <summary>Web IDL [LegacyTreatNonObjectAsNull] preserves objects even when they are not callable.</summary>
     public static void Set(JsRealm realm, EventTarget host, string type, JsValue value, bool onWindow)
     {
-        if (!AbstractOperations.IsCallable(value))
+        if (!value.IsObject)
         {
             Deactivate(host, type);
             return;
@@ -332,7 +332,7 @@ internal static class EventHandlers
         }
 
         var callback = CurrentValue(type, handler);
-        if (!callback.IsObject)
+        if (!AbstractOperations.IsCallable(callback))
         {
             return;
         }

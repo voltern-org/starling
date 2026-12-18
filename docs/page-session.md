@@ -409,6 +409,8 @@ Dedicated and shared workers can create dedicated workers. Each child resolves r
 
 `new SharedWorker(url, options)` connects windows in the same session and storage partition to one worker per URL and name. Each connection has its own `port`. The worker receives that port in a `connect` event. A type, credentials, secure context or `extendedLifetime` mismatch fires `error` at the new connection. The worker ends when the last owner leaves. Starling does not extend its lifetime beyond that point or route shared worker fetches through service workers.
 
+Event handler properties such as `port.onmessage` retain objects but invoke only functions. To use an object with a `handleEvent` method, pass it to `addEventListener`.
+
 A worker script must be same-origin with the page, or be a `data:` URL or a same-origin `blob:` URL. The constructor resolves a `blob:` URL at once, so revoking it right after `new Worker()` is safe. An HTTP response must have a JavaScript MIME type. `importScripts()` and module imports always need one. A module worker's graph loads on the worker's event loop. Messages the page posts meanwhile wait until the worker's script has run, and the worker handles messages while a top-level `await` waits.
 
 Module workers use the constructor's `credentials` option for the entry script, static imports and dynamic imports. The default is `same-origin`. Classic workers ignore this option. If an opaque script throws during `importScripts()`, the caller receives `NetworkError` instead of the script's exception.
