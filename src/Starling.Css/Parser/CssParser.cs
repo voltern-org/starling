@@ -8,8 +8,14 @@ public sealed class CssParser
 {
     private readonly IReadOnlyList<CssToken> _tokens;
     private readonly string _source;
+    // The consumers of the parsed tree recurse into it. Past this depth a
+    // block or function stays a run of tokens, and a rule has no contents.
+    private const int MaxNestingDepth = 128;
+
     private int _position;
     private int _declarationCount;
+    private int _blockDepth;
+    private int _ruleDepth;
 
     public CssParser(string source)
         : this(source, CssTokenizer.TokenizeWithOffsets(source))
@@ -209,6 +215,22 @@ public sealed class CssParser
         }
 
         _position++;
+        if (_ruleDepth == MaxNestingDepth)
+        {
+            SkipBlockContents();
+            ConsumeIf(CssTokenType.RightBrace);
+            return new AtRule(name, prelude, [], []) { HasBlock = true };
+        }
+
+        _ruleDepth++;
+        var rule = ConsumeAtRuleBlock(name, prelude, context);
+        _ruleDepth--;
+        return rule;
+    }
+
+    // The at-rule whose `{` was consumed, through its `}`.
+    private AtRule ConsumeAtRuleBlock(string name, List<CssComponentValue> prelude, RuleContext context)
+    {
         // @font-face (CSS Fonts 3 §4), @counter-style (CSS Counter Styles 3
         // §3) and @property (CSS Properties & Values API 1 §2) all hold a
         // declaration list (their "descriptors") rather than nested rules.
@@ -331,9 +353,42 @@ public sealed class CssParser
         }
 
         _position++;
+        if (_ruleDepth == MaxNestingDepth)
+        {
+            SkipBlockContents();
+            ConsumeIf(CssTokenType.RightBrace);
+            return new StyleRule(prelude, [], null) { IsNestedDeclarations = false };
+        }
+
+        _ruleDepth++;
         var (declarations, nested) = ParseDeclarationsAndNested(allowNesting: true);
+        _ruleDepth--;
         ConsumeIf(CssTokenType.RightBrace);
         return new StyleRule(prelude, declarations, nested.Count == 0 ? null : nested) { IsNestedDeclarations = false };
+    }
+
+    // Moves to the `}` that ends the block whose `{` was consumed, or to the end of the input.
+    private void SkipBlockContents()
+    {
+        var open = 0;
+        while (!IsEnd)
+        {
+            if (Current.Type is CssTokenType.LeftBrace or CssTokenType.LeftParen or CssTokenType.LeftSquare or CssTokenType.Function)
+            {
+                open++;
+            }
+            else if (Current.Type is CssTokenType.RightBrace or CssTokenType.RightParen or CssTokenType.RightSquare)
+            {
+                if (open == 0 && Current.Type == CssTokenType.RightBrace)
+                {
+                    return;
+                }
+
+                open = Math.Max(0, open - 1);
+            }
+
+            _position++;
+        }
     }
 
     private CssDeclaration ConsumeDeclaration()
@@ -414,7 +469,11 @@ public sealed class CssParser
         params CssTokenType[] terminators)
     {
         var values = new List<CssComponentValue>();
-        while (!IsEnd && !terminators.Contains(Current.Type))
+
+        // The brackets that are open in a run of tokens at the depth limit.
+        // A terminator inside them does not end the list.
+        var openInRun = 0;
+        while (!IsEnd && (openInRun > 0 || !terminators.Contains(Current.Type)))
         {
             if (!preserveWhitespace && Current.Type == CssTokenType.Whitespace)
             {
@@ -422,7 +481,22 @@ public sealed class CssParser
                 continue;
             }
 
-            values.Add(ConsumeComponentValue());
+            if (_blockDepth < MaxNestingDepth)
+            {
+                values.Add(ConsumeComponentValue());
+                continue;
+            }
+
+            if (Current.Type is CssTokenType.LeftBrace or CssTokenType.LeftParen or CssTokenType.LeftSquare or CssTokenType.Function)
+            {
+                openInRun++;
+            }
+            else if (openInRun > 0 && Current.Type is CssTokenType.RightBrace or CssTokenType.RightParen or CssTokenType.RightSquare)
+            {
+                openInRun--;
+            }
+
+            values.Add(new CssTokenValue(Consume()));
         }
 
         return values;
@@ -447,10 +521,12 @@ public sealed class CssParser
     {
         var start = Consume().Type;
         var end = MatchingEnd(start);
+        _blockDepth++;
         var values = ConsumeComponentValuesUntil(
             preserveWhitespace: true,
             end,
             CssTokenType.Eof);
+        _blockDepth--;
         ConsumeIf(end);
         return new CssSimpleBlock(start, values);
     }
@@ -458,10 +534,12 @@ public sealed class CssParser
     private CssFunction ConsumeFunction()
     {
         var name = Consume().Value;
+        _blockDepth++;
         var values = ConsumeComponentValuesUntil(
             preserveWhitespace: true,
             CssTokenType.RightParen,
             CssTokenType.Eof);
+        _blockDepth--;
         ConsumeIf(CssTokenType.RightParen);
         return new CssFunction(name, values);
     }
