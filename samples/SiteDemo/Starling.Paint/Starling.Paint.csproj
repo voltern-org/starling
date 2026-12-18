@@ -11,7 +11,8 @@
     <EngineSource>$(MSBuildThisFileDirectory)../../../src/</EngineSource>
     <SixLaborsLicenseFile>$(MSBuildThisFileDirectory)../../../sixlabors.lic</SixLaborsLicenseFile>
     <DefineConstants>$(DefineConstants);STARLING_CPU_ONLY</DefineConstants>
-    <EngineExclude>$(EngineSource)Starling.Paint/Backend/ImageSharp/ImageSharpBackend.WebGpu.cs;$(EngineSource)**/obj/**;$(EngineSource)**/bin/**</EngineExclude>
+    <!-- The demo draws pages and plays no media, so it leaves out the decoders that need NLayer and Mediana. -->
+    <EngineExclude>$(EngineSource)Starling.Paint/Backend/ImageSharp/ImageSharpBackend.WebGpu.cs;$(EngineSource)Starling.Codecs/Mp3Decoder.cs;$(EngineSource)Starling.Codecs/Mp3StreamDecoder.cs;$(EngineSource)Starling.Codecs/ContainerMediaDecoder.cs;$(EngineSource)**/obj/**;$(EngineSource)**/bin/**</EngineExclude>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(EngineSource)Starling.Common/**/*.cs" Exclude="$(EngineExclude)" LinkBase="Starling.Common" />

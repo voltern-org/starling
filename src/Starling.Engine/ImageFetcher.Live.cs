@@ -312,6 +312,21 @@ internal sealed partial class ImageFetcher
             return bases;
         }
 
+        // Leave errors, synchronous data URLs and event dispatch to Pump. RunUpdate consumes the
+        // generation, so the queued update only starts another request if the source changes.
+        public void StartNetworkImages()
+        {
+            foreach (var image in _scheduled)
+            {
+                if (!IsLazy(image) && SelectSource(image) is { } source
+                    && ResolveUrl(source.Url) is { IsHttp: true } or { IsHttps: true }
+                    && HtmlImageElements.RunUpdate(image, _environment) is ImageUpdate.Fetch fetch)
+                {
+                    Start(fetch);
+                }
+            }
+        }
+
         private bool RunScheduled(Action<Element, string> fire)
         {
             var changed = false;

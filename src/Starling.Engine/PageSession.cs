@@ -50,7 +50,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private NavigationResult? _unreportedNavigation;
     // On the wall clock, the settle of the shown document; null before the first page and on a manual clock.
     private DocumentSettle? _settle;
-    // A loop turn ran page work and left the layout to the next host call, which may be the only one that reads it.
+    // A loop turn left layout to the next host call that needs geometry.
     private bool _layoutPending;
     // The failure of a loop turn, until the next host call throws it. The loop rests meanwhile.
     private ExceptionDispatchInfo? _loopFault;
@@ -180,6 +180,7 @@ public sealed partial class PageSession : IAsyncDisposable
             LoggerFactory = _diagnostics,
             Languages = _options.Languages,
             Transport = _options.HttpTransport,
+            SharePageConnections = true,
         };
         _http = new StarlingHttpClient(httpOptions) { HttpCachePersistence = _options.HttpCachePersistence };
         _keepalive = new Starling.Net.Fetch.KeepaliveFetches(_http);
@@ -227,7 +228,16 @@ public sealed partial class PageSession : IAsyncDisposable
         => NavigatingAsync(() => LoadAsync(_history.Fork(), DocumentContent.Fetched.Instance, userActivation: true, ct), ct);
 
     public Task<PageState> GetStateAsync(CancellationToken ct = default)
-        => ReadAsync(State, ct);
+        => WithGateAsync(() =>
+        {
+            // Only hit testing and clamping a nonzero scroll offset need fresh geometry.
+            if (_lastPointerHit is not null || _page?.ScrollState.Root is { OffsetX: not 0 } or { OffsetY: not 0 })
+            {
+                FlushPendingLayout();
+            }
+
+            return Task.FromResult(State());
+        }, ct);
 
     /// <summary>Completes once the shown page's load has settled, and that of each document the page navigates to
     /// meanwhile, without animation frames. Cancelling <paramref name="ct"/> stops a load that has not fired
@@ -294,7 +304,7 @@ public sealed partial class PageSession : IAsyncDisposable
         using var stopOnCancel = ct.Register(StopUnlessLoadFired);
         for (var documents = 0; ; documents++)
         {
-            var settle = await RunAsync(() => Task.FromResult(_settle), ct).ConfigureAwait(false);
+            var settle = await WithGateAsync(() => Task.FromResult(_settle), ct).ConfigureAwait(false);
             if (settle is not null && !settle.Done.IsCompleted)
             {
                 var untilLimit = Stopwatch.GetElapsedTime(settle.CommittedAt, Stopwatch.GetTimestamp());
@@ -309,8 +319,9 @@ public sealed partial class PageSession : IAsyncDisposable
 
                 if (!settle.Done.IsCompleted)
                 {
-                    await RunAsync(async () =>
+                    await WithGateAsync(async () =>
                     {
+                        FlushPendingLayout();
                         if (ReferenceEquals(_settle, settle))
                         {
                             await StepLoadAsync(budget: null).ConfigureAwait(false);
@@ -1202,7 +1213,11 @@ public sealed partial class PageSession : IAsyncDisposable
         => ReadAsync(() => (RequirePage().Scripting?.FrameWindowCount ?? 0, RequirePage().Images.FrameCount), ct);
 
     private Task<T> ReadAsync<T>(Func<T> work, CancellationToken ct)
-        => RunAsync(() => Task.FromResult(work()), ct);
+        => WithGateAsync(() =>
+        {
+            FlushPendingLayout();
+            return Task.FromResult(work());
+        }, ct);
 
     // A call that can run page script. It then loads the documents the page navigated to.
     private Task<PageState> StateAsync(Func<PageState> work, CancellationToken ct)
@@ -1270,8 +1285,9 @@ public sealed partial class PageSession : IAsyncDisposable
     // A host call that can run page work. A load waiting for page tasks gets a turn after it, as the tasks the call
     // ran may be what it waits for.
     private Task<T> RunPumpingAsync<T>(Func<Task<T>> work, CancellationToken ct)
-        => RunAsync(async () =>
+        => WithGateAsync(async () =>
         {
+            FlushPendingLayout();
             try
             {
                 return await work().ConfigureAwait(false);
@@ -1285,7 +1301,19 @@ public sealed partial class PageSession : IAsyncDisposable
             }
         }, ct);
 
-    private async Task<T> RunAsync<T>(Func<Task<T>> work, CancellationToken ct)
+    private void FlushPendingLayout()
+    {
+        if (_layoutPending)
+        {
+            _layoutPending = false;
+            if (_page is { HasLayout: true })
+            {
+                RelayoutIfNeeded();
+            }
+        }
+    }
+
+    private async Task<T> WithGateAsync<T>(Func<Task<T>> work, CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         var previous = PageSessionDiagnostics.Current.Value;
@@ -1299,15 +1327,6 @@ public sealed partial class PageSession : IAsyncDisposable
             {
                 _loopFault = null;
                 fault.Throw();
-            }
-
-            if (_layoutPending)
-            {
-                _layoutPending = false;
-                if (_page is { HasLayout: true })
-                {
-                    RelayoutIfNeeded();
-                }
             }
 
             return await work().ConfigureAwait(false);

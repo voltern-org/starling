@@ -22,6 +22,10 @@ const fmt = (ms) => `${ms.toFixed(1)} ms`;
 const DESKTOP = 1280;
 const PHONE = 390;
 const MIN_VIEWPORT = 320;
+// The pages this frame shows, counting the outer one; the innermost page shows an empty frame.
+const LEVELS = 3;
+// Marks this frame's canvas in the drawn copy so the engine can say where it put it.
+const FRAME_ID = "starling-hero-frame";
 
 let engine = null;
 let sheets = [];
@@ -31,7 +35,29 @@ let scrollY = 0;
 let layoutStale = true;
 let frameQueued = false;
 let paints = 0;
-let nested = false;
+// Where each page on the canvas draws its frame, outermost first, as fractions of the
+// image that holds it. One entry per page, so its length is the nesting depth.
+let frames = [];
+// The drawn copy's frame from the last load, in CSS pixels, and the frames inside it.
+let frameBox = null;
+let innerFrames = [];
+// Loads in a row at the current canvas size, and the timer for the next one.
+let steadyLoads = 0;
+let settle = 0;
+
+// The part of an image that `b` names inside the part `a` names.
+const compose = (a, b) => ({ x: a.x + b.x * a.w, y: a.y + b.y * a.h, w: a.w * b.w, h: a.h * b.h });
+
+// Makes a part of an image transparent, so it shows as an empty frame.
+const clear = ({ data, width, height }, r) => {
+  const left = Math.max(0, Math.floor(r.x * width));
+  const right = Math.min(width, Math.ceil((r.x + r.w) * width));
+  const top = Math.max(0, Math.floor(r.y * height));
+  const bottom = Math.min(height, Math.ceil((r.y + r.h) * height));
+  for (let y = top; y < bottom && left < right; y++) {
+    data.fill(0, (y * width + left) * 4, (y * width + right) * 4);
+  }
+};
 
 // A drawn page is its own running state, so the bar names a state only while there is none.
 const setState = (name, text) => {
@@ -61,7 +87,8 @@ const geometry = () => {
 
 // The document Starling draws: this page as it is now, with its style sheets
 // inline and each canvas carrying its current pixels as a background image.
-const snapshot = () => {
+// This frame's own canvas carries `inner` or stays empty.
+const snapshot = (inner) => {
   const liveCanvases = [...document.querySelectorAll("canvas")];
   const copy = document.documentElement.cloneNode(true);
   // The Inspect overlay is positioned for this window's layout, not for the drawn viewport's.
@@ -75,12 +102,19 @@ const snapshot = () => {
   copy.querySelector(".live-frame").style.width = "";
   copy.querySelectorAll("canvas").forEach((node, index) => {
     const live = liveCanvases[index];
-    if (!live || live.width === 0 || live.height === 0) {
-      return;
-    }
-    const pixels = live.getContext("2d").getImageData(0, 0, live.width, live.height);
     const url = `canvas:${index}`;
-    engine.addPixels(url, new Uint8Array(pixels.data.buffer), live.width, live.height);
+    if (live === canvas) {
+      node.id = FRAME_ID;
+      if (inner === null) {
+        return;
+      }
+      engine.addPixels(url, inner.rgba, inner.width, inner.height);
+    } else if (!live || live.width === 0 || live.height === 0) {
+      return;
+    } else {
+      const pixels = live.getContext("2d").getImageData(0, 0, live.width, live.height);
+      engine.addPixels(url, new Uint8Array(pixels.data.buffer), live.width, live.height);
+    }
     node.style.backgroundImage = `url("${url}")`;
     node.style.backgroundSize = "100% 100%";
   });
@@ -100,11 +134,26 @@ const draw = () => {
   }
 
   try {
-    if (claim(me) || layoutStale) {
-      const markup = snapshot();
+    const reload = claim(me) || layoutStale;
+    let inner = null;
+    if (reload) {
+      // Each load puts what this frame shows inside the drawn copy of this frame, one
+      // page deeper. At LEVELS pages it first clears the innermost page, so the depth stays there.
+      innerFrames = [];
+      if (frames.length > 0) {
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+        if (frames.length >= LEVELS) {
+          clear(pixels, frames.slice(0, LEVELS - 1).reduce(compose));
+        }
+        inner = { rgba: new Uint8Array(pixels.data.buffer), width: canvas.width, height: canvas.height };
+        innerFrames = frames.slice(0, LEVELS - 1);
+      }
+      const markup = snapshot(inner);
       const began = performance.now();
       documentHeight = engine.load(markup, viewportWidth, viewportHeight);
       readout.load.textContent = fmt(performance.now() - began);
+      const box = engine.boxRect(FRAME_ID);
+      frameBox = box.length === 4 ? box : null;
       layoutStale = false;
     }
 
@@ -123,6 +172,22 @@ const draw = () => {
     readout.start.textContent = fmt(startMs);
     readout.bitmap.textContent = `${pixelWidth} × ${pixelHeight}`;
     readout.paints.textContent = String(++paints);
+    frames = frameBox === null ? [] : [{
+      x: frameBox[0] / viewportWidth,
+      y: (frameBox[1] - scrollY) / viewportHeight,
+      w: frameBox[2] / viewportWidth,
+      h: frameBox[3] / viewportHeight,
+    }, ...innerFrames];
+    if (reload) {
+      // An inner image from a canvas of another size is stretched to fit. Loading again once
+      // the size settles redraws every nested page at this size.
+      const sameSize = inner !== null && inner.width === pixelWidth && inner.height === pixelHeight;
+      steadyLoads = sameSize ? steadyLoads + 1 : 1;
+      clearTimeout(settle);
+      if (frameBox !== null && steadyLoads < LEVELS) {
+        settle = setTimeout(relayout, 400);
+      }
+    }
 
     bar.hidden = limit === 0;
     thumb.style.height = `${Math.max(8, (viewportHeight / documentHeight) * 100)}%`;
@@ -131,12 +196,6 @@ const draw = () => {
     bar.setAttribute("aria-valuenow", String(Math.round(scrollY)));
     status.hidden = true;
     setState("running", "");
-
-    // The first frame held an empty frame for itself. One more pass draws this frame inside it.
-    if (!nested) {
-      nested = true;
-      setTimeout(relayout, 400);
-    }
   } catch (error) {
     fail(error);
   }

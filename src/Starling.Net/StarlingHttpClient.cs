@@ -67,8 +67,13 @@ public sealed partial class StarlingHttpClient : IDisposable
         }
 
         _connector = new SecureConnector(options.AlpnProtocols);
+        var sockets = CreateSockets(options, _connector);
+        _handler = options.SharePageConnections ? new PageConnections(sockets) : sockets;
+        _http = CreateClient(_handler, ownsHandler: true);
+    }
 
-        _handler = new SocketsHttpHandler
+    private static SocketsHttpHandler CreateSockets(StarlingHttpClientOptions options, SecureConnector connector) =>
+        new()
         {
             // Browser policy lives above the transport — the engine follows
             // redirects, our jar drives cookies. Let .NET only decompress.
@@ -81,12 +86,9 @@ public sealed partial class StarlingHttpClient : IDisposable
             // Chromium's stream receive window. Cloudflare challenges the SETTINGS
             // frame that the handler sends with its default window of 65535.
             InitialHttp2StreamWindowSize = 6 * 1024 * 1024,
-            ConnectCallback = _connector.ConnectAsync,
+            ConnectCallback = connector.ConnectAsync,
             PlaintextStreamFilter = Http10PersistenceStream.Filter,
         };
-
-        _http = CreateClient(_handler, ownsHandler: true);
-    }
 
     // A realm cancels its requests and sockets on unload. Its document owns the connection pool.
     internal StarlingHttpClient? CreateRequestScope(StarlingHttpClientOptions options)
@@ -615,6 +617,8 @@ public sealed partial class StarlingHttpClient : IDisposable
 
 public sealed class StarlingHttpClientOptions
 {
+    internal bool SharePageConnections { get; init; }
+
     /// <summary>
     /// Browser-identifying User-Agent presented on every request. Many sites
     /// (notably google.com) sniff this and serve a degraded, JS-free page to any

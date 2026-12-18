@@ -74,7 +74,13 @@ public sealed partial class StarlingHttpClient
         return body.IsErr
             ? Result<SubresourceResponse, FetchFailure>.Err(body.Error)
             : Result<SubresourceResponse, FetchFailure>.Ok(
-                new SubresourceResponse(response.Type, response.Status, response.Headers.GetFirst("Content-Type"), body.Value, run.InternalUrl));
+                new SubresourceResponse(response.Type, response.Status, response.Headers.GetFirst("Content-Type"), body.Value, run.InternalUrl)
+                {
+                    PublicImage = request.Metadata.Destination == Csp.RequestDestination.Image && response.Type == ResponseType.Basic
+                        && run.InternalUrl.IsHttps && response.Headers.Get("Cache-Control") is { } control
+                        && System.Net.Http.Headers.CacheControlHeaderValue.TryParse(control, out var directives)
+                        && directives is { Public: true, Private: false, NoStore: false },
+                });
     }
 
     /// <summary>
@@ -451,7 +457,7 @@ public sealed partial class StarlingHttpClient
                         return Blocked("No matching HTTP cache entry.");
                     }
 
-                    var sent = await client.SendStreamAsync(hop, CredentialsIncluded, ct).ConfigureAwait(false);
+                    var sent = await client.SendStreamAsync(hop, partition, CredentialsIncluded, ct).ConfigureAwait(false);
                     if (sent.IsOk && lookup.ConflictsWith(sent.Value))
                     {
                         // A different entity tag cannot identify the stored body (RFC 9111 §4.3.4).
@@ -459,7 +465,7 @@ public sealed partial class StarlingHttpClient
                         hop.Headers.RemoveAll("If-None-Match");
                         hop.Headers.RemoveAll("If-Modified-Since");
                         lookup = lookup with { Validator = null };
-                        sent = await client.SendStreamAsync(hop, CredentialsIncluded, ct).ConfigureAwait(false);
+                        sent = await client.SendStreamAsync(hop, partition, CredentialsIncluded, ct).ConfigureAwait(false);
                     }
 
                     if (sent.IsErr)
