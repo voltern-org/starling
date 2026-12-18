@@ -1037,12 +1037,16 @@ public abstract class Node : EventTarget
         // changing the children of one, replaces its sheet.
         if (this is Element { LocalName: "style" } styleParent)
         {
-            HtmlStyleElements.ChildrenChanged(styleParent);
+            HtmlStyleElements.Update(styleParent);
         }
 
         if (child.IsConnectedToDocument && (IsStyleElement(this) || HoldsStyleElement(child)))
         {
             (OwnerDocument ?? this as Document)?.NotifyStyleSheetsChanged();
+            if (child is Element insertedRoot)
+            {
+                UpdateStyleBlocks(insertedRoot);
+            }
         }
 
         var childAffectsLayout = !NeverRenders(child) && !NeverRenders(this);
@@ -1280,7 +1284,7 @@ public abstract class Node : EventTarget
 
         if (parent is Element { LocalName: "style" } styleParent)
         {
-            HtmlStyleElements.ChildrenChanged(styleParent);
+            HtmlStyleElements.Update(styleParent);
         }
 
         if (removesSheet)
@@ -1587,6 +1591,20 @@ public abstract class Node : EventTarget
     public IEnumerable<Element> DescendantElements() => Descendants().OfType<Element>();
 
     internal static bool IsStyleElement(Node? node) => node is Element { LocalName: "style" };
+
+    // CSSOM §6.3 "add a CSS style sheet": the sheets of inserted style
+    // elements are added in tree order, so the first title among them can
+    // name the preferred style sheet set.
+    private static void UpdateStyleBlocks(Element root)
+    {
+        for (Node? node = root; node is not null; node = node.NextInSubtree(root))
+        {
+            if (node is Element { LocalName: "style" } style)
+            {
+                HtmlStyleElements.Update(style);
+            }
+        }
+    }
 
     private static bool HoldsStyleElement(Node root)
     {

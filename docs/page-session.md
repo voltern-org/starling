@@ -691,7 +691,11 @@ Block fragments have separate border boxes. For example, a tall empty Grid or Fl
 
 A declaration must match its property's grammar, or the engine drops it and an earlier valid declaration wins. `@supports`, `CSS.supports`, `element.style.setProperty` and the CSSOM give the same answer: a rule's `style` holds only valid declarations, and `setProperty` or `cssText` with an invalid one leaves it out. `@font-face` and `@page` rules check their descriptors against the descriptor grammars, and `@page` also takes properties. Of the `-webkit-` names, only the legacy aliases in the [Compatibility Standard](https://compat.spec.whatwg.org/#css-simple-aliases) parse, with `-webkit-box-orient` and `-webkit-line-clamp`. The grammars come from the CSS specifications in the [webref snapshot](../testdata/webref/README.md). A value with `var()`, `env()` or `attr()` is checked after substitution. A CSS-wide keyword alone on a shorthand, such as `font: inherit` or `border: unset`, sets each of its longhands. `cross-fade()`, `element()`, `paint()`, `anchor()` and `anchor-size()` never match, because the engine does not draw or resolve them.
 
-Changing the child list of a `<style>` element replaces its sheet, even when the text stays the same. The new sheet loses script edits to the previous sheet. Keyframes ignore CSS Animations Level 1 properties except `animation-timing-function`. `CSS.escape()` requires one argument.
+The first titled, non-alternate sheet names the document's preferred style sheet set. Sheets with other titles start disabled. Removing `disabled` from an alternate stylesheet link explicitly enables the link. Starling does not read the `Default-Style` header or `<meta http-equiv="default-style">`.
+
+Inserting a `<style>` element or changing its child list or text replaces its sheet. The new sheet takes the current title and loses script edits to the previous sheet. A later title change alone leaves that sheet unchanged. The HTML parser waits for the complete style block before checking its title and text. SVG and XML parsing can still check partial text. A nonempty `type` other than `text/css` gives the element no sheet.
+
+Keyframes ignore CSS Animations Level 1 properties except `animation-timing-function`. `CSS.escape()` requires one argument.
 
 The CSSOM separates `font-family` names with a comma and a space. It omits quotes when the name forms a sequence of identifiers and cannot be mistaken for a keyword. The `@font-face` descriptor keeps its written form.
 

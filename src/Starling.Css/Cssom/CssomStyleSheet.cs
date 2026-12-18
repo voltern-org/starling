@@ -13,7 +13,14 @@ public sealed class CssomStyleSheet : IStyleSheet
     private readonly HashSet<Node> _adopters = [];
     private string _text;
     private bool _disabled;
+
+    // The title of a style element's sheet: the element's title at the style block update that the sheet is for.
+    private readonly string? _styleTitle;
+
+    // The preferred style sheet set name that the disabled flag last followed; null for a sheet outside the sets.
+    private string? _setName;
     private StyleSheet? _cascade;
+    private bool _cascadeDisabled;
 
     // The URL the sheet's relative URLs resolve against; null for the document's base URL.
     private readonly Starling.Url.Url? _baseUrl;
@@ -33,6 +40,7 @@ public sealed class CssomStyleSheet : IStyleSheet
         Href = href;
         OriginClean = originClean;
         _ownerMedia = ownerNode?.GetAttribute("media");
+        _styleTitle = ownerNode is { LocalName: "style" } ? HtmlStyleElements.BlockTitle(ownerNode) : null;
         Media = new CssomMediaList(_ownerMedia ?? parsed.Media ?? string.Empty, MarkChanged);
         Rules = new CssomRuleList(this, MarkChanged);
         foreach (var rule in parsed.Rules)
@@ -124,7 +132,34 @@ public sealed class CssomStyleSheet : IStyleSheet
     /// null for other sheets.</summary>
     public string? Href { get; }
 
-    public string? Title => null;
+    /// <summary>The title of the sheet, or null without one. A style
+    /// element's sheet keeps the <c>title</c> attribute that the element had
+    /// at its last style block update. A link's sheet follows the link's
+    /// attribute. An owner outside a document tree gives no title.</summary>
+    public string? Title => OwnerNode is { LocalName: "link" } link ? TitleAttribute(link) : _styleTitle;
+
+    private static string? TitleAttribute(Element owner) =>
+        owner.GetAttribute("title") is { Length: > 0 } title && owner.GetRootNode(default) is Document ? title : null;
+
+    /// <summary>CSSOM §6.3 "add a CSS style sheet" steps 3 to 5, for the
+    /// sheet of a style or link element. <paramref name="alternate"/> is the
+    /// sheet's alternate flag.</summary>
+    internal void AddToStyleSheetSets(bool alternate)
+    {
+        if (OwnerNode?.OwnerDocument is not { } document)
+        {
+            return;
+        }
+
+        var title = Title;
+        if (title is not null && !alternate)
+        {
+            document.OfferPreferredStyleSheetSet(title);
+        }
+
+        _setName = document.PreferredStyleSheetSetName;
+        _disabled = title is not null && !string.Equals(title, _setName, StringComparison.Ordinal);
+    }
 
     /// <summary>The media the sheet applies to. It starts as the owner
     /// element's <c>media</c> attribute or the constructor's media option.</summary>
@@ -136,13 +171,32 @@ public sealed class CssomStyleSheet : IStyleSheet
     /// <summary>The <c>@import</c> rule that imported this sheet, or null.</summary>
     public CssomImportRule? OwnerRule { get; }
 
-    /// <summary>A disabled sheet contributes no rules to the cascade.</summary>
+    /// <summary>A disabled sheet contributes no rules to the cascade. A
+    /// sheet with a title starts disabled when its title is not the
+    /// document's preferred style sheet set name (CSSOM §6.3). A change of
+    /// the title alone leaves the flag.</summary>
     public bool Disabled
     {
-        get => _disabled;
+        get
+        {
+            // CSSOM §6.3 "enable a CSS style sheet set" runs when the
+            // preferred name changes, and sets the flag of each titled sheet.
+            if (_setName is not null && OwnerNode?.OwnerDocument is { } document
+                && !string.Equals(_setName, document.PreferredStyleSheetSetName, StringComparison.Ordinal))
+            {
+                _setName = document.PreferredStyleSheetSetName;
+                if (Title is { } title)
+                {
+                    _disabled = !string.Equals(title, _setName, StringComparison.Ordinal);
+                }
+            }
+
+            return _disabled;
+        }
+
         set
         {
-            if (_disabled != value)
+            if (Disabled != value)
             {
                 _disabled = value;
                 MarkChanged();
@@ -178,15 +232,27 @@ public sealed class CssomStyleSheet : IStyleSheet
 
     /// <summary>The rules as the cascade reads them. Each CSSOM edit replaces
     /// this object.</summary>
-    public StyleSheet CascadeSheet => _cascade ??= new StyleSheet(
-        _text,
-        _disabled ? [] : [.. Rules.CascadeRules],
-        StyleOrigin.Author)
+    public StyleSheet CascadeSheet
     {
-        Media = Media.Length == 0 ? null : Media.MediaText,
-        BaseUrl = _baseUrl,
-        OwnerNode = OwnerNode,
-    };
+        get
+        {
+            // The disabled flag of a titled sheet follows the document's
+            // preferred style sheet set, which no edit of this sheet changes.
+            var disabled = Disabled;
+            if (_cascade is null || disabled != _cascadeDisabled)
+            {
+                _cascadeDisabled = disabled;
+                _cascade = new StyleSheet(_text, disabled ? [] : [.. Rules.CascadeRules], StyleOrigin.Author)
+                {
+                    Media = Media.Length == 0 ? null : Media.MediaText,
+                    BaseUrl = _baseUrl,
+                    OwnerNode = OwnerNode,
+                };
+            }
+
+            return _cascade;
+        }
+    }
 
     /// <summary>CSSOM §6.1.2 <c>insertRule</c>. Throws SyntaxError when
     /// <paramref name="rule"/> is not exactly one valid rule or is an

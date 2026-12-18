@@ -7,7 +7,7 @@ namespace Starling.Css.Cssom;
 
 public static class DocumentStyleSheets
 {
-    private sealed record ElementSheet(string Source, int ChildListVersion, CssomStyleSheet Sheet);
+    private sealed record ElementSheet(string Source, int BlockVersion, CssomStyleSheet Sheet);
 
     private static readonly ConditionalWeakTable<Element, ElementSheet> ElementSheets = new();
     private static readonly ConditionalWeakTable<Element, CssomStyleSheet> LinkSheets = new();
@@ -36,7 +36,9 @@ public static class DocumentStyleSheets
                 return;
             }
 
-            LinkSheets.AddOrUpdate(link, new CssomStyleSheet(parsed, link, href, originClean));
+            var sheet = new CssomStyleSheet(parsed, link, href, originClean);
+            LinkSheets.AddOrUpdate(link, sheet);
+            sheet.AddToStyleSheetSets(HtmlLinkElements.IsAlternateStyleSheet(link));
         }
 
         link.OwnerDocument?.NotifyStyleSheetsChanged();
@@ -98,6 +100,12 @@ public static class DocumentStyleSheets
                     return null;
                 }
 
+                // HTML "update a style block": a style of another type has no sheet.
+                if (!HtmlStyleElements.HasCssType(element))
+                {
+                    return null;
+                }
+
                 // TextContent allocates a new string on each read, so compare values.
                 var source = element.TextContent ?? string.Empty;
 
@@ -107,13 +115,15 @@ public static class DocumentStyleSheets
                     return null;
                 }
 
-                // HTML "update a style block" runs after each change of the child list, also one that keeps the text.
-                var version = HtmlStyleElements.ChildListVersion(element);
-                if (!ElementSheets.TryGetValue(element, out var entry) || entry.ChildListVersion != version
+                // HTML "update a style block" gives the element a new sheet, also when the text stays the same.
+                var version = HtmlStyleElements.BlockVersion(element);
+                if (!ElementSheets.TryGetValue(element, out var entry) || entry.BlockVersion != version
                     || !string.Equals(entry.Source, source, StringComparison.Ordinal))
                 {
                     entry = new(source, version, new CssomStyleSheet(CssParser.ParseStyleSheet(source, StyleOrigin.Author), element, href: null, originClean: true));
                     ElementSheets.AddOrUpdate(element, entry);
+                    // The style block update offered the title; this sets the sheet's disabled flag.
+                    entry.Sheet.AddToStyleSheetSets(alternate: false);
                 }
 
                 entry.Sheet.SyncOwnerMedia();

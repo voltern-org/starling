@@ -723,6 +723,12 @@ public class Element : Node
             {
                 d.NotifyStyleSheetsChanged();
             }
+
+            // HTML §4.6.7.2: removing the disabled attribute makes a link explicitly enabled.
+            if (attrName == "disabled" && LocalName == "link" && !ReferenceEquals(attribute.OwnerElement, this))
+            {
+                HtmlLinkElements.MarkExplicitlyEnabled(this);
+            }
             if (IsEventHandlerAttributeName(attribute))
             {
                 d.NoteEventHandlerAttribute(this, attribute.LocalName);

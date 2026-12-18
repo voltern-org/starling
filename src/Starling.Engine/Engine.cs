@@ -2931,7 +2931,7 @@ public sealed partial class StarlingEngine
             // HTML §4.12.2 — <noscript> content is inert when scripting is
             // enabled (always, in this engine); its fallback CSS must not
             // contribute fonts/backgrounds any more than it contributes rules.
-            if (HasNoscriptAncestor(styleElement))
+            if (HasNoscriptAncestor(styleElement) || !HtmlStyleElements.HasCssType(styleElement))
             {
                 continue;
             }

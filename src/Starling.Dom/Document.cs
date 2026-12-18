@@ -126,6 +126,23 @@ public sealed class Document : Node
     /// holds stale author rules.</summary>
     public int StyleSheetVersion { get; private set; }
 
+    /// <summary>CSSOM §6.3 preferred CSS style sheet set name: the title of
+    /// the first titled style sheet added to the document that is not an
+    /// alternate. Empty before such a sheet is added.</summary>
+    public string PreferredStyleSheetSetName { get; private set; } = string.Empty;
+
+    /// <summary>CSSOM §6.3 "add a CSS style sheet" step 3, for a sheet with
+    /// <paramref name="title"/> whose alternate flag is unset: the first
+    /// title names the preferred CSS style sheet set.</summary>
+    internal void OfferPreferredStyleSheetSet(string title)
+    {
+        if (title.Length != 0 && PreferredStyleSheetSetName.Length == 0)
+        {
+            PreferredStyleSheetSetName = title;
+            NotifyStyleSheetsChanged();
+        }
+    }
+
     /// <summary>Records a change to the rules this document's cascade reads.
     /// It also advances <see cref="MutationVersion"/> and
     /// <see cref="LayoutInvalidationVersion"/>, so cached layouts are

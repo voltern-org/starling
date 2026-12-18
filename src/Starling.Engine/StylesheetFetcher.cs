@@ -176,7 +176,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     /// resolves against the link's document base URL.</summary>
     internal StarlingUrl? TryGetSheetUrl(Element link)
     {
-        if (!IsStylesheetLink(link) || link.HasAttribute("disabled"))
+        if (!LinkResourceLoader.HasRelToken(link, "stylesheet") || link.HasAttribute("disabled"))
         {
             return null;
         }
@@ -194,26 +194,6 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         }
 
         return absolute;
-    }
-
-    private static bool IsStylesheetLink(Element link)
-    {
-        var rel = link.GetAttribute("rel");
-        if (string.IsNullOrWhiteSpace(rel))
-        {
-            return false;
-        }
-
-        // rel is a space-separated set of tokens per HTML spec; "stylesheet"
-        // anywhere in the set counts.
-        foreach (var token in rel.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (token.Equals("stylesheet", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-        return false;
     }
 
     internal sealed record LoadedLinkSheet(FetchedSheet Fetched, LoadedImports Imports);

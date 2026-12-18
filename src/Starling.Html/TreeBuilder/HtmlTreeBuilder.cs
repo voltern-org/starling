@@ -460,6 +460,13 @@ public sealed partial class HtmlTreeBuilder
             _dynamic?.NoteParserStyle(element);
         }
 
+        // HTML §4.2.6: the style block of a parsed style element updates when
+        // the parser pops the element, not when it inserts the empty element.
+        if (@namespace == HtmlNs && token.Name == "style")
+        {
+            HtmlStyleElements.BeginParsing(element);
+        }
+
         // A script of a parser whose fragment runs scripts is not connected at
         // its end tag. HTML "prepare the script element" then leaves it not
         // parser-inserted, with "force async" set: it runs when it is connected.

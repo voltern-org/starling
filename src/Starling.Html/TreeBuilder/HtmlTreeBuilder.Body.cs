@@ -561,7 +561,7 @@ public sealed partial class HtmlTreeBuilder
                         incomplete.ScriptAlreadyStarted = true;
                     }
 
-                    _openElements.Pop();
+                    FinishStyle(_openElements.Pop());
                 }
 
                 _mode = _originalMode;
@@ -572,6 +572,7 @@ public sealed partial class HtmlTreeBuilder
                 var popped = _openElements.Current;
                 _openElements.Pop();
                 _mode = _originalMode;
+                FinishStyle(popped);
                 if (popped is { Namespace: HtmlNs, LocalName: "script" })
                 {
                     // Trusted Types: the parser's text is the script's trusted text.
@@ -583,6 +584,14 @@ public sealed partial class HtmlTreeBuilder
                 }
 
                 return;
+        }
+    }
+
+    private static void FinishStyle(Element popped)
+    {
+        if (popped is { Namespace: HtmlNs, LocalName: "style" })
+        {
+            HtmlStyleElements.FinishParsing(popped);
         }
     }
 }
