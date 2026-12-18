@@ -112,22 +112,36 @@ internal static partial class DomParsingBindings
         return new ShadowRootSelection(serializable, roots);
     }
 
-    /// <summary>HTML §8.5.2 static <c>Document.parseHTMLUnsafe()</c>.
-    /// Generated extensions add no static operations, so this installs it on
-    /// the Document interface object.</summary>
-    internal static void InstallParseHtmlUnsafe(JsRealm realm)
+    /// <summary>HTML §8.5.2 static <c>Document.parseHTML()</c> and
+    /// <c>Document.parseHTMLUnsafe()</c>. Generated extensions add no static
+    /// operations, so this installs them on the Document interface object.</summary>
+    internal static void InstallParseHtml(JsRealm realm)
     {
         var documentInterface = IdlInterfaces.InterfaceObject(realm, "Document");
+        IdlInterfaces.Operation(realm, documentInterface, "parseHTML", 1, (_, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "Document", "parseHTML");
+            var html = IdlMarshal.ToDomString(realm, args[0]);
+            var options = HtmlParserOptions.FromSafe(realm, IdlMarshal.Argument(args, 1));
+            return ParsedDocument(realm, html, options.ParserSanitizer(realm, safe: true));
+        });
         IdlInterfaces.Operation(realm, documentInterface, "parseHTMLUnsafe", 1, (_, args) =>
         {
             IdlMarshal.RequireArguments(realm, args, 1, "Document", "parseHTMLUnsafe");
-            var html = TrustedTypeSinks.Html(realm, args[0], "Document parseHTMLUnsafe");
-            var document = Document.ParseHTMLUnsafe(html);
-
-            // A new Document's URL is about:blank. Its origin is that of the
-            // current global's associated Document.
-            WindowBinding.SetParsedDocumentUrl(document, "about:blank");
-            return JsValue.Object(DomWrappers.Wrap(realm, document));
+            var input = TrustedTypeSinks.ToHtmlInput(realm, args[0]);
+            var options = HtmlParserOptions.FromParseUnsafe(realm, IdlMarshal.Argument(args, 1));
+            var (html, compliant) = TrustedParserOptions.CompliantInput(realm, input, options, "Document parseHTMLUnsafe");
+            return ParsedDocument(realm, html, compliant.ParserSanitizer(realm, safe: false));
         });
+    }
+
+    private static JsValue ParsedDocument(JsRealm realm, string html, Html.Sanitization.ParserSanitizer? sanitizer)
+    {
+        var document = Document.ParseHTML(html, sanitizer);
+
+        // A new Document's URL is about:blank. Its origin is that of the
+        // current global's associated Document.
+        WindowBinding.SetParsedDocumentUrl(document, "about:blank");
+        return JsValue.Object(DomWrappers.Wrap(realm, document));
     }
 }

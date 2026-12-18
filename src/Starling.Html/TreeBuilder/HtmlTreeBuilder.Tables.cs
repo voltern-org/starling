@@ -114,13 +114,17 @@ public sealed partial class HtmlTreeBuilder
                 }
                 break; // anything else.
             case StartTagToken { Name: "form" } start:
-                if (_openElements.ContainsNamed("template") || _formElement is not null)
+                if (_formElement is not null && !IsParsingTemplateContents)
                 {
                     return;
                 }
                 {
                     var form = InsertHtmlElement(start);
-                    _formElement = form;
+                    if (!IsParsingTemplateContents)
+                    {
+                        _formElement = form;
+                    }
+
                     _openElements.Pop();
                 }
                 return;

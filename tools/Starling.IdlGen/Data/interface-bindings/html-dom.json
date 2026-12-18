@@ -42,7 +42,7 @@
   "escapeHatches": [
     "Document.body",
     "Node.baseURI", "Document.createElement", "Document.createElementNS", "Document.createAttributeNS", "Document.importNode", "Document.createEvent", "Document.URL", "Document.documentURI", "Document.domain", "Document.referrer", "Document.location", "Document.defaultView", "Document.styleSheets", "Document.getAnimations", "Document.getElementsByName", "Document.scrollingElement", "Document.elementFromPoint", "Document.elementsFromPoint", "Document.all", "Document.clear", "Document.captureEvents", "Document.releaseEvents", "Document.execCommand", "Document.queryCommandEnabled", "Document.queryCommandIndeterm", "Document.queryCommandState", "Document.queryCommandSupported", "Document.queryCommandValue", "Element.checkVisibility",
-    "Element.setAttributeNode", "Element.setAttributeNodeNS",
+    "Element.setAttributeNode", "Element.setAttributeNodeNS", "Element.innerHTML", "Element.outerHTML", "Element.insertAdjacentHTML", "ShadowRoot.innerHTML",
     "Text.getBoxQuads", "Text.convertQuadFromNode", "Text.convertRectFromNode", "Text.convertPointFromNode",
     "Document.getBoxQuads", "Document.convertQuadFromNode", "Document.convertRectFromNode", "Document.convertPointFromNode",
     "Element.getBoundingClientRect", "Element.getClientRects", "Element.getBoxQuads", "Element.convertQuadFromNode", "Element.convertRectFromNode", "Element.convertPointFromNode", "Element.clientHeight", "Element.clientTop", "Element.clientLeft", "Element.clientWidth", "Element.scrollWidth", "Element.scrollHeight", "Element.scrollTop", "Element.scrollLeft", "Element.scroll", "Element.scrollBy", "Element.scrollTo", "Element.scrollIntoView", "Element.computedStyleMap", "Element.animate", "Element.getAnimations",
@@ -54,7 +54,7 @@
     "HTMLDataListElement.options", "HTMLProgressElement.labels", "HTMLMeterElement.labels", "SubmitEvent.constructor",
     "HTMLStyleElement.sheet", "HTMLStyleElement.disabled", "HTMLElement.accessKeyLabel", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument", "HTMLFrameElement.contentWindow", "HTMLFrameElement.contentDocument", "HTMLObjectElement.contentWindow", "HTMLObjectElement.contentDocument", "HTMLImageElement.decode"
   ],
-  "rawArguments": ["Document.execCommand"],
+  "rawArguments": ["Document.execCommand", "Element.insertAdjacentHTML"],
   "implementedAs": {
     "Document.charset": "CharacterSet", "Document.inputEncoding": "CharacterSet", "Document.plugins": "Embeds", "Document.createAttribute": "CreateNamedAttribute",
     "HTMLTemplateElement.content": "TemplateContent",

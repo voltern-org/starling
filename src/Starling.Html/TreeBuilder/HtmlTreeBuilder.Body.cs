@@ -63,7 +63,7 @@ public sealed partial class HtmlTreeBuilder
 
             case StartTagToken { Name: "body" } start:
                 if (_openElements.Count < 2 || _openElements[1] is not { Namespace: HtmlNs, LocalName: "body" }
-                    || _openElements.ContainsNamed("template"))
+                    || _openElements.ContainsNamed("template") || _adjusted is { Aborted: true })
                 {
                     return;
                 }
@@ -140,7 +140,7 @@ public sealed partial class HtmlTreeBuilder
                 return;
 
             case StartTagToken start when start.Name == "form":
-                if (_formElement is not null && !_openElements.ContainsNamed("template"))
+                if (_formElement is not null && !IsParsingTemplateContents)
                 {
                     return;
                 }
@@ -148,7 +148,7 @@ public sealed partial class HtmlTreeBuilder
                 ClosePIfInButtonScope();
                 {
                     var form = InsertHtmlElement(start);
-                    if (!_openElements.ContainsNamed("template"))
+                    if (!IsParsingTemplateContents)
                     {
                         _formElement = form;
                     }
@@ -258,7 +258,7 @@ public sealed partial class HtmlTreeBuilder
                     }
                     ReconstructActiveFormattingElements();
                     var el = InsertHtmlElement(start);
-                    _activeFormatting.Add(el);
+                    _activeFormatting.Add(el, start.Attributes);
                 }
                 return;
 
@@ -266,7 +266,7 @@ public sealed partial class HtmlTreeBuilder
                 ReconstructActiveFormattingElements();
                 {
                     var el = InsertHtmlElement(start);
-                    _activeFormatting.Add(el);
+                    _activeFormatting.Add(el, start.Attributes);
                 }
                 return;
 
@@ -279,7 +279,7 @@ public sealed partial class HtmlTreeBuilder
                 }
                 {
                     var el = InsertHtmlElement(start);
-                    _activeFormatting.Add(el);
+                    _activeFormatting.Add(el, start.Attributes);
                 }
                 return;
 
@@ -496,7 +496,7 @@ public sealed partial class HtmlTreeBuilder
 
     private void EndForm()
     {
-        if (!_openElements.ContainsNamed("template"))
+        if (!IsParsingTemplateContents)
         {
             var node = _formElement;
             _formElement = null;
@@ -576,7 +576,7 @@ public sealed partial class HtmlTreeBuilder
                 {
                     // Trusted Types: the parser's text is the script's trusted text.
                     ScriptTextSlot.Set(popped, popped.ChildText);
-                    if (_dynamic is not null || _fragment is not null)
+                    if (_dynamic is not null || _adjusted is not null)
                     {
                         _scriptReady = popped;
                     }

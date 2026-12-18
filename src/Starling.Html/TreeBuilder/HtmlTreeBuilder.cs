@@ -234,11 +234,13 @@ public sealed partial class HtmlTreeBuilder
         tokenizer.Feed(markup);
         tokenizer.EndOfInput();
 
-        // §13.4 step 1: the fragment parser's own document carries its "allow declarative shadow roots".
+        // §13.4: the fragment parser's own document carries its "allow declarative
+        // shadow roots", and takes the mode of the context element's document.
         var fragmentDocument = new Document
         {
             AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots,
             IsFragmentParserDocument = true,
+            Mode = contextElement.OwnerDocument?.Mode ?? QuirksMode.NoQuirks,
         };
         var builder = new HtmlTreeBuilder(tokenizer, contextElement, fragmentDocument, errorCounter, scriptingEnabled)
         {
@@ -352,6 +354,10 @@ public sealed partial class HtmlTreeBuilder
             ? _fragmentContext
             : _openElements.IsEmpty ? null : _openElements.Current;
 
+    /// <summary>§13.2.4.4 "parsing template contents".</summary>
+    private bool IsParsingTemplateContents =>
+        _openElements.ContainsNamed("template") || _fragmentContext is { Namespace: HtmlNs, LocalName: "template" };
+
     private void HandleToken(HtmlToken token)
     {
         // "ignore the next token if it is a U+000A LINE FEED" — set after a
@@ -435,7 +441,7 @@ public sealed partial class HtmlTreeBuilder
             : _document.CreateElementNS(@namespace, token.Name);
         foreach (var attr in token.Attributes)
         {
-            if (_fragment?.Sanitizer is { } sanitizer
+            if (_adjusted?.Sanitizer is { } sanitizer
                 && !sanitizer.AllowsAttribute(attr.Name, attributeNamespace: null, attr.Value, token.Name, @namespace))
             {
                 continue;
@@ -449,23 +455,21 @@ public sealed partial class HtmlTreeBuilder
             element.SetAttribute(attr.Name, attr.Value);
         }
 
-        if (@namespace == HtmlNs && token.Name == "form" && _formElement is null)
-        {
-            _formElement = element;
-        }
-
         if (@namespace == HtmlNs && token.Name is "style" or "link")
         {
             _dynamic?.NoteParserStyle(element);
         }
 
-        if (@namespace == HtmlNs && token.Name == "script")
+        // A script of a parser whose fragment runs scripts is not connected at
+        // its end tag. HTML "prepare the script element" then leaves it not
+        // parser-inserted, with "force async" set: it runs when it is connected.
+        if (@namespace == HtmlNs && token.Name == "script" && _adjusted is not { ScriptsRunWhenInserted: true })
         {
             HtmlElementMembers.ClearForceAsync(element);
 
             // A parser-inserted script runs when its end tag is parsed, never on
             // connection (HTML §4.12.1.1).
-            if (_dynamic is not null || _fragment is { ScriptsRunWhenInserted: false })
+            if (_dynamic is not null || _adjusted is not null)
             {
                 element.ScriptAlreadyStarted = true;
             }
@@ -538,7 +542,7 @@ public sealed partial class HtmlTreeBuilder
             before = anchor;
         }
 
-        return _fragment is null ? (parent, before) : AdjustedInsertionLocation(parent, before);
+        return _adjusted is null ? (parent, before) : AdjustedInsertionLocation(parent, before);
     }
 
     private static bool IsFosterParentTarget(Element e)
@@ -555,7 +559,7 @@ public sealed partial class HtmlTreeBuilder
     private void InsertElementAtAppropriatePlace(Element element)
     {
         var (parent, before) = AppropriatePlaceForInserting();
-        if (_fragment is not null)
+        if (_adjusted is not null)
         {
             InsertSanitizedElement(element, parent, before, alreadySanitized: false);
             return;
@@ -648,7 +652,7 @@ public sealed partial class HtmlTreeBuilder
 
     private void InsertComment(CommentToken token, Node? overrideParent = null)
     {
-        if (_fragment is not null)
+        if (_adjusted is not null)
         {
             InsertSanitizedComment(token, overrideParent);
             return;
@@ -667,7 +671,7 @@ public sealed partial class HtmlTreeBuilder
     /// <paramref name="overrideParent"/> receives the node as its last child.</summary>
     private void InsertProcessingInstruction(ProcessingInstructionToken token, Node? overrideParent = null)
     {
-        if (_fragment is not null)
+        if (_adjusted is not null)
         {
             InsertSanitizedProcessingInstruction(token, overrideParent);
             return;
@@ -928,16 +932,18 @@ public sealed partial class HtmlTreeBuilder
         return QuirksMode.NoQuirks;
     }
 
-    private static void MergeAttributesInto(Element? target, StartTagToken start)
+    private void MergeAttributesInto(Element? target, StartTagToken start)
     {
         if (target is null)
         {
             return;
         }
 
+        var sanitizer = _adjusted?.Sanitizer;
         foreach (var attr in start.Attributes)
         {
-            if (!target.HasAttribute(attr.Name))
+            if (!target.HasAttribute(attr.Name)
+                && sanitizer?.AllowsAttribute(attr.Name, attributeNamespace: null, attr.Value, target.LocalName, target.Namespace) != false)
             {
                 target.SetAttribute(attr.Name, attr.Value);
             }

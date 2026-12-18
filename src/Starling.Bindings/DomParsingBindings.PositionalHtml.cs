@@ -14,11 +14,11 @@ internal static partial class DomParsingBindings
 
     private static readonly (string Name, Position Position)[] InsertionMethods =
     [
-        ("appendHTML", Position.Append), ("prependHTML", Position.Prepend), ("beforeHTML", Position.Before),
+        ("setHTML", Position.Set), ("appendHTML", Position.Append), ("prependHTML", Position.Prepend), ("beforeHTML", Position.Before),
         ("afterHTML", Position.After), ("replaceWithHTML", Position.Replace),
     ];
 
-    /// <summary>HTML §8.5.2 the HTML insertion methods that take a position.</summary>
+    /// <summary>HTML §8.5.2 the HTML insertion methods.</summary>
     internal static void InstallPositionalHtml(JsRealm realm) =>
         InstallHtmlMethods(realm, InsertionMethods, requiredArguments: 1, (node, position, sink, args) =>
         {
@@ -96,14 +96,18 @@ internal static partial class DomParsingBindings
         var sanitizer = options.ParserSanitizer(realm, safe);
         using var reactions = new CustomElementReactionScope(parent);
         var fragment = HtmlTreeBuilder.ParseFragmentForInsertion(html!, context, parent.OwnerDocument ?? new Document(),
-            sanitizer, runScripts: !safe && options.RunsScripts);
-        if (position == Position.Replace)
+            sanitizer, runScripts: !safe && options.RunsScripts, allowDeclarativeShadowRoots: true);
+        switch (position)
         {
-            parent.ReplaceChild(fragment, node);
-        }
-        else
-        {
-            parent.InsertBefore(fragment, reference);
+            case Position.Set:
+                parent.ReplaceAll(fragment);
+                break;
+            case Position.Replace:
+                parent.ReplaceChild(fragment, node);
+                break;
+            default:
+                parent.InsertBefore(fragment, reference);
+                break;
         }
     }
 

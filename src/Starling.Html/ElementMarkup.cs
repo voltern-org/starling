@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
+using Starling.Html.Sanitization;
 using Starling.Html.TreeBuilder;
 
 namespace Starling.Html;
@@ -11,48 +12,74 @@ public static class ElementMarkup
         public string InnerHTML
         {
             get => HtmlSerializer.SerializeChildren(element);
-            set
+            set => element.SetInnerHTML(value, sanitizer: null, runScripts: false);
+        }
+
+        /// <summary>HTML §8.5.5 the <c>innerHTML</c> setter, with the parser
+        /// options that a Trusted Types default policy decides.</summary>
+        /// <param name="markup">The markup to parse.</param>
+        /// <param name="sanitizer">The configuration that the parser sanitizes
+        /// with as it parses. Null means no sanitization.</param>
+        /// <param name="runScripts">True when the scripts of the markup run
+        /// when the setter inserts them into a document.</param>
+        public void SetInnerHTML(string markup, ParserSanitizer? sanitizer, bool runScripts)
+        {
+            using var reactions = new CustomElementReactionScope(element);
+            var fragment = ParseLegacyFragment(element, markup, sanitizer, runScripts);
+
+            // HTML "target for HTML insertion": markup set on a template replaces its contents.
+            Node target = element is HtmlTemplateElement template ? template.Content : element;
+            while (target.FirstChild is { } child)
             {
-                using var reactions = new CustomElementReactionScope(element);
-                var fragment = ParseFragment(element, value);
-
-                // HTML "target for HTML insertion": markup set on a template replaces its contents.
-                Node target = element is HtmlTemplateElement template ? template.Content : element;
-                while (target.FirstChild is { } child)
-                {
-                    target.RemoveChild(child);
-                }
-
-                target.AppendChild(fragment);
+                target.RemoveChild(child);
             }
+
+            target.AppendChild(fragment);
         }
 
         public string OuterHTML
         {
             get => HtmlSerializer.SerializeNode(element);
-            set
-            {
-                // HTML §8.5.2 outerHTML setter.
-                var parent = element.ParentNode;
-                if (parent is null)
-                {
-                    return;
-                }
-
-                if (parent is Document)
-                {
-                    throw DomException.Create("NoModificationAllowedError", "Cannot set outerHTML on a child of a document.");
-                }
-
-                using var reactions = new CustomElementReactionScope(parent);
-                var context = parent as Element ?? BodyContext(element);
-                parent.InsertBefore(ParseFragment(context, value), element);
-                parent.RemoveChild(element);
-            }
+            set => element.SetOuterHTML(value, sanitizer: null, runScripts: false);
         }
 
-        /// <summary>HTML §8.5.3 insertAdjacentHTML.</summary>
-        public void InsertAdjacentHTML(string position, string markup)
+        /// <summary>HTML §8.5.6 the <c>outerHTML</c> setter, with the parser
+        /// options that a Trusted Types default policy decides.</summary>
+        /// <param name="markup">The markup to parse.</param>
+        /// <param name="sanitizer">The configuration that the parser sanitizes
+        /// with as it parses. Null means no sanitization.</param>
+        /// <param name="runScripts">True when the scripts of the markup run
+        /// when the setter inserts them into a document.</param>
+        /// <exception cref="DomException">A <c>NoModificationAllowedError</c>
+        /// when the parent is a document.</exception>
+        public void SetOuterHTML(string markup, ParserSanitizer? sanitizer, bool runScripts)
+        {
+            var parent = element.ParentNode;
+            if (parent is null)
+            {
+                return;
+            }
+
+            if (parent is Document)
+            {
+                throw DomException.Create("NoModificationAllowedError", "Cannot set outerHTML on a child of a document.");
+            }
+
+            using var reactions = new CustomElementReactionScope(parent);
+            var context = parent as Element ?? BodyContext(element);
+            parent.InsertBefore(ParseLegacyFragment(context, markup, sanitizer, runScripts), element);
+            parent.RemoveChild(element);
+        }
+
+        /// <summary>HTML §8.5.7 insertAdjacentHTML.</summary>
+        /// <param name="position">One of <c>beforebegin</c>, <c>afterbegin</c>,
+        /// <c>beforeend</c> and <c>afterend</c>, in any ASCII case.</param>
+        /// <param name="markup">The markup to parse.</param>
+        /// <param name="sanitizer">The configuration that the parser sanitizes
+        /// with as it parses. Null means no sanitization.</param>
+        /// <param name="runScripts">True when the scripts of the markup run
+        /// when the method inserts them into a document.</param>
+        public void InsertAdjacentHTML(string position, string markup, ParserSanitizer? sanitizer, bool runScripts)
         {
             Node? context;
             if (position.Equals("beforebegin", StringComparison.OrdinalIgnoreCase)
@@ -80,21 +107,11 @@ public static class ElementMarkup
                 : BodyContext(element);
             element.TryAdjacentInsertionPoint(position, out var parent, out var before);
             using var reactions = new CustomElementReactionScope(element);
-            parent?.InsertBefore(ParseFragment(contextElement, markup), before);
+            parent?.InsertBefore(ParseLegacyFragment(contextElement, markup, sanitizer, runScripts), before);
         }
 
         /// <summary>HTML §8.5.2 <c>getHTML()</c>.</summary>
         public string GetHTML(ShadowRootSelection shadowRoots) => HtmlSerializer.SerializeChildren(element, shadowRoots);
-
-        /// <summary>HTML §8.5.2 <c>setHTMLUnsafe()</c>: the markup may hold
-        /// declarative shadow roots, and a template element receives it in its
-        /// template contents.</summary>
-        public void SetHTMLUnsafe(string html)
-        {
-            ArgumentNullException.ThrowIfNull(html);
-            Node target = element is HtmlTemplateElement template ? template.Content : element;
-            UnsafelySetHtml(target, element, html);
-        }
     }
 
     extension(ShadowRoot shadowRoot)
@@ -104,55 +121,80 @@ public static class ElementMarkup
         public string InnerHTML
         {
             get => HtmlSerializer.SerializeChildren(shadowRoot);
-            set
-            {
-                using var reactions = new CustomElementReactionScope(shadowRoot);
-                var fragment = ParseFragment(shadowRoot.Host, value);
-                while (shadowRoot.FirstChild is { } child)
-                {
-                    shadowRoot.RemoveChild(child);
-                }
+            set => shadowRoot.SetInnerHTML(value, sanitizer: null, runScripts: false);
+        }
 
-                shadowRoot.AppendChild(fragment);
+        /// <summary>HTML §8.5.5 the <c>ShadowRoot.innerHTML</c> setter, with
+        /// the parser options that a Trusted Types default policy decides.</summary>
+        /// <param name="markup">The markup to parse.</param>
+        /// <param name="sanitizer">The configuration that the parser sanitizes
+        /// with as it parses. Null means no sanitization.</param>
+        /// <param name="runScripts">True when the scripts of the markup run
+        /// when the setter inserts them into a document.</param>
+        public void SetInnerHTML(string markup, ParserSanitizer? sanitizer, bool runScripts)
+        {
+            using var reactions = new CustomElementReactionScope(shadowRoot);
+            var fragment = ParseLegacyFragment(shadowRoot.Host, markup, sanitizer, runScripts);
+            while (shadowRoot.FirstChild is { } child)
+            {
+                shadowRoot.RemoveChild(child);
             }
+
+            shadowRoot.AppendChild(fragment);
         }
 
         /// <summary>HTML §8.5.2 <c>ShadowRoot.getHTML()</c>.</summary>
         public string GetHTML(ShadowRootSelection shadowRoots) => HtmlSerializer.SerializeChildren(shadowRoot, shadowRoots);
-
-        /// <summary>HTML §8.5.2 <c>ShadowRoot.setHTMLUnsafe()</c>: the host is
-        /// the context element.</summary>
-        public void SetHTMLUnsafe(string html)
-        {
-            ArgumentNullException.ThrowIfNull(html);
-            UnsafelySetHtml(shadowRoot, shadowRoot.Host, html);
-        }
     }
 
     extension(Document)
     {
-        /// <summary>HTML §8.5.2 <c>Document.parseHTMLUnsafe()</c>: a new HTML
-        /// document with no browsing context, parsed with declarative shadow
-        /// roots allowed and scripting disabled. Its scripts never run. The
-        /// caller sets the document's origin.</summary>
-        public static Document ParseHTMLUnsafe(string html)
+        /// <summary>HTML §8.5.2 <c>Document.parseHTML()</c> and
+        /// <c>Document.parseHTMLUnsafe()</c>: a new HTML document with no
+        /// browsing context, parsed with declarative shadow roots allowed and
+        /// scripting disabled. Its scripts never run. The caller sets the
+        /// document's origin.</summary>
+        /// <param name="html">The markup to parse.</param>
+        /// <param name="sanitizer">The configuration that the parser sanitizes
+        /// with as it parses. Null means no sanitization.</param>
+        public static Document ParseHTML(string html, ParserSanitizer? sanitizer)
         {
             ArgumentNullException.ThrowIfNull(html);
-            var document = HtmlTreeBuilder.Parse(html, scriptingEnabled: false, allowDeclarativeShadowRoots: true);
+            var document = sanitizer is null
+                ? HtmlTreeBuilder.Parse(html, scriptingEnabled: false, allowDeclarativeShadowRoots: true)
+                : HtmlTreeBuilder.ParseSanitized(html, sanitizer);
             MarkScriptsStarted(document);
             document.ContentType = "text/html";
             return document;
         }
     }
 
-    // HTML §8.5.2 "unsafely set HTML": parse with declarative shadow roots
-    // allowed, then replace all with the fragment within target.
-    private static void UnsafelySetHtml(Node target, Element context, string html)
+    /// <summary>HTML §8.5.4 "fragment parsing algorithm steps" in the Legacy
+    /// mode, for an HTML context: declarative shadow roots stay templates.</summary>
+    /// <param name="context">The parser context element.</param>
+    /// <param name="markup">The markup to parse.</param>
+    /// <param name="sanitizer">The configuration that the parser sanitizes
+    /// with as it parses. Null means no sanitization.</param>
+    /// <param name="runScripts">False marks each script of the fragment
+    /// "already started", so that it never runs.</param>
+    internal static DocumentFragment ParseLegacyFragment(Element context, string markup, ParserSanitizer? sanitizer, bool runScripts)
     {
-        using var reactions = new CustomElementReactionScope(context);
-        var fragment = HtmlTreeBuilder.ParseFragment(html, context, context.OwnerDocument ?? new Document(), scriptingEnabled: false, allowDeclarativeShadowRoots: true, allowContentPatching: true);
-        MarkScriptsStarted(fragment);
-        target.ReplaceChildren([fragment]);
+        var document = context.OwnerDocument ?? new Document();
+        if (sanitizer is not null || runScripts)
+        {
+            return HtmlTreeBuilder.ParseFragmentForInsertion(markup, context, document, sanitizer, runScripts, allowDeclarativeShadowRoots: false);
+        }
+
+        var fragment = HtmlTreeBuilder.ParseFragment(markup, context, document, scriptingEnabled: false, allowDeclarativeShadowRoots: false, allowContentPatching: true);
+        foreach (var node in fragment.Descendants())
+        {
+            if (node is Element { LocalName: "script" } script)
+            {
+                script.ScriptAlreadyStarted = true;
+            }
+        }
+
+        return fragment;
     }
 
     // The fragment parser marks every script it creates "already started",
@@ -170,18 +212,4 @@ public static class ElementMarkup
 
     private static Element BodyContext(Element element) =>
         (element.OwnerDocument ?? new Document()).CreateElement("body", Element.HtmlNamespace);
-
-    private static DocumentFragment ParseFragment(Element context, string markup)
-    {
-        var fragment = HtmlTreeBuilder.ParseFragment(markup, context, context.OwnerDocument ?? new Document(), scriptingEnabled: false, allowDeclarativeShadowRoots: false, allowContentPatching: true);
-        foreach (var node in fragment.Descendants())
-        {
-            if (node is Element { LocalName: "script" } script)
-            {
-                script.ScriptAlreadyStarted = true;
-            }
-        }
-
-        return fragment;
-    }
 }

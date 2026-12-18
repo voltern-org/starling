@@ -89,14 +89,6 @@ internal static partial class DomParsingBindings
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "getHTML");
             return ElementGetHTML(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "setHTMLUnsafe", 1, (thisValue, args) =>
-        {
-            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "setHTMLUnsafe");
-            IdlMarshal.RequireArguments(realm, args, 1, null, "setHTMLUnsafe");
-            var arg0 = TrustedTypeSinks.Html(realm, IdlMarshal.Argument(args, 0), "Element setHTMLUnsafe");
-            self.SetHTMLUnsafe(arg0);
-            return JsValue.Undefined;
-        });
     }
 
     private static void InstallShadowRoot(JsRealm realm)
@@ -106,14 +98,6 @@ internal static partial class DomParsingBindings
         {
             var self = IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "getHTML");
             return ShadowRootGetHTML(realm, self, args);
-        });
-        IdlInterfaces.Operation(realm, prototype, "setHTMLUnsafe", 1, (thisValue, args) =>
-        {
-            var self = IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "setHTMLUnsafe");
-            IdlMarshal.RequireArguments(realm, args, 1, null, "setHTMLUnsafe");
-            var arg0 = TrustedTypeSinks.Html(realm, IdlMarshal.Argument(args, 0), "ShadowRoot setHTMLUnsafe");
-            self.SetHTMLUnsafe(arg0);
-            return JsValue.Undefined;
         });
     }
 

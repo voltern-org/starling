@@ -11,7 +11,9 @@
   "associatedDocumentConstructors": ["Range"],
   "escapeHatches": [
     "Range.getBoundingClientRect",
-    "Range.getClientRects"
+    "Range.getClientRects",
+    "Range.createContextualFragment"
   ],
+  "rawArguments": ["Range.createContextualFragment"],
   "notImplemented": []
 }

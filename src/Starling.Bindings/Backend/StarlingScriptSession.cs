@@ -59,6 +59,9 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly ScriptSessionOptions _options;
     private readonly StarlingScriptSession? _parent;
 
+    // The frame element of a frame's window. Null for the window of a page.
+    private readonly Element? _container;
+
     // HTML "scripting is disabled": the document's flags are fixed when it is created,
     // and a session serves one document.
     private readonly bool _scriptingDisabled;
@@ -91,18 +94,19 @@ internal sealed class StarlingScriptSession : IScriptSession
     /// <param name="sourceCache">The cache whose partitions the window, its
     /// frames and its workers parse through, one partition per site.</param>
     public StarlingScriptSession(ScriptSessionOptions options, ParsedSourceCache sourceCache)
-        : this(options, sourceCache, parent: null)
+        : this(options, sourceCache, parent: null, container: null)
     {
     }
 
     // A frame's window shares its parent's event loop: its clock reads the parent's
     // and one microtask checkpoint serves both realms.
-    private StarlingScriptSession(ScriptSessionOptions options, ParsedSourceCache sourceCache, StarlingScriptSession? parent)
+    private StarlingScriptSession(ScriptSessionOptions options, ParsedSourceCache sourceCache, StarlingScriptSession? parent, Element? container)
     {
         ArgumentNullException.ThrowIfNull(sourceCache);
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
         _parent = parent;
+        _container = container;
         _document = options.Document;
         _scriptingDisabled = DocumentSandboxing.ScriptingDisabled(_document);
         _baseUrl = options.BaseUrl;
@@ -327,7 +331,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             ViewportWidth = width,
             ViewportHeight = height,
             CanvasHost = _options.CanvasHost is { } canvasHost ? canvasHost with { Pixels = canvasHost.Pixels.CreateChild() } : null,
-        }, _runtime.SourceCache, this);
+        }, _runtime.SourceCache, this, context.Frame);
         _frames.Add(frame);
         context.Document.ResourceAttributeChanged = DocumentReferrers.MetaAttributeChanged;
         context.Resources?.AttachLinks(frame, _options.Fetcher);
@@ -549,6 +553,12 @@ internal sealed class StarlingScriptSession : IScriptSession
                 {
                     _document.UpdateReadiness(DocumentReadyState.Complete);
                     WindowBinding.FireLoad(_runtime);
+
+                    // HTML "completely finish loading": the container gets load too.
+                    if (_parent is { _disposed: false } parent && _container is { } container && !_disposed)
+                    {
+                        IFrameBinding.FireLoadAtContainer(parent._runtime.Realm, container, _document);
+                    }
                 }), 0);
             });
         },

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
+using Starling.Html;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings;
@@ -53,6 +54,16 @@ internal static partial class RangeBindings
         }
 
         return rects;
+    }
+
+    // HTML §8.5.8: the options that the method makes run scripts, and a
+    // Trusted Types default policy can change them.
+    private static partial JsValue RangeCreateContextualFragment(JsRealm realm, DomRange self, JsValue[] args)
+    {
+        var start = self.StartContainer;
+        var markup = TrustedParserOptions.CompliantLegacyInput(realm, TrustedTypeSinks.ToHtmlInput(realm, args[0]),
+            start as Document ?? start.OwnerDocument, runScripts: true, "Range createContextualFragment");
+        return IdlMarshal.Wrap<DocumentFragment>(realm, self.CreateContextualFragment(markup.Html, markup.Sanitizer, markup.RunScripts));
     }
 
     private static partial JsValue RangeGetClientRects(JsRealm realm, DomRange self, JsObject wrapper) =>

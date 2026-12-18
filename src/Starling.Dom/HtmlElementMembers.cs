@@ -17,6 +17,14 @@ public static class HtmlElementMembers
         ParserOrdered.AddOrUpdate(script, script);
     }
 
+    /// <summary>Sets the HTML "force async" flag of a script element again,
+    /// as "prepare the script element" does for a parser script that did not run.</summary>
+    public static void SetForceAsync(Element script)
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        ParserOrdered.Remove(script);
+    }
+
     extension(Element element)
     {
         public string Value

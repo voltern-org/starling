@@ -223,7 +223,7 @@ public sealed partial class HtmlTreeBuilder
 
             if (template.ContentPatch is { } patch)
             {
-                if (_fragment is not { Aborted: true })
+                if (_adjusted is not { Aborted: true })
                 {
                     patch.StartMarker.ParentNode?.RemoveChild(patch.StartMarker);
                     patch.EndMarker?.ParentNode?.RemoveChild(patch.EndMarker);

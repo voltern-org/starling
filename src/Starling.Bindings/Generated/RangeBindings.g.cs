@@ -222,8 +222,7 @@ internal static partial class RangeBindings
         {
             var self = IdlMarshal.Receiver<DomRange>(realm, thisValue, "Range", "createContextualFragment");
             IdlMarshal.RequireArguments(realm, args, 1, "Range", "createContextualFragment");
-            var arg0 = TrustedTypeSinks.Html(realm, IdlMarshal.Argument(args, 0), "Range createContextualFragment");
-            return IdlMarshal.Wrap<DocumentFragment>(realm, self.CreateContextualFragment(arg0));
+            return RangeCreateContextualFragment(realm, self, args);
         });
     }
 
@@ -250,4 +249,6 @@ internal static partial class RangeBindings
     private static partial JsValue RangeGetClientRects(JsRealm realm, DomRange self, JsObject wrapper);
 
     private static partial JsValue RangeGetBoundingClientRect(JsRealm realm, DomRange self, JsObject wrapper);
+
+    private static partial JsValue RangeCreateContextualFragment(JsRealm realm, DomRange self, JsValue[] args);
 }

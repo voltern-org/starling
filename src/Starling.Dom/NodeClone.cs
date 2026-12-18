@@ -101,6 +101,9 @@ public static class NodeClone
         }
 
         HtmlFormControls.CloneState(el, clone);
+
+        // HTML script cloning steps: the copy takes "already started".
+        clone.ScriptAlreadyStarted = el.ScriptAlreadyStarted;
         return clone;
     }
 

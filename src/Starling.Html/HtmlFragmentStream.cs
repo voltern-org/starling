@@ -57,7 +57,7 @@ public sealed class HtmlFragmentStream
         _scriptDocument = init.RunScripts ? init.Context.OwnerDocument : null;
         _builder = HtmlTreeBuilder.ForFragment(_tokenizer, init.Context, new InsertionLocation(init.Target, init.ReferenceChild),
             allowDeclarativeShadowRoots: true,
-            new HtmlTreeBuilder.FragmentParsing
+            new HtmlTreeBuilder.AdjustedInsertion
             {
                 Sanitizer = init.Sanitizer,
                 ScriptsRunWhenInserted = false,
@@ -170,13 +170,27 @@ public sealed class HtmlFragmentStream
     // HTML §4.12.1.1 "prepare the script element" for a parser-inserted script.
     private void Prepare(Element script)
     {
-        if (ScriptHost is not { } host || !script.IsConnected || !ReferenceEquals(script.OwnerDocument, _scriptDocument))
+        if (ScriptHost is not { } host)
         {
             return;
         }
 
+        // A script that is empty, not connected or of an unknown type is no
+        // longer parser-inserted: it can run later, as an async script.
         var kind = ScriptElementType.KindOf(script);
-        if (kind == ScriptElementKind.None || ScriptElementType.StopsAfterStart(script, kind))
+        if (!script.IsConnected || kind == ScriptElementKind.None
+            || (ScriptElementType.SourceAttribute(script) is null && script.ChildText.Length == 0))
+        {
+            script.ScriptAlreadyStarted = false;
+            if (!script.HasAttribute("async"))
+            {
+                HtmlElementMembers.SetForceAsync(script);
+            }
+
+            return;
+        }
+
+        if (!ReferenceEquals(script.OwnerDocument, _scriptDocument) || ScriptElementType.StopsAfterStart(script, kind))
         {
             return;
         }

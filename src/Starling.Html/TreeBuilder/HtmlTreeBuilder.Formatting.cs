@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using Starling.Dom;
 using Starling.Html.Sanitization;
+using Starling.Html.Tokenizer;
 
 namespace Starling.Html.TreeBuilder;
 
@@ -153,7 +154,7 @@ public sealed partial class HtmlTreeBuilder
             // Elements that the sanitizer replaces with their children are not
             // in the tree. Their redirection follows the next element that is.
             List<Element>? pendingRedirects = null;
-            if (_fragment is not null)
+            if (_adjusted is not null)
             {
                 var furthestAction = SanitizerActionFor(furthestBlock);
                 if (furthestAction != SanitizerAction.Keep)
@@ -231,7 +232,7 @@ public sealed partial class HtmlTreeBuilder
                 {
                     foreach (var replaced in pendingRedirects)
                     {
-                        _fragment!.Redirects[replaced] = new InsertionLocation(node, null);
+                        _adjusted!.Redirects[replaced] = new InsertionLocation(node, null);
                     }
 
                     pendingRedirects.Clear();
@@ -260,7 +261,7 @@ public sealed partial class HtmlTreeBuilder
             // Step: place lastNode into the common ancestor (foster-parented when
             // the common ancestor is a table-context element).
             var (parent, before) = AppropriatePlaceForInserting(commonAncestor, forceFoster: true);
-            if (_fragment is null)
+            if (_adjusted is null)
             {
                 parent.InsertBefore(lastNode!, before);
             }
@@ -272,7 +273,7 @@ public sealed partial class HtmlTreeBuilder
             // Create a new element for the formatting element, move furthestBlock's
             // children into it, then append it to furthestBlock.
             var newElement = CloneElement(formattingElement);
-            if (_fragment is null)
+            if (_adjusted is null)
             {
                 MoveChildren(furthestBlock, newElement);
                 furthestBlock.AppendChild(newElement);
@@ -284,8 +285,10 @@ public sealed partial class HtmlTreeBuilder
 
             // Update the AFE list: remove the old FE entry, insert the new one at bookmark.
             var oldAfe = _activeFormatting.IndexOf(formattingElement);
+            IReadOnlyList<HtmlAttribute> tokenAttributes = [];
             if (oldAfe >= 0)
             {
+                tokenAttributes = _activeFormatting[oldAfe].TokenAttributes;
                 _activeFormatting.RemoveAt(oldAfe);
                 if (oldAfe < bookmark)
                 {
@@ -302,7 +305,7 @@ public sealed partial class HtmlTreeBuilder
                 bookmark = _activeFormatting.Count;
             }
 
-            _activeFormatting.Insert(bookmark, newElement);
+            _activeFormatting.Insert(bookmark, newElement, tokenAttributes);
 
             // Update the stack: remove FE, insert newElement just below furthestBlock.
             _openElements.Remove(formattingElement);
@@ -310,7 +313,7 @@ public sealed partial class HtmlTreeBuilder
             _openElements.InsertAt(fbIdx + 1, newElement);
 
             // Replaced elements below furthestBlock now have newElement above them.
-            if (_fragment is { } fragment)
+            if (_adjusted is { } fragment)
             {
                 for (var below = fbIdx + 2; below < _openElements.Count && fragment.Redirects.ContainsKey(_openElements[below]); below++)
                 {

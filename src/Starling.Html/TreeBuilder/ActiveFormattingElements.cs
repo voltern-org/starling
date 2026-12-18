@@ -1,4 +1,5 @@
 using Starling.Dom;
+using Starling.Html.Tokenizer;
 
 namespace Starling.Html.TreeBuilder;
 
@@ -14,10 +15,20 @@ internal sealed class ActiveFormattingElements
     internal readonly struct Entry
     {
         public readonly Element? Element;
-        private Entry(Element? element) => Element = element;
+
+        /// <summary>The attributes of the token that the element was created
+        /// for. A sanitizer can remove some of them from the element.</summary>
+        public readonly IReadOnlyList<HtmlAttribute> TokenAttributes;
+
+        private Entry(Element? element, IReadOnlyList<HtmlAttribute> tokenAttributes)
+        {
+            Element = element;
+            TokenAttributes = tokenAttributes;
+        }
+
         public bool IsMarker => Element is null;
-        public static Entry Marker => new(null);
-        public static Entry For(Element element) => new(element);
+        public static Entry Marker => new(null, []);
+        public static Entry For(Element element, IReadOnlyList<HtmlAttribute> tokenAttributes) => new(element, tokenAttributes);
     }
 
     private readonly List<Entry> _items = [];
@@ -28,8 +39,9 @@ internal sealed class ActiveFormattingElements
     public void AddMarker() => _items.Add(Entry.Marker);
 
     /// <summary>§13.2.4.3 "push onto the list of active formatting elements",
-    /// including the Noah's Ark clause that caps identical entries at three.</summary>
-    public void Add(Element element)
+    /// including the Noah's Ark clause that caps identical entries at three.
+    /// The clause compares the attributes of the tokens, not of the elements.</summary>
+    public void Add(Element element, IReadOnlyList<HtmlAttribute> tokenAttributes)
     {
         // Noah's Ark: count entries equal to this one back to the last marker (or
         // the start of the list). If there are already 3, drop the earliest.
@@ -43,7 +55,9 @@ internal sealed class ActiveFormattingElements
                 break; // marker
             }
 
-            if (Equal(existing, element))
+            if (string.Equals(existing.LocalName, element.LocalName, StringComparison.Ordinal)
+                && string.Equals(existing.Namespace, element.Namespace, StringComparison.Ordinal)
+                && SameAttributes(_items[i].TokenAttributes, tokenAttributes))
             {
                 matchCount++;
                 earliestMatch = i;
@@ -54,14 +68,16 @@ internal sealed class ActiveFormattingElements
             _items.RemoveAt(earliestMatch);
         }
 
-        _items.Add(Entry.For(element));
+        _items.Add(Entry.For(element, tokenAttributes));
     }
 
-    public void AddElementOnly(Element element) => _items.Add(Entry.For(element));
+    /// <summary>Inserts an element that the parser created for the token with
+    /// <paramref name="tokenAttributes"/>.</summary>
+    public void Insert(int index, Element element, IReadOnlyList<HtmlAttribute> tokenAttributes) =>
+        _items.Insert(index, Entry.For(element, tokenAttributes));
 
-    public void Insert(int index, Element element) => _items.Insert(index, Entry.For(element));
-
-    public void ReplaceAt(int index, Element element) => _items[index] = Entry.For(element);
+    /// <summary>Replaces the element of an entry with a new element for the same token.</summary>
+    public void ReplaceAt(int index, Element element) => _items[index] = Entry.For(element, _items[index].TokenAttributes);
 
     public void RemoveAt(int index) => _items.RemoveAt(index);
 
@@ -140,31 +156,32 @@ internal sealed class ActiveFormattingElements
         return null;
     }
 
-    private static bool Equal(Element a, Element b)
+    // The tokenizer drops a duplicate attribute, so equal counts and one-way inclusion mean equal sets.
+    private static bool SameAttributes(IReadOnlyList<HtmlAttribute> a, IReadOnlyList<HtmlAttribute> b)
     {
-        if (!string.Equals(a.LocalName, b.LocalName, StringComparison.Ordinal))
+        if (a.Count != b.Count)
         {
             return false;
         }
 
-        if (!string.Equals(a.Namespace, b.Namespace, StringComparison.Ordinal))
+        foreach (var attribute in a)
         {
-            return false;
-        }
+            var found = false;
+            foreach (var other in b)
+            {
+                if (string.Equals(other.Name, attribute.Name, StringComparison.Ordinal))
+                {
+                    found = string.Equals(other.Value, attribute.Value, StringComparison.Ordinal);
+                    break;
+                }
+            }
 
-        if (a.Attributes.Count != b.Attributes.Count)
-        {
-            return false;
-        }
-
-        foreach (var attr in a.Attributes)
-        {
-            var other = b.Attributes.GetNamedItemNS(attr.Namespace, attr.LocalName);
-            if (other is null || !string.Equals(other.Value, attr.Value, StringComparison.Ordinal))
+            if (!found)
             {
                 return false;
             }
         }
+
         return true;
     }
 }

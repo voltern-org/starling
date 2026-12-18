@@ -47,6 +47,11 @@ internal static class TrustedTypeSinks
     public static SinkInput ToHtmlInput(JsRealm realm, JsValue value) =>
         IdlInterfaces.Unwrap<TrustedHtml>(value) is { } trusted ? SinkInput.Of(trusted) : SinkInput.Of(IdlMarshal.ToDomString(realm, value));
 
+    /// <summary>The IDL conversion of one <c>(TrustedHTML or
+    /// [LegacyNullToEmptyString] DOMString)</c> value, before the sink check.</summary>
+    public static SinkInput ToHtmlInputNullAsEmpty(JsRealm realm, JsValue value) =>
+        value.IsNull ? SinkInput.Of("") : ToHtmlInput(realm, value);
+
     /// <summary>A <c>(TrustedHTML or [LegacyNullToEmptyString] DOMString)</c> sink value.</summary>
     public static string HtmlNullAsEmpty(JsRealm realm, JsValue value, string sink) =>
         IdlInterfaces.Unwrap<TrustedHtml>(value) is { } trusted

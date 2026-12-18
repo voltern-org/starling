@@ -1765,6 +1765,18 @@ public static partial class IFrameBinding
         RunFrameDocument(ctx, parent, "about:srcdoc", input: null, lifetime, loaded);
     }
 
+    /// <summary>HTML "completely finish loading" for a document that did
+    /// not come from a navigation, such as one that <c>document.open()</c>
+    /// reopened: fires <c>load</c> at <paramref name="frame"/> when it still
+    /// shows <paramref name="document"/>.</summary>
+    internal static void FireLoadAtContainer(JsRealm parentRealm, Element frame, Document document)
+    {
+        if (Contexts.TryGetValue(frame, out var context) && ReferenceEquals(context.Document, document))
+        {
+            FireLoad(parentRealm, frame);
+        }
+    }
+
     private static void FireLoad(JsRealm parentRealm, Element frame)
     {
         // load events do not bubble; deliver to listeners attached on the

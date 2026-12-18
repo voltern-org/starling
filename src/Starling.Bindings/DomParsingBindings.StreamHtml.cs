@@ -28,7 +28,7 @@ internal static partial class DomParsingBindings
         var optionsValue = IdlMarshal.Argument(args, 0);
         var options = sink is null
             ? HtmlParserOptions.FromSafe(realm, optionsValue)
-            : TrustedParserOptions.Compliant(realm, HtmlParserOptions.FromUnsafe(realm, optionsValue), throwIfMissing: true, sink);
+            : TrustedParserOptions.Compliant(realm, HtmlParserOptions.FromUnsafe(realm, optionsValue), throwIfMissing: true, optionsFromAuthor: true, sink);
 
         var target = InsertionParent(node, position) ?? throw InvalidParent();
         var context = ParserContext(target, position);

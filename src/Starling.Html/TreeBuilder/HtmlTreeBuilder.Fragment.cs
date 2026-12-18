@@ -11,13 +11,15 @@ internal readonly record struct InsertionLocation(Node Parent, Node? Before);
 
 public sealed partial class HtmlTreeBuilder
 {
-    // Set for the fragment parser of the HTML insertion and streaming methods
-    // (HTML §8.5.2 and §8.5.3), which inserts into its target as it parses.
-    private readonly FragmentParsing? _fragment;
+    // Set for a parser that inserts at adjusted insertion locations: the
+    // fragment parser of the HTML insertion and streaming methods (HTML §8.5.2
+    // and §8.5.3), which inserts into its target as it parses, and a document
+    // parser that sanitizes.
+    private readonly AdjustedInsertion? _adjusted;
 
-    /// <summary>The state that only a fragment parser with an insertion
-    /// location has.</summary>
-    internal sealed class FragmentParsing
+    /// <summary>The state of a parser that inserts at adjusted insertion
+    /// locations (HTML §13.2.6.1).</summary>
+    internal sealed class AdjustedInsertion
     {
         /// <summary>HTML "parser sanitizer configuration".</summary>
         public required ParserSanitizer? Sanitizer { get; init; }
@@ -39,17 +41,45 @@ public sealed partial class HtmlTreeBuilder
         public bool Aborted { get; set; }
     }
 
-    private HtmlTreeBuilder(HtmlTokenizer tokenizer, Element fragmentContext, Document fragmentDocument, FragmentParsing fragment)
+    private HtmlTreeBuilder(HtmlTokenizer tokenizer, Element fragmentContext, Document fragmentDocument, AdjustedInsertion fragment)
         : this(tokenizer, fragmentContext, fragmentDocument, errorCounter: null, scriptingEnabled: false)
     {
-        _fragment = fragment;
+        _adjusted = fragment;
+    }
+
+    private HtmlTreeBuilder(HtmlTokenizer tokenizer, Document document, AdjustedInsertion adjusted)
+        : this(tokenizer, document, errorCounter: null, scriptingEnabled: false)
+    {
+        _adjusted = adjusted;
+    }
+
+    /// <summary>
+    /// HTML §8.5 "parse HTML from a string" with a parser sanitizer
+    /// configuration, for <c>Document.parseHTML()</c> and
+    /// <c>Document.parseHTMLUnsafe()</c>: a new document that allows
+    /// declarative shadow roots and has scripting disabled.
+    /// </summary>
+    /// <param name="html">The markup to parse.</param>
+    /// <param name="sanitizer">The configuration that the parser sanitizes with as it parses.</param>
+    public static Document ParseSanitized(string html, ParserSanitizer sanitizer)
+    {
+        ArgumentNullException.ThrowIfNull(html);
+        ArgumentNullException.ThrowIfNull(sanitizer);
+
+        var tokenizer = new HtmlTokenizer();
+        tokenizer.Feed(html);
+        tokenizer.EndOfInput();
+        var builder = new HtmlTreeBuilder(tokenizer, new Document { AllowDeclarativeShadowRoots = true },
+            new AdjustedInsertion { Sanitizer = sanitizer, ScriptsRunWhenInserted = false, InvalidReferenceChild = null });
+        tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
+        return builder.Run();
     }
 
     /// <summary>HTML §13.4 "initialize an HTML fragment parser": a parser in
     /// the context of <paramref name="context"/> that inserts the nodes of its
     /// root at <paramref name="location"/>.</summary>
     internal static HtmlTreeBuilder ForFragment(HtmlTokenizer tokenizer, Element context, InsertionLocation location,
-        bool allowDeclarativeShadowRoots, FragmentParsing fragment)
+        bool allowDeclarativeShadowRoots, AdjustedInsertion fragment)
     {
         if (context.Namespace == HtmlNs)
         {
@@ -60,6 +90,7 @@ public sealed partial class HtmlTreeBuilder
         {
             AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots,
             IsFragmentParserDocument = true,
+            Mode = context.OwnerDocument?.Mode ?? QuirksMode.NoQuirks,
         };
         var builder = new HtmlTreeBuilder(tokenizer, context, document, fragment);
         tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
@@ -80,9 +111,10 @@ public sealed partial class HtmlTreeBuilder
 
     /// <summary>
     /// HTML §13.4 fragment parsing algorithm for the HTML insertion methods
-    /// (HTML §8.5.2). Parses <paramref name="markup"/> in the context of
+    /// (HTML §8.5.2) and for a legacy method that sanitizes. Parses
+    /// <paramref name="markup"/> in the context of
     /// <paramref name="contextElement"/> into a new fragment of
-    /// <paramref name="ownerDocument"/>, and allows declarative shadow roots.
+    /// <paramref name="ownerDocument"/>.
     /// </summary>
     /// <param name="markup">The markup to parse.</param>
     /// <param name="contextElement">The parser context element.</param>
@@ -91,8 +123,10 @@ public sealed partial class HtmlTreeBuilder
     /// with as it parses. Null means no sanitization.</param>
     /// <param name="runScripts">True when the scripts of the fragment run
     /// when script inserts them into a document.</param>
+    /// <param name="allowDeclarativeShadowRoots">False for a legacy method,
+    /// where a declarative shadow root stays a template.</param>
     public static DocumentFragment ParseFragmentForInsertion(string markup, Element contextElement,
-        Document ownerDocument, ParserSanitizer? sanitizer, bool runScripts)
+        Document ownerDocument, ParserSanitizer? sanitizer, bool runScripts, bool allowDeclarativeShadowRoots)
     {
         ArgumentNullException.ThrowIfNull(markup);
         ArgumentNullException.ThrowIfNull(contextElement);
@@ -100,8 +134,8 @@ public sealed partial class HtmlTreeBuilder
 
         var tokenizer = new HtmlTokenizer();
         var result = ownerDocument.CreateDocumentFragment();
-        var builder = ForFragment(tokenizer, contextElement, new InsertionLocation(result, null), allowDeclarativeShadowRoots: true,
-            new FragmentParsing { Sanitizer = sanitizer, ScriptsRunWhenInserted = runScripts, InvalidReferenceChild = null });
+        var builder = ForFragment(tokenizer, contextElement, new InsertionLocation(result, null), allowDeclarativeShadowRoots,
+            new AdjustedInsertion { Sanitizer = sanitizer, ScriptsRunWhenInserted = runScripts, InvalidReferenceChild = null });
         tokenizer.Feed(markup);
         tokenizer.EndOfInput();
         while (builder.PumpFragment() is not null)
@@ -117,7 +151,7 @@ public sealed partial class HtmlTreeBuilder
     /// null. Pending text is flushed.</summary>
     internal Element? PumpFragment()
     {
-        var fragment = _fragment ?? throw new InvalidOperationException("Not a fragment parser.");
+        var fragment = _adjusted ?? throw new InvalidOperationException("Not a fragment parser.");
         while (!IsFinished && !fragment.Aborted && _tokenizer.ReadToken() is { } token)
         {
             _tokenCount++;
@@ -144,7 +178,7 @@ public sealed partial class HtmlTreeBuilder
     /// elements runs, and the parser inserts nothing more.</summary>
     internal void AbortFragment()
     {
-        if (_fragment is not { } fragment)
+        if (_adjusted is not { } fragment)
         {
             return;
         }
@@ -162,14 +196,14 @@ public sealed partial class HtmlTreeBuilder
     // HTML "adjusted insertion location".
     private (Node parent, Node? before) AdjustedInsertionLocation(Node parent, Node? before)
     {
-        if (before is not null || !_fragment!.Redirects.TryGetValue(parent, out var redirected))
+        if (before is not null || !_adjusted!.Redirects.TryGetValue(parent, out var redirected))
         {
             return (parent, before);
         }
 
         if (redirected.Before is { } reference && !ReferenceEquals(reference.ParentNode, redirected.Parent))
         {
-            _fragment.InvalidReferenceChild?.Invoke(reference);
+            _adjusted.InvalidReferenceChild?.Invoke(reference);
         }
 
         return (redirected.Parent, redirected.Before);
@@ -178,11 +212,11 @@ public sealed partial class HtmlTreeBuilder
     // True when a node for this location is not inserted: the parser is
     // aborted, or the reference child left its parent.
     private bool IsDroppedLocation(Node parent, Node? before) =>
-        _fragment is { } fragment
+        _adjusted is { } fragment
         && (fragment.Aborted || (before is not null && !ReferenceEquals(before.ParentNode, parent)));
 
     private SanitizerAction SanitizerActionFor(Element element) =>
-        _fragment?.Sanitizer?.ActionFor(element.LocalName, element.Namespace) ?? SanitizerAction.Keep;
+        _adjusted?.Sanitizer?.ActionFor(element.LocalName, element.Namespace) ?? SanitizerAction.Keep;
 
     // HTML "insert an element at the adjusted insertion location". An element
     // that the sanitizer removes stays out of the tree and keeps its children.
@@ -199,7 +233,7 @@ public sealed partial class HtmlTreeBuilder
             switch (SanitizerActionFor(element))
             {
                 case SanitizerAction.ReplaceWithChildren:
-                    _fragment!.Redirects[element] = new InsertionLocation(parent, before);
+                    _adjusted!.Redirects[element] = new InsertionLocation(parent, before);
                     return;
                 case SanitizerAction.Remove:
                     return;
@@ -219,9 +253,9 @@ public sealed partial class HtmlTreeBuilder
 
     // HTML §13.2.6.4.4 "in head", a template start tag, from the creation of
     // the element. The template insertion mode is already pushed.
-    private void InsertTemplateOfFragmentParser(StartTagToken start)
+    private void InsertTemplateAtAdjustedLocation(StartTagToken start)
     {
-        var fragment = _fragment!;
+        var fragment = _adjusted!;
         var host = _openElements.Current;
         var hostIsRoot = ReferenceEquals(host, _openElements[0]);
         var template = (HtmlTemplateElement)CreateElementForToken(start, HtmlNs);
@@ -295,7 +329,7 @@ public sealed partial class HtmlTreeBuilder
         {
             foreach (var replaced in pendingRedirects)
             {
-                _fragment!.Redirects[replaced] = new InsertionLocation(parent, before);
+                _adjusted!.Redirects[replaced] = new InsertionLocation(parent, before);
             }
         }
 
@@ -319,10 +353,10 @@ public sealed partial class HtmlTreeBuilder
         switch (SanitizerActionFor(newElement))
         {
             case SanitizerAction.ReplaceWithChildren:
-                _fragment!.Redirects[newElement] = new InsertionLocation(parent, before);
+                _adjusted!.Redirects[newElement] = new InsertionLocation(parent, before);
                 return;
             case SanitizerAction.Remove:
-                if (!_fragment!.Aborted)
+                if (!_adjusted!.Aborted)
                 {
                     MoveChildren(furthestBlock, newElement);
                 }
@@ -354,9 +388,21 @@ public sealed partial class HtmlTreeBuilder
         return false;
     }
 
+    // HTML "before html" insertion mode: the html element goes into the document.
+    private void InsertDocumentElement(Element html)
+    {
+        if (_adjusted is null)
+        {
+            _document.AppendChild(html);
+            return;
+        }
+
+        InsertSanitizedElement(html, _document, before: null, alreadySanitized: false);
+    }
+
     private void InsertSanitizedComment(CommentToken token, Node? overrideParent)
     {
-        if (_fragment!.Sanitizer is { AllowsComments: false })
+        if (_adjusted!.Sanitizer is { AllowsComments: false })
         {
             return;
         }
@@ -374,7 +420,7 @@ public sealed partial class HtmlTreeBuilder
 
     private void InsertSanitizedProcessingInstruction(ProcessingInstructionToken token, Node? overrideParent)
     {
-        if (_fragment!.Sanitizer is { } sanitizer && !sanitizer.AllowsProcessingInstruction(token.Target))
+        if (_adjusted!.Sanitizer is { } sanitizer && !sanitizer.AllowsProcessingInstruction(token.Target))
         {
             return;
         }

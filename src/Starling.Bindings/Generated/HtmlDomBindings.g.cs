@@ -408,17 +408,16 @@ internal static partial class HtmlDomBindings
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
         IdlInterfaces.Accessor(realm, prototype, "innerHTML", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML = TrustedTypeSinks.HtmlNullAsEmpty(realm, value, "Element innerHTML"));
+            GetElementInnerHTML(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML"), thisValue.AsObject), (thisValue, value) =>
+            SetElementInnerHTML(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML"), thisValue.AsObject, value));
         IdlInterfaces.Accessor(realm, prototype, "outerHTML", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML = TrustedTypeSinks.HtmlNullAsEmpty(realm, value, "Element outerHTML"));
+            GetElementOuterHTML(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML"), thisValue.AsObject), (thisValue, value) =>
+            SetElementOuterHTML(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML"), thisValue.AsObject, value));
         IdlInterfaces.Operation(realm, prototype, "insertAdjacentHTML", 2, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "insertAdjacentHTML");
             IdlMarshal.RequireArguments(realm, args, 2, null, "insertAdjacentHTML");
-            var arg0 = IdlMarshal.RequireString(realm, args, 0, "insertAdjacentHTML", 2);
-            var arg1 = TrustedTypeSinks.Html(realm, IdlMarshal.Argument(args, 1), "Element insertAdjacentHTML");
-            self.InsertAdjacentHTML(arg0, arg1);
-            return JsValue.Undefined;
+            return ElementInsertAdjacentHTML(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "insertAdjacentElement", 2, (thisValue, args) =>
         {
@@ -612,7 +611,8 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Getter(realm, prototype, "host", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "host").Host));
         IdlInterfaces.Accessor(realm, prototype, "innerHTML", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML = TrustedTypeSinks.HtmlNullAsEmpty(realm, value, "ShadowRoot innerHTML"));
+            GetShadowRootInnerHTML(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML"), thisValue.AsObject), (thisValue, value) =>
+            SetShadowRootInnerHTML(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML"), thisValue.AsObject, value));
     }
 
     private static void InstallHTMLElement(JsRealm realm)
@@ -1347,6 +1347,16 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue DocumentLocation(JsRealm realm, Document self, JsObject wrapper);
 
+    private static partial JsValue GetElementInnerHTML(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial void SetElementInnerHTML(JsRealm realm, Element self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue GetElementOuterHTML(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial void SetElementOuterHTML(JsRealm realm, Element self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue ElementInsertAdjacentHTML(JsRealm realm, Element self, JsValue[] args);
+
     private static partial JsValue ElementSetAttributeNode(JsRealm realm, Element self, JsObject wrapper, AttrNode @attr);
 
     private static partial JsValue ElementSetAttributeNodeNS(JsRealm realm, Element self, JsObject wrapper, AttrNode @attr);
@@ -1406,6 +1416,10 @@ internal static partial class HtmlDomBindings
     private static partial JsValue TextConvertRectFromNode(JsRealm realm, Text self, JsValue[] args);
 
     private static partial JsValue TextConvertPointFromNode(JsRealm realm, Text self, JsValue[] args);
+
+    private static partial JsValue GetShadowRootInnerHTML(JsRealm realm, ShadowRoot self, JsObject wrapper);
+
+    private static partial void SetShadowRootInnerHTML(JsRealm realm, ShadowRoot self, JsObject wrapper, JsValue value);
 
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args);
 

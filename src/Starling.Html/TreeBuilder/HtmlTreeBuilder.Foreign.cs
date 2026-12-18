@@ -181,7 +181,7 @@ public sealed partial class HtmlTreeBuilder
         var element = _document.CreateElementNS(@namespace, localName);
         foreach (var attr in token.Attributes)
         {
-            ApplyForeignAttribute(element, @namespace, attr, _fragment?.Sanitizer);
+            ApplyForeignAttribute(element, @namespace, attr, _adjusted?.Sanitizer);
         }
 
         InsertElementAtAppropriatePlace(element);

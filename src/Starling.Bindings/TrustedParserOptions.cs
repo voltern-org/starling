@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
+using Starling.Dom;
 using Starling.Html.Sanitization;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
@@ -58,6 +59,19 @@ internal abstract record HtmlParserOptions
     public static HtmlParserOptions FromUnsafe(JsRealm realm, JsValue value) =>
         IdlInterfaces.Unwrap<TrustedHtmlParserOptions>(value) is { } trusted ? new Trusted(trusted) : FromUnsafeDictionary(realm, value);
 
+    /// <summary>The IDL conversion of <c>(ParseHTMLUnsafeOptions or
+    /// TrustedHTMLParserOptions)</c>. <c>ParseHTMLUnsafeOptions</c> has no <c>runScripts</c>.</summary>
+    public static HtmlParserOptions FromParseUnsafe(JsRealm realm, JsValue value)
+    {
+        if (IdlInterfaces.Unwrap<TrustedHtmlParserOptions>(value) is { } trusted)
+        {
+            return new Trusted(trusted);
+        }
+
+        var dictionary = IdlMarshal.ToDictionary(realm, value, "ParseHTMLUnsafeOptions");
+        return new Dictionary(RunScripts: false, SanitizerBindings.ToInput(realm, IdlMarshal.DictionaryMember(realm, dictionary, "sanitizer")));
+    }
+
     /// <summary>The IDL conversion of <c>SetHTMLUnsafeOptions</c>.</summary>
     public static Dictionary FromUnsafeDictionary(JsRealm realm, JsValue value)
     {
@@ -76,6 +90,12 @@ internal abstract record HtmlParserOptions
         _ => throw new System.Diagnostics.UnreachableException(),
     };
 }
+
+/// <summary>What a legacy HTML sink parses, after the Trusted Types checks.</summary>
+/// <param name="Html">The compliant markup.</param>
+/// <param name="Sanitizer">The configuration that the parser sanitizes with. Null means no sanitization.</param>
+/// <param name="RunScripts">Whether the scripts of the markup run when the sink inserts them.</param>
+internal readonly record struct LegacyMarkup(string Html, ParserSanitizer? Sanitizer, bool RunScripts);
 
 /// <summary>Trusted Types for parser options: <c>createParserOptions</c> of a
 /// policy, and "get Trusted Type compliant parser options" at the HTML
@@ -130,14 +150,40 @@ internal static class TrustedParserOptions
     /// the markup or the options, or the exception that a policy threw.</exception>
     internal static (string Html, HtmlParserOptions Options) CompliantInput(JsRealm realm, SinkInput input, HtmlParserOptions options, string sink)
     {
-        var compliant = Compliant(realm, options, throwIfMissing: false, sink);
-        if (input.Trusted is not null || compliant is HtmlParserOptions.Trusted)
+        var compliant = Compliant(realm, options, throwIfMissing: false, optionsFromAuthor: true, sink);
+        return (CompliantMarkup(realm, input, compliant, sink), compliant);
+    }
+
+    /// <summary>
+    /// Trusted Types §3.4 "get Trusted Type compliant input" for a legacy sink,
+    /// such as <c>innerHTML</c>. The sink makes the options itself, so a
+    /// default policy can change them but nothing has to vet them. An XML
+    /// document always checks the markup, and its parser has no options.
+    /// </summary>
+    /// <param name="realm">The realm of the sink.</param>
+    /// <param name="input">The markup that the sink received.</param>
+    /// <param name="document">The node document of the receiver.</param>
+    /// <param name="runScripts">The <c>runScripts</c> member that the sink gives its options.</param>
+    /// <param name="sink">The sink name, such as <c>Element innerHTML</c>.</param>
+    /// <exception cref="JsThrow">A TypeError when an enforced policy refuses
+    /// the markup or the options, or the exception that a policy threw.</exception>
+    internal static LegacyMarkup CompliantLegacyInput(JsRealm realm, SinkInput input, Document? document, bool runScripts, string sink)
+    {
+        HtmlParserOptions options = new HtmlParserOptions.Dictionary(runScripts, Sanitizer: null);
+        if (document is not { IsHtml: false })
         {
-            return (input.Text, compliant);
+            options = Compliant(realm, options, throwIfMissing: false, optionsFromAuthor: false, sink);
         }
 
-        return (TrustedTypeSinks.Compliant(realm, TrustedTypeKind.Html, input.Text, sink), compliant);
+        var html = CompliantMarkup(realm, input, options, sink);
+        return new LegacyMarkup(html, options.ParserSanitizer(realm, safe: false), options.RunsScripts);
     }
+
+    // A string passes without createHTML when the compliant options are TrustedHTMLParserOptions.
+    private static string CompliantMarkup(JsRealm realm, SinkInput input, HtmlParserOptions compliant, string sink) =>
+        input.Trusted is not null || compliant is HtmlParserOptions.Trusted
+            ? input.Text
+            : TrustedTypeSinks.Compliant(realm, TrustedTypeKind.Html, input.Text, sink);
 
     /// <summary>Keeps the <c>createParserOptions</c> member of the options
     /// that <paramref name="policy"/> was created with.</summary>
@@ -153,10 +199,12 @@ internal static class TrustedParserOptions
     /// <param name="throwIfMissing">True for a sink that cannot check its
     /// markup before it parses, such as a stream: the default policy must then
     /// have <c>createParserOptions</c>.</param>
+    /// <param name="optionsFromAuthor">False when the sink made the options
+    /// itself: they then need no vetting.</param>
     /// <param name="sink">The sink name, such as <c>Element streamHTMLUnsafe</c>.</param>
     /// <exception cref="JsThrow">A TypeError when an enforced policy refuses
     /// the options, or the exception that the default policy threw.</exception>
-    internal static HtmlParserOptions Compliant(JsRealm realm, HtmlParserOptions input, bool throwIfMissing, string sink)
+    internal static HtmlParserOptions Compliant(JsRealm realm, HtmlParserOptions input, bool throwIfMissing, bool optionsFromAuthor, string sink)
     {
         if (input is not HtmlParserOptions.Dictionary dictionary
             || TrustedTypeSinks.FactoryOf(realm) is not { } factory
@@ -165,7 +213,7 @@ internal static class TrustedParserOptions
             return input;
         }
 
-        var requirePolicy = throwIfMissing || dictionary.NeedsVetting;
+        var requirePolicy = throwIfMissing || (optionsFromAuthor && dictionary.NeedsVetting);
         if (factory.DefaultPolicy is not { } policy || !Callbacks.TryGetValue(policy, out var callback))
         {
             return requirePolicy ? Unvetted(realm, factory, input, sink) : input;

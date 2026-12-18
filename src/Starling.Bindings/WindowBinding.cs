@@ -371,9 +371,9 @@ public static class WindowBinding
         DomParsingBindings.Install(realm);
         if (IdlInterfaces.TryBeginGroup(realm, "HtmlParsing"))
         {
-            DomParsingBindings.InstallParseHtmlUnsafe(realm);
             SanitizerBindings.Install(realm);
             TrustedParserOptions.Install(realm);
+            DomParsingBindings.InstallParseHtml(realm);
             DomParsingBindings.InstallPositionalHtml(realm);
             DomParsingBindings.InstallStreamHtml(realm);
         }

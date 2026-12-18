@@ -53,7 +53,7 @@ public sealed partial class HtmlTreeBuilder
             case StartTagToken { Name: "html" } start:
                 {
                     var html = CreateElementForToken(start, HtmlNs);
-                    _document.AppendChild(html);
+                    InsertDocumentElement(html);
                     _openElements.Push(html);
                     _mode = InsertionMode.BeforeHead;
                     return;
@@ -64,7 +64,7 @@ public sealed partial class HtmlTreeBuilder
         }
 
         var implicitHtml = _document.CreateElement("html");
-        _document.AppendChild(implicitHtml);
+        InsertDocumentElement(implicitHtml);
         _openElements.Push(implicitHtml);
         _mode = InsertionMode.BeforeHead;
         HandleBeforeHead(token);
@@ -134,9 +134,9 @@ public sealed partial class HtmlTreeBuilder
                 _framesetOk = false;
                 _mode = InsertionMode.InTemplate;
                 _templateInsertionModes.Push(InsertionMode.InTemplate);
-                if (_fragment is not null)
+                if (_adjusted is not null)
                 {
-                    InsertTemplateOfFragmentParser(start);
+                    InsertTemplateAtAdjustedLocation(start);
                 }
                 else if (!TryInsertDeclarativeShadowRoot(start) && !TryStartContentPatch(start))
                 {

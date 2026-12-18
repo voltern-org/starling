@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using Starling.Dom;
-using Starling.Html.TreeBuilder;
+using Starling.Html.Sanitization;
 
 namespace Starling.Html;
 
@@ -16,7 +16,12 @@ public static class RangeFragmentParsing
         /// node of the range. The fragment belongs to the node document of
         /// the range and is not inserted. An XML document also gets the HTML
         /// fragment parser.</summary>
-        public DocumentFragment CreateContextualFragment(string markup)
+        /// <param name="markup">The markup to parse.</param>
+        /// <param name="sanitizer">The configuration that the parser sanitizes
+        /// with as it parses. Null means no sanitization.</param>
+        /// <param name="runScripts">True when the scripts of the fragment run
+        /// when script inserts them into a document.</param>
+        public DocumentFragment CreateContextualFragment(string markup, ParserSanitizer? sanitizer, bool runScripts)
         {
             ArgumentNullException.ThrowIfNull(markup);
             var node = range.StartContainer;
@@ -34,7 +39,7 @@ public static class RangeFragmentParsing
                 element = document.CreateElement("body", Element.HtmlNamespace);
             }
 
-            return HtmlTreeBuilder.ParseFragment(markup, element, document, scriptingEnabled: false, allowDeclarativeShadowRoots: false, allowContentPatching: true);
+            return ElementMarkup.ParseLegacyFragment(element, markup, sanitizer, runScripts);
         }
     }
 }

@@ -6,8 +6,8 @@
   ],
   "extensions": [
     { "interface": "Document", "members": ["open", "close", "write", "writeln"] },
-    { "interface": "Element", "members": ["getHTML", "setHTMLUnsafe"] },
-    { "interface": "ShadowRoot", "members": ["getHTML", "setHTMLUnsafe"] }
+    { "interface": "Element", "members": ["getHTML"] },
+    { "interface": "ShadowRoot", "members": ["getHTML"] }
   ],
   "associatedDocumentConstructors": ["DOMParser"],
   "escapeHatches": ["DOMParser.parseFromString", "Document.open", "Document.write", "Document.writeln", "Element.getHTML", "ShadowRoot.getHTML"],
