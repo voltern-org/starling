@@ -594,8 +594,7 @@ internal static class WorkerRealms
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => thread.NowMilliseconds, setup.Url);
         WebSocketBinding.Install(runtime, setup.Http, setup.ClientDocument);
         CryptoBinding.Install(runtime);
-        var origin = setup.Origin;
-        FileApiBinding.UseBlobUrls(realm, setup.Http.BlobUrls, () => origin);
+        FileApiBinding.InstallWorker(realm, setup.Http.BlobUrls, setup.Origin, task => thread.Post(task, null));
         WebAssemblyBinding.Install(runtime);
         WebAssemblyBinding.HoldOwnerWhileBusy(realm, setup.HoldOwner);
         // Violation events fire only in windows.

@@ -9,16 +9,16 @@ using Starling.Net;
 namespace Starling.Bindings;
 
 /// <summary>
-/// Installs the File API, drag data and Clipboard API interfaces of a window,
-/// and the blob URLs its scripts create. Blob URLs go into the session's
+/// Installs the File API in windows and workers, plus drag data and the
+/// Clipboard API in windows. Blob URLs go into the session's
 /// <see cref="BlobUrlStore"/>, where every resource loader of the session
 /// resolves them, and are revoked when the page's script session ends.
 /// </summary>
 public static class FileApiBinding
 {
-    private sealed record BlobUrls(BlobUrlStore Store, Func<Url.Origin> Origin);
+    private sealed record FileContext(BlobUrlStore Store, Func<Url.Origin> Origin, Action<Action> Post);
 
-    private static readonly ConditionalWeakTable<JsRealm, BlobUrls> Stores = [];
+    private static readonly ConditionalWeakTable<JsRealm, FileContext> Stores = [];
 
     /// <summary>Binds the interfaces in <paramref name="runtime"/>'s realm.
     /// <paramref name="blobUrls"/> is the session's store, or null for a realm
@@ -32,8 +32,8 @@ public static class FileApiBinding
             return;
         }
 
-        Stores.Add(realm, new BlobUrls(blobUrls ?? new BlobUrlStore(),
-            () => EnvironmentOrigins.Of(realm, WindowBinding.AssociatedDocument(realm))));
+        Stores.Add(realm, new FileContext(blobUrls ?? new BlobUrlStore(),
+            () => EnvironmentOrigins.Of(realm, WindowBinding.AssociatedDocument(realm)), task => QueueTask(realm, task)));
         FileApiBindings.Install(realm);
         IdlInterfaces.RegisterWrapper<WindowClipboard>(realm, (prototype, clipboard) =>
         {
@@ -41,6 +41,18 @@ public static class FileApiBinding
             EventTargetBinding.BindWrapper(wrapper, clipboard);
             return wrapper;
         });
+        BindReader(realm);
+    }
+
+    internal static void InstallWorker(JsRealm realm, BlobUrlStore blobUrls, Url.Origin origin, Action<Action> post)
+    {
+        Stores.AddOrUpdate(realm, new FileContext(blobUrls, () => origin, post));
+        FileApiBindings.InstallWorker(realm);
+        BindReader(realm);
+    }
+
+    private static void BindReader(JsRealm realm)
+    {
         IdlInterfaces.RegisterWrapper<WebFileReader>(realm, (prototype, reader) =>
         {
             var wrapper = new IdlInterfaces.PlatformObject(realm, prototype, reader);
@@ -49,12 +61,6 @@ public static class FileApiBinding
         });
         Generated.DeclarativeMembersGenerated.Install(realm, "FileReader");
     }
-
-    /// <summary>Makes <c>URL.createObjectURL</c> in a realm without a window,
-    /// such as a worker's, add to <paramref name="blobUrls"/> with the
-    /// origin that <paramref name="origin"/> returns.</summary>
-    internal static void UseBlobUrls(JsRealm realm, BlobUrlStore blobUrls, Func<Url.Origin> origin) =>
-        Stores.AddOrUpdate(realm, new BlobUrls(blobUrls, origin));
 
     /// <summary>Revokes every blob URL that scripts of <paramref name="runtime"/> created.</summary>
     public static void Shutdown(JsRuntime runtime)
@@ -68,19 +74,19 @@ public static class FileApiBinding
 
     internal static string CreateObjectUrl(JsRealm realm, WebBlob blob)
     {
-        var urls = Urls(realm);
+        var urls = Context(realm);
         return urls.Store.Add(blob, urls.Origin(), realm);
     }
 
     internal static string CreateObjectUrl(JsRealm realm, Dom.Media.MediaSource source)
     {
-        var urls = Urls(realm);
+        var urls = Context(realm);
         return urls.Store.AddMediaSource(source, urls.Origin(), realm);
     }
 
     internal static void RevokeObjectUrl(JsRealm realm, string url)
     {
-        var urls = Urls(realm);
+        var urls = Context(realm);
         urls.Store.Revoke(url, urls.Origin());
     }
 
@@ -114,12 +120,14 @@ public static class FileApiBinding
         return ResolveSameOrigin(realm, request.Url) is { } entry ? request.WithBlobUrlEntry(entry) : null;
     }
 
-    // A realm without a window has an opaque origin and a store of its own.
-    private static BlobUrls Urls(JsRealm realm) =>
-        Stores.GetValue(realm, static _ =>
+    internal static Action<Action> ReadTasks(JsRealm realm) => Context(realm).Post;
+
+    // A standalone realm has an opaque origin and a store of its own.
+    private static FileContext Context(JsRealm realm) =>
+        Stores.GetValue(realm, static owner =>
         {
             var origin = Url.Origin.NewOpaque();
-            return new BlobUrls(new BlobUrlStore(), () => origin);
+            return new FileContext(new BlobUrlStore(), () => origin, task => QueueTask(owner, task));
         });
 
     /// <summary>Queue a task on the session's loop, or run it now when no
@@ -198,6 +206,9 @@ internal abstract record ClipboardItemData
 
 internal static partial class FileApiBindings
 {
+    // The generated group also installs window-only drag, clipboard and input interfaces.
+    internal static void InstallWorker(JsRealm realm) => InstallFileReader(realm);
+
     private sealed class TypesCache(int version, JsValue array)
     {
         public int Version { get; } = version;
@@ -324,7 +335,7 @@ internal static partial class FileApiBindings
     private static partial JsValue FileReaderError(JsRealm realm, WebFileReader self, JsObject wrapper) => JsValue.Null;
 
     // File API "read operation": loadstart, then progress for a non-empty
-    // blob, then load and loadend, each as its own task. A task of a read
+    // blob, then load and loadend together. A task of a read
     // that was aborted or replaced does nothing.
     private static JsValue StartRead(JsRealm realm, WebFileReader self, WebBlob blob, FileReadFormat format)
     {
@@ -333,7 +344,8 @@ internal static partial class FileApiBindings
             throw new JsThrow(DomExceptionBinding.Make(realm, "InvalidStateError", "Failed to execute 'read' on 'FileReader': The object is already busy reading Blobs."));
         }
 
-        FileApiBinding.QueueTask(realm, () =>
+        var post = FileApiBinding.ReadTasks(realm);
+        post(() =>
         {
             if (self.IsCurrent(read))
             {
@@ -342,7 +354,7 @@ internal static partial class FileApiBindings
         });
         if (read.Total > 0)
         {
-            FileApiBinding.QueueTask(realm, () =>
+            post(() =>
             {
                 if (self.IsCurrent(read))
                 {
@@ -351,7 +363,7 @@ internal static partial class FileApiBindings
             });
         }
 
-        FileApiBinding.QueueTask(realm, () =>
+        post(() =>
         {
             if (!self.IsCurrent(read))
             {
