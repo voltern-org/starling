@@ -16,7 +16,7 @@ public static partial class Interpolator
     private static readonly CssKeyword Any = new("any");
 
     internal static CssValue SizeEndpoint(CssValue value) => value is CssKeyword
-        { Name: "auto" or "min-content" or "max-content" or "fit-content" or "stretch" or "content" }
+    { Name: "auto" or "min-content" or "max-content" or "fit-content" or "stretch" or "content" }
         ? new CssCalcSize(value, Identity) : value;
 
     // Promotion is local to interpolation. A discrete pair keeps the keyword.
