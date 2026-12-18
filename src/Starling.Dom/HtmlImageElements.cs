@@ -165,12 +165,14 @@ public static class HtmlImageElements
         return element.LocalName == "img" && element.Namespace == Element.HtmlNamespace;
     }
 
+    private static bool IsLoadableImage(Element element) => element is Svg.SvgImageElement || IsImage(element);
+
     /// <summary>Marks a relevant mutation of <paramref name="image"/> and asks
     /// its document's host to run the update.</summary>
     public static void RequestUpdate(Element image)
     {
         ArgumentNullException.ThrowIfNull(image);
-        if (!IsImage(image) || image.OwnerDocument is not { } document || !Schedulers.TryGetValue(document, out var scheduler))
+        if (!IsLoadableImage(image) || image.OwnerDocument is not { } document || !Schedulers.TryGetValue(document, out var scheduler))
         {
             return;
         }
@@ -466,14 +468,14 @@ public static class HtmlImageElements
             return;
         }
 
-        if (IsImage(element) && !States.TryGetValue(element, out _))
+        if (IsLoadableImage(element) && !States.TryGetValue(element, out _))
         {
             RequestUpdate(element);
         }
 
         foreach (var node in element.Descendants())
         {
-            if (node is Element image && IsImage(image) && !States.TryGetValue(image, out _))
+            if (node is Element image && IsLoadableImage(image) && !States.TryGetValue(image, out _))
             {
                 RequestUpdate(image);
             }

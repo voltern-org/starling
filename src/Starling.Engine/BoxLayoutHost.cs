@@ -1793,6 +1793,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 && InlineSvgScene.OutermostSvg(element) is { } svg && BoxByElement.TryGetValue(svg, out var outer))
             {
                 var (_, _, width, height) = InlineSvgHitTest.ContentBox(outer);
+                if (element is Dom.Svg.SvgImageElement && element.OwnerDocument is { } owner
+                    && InlineSvgScene.For(owner).Geometry(element, width, height, Dom.Svg.SvgGeometryQuery.Graphics) is { } image)
+                {
+                    var bounds = image.BoundingBox;
+                    return ComputedStyle.ToCssText(new CssLength(propertyName == "width" ? bounds.Width : bounds.Height, CssLengthUnit.Px));
+                }
+
                 var basis = SvgViewportSize(element) ?? (width, height);
                 var size = propertyName == "width"
                     ? computed.UsedLengthPx(PropertyId.Width, basis.Width, CssResolutionContext.Default)

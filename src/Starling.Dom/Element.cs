@@ -640,6 +640,12 @@ public class Element : Node
             CanvasElements.SizeAttributeChanged(this);
         }
 
+        if (this is Svg.SvgImageElement && (attribute is { Namespace: null, LocalName: "href" or "crossorigin" }
+            || (attribute is { Namespace: Svg.SvgAnimatedString.XLinkNamespace, LocalName: "href" } && !HasAttributeNS(null, "href"))))
+        {
+            HtmlImageElements.RequestUpdate(this);
+        }
+
         if (attribute.Namespace is null && Namespace == HtmlNamespace)
         {
             HtmlFormControls.AttributeChanged(this, attribute.LocalName, oldValue);

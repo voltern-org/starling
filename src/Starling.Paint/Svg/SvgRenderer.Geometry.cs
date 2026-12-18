@@ -338,11 +338,34 @@ internal static partial class SvgRenderer
         }
     }
 
-    private static RectanglePolygon ImageArea(SvgNode.Image image, Vector2 viewport) => new(
-        image.X?.Resolve(viewport.X) ?? 0,
-        image.Y?.Resolve(viewport.Y) ?? 0,
-        image.Width?.Resolve(viewport.X) ?? 0,
-        image.Height?.Resolve(viewport.Y) ?? 0);
+    // SVG 2 §12.2: the positioning rectangle uses CSS Images 3 default sizing.
+    private static RectanglePolygon ImageArea(SvgNode.Image image, Vector2 viewport)
+    {
+        var width = image.Width?.Resolve(viewport.X);
+        var height = image.Height?.Resolve(viewport.Y);
+        if ((width is null || height is null) && image.Element is { } element
+            && Dom.HtmlImageElements.CurrentImage(element) is { } loaded)
+        {
+            var natural = loaded.Natural;
+            if (width is null && height is null)
+            {
+                var size = natural.Concrete(300, 150);
+                width = (float)size.Width;
+                height = (float)size.Height;
+            }
+            else if (width is { } w)
+            {
+                height = (float)(natural.Ratio is { } ratio ? w / ratio : natural.Height ?? 150);
+            }
+            else if (height is { } h)
+            {
+                width = (float)(natural.Ratio is { } ratio ? h * ratio : natural.Width ?? 300);
+            }
+        }
+
+        return new RectanglePolygon(image.X?.Resolve(viewport.X) ?? 0, image.Y?.Resolve(viewport.Y) ?? 0,
+            Math.Max(0, width ?? 0), Math.Max(0, height ?? 0));
+    }
 
     // The container's index over its children, built again when its style or the viewport changed.
     private static SvgHitIndex IndexOf(SvgNode container, SvgStyle style, Vector2 viewport)

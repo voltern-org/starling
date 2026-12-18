@@ -63,6 +63,11 @@ internal sealed partial class ImageFetcher
             HtmlImageElements.RequestUpdate(image);
         }
 
+        foreach (var image in document.ElementsByTagName("image"))
+        {
+            HtmlImageElements.RequestUpdate(image);
+        }
+
         return _live;
     }
 
@@ -443,6 +448,12 @@ internal sealed partial class ImageFetcher
         // HTML §4.8.4.3.5 "select an image source".
         private ImageSourceSelection? SelectSource(Element image)
         {
+            if (image is Dom.Svg.SvgImageElement svg)
+            {
+                var href = svg.Href.BaseVal;
+                return string.IsNullOrWhiteSpace(href) ? null : new ImageSourceSelection(href, 1);
+            }
+
             var context = _context;
             if (image.ParentNode is Element { LocalName: "picture", Namespace: Element.HtmlNamespace } picture)
             {

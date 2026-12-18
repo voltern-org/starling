@@ -245,6 +245,11 @@ internal static partial class SvgRenderer
             return shape.PathFor(viewport) is { } path ? GetPathBounds(path) : null;
         }
 
+        if (node is SvgNode.Image image)
+        {
+            return ImageArea(image, viewport).Bounds;
+        }
+
         if (depth > MaxBoundingBoxDepth || node is not (SvgNode.Group { Kind: SvgGroupKind.G or SvgGroupKind.Anchor or SvgGroupKind.Switch } or SvgNode.OuterSvg or SvgNode.Viewport))
         {
             return null;
