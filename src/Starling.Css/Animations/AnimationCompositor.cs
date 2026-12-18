@@ -24,6 +24,7 @@ public sealed class AnimationCompositor
 {
     private readonly AnimationEngine _animations;
     private readonly TransitionEngine _transitions;
+    private readonly SvgPathAnimations _paths = new();
 
     // Per-element cache so re-cascades that produce the same animation list
     // don't restart playback.
@@ -225,6 +226,11 @@ public sealed class AnimationCompositor
     {
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(staticStyle);
+        if (element is Dom.Svg.SvgPathElement path)
+        {
+            _paths.Observe(path, _animations.Document);
+        }
+
         var decls = IsUndisplayed(staticStyle) ? [] : BuildDeclarations(staticStyle);
         if (_lastDecls.TryGetValue(element, out var prior) ? !DeclsEqual(prior, decls) : decls.Count > 0)
         {
@@ -819,6 +825,7 @@ public sealed class AnimationCompositor
     /// style, so its CSS animations and transitions end, and nothing here keeps it reachable afterwards.</summary>
     public void ForgetDisconnected()
     {
+        _paths.Refresh(_animations.Document);
         List<Element>? gone = null;
         foreach (var element in TrackedElements())
         {
