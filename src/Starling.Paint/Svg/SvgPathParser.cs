@@ -1,7 +1,7 @@
-using System.Globalization;
 using System.Numerics;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
+using Starling.Dom.Svg;
 
 namespace Starling.Paint.Svg;
 
@@ -22,11 +22,14 @@ internal static class SvgPathParser
     /// Build an <see cref="IPath"/> from a path <c>d</c> string. Returns
     /// <c>null</c> when the data is empty or yields no drawable geometry.
     /// </summary>
-    public static IPath? Parse(string? d)
+    public static IPath? Parse(string? d) => ParseGeometry(d).Path;
+
+    // SVG 2 §9.6: a lone moveto locates a point but creates no stroke or fill.
+    public static (IPath? Path, Vector2 Start) ParseGeometry(string? d)
     {
         if (string.IsNullOrWhiteSpace(d))
         {
-            return null;
+            return default;
         }
 
         var tok = new PathTokenizer(d);
@@ -40,9 +43,13 @@ internal static class SvgPathParser
         bool open = false;                  // a figure is being built
         bool any = false;
 
-        char cmd = '\0';
-        while (tok.TryReadCommand(ref cmd))
+        while (tok.TryReadCommand(out var cmd))
         {
+            if (lastCmd == '\0' && cmd is not ('M' or 'm'))
+            {
+                return default;
+            }
+
             bool rel = char.IsLower(cmd);
             switch (char.ToUpperInvariant(cmd))
             {
@@ -51,7 +58,7 @@ internal static class SvgPathParser
                         // First pair is a moveto; subsequent pairs are implicit linetos.
                         if (!tok.TryReadFloat(out var x) || !tok.TryReadFloat(out var y))
                         {
-                            return Done(pb, any);
+                            return Done();
                         }
 
                         var p = rel ? current + new Vector2(x, y) : new Vector2(x, y);
@@ -69,7 +76,7 @@ internal static class SvgPathParser
                         {
                             if (!tok.TryReadFloat(out var ly))
                             {
-                                break;
+                                return Done();
                             }
 
                             var lp = rel ? current + new Vector2(lx, ly) : new Vector2(lx, ly);
@@ -84,7 +91,7 @@ internal static class SvgPathParser
                         {
                             if (!tok.TryReadFloat(out var y))
                             {
-                                break;
+                                return Done();
                             }
 
                             var p = rel ? current + new Vector2(x, y) : new Vector2(x, y);
@@ -124,7 +131,7 @@ internal static class SvgPathParser
                                 !tok.TryReadFloat(out var x2) || !tok.TryReadFloat(out var y2) ||
                                 !tok.TryReadFloat(out var x) || !tok.TryReadFloat(out var y))
                             {
-                                break;
+                                return Done();
                             }
 
                             var c1 = rel ? current + new Vector2(x1, y1) : new Vector2(x1, y1);
@@ -143,7 +150,7 @@ internal static class SvgPathParser
                             if (!tok.TryReadFloat(out var y2) ||
                                 !tok.TryReadFloat(out var x) || !tok.TryReadFloat(out var y))
                             {
-                                break;
+                                return Done();
                             }
                             // Reflect previous cubic control point if last was C/S.
                             var c1 = (lastCmd is 'C' or 'S')
@@ -164,7 +171,7 @@ internal static class SvgPathParser
                             if (!tok.TryReadFloat(out var y1) ||
                                 !tok.TryReadFloat(out var x) || !tok.TryReadFloat(out var y))
                             {
-                                break;
+                                return Done();
                             }
 
                             var c = rel ? current + new Vector2(x1, y1) : new Vector2(x1, y1);
@@ -181,7 +188,7 @@ internal static class SvgPathParser
                         {
                             if (!tok.TryReadFloat(out var y))
                             {
-                                break;
+                                return Done();
                             }
 
                             var c = (lastCmd is 'Q' or 'T')
@@ -204,7 +211,7 @@ internal static class SvgPathParser
                                 !tok.TryReadFlag(out var sweep) ||
                                 !tok.TryReadFloat(out var x) || !tok.TryReadFloat(out var y))
                             {
-                                break;
+                                return Done();
                             }
 
                             var p = rel ? current + new Vector2(x, y) : new Vector2(x, y);
@@ -228,15 +235,14 @@ internal static class SvgPathParser
                     }
                 default:
                     // Unknown command: stop parsing gracefully.
-                    return Done(pb, any);
+                    return Done();
             }
         }
 
-        return Done(pb, any);
-    }
+        return Done();
 
-    private static IPath? Done(PathBuilder pb, bool any)
-        => any ? pb.Build() : null;
+        (IPath? Path, Vector2 Start) Done() => (any ? pb.Build() : null, start);
+    }
 
     private static PointF ToPoint(Vector2 v) => new(v.X, v.Y);
 
@@ -394,107 +400,55 @@ internal static class SvgPathParser
 
         public PathTokenizer(string s) { _s = s; _i = 0; }
 
-        public bool TryReadCommand(ref char cmd)
+        public bool TryReadCommand(out char cmd)
         {
-            SkipSeparators();
-            if (_i >= _s.Length)
+            _i = SvgValueParser.SkipWhitespace(_s, _i);
+            if (_i >= _s.Length || !char.IsAsciiLetter(_s[_i]))
             {
+                cmd = default;
                 return false;
             }
 
-            char c = _s[_i];
-            // A command is a single ASCII letter (M/L/H/V/C/S/Q/T/A/Z, any
-            // case). 'e'/'E' never start a command — they only appear inside
-            // exponent notation, which TryReadFloat consumes. The per-command
-            // inner loops already handle implicit repetition of coordinate
-            // sets, so the outer loop only ever needs to read an explicit
-            // letter here.
-            if (char.IsAsciiLetter(c))
-            {
-                cmd = c;
-                _i++;
-                return true;
-            }
-            return false;
+            cmd = _s[_i++];
+            _i = SvgValueParser.SkipWhitespace(_s, _i);
+            // Only closepath takes no arguments. A comma cannot start a command's arguments.
+            return cmd is 'Z' or 'z' || (_i < _s.Length && _s[_i] != ',' && !char.IsAsciiLetter(_s[_i]));
         }
 
         public bool TryReadFloat(out float value)
         {
-            value = 0;
-            SkipSeparators();
-            int startTok = _i;
-            if (_i >= _s.Length)
+            // Commit the separator only with its number, so a stray comma stops the path.
+            int next = NextArgument();
+            if (!SvgValueParser.TryReadNumber(_s, ref next, out var number) || !float.IsFinite((float)number))
             {
+                value = 0;
                 return false;
             }
 
-            int start = _i;
-            // optional sign
-            if (_s[_i] is '+' or '-')
-            {
-                _i++;
-            }
-
-            bool sawDigit = false, sawDot = false;
-            while (_i < _s.Length)
-            {
-                char c = _s[_i];
-                if (char.IsDigit(c)) { sawDigit = true; _i++; }
-                else if (c == '.' && !sawDot) { sawDot = true; _i++; }
-                else if ((c is 'e' or 'E') && sawDigit)
-                {
-                    _i++;
-                    if (_i < _s.Length && _s[_i] is '+' or '-')
-                    {
-                        _i++;
-                    }
-                }
-                else
-                {
-                    break;
-                }
-            }
-            if (!sawDigit) { _i = startTok; return false; }
-
-            var span = _s.AsSpan(start, _i - start);
-            if (!float.TryParse(span, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
-            {
-                _i = startTok;
-                return false;
-            }
+            _i = next;
+            value = (float)number;
             return true;
         }
 
         /// <summary>Arc flags are a single '0' or '1' with no sign/decimal.</summary>
         public bool TryReadFlag(out bool value)
         {
-            value = false;
-            SkipSeparators();
-            if (_i >= _s.Length)
+            int next = NextArgument();
+            if (next >= _s.Length || _s[next] is not ('0' or '1'))
             {
+                value = false;
                 return false;
             }
 
-            char c = _s[_i];
-            if (c == '0') { _i++; value = false; return true; }
-            if (c == '1') { _i++; value = true; return true; }
-            return false;
+            value = _s[next] == '1';
+            _i = next + 1;
+            return true;
         }
 
-        private void SkipSeparators()
+        private readonly int NextArgument()
         {
-            while (_i < _s.Length)
-            {
-                char c = _s[_i];
-                if (c is ' ' or '\t' or '\r' or '\n' or ',')
-                {
-                    _i++;
-                }
-                else
-                {
-                    break;
-                }
-            }
+            int next = SvgValueParser.SkipWhitespace(_s, _i);
+            return next < _s.Length && _s[next] == ',' ? SvgValueParser.SkipWhitespace(_s, next + 1) : next;
         }
     }
 }

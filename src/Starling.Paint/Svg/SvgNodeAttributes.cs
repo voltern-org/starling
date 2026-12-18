@@ -30,7 +30,7 @@ internal static class SvgNodeAttributes
         "defs" => new SvgNode.Group(SvgGroupKind.Defs) { Element = element },
         "symbol" => new SvgNode.Group(SvgGroupKind.Symbol) { Element = element },
         "rect" or "circle" or "ellipse" or "line" or "polyline" or "polygon" or "path"
-            => new SvgNode.Shape(new SvgGeometry.PathData(null)) { Element = element },
+            => new SvgNode.Shape(new SvgGeometry.PathData(null, default)) { Element = element },
         "text" => new SvgNode.Text { Element = element },
         "tspan" when parent is SvgNode.Text => new SvgNode.TextSpan { Element = element },
         "image" => new SvgNode.Image { Element = element },

@@ -984,7 +984,14 @@ public sealed record SvgElementGeometry(
 
     /// <summary>The outline point <paramref name="distance"/> along it, clamped to the outline.</summary>
     public Vector2 PointAtLength(double distance)
-        => Path is not null && SvgRenderer.PointAlong(Path, distance) is { } point ? point : Vector2.Zero;
+    {
+        if (Path is not null && SvgRenderer.PointAlong(Path, distance) is { } point)
+        {
+            return point;
+        }
+
+        return Shape?.Geometry is SvgGeometry.PathData data ? data.Start : Vector2.Zero;
+    }
 
     /// <summary>True when the user-space point is in the fill area by the fill rule.</summary>
     public bool IsPointInFill(double x, double y)

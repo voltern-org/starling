@@ -763,13 +763,17 @@ internal abstract record SvgGeometry
     }
 
     /// <summary>A <c>&lt;path&gt;</c>'s parsed <c>d</c>, null when it draws nothing.</summary>
-    public sealed record PathData(IPath? Path) : SvgGeometry
+    public sealed record PathData(IPath? Path, Vector2 Start) : SvgGeometry
     {
         public override bool UsesViewport => false;
 
         public override IPath? Build(Vector2 viewport) => Path;
 
-        public static PathData Parse(string? d) => new(SvgPathParser.Parse(d));
+        public static PathData Parse(string? d)
+        {
+            var (path, start) = SvgPathParser.ParseGeometry(d);
+            return new PathData(path, start);
+        }
     }
 }
 
