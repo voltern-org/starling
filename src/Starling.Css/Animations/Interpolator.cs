@@ -355,6 +355,7 @@ public static partial class Interpolator
         PropertyId.ClipPath => true,
         PropertyId.BorderImageSlice or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset => true,
         PropertyId.Fill or PropertyId.Stroke or PropertyId.StopColor or PropertyId.FloodColor => true,
+        PropertyId.X or PropertyId.Y or PropertyId.Cx or PropertyId.Cy or PropertyId.R or PropertyId.Rx or PropertyId.Ry => true,
         PropertyId.StrokeWidth or PropertyId.StrokeDashoffset or PropertyId.StrokeMiterlimit => true,
         PropertyId.FillOpacity or PropertyId.StrokeOpacity or PropertyId.StopOpacity or PropertyId.FloodOpacity => true,
         _ => false,

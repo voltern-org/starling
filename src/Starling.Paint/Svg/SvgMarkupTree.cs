@@ -70,7 +70,7 @@ internal sealed class SvgMarkupTree : ISvgReferences
         }
 
         string? Attr(string localName) => Attribute(element, localName);
-        SvgNodeAttributes.Read(node, name, Attr);
+        SvgNodeAttributes.Read(node, name, Attr, style: null);
         if (node.Id is { } id)
         {
             _byId.TryAdd(id, node);

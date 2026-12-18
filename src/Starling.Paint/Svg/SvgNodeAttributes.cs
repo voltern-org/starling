@@ -2,6 +2,8 @@
 using System.Globalization;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing.Processing;
+using Starling.Css.Cascade;
+using Starling.Css.Properties;
 using Starling.Dom.Svg;
 using Starling.Paint.DisplayList;
 
@@ -65,8 +67,11 @@ internal static class SvgNodeAttributes
     /// Sets the fields of <paramref name="node"/> that come from its own
     /// attributes, read by local name through <paramref name="attr"/>.
     /// </summary>
-    public static void Read(SvgNode node, string name, Func<string, string?> attr)
+    public static void Read(SvgNode node, string name, Func<string, string?> attr, ComputedStyle? style)
     {
+        SvgLength? GeometryLength(PropertyId id, string attribute) => style is null
+            ? Length(attr, attribute) : SvgLength.FromComputed(style.Get(id));
+
         node.Id = attr("id") is { Length: > 0 } id ? id : null;
         node.PassesConditions = PassesConditions(attr);
         switch (node)
@@ -74,10 +79,12 @@ internal static class SvgNodeAttributes
             case SvgNode.Shape shape:
                 shape.Geometry = name switch
                 {
-                    "rect" => new SvgGeometry.Rect(Length(attr, "x"), Length(attr, "y"), Length(attr, "width"), Length(attr, "height"),
-                        SvgLength.ParseNumber(attr("rx")), SvgLength.ParseNumber(attr("ry"))),
-                    "circle" => new SvgGeometry.Circle(Length(attr, "cx"), Length(attr, "cy"), Length(attr, "r")),
-                    "ellipse" => new SvgGeometry.Ellipse(Length(attr, "cx"), Length(attr, "cy"), Length(attr, "rx"), Length(attr, "ry")),
+                    "rect" => new SvgGeometry.Rect(GeometryLength(PropertyId.X, "x"), GeometryLength(PropertyId.Y, "y"),
+                        GeometryLength(PropertyId.Width, "width"), GeometryLength(PropertyId.Height, "height"),
+                        GeometryLength(PropertyId.Rx, "rx"), GeometryLength(PropertyId.Ry, "ry")),
+                    "circle" => new SvgGeometry.Circle(GeometryLength(PropertyId.Cx, "cx"), GeometryLength(PropertyId.Cy, "cy"), GeometryLength(PropertyId.R, "r")),
+                    "ellipse" => new SvgGeometry.Ellipse(GeometryLength(PropertyId.Cx, "cx"), GeometryLength(PropertyId.Cy, "cy"),
+                        GeometryLength(PropertyId.Rx, "rx"), GeometryLength(PropertyId.Ry, "ry")),
                     "line" => new SvgGeometry.Line(Length(attr, "x1"), Length(attr, "y1"), Length(attr, "x2"), Length(attr, "y2")),
                     "polyline" => new SvgGeometry.Poly(SvgGeometry.Poly.ParsePoints(attr("points")), Closed: false),
                     "polygon" => new SvgGeometry.Poly(SvgGeometry.Poly.ParsePoints(attr("points")), Closed: true),
@@ -95,15 +102,15 @@ internal static class SvgNodeAttributes
                 span.Dy = SvgLength.ParseNumber(attr("dy"));
                 break;
             case SvgNode.Image image:
-                image.X = Length(attr, "x");
-                image.Y = Length(attr, "y");
-                image.Width = Length(attr, "width");
-                image.Height = Length(attr, "height");
+                image.X = GeometryLength(PropertyId.X, "x");
+                image.Y = GeometryLength(PropertyId.Y, "y");
+                image.Width = GeometryLength(PropertyId.Width, "width");
+                image.Height = GeometryLength(PropertyId.Height, "height");
                 break;
             case SvgNode.Use use:
                 use.Href = Href(attr);
-                use.X = Length(attr, "x");
-                use.Y = Length(attr, "y");
+                use.X = GeometryLength(PropertyId.X, "x");
+                use.Y = GeometryLength(PropertyId.Y, "y");
                 break;
             case SvgNode.OuterSvg outer:
                 outer.ViewBox = SvgViewport.ViewBox(attr("viewBox"));

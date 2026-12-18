@@ -30,6 +30,11 @@ public static class CssValueSerializer
         ArgumentNullException.ThrowIfNull(property);
         ArgumentNullException.ThrowIfNull(value);
         var canonical = Canonicalize(value);
+        if (canonical == "0" && property is "x" or "y" or "cx" or "cy" or "r" or "rx" or "ry")
+        {
+            return "0px";
+        }
+
         if (canonical is not null && property is "overflow" or "overscroll-behavior")
         {
             // These shorthands omit the second axis when its keyword matches the first.

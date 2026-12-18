@@ -2645,6 +2645,10 @@ public sealed class StyleEngine
             }
 
             values[(int)property] = CssCalcResolver.Resolve(values[(int)property], property == PropertyId.LineHeight ? lineHeightCtx : ctx);
+            if (property is PropertyId.R or PropertyId.Rx or PropertyId.Ry && values[(int)property] is CssLength { Value: < 0 })
+            {
+                values[(int)property] = CssLength.Zero;
+            }
         }
 
         ComputeTransforms(values);
@@ -3374,26 +3378,35 @@ public sealed class StyleEngine
         Dictionary<string, List<CustomPropertyValue>> customCandidates,
         ref int order)
     {
-        var names = element is Dom.Svg.SvgSvgElement { ParentNode: Document }
-            ? s_standaloneSvgPresentationAttributes : s_svgPresentationAttributes;
-        foreach (var name in names)
+        foreach (var name in s_svgPresentationAttributes)
+        {
+            Add(name, ref order);
+        }
+
+        foreach (var (name, _) in SvgGeometryProperties(element))
+        {
+            Add(name, ref order);
+        }
+
+        void Add(string name, ref int declarationOrder)
         {
             if (element.GetAttribute(name) is not { } attribute
                 || (name == "transform" ? TransformAttributeAsCss(attribute) : attribute) is not { } value)
             {
-                continue;
+                return;
             }
 
             // SVG 2 §6.6: a presentation attribute's length may omit its unit, meaning user units.
-            if (name is "font-size" or "width" or "height" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+            if (name is "font-size" or "width" or "height" or "x" or "y" or "cx" or "cy" or "r" or "rx" or "ry"
+                && Dom.Svg.SvgValueParser.TryParseNumber(value, out _))
             {
-                value += "px";
+                value = value.TrimEnd() + "px";
             }
 
             var declarations = new CssParser(string.Concat(name, ":", value)).ParseDeclarationList();
             if (declarations is not [{ Important: false } declaration] || !declaration.Name.Equals(name, StringComparison.Ordinal))
             {
-                continue;
+                return;
             }
 
             AddDeclarations(
@@ -3403,7 +3416,7 @@ public sealed class StyleEngine
                 new Specificity(0, 0, 0),
                 candidates,
                 customCandidates,
-                ref order,
+                ref declarationOrder,
                 layerIndex: PresentationAttributeLayerIndex,
                 layerPath: null,
                 OwnTreeContextRank,
@@ -3451,7 +3464,22 @@ public sealed class StyleEngine
         "font-style", "font-weight", "transform", "pointer-events", "vector-effect",
     ];
 
-    private static readonly string[] s_standaloneSvgPresentationAttributes = [.. s_svgPresentationAttributes, "width", "height"];
+    private static readonly (string, PropertyId)[] s_circle = [("cx", PropertyId.Cx), ("cy", PropertyId.Cy), ("r", PropertyId.R)];
+    private static readonly (string, PropertyId)[] s_ellipse = [("cx", PropertyId.Cx), ("cy", PropertyId.Cy), ("rx", PropertyId.Rx), ("ry", PropertyId.Ry)];
+    private static readonly (string, PropertyId)[] s_size = [("width", PropertyId.Width), ("height", PropertyId.Height)];
+    private static readonly (string, PropertyId)[] s_positioned = [("x", PropertyId.X), ("y", PropertyId.Y), .. s_size];
+    private static readonly (string, PropertyId)[] s_rect = [.. s_positioned, ("rx", PropertyId.Rx), ("ry", PropertyId.Ry)];
+
+    // SVG 2 §7: the same names on text, gradients and masks are attributes only.
+    public static ReadOnlySpan<(string Name, PropertyId Id)> SvgGeometryProperties(Element element) => element switch
+    {
+        Dom.Svg.SvgRectElement => s_rect,
+        Dom.Svg.SvgCircleElement => s_circle,
+        Dom.Svg.SvgEllipseElement => s_ellipse,
+        Dom.Svg.SvgImageElement or Dom.Svg.SvgForeignObjectElement or Dom.Svg.SvgUseElement => s_positioned,
+        Dom.Svg.SvgSvgElement { ParentElement.Namespace: not SvgNamespace } or Dom.Svg.SvgSvgElement { ParentNode: Document } => s_size,
+        _ => [],
+    };
 
     private static readonly System.Collections.Frozen.FrozenSet<string> s_svgPresentationAttributeNames =
         System.Collections.Frozen.FrozenSet.ToFrozenSet(s_svgPresentationAttributes, StringComparer.Ordinal);
@@ -3460,8 +3488,22 @@ public sealed class StyleEngine
     /// presentation attribute, which the cascade reads as a declaration whatever the selectors
     /// name.</summary>
     internal static bool IsPresentationAttribute(Element element, string name)
-        => element.Namespace == SvgNamespace && (s_svgPresentationAttributeNames.Contains(name)
-            || (element is Dom.Svg.SvgSvgElement { ParentNode: Document } && name is "width" or "height"));
+    {
+        if (element.Namespace != SvgNamespace)
+        {
+            return false;
+        }
+
+        foreach (var (attribute, _) in SvgGeometryProperties(element))
+        {
+            if (attribute == name)
+            {
+                return true;
+            }
+        }
+
+        return s_svgPresentationAttributeNames.Contains(name);
+    }
 
     private static void AddDeclarations(
         IReadOnlyList<CssDeclaration> declarations,

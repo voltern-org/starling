@@ -389,4 +389,13 @@ public enum PropertyId
     FontKerning,
     InterpolateSize,
     FlexLineCount,
+
+    // SVG 2 §7 geometry properties.
+    X,
+    Y,
+    Cx,
+    Cy,
+    R,
+    Rx,
+    Ry,
 }

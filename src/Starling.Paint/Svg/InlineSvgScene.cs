@@ -566,7 +566,7 @@ public sealed class InlineSvgScene
         }
 
         string? Attr(string name) => AttributeOf(element, name);
-        SvgNodeAttributes.Read(node, element.LocalName, Attr);
+        SvgNodeAttributes.Read(node, element.LocalName, Attr, style: null);
         SvgMarkupTree.Present(node, element.LocalName, Attr, element.GetAttribute("style"), sheet: null);
         foreach (var child in element.Children)
         {
@@ -750,6 +750,18 @@ public sealed class InlineSvgScene
     {
         var attributes = element.Attributes;
         var same = declarations == entry.Declarations && attributes.Count == entry.Attributes.Length;
+        if (same && !ReferenceEquals(entry.Style, before))
+        {
+            foreach (var (_, id) in StyleEngine.SvgGeometryProperties(element))
+            {
+                if (!Equals(entry.Style.Get(id), before.Get(id)))
+                {
+                    same = false;
+                    break;
+                }
+            }
+        }
+
         for (var i = 0; same && i < attributes.Count; i++)
         {
             same = attributes[i].Name == entry.Attributes[i].Name && attributes[i].Value == entry.Attributes[i].Value;
@@ -771,7 +783,7 @@ public sealed class InlineSvgScene
         entry.Attributes = snapshot;
         entry.Declarations = declarations;
         string? Attr(string name) => name == "style" ? null : AttributeOf(element, name);
-        SvgNodeAttributes.Read(node, element.LocalName, Attr);
+        SvgNodeAttributes.Read(node, element.LocalName, Attr, entry.Style);
         SvgMarkupTree.Present(node, element.LocalName, Attr, declarations, sheet: null);
         return true;
     }

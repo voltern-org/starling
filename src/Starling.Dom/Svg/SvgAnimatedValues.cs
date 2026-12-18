@@ -76,7 +76,8 @@ public sealed class SvgAnimatedLength : SvgReflectedAttribute
 
     protected override void Synchronize(string? text)
     {
-        var value = SvgValueParser.TryParseLength(text, out var parsed) ? parsed : _initial;
+        var value = SvgValueParser.TryParseLength(text, out var parsed)
+            && !(parsed.Number < 0 && Name is "width" or "height" or "r" or "rx" or "ry") ? parsed : _initial;
         BaseVal.Current = value;
         AnimVal.Current = value;
     }

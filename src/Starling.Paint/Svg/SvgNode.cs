@@ -533,7 +533,29 @@ internal enum SvgGroupKind
 /// <summary>A length that may be a percentage of a viewport extent.</summary>
 internal readonly record struct SvgLength(float Value, bool Percent)
 {
-    public float Resolve(float basis) => Percent ? Value / 100f * basis : Value;
+    private CssCalc? Calculation { get; init; }
+
+    public bool UsesViewport => Percent || Calculation is not null;
+
+    public static SvgLength? FromComputed(CssValue value) => value switch
+    {
+        CssLength length => new SvgLength((float)length.Value, false),
+        CssPercentage percentage => new SvgLength((float)percentage.Value, true),
+        CssNumber { Value: 0 } => new SvgLength(0, false),
+        CssCalc calc => new SvgLength { Calculation = calc },
+        _ => null,
+    };
+
+    public float Resolve(float basis)
+    {
+        if (Calculation is { } calc)
+        {
+            var resolved = CssCalcResolver.Resolve(calc, CssResolutionContext.Default with { PercentageBasisPx = basis });
+            return resolved is CssLength length ? (float)length.Value : 0;
+        }
+
+        return Percent ? (float)(Value * (double)basis / 100) : Value;
+    }
 
     /// <summary>A number with an optional unit, which counts as user units,
     /// or a percentage. Null when absent or invalid.</summary>
@@ -639,9 +661,19 @@ internal abstract record SvgGeometry
     /// <summary>The outline in user space, or null when the geometry draws nothing.</summary>
     public abstract IPath? Build(Vector2 viewport);
 
-    public sealed record Rect(SvgLength? X, SvgLength? Y, SvgLength? Width, SvgLength? Height, float? Rx, float? Ry) : SvgGeometry
+    public sealed record Rect(SvgLength? X, SvgLength? Y, SvgLength? Width, SvgLength? Height, SvgLength? Rx, SvgLength? Ry) : SvgGeometry
     {
-        public override bool UsesViewport => X?.Percent == true || Y?.Percent == true || Width?.Percent == true || Height?.Percent == true;
+        public override bool UsesViewport => X?.UsesViewport == true || Y?.UsesViewport == true || Width?.UsesViewport == true
+            || Height?.UsesViewport == true || Rx?.UsesViewport == true || Ry?.UsesViewport == true;
+
+        public (float X, float Y) Radii(Vector2 viewport, float width, float height)
+        {
+            var x = Rx?.Resolve(viewport.X);
+            var y = Ry?.Resolve(viewport.Y);
+            var rx = MathF.Min(x ?? y ?? 0, width / 2);
+            var ry = MathF.Min(y ?? x ?? 0, height / 2);
+            return rx > 0 && ry > 0 ? (rx, ry) : default;
+        }
 
         public override IPath? Build(Vector2 viewport)
         {
@@ -654,12 +686,10 @@ internal abstract record SvgGeometry
                 return null;
             }
 
-            var rx = MathF.Min(Rx ?? Ry ?? 0, w / 2f);
-            var ry = MathF.Min(Ry ?? Rx ?? 0, h / 2f);
-            if (rx > 0 || ry > 0)
+            var (rx, ry) = Radii(viewport, w, h);
+            if (rx > 0)
             {
-                // SVG 1.1 §9.2: a radius left out takes the other's value.
-                return RoundedRect(x, y, w, h, rx <= 0 ? ry : rx, ry <= 0 ? rx : ry);
+                return RoundedRect(x, y, w, h, rx, ry);
             }
 
             return new RectanglePolygon(x, y, w, h);
@@ -686,7 +716,7 @@ internal abstract record SvgGeometry
 
     public sealed record Circle(SvgLength? Cx, SvgLength? Cy, SvgLength? R) : SvgGeometry
     {
-        public override bool UsesViewport => Cx?.Percent == true || Cy?.Percent == true || R?.Percent == true;
+        public override bool UsesViewport => Cx?.UsesViewport == true || Cy?.UsesViewport == true || R?.UsesViewport == true;
 
         public override IPath? Build(Vector2 viewport)
         {
@@ -700,14 +730,14 @@ internal abstract record SvgGeometry
 
     public sealed record Ellipse(SvgLength? Cx, SvgLength? Cy, SvgLength? Rx, SvgLength? Ry) : SvgGeometry
     {
-        public override bool UsesViewport => Cx?.Percent == true || Cy?.Percent == true || Rx?.Percent == true || Ry?.Percent == true;
+        public override bool UsesViewport => Cx?.UsesViewport == true || Cy?.UsesViewport == true || Rx?.UsesViewport == true || Ry?.UsesViewport == true;
 
         public override IPath? Build(Vector2 viewport)
         {
             var cx = Cx?.Resolve(viewport.X) ?? 0;
             var cy = Cy?.Resolve(viewport.Y) ?? 0;
-            var rx = Rx?.Resolve(viewport.X) ?? 0;
-            var ry = Ry?.Resolve(viewport.Y) ?? 0;
+            var rx = Rx?.Resolve(viewport.X) ?? Ry?.Resolve(viewport.Y) ?? 0;
+            var ry = Ry?.Resolve(viewport.Y) ?? rx;
             return rx <= 0 || ry <= 0 ? null : new EllipsePolygon(cx, cy, 2f * rx, 2f * ry);
         }
     }

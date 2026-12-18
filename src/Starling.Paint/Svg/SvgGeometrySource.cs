@@ -146,7 +146,7 @@ public static class SvgGeometrySource
             return null;
         }
 
-        var region = Region(shape.Geometry, path, style.FillEvenOdd);
+        var region = Region(shape.Geometry, path, style.FillEvenOdd, viewport);
         if (region is ClipShape.Empty)
         {
             return null;
@@ -157,14 +157,13 @@ public static class SvgGeometrySource
             new Matrix2D(matrix.M11, matrix.M12, matrix.M21, matrix.M22, matrix.M31, matrix.M32));
     }
 
-    internal static ClipShape Region(SvgGeometry geometry, IPath path, bool evenOdd)
+    internal static ClipShape Region(SvgGeometry geometry, IPath path, bool evenOdd, Vector2 viewport)
     {
         switch (geometry)
         {
             case SvgGeometry.Rect rect:
                 var box = path.Bounds;
-                var rx = Math.Clamp(rect.Rx ?? rect.Ry ?? 0, 0, box.Width / 2);
-                var ry = Math.Clamp(rect.Ry ?? rect.Rx ?? 0, 0, box.Height / 2);
+                var (rx, ry) = rect.Radii(viewport, box.Width, box.Height);
                 return new ClipShape.RoundedBox(new Rect(box.X, box.Y, box.Width, box.Height),
                     new CornerRadii(rx, ry, rx, ry, rx, ry, rx, ry));
             case SvgGeometry.Circle or SvgGeometry.Ellipse:

@@ -1739,6 +1739,20 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 return used;
             }
 
+            // CSSOM §9 and SVG 2 §7.8: these elements have a used size without a CSS box.
+            if (includeAnimations && propertyName is "width" or "height"
+                && element is Dom.Svg.SvgRectElement or Dom.Svg.SvgImageElement or Dom.Svg.SvgForeignObjectElement
+                && computed.Get(PropertyId.Display) is not CssKeyword { Name: "none" or "contents" }
+                && InlineSvgScene.OutermostSvg(element) is { } svg && BoxByElement.TryGetValue(svg, out var outer))
+            {
+                var (_, _, width, height) = InlineSvgHitTest.ContentBox(outer);
+                var basis = Dom.Svg.SvgViewport.Size(element) ?? (width, height);
+                var size = propertyName == "width"
+                    ? computed.UsedLengthPx(PropertyId.Width, basis.Width, CssResolutionContext.Default)
+                    : computed.UsedLengthPx(PropertyId.Height, basis.Height, CssResolutionContext.Default);
+                return ComputedStyle.ToCssText(new CssLength(Math.Max(0, size), CssLengthUnit.Px));
+            }
+
             var transformBox = hasBox ? BoxTransform.Context(box!, computed) : (TransformContext?)null;
             return computed.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element), transformBox);
         }

@@ -550,7 +550,9 @@ public static partial class PropertyRegistry
             PropertyId.LineClamp => new CssKeyword("none"),
             PropertyId.BoxOrient => new CssKeyword("inline-axis"),
 
-            // SVG 2 painting and gradient stop initial values.
+            // SVG 2 geometry, painting and gradient stop initial values.
+            PropertyId.X or PropertyId.Y or PropertyId.Cx or PropertyId.Cy or PropertyId.R => CssLength.Zero,
+            PropertyId.Rx or PropertyId.Ry => new CssKeyword("auto"),
             PropertyId.Fill or PropertyId.StopColor or PropertyId.FloodColor => CssColor.Black,
             PropertyId.Stroke => new CssKeyword("none"),
             PropertyId.StrokeWidth => new CssLength(1, CssLengthUnit.Px),
@@ -1452,8 +1454,9 @@ public static partial class PropertyRegistry
             PropertyId.FontOpticalSizing => value is CssKeyword { Name: "auto" or "none" },
             // CSS Fonts 4 §2.8: auto | none.
             PropertyId.FontSynthesisWeight or PropertyId.FontSynthesisStyle => value is CssKeyword { Name: "auto" or "none" },
-            // CSS Box Model 3 §4: padding longhands must be non-negative.
-            PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom or PropertyId.PaddingLeft
+            // CSS Box Model 3 §4 and SVG 2 §7: padding and radii must be non-negative.
+            PropertyId.R or PropertyId.Rx or PropertyId.Ry
+                or PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom or PropertyId.PaddingLeft
                 or PropertyId.PaddingInlineStart or PropertyId.PaddingInlineEnd
                 or PropertyId.PaddingBlockStart or PropertyId.PaddingBlockEnd or PropertyId.ShapeMargin
                 => !IsNegativeLengthValue(value),

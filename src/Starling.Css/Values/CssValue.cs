@@ -399,7 +399,7 @@ public sealed record CssAttrReference(string AttrName, string? TypeOrUnit, CssVa
 /// </summary>
 public sealed record CssCalc(CalcNode Expression) : CssValue
 {
-    public override string ToString() => "calc(" + Expression + ")";
+    public override string ToString() => Expression is CalcBinary or CalcNegate ? "calc" + Expression : "calc(" + Expression + ")";
 
     public CssValue Resolve(CssResolutionContext ctx) => CssCalcResolver.Resolve(this, ctx);
 }

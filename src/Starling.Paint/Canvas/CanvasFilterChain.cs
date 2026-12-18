@@ -112,7 +112,7 @@ internal abstract record CanvasFilterChain(string Text, double Reach) : CanvasFi
                 continue;
             }
 
-            SvgNodeAttributes.Read(primitive, child.LocalName, child.GetAttribute);
+            SvgNodeAttributes.Read(primitive, child.LocalName, child.GetAttribute, style: null);
             switch (primitive.Effect)
             {
                 case SvgFilterEffect.Blur blur:

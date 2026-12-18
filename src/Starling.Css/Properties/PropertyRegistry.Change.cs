@@ -99,6 +99,7 @@ public static partial class PropertyRegistry
         or PropertyId.BorderEndEndRadius or PropertyId.TextDecorationLine or PropertyId.TextDecorationStyle
         or PropertyId.TextDecorationColor or PropertyId.TextDecorationThickness or PropertyId.TextUnderlineOffset
         or PropertyId.TextUnderlinePosition or PropertyId.TextShadow or PropertyId.BoxShadow or PropertyId.Fill
+        or PropertyId.X or PropertyId.Y or PropertyId.Cx or PropertyId.Cy or PropertyId.R or PropertyId.Rx or PropertyId.Ry
         or PropertyId.Stroke or PropertyId.StrokeWidth or PropertyId.StopColor or PropertyId.FillOpacity
         or PropertyId.FillRule or PropertyId.StrokeOpacity or PropertyId.StrokeDasharray
         or PropertyId.StrokeDashoffset or PropertyId.StrokeLinecap or PropertyId.StrokeLinejoin

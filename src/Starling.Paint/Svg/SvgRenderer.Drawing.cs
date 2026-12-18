@@ -228,7 +228,7 @@ internal static partial class SvgRenderer
                 }
                 else if (geometry is SvgGeometry.Rect)
                 {
-                    shape = SvgGeometrySource.Region(geometry, path, style.FillEvenOdd);
+                    shape = SvgGeometrySource.Region(geometry, path, style.FillEvenOdd, ctx.Viewport);
                 }
                 else
                 {
