@@ -74,18 +74,25 @@ public sealed class SvgAnimatedLength : SvgReflectedAttribute
 
     public SvgLength AnimVal { get; }
 
-    protected override void Synchronize(string? text)
+    protected override void Synchronize(string? text) =>
+        Reflect(SvgValueParser.TryParseLength(text, out var parsed) ? parsed : _initial);
+
+    private void Reflect(SvgLengthValue value)
     {
-        var value = SvgValueParser.TryParseLength(text, out var parsed)
-            && !(parsed.Number < 0 && Name is "width" or "height" or "r" or "rx" or "ry") ? parsed : _initial;
+        if (value.Number < 0 && Name is "width" or "height" or "r" or "rx" or "ry")
+        {
+            value = _initial;
+        }
+
         BaseVal.Current = value;
         AnimVal.Current = value;
     }
 
     public override void Reserialize()
     {
-        AnimVal.Current = BaseVal.Current;
-        Write(BaseVal.Current.Serialize());
+        var value = BaseVal.Current;
+        Reflect(value);
+        Write(value.Serialize());
     }
 }
 
