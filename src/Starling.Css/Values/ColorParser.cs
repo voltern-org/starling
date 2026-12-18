@@ -343,14 +343,13 @@ public static class ColorParser
         {
             return false;
         }
-        // L is percentage 0..100 (modern), or raw 0..100.
-        var L = c1.IsPercentage ? c1.Value : c1.Value;
+        // L is a percentage or a number of 0 to 100.
         var a = c2.IsPercentage ? c2.Value * 1.25 : c2.Value; // 100% = 125
         var b = c3.IsPercentage ? c3.Value * 1.25 : c3.Value;
         color = CssColor.FromComponents(ColorSpace.Lab,
-            c1.IsNone ? double.NaN : L,
-            c2.IsNone ? double.NaN : a,
-            c3.IsNone ? double.NaN : b,
+            c1.IsNone ? double.NaN : Lightness(c1.Value, 100),
+            c2.IsNone ? double.NaN : NotNaN(a),
+            c3.IsNone ? double.NaN : NotNaN(b),
             alpha);
         return true;
     }
@@ -363,13 +362,11 @@ public static class ColorParser
             return false;
         }
 
-        var L = c1.IsPercentage ? c1.Value : c1.Value;
         var c = c2.IsPercentage ? c2.Value * 1.5 : c2.Value; // 100% = 150
-        var h = ReadAngle(c3);
         color = CssColor.FromComponents(ColorSpace.Lch,
-            c1.IsNone ? double.NaN : L,
-            c2.IsNone ? double.NaN : c,
-            c3.IsNone ? double.NaN : h,
+            c1.IsNone ? double.NaN : Lightness(c1.Value, 100),
+            c2.IsNone ? double.NaN : Chroma(c),
+            c3.IsNone ? double.NaN : Hue(ReadAngle(c3)),
             alpha);
         return true;
     }
@@ -386,9 +383,9 @@ public static class ColorParser
         var a = c2.IsPercentage ? c2.Value * 0.004 : c2.Value;
         var b = c3.IsPercentage ? c3.Value * 0.004 : c3.Value;
         color = CssColor.FromComponents(ColorSpace.Oklab,
-            c1.IsNone ? double.NaN : L,
-            c2.IsNone ? double.NaN : a,
-            c3.IsNone ? double.NaN : b,
+            c1.IsNone ? double.NaN : Lightness(L, 1),
+            c2.IsNone ? double.NaN : NotNaN(a),
+            c3.IsNone ? double.NaN : NotNaN(b),
             alpha);
         return true;
     }
@@ -403,14 +400,25 @@ public static class ColorParser
 
         var L = c1.IsPercentage ? c1.Value / 100.0 : c1.Value;
         var c = c2.IsPercentage ? c2.Value * 0.004 : c2.Value;
-        var h = ReadAngle(c3);
         color = CssColor.FromComponents(ColorSpace.Oklch,
-            c1.IsNone ? double.NaN : L,
-            c2.IsNone ? double.NaN : c,
-            c3.IsNone ? double.NaN : h,
+            c1.IsNone ? double.NaN : Lightness(L, 1),
+            c2.IsNone ? double.NaN : Chroma(c),
+            c3.IsNone ? double.NaN : Hue(ReadAngle(c3)),
             alpha);
         return true;
     }
+
+    // CSS Color 4 §9.3 and §9.4 clamp the lightness to its range and a
+    // negative chroma to 0 at parsed-value time, and §4.3 normalizes a hue to
+    // [0, 360), an infinite one to 0. NaN is the stored form of `none`, so a
+    // calculation that gives NaN becomes 0 (CSS Values 4 §10.9.2).
+    private static double NotNaN(double value) => double.IsNaN(value) ? 0 : value;
+
+    private static double Lightness(double value, double max) => Math.Clamp(NotNaN(value), 0, max);
+
+    private static double Chroma(double value) => Math.Max(0, NotNaN(value));
+
+    private static double Hue(double degrees) => double.IsFinite(degrees) ? degrees - (360 * Math.Floor(degrees / 360)) : 0;
 
     // ---------- color(<space> c1 c2 c3 [/ alpha]) ----------
 

@@ -1967,7 +1967,8 @@ public static partial class PropertyRegistry
     }
 
     private static bool IsBasisValue(CssValue value)
-        => value is CssLength or CssPercentage or CssCalcSize or CssKeyword { Name: "auto" or "content" or "min-content" or "max-content" or "fit-content" } or CssFunctionValue { Name: "fit-content" or "calc" };
+        => value is CssLength or CssPercentage or CssCalcSize or CssKeyword { Name: "auto" or "content" or "min-content" or "max-content" or "fit-content" }
+            or CssFunctionValue { Name: "fit-content" or "calc" } or CssCalc { Expression.Type: not NumericType.Number };
 
     private static CssValue BalancedWrap(List<CssValue> values) => values.Exists(static value => value is CssKeyword { Name: "wrap-reverse" })
         ? new CssValueList([new CssKeyword("wrap-reverse"), new CssKeyword("balance")])

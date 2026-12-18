@@ -72,7 +72,14 @@ public static class ColorSerializer
         }
     }
 
-    private static string Channel(double value) => double.IsNaN(value) ? "none" : Number(value);
+    // CSS Values 4 §10.13: an infinite value serializes as a calculation.
+    private static string Channel(double value) => value switch
+    {
+        double.NaN => "none",
+        double.PositiveInfinity => "calc(infinity)",
+        double.NegativeInfinity => "calc(-infinity)",
+        _ => Number(value),
+    };
 
     // Six decimals keep every 8-bit and 10-bit channel distinct while hiding
     // the noise of a color space conversion.

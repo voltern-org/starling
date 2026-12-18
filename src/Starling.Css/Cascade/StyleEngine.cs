@@ -2577,6 +2577,17 @@ public sealed class StyleEngine
         return shareable && !readsContainer ? sharing!.AddMatched(matched.ToStored(), style) : style;
     }
 
+    // The properties whose length has the range [0, ∞] in CSS Sizing 3,
+    // CSS Box 4, CSS Flexbox 1 and CSS Box Alignment 3.
+    private static readonly PropertyId[] s_nonNegativeLengths =
+    [
+        PropertyId.Width, PropertyId.MinWidth, PropertyId.MaxWidth, PropertyId.Height, PropertyId.MinHeight, PropertyId.MaxHeight,
+        PropertyId.PaddingTop, PropertyId.PaddingRight, PropertyId.PaddingBottom, PropertyId.PaddingLeft,
+        PropertyId.FlexBasis, PropertyId.RowGap, PropertyId.ColumnGap,
+    ];
+
+    private static readonly CssLength s_zeroPx = new(0, CssLengthUnit.Px);
+
     /// <summary>
     /// Computed-value-time length resolution per CSS Values 4 §6. Resolves
     /// <c>em</c>/<c>rem</c>/<c>lh</c>/<c>rlh</c>/<c>cap</c>/<c>ch</c>/<c>ex</c>/<c>ic</c>,
@@ -2648,6 +2659,17 @@ public sealed class StyleEngine
             if (property is PropertyId.R or PropertyId.Rx or PropertyId.Ry && values[(int)property] is CssLength { Value: < 0 })
             {
                 values[(int)property] = CssLength.Zero;
+            }
+        }
+
+        // CSS Values 4 §10.12: the result of a math function is clamped to
+        // the range of its property. A negative length parses only from a
+        // math function, as the grammar of these properties rejects it.
+        foreach (var property in s_nonNegativeLengths)
+        {
+            if (values[(int)property] is CssLength { Value: < 0 })
+            {
+                values[(int)property] = s_zeroPx;
             }
         }
 
