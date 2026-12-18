@@ -242,7 +242,18 @@ internal static partial class SvgRenderer
     {
         if (node is SvgNode.Shape shape)
         {
-            return shape.PathFor(viewport) is { } path ? GetPathBounds(path) : null;
+            if (shape.PathFor(viewport) is { } path)
+            {
+                return path.Bounds;
+            }
+
+            // A lone point has a position even when there is no drawable segment.
+            return shape.Geometry switch
+            {
+                SvgGeometry.PathData { Start: { } start } => new RectangleF(start.X, start.Y, 0, 0),
+                SvgGeometry.Poly { Points: [var point] } => new RectangleF(point.X, point.Y, 0, 0),
+                _ => null,
+            };
         }
 
         if (node is SvgNode.Image image)
