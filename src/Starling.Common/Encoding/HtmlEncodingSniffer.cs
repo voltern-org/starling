@@ -11,7 +11,7 @@ public sealed record DecodedHtml(string Text, string EncodingName);
 /// <summary>
 /// HTML "determining the character encoding" for a fetched document:
 /// byte order mark, then the transport <c>Content-Type</c> charset, then a
-/// <c>&lt;meta&gt;</c> prescan of the first bytes, else UTF-8.
+/// <c>&lt;meta&gt;</c> prescan of the first bytes, then a same-origin parent's encoding, else UTF-8.
 /// See <see href="https://html.spec.whatwg.org/multipage/parsing.html#determining-the-character-encoding"/>.
 /// </summary>
 public static partial class HtmlEncodingSniffer
@@ -25,15 +25,16 @@ public static partial class HtmlEncodingSniffer
 
     /// <summary>Decodes <paramref name="body"/> with the encoding the sniffing
     /// algorithm selects. <paramref name="contentType"/> may be null when the
-    /// transport carries no type, as for a local file.</summary>
-    public static DecodedHtml Decode(string? contentType, ReadOnlySpan<byte> body)
+    /// transport carries no type, as for a local file. <paramref name="parentEncoding"/> is the
+    /// encoding a nested document inherits, or null; see <see cref="InheritedEncoding"/>.</summary>
+    public static DecodedHtml Decode(string? contentType, ReadOnlySpan<byte> body, string? parentEncoding = null)
     {
         if (SniffBom(body) is { } bom)
         {
             return new DecodedHtml(DecoderFor(bom.Name).GetString(body[bom.Length..]), bom.Name);
         }
 
-        var name = DetermineEncodingName(contentType, body);
+        var name = DetermineEncodingName(contentType, body, parentEncoding);
 
         return DecodeBody(body, name);
     }
@@ -122,7 +123,7 @@ public static partial class HtmlEncodingSniffer
     }
 
     /// <summary>Returns the Encoding Standard name the sniffing algorithm selects.</summary>
-    public static string DetermineEncodingName(string? contentType, ReadOnlySpan<byte> body)
+    public static string DetermineEncodingName(string? contentType, ReadOnlySpan<byte> body, string? parentEncoding = null)
     {
         if (SniffBom(body) is { } bom)
         {
@@ -139,8 +140,15 @@ public static partial class HtmlEncodingSniffer
             return declared;
         }
 
-        return WhatwgEncodingLabels.Canonical.Utf8;
+        return parentEncoding ?? WhatwgEncodingLabels.Canonical.Utf8;
     }
+
+    /// <summary>HTML "determining the character encoding" step 8: the encoding a document in a
+    /// navigable inherits from its same-origin container document, or null. UTF-16 is not inherited.</summary>
+    public static string? InheritedEncoding(string containerEncoding, bool sameOrigin) =>
+        sameOrigin && containerEncoding is not (WhatwgEncodingLabels.Canonical.Utf16Le or WhatwgEncodingLabels.Canonical.Utf16Be)
+            ? containerEncoding
+            : null;
 
     /// <summary>Returns a decoder for an Encoding Standard name. Names that .NET
     /// cannot decode, and the replacement encoding, fall back to UTF-8.</summary>

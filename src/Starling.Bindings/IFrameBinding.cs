@@ -621,6 +621,7 @@ public static partial class IFrameBinding
         var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
         var token = fetch.Token;
         var destination = FrameDestination(frame);
+        var containerEncoding = frame.OwnerDocument?.CharacterSet ?? WhatwgEncodingLabels.Canonical.Utf8;
 
         // HTML runs the load as a navigation: the fetch runs on a worker, and only
         // its completion, posted as a task to the page's event loop, touches a realm.
@@ -637,7 +638,7 @@ public static partial class IFrameBinding
             try
             {
                 fetched = await FetchFrameDocumentAsync(client, parentEnv, resolved, blob, post, destination, resultingClientId,
-                    replacesClientId, sandboxingFlags, token).ConfigureAwait(false);
+                    replacesClientId, sandboxingFlags, containerEncoding, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -754,7 +755,7 @@ public static partial class IFrameBinding
         }
 
         var outcome = input is null
-            ? NavigationResponses.Classify(body.Status, body.Headers, body.Bytes, static essence => ImageTypes.IsSupported(essence))
+            ? NavigationResponses.Classify(body.Status, body.Headers, body.Bytes, static essence => ImageTypes.IsSupported(essence), fetched.Value.ParentEncoding)
             : new NavigationResponseOutcome.Document(new NavigationContent.Html(input.First));
         if (frame.LocalName == "object" && (body.Status is < 200 or >= 300 ||
             outcome is not NavigationResponseOutcome.Document { Content: NavigationContent.Html or NavigationContent.Xml { ContentType: "application/xhtml+xml" } }))

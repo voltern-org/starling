@@ -4,8 +4,9 @@ using System.Text;
 
 namespace Starling.Common.Encoding;
 
-/// <summary>Decodes successive chunks of one HTML response. The caller owns the stream.</summary>
-public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int maxBytes)
+/// <summary>Decodes successive chunks of one HTML response. The caller owns the stream.
+/// <paramref name="parentEncoding"/> is the encoding a nested document inherits, or null.</summary>
+public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int maxBytes, string? parentEncoding = null)
 {
     private const int ChunkSize = 16384;
     private const int PrescanWaitBytes = 1024;
@@ -44,7 +45,7 @@ public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int ma
                     count = await PrescanAsync(buffer, count, ct).ConfigureAwait(false);
                 }
 
-                _name ??= HtmlEncodingSniffer.DetermineEncodingName(contentType, buffer.Span[..count]);
+                _name ??= HtmlEncodingSniffer.DetermineEncodingName(contentType, buffer.Span[..count], parentEncoding);
                 _legacy = LegacyDecoder.Create(_name);
                 if (_legacy is null)
                 {
@@ -121,7 +122,7 @@ public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int ma
             {
                 _pending = (read, extra);
                 ct.ThrowIfCancellationRequested();
-                _name = WhatwgEncodingLabels.Canonical.Utf8;
+                _name = parentEncoding ?? WhatwgEncodingLabels.Canonical.Utf8;
                 break;
             }
 

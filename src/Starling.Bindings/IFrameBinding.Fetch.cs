@@ -112,6 +112,9 @@ public static partial class IFrameBinding
     private sealed record FrameResponse(DocumentBody Body)
     {
         public FrameInput? Input { get; init; }
+
+        /// <summary>The encoding the frame's HTML document inherits from its container, or null.</summary>
+        public string? ParentEncoding { get; init; }
     }
 
     private sealed class FrameInput : IAsyncDisposable
@@ -160,7 +163,7 @@ public static partial class IFrameBinding
     // form data of a submission that targets the frame.
     private static async Task<Result<FrameResponse, string>> FetchFrameDocumentAsync(
         FetchClient? client, ParentEnv parent, string url, BlobUrlEntry? blob, DocumentPost? post, Net.Csp.RequestDestination destination,
-        string resultingClientId, string replacesClientId, SandboxingFlagSet sandbox, CancellationToken ct)
+        string resultingClientId, string replacesClientId, SandboxingFlagSet sandbox, string containerEncoding, CancellationToken ct)
     {
         if (client is null || ParseUrl(url) is not { } target)
         {
@@ -173,7 +176,9 @@ public static partial class IFrameBinding
             || sandbox.Has(SandboxingFlag.Scripts))
         {
             var buffered = await GuardedFetch.FetchDocumentAsync(parent.Http, target, blob, post, client, destination, site, worker, ct).ConfigureAwait(false);
-            return buffered.IsOk ? Result<FrameResponse, string>.Ok(new(buffered.Value)) : Result<FrameResponse, string>.Err(buffered.Error);
+            return buffered.IsOk
+                ? Result<FrameResponse, string>.Ok(new(buffered.Value) { ParentEncoding = InheritedEncoding(client, buffered.Value, sandbox, containerEncoding) })
+                : Result<FrameResponse, string>.Err(buffered.Error);
         }
 
         var request = GuardedFetch.FrameRequest(target, blob, post, client, Net.Csp.RequestMetadata.ScriptApi(destination), site, worker);
@@ -187,6 +192,7 @@ public static partial class IFrameBinding
         var response = transfer.Response;
         var headers = response.Headers;
         var body = new DocumentBody([], transfer.Url.IsHttp || transfer.Url.IsHttps ? response.Status : null, headers, transfer.Url);
+        var parentEncoding = InheritedEncoding(client, body, sandbox, containerEncoding);
         CancellationTokenSource? deadline = null;
         var handedOff = false;
         try
@@ -204,15 +210,17 @@ public static partial class IFrameBinding
 
                 deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 deadline.CancelAfter(transfer.Timeout);
-                var decoder = new HtmlStreamDecoder(stream, type, GuardedFetch.MaxResponseBytes);
+                var decoder = new HtmlStreamDecoder(stream, type, GuardedFetch.MaxResponseBytes, parentEncoding);
                 var first = await decoder.ReadAsync(deadline.Token).ConfigureAwait(false);
                 var input = new FrameInput(transfer, decoder, first, deadline, ct);
                 handedOff = true;
-                return Result<FrameResponse, string>.Ok(new(body) { Input = input });
+                return Result<FrameResponse, string>.Ok(new(body) { Input = input, ParentEncoding = parentEncoding });
             }
 
             var bytes = await transfer.BufferAsync(ct).ConfigureAwait(false);
-            return bytes.IsOk ? Result<FrameResponse, string>.Ok(new(body with { Bytes = bytes.Value })) : Result<FrameResponse, string>.Err(bytes.Error.Message);
+            return bytes.IsOk
+                ? Result<FrameResponse, string>.Ok(new(body with { Bytes = bytes.Value }) { ParentEncoding = parentEncoding })
+                : Result<FrameResponse, string>.Err(bytes.Error.Message);
         }
         finally
         {
@@ -223,6 +231,12 @@ public static partial class IFrameBinding
             }
         }
     }
+
+    // The frame document's origin comes from its final URL, unless a sandbox makes it opaque.
+    private static string? InheritedEncoding(FetchClient client, DocumentBody body, SandboxingFlagSet sandbox, string containerEncoding) =>
+        HtmlEncodingSniffer.InheritedEncoding(containerEncoding,
+            !sandbox.Has(SandboxingFlag.Origin) && !DocumentDirectives.SandboxFlags(body.Policies).Has(SandboxingFlag.Origin)
+            && client.Origin.Equals(Url.Origin.Of(body.Url)));
 
     // A script of a frame document that no fetch started before its turn: a
     // file: script, which the local file guard reads, or one whose src changed.

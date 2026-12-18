@@ -33,7 +33,8 @@ public static class NavigationResponses
     /// <param name="headers">The response headers. A missing <c>Content-Type</c> makes the type sniffed.</param>
     /// <param name="body">The response body.</param>
     /// <param name="rendersImage">Whether the engine renders an image of a MIME type, given its essence.</param>
-    public static NavigationResponseOutcome Classify(int? status, HttpHeaders headers, byte[] body, Func<string, bool> rendersImage)
+    /// <param name="parentEncoding">The encoding an HTML document in a frame inherits from its container, or null.</param>
+    public static NavigationResponseOutcome Classify(int? status, HttpHeaders headers, byte[] body, Func<string, bool> rendersImage, string? parentEncoding = null)
     {
         ArgumentNullException.ThrowIfNull(headers);
         ArgumentNullException.ThrowIfNull(body);
@@ -52,7 +53,7 @@ public static class NavigationResponses
 
         NavigationContent? content = type switch
         {
-            _ when MimeSniffing.IsHtml(type) => new NavigationContent.Html(HtmlEncodingSniffer.Decode(contentType, body)),
+            _ when MimeSniffing.IsHtml(type) => new NavigationContent.Html(HtmlEncodingSniffer.Decode(contentType, body, parentEncoding)),
             _ when MimeSniffing.IsXml(type) => new NavigationContent.Xml(HtmlEncodingSniffer.DecodeXml(contentType, body), type.Essence),
             _ when MimeSniffing.IsJavaScript(type) || MimeSniffing.IsJson(type) || type.Essence is "text/css" or "text/plain" or "text/vtt"
                 => new NavigationContent.Text(HtmlEncodingSniffer.DecodeText(contentType, body), type.Essence),
