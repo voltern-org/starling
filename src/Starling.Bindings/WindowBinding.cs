@@ -876,6 +876,7 @@ public static class WindowBinding
         }
         // The event bubbles from the document to the window.
         doc.DispatchEvent(new Event("DOMContentLoaded", new EventInit(Bubbles: true, Cancelable: false)));
+        ServiceWorkerBinding.ContainerFor(runtime.Realm)?.StartMessages();
 
         // HTML "process the iframe attributes" for frames that were connected before this window attached its
         // frame steps. A frame that has processed them already is skipped.

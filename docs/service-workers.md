@@ -84,7 +84,7 @@ A response without a URL takes the request URL after redirect processing. Images
 
 ## Clients and messages
 
-`self.clients` lists the pages of the worker's storage key as `WindowClient` objects, and their running dedicated workers as `Client` objects of type `worker` and frame type `none`. `get(id)` and `matchAll({ includeUncontrolled, type })` resolve with them. `matchAll()` lists window clients unless `type` is `worker` or `all`. `FetchEvent.clientId` is the id of the page that called `fetch()`. `Client.postMessage()` queues a `message` event at the client's `navigator.serviceWorker`, with the sending worker's `ServiceWorker` object as `source`. Messages wait until the page sets `onmessage` or calls `startMessages()`.
+`self.clients` lists the pages of the worker's storage key as `WindowClient` objects, and their running dedicated workers as `Client` objects of type `worker` and frame type `none`. `get(id)` and `matchAll({ includeUncontrolled, type })` resolve with them. `matchAll()` lists window clients unless `type` is `worker` or `all`. `FetchEvent.clientId` is the id of the page that called `fetch()`. `Client.postMessage()` queues a `message` event at the client's `navigator.serviceWorker`, with the sending worker's `ServiceWorker` object as `source`. The queue opens after `DOMContentLoaded`, or earlier if the page sets `onmessage` or calls `startMessages()`.
 
 A page's `ServiceWorker.postMessage()` fires an `ExtendableMessageEvent` at the worker global. Its `source` is the page's `WindowClient`, and its `origin` is the page origin.
 
