@@ -581,22 +581,7 @@ public static partial class IFrameBinding
             IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
             ShowErrorDocument(EnsureContext(frame), sandboxingFlags);
             completed?.Invoke(null);
-            if (WindowEventLoop.For(parentRealm) is { } errorLoop)
-            {
-                // HTML: the frame delays its container's load event until its own load fires.
-                var errorLoad = WindowBinding.RuntimeForRealm(parentRealm) is { } errorRuntime ? FetchBinding.DelayLoad(errorRuntime) : null;
-                errorLoop.Post(() =>
-                {
-                    using (errorLoad)
-                    {
-                        FireLoad(parentRealm, frame);
-                    }
-                });
-            }
-            else
-            {
-                FireLoad(parentRealm, frame);
-            }
+            QueueLoad(parentRealm, frame);
 
             return;
         }
@@ -1586,7 +1571,7 @@ public static partial class IFrameBinding
             if (!settled)
             {
                 settled = true;
-                FireLoad(parentRealm, frame);
+                QueueLoad(parentRealm, frame);
             }
         }
 
@@ -1775,6 +1760,27 @@ public static partial class IFrameBinding
         {
             FireLoad(parentRealm, frame);
         }
+    }
+
+    // HTML "completely finish loading": the container's load fires from a queued element task, so a
+    // script that inserts the frame can still add its listener. The frame delays its container
+    // document's load event until that task has run.
+    private static void QueueLoad(JsRealm parentRealm, Element frame)
+    {
+        if (WindowEventLoop.For(parentRealm) is not { } loop)
+        {
+            FireLoad(parentRealm, frame);
+            return;
+        }
+
+        var delay = WindowBinding.RuntimeForRealm(parentRealm) is { } runtime ? FetchBinding.DelayLoad(runtime) : null;
+        loop.Post(() =>
+        {
+            using (delay)
+            {
+                FireLoad(parentRealm, frame);
+            }
+        });
     }
 
     private static void FireLoad(JsRealm parentRealm, Element frame)

@@ -552,6 +552,14 @@ internal sealed class StarlingScriptSession : IScriptSession
                 _loop.SetTimeout(() => _runtime.WithActiveVm(() =>
                 {
                     _document.UpdateReadiness(DocumentReadyState.Complete);
+
+                    // HTML "navigate" aborts the document that a started navigation replaces. Its parser
+                    // then fires no load, and the container gets the load of the new document only.
+                    if (_container is { } navigating && IFrameBinding.HasOngoingNavigation(navigating))
+                    {
+                        return;
+                    }
+
                     WindowBinding.FireLoad(_runtime);
 
                     // HTML "completely finish loading": the container gets load too.

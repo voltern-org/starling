@@ -58,6 +58,9 @@ public static partial class IFrameBinding
         }
     }
 
+    /// <summary>True while a navigation of <paramref name="frame"/> waits for its response.</summary>
+    internal static bool HasOngoingNavigation(Element frame) => FrameFetches.TryGetValue(frame, out _);
+
     private static void AbortFrameFetch(Element frame)
     {
         lock (FrameFetchLock)
