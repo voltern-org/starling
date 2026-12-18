@@ -106,13 +106,30 @@ internal sealed class LinkResourceLoader
         _fetchScope = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
     }
 
+    // Start the network work before blocking sheets finish. Only the realm updates the module map and fires events.
+    internal static Dictionary<Element, Task<ScriptSource?>>? StartParserModules(Document document, ScriptFetcher scripts, CancellationToken ct)
+    {
+        Dictionary<Element, Task<ScriptSource?>>? modules = null;
+        foreach (var link in document.ElementsByTagName("link"))
+        {
+            if (HasRelToken(link, "modulepreload") && !HasRelToken(link, "stylesheet") && !HasRelToken(link, "preload")
+                && ValidModuleDestination(link) && link.GetAttribute("href") is { Length: > 0 } href
+                && document.ResolveUrl(href) is { } url)
+            {
+                (modules ??= [])[link] = FetchModule(link, url, scripts.FetchSourceAsync, scripts.Client, ct);
+            }
+        }
+
+        return modules;
+    }
+
     /// <summary>Queues the links the parser inserted, so they fire their events.</summary>
-    public void QueueParserLinks(Document document)
+    public void QueueParserLinks(Document document, Dictionary<Element, Task<ScriptSource?>>? modules)
     {
         _document = document;
         foreach (var link in document.ElementsByTagName("link"))
         {
-            Process(link);
+            Process(link, modules?.GetValueOrDefault(link));
         }
     }
 
@@ -398,13 +415,13 @@ internal sealed class LinkResourceLoader
         }
     }
 
-    private void Process(Element link)
+    private void Process(Element link, Task<ScriptSource?>? parserModule = null)
     {
         Request? replaced;
         lock (_pending)
         {
             _current.Remove(link, out replaced);
-            if (CreateRequest(link) is { } request)
+            if (CreateRequest(link, parserModule) is { } request)
             {
                 _current[link] = request;
                 _pending.Add(request);
@@ -450,7 +467,7 @@ internal sealed class LinkResourceLoader
         }
     }
 
-    private Request? CreateRequest(Element link)
+    private Request? CreateRequest(Element link, Task<ScriptSource?>? parserModule)
     {
         if (link.IsConnected && _stylesheets.TryGetSheetUrl(link) is { } sheetUrl)
         {
@@ -486,8 +503,7 @@ internal sealed class LinkResourceLoader
 
         // HTML §4.6.8 modulepreload step 3: a destination that is not a module
         // preload destination fires error without a fetch.
-        var asValue = link.GetAttribute("as");
-        if (asValue is not null && Destinations.Contains(asValue) && !ScriptLikeDestinations.Contains(asValue))
+        if (!ValidModuleDestination(link))
         {
             return new Request(link, Task.CompletedTask, static () => false, null);
         }
@@ -497,13 +513,18 @@ internal sealed class LinkResourceLoader
             return null;
         }
 
-        var moduleFetch = _fetchScript(
-            url, SubresourceFetch.ModeOf(link) is CorsSettings.UseCredentials ? CorsSettings.UseCredentials : CorsSettings.Anonymous,
-            SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp,
-            Js.Hosting.DocumentReferrers.ForElement(link), _client.LocalFiles, FetchToken);
+        var moduleFetch = parserModule ?? FetchModule(link, url, _fetchScript, _client, FetchToken);
         return new Request(link, moduleFetch, () =>
             moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is { HasJavaScriptMimeType: true } fetched && _session.PreloadModule(url, fetched.Text), null);
     }
+
+    private static bool ValidModuleDestination(Element link) => link.GetAttribute("as") is not { } value
+        || !Destinations.Contains(value) || ScriptLikeDestinations.Contains(value);
+
+    private static Task<ScriptSource?> FetchModule(Element link, StarlingUrl url, ScriptFetcherDelegate fetch, FetchClient client, CancellationToken ct) =>
+        fetch(url, SubresourceFetch.ModeOf(link) is CorsSettings.UseCredentials ? CorsSettings.UseCredentials : CorsSettings.Anonymous,
+            SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(client, link).Csp,
+            Js.Hosting.DocumentReferrers.ForElement(link), client.LocalFiles, ct);
 
     // HTML §4.6.7.15: a preload with a valid destination fetches its resource.
     // Style sheets and scripts land in the caches their fetchers keep.

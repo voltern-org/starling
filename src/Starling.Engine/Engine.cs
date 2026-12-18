@@ -962,6 +962,10 @@ public sealed partial class StarlingEngine
                 {
                     var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
                     scripts.PrepareScripts(doc, tail);
+                    if (hasScripts && steps is not null)
+                    {
+                        scripts.ParserModules = LinkResourceLoader.StartParserModules(doc, scripts, tail);
+                    }
 
                     // Images already parsed can download alongside blocking sheets.
                     if (steps is not null && doc.ElementsByTagName("img").Count != 0)
@@ -2168,7 +2172,8 @@ public sealed partial class StarlingEngine
     {
         var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState,
             canvasHost, images, lateStartFrameMs: null, clock, workQueued, ct);
-        session.Links.QueueParserLinks(document);
+        session.Links.QueueParserLinks(document, scriptFetcher.ParserModules);
+        scriptFetcher.ParserModules = null;
         session.Session.SetDocumentReadiness(DocumentReadyState.Loading);
         return session;
     }

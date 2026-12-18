@@ -84,6 +84,8 @@ internal sealed class ScriptFetcher : IDisposable
     /// <summary>The prepared scripts in document order.</summary>
     public IReadOnlyList<ParserScript> Scripts => _scripts;
 
+    internal Dictionary<Element, Task<ScriptSource?>>? ParserModules { get; set; }
+
     /// <summary>The document the scripts are fetched for.</summary>
     public FetchClient Client => _client;
 
