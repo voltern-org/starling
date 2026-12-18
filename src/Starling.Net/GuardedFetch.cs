@@ -58,8 +58,13 @@ public static class GuardedFetch
     public const int MaxResponseBytes = 64 * 1024 * 1024;
 
     // Fetch §4.1 selects the default Accept header by destination.
-    public static string ScriptAccept(RequestDestination destination) =>
-        destination == RequestDestination.Text ? "text/plain,*/*;q=0.5" : "*/*";
+    public static string ScriptAccept(RequestDestination destination) => destination switch
+    {
+        RequestDestination.Json => "application/json,*/*;q=0.5",
+        RequestDestination.Style => "text/css,*/*;q=0.1",
+        RequestDestination.Text => "text/plain,*/*;q=0.5",
+        _ => "*/*",
+    };
 
     /// <summary>Fetches a subresource of <paramref name="client"/>'s document.</summary>
     /// <param name="http">Supplies the client for an HTTP(S) or <c>blob:</c> URL. Not called otherwise.</param>
