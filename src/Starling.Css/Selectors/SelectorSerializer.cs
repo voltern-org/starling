@@ -85,7 +85,7 @@ public static class SelectorSerializer
         {
             var simple = selectors[i];
             // A bare universal is omitted only when another selector is present.
-            if (selectors.Count > 1 && simple is UniversalSelector { Namespace: null })
+            if (selectors.Count > 1 && simple is UniversalSelector { SerializedPrefix: null })
             {
                 continue;
             }
@@ -99,11 +99,11 @@ public static class SelectorSerializer
         switch (simple)
         {
             case TypeSelector type:
-                AppendNamespace(sb, type.Namespace);
+                AppendNamespace(sb, type.SerializedPrefix);
                 AppendIdent(sb, type.LocalName);
                 break;
             case UniversalSelector universal:
-                AppendNamespace(sb, universal.Namespace);
+                AppendNamespace(sb, universal.SerializedPrefix);
                 sb.Append('*');
                 break;
             case IdSelector id:

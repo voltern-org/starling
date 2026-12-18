@@ -435,6 +435,7 @@ public sealed class SelectorParser
         else if (IsDelimiter('|') && !IsDelimiter('=', 1) && !IsDelimiter('|', 1))
         {
             ns = string.Empty;
+            uri = string.Empty;
             _position += 1;
             consumedPrefix = true;
         }
@@ -444,14 +445,19 @@ public sealed class SelectorParser
             return false;
         }
 
+        // CSSOM omits a prefix that resolves to the default namespace. With
+        // no default, an unprefixed type selector already matches any namespace.
+        _context.Namespaces.TryGetValue(string.Empty, out var defaultNamespace);
+        var prefix = uri == defaultNamespace ? null : ns;
+
         if (TryConsumeIdent(out var localName))
         {
-            selector = new TypeSelector(Starling.Common.Text.AsciiCase.Lowercase(localName), ns) { NamespaceUri = ns == "" ? "" : uri };
+            selector = new TypeSelector(Starling.Common.Text.AsciiCase.Lowercase(localName), ns) { NamespaceUri = uri, SerializedPrefix = prefix };
             return true;
         }
         if (TryConsumeDelimiter('*'))
         {
-            selector = new UniversalSelector(ns) { NamespaceUri = ns == "" ? "" : uri };
+            selector = new UniversalSelector(ns) { NamespaceUri = uri, SerializedPrefix = prefix };
             return true;
         }
 
@@ -598,7 +604,9 @@ public sealed class SelectorParser
                 return ParseChild(values, relative: true);
             case "host" or "host-context":
                 return ParseCompoundArgument(values) ?? throw new FormatException($"':{name}()' takes one compound selector.");
-            case "lang" or "dir":
+            case "dir":
+                return SingleIdent(values)?.ToLowerInvariant() ?? throw new FormatException("':dir()' takes one identifier.");
+            case "lang":
                 return FirstValueText(values)?.ToLowerInvariant()
                     ?? throw new FormatException($"':{name}()' needs an argument.");
             case "nth-child" or "nth-last-child":

@@ -60,6 +60,7 @@ public sealed record TypeSelector(string LocalName, string? Namespace = null) : 
 {
     /// <summary>The namespace an element must be in: null for any, empty for none.</summary>
     public string? NamespaceUri { get; init; }
+    internal string? SerializedPrefix { get; init; } = Namespace;
 }
 
 /// <summary>A universal selector. <c>Namespace</c> is the prefix as written:
@@ -68,6 +69,7 @@ public sealed record UniversalSelector(string? Namespace = null) : SimpleSelecto
 {
     /// <summary>The namespace an element must be in: null for any, empty for none.</summary>
     public string? NamespaceUri { get; init; }
+    internal string? SerializedPrefix { get; init; } = Namespace;
 }
 
 public sealed record IdSelector(string Id) : SimpleSelector;

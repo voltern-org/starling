@@ -69,7 +69,7 @@ public sealed class SelectorMatchContext
         VisitedHrefs = VisitedHrefs,
         ShadowHost = ShadowHost,
         HasDepth = enterHas ? HasDepth + 1 : HasDepth,
-        _hasMatchCache = _hasMatchCache,
+        _hasMatchCache = ReferenceEquals(scope, ScopeElement) ? _hasMatchCache : null,
     };
 
     /// <summary>A copy that matches elements, for a selector whose pseudo-element target already matched.</summary>
@@ -305,12 +305,12 @@ public static class SelectorMatcher
 
             if (featureless)
             {
-                if (simple is not PseudoClassSelector { Name: "host" or "host-context" })
+                if (simple is not PseudoClassSelector { Name: "host" or "host-context" or "has" })
                 {
                     return false;
                 }
 
-                namesHost = true;
+                namesHost |= simple is not PseudoClassSelector { Name: "has" };
             }
 
             if (!MatchesSimple(simple, originating, context))
@@ -426,12 +426,12 @@ public static class SelectorMatcher
 
             if (featureless)
             {
-                if (simple is not PseudoClassSelector { Name: "host" or "host-context" or "scope" or "is" or "where" or "matches" })
+                if (simple is not PseudoClassSelector { Name: "host" or "host-context" or "scope" or "is" or "where" or "matches" or "has" })
                 {
                     return false;
                 }
 
-                namesHost = true;
+                namesHost |= simple is not PseudoClassSelector { Name: "has" };
             }
 
             if (!MatchesSimple(simple, element, context))
@@ -744,6 +744,9 @@ public static class SelectorMatcher
             return cached;
         }
 
+        // The relative anchor is independent of :scope. In a shadow sheet the
+        // host stands for the root, which has neither light children nor siblings.
+        Node anchor = ReferenceEquals(element, context.ShadowHost) ? element.ShadowRoot! : element;
         SelectorMatchContext? scoped = null;
         var selectors = list.Selectors;
         for (var i = 0; i < selectors.Count; i++)
@@ -754,11 +757,11 @@ public static class SelectorMatcher
                 continue;
             }
 
-            // Only pseudo-classes can observe a different scope or :has() depth.
+            // Only pseudo-classes can observe the :has() depth.
             var searchContext = NeedsHasScope(selector)
-                ? scoped ??= context.WithScope(element, enterHas: true)
+                ? scoped ??= context.WithScope(context.ScopeElement, enterHas: true)
                 : context;
-            if (MatchesRelative(selector, element, searchContext))
+            if (MatchesRelative(selector, anchor, searchContext))
             {
                 context.SetHasMatch(element, list, true);
                 return true;
@@ -787,7 +790,7 @@ public static class SelectorMatcher
         return false;
     }
 
-    private static bool MatchesRelative(ComplexSelector selector, Element scope, SelectorMatchContext context)
+    private static bool MatchesRelative(ComplexSelector selector, Node scope, SelectorMatchContext context)
     {
         var first = selector.Parts[0];
         var leading = first.CombinatorFromPrevious;
@@ -829,7 +832,7 @@ public static class SelectorMatcher
         ComplexSelector selector,
         int partIndex,
         Element element,
-        Element scope,
+        Node scope,
         SelectorMatchContext context)
     {
         var part = selector.Parts[partIndex];
@@ -844,9 +847,9 @@ public static class SelectorMatcher
             return part.CombinatorFromPrevious switch
             {
                 // The search already holds only descendants when nothing walked up.
-                SelectorCombinator.None => selector.Parts.Count == 1 || HasAncestor(element, scope),
-                SelectorCombinator.Child => ParentElement(element) == scope,
-                SelectorCombinator.Descendant => element == scope || HasAncestor(element, scope),
+                SelectorCombinator.None => selector.Parts.Count == 1 || scope.Contains(element.ParentNode),
+                SelectorCombinator.Child => element.ParentNode == scope,
+                SelectorCombinator.Descendant => scope.Contains(element),
                 SelectorCombinator.NextSibling => PreviousElementSibling(element) == scope,
                 SelectorCombinator.SubsequentSibling => HasPrecedingSibling(element, scope),
                 _ => false,
@@ -1291,7 +1294,7 @@ public static class SelectorMatcher
         return false;
     }
 
-    private static bool HasPrecedingSibling(Element element, Element candidate)
+    private static bool HasPrecedingSibling(Element element, Node candidate)
     {
         for (var sibling = PreviousElementSibling(element); sibling is not null; sibling = PreviousElementSibling(sibling))
         {
@@ -1340,7 +1343,7 @@ public static class SelectorMatcher
         return null;
     }
 
-    private static Element? NextElementSibling(Element element)
+    private static Element? NextElementSibling(Node element)
     {
         for (var sibling = element.NextSibling; sibling is not null; sibling = sibling.NextSibling)
         {

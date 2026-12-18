@@ -1325,8 +1325,7 @@ public static partial class HtmlFormControls
             && HtmlInputTypes.SupportsReadOnly(InputType(element))
             && element.HasAttribute("readonly"));
 
-    /// <summary>HTML §4.10.18.5: disabled by its own attribute, or inside a disabled fieldset
-    /// but not inside that fieldset's first legend.</summary>
+    /// <summary>HTML §4.16.3: actual disabledness includes the nearest select for options and groups.</summary>
     public static bool IsActuallyDisabled(Element element)
     {
         var formAssociated = element.IsFormAssociatedCustomElement;
@@ -1336,9 +1335,27 @@ public static partial class HtmlFormControls
             return true;
         }
 
+        if (element.LocalName is "option" or "optgroup")
+        {
+            if (element.LocalName == "option" && IsOptionDisabled(element))
+            {
+                return true;
+            }
+
+            for (var parent = element.ParentElement; parent is not null; parent = parent.ParentElement)
+            {
+                if (parent is { LocalName: "select", Namespace: Element.HtmlNamespace })
+                {
+                    return IsActuallyDisabled(parent);
+                }
+            }
+
+            return false;
+        }
+
         if (!formAssociated && element.LocalName is not ("button" or "input" or "select" or "textarea" or "fieldset" or "object" or "output"))
         {
-            return element.LocalName == "option" && IsOptionDisabled(element);
+            return false;
         }
 
         Element? child = element;
