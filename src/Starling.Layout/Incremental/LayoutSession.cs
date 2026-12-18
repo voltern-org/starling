@@ -660,6 +660,15 @@ public sealed class LayoutSession
 
         if (imagesChanged)
         {
+            // Inline SVG images share the outer SVG's box and have no entry in the box map.
+            foreach (var image in document.GetElementsByTagName("image"))
+            {
+                if (SvgContentOf(image) is { } outer)
+                {
+                    SvgChanged(outer, image, childList: false);
+                }
+            }
+
             foreach (var (element, box) in _elementMap)
             {
                 if (element.IsConnected && ImageChanged(element, box))
