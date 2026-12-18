@@ -14,6 +14,8 @@
     {"name":"TransformStreamDefaultController","implementation":"Starling.Bindings.Streams.TransformStreamDefaultController"},
     {"name":"ByteLengthQueuingStrategy","implementation":"Starling.Bindings.Streams.ByteLengthQueuingStrategy"},
     {"name":"CountQueuingStrategy","implementation":"Starling.Bindings.Streams.CountQueuingStrategy"},
+    {"name":"CompressionStream","implementation":"Starling.Bindings.Streams.CompressionStream"},
+    {"name":"DecompressionStream","implementation":"Starling.Bindings.Streams.DecompressionStream"},
     {"name":"TextEncoderStream","implementation":"Starling.Bindings.Streams.TextEncoderStream"},
     {"name":"TextDecoderStream","implementation":"Starling.Bindings.Streams.TextDecoderStream"}
   ],
@@ -34,6 +36,7 @@
     "TransformStreamDefaultController.desiredSize",
     "ByteLengthQueuingStrategy.constructor", "ByteLengthQueuingStrategy.highWaterMark", "ByteLengthQueuingStrategy.size",
     "CountQueuingStrategy.constructor", "CountQueuingStrategy.highWaterMark", "CountQueuingStrategy.size",
+    "CompressionStream.constructor", "DecompressionStream.constructor",
     "TextEncoderStream.constructor",
     "TextDecoderStream.constructor"
   ],

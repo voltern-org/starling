@@ -10,6 +10,17 @@ internal static class ByteStreamSupport
 {
     private static readonly ConditionalWeakTable<JsRealm, JsObject[]> TypedArrayPrototypes = [];
 
+    public static void Enqueue(TransformStreamDefaultController controller, byte[] bytes)
+    {
+        if (bytes.Length == 0)
+        {
+            return;
+        }
+
+        var buffer = ArrayBufferCtor.FromOwnedBytes(controller.Realm, bytes);
+        controller.Enqueue(JsValue.Object(CreateUint8Array(controller.Realm, buffer, 0, bytes.Length)));
+    }
+
     /// <summary>Records the intrinsic typed array prototypes before page script
     /// can replace the global constructors.</summary>
     public static void CaptureIntrinsics(JsRealm realm)

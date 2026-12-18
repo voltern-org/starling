@@ -17,6 +17,7 @@
     <ProjectReference Include="..\Starling.Wasm\Starling.Wasm.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="System.IO.Hashing" />
     <PackageReference Include="Wasmtime" />
   </ItemGroup>
   <ItemGroup>

@@ -45,6 +45,7 @@
     <PackageVersion Include="System.CommandLine" Version="3.0.1" />
 
     <PackageVersion Include="Wasmtime" Version="50.0.1" />
+    <PackageVersion Include="System.IO.Hashing" Version="10.0.14" />
 
     <PackageVersion Include="Mediana" Version="0.1.93" />
     <PackageVersion Include="Mediana.Containers.Matroska" Version="0.1.93" />

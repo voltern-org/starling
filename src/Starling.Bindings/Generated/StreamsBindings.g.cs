@@ -32,6 +32,8 @@ internal static partial class StreamsBindings
         InstallTransformStreamDefaultController(realm);
         InstallByteLengthQueuingStrategy(realm);
         InstallCountQueuingStrategy(realm);
+        InstallCompressionStream(realm);
+        InstallDecompressionStream(realm);
         InstallTextEncoderStream(realm);
         InstallTextDecoderStream(realm);
     }
@@ -261,6 +263,24 @@ internal static partial class StreamsBindings
             CountQueuingStrategySize(realm, IdlMarshal.Receiver<Starling.Bindings.Streams.CountQueuingStrategy>(realm, thisValue, "CountQueuingStrategy", "size"), thisValue.AsObject));
     }
 
+    private static void InstallCompressionStream(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<Starling.Bindings.Streams.CompressionStream>(realm, "CompressionStream", null, 1, args => ConstructCompressionStream(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "readable", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Bindings.Streams.CompressionStream>(realm, thisValue, "CompressionStream", "readable").Readable));
+        IdlInterfaces.Getter(realm, prototype, "writable", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Bindings.Streams.CompressionStream>(realm, thisValue, "CompressionStream", "writable").Writable));
+    }
+
+    private static void InstallDecompressionStream(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<Starling.Bindings.Streams.DecompressionStream>(realm, "DecompressionStream", null, 1, args => ConstructDecompressionStream(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "readable", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Bindings.Streams.DecompressionStream>(realm, thisValue, "DecompressionStream", "readable").Readable));
+        IdlInterfaces.Getter(realm, prototype, "writable", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Bindings.Streams.DecompressionStream>(realm, thisValue, "DecompressionStream", "writable").Writable));
+    }
+
     private static void InstallTextEncoderStream(JsRealm realm)
     {
         var prototype = IdlInterfaces.DefineConstructible<Starling.Bindings.Streams.TextEncoderStream>(realm, "TextEncoderStream", null, 0, args => ConstructTextEncoderStream(realm, args));
@@ -348,6 +368,10 @@ internal static partial class StreamsBindings
     private static partial JsValue CountQueuingStrategySize(JsRealm realm, Starling.Bindings.Streams.CountQueuingStrategy self, JsObject wrapper);
 
     private static partial Func<Starling.Bindings.Streams.CountQueuingStrategy> ConstructCountQueuingStrategy(JsRealm realm, JsValue[] args);
+
+    private static partial Func<Starling.Bindings.Streams.CompressionStream> ConstructCompressionStream(JsRealm realm, JsValue[] args);
+
+    private static partial Func<Starling.Bindings.Streams.DecompressionStream> ConstructDecompressionStream(JsRealm realm, JsValue[] args);
 
     private static partial Func<Starling.Bindings.Streams.TextEncoderStream> ConstructTextEncoderStream(JsRealm realm, JsValue[] args);
 

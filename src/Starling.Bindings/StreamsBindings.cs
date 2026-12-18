@@ -369,6 +369,20 @@ internal static partial class StreamsBindings
     private static partial JsValue CountQueuingStrategySize(JsRealm realm, CountQueuingStrategy self, JsObject wrapper) =>
         CountQueuingStrategy.SizeFunction(realm);
 
+    private static partial Func<CompressionStream> ConstructCompressionStream(JsRealm realm, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 1, "CompressionStream", "constructor");
+        var format = IdlMarshal.ToDomString(realm, args[0]);
+        return () => new CompressionStream(realm, format);
+    }
+
+    private static partial Func<DecompressionStream> ConstructDecompressionStream(JsRealm realm, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 1, "DecompressionStream", "constructor");
+        var format = IdlMarshal.ToDomString(realm, args[0]);
+        return () => new DecompressionStream(realm, format);
+    }
+
     private static partial Func<Streams.TextEncoderStream> ConstructTextEncoderStream(JsRealm realm, JsValue[] args) =>
         () => new Streams.TextEncoderStream(realm);
 

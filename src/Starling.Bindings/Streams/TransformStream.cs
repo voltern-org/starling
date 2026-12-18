@@ -139,7 +139,7 @@ internal static class TransformStreamOps
     /// <summary>"Set up a TransformStream", for other standards. The algorithms
     /// may throw <see cref="JsThrow"/>, which rejects the returned promise.</summary>
     public static TransformStream SetUpTransformStream(JsRealm realm, Action<TransformStreamDefaultController, JsValue> transformAlgorithm,
-        Action<TransformStreamDefaultController> flushAlgorithm)
+        Action<TransformStreamDefaultController> flushAlgorithm, Action cancelAlgorithm)
     {
         var stream = new TransformStream(realm);
         var controller = new TransformStreamDefaultController(realm);
@@ -156,7 +156,11 @@ internal static class TransformStreamOps
                 flushAlgorithm(controller);
                 return StreamPromises.ResolvedWithUndefined(realm);
             }),
-            _ => StreamPromises.ResolvedWithUndefined(realm));
+            _ =>
+            {
+                cancelAlgorithm();
+                return StreamPromises.ResolvedWithUndefined(realm);
+            });
         return stream;
     }
 

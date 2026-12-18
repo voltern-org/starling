@@ -28,6 +28,7 @@
     <!-- Package dependencies of the bundled modules. A private project reference
          does not flow its packages into the package dependencies, so list them
          here. Keep this list in step with the modules' own references. -->
+    <PackageReference Include="System.IO.Hashing" />
     <PackageReference Include="Wasmtime" />
     <PackageReference Include="NLayer" />
     <PackageReference Include="Mediana" />

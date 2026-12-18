@@ -423,6 +423,10 @@ Dedicated workers have `fetch`, asynchronous `XMLHttpRequest`, `WebSocket`, `Eve
 
 Top-level windows, dedicated workers, shared workers and service workers share IndexedDB within one engine and storage key. A `data:` worker has no storage key. Opening a database there throws `SecurityError`. When a worker ends, Starling aborts its unfinished transactions and closes its connections.
 
+### Compression streams
+
+Windows and workers expose `CompressionStream` and `DecompressionStream` for `brotli`, `deflate`, `deflate-raw` and `gzip`. Both accept non-shared buffer sources and emit `Uint8Array` chunks. Read while writing to allow the stream to make progress. Close the writer to finish compression or check for truncated input. A gzip stream must contain exactly one member.
+
 ## Origins and storage
 
 Every same-origin decision compares origins as values, never their serialization. A page or worker gets its origin once, when its document or script loads.

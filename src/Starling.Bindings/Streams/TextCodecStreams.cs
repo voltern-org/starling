@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common;
-using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings.Streams;
@@ -14,8 +13,8 @@ internal sealed class TextEncoderStream
     {
         var encoder = new Utf8StreamEncoder();
         _transform = TransformStreamOps.SetUpTransformStream(realm,
-            (controller, chunk) => Enqueue(realm, controller, encoder.Encode(IdlMarshal.ToDomString(realm, chunk))),
-            controller => Enqueue(realm, controller, encoder.Flush()));
+            (controller, chunk) => ByteStreamSupport.Enqueue(controller, encoder.Encode(IdlMarshal.ToDomString(realm, chunk))),
+            controller => ByteStreamSupport.Enqueue(controller, encoder.Flush()), static () => { });
     }
 
     public string Encoding => "utf-8";
@@ -23,19 +22,6 @@ internal sealed class TextEncoderStream
     public ReadableStream Readable => _transform.Readable;
 
     public WritableStream Writable => _transform.Writable;
-
-    /// <summary>Enqueues a Uint8Array of the bytes, unless there are none.</summary>
-    internal static void Enqueue(JsRealm realm, TransformStreamDefaultController controller, byte[] bytes)
-    {
-        if (bytes.Length == 0)
-        {
-            return;
-        }
-
-        var buffer = ArrayBufferCtor.FromOwnedBytes(realm, bytes);
-        var chunk = ByteStreamSupport.CreateUint8Array(realm, buffer, 0, bytes.Length);
-        TransformStreamOps.TransformStreamDefaultControllerEnqueue(controller, JsValue.Object(chunk));
-    }
 }
 
 /// <summary><see href="https://encoding.spec.whatwg.org/#interface-textdecoderstream"/>.</summary>
@@ -53,7 +39,7 @@ internal sealed class TextDecoderStream
                 var bytes = IdlMarshal.ToSharedBufferSource(realm, chunk).ReadBytes;
                 Enqueue(realm, controller, Decode(realm, bytes, stream: true));
             },
-            controller => Enqueue(realm, controller, Decode(realm, [], stream: false)));
+            controller => Enqueue(realm, controller, Decode(realm, [], stream: false)), static () => { });
     }
 
     public string Encoding => _decoder.Encoding;
