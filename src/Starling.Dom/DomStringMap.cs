@@ -56,11 +56,7 @@ public sealed class DomStringMap
         }
 
         var attribute = ToAttributeName(name);
-        if (!IsValidAttributeLocalName(attribute))
-        {
-            throw DomException.Create("InvalidCharacterError", $"'{attribute}' is not a valid attribute name.");
-        }
-
+        DocumentFactories.ValidateAttributeName(attribute);
         _element.SetAttribute(attribute, value);
     }
 
@@ -115,8 +111,4 @@ public sealed class DomStringMap
 
         return result.ToString();
     }
-
-    // DOM §1.4: a valid attribute local name.
-    private static bool IsValidAttributeLocalName(string name) =>
-        name.Length > 0 && name.AsSpan().IndexOfAny("\t\n\f\r /=>\0") < 0;
 }

@@ -103,6 +103,7 @@ public static class WindowBinding
 
         // 1) EventTarget + Event + Node/Element/Document prototypes.
         EventTargetBinding.Install(realm);
+        DeviceEventsBindings.Install(realm);
         NodeBindings.Install(realm);
         DomExceptionBinding.Install(realm);
         CoreWebApiBinding.Install(runtime);

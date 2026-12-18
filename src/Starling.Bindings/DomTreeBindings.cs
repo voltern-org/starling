@@ -16,29 +16,23 @@ internal static partial class DomTreeBindings
         InstallDocument(realm);
     }
 
+    private static partial JsValue ElementGetElementsByTagName(JsRealm realm, Element self, JsObject wrapper, string qualifiedName)
+    {
+        // Adoption changes the document, but not an existing collection's case rules.
+        var htmlDocument = self.OwnerDocument?.IsHtml != false;
+        return NodeBindings.BuildHtmlCollection(realm, self, () => self.GetElementsByTagName(qualifiedName, htmlDocument));
+    }
+
     // DOM §4.9 setAttribute(): the value goes through the Trusted Types check of
-    // the attribute it lands in, once the name is known. Only an HTML element in
-    // an HTML document lower-cases the name. Element.SetAttribute always
-    // lower-cases, so other elements keep the case here.
+    // the attribute it lands in, once the name is known.
     private static partial JsValue ElementSetAttribute(JsRealm realm, Element self, JsValue[] args)
     {
         var qualifiedName = IdlMarshal.ToDomString(realm, args[0]);
         var input = TrustedTypeSinks.ToAttributeInput(realm, args[1]);
-        var html = self.Namespace == Element.HtmlNamespace && (self.OwnerDocument?.IsHtml ?? true);
-        var name = html ? qualifiedName.ToLowerInvariant() : qualifiedName;
+        DocumentFactories.ValidateAttributeName(qualifiedName);
+        var name = self.AttributeName(qualifiedName);
         var value = TrustedTypeSinks.AttributeValue(realm, self, name, null, input);
-        if (html)
-        {
-            self.SetAttribute(qualifiedName, value);
-        }
-        else if (self.Attributes.GetNamedItem(qualifiedName) is { } existing && existing.Name == qualifiedName)
-        {
-            existing.Value = value;
-        }
-        else
-        {
-            self.Attributes.SetNamedItem(new AttrNode(qualifiedName, value));
-        }
+        self.SetAttribute(name, value);
 
         return JsValue.Undefined;
     }
@@ -48,6 +42,7 @@ internal static partial class DomTreeBindings
         var ns = args[0].IsNullish ? null : IdlMarshal.ToDomString(realm, args[0]);
         var qualifiedName = IdlMarshal.ToDomString(realm, args[1]);
         var input = TrustedTypeSinks.ToAttributeInput(realm, args[2]);
+        DocumentFactories.ValidateQualifiedName(ns, qualifiedName, NodeKind.Attribute);
         self.SetAttributeNS(ns, qualifiedName, TrustedTypeSinks.AttributeValue(realm, self, NamedNodeMap.LocalNameOf(qualifiedName), ns, input));
         return JsValue.Undefined;
     }

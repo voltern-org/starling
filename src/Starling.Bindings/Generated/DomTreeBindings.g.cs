@@ -40,7 +40,7 @@ internal static partial class DomTreeBindings
         IdlInterfaces.Getter(realm, prototype, "isConnected", thisValue =>
             JsValue.Boolean(IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "isConnected").IsConnected));
         IdlInterfaces.Getter(realm, prototype, "ownerDocument", thisValue =>
-            IdlMarshal.Wrap<Document>(realm, IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "ownerDocument").OwnerDocument));
+            IdlMarshal.Wrap<Document>(realm, IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "ownerDocument").DomOwnerDocument));
         IdlInterfaces.Getter(realm, prototype, "parentNode", thisValue =>
             IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "parentNode").ParentNode));
         IdlInterfaces.Getter(realm, prototype, "parentElement", thisValue =>
@@ -309,7 +309,7 @@ internal static partial class DomTreeBindings
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "getElementsByTagName");
             IdlMarshal.RequireArguments(realm, args, 1, null, "getElementsByTagName");
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "getElementsByTagName", 1);
-            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.GetElementsByTagName(arg0));
+            return ElementGetElementsByTagName(realm, self, thisValue.AsObject, arg0);
         });
         IdlInterfaces.Operation(realm, prototype, "getElementsByTagNameNS", 2, (thisValue, args) =>
         {
@@ -775,6 +775,8 @@ internal static partial class DomTreeBindings
     private static partial JsValue ElementSetAttributeNS(JsRealm realm, Element self, JsValue[] args);
 
     private static partial JsValue ElementAttachShadow(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue ElementGetElementsByTagName(JsRealm realm, Element self, JsObject wrapper, string @qualifiedName);
 
     private static partial JsValue TextAssignedSlot(JsRealm realm, Text self, JsObject wrapper);
 

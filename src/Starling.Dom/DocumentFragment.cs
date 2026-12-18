@@ -11,6 +11,11 @@ public class DocumentFragment : Node
     public Element? GetElementById(string elementId)
     {
         ArgumentNullException.ThrowIfNull(elementId);
+        if (elementId.Length == 0)
+        {
+            return null;
+        }
+
         foreach (var node in Descendants())
         {
             if (node is Element element && element.Id == elementId)

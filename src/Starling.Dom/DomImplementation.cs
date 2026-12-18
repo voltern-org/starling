@@ -5,7 +5,7 @@ public sealed class DomImplementation(Document owner)
 {
     public DocumentType CreateDocumentType(string name, string publicId, string systemId)
     {
-        if (name.AsSpan().IndexOfAny("> \t\n\r\f") >= 0)
+        if (name.AsSpan().IndexOfAny("> \t\n\r\f\0") >= 0)
         {
             throw DomException.Create("InvalidCharacterError", $"'{name}' is not a valid doctype name");
         }

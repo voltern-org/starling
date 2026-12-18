@@ -58,17 +58,37 @@ public sealed class NamedNodeMap : IReadOnlyList<AttrNode>
     public AttrNode RemoveRequiredNS(string? ns, string localName) => RemoveNamedItemNS(ns, localName) ?? throw MissingAttribute();
     private static DomException MissingAttribute() => DomException.Create("NotFoundError", "The attribute was not found.");
 
-    // ---- Non-namespace-aware operations (HTML path). Attribute names are
-    // matched case-insensitively per the HTML spec (content attributes on HTML
-    // elements are ASCII case-insensitive). The stored Name is already
-    // lower-cased by Element.SetAttribute.
+    // HTML folds the lookup key only. Namespace-aware writes can store mixed case.
+    private bool Matches(string stored, string name)
+    {
+        if (_owner.Namespace != Element.HtmlNamespace || _owner.OwnerDocument?.IsHtml == false)
+        {
+            return stored == name;
+        }
+
+        if (stored.Length != name.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < name.Length; i++)
+        {
+            var c = name[i];
+            if (stored[i] != (char.IsAsciiLetterUpper(c) ? c + 32 : c))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     public AttrNode? GetNamedItem(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
         foreach (var attr in _attributes)
         {
-            if (attr.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            if (Matches(attr.Name, name))
             {
                 return attr;
             }
@@ -81,39 +101,14 @@ public sealed class NamedNodeMap : IReadOnlyList<AttrNode>
     /// or null when the attribute was newly added. The old node's OwnerElement
     /// is cleared; the new node's OwnerElement is set to <c>_owner</c>.
     /// </summary>
-    public AttrNode? SetNamedItem(AttrNode attr)
-    {
-        ArgumentNullException.ThrowIfNull(attr);
-        for (var i = 0; i < _attributes.Count; i++)
-        {
-            if (_attributes[i].Name.Equals(attr.Name, StringComparison.OrdinalIgnoreCase))
-            {
-                var old = _attributes[i];
-                if (ReferenceEquals(old, attr))
-                {
-                    return null; // no change
-                }
-
-                var oldValue = old.Value;
-                old.OwnerElement = null;
-                attr.OwnerElement = _owner;
-                _attributes[i] = attr;
-                _owner.OnAttributeMutated(attr, oldValue);
-                return old;
-            }
-        }
-        attr.OwnerElement = _owner;
-        _attributes.Add(attr);
-        _owner.OnAttributeMutated(attr);
-        return null;
-    }
+    public AttrNode? SetNamedItem(AttrNode attr) => SetNamedItemNS(attr);
 
     public AttrNode? RemoveNamedItem(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
         for (var i = 0; i < _attributes.Count; i++)
         {
-            if (_attributes[i].Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            if (Matches(_attributes[i].Name, name))
             {
                 var removed = _attributes[i];
                 removed.OwnerElement = null;
@@ -159,6 +154,12 @@ public sealed class NamedNodeMap : IReadOnlyList<AttrNode>
     public AttrNode? SetNamedItemNS(AttrNode attr)
     {
         ArgumentNullException.ThrowIfNull(attr);
+        if (attr.OwnerElement is { } owner && owner != _owner)
+        {
+            throw DomException.Create("InUseAttributeError", "Another element owns this attribute.");
+        }
+
+        attr.OwnerDocument = _owner.OwnerDocument;
         for (var i = 0; i < _attributes.Count; i++)
         {
             if (NsEq(_attributes[i].Namespace, attr.Namespace)
@@ -167,7 +168,7 @@ public sealed class NamedNodeMap : IReadOnlyList<AttrNode>
                 var old = _attributes[i];
                 if (ReferenceEquals(old, attr))
                 {
-                    return null;
+                    return old;
                 }
 
                 var oldValue = old.Value;

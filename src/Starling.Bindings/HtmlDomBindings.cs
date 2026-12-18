@@ -84,9 +84,18 @@ internal static partial class HtmlDomBindings
         }
     }
 
-    private static partial JsValue DocumentImportNode(JsRealm realm, Document self, JsValue[] args) =>
-        IdlMarshal.Wrap(realm, IdlMarshal.RequireInterface<Node>(realm, args, 0, "importNode", "Node", 1)
-            .CloneNode(JsValue.ToBoolean(IdlMarshal.Argument(args, 1))));
+    private static partial JsValue DocumentImportNode(JsRealm realm, Document self, JsValue[] args)
+    {
+        var node = IdlMarshal.RequireInterface<Node>(realm, args, 0, "importNode", "Node", 1);
+        var options = IdlMarshal.Argument(args, 1);
+        var deep = options.IsObject ? !JsValue.ToBoolean(options.AsObject.Get("selfOnly")) : JsValue.ToBoolean(options);
+        if (node is Document or ShadowRoot)
+        {
+            throw DomException.Create("NotSupportedError", "Documents and shadow roots cannot be imported.");
+        }
+
+        return IdlMarshal.Wrap(realm, NodeClone.Clone(node, self, deep));
+    }
 
     private static partial JsValue DocumentCreateEvent(JsRealm realm, Document self, JsObject wrapper, string @interface) =>
         EventTargetBinding.CreateLegacyEvent(realm, @interface);

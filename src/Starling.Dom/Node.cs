@@ -109,6 +109,8 @@ public abstract class Node : EventTarget
 
     public string QualifiedNodeName => this is Element element ? element.QualifiedTagName : NodeName;
 
+    internal Document? DomOwnerDocument => this is Document ? null : OwnerDocument;
+
     public IReadOnlyList<Element> Children => ChildElements();
 
     public virtual string? NodeValue
@@ -676,8 +678,7 @@ public abstract class Node : EventTarget
                 for (var i = 0; i < attrsA.Count; i++)
                 {
                     var atA = attrsA[i];
-                    var localName = NamedNodeMap.LocalNameOf(atA.Name);
-                    var atB = eb.GetAttributeNS(atA.Namespace, localName);
+                    var atB = eb.GetAttributeNS(atA.Namespace, atA.LocalName);
                     if (atB is null || atA.Value != atB)
                     {
                         return false;
@@ -706,12 +707,14 @@ public abstract class Node : EventTarget
 
                 break;
             case DocumentType dta when b is DocumentType dtb:
-                if (dta.Name != dtb.Name)
+                if (dta.Name != dtb.Name || dta.PublicId != dtb.PublicId || dta.SystemId != dtb.SystemId)
                 {
                     return false;
                 }
 
                 break;
+            case AttrNode first when b is AttrNode second:
+                return first.Namespace == second.Namespace && first.LocalName == second.LocalName && first.Value == second.Value;
         }
 
         var ac = a.FirstChild;
@@ -1675,7 +1678,19 @@ public abstract class Node : EventTarget
     {
         switch (node)
         {
+            case AttrNode attr:
+                return LocateNamespace(attr.OwnerElement, prefix);
             case Element el:
+                if (prefix == "xml")
+                {
+                    return "http://www.w3.org/XML/1998/namespace";
+                }
+
+                if (prefix == "xmlns")
+                {
+                    return XmlnsNamespace;
+                }
+
                 if (!string.IsNullOrEmpty(el.Namespace) && el.Prefix == prefix)
                 {
                     return el.Namespace;
@@ -1934,6 +1949,7 @@ public abstract class Node : EventTarget
                 {
                     foreach (var attribute in adopted.Attributes)
                     {
+                        attribute.OwnerDocument = document;
                         if (Element.IsEventHandlerAttributeName(attribute))
                         {
                             document.NoteEventHandlerAttribute(adopted, attribute.LocalName);

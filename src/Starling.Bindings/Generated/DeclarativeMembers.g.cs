@@ -2600,6 +2600,9 @@ internal static class DeclarativeMembersGenerated
 
         if (m.Global("Window") && m.IsSecureContext)
         {
+            m.Handler("deviceorientation", reflectWindow: false);
+            m.Handler("deviceorientationabsolute", reflectWindow: false);
+            m.Handler("devicemotion", reflectWindow: false);
             m.Handler("pointerrawupdate", reflectWindow: false);
         }
 
@@ -2747,6 +2750,10 @@ internal static class DeclarativeMembersGenerated
         "DataTransferItem",
         "DataTransferItemList",
         "DeviceChangeEvent",
+        "DeviceMotionEvent",
+        "DeviceMotionEventAcceleration",
+        "DeviceMotionEventRotationRate",
+        "DeviceOrientationEvent",
         "Document",
         "DocumentFragment",
         "DocumentTimeline",

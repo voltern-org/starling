@@ -353,8 +353,8 @@ public static class EventTargetBinding
             "textevent" => new TextEvent(""),
             "dragevent" => new Starling.Js.Hosting.DragEvent("", default),
             "messageevent" => MessagingBinding.CreateLegacyEvent(realm),
-            // Starling does not implement these interfaces of the table.
-            "devicemotionevent" or "deviceorientationevent" => new Event(""),
+            "devicemotionevent" when IdlInterfaces.IsSecureContext(realm) => new DeviceMotionEvent("", default),
+            "deviceorientationevent" when IdlInterfaces.IsSecureContext(realm) => new DeviceOrientationEvent("", default),
             // "touchevent" is in the table only when the legacy touch APIs are
             // exposed, which Starling does not do.
             _ => null,

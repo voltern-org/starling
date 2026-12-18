@@ -14,17 +14,18 @@ namespace Starling.Dom;
 public static class NodeClone
 {
     /// <summary>Omits light children but includes a clonable shadow tree.</summary>
-    public static Node Shallow(Node source) => Clone(source, deep: false);
+    public static Node Shallow(Node source) => Clone(source, source.OwnerDocument, deep: false);
 
-    public static Node Deep(Node source) => Clone(source, deep: true);
+    public static Node Deep(Node source) => Clone(source, source.OwnerDocument, deep: true);
 
-    private static Node Clone(Node source, bool deep)
+    internal static Node Clone(Node source, Document? doc, bool deep)
     {
         ArgumentNullException.ThrowIfNull(source);
-        using var reactions = new CustomElementReactionScope(source);
-        var doc = source.OwnerDocument ?? (source as Document);
+        using var reactions = new CustomElementReactionScope(doc ?? source);
         Node clone = source switch
         {
+            Document document => CloneDocument(document),
+            AttrNode attribute => attribute.Clone(),
             Element el => CloneElementWithState(doc, el),
             CData cd => doc?.CreateCDataSection(cd.Data) ?? new CData(cd.Data),
             Text t => doc?.CreateTextNode(t.Data) ?? new Text(t.Data),
@@ -36,12 +37,12 @@ public static class NodeClone
             DocumentFragment => new DocumentFragment(),
             DocumentType dt => doc?.CreateDocumentType(dt.Name, dt.PublicId, dt.SystemId)
                 ?? new DocumentType(dt.Name, dt.PublicId, dt.SystemId),
-            _ => source, // unknown node types — pass through
+            _ => throw DomException.Create("NotSupportedError", "Unsupported node type for cloning."),
         };
 
-        if (ReferenceEquals(clone, source))
+        if (clone is AttrNode)
         {
-            return clone;
+            clone.OwnerDocument = doc;
         }
 
         if (deep)
@@ -69,11 +70,24 @@ public static class NodeClone
         return clone;
     }
 
+    private static Document CloneDocument(Document source)
+    {
+        var copy = new Document
+        {
+            IsHtml = source.IsHtml,
+            ContentType = source.ContentType,
+            CharacterSet = source.CharacterSet,
+            Mode = source.Mode,
+        };
+        copy.SetUrl(source.Url, null);
+        return copy;
+    }
+
     private static void CopyChildren(Node source, Node clone)
     {
         for (var c = source.FirstChild; c is not null; c = c.NextSibling)
         {
-            clone.AppendChild(Deep(c));
+            clone.AppendChild(Clone(c, clone.OwnerDocument, deep: true));
         }
     }
 
@@ -93,9 +107,9 @@ public static class NodeClone
 
     private static Element CloneElement(Document doc, Element el)
     {
-        var clone = el.Prefix is not null || el.Namespace != Element.HtmlNamespace
-            ? doc.CreateElementNS(el.Namespace, el.Prefix is null ? el.LocalName : el.Prefix + ":" + el.LocalName)
-            : doc.CreateElement(el.LocalName);
+        var clone = el.Prefix is null && el.Namespace != Svg.SvgElement.SvgNamespace
+            ? doc.CreateUnprefixedElement(el.Namespace, el.LocalName)
+            : doc.CreateElementNS(el.Namespace, el.TagName);
         foreach (var attr in el.Attributes)
         {
             clone.Attributes.SetNamedItemNS(attr.Clone());

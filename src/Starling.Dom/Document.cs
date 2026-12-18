@@ -1217,6 +1217,11 @@ public sealed class Document : Node
     public Element? GetElementById(string id)
     {
         ArgumentNullException.ThrowIfNull(id);
+        if (id.Length == 0)
+        {
+            return null;
+        }
+
         for (var node = FirstChild; node is not null; node = node.NextInSubtree(this))
         {
             if (node is Element element && element.Id == id)
@@ -1315,7 +1320,7 @@ public sealed class Document : Node
         var anyLocal = localName == "*";
         var ns = string.IsNullOrEmpty(@namespace) ? null : @namespace;
         return new LiveElementCollection(this, element =>
-            (anyNs || string.Equals(element.Namespace, ns, StringComparison.Ordinal))
+            (anyNs || element.NamespaceURI == ns)
             && (anyLocal || element.LocalName.Equals(localName, StringComparison.Ordinal)));
     }
 

@@ -1,0 +1,13 @@
+{
+  "name": "DeviceEvents",
+  "interfaces": [
+    { "name": "DeviceOrientationEvent", "implementation": "DeviceOrientationEvent" },
+    { "name": "DeviceMotionEventAcceleration", "implementation": "DeviceMotionEventAcceleration" },
+    { "name": "DeviceMotionEventRotationRate", "implementation": "DeviceMotionEventRotationRate" },
+    { "name": "DeviceMotionEvent", "implementation": "DeviceMotionEvent" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["DeviceOrientationEvent.constructor", "DeviceMotionEvent.constructor"],
+  "notImplemented": ["DeviceOrientationEvent.static.requestPermission", "DeviceMotionEvent.static.requestPermission"]
+}

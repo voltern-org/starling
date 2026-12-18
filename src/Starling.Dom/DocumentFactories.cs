@@ -7,7 +7,7 @@ public static class DocumentFactories
     {
         public Element CreateNamedElement(string localName)
         {
-            if (!IsValidName(localName))
+            if (!IsValidElementName(localName))
             {
                 throw DomException.Create("InvalidCharacterError", $"'{localName}' is not a valid element name");
             }
@@ -24,28 +24,29 @@ public static class DocumentFactories
 
         public Element CreateQualifiedElement(string? ns, string name)
         {
-            ValidateQualifiedName(ns, name);
+            ValidateQualifiedName(ns, name, NodeKind.Element);
             return document.CreateElementNS(ns, name);
         }
 
         public AttrNode CreateNamedAttribute(string name)
         {
-            if (name.Length == 0)
-            {
-                throw DomException.Create("InvalidCharacterError", "The attribute name must not be empty.");
-            }
-
-            return document.CreateAttribute(document.IsHtml ? name.ToLowerInvariant() : name);
+            ValidateAttributeName(name);
+            return document.CreateAttribute(document.IsHtml ? Starling.Common.Text.AsciiCase.Lowercase(name) : name);
         }
 
         public AttrNode CreateQualifiedAttribute(string? ns, string name)
         {
-            ValidateQualifiedName(ns, name);
+            ValidateQualifiedName(ns, name, NodeKind.Attribute);
             return document.CreateAttributeNS(ns, name);
         }
 
         public CData CreateCDATASection(string data)
         {
+            if (document.IsHtml)
+            {
+                throw DomException.Create("NotSupportedError", "HTML documents cannot create CDATA sections.");
+            }
+
             if (data.Contains("]]>", StringComparison.Ordinal))
             {
                 throw DomException.Create("InvalidCharacterError", "CDATA section data must not contain ']]>'");
@@ -56,6 +57,11 @@ public static class DocumentFactories
 
         public Node AdoptNode(Node node)
         {
+            if (node is Document)
+            {
+                throw DomException.Create("NotSupportedError", "A document cannot be adopted.");
+            }
+
             if (node is ShadowRoot)
             {
                 throw DomException.Create("HierarchyRequestError", "A shadow root cannot be adopted.");
@@ -65,10 +71,7 @@ public static class DocumentFactories
             using var oldDocumentReactions = new CustomElementReactionScope(node);
             using var reactions = new CustomElementReactionScope(document);
             node.RemoveFromParent();
-            if (node is not Document)
-            {
-                node.SetOwnerDocumentRecursive(document);
-            }
+            node.SetOwnerDocumentRecursive(document);
 
             return node;
         }
@@ -81,19 +84,37 @@ public static class DocumentFactories
 
     private const string XmlNamespace = "http://www.w3.org/XML/1998/namespace";
     private const string XmlnsNamespace = "http://www.w3.org/2000/xmlns/";
-    private static bool IsNameStart(char c) => c >= 0x80 || char.IsAsciiLetter(c) || c == '_' || c == ':';
-    private static bool IsNameChar(char c) =>
-        IsNameStart(c) || char.IsAsciiDigit(c) || c is '-' or '.' or '}' or '<';
-    private static bool IsValidName(string name)
+    private static readonly System.Buffers.SearchValues<char> InvalidPrefix = System.Buffers.SearchValues.Create("\t\n\f\r />\0");
+    private static readonly System.Buffers.SearchValues<char> InvalidAttribute = System.Buffers.SearchValues.Create("\t\n\f\r /=>\0");
+
+    internal static void ValidateAttributeName(ReadOnlySpan<char> name)
     {
-        if (string.IsNullOrEmpty(name) || !IsNameStart(name[0]))
+        if (name.IsEmpty || name.ContainsAny(InvalidAttribute))
+        {
+            throw DomException.Create("InvalidCharacterError", $"'{name}' is not a valid attribute name.");
+        }
+    }
+
+    private static bool IsValidElementName(ReadOnlySpan<char> name)
+    {
+        if (name.IsEmpty)
         {
             return false;
         }
 
-        for (var i = 1; i < name.Length; i++)
+        if (char.IsAsciiLetter(name[0]))
         {
-            if (!IsNameChar(name[i]))
+            return !name.ContainsAny(InvalidPrefix);
+        }
+
+        if (char.IsAscii(name[0]) && name[0] is not (':' or '_'))
+        {
+            return false;
+        }
+
+        foreach (var c in name[1..])
+        {
+            if (char.IsAscii(c) && !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '.' or ':' or '_'))
             {
                 return false;
             }
@@ -102,71 +123,37 @@ public static class DocumentFactories
         return true;
     }
 
-    private static bool IsValidQName(string qname, out string? prefix)
+    internal static void ValidateQualifiedName(string? ns, string qname, NodeKind context)
     {
-        prefix = null;
-        if (string.IsNullOrEmpty(qname))
-        {
-            return false;
-        }
-
         var colon = qname.IndexOf(':', StringComparison.Ordinal);
-        if (colon < 0)
+        var prefix = colon < 0 ? default : qname.AsSpan(0, colon);
+        if (colon == 0 || prefix.ContainsAny(InvalidPrefix))
         {
-            return IsValidName(qname);
-        }
-        // An empty prefix (":local") or empty local part ("prefix:") is invalid.
-        if (colon == 0 || colon == qname.Length - 1)
-        {
-            return false;
-        }
-        // A prefix can start with a digit; the local name cannot.
-        var prefixPart = qname.AsSpan(0, colon);
-        var localPart = qname.AsSpan(colon + 1);
-        foreach (var c in prefixPart)
-        {
-            if (!IsNameChar(c))
-            {
-                return false;
-            }
+            throw DomException.Create("InvalidCharacterError", "Invalid namespace prefix.");
         }
 
-        if (!IsNameStart(localPart[0]))
+        var local = qname.AsSpan(colon + 1);
+        if (context == NodeKind.Attribute)
         {
-            return false;
+            ValidateAttributeName(local);
         }
-
-        for (var i = 1; i < localPart.Length; i++)
-        {
-            if (!IsNameChar(localPart[i]))
-            {
-                return false;
-            }
-        }
-
-        prefix = prefixPart.ToString();
-        return true;
-    }
-
-    private static void ValidateQualifiedName(string? ns, string qname)
-    {
-        if (!IsValidQName(qname, out var prefix))
+        else if (!IsValidElementName(local))
         {
             throw DomException.Create("InvalidCharacterError", $"'{qname}' is not a valid qualified name");
         }
 
         var nsOrNull = string.IsNullOrEmpty(ns) ? null : ns;
-        if (prefix is not null && nsOrNull is null)
+        if (colon >= 0 && nsOrNull is null)
         {
             throw DomException.Create("NamespaceError", "a prefix requires a non-null namespace");
         }
 
-        if (prefix == "xml" && nsOrNull != XmlNamespace)
+        if (prefix is "xml" && nsOrNull != XmlNamespace)
         {
             throw DomException.Create("NamespaceError", "the 'xml' prefix requires the XML namespace");
         }
 
-        var isXmlns = qname == "xmlns" || prefix == "xmlns";
+        var isXmlns = qname == "xmlns" || prefix is "xmlns";
         if (isXmlns != (nsOrNull == XmlnsNamespace))
         {
             throw DomException.Create("NamespaceError", "the xmlns name/namespace must match");

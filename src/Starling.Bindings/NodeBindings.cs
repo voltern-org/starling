@@ -246,8 +246,7 @@ public static class NodeBindings
         var docCtor = new JsNativeFunction(realm, "Document", 0, (newTarget, _) =>
         {
             var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "Document", docProto);
-            // DOM §4.5 — new Document() creates a new empty XML document.
-            var doc = new Document();
+            var doc = new Document { IsHtml = false };
             var wrapper = DomWrappers.Wrap(realm, doc);
             wrapper.SetPrototypeOf(prototype);
             return JsValue.Object(wrapper);
@@ -494,8 +493,7 @@ public static class NodeBindings
         var dfCtor = new JsNativeFunction(realm, "DocumentFragment", 0, (newTarget, _) =>
         {
             var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "DocumentFragment", dfProto);
-            // DOM §4.7 — the DocumentFragment constructor creates a detached fragment.
-            var doc = new Document();
+            var doc = WindowBinding.AssociatedDocument(realm);
             return JsValue.Object(DomWrappers.WrapWithProto(realm, doc.CreateDocumentFragment(), prototype));
         }, isConstructor: true);
         dfCtor.SetPrototypeOf(realm.NodeConstructor!);

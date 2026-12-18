@@ -13,12 +13,12 @@ public static class ElementTreeMembers
 
         public AttrNode RemoveAttributeNode(AttrNode attr)
         {
-            if (!ReferenceEquals(element.Attributes.GetNamedItem(attr.Name), attr))
+            if (attr.OwnerElement != element)
             {
                 throw DomException.Create("NotFoundError", "The node was not found.");
             }
 
-            element.Attributes.RemoveNamedItem(attr.Name);
+            element.Attributes.RemoveNamedItemNS(attr.Namespace, attr.LocalName);
             return attr;
         }
 
@@ -48,19 +48,20 @@ public static class ElementTreeMembers
         {
             if (!element.TryAdjacentInsertionPoint(position, out var parent, out var before))
             {
-                return null;
+                throw DomException.Create("SyntaxError", "Invalid adjacent insertion position.");
             }
 
-            parent?.InsertBefore(child, before);
-            return child;
+            return (Element?)parent?.PreInsert(child, before);
         }
 
         public void InsertAdjacentText(string position, string data)
         {
-            if (element.TryAdjacentInsertionPoint(position, out var parent, out var before))
+            if (!element.TryAdjacentInsertionPoint(position, out var parent, out var before))
             {
-                parent?.InsertBefore((element.OwnerDocument ?? new Document()).CreateTextNode(data), before);
+                throw DomException.Create("SyntaxError", "Invalid adjacent insertion position.");
             }
+
+            parent?.PreInsert((element.OwnerDocument ?? new Document()).CreateTextNode(data), before);
         }
     }
 }

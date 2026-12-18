@@ -127,5 +127,5 @@ public sealed class AttrNode : Node
     }
 
     /// <summary>Create a detached copy of this Attr node (for cloneNode / SetNamedItemNS copying).</summary>
-    public AttrNode Clone() => new AttrNode(Name, Namespace, _value);
+    public AttrNode Clone() => Namespace is null ? new AttrNode(Name, _value) : new AttrNode(Name, Namespace, _value);
 }

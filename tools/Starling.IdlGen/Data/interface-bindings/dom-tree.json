@@ -185,6 +185,7 @@
   ],
   "associatedDocumentConstructors": [],
   "escapeHatches": [
+    "Element.getElementsByTagName",
     "Element.setAttribute",
     "Element.setAttributeNS",
     "Node.nodeValue",
@@ -197,6 +198,7 @@
   "notImplemented": [],
   "implementedAs": {
     "Node.nodeName": "QualifiedNodeName",
+    "Node.ownerDocument": "DomOwnerDocument",
     "Node.childNodes": "ChildNodeList",
     "Node.appendChild": "PreAppend",
     "Node.replaceChild": "PreReplace",

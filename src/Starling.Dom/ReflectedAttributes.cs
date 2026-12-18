@@ -367,14 +367,39 @@ public static class ReflectedAttributes
     private static object? Explicit(Element element, string attribute) =>
         ExplicitElements.TryGetValue(element, out var slots) && slots.TryGetValue(attribute, out var value) ? value : null;
 
-    // The standard requires a descendant of a shadow-including ancestor. Starling
-    // compares roots, which is the same when no shadow tree is involved.
-    private static bool InScope(Element element, Element target) =>
-        ReferenceEquals(element.GetRootNode(default), target.GetRootNode(default));
+    internal static void ClearExplicitReference(Element element, string attribute)
+    {
+        if (ExplicitElements.TryGetValue(element, out var slots))
+        {
+            slots.Remove(attribute);
+        }
+    }
+
+    // Only the referring side can cross shadow boundaries, toward the host.
+    private static bool InScope(Element element, Element target)
+    {
+        var root = target.GetRootNode(default);
+        for (var ancestor = element.ParentNode; ancestor is not null;
+             ancestor = ancestor.ParentNode ?? (ancestor as ShadowRoot)?.Host)
+        {
+            if (ancestor == root && target != root)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static Element? FindById(Element element, string id)
     {
-        foreach (var node in element.GetRootNode(default).Descendants())
+        var root = element.GetRootNode(default);
+        if (root is Element rootElement && rootElement.GetAttribute("id") == id)
+        {
+            return rootElement;
+        }
+
+        foreach (var node in root.Descendants())
         {
             if (node is Element candidate && candidate.GetAttribute("id") == id)
             {

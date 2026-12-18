@@ -403,7 +403,7 @@ public class Element : Node
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(value);
-        var lname = Starling.Common.Text.AsciiCase.Lowercase(name);
+        var lname = AttributeName(name);
         var existing = Attributes.GetNamedItem(lname);
         if (existing is not null)
         {
@@ -414,6 +414,9 @@ public class Element : Node
             Attributes.SetNamedItem(new AttrNode(lname, value));
         }
     }
+
+    internal string AttributeName(string name) => Namespace == HtmlNamespace && OwnerDocument?.IsHtml != false
+        ? Starling.Common.Text.AsciiCase.Lowercase(name) : name;
 
     public bool HasAttribute(string name)
     {
@@ -464,13 +467,13 @@ public class Element : Node
         _attributes?.RemoveNamedItemNS(@namespace, localName);
     }
 
-    /// <summary>DOM §4.9 getElementsByTagName over this element's descendants
-    /// (live).</summary>
-    public IReadOnlyList<Element> GetElementsByTagName(string name)
+    public IReadOnlyList<Element> GetElementsByTagName(string name) =>
+        GetElementsByTagName(name, OwnerDocument?.IsHtml != false);
+
+    internal IReadOnlyList<Element> GetElementsByTagName(string name, bool htmlDocument)
     {
         ArgumentNullException.ThrowIfNull(name);
         var htmlName = Starling.Common.Text.AsciiCase.Lowercase(name);
-        var htmlDocument = OwnerDocument?.IsHtml != false;
         var list = new List<Element>();
         for (var node = FirstChild; node is not null; node = node.NextInSubtree(this))
         {
@@ -555,14 +558,19 @@ public class Element : Node
     /// boolean attribute, returning whether it is now present.</summary>
     public bool ToggleAttribute(string name, bool? force)
     {
-        ArgumentNullException.ThrowIfNull(name);
-        if (force is { } f)
+        DocumentFactories.ValidateAttributeName(name);
+        var present = HasAttribute(name);
+        if (present == force)
         {
-            if (f) { SetAttribute(name, ""); return true; }
+            return present;
+        }
+
+        if (present)
+        {
             RemoveAttribute(name);
             return false;
         }
-        if (HasAttribute(name)) { RemoveAttribute(name); return false; }
+
         SetAttribute(name, "");
         return true;
     }
@@ -577,7 +585,7 @@ public class Element : Node
         var ns = string.IsNullOrEmpty(@namespace) ? null : @namespace;
         foreach (var d in DescendantElements())
         {
-            if (!anyNs && !string.Equals(d.Namespace, ns, StringComparison.Ordinal))
+            if (!anyNs && d.NamespaceURI != ns)
             {
                 continue;
             }
@@ -617,6 +625,11 @@ public class Element : Node
     internal void OnAttributeMutated(AttrNode attribute, string? oldValue = null)
     {
         var attrName = attribute.Name;
+        if (attribute.Namespace is null)
+        {
+            ReflectedAttributes.ClearExplicitReference(this, attribute.LocalName);
+        }
+
         if (attribute.Namespace is null && attribute.LocalName == "nonce")
         {
             ReflectedAttributes.NonceAttributeChanged(this);
