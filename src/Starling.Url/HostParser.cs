@@ -66,8 +66,11 @@ internal static class HostParser
         }
 
         var domain = Percent.Decode(input);
-        var decoded = Ascii.IsValid(domain) ? domain.ToLowerInvariant() : MapDomain(domain);
-        if (decoded is null || HasInvalidPunycodeLabel(decoded))
+        // URL §3.3 tests the entire domain before mapping. Only an originally
+        // ASCII domain bypasses Punycode validation in non-strict parsing.
+        var ascii = Ascii.IsValid(domain);
+        var decoded = ascii ? domain.ToLowerInvariant() : MapDomain(domain);
+        if (decoded is null || (!ascii && HasInvalidPunycodeLabel(decoded)))
         {
             return Result.Fail(Error.InvalidCharacter);
         }
