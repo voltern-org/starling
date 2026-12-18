@@ -1,9 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Text;
 using Microsoft.Extensions.Logging;
 using Starling.Common.Diagnostics;
-using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Net;
@@ -249,7 +247,9 @@ internal sealed class ScriptFetcher : IDisposable
             return Failed(script, disposition);
         }
 
-        var source = await FetchAsync(absolute, SubresourceFetch.ModeOf(script), ParserInserted(script), CspFor(script), DocumentReferrers.ForElement(script), _client.LocalFiles, ct).ConfigureAwait(false);
+        var fallback = ScriptSource.ClassicFallback(script);
+        var fetched = await FetchAsync(absolute, SubresourceFetch.ModeOf(script), ParserInserted(script), CspFor(script), DocumentReferrers.ForElement(script), _client.LocalFiles, ct).ConfigureAwait(false);
+        var source = fetched?.ForClassic(fallback);
         if (source is null)
         {
             return Failed(script, disposition);
@@ -451,13 +451,7 @@ internal sealed class ScriptFetcher : IDisposable
         Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
         // A file: response has no header, so its extension names its type.
         var contentType = fetched.Value.ContentType ?? (fetched.Value.Url.IsFile ? LocalFileGuard.ContentTypeOf(fetched.Value.Url) : null);
-        // A crossorigin classic script and a module can share this cache entry.
-        // HTML "fetch a single module script" always uses UTF-8 decode.
-        var utf8 = WhatwgDecoder.Utf8Decode(fetched.Value.Bytes);
-        var classic = DecodeClassic(fetched.Value.ContentType, fetched.Value.Bytes, utf8);
-        var source = new ScriptSource(classic, !fetched.Value.CorsSameOrigin,
-            contentType is null ? null : FetchHeaderRules.MimeEssence(contentType))
-        { ModuleText = utf8 };
+        var source = ScriptSource.FromResponse(fetched.Value.Bytes, contentType, !fetched.Value.CorsSameOrigin);
         if (key is not null)
         {
             _byUrl[key] = (source, fetched.Value.Url);
@@ -465,72 +459,6 @@ internal sealed class ScriptFetcher : IDisposable
 
         StarlingTelemetry.Counter("engine.fetch.script", 1);
         return (source, false);
-    }
-
-    private static string DecodeClassic(string? contentType, byte[] bytes, string utf8)
-    {
-        if (bytes is [0xEF, 0xBB, 0xBF, ..])
-        {
-            return utf8;
-        }
-
-        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
-        {
-            return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
-        }
-
-        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
-        {
-            return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
-        }
-
-        if (contentType is { Length: > 0 })
-        {
-            var charset = ExtractCharset(contentType);
-            if (charset is not null && TryResolveEncoding(charset) is { } encoding && encoding != Encoding.UTF8)
-            {
-                return encoding.GetString(bytes);
-            }
-        }
-
-        return utf8;
-    }
-
-    private static string? ExtractCharset(string headerValue)
-    {
-        foreach (var raw in headerValue.Split(';'))
-        {
-            var part = raw.Trim();
-            const string prefix = "charset=";
-            if (part.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                return part[prefix.Length..].Trim().Trim('"', '\'');
-            }
-        }
-        return null;
-    }
-
-    private static Encoding? TryResolveEncoding(string name)
-    {
-        var canonical = WhatwgEncodingLabels.TryGetCanonicalName(name);
-        if (canonical is null)
-        {
-            return null;
-        }
-
-        return canonical switch
-        {
-            "UTF-8" => Encoding.UTF8,
-            "UTF-16LE" => Encoding.Unicode,
-            "UTF-16BE" => Encoding.BigEndianUnicode,
-            _ => TryGetEncodingByName(canonical),
-        };
-    }
-
-    private static Encoding? TryGetEncodingByName(string name)
-    {
-        try { return Encoding.GetEncoding(name); }
-        catch (ArgumentException) { return null; }
     }
 
     private static StarlingUrl? ResolveAbsolute(string href, StarlingUrl? baseUrl)

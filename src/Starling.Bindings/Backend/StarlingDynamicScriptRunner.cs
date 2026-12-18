@@ -183,7 +183,7 @@ internal sealed class StarlingDynamicScriptRunner
     {
         if (!_parsingBlocking.TryGetValue(script, out var prepared))
         {
-            prepared = Prepare(script);
+            prepared = Prepare(script, ScriptSource.ClassicFallback(script));
             _parsingBlocking[script] = prepared;
         }
 
@@ -427,7 +427,7 @@ internal sealed class StarlingDynamicScriptRunner
 
         foreach (var started in _unprepared)
         {
-            if (Prepare(started.Script) is not { } prepared)
+            if (Prepare(started.Script, started.FallbackEncoding) is not { } prepared)
             {
                 continue;
             }
@@ -453,7 +453,7 @@ internal sealed class StarlingDynamicScriptRunner
 
     // The parts of "prepare the script element" that read the element: its
     // type, URL, CORS mode, nonce and policy. The fetch starts here.
-    private PreparedScript? Prepare(Element script)
+    private PreparedScript? Prepare(Element script, string fallbackEncoding)
     {
         if (StarlingScriptSession.IsModuleType(script))
         {
@@ -478,8 +478,13 @@ internal sealed class StarlingDynamicScriptRunner
             return new PreparedScript.Failed(script);
         }
 
-        var fetch = StartFetch(absolute, CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")), script);
+        var cors = CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin"));
+        var fetch = DecodeClassicAsync(StartFetch(absolute, cors, script), fallbackEncoding);
+        SignalWhenDone(fetch);
         return new PreparedScript.Classic(script, absolute, fetch, CompileWhenFetched(fetch));
+
+        static async Task<ScriptSource?> DecodeClassicAsync(Task<ScriptSource?> response, string fallback) =>
+            (await response.ConfigureAwait(false))?.ForClassic(fallback);
     }
 
     // HTML "prepare the script element" for a module script: starts fetching
@@ -513,7 +518,9 @@ internal sealed class StarlingDynamicScriptRunner
         var cors = CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")) is CorsSettings.UseCredentials
             ? CorsSettings.UseCredentials
             : CorsSettings.Anonymous;
-        var entry = new ModuleEntry.External(absolute, SourceText(StartFetch(absolute, cors, script), _runtime.SourceCache, _lifetime));
+        var fetch = StartFetch(absolute, cors, script);
+        SignalWhenDone(fetch);
+        var entry = new ModuleEntry.External(absolute, SourceText(fetch, _runtime.SourceCache, _lifetime));
         return _startModule(script, entry) is { } module ? new PreparedScript.Module(script, module) : null;
 
         static async Task<string?> SourceText(Task<ScriptSource?> fetch, ParsedSourceCache cache, CancellationToken lifetime)
@@ -545,9 +552,7 @@ internal sealed class StarlingDynamicScriptRunner
     {
         try
         {
-            var fetch = _fetch(url, cors, Metadata(script), CspFor(script), DocumentReferrers.ForElement(script), _localFiles(), _fetchScope.Token);
-            SignalWhenDone(fetch);
-            return fetch;
+            return _fetch(url, cors, Metadata(script), CspFor(script), DocumentReferrers.ForElement(script), _localFiles(), _fetchScope.Token);
         }
         catch (OperationCanceledException)
         {
@@ -726,6 +731,9 @@ internal sealed class StarlingDynamicScriptRunner
     /// <summary>A started script, by the way it entered the runner.</summary>
     private abstract record Started(Element Script)
     {
+        // Script can change charset before the next pump starts the fetch.
+        public string FallbackEncoding { get; } = ScriptSource.ClassicFallback(Script);
+
         public sealed record Inserted(Element Script) : Started(Script);
 
         public sealed record ParserAsync(Element Script) : Started(Script);

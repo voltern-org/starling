@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Starling.Bindings;
+using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Net;
@@ -55,6 +56,34 @@ public sealed record ScriptSource(string Text, bool MutedErrors, string? MimeTyp
     /// <summary>The UTF-8 decoded response. Hosts that supply decoded text can
     /// use the same source for both kinds of script.</summary>
     public string ModuleText { get; init; } = Text;
+
+    // Only responses without a BOM or a valid HTTP charset can need a
+    // different decoding when another element reuses the response.
+    private byte[]? FallbackBytes { get; init; }
+
+    public static ScriptSource FromResponse(byte[] bytes, string? contentType, bool mutedErrors)
+    {
+        var type = contentType is null ? null : MimeTypeRecord.Parse(contentType);
+        var encoding = HtmlEncodingSniffer.SniffBom(bytes)?.Name
+            ?? WhatwgEncodingLabels.TryGetCanonicalName(type?.Parameters.GetValueOrDefault("charset"));
+        var utf8 = WhatwgDecoder.Utf8Decode(bytes);
+        var classic = encoding is null or WhatwgEncodingLabels.Canonical.Utf8 ? utf8 : WhatwgDecoder.Decode(bytes, encoding);
+        return new ScriptSource(classic, mutedErrors, type?.Essence)
+        {
+            ModuleText = utf8,
+            FallbackBytes = encoding is null ? bytes : null,
+        };
+    }
+
+    /// <summary>HTML "prepare the script element" captures this before the fetch starts.</summary>
+    public static string ClassicFallback(Element script) =>
+        WhatwgEncodingLabels.TryGetCanonicalName(script.GetAttribute("charset"))
+        ?? script.OwnerDocument?.CharacterSet ?? WhatwgEncodingLabels.Canonical.Utf8;
+
+    public ScriptSource ForClassic(string fallback) =>
+        FallbackBytes is { } bytes && fallback != WhatwgEncodingLabels.Canonical.Utf8
+            ? this with { Text = WhatwgDecoder.Decode(bytes, fallback), FallbackBytes = null }
+            : this;
 
     /// <summary>[HTML] "fetch a single module script": only a response of a
     /// JavaScript MIME type gives a JavaScript module script.</summary>

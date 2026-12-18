@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Text;
 using Starling.Common;
 using Starling.Common.Encoding;
 using Starling.Dom;
@@ -259,6 +258,7 @@ public static partial class IFrameBinding
         }
 
         // HTML "prepare the script element": the parser's request carries the element's nonce.
+        var fallback = Js.Hosting.ScriptSource.ClassicFallback(script);
         var csp = Js.Hosting.DocumentCsp.ForElement(script) ?? EnvironmentPolicies.Of(runtime.Realm, ctx.Document);
         var metadata = new Net.Csp.RequestMetadata(
             Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.ParserInserted);
@@ -285,7 +285,7 @@ public static partial class IFrameBinding
         }
 
         return mode == CorsSettings.NoCors
-            ? Encoding.UTF8.GetString(fetched.Value.Bytes)
+            ? Js.Hosting.ScriptSource.FromResponse(fetched.Value.Bytes, contentType, !fetched.Value.CorsSameOrigin).ForClassic(fallback).Text
             : WhatwgDecoder.Utf8Decode(fetched.Value.Bytes);
     }
 
