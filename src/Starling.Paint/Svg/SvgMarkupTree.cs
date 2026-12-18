@@ -117,7 +117,7 @@ internal sealed class SvgMarkupTree : ISvgReferences
 
         if (sheet is { IsEmpty: false })
         {
-            sheet.Apply(declared, name, attr("class"));
+            sheet.Apply(declared, name, attr("class"), node.Id);
         }
 
         declared.DeclareAll(style);

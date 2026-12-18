@@ -3,21 +3,13 @@ using System.Text.RegularExpressions;
 namespace Starling.Paint.Svg;
 
 /// <summary>
-/// A first-cut CSS resolver for the rules Adobe Illustrator / Figma emit inside
-/// an SVG <c>&lt;style&gt;</c> block. It understands flat
-/// <c>.class { prop: value; … }</c> and <c>element { … }</c> rules — which is
-/// what real-world icon exports use — and ignores anything more advanced
-/// (combinators, attribute selectors, media queries, <c>!important</c>).
+/// Applies simple type, class and ID selectors in an SVG image's style sheets.
 /// </summary>
-/// <remarks>
-/// Without this, the McMaster fixtures (and most Illustrator exports) render
-/// blank: their geometry carries no inline <c>fill</c>/<c>stroke</c>; the paint
-/// lives entirely in <c>.st0 { fill:none; stroke:#58595B; }</c> class rules.
-/// </remarks>
 internal sealed partial class SvgStyleSheet
 {
     private readonly record struct Declaration(string Property, string Value, int Order);
 
+    private readonly Dictionary<string, List<Declaration>> _byId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<Declaration>> _byClass = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<Declaration>> _byElement = new(StringComparer.OrdinalIgnoreCase);
     private int _nextOrder;
@@ -56,11 +48,12 @@ internal sealed partial class SvgStyleSheet
 
             foreach (var sel in selectors.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                // Only handle a single simple selector token: ".class" or "tag".
-                // A compound like ".a .b" is reduced to its last simple token,
-                // which is a deliberate, documented approximation.
                 var token = LastSimpleToken(sel);
-                if (token.StartsWith('.'))
+                if (token.StartsWith('#') && token == sel)
+                {
+                    Append(_byId, token[1..], decls);
+                }
+                else if (token.StartsWith('.'))
                 {
                     Append(_byClass, token[1..], decls);
                 }
@@ -74,12 +67,7 @@ internal sealed partial class SvgStyleSheet
         }
     }
 
-    /// <summary>
-    /// Declares the rules matching <paramref name="elementName"/> and any of its
-    /// classes in <paramref name="style"/>, element rules first then class rules
-    /// (class wins, matching CSS specificity for this simple subset).
-    /// </summary>
-    public void Apply(SvgStyleDelta style, string elementName, string? classAttr)
+    public void Apply(SvgStyleDelta style, string elementName, string? classAttr, string? id)
     {
         if (_byElement.TryGetValue(elementName, out var elemDecls))
         {
@@ -89,11 +77,22 @@ internal sealed partial class SvgStyleSheet
             }
         }
 
-        if (_byClass.Count == 0 || string.IsNullOrWhiteSpace(classAttr))
+        if (_byClass.Count > 0 && !string.IsNullOrWhiteSpace(classAttr))
         {
-            return;
+            ApplyClasses(style, classAttr);
         }
 
+        if (id is not null && _byId.TryGetValue(id, out var declarations))
+        {
+            foreach (var declaration in declarations)
+            {
+                style.Declare(declaration.Property, declaration.Value);
+            }
+        }
+    }
+
+    private void ApplyClasses(SvgStyleDelta style, string classAttr)
+    {
         // Equal specificity follows stylesheet order, not the order of class tokens.
         if (!_byClass.TryGetValue(classAttr, out var matches))
         {
@@ -121,7 +120,7 @@ internal sealed partial class SvgStyleSheet
         }
     }
 
-    public bool IsEmpty => _byClass.Count == 0 && _byElement.Count == 0;
+    public bool IsEmpty => _byId.Count == 0 && _byClass.Count == 0 && _byElement.Count == 0;
 
     private static string LastSimpleToken(string selector)
     {
