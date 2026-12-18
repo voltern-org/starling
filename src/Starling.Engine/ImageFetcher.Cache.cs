@@ -13,7 +13,7 @@ internal sealed partial class ImageFetcher
     private readonly Dictionary<string, LinkedListNode<CacheEntry>> _byUrl = new(StringComparer.Ordinal);
     private readonly HashSet<string> _requestedCssUrls = new(StringComparer.Ordinal);
     private readonly LinkedList<CacheEntry> _usage = [];
-    private readonly List<AnimatedImage> _animations = [];
+    private readonly HashSet<AnimatedImage> _animations = [];
 
     public int AnimationVersion { get; private set; }
 
@@ -34,19 +34,25 @@ internal sealed partial class ImageFetcher
         var svgChanged = false;
         lock (_cacheLock)
         {
-            for (var i = _animations.Count - 1; i >= 0; i--)
+            foreach (var animation in _animations)
             {
-                var animation = _animations[i];
+                var entry = _entries[animation].Value;
+                var usage = UsageOf(entry);
+                if (usage == ImageUsage.Unused)
+                {
+                    _animations.Remove(animation);
+                    continue;
+                }
+
                 if (animation.Advance(nowMs))
                 {
                     changed = true;
-                    svgChanged |= _entries[animation].Value.Claimants?.Exists(static claimant =>
-                        claimant.TryGetTarget(out var element) && element is Dom.Svg.SvgImageElement { IsConnected: true }) == true;
+                    svgChanged |= usage == ImageUsage.InlineSvg;
                 }
 
                 if (animation.Finished)
                 {
-                    _animations.RemoveAt(i);
+                    _animations.Remove(animation);
                 }
             }
         }
@@ -123,6 +129,11 @@ internal sealed partial class ImageFetcher
 
     private void Touch(LinkedListNode<CacheEntry> node, bool fromCss)
     {
+        if (node.Value.Image is AnimatedImage { Finished: false } animation)
+        {
+            _animations.Add(animation);
+        }
+
         if (node != _usage.Last)
         {
             _usage.Remove(node);
@@ -201,13 +212,11 @@ internal sealed partial class ImageFetcher
         }
     }
 
-    private bool InUse(CacheEntry entry)
-    {
-        if (entry.Pinned || entry.Fresh || entry.LastCssEpoch == _cssEpoch)
-        {
-            return true;
-        }
+    private enum ImageUsage { Unused, InUse, InlineSvg }
 
+    private ImageUsage UsageOf(CacheEntry entry)
+    {
+        var inUse = entry.Pinned || entry.Fresh || entry.LastCssEpoch == _cssEpoch;
         if (entry.Claimants is { } claimants)
         {
             foreach (var claimant in claimants)
@@ -215,12 +224,17 @@ internal sealed partial class ImageFetcher
                 if (claimant.TryGetTarget(out var element)
                     && ReferenceEquals(HtmlImageElements.CurrentImage(element)?.Image, entry.Image))
                 {
-                    return true;
+                    if (element is Dom.Svg.SvgImageElement { IsConnected: true })
+                    {
+                        return ImageUsage.InlineSvg;
+                    }
+
+                    inUse = true;
                 }
             }
         }
 
-        return false;
+        return inUse ? ImageUsage.InUse : ImageUsage.Unused;
     }
 
     // Drop the least recently used entries until the request fits. Other
@@ -238,7 +252,7 @@ internal sealed partial class ImageFetcher
             while (node is not null && Pixels.UsedBytes > Pixels.CapacityBytes - needed)
             {
                 var next = node.Next;
-                if (!InUse(node.Value))
+                if (UsageOf(node.Value) == ImageUsage.Unused)
                 {
                     Release(node);
                 }
