@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
@@ -111,7 +112,26 @@ public sealed class InlineStyleDeclaration(Element element) : CssStyleProperties
     // two writes of the attribute parse it once.
     private static readonly ConditionalWeakTable<Element, Parsed> Blocks = [];
 
-    private sealed record Parsed(string Attribute, CssomDeclarationBlock Block);
+    // Edited marks a block that a script edit changed. Its declarations, not
+    // the attribute text, are then the element's inline style.
+    private sealed record Parsed(string Attribute, CssomDeclarationBlock Block, bool Edited);
+
+    /// <summary>The block of <paramref name="element"/> when a script edit
+    /// wrote <paramref name="attribute"/>. CSSOM §6.6: the edit serializes
+    /// the block to the attribute and does not parse it back.</summary>
+    internal static bool TryGetEdited(Element element, string attribute, [NotNullWhen(true)] out CssomDeclarationBlock? block)
+    {
+        block = Blocks.TryGetValue(element, out var parsed) && parsed.Edited && parsed.Attribute == attribute ? parsed.Block : null;
+        return block is not null;
+    }
+
+    /// <summary>Whether the inline style of <paramref name="element"/> has
+    /// an <c>attr()</c> function. The attribute of an edited block can lack
+    /// the function that a shorthand of the block has.</summary>
+    internal static bool ReadsAttributes(Element element)
+        => element.GetAttribute("style") is { } attribute
+            && (TryGetEdited(element, attribute, out var block) ? block.CascadeKey : attribute)
+                .Contains("attr(", StringComparison.OrdinalIgnoreCase);
 
     public override string CssText
     {
@@ -146,7 +166,7 @@ public sealed class InlineStyleDeclaration(Element element) : CssStyleProperties
         }
 
         var block = new CssomDeclarationBlock(new CssParser(attribute).ParseDeclarationList());
-        Blocks.AddOrUpdate(element, new Parsed(attribute, block));
+        Blocks.AddOrUpdate(element, new Parsed(attribute, block, Edited: false));
         return block;
     }
 
@@ -173,8 +193,8 @@ public sealed class InlineStyleDeclaration(Element element) : CssStyleProperties
         }
 
         // An empty block serializes as the empty string, so the attribute stays on the element.
-        var attribute = block.WrittenText;
-        Blocks.AddOrUpdate(element, new Parsed(attribute, block));
+        var attribute = block.CssText;
+        Blocks.AddOrUpdate(element, new Parsed(attribute, block, Edited: true));
         InlineStylePolicy.CssomWrote(element, attribute);
         element.SetAttribute("style", attribute);
     }

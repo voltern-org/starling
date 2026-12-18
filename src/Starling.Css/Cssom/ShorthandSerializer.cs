@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Globalization;
+using Starling.Css.Parser;
 using Starling.Css.Properties;
+using Starling.Css.Values;
 
 namespace Starling.Css.Cssom;
 
@@ -142,6 +145,132 @@ internal static class ShorthandSerializer
             default:
                 return string.Empty;
         }
+    }
+
+    /// <summary>The shortest form of the value that a declaration of
+    /// <paramref name="shorthand"/> has (CSSOM §6.7.2): a box or pair
+    /// shorthand leaves out a component that repeats. Any other value comes
+    /// back unchanged.</summary>
+    /// <param name="shorthand">The name of the shorthand.</param>
+    /// <param name="value">The serialized value of the declaration, without a substitution function.</param>
+    internal static string Shortest(string shorthand, string value)
+    {
+        switch (shorthand)
+        {
+            case "margin" or "padding" or "inset" or "border-width" or "border-style" or "border-color"
+                or "scroll-margin" or "scroll-padding":
+                return SplitComponents(value) switch
+                {
+                    [var all] => all,
+                    [var vertical, var horizontal] => Sides(vertical, horizontal, vertical, horizontal),
+                    [var top, var horizontal, var bottom] => Sides(top, horizontal, bottom, horizontal),
+                    [var top, var right, var bottom, var left] => Sides(top, right, bottom, left),
+                    _ => value,
+                };
+            case "gap" or "grid-gap" or "place-items" or "place-content" or "place-self"
+                or "margin-inline" or "margin-block" or "padding-inline" or "padding-block" or "inset-inline" or "inset-block"
+                or "border-inline-width" or "border-inline-style" or "border-inline-color"
+                or "border-block-width" or "border-block-style" or "border-block-color":
+                return SplitComponents(value) is [var first, var second] && first == second ? first : value;
+            default:
+                return value;
+        }
+    }
+
+    /// <summary>The components of a <c>flex</c> value that are functions, by
+    /// the longhand that each sets; null for a longhand that takes none. The
+    /// parsed value of a math function holds only its result, so the
+    /// longhand takes its text from here.</summary>
+    /// <param name="value">The serialized value of a valid <c>flex</c> declaration.</param>
+    internal static (string? Grow, string? Shrink, string? Basis) FlexFunctions(string value)
+    {
+        string? grow = null;
+        string? shrink = null;
+        string? basis = null;
+        var numbers = 0;
+        foreach (var component in SplitComponents(value))
+        {
+            var function = component.EndsWith(')');
+            var number = function
+                ? CssValueParser.Parse(new CssParser(component).ParseComponentValueList())
+                    is CssNumber or CssCalc { Expression.Type: NumericType.Number }
+                : double.TryParse(component, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+            if (number)
+            {
+                numbers++;
+            }
+
+            if (!function)
+            {
+                continue;
+            }
+
+            // The first number is the grow factor and the second the shrink factor.
+            if (!number)
+            {
+                basis = component;
+            }
+            else if (numbers == 1)
+            {
+                grow = component;
+            }
+            else if (numbers == 2)
+            {
+                shrink = component;
+            }
+        }
+
+        return (grow, shrink, basis);
+    }
+
+    // The components of a value: the parts that white space outside a
+    // function, block or string separates.
+    private static List<string> SplitComponents(string value)
+    {
+        var parts = new List<string>(4);
+        var depth = 0;
+        var start = 0;
+        for (var i = 0; i < value.Length; i++)
+        {
+            switch (value[i])
+            {
+                case '\\':
+                    i++;
+                    break;
+                case '"' or '\'':
+                    var quote = value[i];
+                    for (i++; i < value.Length && value[i] != quote; i++)
+                    {
+                        if (value[i] == '\\')
+                        {
+                            i++;
+                        }
+                    }
+
+                    break;
+                case '(' or '[' or '{':
+                    depth++;
+                    break;
+                case ')' or ']' or '}':
+                    depth--;
+                    break;
+                case ' ' when depth == 0:
+                    if (i > start)
+                    {
+                        parts.Add(value[start..i]);
+                    }
+
+                    start = i + 1;
+                    break;
+            }
+        }
+
+        if (start < value.Length)
+        {
+            parts.Add(value[start..]);
+        }
+
+        return parts;
     }
 
     // The values that differ from their initial value, in longhand order;

@@ -2749,26 +2749,24 @@ public static partial class PropertyRegistry
             "page-break-before", "page-break-after", "page-break-inside",
         }.ToFrozenSet(StringComparer.Ordinal);
 
-    private static FrozenDictionary<PropertyId, string[]>? s_shorthandsByLonghand;
+    // Built with the type, so concurrent first readers share one map.
+    private static readonly FrozenDictionary<PropertyId, string[]> ShorthandsByLonghand = ShorthandLonghands
+        .Where(static pair => !LegacyShorthands.Contains(pair.Key))
+        .SelectMany(static pair => pair.Value.Select(id => (Longhand: id, Shorthand: pair.Key, pair.Value.Length)))
+        .GroupBy(static item => item.Longhand)
+        .ToFrozenDictionary(
+            static group => group.Key,
+            static group => group.OrderByDescending(static item => item.Length)
+                .ThenBy(static item => item.Shorthand, StringComparer.Ordinal)
+                .Select(static item => item.Shorthand)
+                .ToArray());
 
     /// <summary>The shorthands that set <paramref name="longhand"/>, in the
     /// preferred order of CSSOM §6.7.2 "serialize a CSS declaration block":
     /// the shorthand with the most longhands first, then by name. A legacy
     /// name for another shorthand is left out.</summary>
     internal static IReadOnlyList<string> ShorthandsOf(PropertyId longhand)
-    {
-        s_shorthandsByLonghand ??= ShorthandLonghands
-            .Where(static pair => !LegacyShorthands.Contains(pair.Key))
-            .SelectMany(static pair => pair.Value.Select(id => (Longhand: id, Shorthand: pair.Key, pair.Value.Length)))
-            .GroupBy(static item => item.Longhand)
-            .ToFrozenDictionary(
-                static group => group.Key,
-                static group => group.OrderByDescending(static item => item.Length)
-                    .ThenBy(static item => item.Shorthand, StringComparer.Ordinal)
-                    .Select(static item => item.Shorthand)
-                    .ToArray());
-        return s_shorthandsByLonghand.TryGetValue(longhand, out var shorthands) ? shorthands : [];
-    }
+        => ShorthandsByLonghand.TryGetValue(longhand, out var shorthands) ? shorthands : [];
 
     /// <summary>True for a CSS-wide keyword (CSS Cascade 5 §7.3).</summary>
     internal static bool IsCssWideKeyword(ReadOnlySpan<char> text)

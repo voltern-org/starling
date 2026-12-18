@@ -44,9 +44,19 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
     private List<Written> _written;
     private IReadOnlyList<CssDeclaration> _declarations;
     private View? _view;
+    private string? _cascadeKey;
 
     // Text is the value as setProperty stored it; null serializes the tokens.
-    private readonly record struct Written(CssDeclaration Declaration, string? Text);
+    private sealed class Written(CssDeclaration declaration, string? text)
+    {
+        public CssDeclaration Declaration { get; } = declaration;
+
+        public string? Text { get; } = text;
+
+        /// <summary>What the declaration sets, kept so an edit of another
+        /// declaration does not parse this one again.</summary>
+        public Source? Source { get; set; }
+    }
 
     // Value is what a shorthand sets the longhand to; null when the
     // declaration names the longhand, custom property or descriptor itself.
@@ -72,8 +82,15 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         public bool Intact => Live == Longhands.Length;
     }
 
-    private sealed record Entry(Longhand Longhand, Source Source, int Position)
+    private sealed class Entry(Longhand longhand, Source source)
     {
+        public Longhand Longhand { get; } = longhand;
+
+        public Source Source { get; } = source;
+
+        /// <summary>The index in <see cref="View.Entries"/>.</summary>
+        public int Position { get; set; }
+
         public string Name => Longhand.Name;
 
         public string Text => Longhand.Text;
@@ -136,11 +153,13 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
 
     private static bool IsCustom(string name) => name.StartsWith("--", StringComparison.Ordinal);
 
-    private void Replace(List<Written> written)
+    // view is the view of the new declarations when the caller has it, or null.
+    private void Replace(List<Written> written, View? view)
     {
         _written = written;
         _declarations = [.. written.Select(static item => item.Declaration)];
-        _view = null;
+        _view = view;
+        _cascadeKey = null;
         Changed?.Invoke();
     }
 
@@ -157,22 +176,31 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
     /// the same object until an edit changes the block.</summary>
     internal IReadOnlyList<CssDeclaration> Declarations => _declarations;
 
-    /// <summary>The declarations as written, in the form of
-    /// <see cref="CssText"/>. Unlike <see cref="CssText"/> it parses back to
-    /// the same cascade input, which an element's style attribute needs.</summary>
-    internal string WrittenText
+    /// <summary>Text that is equal for two blocks only when
+    /// <see cref="Declarations"/> gives the cascade the same input: the
+    /// declarations as written. <see cref="CssText"/> cannot serve, because a
+    /// longhand that waits for the substitution of its shorthand serializes
+    /// as empty (CSS Variables 1 §3.2).</summary>
+    internal string CascadeKey
     {
         get
         {
-            var sb = new StringBuilder();
-            foreach (var source in Current.Sources)
+            if (_cascadeKey is { } key)
             {
-                AppendDeclaration(sb, DeclaredName(source.Declaration), source.Text, source.Declaration.Important);
+                return key;
             }
 
-            return sb.ToString();
+            var sb = new StringBuilder();
+            foreach (var written in _written)
+            {
+                AppendDeclaration(sb, DeclaredName(written.Declaration), SourceOf(written).Text, written.Declaration.Important);
+            }
+
+            return _cascadeKey = sb.ToString();
         }
     }
+
+    private Source SourceOf(Written written) => written.Source ??= Expand(written);
 
     private View Current => _view ??= BuildView();
 
@@ -180,17 +208,16 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
     {
         var sources = new List<Source>(_written.Count);
         var slots = new List<Entry?>();
-        var slotByName = new Dictionary<string, int>(StringComparer.Ordinal);
+        var byName = new Dictionary<string, Entry>(StringComparer.Ordinal);
         foreach (var written in _written)
         {
-            var source = Expand(written);
+            var source = SourceOf(written);
+            source.Live = 0;
             sources.Add(source);
             foreach (var longhand in source.Longhands)
             {
-                if (slotByName.TryGetValue(longhand.Name, out var slot))
+                if (byName.TryGetValue(longhand.Name, out var existing))
                 {
-                    var existing = slots[slot]!;
-
                     // CSS Cascade 5 §6.1: an important declaration wins over a later normal one.
                     if (existing.Important && !source.Declaration.Important)
                     {
@@ -198,24 +225,23 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
                     }
 
                     existing.Source.Live--;
-                    slots[slot] = null;
+                    slots[existing.Position] = null;
                 }
 
-                slotByName[longhand.Name] = slots.Count;
-                slots.Add(new Entry(longhand, source, 0));
+                var entry = new Entry(longhand, source) { Position = slots.Count };
+                byName[longhand.Name] = entry;
+                slots.Add(entry);
                 source.Live++;
             }
         }
 
-        var entries = new List<Entry>(slotByName.Count);
-        var byName = new Dictionary<string, Entry>(slotByName.Count, StringComparer.Ordinal);
+        var entries = new List<Entry>(byName.Count);
         foreach (var slot in slots)
         {
             if (slot is not null)
             {
-                var entry = slot with { Position = entries.Count };
-                entries.Add(entry);
-                byName.Add(entry.Name, entry);
+                slot.Position = entries.Count;
+                entries.Add(slot);
             }
         }
 
@@ -276,7 +302,29 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             longhands.Add(new Longhand(LonghandNames[(int)id], id, value, ValueText(value), Reset: false));
         }
 
-        return new Source(written, name, text, [.. longhands]);
+        // CSSOM §6.7.2: a shorthand serializes in its shortest form. A value
+        // with a substitution function keeps its tokens, as each can stand
+        // for several components.
+        if (longhands[0].Value is CssPendingSubstitution)
+        {
+            return new Source(written, name, text, [.. longhands]);
+        }
+
+        if (name != "flex" || longhands.Count != 3 || PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
+        {
+            return new Source(written, name, ShorthandSerializer.Shortest(name, text), [.. longhands]);
+        }
+
+        // flex serializes its three longhands (CSS Flexbox 1 §7.1).
+        if (text.Contains('('))
+        {
+            var (grow, shrink, basis) = ShorthandSerializer.FlexFunctions(text);
+            longhands[0] = longhands[0] with { Text = grow ?? longhands[0].Text };
+            longhands[1] = longhands[1] with { Text = shrink ?? longhands[1].Text };
+            longhands[2] = longhands[2] with { Text = basis ?? longhands[2].Text };
+        }
+
+        return new Source(written, name, $"{longhands[0].Text} {longhands[1].Text} {longhands[2].Text}", [.. longhands]);
 
         Source Single(string single, PropertyId? id) => new(written, single, text, [new Longhand(single, id, null, text, Reset: false)]);
     }
@@ -426,8 +474,9 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
     // `serialized` counts as missing.
     private string ShorthandValue(View view, string name, IReadOnlyList<PropertyId> longhands, HashSet<string>? serialized, out Entry[] entries)
     {
+        // Most shorthands lack a longhand, so the check comes before the array.
         entries = [];
-        var found = new List<Entry>(longhands.Count);
+        var count = 0;
         foreach (var id in longhands)
         {
             if (IsShorthandId[(int)id])
@@ -440,13 +489,22 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
                 return string.Empty;
             }
 
-            found.Add(entry);
+            count++;
         }
 
-        entries = [.. found];
-        if (entries.Length == 0)
+        if (count == 0)
         {
             return string.Empty;
+        }
+
+        entries = new Entry[count];
+        count = 0;
+        foreach (var id in longhands)
+        {
+            if (!IsShorthandId[(int)id])
+            {
+                entries[count++] = view.ByName[LonghandNames[(int)id]];
+            }
         }
 
         var wide = 0;
@@ -463,12 +521,6 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             }
         }
 
-        // The declaration of this shorthand still sets every longhand, so its own text applies.
-        if (entries[0].Source is { Intact: true } source && source.Name == name)
-        {
-            return source.Text;
-        }
-
         // A CSS-wide keyword stands for a shorthand only when every longhand has it.
         if (wide > 0)
         {
@@ -483,12 +535,21 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             return entries[0].Text.ToLowerInvariant();
         }
 
+        // The declaration of this shorthand still sets every longhand.
+        var own = entries[0].Source is { Intact: true } source && source.Name == name ? source : null;
         foreach (var entry in entries)
         {
+            // A value with a substitution function serializes only as its own declaration.
             if (entry.IsPending)
             {
-                return string.Empty;
+                return own?.Text ?? string.Empty;
             }
+        }
+
+        // Its own text keeps what a longhand's value does not, such as a color name.
+        if (own is not null)
+        {
+            return own.Text;
         }
 
         var specified = ShorthandSerializer.SerializeSpecified(name, longhands, Text);
@@ -638,7 +699,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
     private void Set(Written written)
     {
         var view = Current;
-        var incoming = Expand(written);
+        var incoming = SourceOf(written);
         var targets = new HashSet<string>(incoming.Longhands.Length, StringComparer.Ordinal);
         foreach (var longhand in incoming.Longhands)
         {
@@ -649,6 +710,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         var overlaps = new Overlap[sources.Count];
         var place = -1;
         var replaced = 0;
+        var partial = false;
         var outranked = false;
         for (var i = 0; i < sources.Count; i++)
         {
@@ -666,15 +728,37 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
                 case Overlap.Part:
                     // A later declaration of some of the longhands would win over this slot.
                     place = -1;
+                    partial = true;
                     outranked |= sources[i].Declaration.Important && !written.Declaration.Important;
                     break;
             }
+        }
+
+        // The declaration goes last when a later one is in the same logical
+        // property group with the other mapping logic, so that it wins.
+        if (place >= 0 && LaterDeclarationCrosses(view, place, incoming))
+        {
+            place = -1;
         }
 
         if (place >= 0 && replaced == 1 && !outranked && sources[place] is var same
             && same.Name == incoming.Name && same.Text == incoming.Text
             && same.Declaration.Important == written.Declaration.Important)
         {
+            return;
+        }
+
+        // The frequent edit: a longhand takes the place of its own
+        // declaration. The view changes in that one place.
+        if (place >= 0 && replaced == 1 && !partial && incoming.Longhands.Length == 1 && sources[place].Longhands.Length == 1)
+        {
+            var entry = new Entry(incoming.Longhands[0], incoming) { Position = view.ByName[incoming.Longhands[0].Name].Position };
+            incoming.Live = 1;
+            sources[place] = incoming;
+            view.Entries[entry.Position] = entry;
+            view.ByName[entry.Name] = entry;
+            _written[place] = written;
+            Replace(_written, view);
             return;
         }
 
@@ -704,7 +788,47 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             next.Add(written);
         }
 
-        Replace(next);
+        Replace(next, view: null);
+    }
+
+    private static bool LaterDeclarationCrosses(View view, int place, Source incoming)
+    {
+        List<(string Group, bool Logical)>? groups = null;
+        foreach (var longhand in incoming.Longhands)
+        {
+            if (LogicalGroup(longhand.Name) is { } group)
+            {
+                (groups ??= []).Add(group);
+            }
+        }
+
+        if (groups is null)
+        {
+            return false;
+        }
+
+        for (var i = place + 1; i < view.Sources.Count; i++)
+        {
+            var later = view.Sources[i];
+            foreach (var longhand in later.Longhands)
+            {
+                if (LogicalGroup(longhand.Name) is not { } other
+                    || !view.ByName.TryGetValue(longhand.Name, out var entry) || entry.Source != later)
+                {
+                    continue;
+                }
+
+                foreach (var own in groups)
+                {
+                    if (own.Group == other.Group && own.Logical != other.Logical)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     private enum Overlap
@@ -795,7 +919,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
 
         if (changed)
         {
-            Replace(next);
+            Replace(next, view: null);
         }
 
         return old;
@@ -838,7 +962,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
                 }
             }
 
-            Replace(written);
+            Replace(written, view: null);
         }
     }
 
@@ -849,7 +973,8 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             sb.Append(' ');
         }
 
-        sb.Append(name).Append(": ").Append(value);
+        // A custom property name can hold characters that an identifier escapes.
+        sb.Append(IsCustom(name) ? SelectorSerializer.SerializeIdent(name) : name).Append(": ").Append(value);
         if (important)
         {
             sb.Append(" !important");
@@ -940,6 +1065,12 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
     // the name is the flow-relative one; null for a property in no group.
     private static (string Group, bool Logical)? LogicalGroup(string name)
     {
+        // A corner has two sides in its name.
+        if (name.EndsWith("-radius", StringComparison.Ordinal))
+        {
+            return ("border-radius", name.Contains("-start-", StringComparison.Ordinal) || name.Contains("-end-", StringComparison.Ordinal));
+        }
+
         foreach (var side in LogicalSides)
         {
             if (name.Contains(side, StringComparison.Ordinal))

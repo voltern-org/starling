@@ -114,7 +114,7 @@ public sealed class StyleEngine
         if (reach == StyleChangeReach.None
             && (IsPresentationAttribute(element, name)
                 || _usesAttr
-                || element.GetAttribute("style")?.Contains("attr(", StringComparison.OrdinalIgnoreCase) == true))
+                || Cssom.InlineStyleDeclaration.ReadsAttributes(element)))
         {
             return StyleChangeReach.Subtree;
         }
@@ -2340,10 +2340,25 @@ public sealed class StyleEngine
 
         // A style attribute styles its element only, not the element's
         // pseudo-elements (CSS Style Attributes §3).
-        var inlineStyle = context.PseudoElement is null ? element.GetAttribute("style") : null;
-        if (string.IsNullOrWhiteSpace(inlineStyle) || !Cssom.InlineStylePolicy.Allows(element, InlineStyleKind.StyleAttribute, inlineStyle))
+        var styleAttribute = context.PseudoElement is null ? element.GetAttribute("style") : null;
+
+        // A block that a script edit changed is the inline style itself. Its
+        // attribute text can be empty or parse to other declarations, so the
+        // block's own text stands for it from here on.
+        string? inlineStyle = null;
+        IReadOnlyList<CssDeclaration>? inlineDeclarations = null;
+        if (styleAttribute is not null && Cssom.InlineStyleDeclaration.TryGetEdited(element, styleAttribute, out var edited))
         {
-            inlineStyle = null;
+            if (edited.Declarations.Count > 0 && Cssom.InlineStylePolicy.Allows(element, InlineStyleKind.StyleAttribute, styleAttribute))
+            {
+                inlineDeclarations = edited.Declarations;
+                inlineStyle = edited.CascadeKey;
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(styleAttribute)
+            && Cssom.InlineStylePolicy.Allows(element, InlineStyleKind.StyleAttribute, styleAttribute))
+        {
+            inlineStyle = styleAttribute;
         }
 
         // An SVG element's presentation attributes, the attribute values
@@ -2396,8 +2411,7 @@ public sealed class StyleEngine
 
         if (inlineStyle is not null)
         {
-            var parser = new CssParser(inlineStyle);
-            var declarations = parser.ParseDeclarationList();
+            var declarations = inlineDeclarations ?? new CssParser(inlineStyle).ParseDeclarationList();
             if (inlineStyle.Contains("attr(", StringComparison.OrdinalIgnoreCase))
             {
                 // PrecomputeTree cascades a tree level on several threads.
