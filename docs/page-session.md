@@ -348,7 +348,7 @@ During `WhenLoadedAsync` and a one-shot load, the engine drains script jobs and 
 
 Parser-inserted scripts run in the order of the HTML standard. The page, a headless snapshot and each frame document follow the same order:
 
-1. Inline classic scripts and external classic scripts without `async` or `defer` run in document order. A failed fetch fires `error` at its place, and the scripts after it still run. A script response whose MIME type is an image, audio or video type or `text/csv` fails, and so does one with `X-Content-Type-Options: nosniff` whose MIME type is not JavaScript. With `nosniff`, a style sheet that is not `text/css` fails too.
+1. Inline classic scripts and external classic scripts without `async` or `defer` run in document order. A failed fetch fires `error` at its place, and the scripts after it still run. A script response whose MIME type is an image, audio or video type or `text/csv` fails, and so does one with `X-Content-Type-Options: nosniff` whose MIME type is not JavaScript. A style sheet response whose MIME type is not `text/css` fails, for a `<link rel="stylesheet">` and for `@import`. A response without a MIME type counts as `text/css`. A quirks-mode document also takes any MIME type from its own origin, unless a redirect took the request through another origin. With `nosniff`, a style sheet that is not `text/css` always fails.
 2. The external `defer` scripts and the modules without `async` run in document order, as one list.
 3. `DOMContentLoaded` fires.
 4. Each `async` script and `async` module runs once its fetch completes. They can run before or after `DOMContentLoaded`, and all run before `load`.

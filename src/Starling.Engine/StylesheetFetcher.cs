@@ -52,14 +52,16 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     private readonly bool _ownsHttp;
 
     private readonly FetchClient _client;
+    private readonly Document _document;
     private CssImportLoader? _imports;
 
     /// <summary>The <c>@import</c> loader of the document, with its limits.</summary>
     public CssImportLoader Imports => _imports ??= new CssImportLoader(this);
 
-    public StylesheetFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, FetchClient client)
+    public StylesheetFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, FetchClient client, Document document)
     {
         _client = client;
+        _document = document;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<StylesheetFetcher>();
         _httpFactory = httpFactory;
@@ -72,9 +74,10 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     /// transport instead of paying a fresh DNS+TCP+TLS handshake each time. The
     /// shared client is owned by the caller and is not disposed by this fetcher.
     /// </summary>
-    public StylesheetFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, FetchClient client)
+    public StylesheetFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, FetchClient client, Document document)
     {
         _client = client;
+        _document = document;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<StylesheetFetcher>();
         _sharedHttp = sharedHttp;
@@ -102,7 +105,10 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     {
         foreach (var entry in _byUrl.Values)
         {
-            yield return (entry.Fetched.Sheet, entry.Url);
+            if (IsStyleSheet(entry.Fetched))
+            {
+                yield return (entry.Fetched.Sheet, entry.Url);
+            }
         }
     }
 
@@ -129,7 +135,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
                 continue;
             }
 
-            pending.Add((link, absolute, FetchSheetAsync(absolute, SubresourceFetch.ModeOf(link), link, ct)));
+            pending.Add((link, absolute, FetchLinkSheetAsync(absolute, link, ct)));
         }
 
         // Await all fetches before recording. Task.WhenAll observes every task,
@@ -207,7 +213,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
 
     internal async Task<LoadedLinkSheet?> LoadLinkSheetAsync(StarlingUrl url, Element link, CancellationToken ct)
     {
-        var fetched = await FetchSheetAsync(url, SubresourceFetch.ModeOf(link), link, ct).ConfigureAwait(false);
+        var fetched = await FetchLinkSheetAsync(url, link, ct).ConfigureAwait(false);
         if (fetched is null)
         {
             return null;
@@ -217,8 +223,13 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         return new LoadedLinkSheet(fetched, imports);
     }
 
+    private async Task<FetchedSheet?> FetchLinkSheetAsync(StarlingUrl url, Element link, CancellationToken ct) =>
+        AsStyleSheet(await FetchSheetAsync(url, SubresourceFetch.ModeOf(link), link, ct).ConfigureAwait(false));
+
     /// <summary>Fetches and parses the sheet at <paramref name="url"/> with the
-    /// CORS settings <paramref name="mode"/>. Null when it cannot be fetched.</summary>
+    /// CORS settings <paramref name="mode"/>. Null when it cannot be fetched.
+    /// The response's MIME type does not decide the result: a preload fetches
+    /// the resource and does not process it as a style sheet.</summary>
     internal Task<FetchedSheet?> FetchSheetAsync(StarlingUrl url, CorsSettings mode, Element link, CancellationToken ct) =>
         FetchSheetAsync(url, mode, SubresourceFetch.ClientFor(_client, link), SubresourceFetch.MetadataOf(link, RequestDestination.Style), ct);
 
@@ -226,9 +237,34 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     /// the importing sheet, for the document's origin.</summary>
     public async Task<ImportedStyleSheet?> FetchAsync(StarlingUrl url, StarlingUrl referrer, CancellationToken ct)
     {
-        var fetched = await FetchSheetAsync(url, CorsSettings.NoCors, _client with { Url = referrer }, RequestMetadata.ScriptApi(RequestDestination.Style), ct).ConfigureAwait(false);
+        var fetched = AsStyleSheet(
+            await FetchSheetAsync(url, CorsSettings.NoCors, _client with { Url = referrer }, RequestMetadata.ScriptApi(RequestDestination.Style), ct).ConfigureAwait(false));
         return fetched is null ? null : new ImportedStyleSheet(fetched.Url, fetched.Sheet, fetched.CorsSameOrigin);
     }
+
+    private FetchedSheet? AsStyleSheet(FetchedSheet? fetched)
+    {
+        if (fetched is null || IsStyleSheet(fetched))
+        {
+            return fetched;
+        }
+
+        StylesheetFetcherLog.StylesheetTypeRefused(_log, fetched.Url.ToString());
+        return null;
+    }
+
+    // HTML "link type stylesheet" and CSS Cascade 5 section 2.3: a response is
+    // a style sheet when its type is text/css, and a quirks-mode document takes
+    // any type from its own origin. A response that a cross-origin redirect
+    // tainted does not count as from that origin. The document's mode is read
+    // at each use because document.open() resets it.
+    private bool IsStyleSheet(FetchedSheet fetched) =>
+        fetched.TypedAsCss
+        || (_document.Mode == QuirksMode.Quirks && fetched.CorsSameOrigin && Origin.Of(fetched.Url) == _client.Origin);
+
+    // CSS Cascade 5 section 2.3: a response without Content-Type metadata is taken as text/css.
+    private static bool IsCssType(string? contentType) =>
+        contentType is null || MimeTypeRecord.Parse(contentType) is not { } type || type.Essence == "text/css";
 
     // Loads and attaches the imports of every sheet of the document. A fetched
     // sheet's imports resolve against its response URL, an inline sheet's
@@ -295,7 +331,8 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
         var text = DecodeCss(fetched.Value.ContentType, fetched.Value.Bytes);
         var sheet = new FetchedSheet(
-            CssParser.ParseStyleSheet(text, StyleOrigin.Author) with { BaseUrl = fetched.Value.Url }, fetched.Value.CorsSameOrigin, fetched.Value.Url);
+            CssParser.ParseStyleSheet(text, StyleOrigin.Author) with { BaseUrl = fetched.Value.Url }, fetched.Value.CorsSameOrigin, fetched.Value.Url,
+            IsCssType(fetched.Value.ContentType));
         _byUrl[key] = (sheet, fetched.Value.Url);
         StarlingTelemetry.Counter("engine.fetch.stylesheet", 1);
         return (sheet, false);
@@ -388,8 +425,13 @@ internal static partial class StylesheetFetcherLog
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Stylesheet fetch failed {Url}: {Error}")]
     public static partial void StylesheetFetchFailed(ILogger logger, string url, string error);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Stylesheet {Url} refused: its MIME type is not text/css")]
+    public static partial void StylesheetTypeRefused(ILogger logger, string url);
 }
 
 /// <summary>A parsed sheet and whether its response was CORS-same-origin,
-/// which sets the CSSOM origin-clean flag, and the response URL its relative URLs resolve against.</summary>
-internal sealed record FetchedSheet(StyleSheet Sheet, bool CorsSameOrigin, StarlingUrl Url);
+/// which sets the CSSOM origin-clean flag, and the response URL its relative URLs resolve against.
+/// <see cref="TypedAsCss"/> is false when the response's MIME type is not <c>text/css</c>:
+/// only a quirks-mode document then takes it as a style sheet, and only from its own origin.</summary>
+internal sealed record FetchedSheet(StyleSheet Sheet, bool CorsSameOrigin, StarlingUrl Url, bool TypedAsCss);

@@ -342,7 +342,7 @@ public sealed partial class StarlingEngine
         {
             images.UseDocumentResponse(u, resource);
         }
-        using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
+        using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client, doc);
         using var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting.ForWindow(windowState), ct);
 
         using var webFonts = new FontFaceRegistry();
@@ -909,7 +909,7 @@ public sealed partial class StarlingEngine
             {
                 images.UseDocumentResponse(u, resource);
             }
-            var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
+            var stylesheets = new StylesheetFetcher(_loggerFactory, http, client, doc);
             var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
             doc.Fonts.Media = options.MediaFor();

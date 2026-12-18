@@ -464,7 +464,7 @@ public sealed partial class StarlingEngine
                 };
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
                     engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1, owner._pixels), owner._pixels);
-                _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client);
+                _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client, document);
                 Resources = new IFrameBinding.FrameResources(StartSheet, DelayLoad, (session, fetchScript, ct) =>
                 {
                     Links = new LinkResourceLoader(_stylesheets, fetchScript, owner._http, client, session, owner._options.WorkQueued, ct);
