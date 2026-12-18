@@ -305,7 +305,8 @@ internal static partial class SvgRenderer
             case SvgNode.Text text:
                 foreach (var (owner, cell) in TextCells(text, viewport).Reverse())
                 {
-                    if (HitsArea(null, new RectanglePolygon(cell), transform, point, style, node.PointerEvents, hasFill: HasFill(style), hasStroke: false,
+                    var cellStyle = owner == text ? style : owner.StyleUnder(style);
+                    if (HitsArea(null, new RectanglePolygon(cell), transform, point, cellStyle, owner.PointerEvents, HasFill(cellStyle), HasStroke(cellStyle),
                         nonScalingStroke: false))
                     {
                         return Found(query, owner);
@@ -485,12 +486,13 @@ internal static partial class SvgRenderer
             return false;
         }
 
-        if (pointerEvents is SvgPointerEvents.BoundingBox)
+        // SVG 2 §15.6: fill and stroke cover the same character cell or image rectangle.
+        if (shape is null || pointerEvents is SvgPointerEvents.BoundingBox)
         {
-            return path.Bounds.Contains(local.X, local.Y);
+            return (fill || stroke) && path.Bounds.Contains(local.X, local.Y);
         }
 
-        if (fill && (shape?.FillRegion(path, style.FillEvenOdd) ?? Region(path, style.FillEvenOdd, Matrix3x2.Identity)).Contains(local.X, local.Y))
+        if (fill && shape.FillRegion(path, style.FillEvenOdd).Contains(local.X, local.Y))
         {
             return true;
         }
@@ -506,7 +508,7 @@ internal static partial class SvgRenderer
             return Region(StrokeOutline(path.Transform(new Matrix4x4(transform)), style), evenOdd: false, Matrix3x2.Identity).Contains(point.X, point.Y);
         }
 
-        return (shape?.StrokeRegion(path, style) ?? Region(StrokeOutline(path, style), evenOdd: false, Matrix3x2.Identity)).Contains(local.X, local.Y);
+        return shape.StrokeRegion(path, style).Contains(local.X, local.Y);
     }
 
     /// <summary>The outline of the area the style strokes along <paramref name="path"/>,
