@@ -66,6 +66,9 @@ internal sealed class CrossOriginWindow : JsObject
     private readonly Dictionary<string, JsNativeFunction> _methods = new(StringComparer.Ordinal);
     private CrossOriginLocation? _location;
 
+    /// <summary>The realm of the window this object shows.</summary>
+    internal JsRealm Target => _target;
+
     public CrossOriginWindow(JsRealm accessor, JsRealm target)
         : base(null)
     {
@@ -165,7 +168,12 @@ internal sealed class CrossOriginWindow : JsObject
             MessagingBinding.PostToWindow(_accessor, _target, args);
             return JsValue.Undefined;
         })),
-        "close" or "focus" or "blur" => JsValue.Object(Method(name, 0, _ => JsValue.Undefined)),
+        "focus" => JsValue.Object(Method(name, 0, _ =>
+        {
+            WindowBinding.FocusWindow(_target);
+            return JsValue.Undefined;
+        })),
+        "close" or "blur" => JsValue.Object(Method(name, 0, _ => JsValue.Undefined)),
         "then" => JsValue.Undefined,
         _ => ChildIndex(name) is { } index && IFrameBinding.WindowOf(_target).Child(index) is { } child
             ? IFrameBinding.WindowValue(_accessor, child)

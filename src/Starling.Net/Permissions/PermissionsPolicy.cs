@@ -375,7 +375,7 @@ public sealed class PermissionsPolicy
     }
 
     private static uint Bit(PolicyControlledFeature feature) =>
-        feature is > PolicyControlledFeature.Unknown and <= PolicyControlledFeature.PublickeyCredentialsGet
+        feature is > PolicyControlledFeature.Unknown and <= PolicyControlledFeature.FocusWithoutUserActivation
             ? 1u << (int)feature
             : throw new ArgumentOutOfRangeException(nameof(feature), feature, "The feature is not supported.");
 }

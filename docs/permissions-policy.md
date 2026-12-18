@@ -2,13 +2,14 @@
 
 Starling decides which frames may use powerful features with the [Permissions Policy Working Draft of 26 October 2026](https://www.w3.org/TR/2026/WD-permissions-policy-1-20261026/). Each document gets a policy when a page session or `StarlingEngine` creates it. A feature API calls one shared check before it acts.
 
-Starling supports six features. Each has the default allowlist `'self'`:
+Starling supports seven features. Each has the default allowlist `'self'`:
 
 | Token | Feature |
 |---|---|
 | `camera` | Camera capture |
 | `display-capture` | Screen capture |
 | `encrypted-media` | Encrypted Media Extensions |
+| `focus-without-user-activation` | Script `focus()` without transient activation |
 | `microphone` | Microphone capture |
 | `publickey-credentials-create` | Web Authentication credential creation |
 | `publickey-credentials-get` | Web Authentication assertions |
@@ -32,7 +33,7 @@ See §9.7 "Define an inherited policy for feature in container at origin" and §
 `document.permissionsPolicy` and `iframe.permissionsPolicy` return a `PermissionsPolicy` object (§7.2):
 
 - `allowsFeature(feature, origin?)` answers for the default origin or for another origin.
-- `features()` lists the six supported tokens.
+- `features()` lists the seven supported tokens.
 - `allowedFeatures()` lists the allowed tokens.
 - `getAllowlistForFeature(feature)` returns `*`, the allowed origins and source expressions, or an empty list.
 

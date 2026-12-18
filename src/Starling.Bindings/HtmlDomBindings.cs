@@ -210,7 +210,12 @@ internal static partial class HtmlDomBindings
             preventScroll = JsValue.ToBoolean(options.Get("preventScroll"));
         }
 
-        self.Focus(new FocusOptions(preventScroll, focusVisible));
+        // [HTML] focus(options) step 1: the allow focus steps for the element's node document.
+        if (self.OwnerDocument is { } document && WindowBinding.AllowsFocus(document))
+        {
+            self.Focus(new FocusOptions(preventScroll, focusVisible));
+        }
+
         return JsValue.Undefined;
     }
 

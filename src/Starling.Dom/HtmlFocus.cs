@@ -478,12 +478,13 @@ public static class HtmlFocus
         Fire(dispatch, document.WindowTarget, FocusEvent("blur", bubbles: false, null, document));
     }
 
-    // document and the documents of the frame elements that contain it, innermost first.
+    // document and the documents of the frame elements that contain it, innermost first. A frame element that
+    // is not connected has no content navigable, so the chain ends below it.
     private static List<Document> Chain(Document document)
     {
         var chain = new List<Document> { document };
-        while (Containers.TryGetValue(chain[^1], out var container) && container.OwnerDocument is { } parent
-            && ReferenceEquals(ContentDocument(container), chain[^1]))
+        while (Containers.TryGetValue(chain[^1], out var container) && container.IsConnectedToDocument
+            && container.OwnerDocument is { } parent && ReferenceEquals(ContentDocument(container), chain[^1]))
         {
             chain.Add(parent);
         }

@@ -73,6 +73,15 @@ public static class DocumentPermissionsPolicies
         return entry.Policy.Allows(feature, entry.Policy.Origin) && IsFullyActive(document, entry);
     }
 
+    /// <summary>HTML "fully active": whether a navigable shows <paramref name="document"/> as its active
+    /// document, and each frame element above it is connected in a fully active document. False for a document
+    /// that no navigable showed.</summary>
+    public static bool IsFullyActive(Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        return Entries.TryGetValue(document, out var entry) && IsFullyActive(document, entry);
+    }
+
     /// <summary>The permissions policy of <paramref name="document"/>. A document that no
     /// navigable showed gets an empty policy for an opaque origin, the same on each read.</summary>
     public static PermissionsPolicy PolicyOf(Document document)

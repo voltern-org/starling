@@ -13,6 +13,7 @@ public enum PolicyControlledFeature
     Microphone,
     PublickeyCredentialsCreate,
     PublickeyCredentialsGet,
+    FocusWithoutUserActivation,
 }
 
 /// <summary>The user agent's supported features and their tokens.</summary>
@@ -25,6 +26,7 @@ public static class PolicyControlledFeatures
         PolicyControlledFeature.Camera,
         PolicyControlledFeature.DisplayCapture,
         PolicyControlledFeature.EncryptedMedia,
+        PolicyControlledFeature.FocusWithoutUserActivation,
         PolicyControlledFeature.Microphone,
         PolicyControlledFeature.PublickeyCredentialsCreate,
         PolicyControlledFeature.PublickeyCredentialsGet,
@@ -37,6 +39,7 @@ public static class PolicyControlledFeatures
         PolicyControlledFeature.Camera => "camera",
         PolicyControlledFeature.DisplayCapture => "display-capture",
         PolicyControlledFeature.EncryptedMedia => "encrypted-media",
+        PolicyControlledFeature.FocusWithoutUserActivation => "focus-without-user-activation",
         PolicyControlledFeature.Microphone => "microphone",
         PolicyControlledFeature.PublickeyCredentialsCreate => "publickey-credentials-create",
         PolicyControlledFeature.PublickeyCredentialsGet => "publickey-credentials-get",

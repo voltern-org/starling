@@ -45,6 +45,9 @@ public static class WindowBinding
     // Track the Window so we can fire load events on it later.
     private static readonly ConditionalWeakTable<JsRealm, Document> RealmToDocument = new();
     private static readonly ConditionalWeakTable<Document, JsRealm> ActiveRealms = new();
+
+    // The realm of each window object, to find the window that an operation's this value names.
+    private static readonly ConditionalWeakTable<JsObject, JsRealm> WindowRealms = new();
     private static readonly ConditionalWeakTable<Document, string> ParsedDocumentUrls = new();
     // realm → layout host (optional): supplied by the engine when a
     // pre-script layout snapshot is available. Bindings consult it for
@@ -72,6 +75,7 @@ public static class WindowBinding
         ArgumentNullException.ThrowIfNull(document);
         var realm = runtime.Realm;
         RealmToRuntime.AddOrUpdate(realm, runtime);
+        WindowRealms.AddOrUpdate(realm.GlobalObject, realm);
         if (RealmToDocument.TryGetValue(realm, out var previous))
         {
             DeactivateDocument(previous);
@@ -291,13 +295,13 @@ public static class WindowBinding
         EventTargetBinding.DefineMethod(realm, global, "scrollBy",
             (_, args) => WindowScroll(realm, args, relative: true), length: 0);
 
-        // [HTML] Window focus() runs the focusing steps with the window's navigable. Window blur() does nothing.
-        EventTargetBinding.DefineMethod(realm, global, "focus", (_, _) =>
+        // [HTML] Window focus(). Bound by hand because the operation runs on its this value, which can be
+        // another window.
+        EventTargetBinding.DefineMethod(realm, global, "focus", (thisValue, _) =>
         {
-            HtmlFocus.FocusWindow(AssociatedDocument(realm), EventDispatch.Direct);
+            FocusWindow(WindowReceiver(realm, thisValue, "focus"));
             return JsValue.Undefined;
         }, length: 0);
-        EventTargetBinding.DefineMethod(realm, global, "blur", static (_, _) => JsValue.Undefined, length: 0);
 
         // HTML §8.1.4.6 reportError(e).
         EventTargetBinding.DefineMethod(realm, global, "reportError", (_, args) =>
@@ -854,6 +858,50 @@ public static class WindowBinding
                 NavigatorFor(frame)?.UserActivation.Notify(inputEvent);
             }
         }
+    }
+
+    /// <summary>[HTML] The "allow focus steps" for <paramref name="target"/>: true when the document is allowed
+    /// to use the <c>focus-without-user-activation</c> feature, or when its window has transient activation.
+    /// The focus() methods of Window and of elements run them first.</summary>
+    internal static bool AllowsFocus(Document target) =>
+        Hosting.DocumentPermissionsPolicies.IsAllowedToUse(target, Net.Permissions.PolicyControlledFeature.FocusWithoutUserActivation)
+        || (ActiveRealm(target) is { } realm && HasTransientActivation(realm));
+
+    /// <summary>[HTML] The Window focus() method steps for the window of <paramref name="target"/>. A window
+    /// whose document no navigable shows, such as the window of a removed frame, has no navigable, so nothing
+    /// happens.</summary>
+    internal static void FocusWindow(JsRealm target)
+    {
+        var document = AssociatedDocument(target);
+        if (Hosting.DocumentPermissionsPolicies.IsFullyActive(document) && AllowsFocus(document))
+        {
+            HtmlFocus.FocusWindow(document, EventDispatch.Direct);
+        }
+    }
+
+    // [Web IDL] An operation of Window runs on its this value, or on the realm's window when that is undefined
+    // or null. Another window is the window object itself or its cross-origin view.
+    private static JsRealm WindowReceiver(JsRealm realm, JsValue thisValue, string operation)
+    {
+        if (thisValue.IsNullish)
+        {
+            return realm;
+        }
+
+        if (thisValue.IsObject)
+        {
+            if (thisValue.AsObject is CrossOriginWindow crossOrigin)
+            {
+                return crossOrigin.Target;
+            }
+
+            if (WindowRealms.TryGetValue(thisValue.AsObject, out var target))
+            {
+                return target;
+            }
+        }
+
+        throw new JsThrow(realm.NewTypeError($"Failed to execute '{operation}' on 'Window': Illegal invocation"));
     }
 
     /// <summary>HTML transient activation of the realm's window. A realm without a window has none.</summary>
