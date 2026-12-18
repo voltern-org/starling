@@ -128,6 +128,13 @@ public static class CssValueParser
             return ParseSubstitution(name, new ComponentValues(function.Values));
         }
 
+        if (name == "calc-size")
+        {
+            return ContainsSubstitutionFunction(function.Values)
+                ? new CssUnsubstitutedMath(function)
+                : CalcEvaluator.ParseSize(new ComponentValues(function.Values));
+        }
+
         if (IsMathFunction(name))
         {
             return ContainsSubstitutionFunction(function.Values)
@@ -165,7 +172,7 @@ public static class CssValueParser
         return new CssFunctionValue(name, arguments);
     }
 
-    private static bool IsMathFunction(string name)
+    internal static bool IsMathFunction(string name)
         => name is "calc" or "min" or "max" or "clamp" or "round" or "mod" or "rem"
             or "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2"
             or "sqrt" or "pow" or "hypot" or "log" or "exp"

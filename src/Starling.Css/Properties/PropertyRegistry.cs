@@ -1950,7 +1950,7 @@ public static partial class PropertyRegistry
     }
 
     private static bool IsBasisValue(CssValue value)
-        => value is CssLength or CssPercentage or CssKeyword { Name: "auto" or "content" or "min-content" or "max-content" or "fit-content" } or CssFunctionValue { Name: "fit-content" or "calc" };
+        => value is CssLength or CssPercentage or CssCalcSize or CssKeyword { Name: "auto" or "content" or "min-content" or "max-content" or "fit-content" } or CssFunctionValue { Name: "fit-content" or "calc" };
 
     // A shorthand sets every longhand; an omitted one takes its initial value
     // (CSS Cascade 5 §2, css-flexbox-1 §5.3).

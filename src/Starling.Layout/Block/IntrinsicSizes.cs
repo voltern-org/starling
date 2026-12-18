@@ -389,17 +389,31 @@ internal static class IntrinsicSizes
                     // its frame under a probe is real content extent.
                     max = Math.Max(max, bb.Frame.X + bb.Frame.Width + bb.Margin.Right);
                     break;
-                case BlockBox bb when !inInline && bb.Style?.Get(PropertyId.Width) is CssLength:
-                    // A block child with a fixed (length) width keeps that
-                    // width under any probe, so its border-box frame is
-                    // real content extent.
+                case BlockBox bb when !inInline && bb.Style?.Get(PropertyId.Width) is CssLength or CssNumber { Value: 0 }
+                    or CssCalcSize { SizingBasis: not CssKeyword { Name: "auto" or "stretch" } }:
                     max = Math.Max(max, bb.Frame.X + bb.Frame.Width + bb.Margin.Right);
                     break;
                 case BlockBox bb when !inInline:
+                    var contribution = ContentExtent(bb, maxContent: maxContent);
+                    if (bb.Style?.Get(PropertyId.Width) is CssCalcSize size)
+                    {
+                        // An auto width under a probe is the probe itself. Only
+                        // the measured content can supply the size keyword.
+                        contribution = BlockLayout.ApplySize(bb, size, contribution, null, horizontal: true);
+                    }
+
+                    if (bb.Style?.Get(PropertyId.MinWidth) is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" } } minimum)
+                    {
+                        var ratio = bb.Style.Get(PropertyId.Height) is CssLength && TryGetPreferredRatio(bb.Style, out _);
+                        var floor = BlockLayout.ApplySize(bb, minimum, ratio ? contribution : 0, null, horizontal: true);
+                        contribution = ratio ? Math.Max(floor, bb.Frame.Width - bb.Border.Horizontal - bb.Padding.Horizontal)
+                            : Math.Max(floor, contribution);
+                    }
+
                     max = Math.Max(
                         max,
                         bb.Frame.X + bb.Border.Left + bb.Padding.Left
-                            + ContentExtent(bb, maxContent: maxContent)
+                            + contribution
                             + bb.Padding.Right + bb.Border.Right + bb.Margin.Right);
                     break;
                 default:

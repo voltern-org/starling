@@ -900,42 +900,50 @@ internal sealed class FlexLayout
         // behaves as auto (CSS 2.1 §10.5, Flexbox §9.8).
         var mainBasis = props.Axes.MainIsHorizontal ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
 
-        // A percentage flex-basis resolves against the container's inner main
-        // size. Against an indefinite main size it behaves as `content`
-        // (CSS Flexbox §7.2.3), so it falls through to the content size.
-        if (mainIsDefinite
-            && child.Style?.Get(PropertyId.FlexBasis) is CssPercentage or CssCalc
-            && BlockLayout.ContentBoxSize(
-                child, BlockLayout.ResolveLength(child.Style, PropertyId.FlexBasis, mainBasis, _viewport), props.Axes.MainIsHorizontal) is { } percentBasis)
+        // Only an auto basis consults the preferred main size. Both can
+        // carry a calculation, applied from the preferred size outwards.
+        var flexBasis = child.Style?.Get(PropertyId.FlexBasis);
+        if (flexBasis is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" } } outer)
         {
-            return Math.Max(0, percentBasis);
+            return BlockLayout.ApplySize(child, outer, ResolveMain(child.Style!.Get(mainProperty)), mainBasis, props.Axes.MainIsHorizontal);
         }
 
-        var explicitMain = BlockLayout.ContentBoxSize(
-            child, BlockLayout.ResolveLength(child.Style, mainProperty, mainBasis, _viewport, allowAuto: true), props.Axes.MainIsHorizontal);
-        if (explicitMain is { } main)
-        {
-            return Math.Max(0, main);
-        }
+        return ResolveMain(flexBasis is null or CssKeyword { Name: "auto" } ? child.Style?.Get(mainProperty) : flexBasis);
 
-        // Flexbox §9.2 step 3: a min-content, max-content or fit-content width
-        // is a definite main size for the flex base size (CSS Sizing 3 §4-5).
-        if (props.Axes.MainIsHorizontal
-            && _block.TryResolveIntrinsicWidth(child.Style?.Get(PropertyId.Width), child, containerWidth, containerWidth, out var intrinsic))
+        double ResolveMain(CssValue? value)
         {
-            return Math.Max(0, intrinsic);
-        }
+            var horizontal = props.Axes.MainIsHorizontal;
+            var percentageBasis = mainIsDefinite ? mainBasis : null;
+            if (value is not null && BlockLayout.ContentBoxSize(child,
+                BlockLayout.ResolveLength(value, percentageBasis, _viewport, allowAuto: true), horizontal) is { } definite)
+            {
+                return Math.Max(0, definite);
+            }
 
-        // Flexbox §9.2 step 3B: a definite cross size transfers through the
-        // preferred aspect ratio.
-        if (IntrinsicSizes.TryGetPreferredRatio(child.Style, out var ratio)
-            && DefiniteCrossSize(child, itemProps, props, containerWidth, containerHeight) is { } cross)
-        {
-            return props.Axes.MainIsHorizontal ? IntrinsicSizes.RatioContentWidth(child, cross, ratio) : IntrinsicSizes.RatioContentHeight(child, cross, ratio);
-        }
+            if (horizontal && _block.TryResolveIntrinsicWidth(value, child, containerWidth, containerWidth, out var intrinsic))
+            {
+                return intrinsic;
+            }
 
-        // auto + no explicit width/height: use content size.
-        return MeasureContentMainSize(child, props, containerWidth);
+            double content;
+            if (percentageBasis is { } available && value is CssKeyword { Name: "stretch" } or CssCalcSize { SizingBasis: CssKeyword { Name: "stretch" } })
+            {
+                var edges = horizontal ? child.Margin.Horizontal + child.Border.Horizontal + child.Padding.Horizontal
+                    : child.Margin.Vertical + child.Border.Vertical + child.Padding.Vertical;
+                content = Math.Max(0, available - edges);
+            }
+            else if (IntrinsicSizes.TryGetPreferredRatio(child.Style, out var ratio)
+                && DefiniteCrossSize(child, itemProps, props, containerWidth, containerHeight) is { } cross)
+            {
+                content = horizontal ? IntrinsicSizes.RatioContentWidth(child, cross, ratio) : IntrinsicSizes.RatioContentHeight(child, cross, ratio);
+            }
+            else
+            {
+                content = MeasureContentMainSize(child, props, containerWidth);
+            }
+
+            return value is CssCalcSize calculation ? BlockLayout.ApplySize(child, calculation, content, percentageBasis, horizontal) : content;
+        }
     }
 
     /// <summary>
@@ -985,22 +993,27 @@ internal sealed class FlexLayout
         var minProp = props.Axes.MainIsHorizontal ? PropertyId.MinWidth : PropertyId.MinHeight;
         var ratioAutoMain = IntrinsicSizes.TryGetPreferredRatio(child.Style, out _)
             && child.Style.Get(props.Axes.MainIsHorizontal ? PropertyId.Width : PropertyId.Height) is CssKeyword { Name: "auto" };
-        if (child.Style.Get(minProp) is not CssKeyword { Name: "auto" })
+        var minimum = child.Style.Get(minProp);
+        var mainBasis = props.Axes.MainIsHorizontal ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
+        if (minimum is not (CssKeyword { Name: "auto" } or CssCalcSize { SizingBasis: CssKeyword { Name: "auto" } }))
         {
-            var basisPx = props.Axes.MainIsHorizontal ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
             var explicitMin = BlockLayout.ContentBoxSize(
-                child, BlockLayout.ResolveLength(child.Style, minProp, basisPx, _viewport), props.Axes.MainIsHorizontal);
+                child, BlockLayout.ResolveLength(child.Style, minProp, mainBasis, _viewport), props.Axes.MainIsHorizontal);
             if (explicitMin is { } m)
             {
                 return Math.Max(0, m);
             }
 
             // A cyclic percentage minimum resolves against zero.
-            if (basisPx is null)
+            if (mainBasis is null)
             {
                 return 0;
             }
         }
+
+        double ApplyMinimum(double automatic) => minimum is CssCalcSize calculation
+            ? BlockLayout.ApplySize(child, calculation, automatic, mainBasis, props.Axes.MainIsHorizontal)
+            : automatic;
 
         // Flexbox §4.5: the automatic minimum applies only to an item that is
         // not a scroll container. A scrolling item (the classic nowrap + hidden
@@ -1009,7 +1022,7 @@ internal sealed class FlexLayout
         var overflowProp = props.Axes.MainIsHorizontal ? PropertyId.OverflowX : PropertyId.OverflowY;
         if (child.Style.Get(overflowProp) is CssKeyword { Name: not ("visible" or "clip") })
         {
-            return 0;
+            return ApplyMinimum(0);
         }
 
         // An item with a preferred aspect ratio and an auto main size has no
@@ -1018,14 +1031,14 @@ internal sealed class FlexLayout
         // makes that content size zero (css-contain-2 §3.1).
         if (ratioAutoMain)
         {
-            return IntrinsicSizes.ContainedHeight(child) is not null ? 0 : MeasureContentMinSize(child, props, containerWidth);
+            return ApplyMinimum(IntrinsicSizes.ContainedHeight(child) is not null ? 0 : MeasureContentMinSize(child, props, containerWidth));
         }
 
         // With flex-basis auto the base size is the specified size or the
         // max-content size, neither below the automatic minimum, so the minimum
         // only matters when the line shrinks: MeasureLine resolves it then
         // (NaN marks it pending).
-        if (child.Style.Get(PropertyId.FlexBasis) is CssKeyword { Name: "auto" or "content" })
+        if (minimum is not CssCalcSize && child.Style.Get(PropertyId.FlexBasis) is CssKeyword { Name: "auto" or "content" })
         {
             return double.NaN;
         }
@@ -1033,11 +1046,10 @@ internal sealed class FlexLayout
         // §4.5: the content size suggestion, capped by the specified size
         // suggestion and the maximum main size, not by the flex base size.
         var mainProperty = props.Axes.MainIsHorizontal ? PropertyId.Width : PropertyId.Height;
-        var mainBasis = props.Axes.MainIsHorizontal ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
         var specified = BlockLayout.ContentBoxSize(
             child, BlockLayout.ResolveLength(child.Style, mainProperty, mainBasis, _viewport, allowAuto: true), props.Axes.MainIsHorizontal);
         var content = MeasureContentMinSize(child, props, containerWidth);
-        return Math.Min(Math.Min(content, specified ?? double.PositiveInfinity), ResolveMaxMainSize(child, props, containerWidth, containerHeight));
+        return ApplyMinimum(Math.Min(Math.Min(content, specified ?? double.PositiveInfinity), ResolveMaxMainSize(child, props, containerWidth, containerHeight)));
     }
 
     /// <summary>

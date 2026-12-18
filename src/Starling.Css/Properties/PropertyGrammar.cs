@@ -51,7 +51,7 @@ internal static class PropertyGrammar
             return false;
         }
 
-        return new Matcher(input, new Budget()).MatchAll(compiled.Node);
+        return new Matcher(input, new Budget(), property).MatchAll(compiled.Node);
     }
 
     /// <summary>True when <paramref name="value"/> matches the grammar of
@@ -62,7 +62,7 @@ internal static class PropertyGrammar
     {
         var grammar = s_descriptors.GetOrAdd(atRule + " " + descriptor, static key =>
             PropertyGrammars.Descriptors.TryGetValue(key, out var definition) ? WithCustomIdents(ValueGrammar.Parse(definition)) : null);
-        return grammar is not null && new Matcher(WithoutWhitespace(value), new Budget()).MatchAll(grammar);
+        return grammar is not null && new Matcher(WithoutWhitespace(value), new Budget(), descriptor).MatchAll(grammar);
     }
 
     /// <summary>The name of every property with a grammar.</summary>
@@ -185,7 +185,7 @@ internal static class PropertyGrammar
 
     // Backtracking matcher: each step calls the continuation with the position
     // after what it matched, so a later failure retries earlier choices.
-    private sealed class Matcher(List<CssComponentValue> input, Budget budget)
+    private sealed class Matcher(List<CssComponentValue> input, Budget budget, string propertyName)
     {
         public bool MatchAll(GrammarNode node) => Match(node, 0, end => end == input.Count);
 
@@ -281,7 +281,7 @@ internal static class PropertyGrammar
         private bool MatchesWhole(GrammarNode grammar, IReadOnlyList<CssComponentValue> values)
             => grammar is SequenceNode { Items.Length: 0 }
                 ? WithoutWhitespace(values).Count == 0
-                : new Matcher(WithoutWhitespace(values), budget).MatchAll(grammar);
+                : new Matcher(WithoutWhitespace(values), budget, propertyName).MatchAll(grammar);
 
         // CSS Values 4 §2.6: a comma next to an omitted term, or at either
         // end of the sequence, is omitted too.
@@ -370,6 +370,12 @@ internal static class PropertyGrammar
         {
             switch (type.Name)
             {
+                case "calc-size()":
+                    return position < input.Count && input[position] is CssFunction function
+                        && function.Name.Equals("calc-size", StringComparison.OrdinalIgnoreCase)
+                        && ParsesAs(function, parsed => parsed is CssCalcSize size && size.ValidFor(propertyName))
+                        && next(position + 1);
+
                 // CSS Syntax 3 §8.2: one or more of any token but bad ones.
                 case "declaration-value" or "any-value":
                     for (var end = input.Count; end > position; end--)

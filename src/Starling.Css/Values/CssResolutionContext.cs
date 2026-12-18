@@ -27,6 +27,8 @@ public sealed record CssResolutionContext(
     double PercentageBasisPx,
     WritingMode WritingMode = WritingMode.HorizontalTb)
 {
+    internal double? SizePx { get; init; }
+
     internal FontMetricLength LineHeight { get; init; } = new(LineHeightPx);
     public double LineHeightPx { get => LineHeight.Value; init => LineHeight = new(value); }
 

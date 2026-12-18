@@ -16,6 +16,7 @@ public static class CssCalcResolver
         => value switch
         {
             CssCalc calc => ResolveCalc(calc, ctx),
+            CssCalcSize size => new CssCalcSize(Resolve(size.Basis, ctx), Resolve(size.Calculation, ctx)),
             CssLength { Unit: CssLengthUnit.Px } len => len,
             CssLength len => new CssLength(ToPx(len.Value, len.Unit, ctx), CssLengthUnit.Px),
             CssPercentage pct => ctx.HasPercentageBasis
@@ -119,6 +120,8 @@ public static class CssCalcResolver
                 return matches(len.Unit);
             case CssCalc calc:
                 return UsesUnit(calc.Expression, matches);
+            case CssCalcSize size:
+                return UsesUnit(size.Basis, matches) || UsesUnit(size.Calculation, matches);
             case CssValueList list:
                 foreach (var v in list.Values)
                 {
@@ -207,6 +210,7 @@ public static class CssCalcResolver
     public static CalcNode ResolveNode(CalcNode node, CssResolutionContext ctx)
         => node switch
         {
+            CalcSizeReference when ctx.SizePx is { } size => new CalcLength(size, CssLengthUnit.Px),
             CalcLength { Unit: CssLengthUnit.Px } or CalcAngle { Unit: CssAngleUnit.Degrees }
                 or CalcTime { Unit: CssTimeUnit.Seconds } or CalcFrequency { Unit: CssFrequencyUnit.Hertz }
                 or CalcResolution { Unit: CssResolutionUnit.Dppx } => node,

@@ -871,7 +871,11 @@ internal sealed partial class BlockLayout
             preferredWidth = LayoutVerticalItem(child, inlineSize, null, containerWidth, measure: true);
         }
 
-        var width = ContentWidth(child, containerWidth, preferredWidth);
+        // Keep the min-content probe narrow enough to expose every wrap.
+        // ContentExtent applies the calculation to the measured contribution.
+        var width = measure && containerWidth == 0 && preferredWidth is null
+            && child.Style?.Get(PropertyId.Width) is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" or "stretch" } }
+            ? 0 : ContentWidth(child, containerWidth, preferredWidth);
         ResolveHorizontalMargins(child, containerWidth, width);
         var height = LayoutAtWidth(child, width, explicitHeight, containerHeight, measure, reuseHeight, floats);
         flow.Place(child, width + child.Padding.Horizontal + child.Border.Horizontal, height, borderTop);
@@ -1204,7 +1208,7 @@ internal sealed partial class BlockLayout
         }
 
         var value = style.Get(PropertyId.Width);
-        return value is not CssKeyword k || k.Name != "auto";
+        return value is not (CssKeyword { Name: "auto" } or CssCalcSize { SizingBasis: CssKeyword { Name: "auto" } });
     }
 
     internal Edges ResolveBoxBorder(Box.Box box)
@@ -1310,6 +1314,11 @@ internal sealed partial class BlockLayout
             tentative = available;
         }
 
+        if (box.Style?.Get(PropertyId.Width) is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" or "stretch" } } size)
+        {
+            tentative = ApplySize(box, size, tentative, basis, horizontal: true);
+        }
+
         var used = ClampWidth(box, tentative, available, containerWidth);
 
         // CSS 2.1 §17.5.2: a table is never narrower than its columns need.
@@ -1330,7 +1339,13 @@ internal sealed partial class BlockLayout
         // max-width: `none` (the initial value) is a no-op; any concrete length,
         // percentage, or intrinsic keyword clamps the tentative width down.
         double? maxWidth;
-        if (TryResolveIntrinsicWidth(box.Style?.Get(PropertyId.MaxWidth), box, available, containerWidth, out var maxIntrinsic))
+        if (basis is null && box.Style?.Get(PropertyId.MaxWidth) is CssCalcSize { SizingBasis: CssKeyword { Name: "min-content" or "max-content" or "fit-content" } })
+        {
+            // An intrinsic constraint must not make the probe definite.
+            // Auto-repeat, for example, needs indefinite available space.
+            maxWidth = null;
+        }
+        else if (TryResolveIntrinsicWidth(box.Style?.Get(PropertyId.MaxWidth), box, available, containerWidth, out var maxIntrinsic))
         {
             maxWidth = maxIntrinsic;
         }
@@ -1348,7 +1363,13 @@ internal sealed partial class BlockLayout
         // (or intrinsic keyword) expands the box back up when it's narrower
         // than the floor.
         double minWidth;
-        if (TryResolveIntrinsicWidth(box.Style?.Get(PropertyId.MinWidth), box, available, containerWidth, out var minIntrinsic))
+        if (box.Style?.Get(PropertyId.MinWidth) is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" } } minimum)
+        {
+            var automatic = !HasExplicitWidth(box.Style) && IntrinsicSizes.TryGetPreferredRatio(box.Style, out _)
+                ? MinContentWidth(box) : 0;
+            minWidth = ApplySize(box, minimum, automatic, basis, horizontal: true);
+        }
+        else if (TryResolveIntrinsicWidth(box.Style?.Get(PropertyId.MinWidth), box, available, containerWidth, out var minIntrinsic))
         {
             minWidth = minIntrinsic;
         }
@@ -1380,6 +1401,9 @@ internal sealed partial class BlockLayout
     {
         switch (value)
         {
+            case CssCalcSize size when TryResolveIntrinsicWidth(size.SizingBasis, box, available, containerWidth, out var width):
+                resolved = ApplySize(box, size, width, IntrinsicSizes.PercentageBasis(containerWidth), horizontal: true);
+                return true;
             case CssKeyword { Name: "min-content" }:
                 resolved = MinContentWidth(box);
                 return true;
@@ -1574,7 +1598,13 @@ internal sealed partial class BlockLayout
     {
         var transferred = TransferredHeight(box, width, containerHeight, contentHeight);
         var contained = IntrinsicSizes.ContainedHeight(box);
-        var height = ClampHeight(box, transferred ?? contained ?? contentHeight, containerHeight);
+        var natural = transferred ?? contained ?? contentHeight;
+        if (transferred is null && box.Style?.Get(PropertyId.Height) is CssCalcSize size)
+        {
+            natural = ApplySize(box, size, natural, containerHeight, horizontal: false);
+        }
+
+        var height = ClampHeight(box, natural, containerHeight);
         // A column flex container sized by containment keeps an indefinite
         // main size for its items' percentages, as an auto height does.
         var columnFromContainment = transferred is null && contained is not null
@@ -1642,11 +1672,19 @@ internal sealed partial class BlockLayout
         }
 
         var transferred = IntrinsicSizes.RatioContentHeight(child, usedWidth, ratio);
+        if (child.Style?.Get(PropertyId.Height) is CssCalcSize size)
+        {
+            transferred = ApplySize(child, size, transferred, containerHeight, horizontal: false);
+        }
 
         double? maxH = child.Style?.Get(PropertyId.MaxHeight) is CssKeyword { Name: "none" }
             ? null
             : ContentBoxSize(child, ResolveHeight(child.Style, PropertyId.MaxHeight, containerHeight, _viewport, allowAuto: true), horizontal: false);
         var minH = ContentBoxSize(child, ResolveHeight(child.Style, PropertyId.MinHeight, containerHeight, _viewport, allowAuto: true), horizontal: false);
+        if (child.Style?.Get(PropertyId.MinHeight) is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" } } minimum)
+        {
+            minH = ApplySize(child, minimum, contentHeight, containerHeight, horizontal: false);
+        }
 
         if (maxH is { } mx && transferred > mx)
         {
@@ -1755,6 +1793,14 @@ internal sealed partial class BlockLayout
         return Math.Max(0, value - inset);
     }
 
+    internal static double ApplySize(Box.Box box, CssCalcSize calculation, double content, double? basis, bool horizontal)
+    {
+        var inset = box.Style?.Get(PropertyId.BoxSizing) is CssKeyword { Name: "border-box" }
+            ? horizontal ? box.Padding.Horizontal + box.Border.Horizontal : box.Padding.Vertical + box.Border.Vertical
+            : 0;
+        return Math.Max(0, calculation.Apply(content + inset, basis) - inset);
+    }
+
     // max-* properties accept the keyword `none` (the initial value) to mean
     // "no upper bound". ResolveLength maps `none` to 0, which would collapse
     // the box; intercept it here so callers can skip the clamp.
@@ -1807,6 +1853,9 @@ internal sealed partial class BlockLayout
         var value = style.Get(property);
         return value switch
         {
+            CssCalcSize { SizingBasis: CssKeyword { Name: "auto" } } minimum when property == PropertyId.MinHeight
+                => Math.Max(0, minimum.Apply(0, containerHeight)),
+            CssCalcSize size => ResolveLength(size, containerHeight, viewport, allowAuto),
             CssLength len => ToPx(len, viewport),
             CssPercentage when !containerHeight.HasValue => allowAuto ? null : 0,
             CssPercentage pct => containerHeight!.Value * pct.Value / 100d,
@@ -1853,6 +1902,9 @@ internal sealed partial class BlockLayout
     {
         return value switch
         {
+            CssCalcSize { SizingBasis: CssKeyword { Name: "any" } } any => Math.Max(0, any.Apply(0, percentageBasis)),
+            CssCalcSize size when ResolveLength(size.SizingBasis, percentageBasis, viewport, allowAuto: true) is { } basis
+                => Math.Max(0, size.Apply(basis, percentageBasis)),
             CssLength len => ToPx(len, viewport),
             CssPercentage pct => percentageBasis * pct.Value / 100d,
             CssNumber n => n.Value,

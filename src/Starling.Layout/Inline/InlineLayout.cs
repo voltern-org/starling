@@ -1992,8 +1992,24 @@ internal sealed partial class InlineLayout
         // block's definite height and is auto without one.
         var specH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.Height, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
 
+        // Resolve both bases before transferring the calculated size to an auto axis.
+        var naturalWidth = hasRatio && specH is { } height ? height * ratio : iw;
+        var naturalHeight = hasRatio && specW is { } width ? width / ratio : ih;
+        var standalone = image.Element is Dom.Svg.SvgSvgElement { ParentNode: Document };
+        if (specW is null && style?.Get(PropertyId.Width) is CssCalcSize widthCalculation)
+        {
+            var autoWidth = standalone && widthCalculation.SizingBasis is CssKeyword { Name: "auto" } ? availableWidth : naturalWidth;
+            specW = Block.BlockLayout.ApplySize(image, widthCalculation, autoWidth, basis, horizontal: true);
+        }
+
+        if (specH is null && style?.Get(PropertyId.Height) is CssCalcSize heightCalculation)
+        {
+            var autoHeight = standalone && heightCalculation.SizingBasis is CssKeyword { Name: "auto" } ? _percentageHeightBasis ?? naturalHeight : naturalHeight;
+            specH = Block.BlockLayout.ApplySize(image, heightCalculation, autoHeight, _percentageHeightBasis, horizontal: false);
+        }
+
         // SVG 2 §8.3: an unsized standalone axis fills the initial viewport independently of the viewBox ratio.
-        if (image.Element is Dom.Svg.SvgSvgElement { ParentNode: Document })
+        if (standalone)
         {
             specW ??= availableWidth;
             specH ??= _percentageHeightBasis;

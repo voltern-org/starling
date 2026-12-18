@@ -30,6 +30,44 @@ public static class CalcEvaluator
     }
 
     public static CalcNode ParseFunctionNode(string name, IReadOnlyList<CssComponentValue> values)
+        => ParseFunctionNode(name, values, MathScope.Normal);
+
+    private enum MathScope { Normal, SizeBasis, SizeCalculation }
+
+    internal static CssCalcSize ParseSize(ComponentValues input)
+    {
+        if (input.ArgumentCount() != 2)
+        {
+            throw new FormatException("calc-size() requires a basis and a calculation.");
+        }
+
+        var position = 0;
+        var first = input.ReadArgument(ref position);
+        var stream = new Stream(first, MathScope.SizeBasis);
+        var basis = stream.Read() switch
+        {
+            CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var keyword } } when stream.Peek() is null
+                => new CssKeyword(keyword.ToLowerInvariant()),
+            CssFunction nested when nested.Name.Equals("calc-size", StringComparison.OrdinalIgnoreCase) && stream.Peek() is null
+                => ParseSize(new ComponentValues(nested.Values)),
+            _ => ParseSizeSum(first, MathScope.SizeBasis),
+        };
+        var scope = basis is CssKeyword { Name: "any" } ? MathScope.SizeBasis : MathScope.SizeCalculation;
+        return new CssCalcSize(basis, ParseSizeSum(input.ReadArgument(ref position), scope));
+    }
+
+    private static CssValue ParseSizeSum(ComponentValues input, MathScope scope)
+    {
+        var node = ParseExpression(input, scope);
+        if (node.Type is not (NumericType.Length or NumericType.Percentage or NumericType.LengthPercentage))
+        {
+            throw new FormatException("Expected a length-percentage in calc-size().");
+        }
+
+        return FromReducedNode(node);
+    }
+
+    private static CalcNode ParseFunctionNode(string name, IReadOnlyList<CssComponentValue> values, MathScope scope)
     {
         var lower = name.ToLowerInvariant();
         var input = new ComponentValues(values);
@@ -45,13 +83,13 @@ public static class CalcEvaluator
         int count = input.ArgumentCount(position);
         if (lower == "calc" && count == 1)
         {
-            return ParseExpression(input);
+            return ParseExpression(input, scope);
         }
 
         var args = new CalcNode[count];
         for (int i = 0; i < args.Length; i++)
         {
-            args[i] = ParseExpression(input.ReadArgument(ref position));
+            args[i] = ParseExpression(input.ReadArgument(ref position), scope);
         }
 
         return lower switch
@@ -214,10 +252,9 @@ public static class CalcEvaluator
         if (IsAbsoluteLiteral(args[0]))
         {
             var v = GetAbsoluteValue(args[0]);
-            var rv = name == "abs" ? Math.Abs(v) : Math.Sign(v);
-            return MakeLiteral(rv, GetPreferredUnit(args), args[0].Type);
+            return name == "abs" ? MakeLiteral(Math.Abs(v), GetPreferredUnit(args), args[0].Type) : new CalcNumber(Math.Sign(v));
         }
-        return new CalcFunction(name, args, args[0].Type);
+        return new CalcFunction(name, args, name == "sign" ? NumericType.Number : args[0].Type);
     }
 
     private static CalcNode MathFunc(string name, CalcNode[] args)
@@ -284,16 +321,23 @@ public static class CalcEvaluator
     // ----------- Expression parsing -----------
 
     /// <summary>Parse a single expression (additive chain) from a component value list.</summary>
-    public static CalcNode ParseExpression(IReadOnlyList<CssComponentValue> values) => ParseExpression(new ComponentValues(values));
+    public static CalcNode ParseExpression(IReadOnlyList<CssComponentValue> values) => ParseExpression(new ComponentValues(values), MathScope.Normal);
 
-    private static CalcNode ParseExpression(ComponentValues values)
+    private static CalcNode ParseExpression(ComponentValues values, MathScope scope)
     {
-        var stream = new Stream(values);
-        return Reduce(ParseAdditive(ref stream));
+        var stream = new Stream(values, scope);
+        var result = ParseAdditive(ref stream);
+        if (scope != MathScope.Normal && stream.Peek() is not null)
+        {
+            throw new FormatException("Unexpected token in calc-size().");
+        }
+
+        return Reduce(result);
     }
 
-    private ref struct Stream(ComponentValues items)
+    private ref struct Stream(ComponentValues items, MathScope scope)
     {
+        public readonly MathScope Scope = scope;
         private readonly ComponentValues _items = items;
         private int _pos;
 
@@ -339,6 +383,11 @@ public static class CalcEvaluator
             var right = ParseMultiplicative(ref s);
             var op = tv.Token.Delimiter == '+' ? CalcOperator.Add : CalcOperator.Subtract;
             var resultType = CombineAdditiveType(left.Type, right.Type, op);
+            if (s.Scope != MathScope.Normal && (left.Type == NumericType.Number) != (right.Type == NumericType.Number))
+            {
+                throw new FormatException("Incompatible terms in calc-size().");
+            }
+
             left = new CalcBinary(op, left, right, resultType);
         }
         return left;
@@ -389,10 +438,19 @@ public static class CalcEvaluator
         var item = s.Read();
         return item switch
         {
+            CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } } when ident.Equals("size", StringComparison.OrdinalIgnoreCase)
+                => s.Scope == MathScope.SizeCalculation ? new CalcSizeReference() : throw new FormatException("Unexpected size keyword."),
+            CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var keyword } } when s.Scope != MathScope.Normal
+                && keyword.ToLowerInvariant() is not ("pi" or "e" or "nan" or "infinity" or "-infinity")
+                => throw new FormatException("Invalid keyword in calc-size()."),
             CssTokenValue tv => TokenToNode(tv.Token),
-            CssFunction f => CallFunctionNode(f),
+            CssFunction f when f.Name.Equals("calc-size", StringComparison.OrdinalIgnoreCase)
+                || s.Scope != MathScope.Normal && !CssValueParser.IsMathFunction(f.Name.ToLowerInvariant())
+                => throw new FormatException("Invalid function in math expression."),
+            CssFunction f => ParseFunctionNode(f.Name, f.Values, s.Scope),
             CssSimpleBlock b when b.StartToken == CssTokenType.LeftParen
-                => ParseExpression(b.Values),
+                => ParseExpression(new ComponentValues(b.Values), s.Scope),
+            _ when s.Scope != MathScope.Normal => throw new FormatException("Missing term in calc-size()."),
             _ => new CalcNumber(0),
         };
     }
@@ -441,9 +499,6 @@ public static class CalcEvaluator
             _ => new CalcNumber(value),
         };
     }
-
-    private static CalcNode CallFunctionNode(CssFunction f)
-        => ParseFunctionNode(f.Name, f.Values);
 
     // ----------- Reduction -----------
 
