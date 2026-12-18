@@ -1347,8 +1347,7 @@ public ref partial struct JsParser
                 if (Match(JsTokenKind.LParen))
                 {
                     var args = ParseArgumentList();
-                    var end = _current.Start;
-                    Expect(JsTokenKind.RParen, "expected ')' after optional call args");
+                    var end = Expect(JsTokenKind.RParen, "expected ')' after optional call args").End;
                     node = new CallExpression(node, args, Optional: true, node.Start, end);
                 }
                 else if (Match(JsTokenKind.LBracket))
@@ -1378,8 +1377,7 @@ public ref partial struct JsParser
             else if (Match(JsTokenKind.LParen))
             {
                 var args = ParseArgumentList();
-                var end = _current.Start;
-                Expect(JsTokenKind.RParen, "expected ')' after call args");
+                var end = Expect(JsTokenKind.RParen, "expected ')' after call args").End;
                 node = new CallExpression(node, args, Optional: false, node.Start, end);
             }
             else if (Check(JsTokenKind.TemplateNoSubstitution) || Check(JsTokenKind.TemplateHead))
