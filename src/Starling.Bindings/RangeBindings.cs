@@ -9,6 +9,11 @@ internal static partial class RangeBindings
     // The tentative interface is not in the WebRef snapshot used by IdlGen.
     internal static void InstallOpaqueRange(JsRealm realm)
     {
+        if (!IdlInterfaces.TryBeginGroup(realm, "OpaqueRange"))
+        {
+            return;
+        }
+
         var prototype = IdlInterfaces.Define<OpaqueRange>(realm, "OpaqueRange", "AbstractRange");
         IdlInterfaces.Operation(realm, prototype, "disconnect", 0, (receiver, _) =>
         {
