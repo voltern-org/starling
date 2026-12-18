@@ -36,7 +36,10 @@ internal static class CssBinding
 
         // CSSOM §2.1 — CSS.escape(ident).
         EventTargetBinding.DefineMethod(realm, css, "escape", (_, args) =>
-            JsValue.String(SelectorSerializer.SerializeIdent(args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : string.Empty)), length: 1);
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "CSS", "escape");
+            return JsValue.String(SelectorSerializer.SerializeIdent(IdlMarshal.ToDomString(realm, args[0])));
+        }, length: 1);
 
         // CSS Properties and Values API 1 §3.1 — CSS.registerProperty(definition)
         // registers into the document's registry, which its style engines read.
