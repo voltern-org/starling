@@ -1,7 +1,7 @@
 namespace Starling.Css.Values;
 
 /// <summary>
-/// Color space conversion math per CSS Color 4 §15. Implements the linkages
+/// Color space conversion math per CSS Color 4. Implements the linkages
 /// sRGB ↔ linear-sRGB ↔ XYZ(D65) ↔ XYZ(D50) ↔ Lab ↔ Lch, and
 /// linear-sRGB ↔ Oklab ↔ Oklch. Other RGB spaces (Display P3, A98, Rec2020,
 /// ProPhoto) route through XYZ. HSL and HWB route through sRGB.
@@ -106,15 +106,12 @@ public static class ColorConversion
 
     private static (double, double, double) Rec2020ToXyzD65(double r, double g, double b)
     {
-        const double alpha = 1.09929682680944;
-        const double beta = 0.018053968510807;
-        double Lin(double v)
-        {
-            var abs = Math.Abs(v);
-            var sign = v < 0 ? -1.0 : 1.0;
-            return abs < beta * 4.5 ? v / 4.5 : sign * Math.Pow((abs + alpha - 1) / alpha, 1.0 / 0.45);
-        }
-        var lr = Lin(r); var lg = Lin(g); var lb = Lin(b);
+        // CSS Color 4 §10.8 uses the BT.1886 display curve, extended by sign outside the gamut.
+        static double Linearize(double channel) => Math.CopySign(Math.Pow(Math.Abs(channel), 2.4), channel);
+
+        var lr = Linearize(r);
+        var lg = Linearize(g);
+        var lb = Linearize(b);
         var x = 0.6369580483012911 * lr + 0.14461690358620838 * lg + 0.16888097516247837 * lb;
         var y = 0.26270021201126703 * lr + 0.6779980715188708 * lg + 0.05930171646986196 * lb;
         var z = 0.0 * lr + 0.028072693049087428 * lg + 1.0609850577107572 * lb;
