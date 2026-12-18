@@ -103,6 +103,10 @@ internal static class SvgNodeAttributes
                 span.Dy = SvgLength.ParseNumber(attr("dy"));
                 break;
             case SvgNode.Image image:
+                image.PreserveAspectRatio = attr("preserveAspectRatio");
+                image.ClipOverflow = style?.Get(PropertyId.OverflowX) is not CssKeyword { Name: "visible" };
+                image.ObjectFit = (style?.Get(PropertyId.ObjectFit) as CssKeyword)?.Name ?? "fill";
+                image.ObjectPosition = style?.Get(PropertyId.ObjectPosition);
                 image.X = GeometryLength(PropertyId.X, "x");
                 image.Y = GeometryLength(PropertyId.Y, "y");
                 image.Width = GeometryLength(PropertyId.Width, "width");

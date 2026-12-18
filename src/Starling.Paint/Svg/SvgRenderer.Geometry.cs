@@ -352,10 +352,9 @@ internal static partial class SvgRenderer
     {
         var width = image.Width?.Resolve(viewport.X);
         var height = image.Height?.Resolve(viewport.Y);
-        if ((width is null || height is null) && image.Element is { } element
-            && Dom.HtmlImageElements.CurrentImage(element) is { } loaded)
+        if ((width is null || height is null) && (image.Element is { } element
+                ? Dom.HtmlImageElements.CurrentImage(element)?.Natural : image.Source?.Natural) is { } natural)
         {
-            var natural = loaded.Natural;
             if (width is null && height is null)
             {
                 var size = natural.Concrete(300, 150);

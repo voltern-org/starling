@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
+using Starling.Common.Image;
 using Starling.Css.Values;
 using Starling.Layout;
 using Starling.Paint.DisplayList;
@@ -13,6 +14,8 @@ public abstract record SvgDrawing
 
     /// <summary>Overlap contributes a second winding to coverage before the brush is applied.</summary>
     public sealed record Paint(ClipShape Shape, Matrix2D Transform, SvgBrush Brush, ClipShape? Overlap) : SvgDrawing;
+
+    public sealed record Image(ImageSource Source, Rect Bounds, Matrix2D Transform) : SvgDrawing;
 
     public sealed record Layer(IReadOnlyList<SvgDrawing> Children, float Opacity, BlendMode Blend,
         ClipShape? Clip, IReadOnlyList<SvgDrawing>? Mask, IReadOnlyList<SvgFilter> Filters) : SvgDrawing;

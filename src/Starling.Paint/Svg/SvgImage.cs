@@ -91,6 +91,7 @@ public sealed class SvgImage : VectorImage
         if (Interlocked.Decrement(ref _pins) == 0)
         {
             DropRasters();
+            ((DrawReferences)Refs).Dispose();
         }
     }
 
@@ -99,9 +100,18 @@ public sealed class SvgImage : VectorImage
         public void Dispose() => image.Release();
     }
 
-    private sealed class DrawReferences : ISvgReferences
+    private sealed class DrawReferences : ISvgReferences, IDisposable
     {
         private readonly Dictionary<string, SvgNode?> _targets = new(StringComparer.Ordinal);
+        private readonly List<DecodedImage> _frames = [];
+
+        public void Dispose()
+        {
+            foreach (var frame in _frames)
+            {
+                frame.Dispose();
+            }
+        }
 
         public SvgNode? ElementById(string id) => _targets.GetValueOrDefault(id);
 
@@ -142,6 +152,14 @@ public sealed class SvgImage : VectorImage
                 if (!copies.TryGetValue(node, out var copy))
                 {
                     copy = node.CopyForDraw();
+                    if (copy is SvgNode.Image { Source: DecodedImage raster } image)
+                    {
+                        // A queued frame must survive replacement of the document's current image.
+                        var retained = raster.Retain();
+                        references._frames.Add(retained);
+                        image.Source = retained;
+                    }
+
                     copies.Add(node, copy);
                     pending.Enqueue(node);
                 }
@@ -181,6 +199,7 @@ public sealed class SvgImage : VectorImage
             // Only recycle a cache after all plans that can draw it have finished.
             if (changed is not null && Volatile.Read(ref snapshot._pins) == 1)
             {
+                ((DrawReferences)snapshot.Refs).Dispose();
                 (snapshot.Root, snapshot.Refs) = DrawReferences.Capture(Root, Refs);
                 snapshot.Refresh(currentColor, sceneVersion, changed);
             }

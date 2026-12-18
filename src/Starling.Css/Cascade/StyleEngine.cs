@@ -3528,7 +3528,7 @@ public sealed class StyleEngine
         "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stop-color", "stop-opacity",
         "paint-order", "marker-start", "marker-mid", "marker-end", "clip-rule", "clip-path", "mask", "filter",
         "flood-color", "flood-opacity", "opacity", "visibility", "display", "color", "font-family", "font-size",
-        "font-style", "font-weight", "transform", "pointer-events", "vector-effect",
+        "font-style", "font-weight", "transform", "pointer-events", "vector-effect", "overflow",
     ];
 
     private static readonly (string, PropertyId)[] s_path = [("d", PropertyId.D)];

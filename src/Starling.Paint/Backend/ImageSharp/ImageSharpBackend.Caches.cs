@@ -11,7 +11,7 @@ internal sealed partial class ImageSharpBackend
 {
     private sealed class DisposableBag : IDisposable
     {
-        private readonly List<IDisposable> _items = [];
+        public List<IDisposable> Items { get; } = [];
 
         /// <summary>The surfaces a backdrop can read, or null when no backdrop
         /// in the render reads past the surface it paints on.</summary>
@@ -21,11 +21,11 @@ internal sealed partial class ImageSharpBackend
         public Dictionary<PlaneLayer, PlaneRaster>? PlaneLayers { get; set; }
 
         public void Add(IDisposable item)
-            => _items.Add(item);
+            => Items.Add(item);
 
         public void Dispose()
         {
-            foreach (var item in _items)
+            foreach (var item in Items)
             {
                 item.Dispose();
             }

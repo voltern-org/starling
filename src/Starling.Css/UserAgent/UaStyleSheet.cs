@@ -15,6 +15,7 @@ public static class UaStyleSheet
         /* CSS Transforms 1 §15: an SVG element inside an svg transforms about
            its user-space origin. */
         svg * { transform-origin: 0 0; }
+        svg image { overflow: hidden; }
 
         /* WHATWG HTML §15.3.8 "Tables". */
         table { display: table; box-sizing: border-box; border-spacing: 2px; text-indent: initial; }

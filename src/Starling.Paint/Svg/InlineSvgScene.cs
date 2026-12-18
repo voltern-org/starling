@@ -698,7 +698,7 @@ public sealed class InlineSvgScene
             _hrefTargets.Add(target);
         }
 
-        if (entry.DomVersion == domVersion && ReferenceEquals(before, style) && ReferenceEquals(entry.ParentStyle, parentStyle))
+        if (node is not SvgNode.Image && entry.DomVersion == domVersion && ReferenceEquals(before, style) && ReferenceEquals(entry.ParentStyle, parentStyle))
         {
             var childChanged = false;
             foreach (var child in node.Children)
@@ -783,6 +783,23 @@ public sealed class InlineSvgScene
     {
         var attributes = element.Attributes;
         var same = declarations == entry.Declarations && attributes.Count == entry.Attributes.Length;
+        if (entry.Node is SvgNode.Image image)
+        {
+            // A load can replace the current frame without a DOM or style mutation.
+            var source = HtmlImageElements.CurrentImage(element)?.Image;
+            var frame = source is AnimatedImage animated ? animated.Current : source;
+            if (!ReferenceEquals(frame, image.Source))
+            {
+                image.Source = frame;
+                _change?.Full();
+                same = false;
+            }
+
+            same &= Equals(entry.Style.Get(PropertyId.ObjectFit), before.Get(PropertyId.ObjectFit))
+                && Equals(entry.Style.Get(PropertyId.ObjectPosition), before.Get(PropertyId.ObjectPosition))
+                && Equals(entry.Style.Get(PropertyId.OverflowX), before.Get(PropertyId.OverflowX));
+        }
+
         if (same && !ReferenceEquals(entry.Style, before))
         {
             foreach (var (_, id) in StyleEngine.SvgGeometryProperties(element))

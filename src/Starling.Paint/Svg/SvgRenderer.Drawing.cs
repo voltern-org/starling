@@ -106,6 +106,13 @@ internal static partial class SvgRenderer
                 transform = NestedViewport(nested, ctx.Viewport) * transform;
             }
 
+            var placed = node is SvgNode.Image image && style.Visible ? PlaceImage(image, ctx.Viewport, transform) : null;
+            if (placed?.Clip is { } imageClip)
+            {
+                var region = Region(imageClip, false, transform);
+                clip = clip is null ? region : new ClipShape.Intersection(clip, region);
+            }
+
             var filters = node.FilterRef is { } filterId && ctx.Refs.ElementById(filterId) is SvgNode.Filter filter
                 ? Filters(node, transform, filter) : null;
             List<SvgDrawing>? mask = null;
@@ -133,6 +140,13 @@ internal static partial class SvgRenderer
                 ? new List<SvgDrawing>() : output;
             switch (node)
             {
+                case SvgNode.Image:
+                    if (placed is { } placementInfo)
+                    {
+                        content.Add(placementInfo.Drawing);
+                    }
+
+                    break;
                 case SvgNode.Use use:
                     if (use.Href is { } href && ctx.Refs.ElementById(href) is { } target)
                     {

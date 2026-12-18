@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
+using Starling.Common.Image;
 using Starling.Css.Values;
 using Starling.Layout;
 using Starling.Paint.DisplayList;
@@ -65,6 +66,25 @@ internal sealed partial class BrowserGpuCompiler
 
                         SvgPaintServer(target, paint.Brush, coverage);
                         Retire(coverage);
+                        break;
+                    case SvgDrawing.Image image:
+                        var surface = clip is null ? target : Scratch(target.Area);
+                        if (image.Source is DecodedImage raster)
+                        {
+                            ImageDraw(surface, new DrawImage(image.Bounds, raster), image.Transform);
+                        }
+                        else if (image.Source is VectorImage vector)
+                        {
+                            Vector(surface, new DrawVectorImage(image.Bounds, vector, image.Bounds), image.Transform);
+                        }
+
+                        if (clip is { } imageClip)
+                        {
+                            Draw(target, target.Area, Effect.TileMask, Vector4.One, first: surface.Slot,
+                                second: imageClip.Slot, mask: target.Area, intermediate: true);
+                            Retire(surface);
+                        }
+
                         break;
                     case SvgDrawing.Layer layer:
                         SvgLayer(target, layer, clip);

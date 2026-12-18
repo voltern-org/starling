@@ -4,6 +4,7 @@ using System.Numerics;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
 using SixLabors.ImageSharp.Drawing.Processing;
+using Starling.Common.Image;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Paint.DisplayList;
@@ -361,6 +362,16 @@ internal abstract class SvgNode
     /// <summary>An <c>&lt;image&gt;</c>, hit in its viewport.</summary>
     public sealed class Image : SvgNode
     {
+        public ImageSource? Source { get; set; }
+
+        public string? PreserveAspectRatio { get; set; }
+
+        public bool ClipOverflow { get; set; }
+
+        public string ObjectFit { get; set; } = "fill";
+
+        public CssValue? ObjectPosition { get; set; }
+
         public SvgLength? X { get; set; }
 
         public SvgLength? Y { get; set; }

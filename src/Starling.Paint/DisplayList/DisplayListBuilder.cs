@@ -1809,51 +1809,8 @@ public sealed partial class DisplayListBuilder
         // content box, and contain never exceeds it).
         var naturalW = imageBox.IntrinsicWidth;
         var naturalH = imageBox.IntrinsicHeight;
-        var hasRatio = naturalW > 0 && naturalH > 0 && imageBox.Natural != NaturalDimensions.None;
-        var hasNatural = hasRatio && imageBox.Natural == NaturalDimensions.Size;
-
-        var fitW = contentW;
-        var fitH = contentH;
-        switch (fitName)
-        {
-            case "contain" when hasRatio:
-                {
-                    var scale = Math.Min(contentW / naturalW, contentH / naturalH);
-                    fitW = naturalW * scale;
-                    fitH = naturalH * scale;
-                    break;
-                }
-            case "cover" when hasRatio:
-                {
-                    var scale = Math.Max(contentW / naturalW, contentH / naturalH);
-                    fitW = naturalW * scale;
-                    fitH = naturalH * scale;
-                    break;
-                }
-            case "none" when hasNatural:
-                fitW = naturalW;
-                fitH = naturalH;
-                break;
-            case "scale-down" when hasRatio:
-                {
-                    // §4.5 — the smaller of `none` and `contain`.
-                    var scale = Math.Min(contentW / naturalW, contentH / naturalH);
-                    if (hasNatural && scale > 1d)
-                    {
-                        scale = 1d;
-                    }
-
-                    fitW = naturalW * scale;
-                    fitH = naturalH * scale;
-                    break;
-                }
-        }
-
-        var (offsetX, offsetY) = ResolveObjectPosition(
-            style?.Get(PropertyId.ObjectPosition), contentW, contentH, fitW, fitH);
-
-        var imgX = contentX + offsetX;
-        var imgY = contentY + offsetY;
+        var (imgX, imgY, fitW, fitH) = FitObject(contentRect, naturalW, naturalH, imageBox.Natural,
+            fitName, style?.Get(PropertyId.ObjectPosition));
 
         // Fast path — the fitted image covers the content box exactly (the
         // `fill` default): one whole-source blit, the same item this arm
@@ -1900,6 +1857,31 @@ public sealed partial class DisplayListBuilder
 
         var dest = new Rect(destX, destY, destW, destH);
         Draw(new DrawImage(dest, decoded, new Rect(srcX, srcY, srcW, srcH)), dest);
+    }
+
+    internal static Rect FitObject(Rect box, double width, double height, NaturalDimensions natural, string fit, CssValue? position)
+    {
+        if (width <= 0 || height <= 0 || natural == NaturalDimensions.None || fit == "fill")
+        {
+            return box;
+        }
+
+        var contain = Math.Min(box.Width / width, box.Height / height);
+        var scale = fit switch
+        {
+            "cover" => Math.Max(box.Width / width, box.Height / height),
+            "none" when natural == NaturalDimensions.Size => 1,
+            "scale-down" when natural == NaturalDimensions.Size => Math.Min(1, contain),
+            "contain" or "scale-down" => contain,
+            _ => 0,
+        };
+        if (scale == 0)
+        {
+            return box;
+        }
+
+        var (x, y) = ResolveObjectPosition(position, box.Width, box.Height, width * scale, height * scale);
+        return new Rect(box.X + x, box.Y + y, width * scale, height * scale);
     }
 
     /// <summary>

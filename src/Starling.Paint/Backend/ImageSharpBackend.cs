@@ -1491,7 +1491,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
         var destRect = ToRectF(item.Bounds);
 
         DrawImageWithinTarget(canvas, src, sourceRect, destRect, ToCanvasMatrix(current, scale),
-            ToDeviceTarget(target, scale), pendingImageSources);
+            ToDeviceTarget(target, scale), pendingImageSources.Items);
     }
 
     /// <summary>
@@ -1543,14 +1543,14 @@ internal sealed partial class ImageSharpBackend : IDisposable
             var crop = Image.LoadPixelData<Rgba32>(cropped, visible.Width, visible.Height);
             pendingImageSources.Add(crop);
             DrawImageWithinTarget(canvas, crop, new Rectangle(0, 0, visible.Width, visible.Height), dest, ToCanvasMatrix(current, scale),
-                ToDeviceTarget(target, scale), pendingImageSources);
+                ToDeviceTarget(target, scale), pendingImageSources.Items);
             return;
         }
 
         var src = Image.LoadPixelData<Rgba32>(raster.Pixels.Span, raster.Width, raster.Height);
         pendingImageSources.Add(src);
         DrawImageWithinTarget(canvas, src, new Rectangle(x, y, w, h), dest, ToCanvasMatrix(current, scale),
-            ToDeviceTarget(target, scale), pendingImageSources);
+            ToDeviceTarget(target, scale), pendingImageSources.Items);
     }
 
     // The source pixels of a vector raster drawn under an axis-aligned
@@ -1650,7 +1650,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
             (float)(bounds.X + window.X * ux), (float)(bounds.Y + window.Y * uy),
             (float)(window.Width * ux), (float)(window.Height * uy));
         DrawImageWithinTarget(canvas, layer, layer.Bounds, dest, ToCanvasMatrix(current, scale),
-            ToDeviceTarget(target, scale), pendingImageSources);
+            ToDeviceTarget(target, scale), pendingImageSources.Items);
     }
 
     /// <summary>
@@ -1662,8 +1662,8 @@ internal sealed partial class ImageSharpBackend : IDisposable
     /// this resamples only the visible device pixels in one affine pass and blits
     /// them 1:1 under an identity transform. The active clip still applies.
     /// </summary>
-    private void DrawImageWithinTarget(DrawingCanvas canvas, Image<Rgba32> src, Rectangle sourceRect, RectangleF destRect,
-        Matrix4x4 canvasMatrix, Rectangle deviceTarget, DisposableBag pendingImageSources)
+    internal static void DrawImageWithinTarget(DrawingCanvas canvas, Image<Rgba32> src, Rectangle sourceRect, RectangleF destRect,
+        Matrix4x4 canvasMatrix, Rectangle deviceTarget, List<IDisposable> pendingImageSources)
     {
         var sourceToDevice = Matrix4x4.CreateScale(destRect.Width / sourceRect.Width, destRect.Height / sourceRect.Height, 1f)
             * Matrix4x4.CreateTranslation(destRect.X, destRect.Y, 0f)

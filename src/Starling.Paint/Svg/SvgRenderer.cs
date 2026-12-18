@@ -128,6 +128,9 @@ internal static partial class SvgRenderer
             case SvgNode.Text text:
                 RenderText(canvas, text, style, transform, ctx);
                 break;
+            case SvgNode.Image image when style.Visible && PlaceImage(image, ctx.Viewport, transform) is { } placed:
+                RenderImage(canvas, placed, style.Opacity, ctx);
+                break;
             case SvgNode.Shape shape:
                 var path = shape.PathFor(ctx.Viewport);
                 DrawShape(canvas, path, style, transform, ctx, strokeOnly: shape.Geometry is SvgGeometry.Line, owner: shape);
