@@ -2,7 +2,7 @@
 using System.Text;
 using Starling.Dom;
 using Starling.Engine;
-using Starling.Net;
+using Starling.Js.Hosting;
 using Starling.Url;
 
 namespace Starling.Headless.Browse;
@@ -41,7 +41,7 @@ internal abstract record FormSubmission
 
         // A dialog-method submission closes its dialog in Starling DOM and never reaches here.
         var post = string.Equals(Attribute(submitter, form, "formmethod", "method"), "post", StringComparison.OrdinalIgnoreCase);
-        if (HtmlFormControls.ConstructEntryList(form, submitter) is not { } entries)
+        if (HtmlFormControls.ConstructFormDataEntries(form, submitter) is not { } entries)
         {
             return new Refused("the form is already building its entries.");
         }
@@ -49,7 +49,7 @@ internal abstract record FormSubmission
         return actionUri.Scheme switch
         {
             "http" or "https" when post => new Post(action, Encode(entries, Attribute(submitter, form, "formenctype", "enctype"))),
-            "http" or "https" or "file" when !post => new Navigate(WithQuery(actionUri, entries)),
+            "http" or "https" or "file" when !post => new Navigate(WithQuery(actionUri, HtmlFormControls.ToNameValuePairs(entries))),
             "file" => new Navigate(action),
             _ => new Refused($"cannot submit to {actionUri.Scheme}: URLs."),
         };
@@ -61,29 +61,23 @@ internal abstract record FormSubmission
     private static string WithQuery(Uri action, IReadOnlyList<FormEntry> entries) =>
         new UriBuilder(action) { Query = UrlEncode(entries) }.Uri.AbsoluteUri;
 
-    private static FormPost Encode(IReadOnlyList<FormEntry> entries, string? enctype)
+    private static FormPost Encode(IReadOnlyList<FormDataEntry> formData, string? enctype)
     {
         switch (enctype?.ToLowerInvariant())
         {
             case Multipart:
-                var data = new WebFormData();
-                foreach (var entry in entries)
-                {
-                    data.Append(entry.Name, entry.Value);
-                }
-
-                var body = data.SerializeMultipart(out var contentType);
+                var body = WebFormFile.ToFormData(formData).SerializeMultipart(out var contentType);
                 return new FormPost(body, contentType);
             case PlainText:
                 var text = new StringBuilder();
-                foreach (var entry in entries)
+                foreach (var entry in HtmlFormControls.ToNameValuePairs(formData))
                 {
                     text.Append(entry.Name).Append('=').Append(entry.Value).Append("\r\n");
                 }
 
                 return new FormPost(Encoding.UTF8.GetBytes(text.ToString()), PlainText);
             default:
-                return new FormPost(Encoding.UTF8.GetBytes(UrlEncode(entries)), UrlEncoded);
+                return new FormPost(Encoding.UTF8.GetBytes(UrlEncode(HtmlFormControls.ToNameValuePairs(formData))), UrlEncoded);
         }
     }
 

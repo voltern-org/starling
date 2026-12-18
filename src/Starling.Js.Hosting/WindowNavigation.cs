@@ -424,7 +424,7 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
 
         // The formdata event can change accept-charset after the encoding is selected.
         var encoding = SubmissionEncoding(form, formDocument);
-        if (HtmlFormControls.ConstructEntryList(form, ReferenceEquals(submitter, form) ? null : submitter) is not { } entries)
+        if (HtmlFormControls.ConstructFormDataEntries(form, ReferenceEquals(submitter, form) ? null : submitter) is not { } entries)
         {
             return null;
         }
@@ -432,7 +432,7 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
         return action.Scheme switch
         {
             "http" or "https" when post => new FormNavigation(action.ToString(), Encode(entries, Attribute(submitter, form, "formenctype", "enctype"), encoding)),
-            "http" or "https" or "file" or "data" when !post => new FormNavigation((action with { Query = UrlEncode(entries, encoding) }).ToString(), null),
+            "http" or "https" or "file" or "data" when !post => new FormNavigation((action with { Query = UrlEncode(HtmlFormControls.ToNameValuePairs(entries), encoding) }).ToString(), null),
             _ => null,
         };
     }
@@ -461,18 +461,13 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
             : form.GetAttribute(formName);
 
     // HTML "form submission algorithm", the "Submit as entity body" steps. An unknown enctype is urlencoded.
-    private static FormPostBody Encode(IReadOnlyList<FormEntry> entries, string? enctype, string encoding)
+    private static FormPostBody Encode(IReadOnlyList<FormDataEntry> formData, string? enctype, string encoding)
     {
+        var entries = HtmlFormControls.ToNameValuePairs(formData);
         switch (enctype?.Trim().ToLowerInvariant())
         {
             case MultipartType:
-                var data = new Starling.Net.WebFormData();
-                foreach (var entry in entries)
-                {
-                    data.Append(entry.Name, entry.Value);
-                }
-
-                var body = data.SerializeMultipart(out var contentType);
+                var body = WebFormFile.ToFormData(formData).SerializeMultipart(out var contentType);
                 return new FormPostBody(entries, body, contentType);
             case PlainTextType:
                 var text = new System.Text.StringBuilder();

@@ -5,11 +5,18 @@ namespace Starling.Dom;
 /// value. The module that owns <c>File</c> supplies the subclass.</summary>
 public abstract class FormFile
 {
+    private sealed class EmptyFile : FormFile
+    {
+        public override string Name => "";
+    }
+
+    public static FormFile Empty { get; } = new EmptyFile();
+
     /// <summary>The file name that form encodings without file bodies send.</summary>
     public abstract string Name { get; }
 }
 
-/// <summary>An entry of an entry list (HTML §4.10.21.6): a name with a string
+/// <summary>An entry of an entry list (HTML §4.10.22.4): a name with a string
 /// or a file.</summary>
 public abstract record FormDataEntry
 {

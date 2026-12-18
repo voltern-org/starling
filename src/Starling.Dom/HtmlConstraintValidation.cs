@@ -104,6 +104,15 @@ public static partial class HtmlFormControls
     private static FormValidityState InputValidity(Element input, bool customError)
     {
         var type = HtmlInputTypes.TypeOf(input);
+        if (type == "file")
+        {
+            return FormValidityState.None with
+            {
+                ValueMissing = input.HasAttribute("required") && input.FormStateIfAny?.SelectedFiles?.FirstName is null,
+                CustomError = customError,
+            };
+        }
+
         var value = Value(input);
         var (tooLong, tooShort) = HtmlInputTypes.SupportsLength(type) ? LengthMismatch(input, value) : (false, false);
         var (underflow, overflow, stepMismatch) = RangeAndStep(input, type, value);
@@ -153,8 +162,6 @@ public static partial class HtmlFormControls
 
                     return required;
                 }
-            case "file":
-                return input.HasAttribute("required");
             default:
                 return HtmlInputTypes.SupportsRequired(type) && input.HasAttribute("required") && value.Length == 0 && IsMutable(input);
         }

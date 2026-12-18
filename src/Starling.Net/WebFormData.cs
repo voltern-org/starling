@@ -129,15 +129,9 @@ public sealed class WebFormData
                 case Entry.Binary file:
                     writer.Write("\"; filename=\""u8);
                     writer.WriteEscaped(file.FileName);
-                    writer.Write("\"\r\n"u8);
-                    if (file.Value.Type.Length > 0)
-                    {
-                        writer.Write("Content-Type: "u8);
-                        writer.Write(file.Value.Type, Encoding.ASCII);
-                        writer.Write("\r\n"u8);
-                    }
-
-                    writer.Write("\r\n"u8);
+                    writer.Write("\"\r\nContent-Type: "u8);
+                    writer.Write(file.Value.Type.Length == 0 ? "application/octet-stream" : file.Value.Type, Encoding.ASCII);
+                    writer.Write("\r\n\r\n"u8);
                     writer.Write(file.Value.Bytes.Span);
                     break;
                 case Entry.Text text:

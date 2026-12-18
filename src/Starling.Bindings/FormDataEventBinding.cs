@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
 using Starling.Dom.Events;
+using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 using Starling.Net;
 
@@ -20,8 +21,7 @@ internal static partial class FormDataEventBindings
     internal static void InstallHandler(Document document)
         => HtmlFormControls.SetFormDataHandler(document, (form, entries) =>
         {
-            var formData = new WebFormData();
-            ElementInternalsBindings.AppendEntries(formData, entries);
+            var formData = WebFormFile.ToFormData(entries);
             form.DispatchEvent(new FormDataEvent("formdata", new EventInit(Bubbles: true), formData) { IsTrusted = true });
             return Entries(formData);
         });

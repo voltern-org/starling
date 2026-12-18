@@ -114,7 +114,7 @@ public static partial class HtmlFormControls
         {
             InputValueMode.Value => input.InputValue ?? HtmlInputTypes.Sanitize(input, type, input.GetAttribute("value") ?? ""),
             InputValueMode.DefaultOn => input.GetAttribute("value") ?? "on",
-            InputValueMode.Filename => "",
+            InputValueMode.Filename => input.FormStateIfAny?.SelectedFiles?.FirstName is { } name ? @"C:\fakepath\" + name : "",
             _ => input.GetAttribute("value") ?? "",
         };
     }
@@ -157,6 +157,12 @@ public static partial class HtmlFormControls
                 if (value.Length != 0)
                 {
                     throw DomException.Create("InvalidStateError", "A file input's value can only be set to the empty string.");
+                }
+
+                if (input.FormStateIfAny?.SelectedFiles?.FirstName is not null)
+                {
+                    input.FormState.SelectedFiles = null;
+                    input.NoteFormStateChanged();
                 }
 
                 return;
@@ -550,6 +556,10 @@ public static partial class HtmlFormControls
         if (oldType != newType)
         {
             OpaqueRange.DisconnectFrom(input);
+            if (oldType == "file" && input.FormStateIfAny is { } state)
+            {
+                state.SelectedFiles = null;
+            }
         }
 
         var oldMode = HtmlInputTypes.ValueMode(oldType);
@@ -1128,6 +1138,11 @@ public static partial class HtmlFormControls
             return null;
         }
 
+        return ToNameValuePairs(entries);
+    }
+
+    public static IReadOnlyList<FormEntry> ToNameValuePairs(IReadOnlyList<FormDataEntry> entries)
+    {
         var result = new List<FormEntry>(entries.Count);
         foreach (var entry in entries)
         {
@@ -1234,6 +1249,7 @@ public static partial class HtmlFormControls
                 {
                     state.ValueRanges?.ValueChanged(control);
                     state.Checkedness = null;
+                    state.SelectedFiles = null;
                     state.UserEditedValue = false;
                     state.UncommittedEditBaseline = null;
                 }
@@ -1354,8 +1370,27 @@ public static partial class HtmlFormControls
         {
             case "input":
                 var type = InputType(control);
-                if (type is "button" or "reset" or "file" or "image")
+                if (type is "button" or "reset" or "image")
                 {
+                    return;
+                }
+
+                if (type == "file")
+                {
+                    var start = entries.Count;
+                    if (control.FormStateIfAny?.SelectedFiles is { } selected)
+                    {
+                        foreach (var file in selected.Files)
+                        {
+                            entries.Add(new FormDataEntry.File(name, file));
+                        }
+                    }
+
+                    if (entries.Count == start)
+                    {
+                        entries.Add(new FormDataEntry.File(name, FormFile.Empty));
+                    }
+
                     return;
                 }
 
@@ -1435,7 +1470,7 @@ public static partial class HtmlFormControls
             return false;
         }
 
-        return !(element.LocalName == "input" && InputType(element) == "password");
+        return !(element.LocalName == "input" && InputType(element) is "password" or "file");
     }
 
     /// <summary>HTML mutability of an input or select: not disabled, and for an input not

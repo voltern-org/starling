@@ -1,19 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
 using Starling.Dom;
+using Starling.Js.Hosting;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 using Starling.Net;
 
 namespace Starling.Bindings;
-
-/// <summary>A <c>File</c> or <c>Blob</c> held in a form entry.</summary>
-internal sealed class WebFormFile(WebBlob blob, string name) : FormFile
-{
-    public WebBlob Blob { get; } = blob;
-
-    public override string Name { get; } = name;
-}
 
 /// <summary>The members of HTML §4.13.7 <c>ElementInternals</c> and
 /// <c>CustomStateSet</c> that need script values.</summary>
@@ -80,26 +73,6 @@ internal static partial class ElementInternalsBindings
         }
 
         return new FormValue.Text(IdlMarshal.ToUsvString(realm, value));
-    }
-
-    /// <summary>Appends an entry list to a FormData, as its constructor does
-    /// for a form.</summary>
-    internal static void AppendEntries(WebFormData formData, IReadOnlyList<FormDataEntry> entries)
-    {
-        foreach (var entry in entries)
-        {
-            switch (entry)
-            {
-                case FormDataEntry.Text text:
-                    formData.Append(text.Name, text.Value);
-                    break;
-                case FormDataEntry.File { Value: WebFormFile file } binary:
-                    formData.Append(binary.Name, file.Blob, file.Name);
-                    break;
-                default:
-                    throw new InvalidOperationException("A form entry holds a file this realm did not create.");
-            }
-        }
     }
 
     private static partial void InstallCustomStateSetSetlike(JsRealm realm, JsObject prototype)

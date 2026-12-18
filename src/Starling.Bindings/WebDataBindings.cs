@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
+using Starling.Js.Hosting;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 using Starling.Net;
@@ -119,11 +120,9 @@ internal static partial class WebDataBindings
                 }
             }
 
-            var formData = new WebFormData();
             var entries = HtmlFormControls.ConstructFormDataEntries(form, submitter)
                 ?? throw DomException.Create("InvalidStateError", "Failed to construct 'FormData': the form is already constructing its entry list.");
-            ElementInternalsBindings.AppendEntries(formData, entries);
-            return formData;
+            return WebFormFile.ToFormData(entries);
         };
     }
 

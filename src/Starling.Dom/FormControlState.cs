@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 namespace Starling.Dom;
 
+internal abstract class FormFileList
+{
+    public abstract string? FirstName { get; }
+
+    public abstract IEnumerable<FormFile> Files { get; }
+}
+
 /// <summary>
 /// HTML form control state that lives outside content attributes. A null checkedness or
 /// selectedness means the control still follows its content attribute.
@@ -8,6 +15,8 @@ namespace Starling.Dom;
 internal sealed class FormControlState
 {
     public OpaqueRange.Tracker? ValueRanges { get; set; }
+
+    public FormFileList? SelectedFiles { get; set; }
 
     /// <summary>The checkedness of an input once script or the user changed it. Setting it
     /// sets the dirty checkedness flag.</summary>

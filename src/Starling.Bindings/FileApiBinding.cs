@@ -276,17 +276,44 @@ internal static partial class FileApiBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue GetHTMLInputElementFiles(JsRealm realm, Element self, JsObject wrapper) =>
-        InputFileSelection.IsFileUpload(self) ? IdlInterfaces.Wrap(realm, InputFileSelection.Files(self)) : JsValue.Null;
+    private sealed class InputFiles(WebFileList list) : FormFileList
+    {
+        public WebFileList List { get; } = list;
+
+        public override string? FirstName => List.Item(0)?.Name;
+
+        public override IEnumerable<FormFile> Files
+        {
+            get
+            {
+                foreach (var file in List.Files)
+                {
+                    yield return new WebFormFile(file, file.Name);
+                }
+            }
+        }
+    }
+
+    private static partial JsValue GetHTMLInputElementFiles(JsRealm realm, Element self, JsObject wrapper)
+    {
+        if (HtmlInputTypes.TypeOf(self) != "file")
+        {
+            return JsValue.Null;
+        }
+
+        var files = self.FormState.SelectedFiles ??= new InputFiles(WebFileList.Of([]));
+        return IdlInterfaces.Wrap(realm, ((InputFiles)files).List);
+    }
 
     // HTML: on setting, a FileList replaces the selection of a file input,
     // and null changes nothing.
     private static partial void SetHTMLInputElementFiles(JsRealm realm, Element self, JsObject wrapper, JsValue value)
     {
         var files = IdlMarshal.ToNullableInterface<WebFileList>(realm, value, "FileList");
-        if (files is not null && InputFileSelection.IsFileUpload(self))
+        if (files is not null && HtmlInputTypes.TypeOf(self) == "file")
         {
-            InputFileSelection.SetFiles(self, files);
+            self.FormState.SelectedFiles = new InputFiles(files);
+            self.NoteFormStateChanged();
         }
     }
 
