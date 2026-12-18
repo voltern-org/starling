@@ -623,7 +623,9 @@ In a horizontal multicolumn container, `column-count`, `column-width`, and `colu
 
 Live pages advance animated GIF, APNG and WebP images on the frame clock. The decoder falls back to a still image above 1,024 frames or 64 MiB of retained pixels per animation. The page's decoded image budget includes every retained frame.
 
-Canvas 2D and OffscreenCanvas 2D apply `context.filter` functions in order before shadows and clipping. They share CSS functions such as `blur()`, `drop-shadow()` and `invert()`. A canvas with a document resolves SVG filters such as `url(#tint)` on each draw. A missing, non-filter or external target disables the filter list. `save()` and `restore()` preserve the filter. `reset()` clears it. An invalid assignment leaves the current filter in place. Starling limits blur and sampling outside the bitmap. See [WHATWG HTML §§4.12.5.1.20–22](https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-filter).
+Canvas 2D and OffscreenCanvas 2D use the CSS color parser. An invalid `rgb()` or `hsl()` assignment leaves `fillStyle`, `strokeStyle` or `shadowColor` unchanged. `addColorStop()` throws `SyntaxError` for the same input. Use commas throughout `rgba(255, 0, 0, 0.5)` or a slash before alpha in `rgb(255 0 0 / 0.5)`.
+
+Both contexts apply `context.filter` functions in order before shadows and clipping. They share CSS functions such as `blur()`, `drop-shadow()` and `invert()`. A canvas with a document resolves SVG filters such as `url(#tint)` on each draw. A missing, non-filter or external target disables the filter list. `save()` and `restore()` preserve the filter. `reset()` clears it. An invalid assignment leaves the current filter in place. Starling limits blur and sampling outside the bitmap. See [WHATWG HTML §§4.12.5.1.20–22](https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-filter).
 
 Nested cascade layers stay within their parent layer. Container queries resolve `em` against the container's font. Flex and grid factors that total less than one can leave space unused. For example, a single `0.5fr` track in a 400px grid with no intrinsic minimum takes 200px.
 

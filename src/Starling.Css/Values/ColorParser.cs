@@ -251,7 +251,9 @@ public static class ColorParser
     private static bool TryParseRgb(IReadOnlyList<CssComponentValue> raw, out CssColor color)
     {
         color = CssColor.Transparent;
-        if (!TryReadThreePlusAlpha(raw, out var c1, out var c2, out var c3, out var alpha, out _))
+        if (!TryReadThreePlusAlpha(raw, out var c1, out var c2, out var c3, out var alpha, out var legacy)
+            || c1.IsAngle || c2.IsAngle || c3.IsAngle
+            || legacy && (c1.IsPercentage != c2.IsPercentage || c1.IsPercentage != c3.IsPercentage))
         {
             return false;
         }
@@ -285,14 +287,16 @@ public static class ColorParser
     private static bool TryParseHsl(IReadOnlyList<CssComponentValue> raw, out CssColor color)
     {
         color = CssColor.Transparent;
-        if (!TryReadThreePlusAlpha(raw, out var c1, out var c2, out var c3, out var alpha, out _))
+        if (!TryReadThreePlusAlpha(raw, out var c1, out var c2, out var c3, out var alpha, out var legacy)
+            || c1.IsPercentage || c2.IsAngle || c3.IsAngle
+            || legacy && (!c2.IsPercentage || !c3.IsPercentage))
         {
             return false;
         }
 
         var h = ReadAngle(c1);
-        var s = c2.IsNone ? 0 : (c2.IsPercentage ? c2.Value / 100.0 : c2.Value);
-        var l = c3.IsNone ? 0 : (c3.IsPercentage ? c3.Value / 100.0 : c3.Value);
+        var s = c2.IsNone ? 0 : c2.Value / 100.0;
+        var l = c3.IsNone ? 0 : c3.Value / 100.0;
         var (r, g, b) = ColorConversion.HslToSrgb(h, s, l);
         color = CssColor.FromSrgb(r, g, b, alpha) with
         {
@@ -429,26 +433,16 @@ public static class ColorParser
             return false;
         }
 
-        var rest = tokens.Skip(1).ToList();
-        // Split on slash for alpha (modern only).
-        var (channelTokens, alphaTokens) = SplitOnSlash(rest);
-        var ch = channelTokens.Select(TokenToComponent).ToList();
-        if (ch.Count != 3)
+        tokens.RemoveAt(0);
+        if (!TryReadThreePlusAlpha(tokens, out var c1, out var c2, out var c3, out var alpha, out var legacy)
+            || legacy || c1.IsAngle || c2.IsAngle || c3.IsAngle)
         {
             return false;
         }
 
-        var alpha = alphaTokens is null ? 1.0 : ComponentToFloat(TokenToComponent(alphaTokens[0]), 1.0);
-        color = CssColor.FromComponents(space,
-            ch[0].IsNone ? double.NaN : NormalizeColorChannel(ch[0], space, 0),
-            ch[1].IsNone ? double.NaN : NormalizeColorChannel(ch[1], space, 1),
-            ch[2].IsNone ? double.NaN : NormalizeColorChannel(ch[2], space, 2),
-            alpha);
+        color = CssColor.FromComponents(space, ComponentToFloat(c1), ComponentToFloat(c2), ComponentToFloat(c3), alpha);
         return true;
     }
-
-    private static double NormalizeColorChannel(Component c, ColorSpace space, int index)
-        => c.IsPercentage ? c.Value / 100.0 : c.Value;
 
     private static bool TryParseSpace(string name, out ColorSpace space)
     {
@@ -860,9 +854,10 @@ public static class ColorParser
     /// <summary>Parsed numeric component or "none" placeholder.</summary>
     private readonly record struct Component(double Value, bool IsPercentage, bool IsNone, bool IsAngle, CssAngleUnit AngleUnit);
 
-    private static Component TokenToComponent(CssComponentValue v)
+    private static Component? TokenToComponent(CssComponentValue? v)
     {
-        if (v is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: "none" } })
+        if (v is CssTokenValue { Token.Type: CssTokenType.Ident } ident
+            && ident.Token.Value.Equals("none", StringComparison.OrdinalIgnoreCase))
         {
             return new Component(0, false, true, false, CssAngleUnit.Degrees);
         }
@@ -874,7 +869,7 @@ public static class ColorParser
                 CssTokenType.Number => new Component(tv.Token.Number, false, false, false, CssAngleUnit.Degrees),
                 CssTokenType.Percentage => new Component(tv.Token.Number, true, false, false, CssAngleUnit.Degrees),
                 CssTokenType.Dimension => DimensionToComponent(tv.Token.Number, tv.Token.Unit),
-                _ => new Component(0, false, false, false, CssAngleUnit.Degrees),
+                _ => null,
             };
         }
         if (v is CssFunction f)
@@ -896,17 +891,17 @@ public static class ColorParser
                 return new Component(a.Value, false, false, true, a.Unit);
             }
         }
-        return new Component(0, false, false, false, CssAngleUnit.Degrees);
+        return null;
     }
 
-    private static Component DimensionToComponent(double value, string unit)
+    private static Component? DimensionToComponent(double value, string unit)
         => unit.ToLowerInvariant() switch
         {
             "deg" => new Component(value, false, false, true, CssAngleUnit.Degrees),
             "grad" => new Component(value, false, false, true, CssAngleUnit.Gradians),
             "rad" => new Component(value, false, false, true, CssAngleUnit.Radians),
             "turn" => new Component(value, false, false, true, CssAngleUnit.Turns),
-            _ => new Component(value, false, false, false, CssAngleUnit.Degrees),
+            _ => null,
         };
 
     private static double ReadAngle(Component c)
@@ -931,14 +926,14 @@ public static class ColorParser
         };
     }
 
-    private static double ComponentToFloat(Component c, double scale)
+    private static double ComponentToFloat(Component c)
     {
         if (c.IsNone)
         {
             return double.NaN;
         }
 
-        return c.IsPercentage ? c.Value / 100.0 * scale : c.Value;
+        return c.IsPercentage ? c.Value / 100.0 : c.Value;
     }
 
     /// <summary>
@@ -951,49 +946,47 @@ public static class ColorParser
     {
         c1 = c2 = c3 = default;
         alpha = 1.0;
-        legacy = false;
-
-        var noWs = FilterWhitespace(raw).ToList();
-        // Detect commas: if any commas exist at top level, treat as legacy syntax.
-        var hasComma = noWs.Any(v => v is CssTokenValue { Token: { Type: CssTokenType.Comma } });
-        if (hasComma)
+        var position = 0;
+        CssComponentValue? Next()
         {
-            legacy = true;
-            var parts = SplitTopLevelCommas(raw)
-                .Select(p => FilterWhitespace(p).ToList())
-                .Where(p => p.Count > 0)
-                .ToList();
-            if (parts.Count is < 3 or > 4)
+            while (position < raw.Count)
             {
-                return false;
+                var value = raw[position++];
+                if (value is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
+                {
+                    return value;
+                }
             }
 
-            c1 = TokenToComponent(parts[0][0]);
-            c2 = TokenToComponent(parts[1][0]);
-            c3 = TokenToComponent(parts[2][0]);
-            if (parts.Count == 4)
-            {
-                alpha = ComponentToFloat(TokenToComponent(parts[3][0]), 1.0);
-            }
-
-            return true;
+            return null;
         }
 
-        // Modern: split on / for alpha.
-        var (chTokens, alphaTokens) = SplitOnSlash(noWs);
-        if (chTokens.Count != 3)
+        var firstToken = Next();
+        var next = Next();
+        legacy = next is CssTokenValue { Token.Type: CssTokenType.Comma };
+        if (TokenToComponent(firstToken) is not { } first
+            || TokenToComponent(legacy ? Next() : next) is not { } second
+            || legacy && Next() is not CssTokenValue { Token.Type: CssTokenType.Comma }
+            || TokenToComponent(Next()) is not { } third
+            || legacy && (first.IsNone || second.IsNone || third.IsNone))
         {
             return false;
         }
 
-        c1 = TokenToComponent(chTokens[0]);
-        c2 = TokenToComponent(chTokens[1]);
-        c3 = TokenToComponent(chTokens[2]);
-        if (alphaTokens is not null && alphaTokens.Count > 0)
+        if (Next() is { } separator)
         {
-            alpha = ComponentToFloat(TokenToComponent(alphaTokens[0]), 1.0);
+            if (legacy && separator is not CssTokenValue { Token.Type: CssTokenType.Comma }
+                || !legacy && separator is not CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '/' } }
+                || TokenToComponent(Next()) is not { IsAngle: false } opacity
+                || legacy && opacity.IsNone || Next() is not null)
+            {
+                return false;
+            }
+
+            alpha = ComponentToFloat(opacity);
         }
 
+        (c1, c2, c3) = (first, second, third);
         return true;
     }
 
@@ -1014,30 +1007,5 @@ public static class ColorParser
             current.Add(v);
         }
         yield return current;
-    }
-
-    private static (List<CssComponentValue> Channels, List<CssComponentValue>? Alpha) SplitOnSlash(List<CssComponentValue> raw)
-    {
-        var ch = new List<CssComponentValue>();
-        List<CssComponentValue>? alpha = null;
-        var seenSlash = false;
-        foreach (var v in raw)
-        {
-            if (!seenSlash && v is CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '/' } })
-            {
-                seenSlash = true;
-                alpha = new List<CssComponentValue>();
-                continue;
-            }
-            if (seenSlash)
-            {
-                alpha!.Add(v);
-            }
-            else
-            {
-                ch.Add(v);
-            }
-        }
-        return (ch, alpha);
     }
 }
