@@ -1142,7 +1142,7 @@ public static partial class HtmlFormControls
         return result;
     }
 
-    /// <summary>HTML §4.10.21.6 constructing the entry list. The document's
+    /// <summary>HTML §4.10.22.4 constructing the entry list. The document's
     /// formdata handler fires the formdata event and returns the entries the
     /// listeners left. Null while the form is already constructing its entry
     /// list, as from a formdata listener.</summary>
@@ -1374,7 +1374,9 @@ public static partial class HtmlFormControls
                     entries.Add(new FormDataEntry.Text(name, control.GetAttribute("value") ?? "on"));
                     return;
                 }
-                entries.Add(new FormDataEntry.Text(name, Value(control)));
+
+                var value = type == "hidden" && Ascii.EqualsIgnoreCase(name, "_charset_") ? "UTF-8" : Value(control);
+                entries.Add(new FormDataEntry.Text(name, value));
                 return;
             case "textarea":
                 entries.Add(new FormDataEntry.Text(name, TextareaWrappedValue(control)));

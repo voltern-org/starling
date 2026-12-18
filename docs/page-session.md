@@ -245,6 +245,8 @@ Read `control.validity` for live constraint flags. An input with `disabled` or `
 
 A checked radio that joins a group clears the previous choice. Radios share a group when they have the same nonempty name, tree and form owner. Detached controls use the nearest ancestor form, even with a `form` attribute.
 
+`FormData` and form submission use `UTF-8` for hidden inputs named `_charset_`. The name ignores ASCII case. The input keeps its original value.
+
 ### Edit `contenteditable` content
 
 An editing host is an element whose `contenteditable` is `true`, empty or `plaintext-only`, or the document element while `document.designMode` is `on`. A host takes key input when it, or the selection inside it, has focus. In design mode the whole document takes input. Turning design mode on moves focus to the viewport, so the focused element gets `blur` and `focusout`. Hosts are focusable and are in the Tab order. A coordinate click focuses the host and puts the caret at the character under the pointer. Focus by Tab, `focus()` or a selector click puts the caret at the host's start, unless the selection is already inside the host.
