@@ -371,6 +371,20 @@ internal static class MessagingBinding
     /// <summary>True when a session pumps the realm's task queue.</summary>
     public static bool HasTaskQueue(JsRealm realm) => States.TryGetValue(realm, out var state) && state.Tasks is not null;
 
+    internal static void DispatchConnect(JsRealm realm, EventTarget target, MessagePortHost inside)
+    {
+        var ports = Adopt(realm, [inside]);
+        var ev = new MessageEventHost("connect", default, FrozenArray(realm, ports))
+        {
+            Data = JsValue.String(""),
+            Source = JsValue.Object(ports[0]),
+            IsTrusted = true,
+        };
+        var state = States.TryGetValue(realm, out var installed) ? installed : throw new InvalidOperationException("MessagePort is not installed.");
+        EventTargetBinding.Track(realm, new JsEventWrapper(state.MessageEventPrototype, ev));
+        target.DispatchEvent(ev);
+    }
+
     /// <summary>HTML "message port post message steps", receiving side: take
     /// the transferred ports into <paramref name="realm"/>, deserialize the
     /// data and fire <c>message</c> at <paramref name="target"/>, or

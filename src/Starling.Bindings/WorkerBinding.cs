@@ -11,18 +11,27 @@ using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
 
 namespace Starling.Bindings;
 
+internal interface IWorkerOwner
+{
+    StarlingHttpClient Http { get; }
+    IDisposable HoldPage();
+    void Console(ConsoleLevel level, string text);
+    void FireFetchError();
+    void ForwardError(ErrorInfo info);
+}
+
 /// <summary>
 /// The page's side of one dedicated worker: the implementation behind a
 /// <c>Worker</c> object. Members marked "worker thread" are the only ones the
 /// worker calls. Each turns into a task on the page's queue.
 /// </summary>
-internal sealed class DedicatedWorkerHandle
+internal sealed class DedicatedWorkerHandle : IWorkerOwner
 {
     private readonly JsRealm _page;
     private readonly JsRuntime _pageRuntime;
     private readonly WorkerThread _thread;
     private readonly CancellationToken _pageLifetime;
-    private DedicatedWorkerScope? _scope;
+    private WorkerScope? _scope;
     private volatile bool _terminated;
 
     private DedicatedWorkerHandle(JsRuntime pageRuntime, StarlingHttpClient http, CancellationToken pageLifetime, WorkerStart start)
@@ -35,7 +44,7 @@ internal sealed class DedicatedWorkerHandle
         CanvasHost = CanvasBindings.HostForFrame(_page);
         _thread = new WorkerThread(thread =>
         {
-            var (scope, steps) = DedicatedWorkerScope.Create(thread, this, start);
+            var (scope, steps) = WorkerScope.Create(thread, this, start);
             _scope = scope;
             return steps;
         }, Faulted, () => _scope?.Exit(), pageLifetime);
@@ -87,7 +96,7 @@ internal sealed class DedicatedWorkerHandle
     }
 
     /// <summary>Keeps the page busy until the returned hold is disposed.</summary>
-    internal IDisposable HoldPage() => FetchBinding.TrackFetch(_pageRuntime);
+    public IDisposable HoldPage() => FetchBinding.TrackFetch(_pageRuntime);
 
     /// <summary>Worker thread: fire <c>message</c> at the <c>Worker</c> object.</summary>
     public void PostToPage(SerializedMessage message) =>
@@ -136,7 +145,7 @@ internal sealed class DedicatedWorkerHandle
 }
 
 /// <summary>Installs <c>Worker</c> on a page and stops its workers.</summary>
-public static class WorkerBinding
+public static partial class WorkerBinding
 {
     // Each worker is one thread, so a page that creates workers in a loop must
     // not create threads without bound.
@@ -151,6 +160,7 @@ public static class WorkerBinding
         public Document Document { get; } = document;
         public CancellationTokenSource Lifetime { get; } = new();
         public List<DedicatedWorkerHandle> Workers { get; } = [];
+        public HashSet<SharedRun> Shared { get; } = [];
     }
 
     private static readonly ConditionalWeakTable<JsRealm, PageWorkers> Pages = [];
@@ -169,12 +179,17 @@ public static class WorkerBinding
 
         Pages.Add(realm, new PageWorkers(runtime, http, document));
         WorkersBindings.Install(realm);
-        IdlInterfaces.RegisterWrapper<DedicatedWorkerHandle>(realm, (prototype, implementation) =>
+        InstallSharedWorker(realm);
+        Register<DedicatedWorkerHandle>();
+        Register<SharedConnection>();
+
+        void Register<T>() where T : class => IdlInterfaces.RegisterWrapper<T>(realm, (prototype, implementation) =>
         {
             var wrapper = new IdlInterfaces.PlatformObject(realm, prototype, implementation);
             EventTargetBinding.BindWrapper(wrapper, new InMemoryEventTarget());
             return wrapper;
         });
+
         Generated.DeclarativeMembersGenerated.Install(realm, "Worker");
 
         // The generator leaves these to code because the names are also
@@ -195,6 +210,7 @@ public static class WorkerBinding
         }
 
         page.Lifetime.Cancel();
+        ReleaseSharedWorkers(page);
         DedicatedWorkerHandle[] workers;
         lock (page.Workers)
         {
@@ -213,11 +229,12 @@ public static class WorkerBinding
         }
     }
 
+    private static PageWorkers PageFor(JsRealm realm) => Pages.TryGetValue(realm, out var page)
+        ? page : throw new InvalidOperationException("Workers are not installed in this realm.");
+
     internal static Func<DedicatedWorkerHandle> Construct(JsRealm realm, JsValue[] args)
     {
-        var page = Pages.TryGetValue(realm, out var installed)
-            ? installed
-            : throw new InvalidOperationException("Worker is not installed in this realm.");
+        var page = PageFor(realm);
         IdlMarshal.RequireArguments(realm, args, 1, "Worker", "constructor");
         var text = TrustedTypeSinks.ScriptUrl(realm, args[0], "Worker constructor");
         var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), "WorkerOptions");
@@ -225,12 +242,38 @@ public static class WorkerBinding
         Enum(realm, options, "credentials", "same-origin", "omit", "same-origin", "include");
         var nameValue = IdlMarshal.DictionaryMember(realm, options, "name");
         var name = nameValue.IsUndefined ? "" : IdlMarshal.ToDomString(realm, nameValue);
+        var start = Prepare(page, text, name, isModule, "Worker");
+        return () =>
+        {
+            lock (page.Workers)
+            {
+                CheckQuota(page);
+                var worker = DedicatedWorkerHandle.Start(page.Runtime, page.Http, page.Lifetime.Token, start);
+                page.Workers.Add(worker);
+                return worker;
+            }
+        };
+    }
 
+    private static void CheckQuota(PageWorkers page)
+    {
+        page.Workers.RemoveAll(w => !w.IsRunning);
+        page.Shared.RemoveWhere(w => w.Thread.IsClosing);
+        if (page.Workers.Count + page.Shared.Count >= MaxRunningWorkers)
+        {
+            throw DomExceptionBinding.Throw(page.Runtime.Realm, "QuotaExceededError",
+                $"A page can run at most {MaxRunningWorkers} workers.");
+        }
+    }
+
+    private static WorkerStart Prepare(PageWorkers page, string text, string name, bool isModule, string constructor)
+    {
+        var realm = page.Runtime.Realm;
         var baseUrl = page.Document.BaseUrl;
         var parsed = baseUrl is null ? UrlParser.Parse(text) : UrlParser.Parse(text, baseUrl);
         if (parsed.IsErr)
         {
-            throw DomExceptionBinding.Throw(realm, "SyntaxError", $"Failed to construct 'Worker': The URL '{text}' is invalid.");
+            throw DomExceptionBinding.Throw(realm, "SyntaxError", $"Failed to construct '{constructor}': The URL '{text}' is invalid.");
         }
 
         var client = UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document));
@@ -238,7 +281,7 @@ public static class WorkerBinding
         var window = WindowBinding.NavigatorFor(realm) ?? throw new InvalidOperationException("Worker needs a window.");
         // A data: worker has an opaque origin and no storage key.
         var navigator = new WorkerNavigator(window, parsed.Value.IsData ? null : window.Storage.Shelf);
-        var serviceWorkers = ServiceWorkerBinding.ContainerFor(realm) is { Closed: false } container
+        var serviceWorkers = constructor == "Worker" && ServiceWorkerBinding.ContainerFor(realm) is { Closed: false } container
             ? new DedicatedWorkerServiceWorkers(container.Environment, parsed.Value.IsBlob ? container.ControllerRecord : null, parsed.Value,
                 parsed.Value.IsData ? null : container.Environment.StorageKey)
             : null;
@@ -248,28 +291,12 @@ public static class WorkerBinding
             EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(page.Document),
             ServiceWorker = serviceWorkers is null ? null : serviceWorkers.MainScript,
         };
-        var start = new WorkerStart(parsed.Value, creator, name, isModule, navigator)
+        return new WorkerStart(parsed.Value, creator, name, isModule, navigator)
         {
             ScriptBlob = parsed.Value.IsBlob ? FileApiBinding.ResolveSameOrigin(realm, parsed.Value) : null,
             IsSecureContext = EnvironmentOrigins.IsSecureContext(realm),
             SourceCache = realm.OwnerRuntime?.SourceCache ?? ParsedSourceCache.Shared.NewPartition(),
             ServiceWorkers = serviceWorkers,
-        };
-        return () =>
-        {
-            lock (page.Workers)
-            {
-                page.Workers.RemoveAll(w => !w.IsRunning);
-                if (page.Workers.Count >= MaxRunningWorkers)
-                {
-                    throw DomExceptionBinding.Throw(realm, "QuotaExceededError",
-                        $"Failed to construct 'Worker': a page can run at most {MaxRunningWorkers} workers.");
-                }
-
-                var worker = DedicatedWorkerHandle.Start(page.Runtime, page.Http, page.Lifetime.Token, start);
-                page.Workers.Add(worker);
-                return worker;
-            }
         };
     }
 

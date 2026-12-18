@@ -25,6 +25,7 @@ internal abstract class WorkerGlobalScopeHost : EventTarget;
 
 /// <summary>Host <see cref="EventTarget"/> behind a dedicated worker's global object.</summary>
 internal sealed class DedicatedWorkerGlobalScopeHost : WorkerGlobalScopeHost;
+internal sealed class SharedWorkerGlobalScopeHost : WorkerGlobalScopeHost;
 
 /// <summary>What the page decided when it created a worker (HTML §10.2.6.3
 /// <c>new Worker()</c> steps): the parsed URL, the options and the client
@@ -48,24 +49,21 @@ internal sealed record WorkerStart(StarlingUrl ScriptUrl, FetchClient Creator, s
 }
 
 /// <summary>
-/// One dedicated worker's realm (HTML §10.2): a <c>DedicatedWorkerGlobalScope</c>
-/// with the realm-only web APIs and no DOM. Every member runs on the worker's
-/// thread. The page reaches it only through <see cref="DedicatedWorkerHandle"/>,
-/// which posts tasks and serialized messages.
+/// One dedicated or shared worker's realm. Every member runs on the worker thread.
 /// </summary>
-internal sealed class DedicatedWorkerScope
+internal sealed class WorkerScope
 {
     private readonly JsRuntime _runtime;
     private readonly WorkerThread _thread;
-    private readonly DedicatedWorkerHandle _owner;
+    private readonly IWorkerOwner _owner;
 
     // [HTML] "run a worker": the outside port's message queue is enabled once
     // the worker's script has run. Until then a module worker keeps the
     // messages that arrive here, and the page stays busy.
-    private List<SerializedMessage>? _heldMessages;
+    private List<Action>? _heldMessages;
     private IDisposable? _bootHold;
     private readonly WorkerStart _start;
-    private readonly DedicatedWorkerGlobalScopeHost _host = new();
+    private readonly WorkerGlobalScopeHost _host;
     private readonly Document _clientDocument = new();
     private readonly StarlingModuleHost _moduleHost;
     private readonly ModuleLoader _modules;
@@ -74,7 +72,7 @@ internal sealed class DedicatedWorkerScope
     private WorkerLocation _location;
     private readonly TrustedTypePolicyFactory _trustedTypes;
 
-    private DedicatedWorkerScope(WorkerThread thread, DedicatedWorkerHandle owner, WorkerStart start)
+    private WorkerScope(WorkerThread thread, IWorkerOwner owner, WorkerStart start)
     {
         _thread = thread;
         _owner = owner;
@@ -87,7 +85,16 @@ internal sealed class DedicatedWorkerScope
         _origin = start.ScriptUrl.IsData ? Origin.NewOpaque() : start.ScriptBlob?.Origin ?? Origin.Of(start.ScriptUrl);
         _runtime = new JsRuntime { AbortToken = thread.Termination, SourceCache = start.SourceCache };
         Realm = _runtime.Realm;
-        AgentClusters.JoinOwner(Realm, owner.AgentCluster);
+        if (owner is DedicatedWorkerHandle dedicated)
+        {
+            _host = new DedicatedWorkerGlobalScopeHost();
+            AgentClusters.JoinOwner(Realm, dedicated.AgentCluster);
+        }
+        else
+        {
+            _host = new SharedWorkerGlobalScopeHost();
+        }
+
         DocumentLocalFiles.Set(_clientDocument, start.Creator.LocalFiles.ForNested(start.ScriptUrl, sandboxedOrigin: false));
         _moduleHost = new StarlingModuleHost(() => _url, FetchModule, owner.Http, WorkerClient);
         _modules = new ModuleLoader(_runtime, _moduleHost)
@@ -145,9 +152,9 @@ internal sealed class DedicatedWorkerScope
 
     /// <summary>Runs first on the worker thread: create the realm and return
     /// the steps of the worker's event loop.</summary>
-    public static (DedicatedWorkerScope Scope, WorkerThreadSteps Steps) Create(WorkerThread thread, DedicatedWorkerHandle owner, WorkerStart start)
+    public static (WorkerScope Scope, WorkerThreadSteps Steps) Create(WorkerThread thread, IWorkerOwner owner, WorkerStart start)
     {
-        var scope = new DedicatedWorkerScope(thread, owner, start);
+        var scope = new WorkerScope(thread, owner, start);
         scope.Install();
         var realm = scope.Realm;
         var runtime = scope._runtime;
@@ -214,7 +221,20 @@ internal sealed class DedicatedWorkerScope
         }
         else
         {
-            RunClassic(script.Source, _url.ToString(), rethrow: false, _scriptCompile.GetAwaiter().GetResult());
+            Chunk chunk;
+            try
+            {
+                var pending = _scriptCompile.GetAwaiter().GetResult();
+                chunk = pending?.Take() ?? JsCompiler.Compile(_runtime.SourceCache.ParseScript(script.Source), _url.ToString());
+            }
+            catch (JsParseException)
+            {
+                _owner.FireFetchError();
+                _thread.Close();
+                return;
+            }
+
+            WorkerRealms.RunCompiled(_runtime, chunk);
             _start.ServiceWorkers?.Container?.StartMessages();
         }
     }
@@ -258,11 +278,22 @@ internal sealed class DedicatedWorkerScope
     {
         if (_heldMessages is { } held)
         {
-            held.Add(message);
+            held.Add(() => Receive(message));
             return;
         }
 
         MessagingBinding.DispatchSerialized(Realm, _host, message, "", JsValue.Null);
+    }
+
+    public void Connect(MessagePortHost port)
+    {
+        if (_heldMessages is { } held)
+        {
+            held.Add(() => Connect(port));
+            return;
+        }
+
+        MessagingBinding.DispatchConnect(Realm, _host, port);
     }
 
     private void Install()
@@ -282,15 +313,25 @@ internal sealed class DedicatedWorkerScope
             ForwardError = _owner.ForwardError,
             HoldOwner = _owner.HoldPage,
         });
-        CanvasBindings.InstallWorker(Realm, _owner.CanvasHost);
+        CanvasBindings.InstallWorker(Realm, (_owner as DedicatedWorkerHandle)?.CanvasHost);
         WebGLBindings.Install(Realm);
         WebGLBindings.InstallPresentation(Realm, _thread.Loop);
         InstallGlobalScope();
         XhrBinding.Install(_runtime, _owner.Http, _clientDocument);
-        // The page stays busy until the worker has run each Media Source Extensions task, as for a posted message.
-        MediaSourceBindings.InstallDedicatedWorker(Realm, task => _thread.Post(task, _owner.HoldPage()));
+        if (_owner is DedicatedWorkerHandle)
+        {
+            MediaSourceBindings.InstallDedicatedWorker(Realm, task => _thread.Post(task, _owner.HoldPage()));
+        }
+
         WorkerRealms.RemoveWindowOnlyInterfaces(Realm);
         Generated.DeclarativeMembersGenerated.InstallDedicatedWorker(Realm);
+        if (_host is SharedWorkerGlobalScopeHost)
+        {
+            Realm.GlobalObject.Delete("onmessage");
+            Realm.GlobalObject.Delete("onmessageerror");
+            EventTargetBinding.DefineEventHandlerAccessor(Realm, Realm.GlobalObject, "connect", reflectWindow: false);
+        }
+
         if (_start.ServiceWorkers is { } serviceWorkers)
         {
             ServiceWorkerFetch.AddWorker(Realm, serviceWorkers);
@@ -305,26 +346,32 @@ internal sealed class DedicatedWorkerScope
         var realm = Realm;
         var global = realm.GlobalObject;
         var scopeProto = IdlInterfaces.Define<WorkerGlobalScopeHost>(realm, "WorkerGlobalScope", "EventTarget");
-        var dedicatedProto = IdlInterfaces.Define<DedicatedWorkerGlobalScopeHost>(realm, "DedicatedWorkerGlobalScope", "WorkerGlobalScope");
-        global.SetPrototypeOf(dedicatedProto);
+        var prototype = _host is DedicatedWorkerGlobalScopeHost
+            ? IdlInterfaces.Define<DedicatedWorkerGlobalScopeHost>(realm, "DedicatedWorkerGlobalScope", "WorkerGlobalScope")
+            : IdlInterfaces.Define<SharedWorkerGlobalScopeHost>(realm, "SharedWorkerGlobalScope", "WorkerGlobalScope");
+        global.SetPrototypeOf(prototype);
         EventTargetBinding.BindWrapper(global, _host);
         WorkerRealms.DefineScopeMembers(realm, scopeProto, () => _location, _start.Navigator, _start.IsSecureContext, _trustedTypes, _start.Navigator.Storage.Shelf?.Caches,
             ImportScripts);
 
-        // DedicatedWorkerGlobalScope is [Global], so its members are on the global object.
+        // Both scopes are [Global], so their members are on the global object.
         var name = _start.Name;
         IdlInterfaces.ReplaceableGetter(realm, global, "name", thisValue =>
         {
             WorkerRealms.RequireGlobal(realm, thisValue, "name");
             return JsValue.String(name);
         });
-        IdlInterfaces.Operation(realm, global, "postMessage", 1, (thisValue, args) =>
+        if (_owner is DedicatedWorkerHandle dedicated)
         {
-            WorkerRealms.RequireGlobal(realm, thisValue, "postMessage");
-            IdlMarshal.RequireArguments(realm, args, 1, "DedicatedWorkerGlobalScope", "postMessage");
-            _owner.PostToPage(MessagingBinding.Serialize(realm, args[0], MessagingBinding.ReadTransfer(realm, IdlMarshal.Argument(args, 1)), source: null, sameAgentCluster: true));
-            return JsValue.Undefined;
-        });
+            IdlInterfaces.Operation(realm, global, "postMessage", 1, (thisValue, args) =>
+            {
+                WorkerRealms.RequireGlobal(realm, thisValue, "postMessage");
+                IdlMarshal.RequireArguments(realm, args, 1, "DedicatedWorkerGlobalScope", "postMessage");
+                dedicated.PostToPage(MessagingBinding.Serialize(realm, args[0], MessagingBinding.ReadTransfer(realm, IdlMarshal.Argument(args, 1)), source: null, sameAgentCluster: true));
+                return JsValue.Undefined;
+            });
+        }
+
         IdlInterfaces.Operation(realm, global, "close", 0, (thisValue, _) =>
         {
             WorkerRealms.RequireGlobal(realm, thisValue, "close");
@@ -370,12 +417,9 @@ internal sealed class DedicatedWorkerScope
                 throw DomExceptionBinding.Throw(realm, "NetworkError", $"Failed to execute 'importScripts': {fetched.Error}");
             }
 
-            RunClassic(fetched.Value.Source, fetched.Value.Url.ToString(), rethrow: true);
+            WorkerRealms.RunClassic(_runtime, fetched.Value.Source, fetched.Value.Url.ToString(), rethrow: true);
         }
     }
-
-    private void RunClassic(string source, string label, bool rethrow, PendingCompile<Chunk>? compile = null) =>
-        WorkerRealms.RunClassic(_runtime, source, label, rethrow, compile);
 
     // The graph's fetches finish as tasks of the worker's event loop, which
     // runs the script once the graph has loaded.
@@ -408,9 +452,10 @@ internal sealed class DedicatedWorkerScope
         {
             ErrorReporting.Report(Realm, ex.Value, ex, "Uncaught");
         }
-        catch (JsParseException ex)
+        catch (JsParseException)
         {
-            ErrorReporting.ReportParseError(Realm, ex, _url.ToString());
+            _owner.FireFetchError();
+            _thread.Close();
         }
 
         EndBoot();
@@ -425,7 +470,7 @@ internal sealed class DedicatedWorkerScope
         _heldMessages = null;
         foreach (var message in held)
         {
-            _thread.Post(() => Receive(message), null);
+            _thread.Post(message, null);
         }
 
         var hold = _bootHold;
@@ -621,15 +666,13 @@ internal static class WorkerRealms
     /// <summary>HTML "run a classic script". With <paramref name="rethrow"/>,
     /// an exception propagates to the caller; otherwise it is reported.
     /// Returns false when the script did not parse or threw.</summary>
-    public static bool RunClassic(JsRuntime runtime, string source, string label, bool rethrow, PendingCompile<Chunk>? compile)
+    public static bool RunClassic(JsRuntime runtime, string source, string label, bool rethrow)
     {
         var realm = runtime.Realm;
         Chunk chunk;
         try
         {
-            chunk = compile is not null && string.Equals(compile.Source, source, StringComparison.Ordinal)
-                ? compile.Take()
-                : JsCompiler.Compile(runtime.SourceCache.ParseScript(source), label);
+            chunk = JsCompiler.Compile(runtime.SourceCache.ParseScript(source), label);
         }
         catch (JsParseException ex)
         {
@@ -651,6 +694,11 @@ internal static class WorkerRealms
             return true;
         }
 
+        return RunCompiled(runtime, chunk);
+    }
+
+    public static bool RunCompiled(JsRuntime runtime, Chunk chunk)
+    {
         try
         {
             new JsVm(runtime).Run(chunk);
@@ -658,7 +706,7 @@ internal static class WorkerRealms
         }
         catch (JsThrow ex)
         {
-            ErrorReporting.Report(realm, ex.Value, ex, "Uncaught");
+            ErrorReporting.Report(runtime.Realm, ex.Value, ex, "Uncaught");
             return false;
         }
     }

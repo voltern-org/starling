@@ -100,6 +100,13 @@ public sealed partial class StarlingHttpClient : IDisposable
     // An outgoing document can still fetch while its replacement loads in another partition.
     internal StarlingHttpClient CreateDocumentScope(StarlingUrl url) => new(this, Site.Of(global::Starling.Url.Origin.Of(url)));
 
+    // A shared worker can outlive the document that owns the connection pool.
+    internal StarlingHttpClient(StarlingHttpClient creator) : this(creator._options)
+    {
+        _documentSite = creator._documentSite;
+        HttpCachePersistence = creator.HttpCachePersistence;
+    }
+
     private StarlingHttpClient(StarlingHttpClient document, Site? documentSite)
     {
         _documentSite = documentSite;

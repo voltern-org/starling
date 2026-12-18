@@ -254,7 +254,7 @@ internal sealed partial class ServiceWorkerScope
 
         if (!_record.IsModule)
         {
-            FinishEvaluation(WorkerRealms.RunClassic(_runtime, _record.Source, _url.ToString(), rethrow: false, compile: null));
+            FinishEvaluation(WorkerRealms.RunClassic(_runtime, _record.Source, _url.ToString(), rethrow: false));
             return;
         }
 
@@ -555,11 +555,11 @@ internal sealed partial class ServiceWorkerScope
                 _record.ImportedScripts.TryAdd(key, source);
             }
 
-            WorkerRealms.RunClassic(_runtime, source, key, rethrow: true, compile: null);
+            WorkerRealms.RunClassic(_runtime, source, key, rethrow: true);
         }
     }
 
-    private sealed class NoHold : IDisposable
+    internal sealed class NoHold : IDisposable
     {
         public static readonly NoHold Instance = new();
 
