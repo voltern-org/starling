@@ -38,15 +38,7 @@ public sealed partial class HtmlTreeBuilder
             return true;
         }
 
-        // A template in body can patch head. A fragment parser whose context
-        // is body does not have body on its stack.
-        if (scope is Element element && ReferenceEquals(element.OwnerDocument?.Body, element)
-            && _openElements.Contains(element) && element.ParentNode is { } bodyParent)
-        {
-            scope = bodyParent;
-        }
-
-        if (!PrepareContentPatching(scope, template))
+        if (!PrepareContentPatching(ContentPatchScope(scope), template))
         {
             return false;
         }
@@ -55,6 +47,14 @@ public sealed partial class HtmlTreeBuilder
         SwitchTemplateMode(ParserNamespace(template) == HtmlNs ? InsertionMode.InTemplate : InsertionMode.InBody);
         return true;
     }
+
+    // A template in body can patch head. A fragment parser whose context or
+    // target is body does not have body on its stack.
+    private Node ContentPatchScope(Node scope) =>
+        scope is Element element && ReferenceEquals(element.OwnerDocument?.Body, element)
+            && _openElements.Contains(element) && element.ParentNode is { } bodyParent
+            ? bodyParent
+            : scope;
 
     /// <summary>§4.12.3 "prepare content patching". On success the template
     /// holds the patch and the nodes between the markers are removed.</summary>
@@ -86,6 +86,8 @@ public sealed partial class HtmlTreeBuilder
             _ when _fragmentContext is not null && ReferenceEquals(insertionTarget, _openElements[0]) => _fragmentContext,
             ShadowRoot shadowRoot => shadowRoot.Host,
             HtmlTemplateElement.TemplateContents contents => contents.Host,
+            // The fragment that the HTML fragment parsing algorithm returns.
+            DocumentFragment => _fragmentContext,
             _ => insertionTarget as Element,
         };
         if (patchTarget is { Namespace: MathMlNs, LocalName: "annotation-xml" }
@@ -208,7 +210,8 @@ public sealed partial class HtmlTreeBuilder
     }
 
     /// <summary>The template end tag steps for a template that patches
-    /// content: remove its markers and end the patch.</summary>
+    /// content: remove its markers and end the patch. An aborted fragment
+    /// parser keeps the markers.</summary>
     private void FinishContentPatch()
     {
         for (var i = _openElements.Count - 1; i >= 0; i--)
@@ -220,8 +223,12 @@ public sealed partial class HtmlTreeBuilder
 
             if (template.ContentPatch is { } patch)
             {
-                patch.StartMarker.ParentNode?.RemoveChild(patch.StartMarker);
-                patch.EndMarker?.ParentNode?.RemoveChild(patch.EndMarker);
+                if (_fragment is not { Aborted: true })
+                {
+                    patch.StartMarker.ParentNode?.RemoveChild(patch.StartMarker);
+                    patch.EndMarker?.ParentNode?.RemoveChild(patch.EndMarker);
+                }
+
                 template.ContentPatch = null;
             }
 

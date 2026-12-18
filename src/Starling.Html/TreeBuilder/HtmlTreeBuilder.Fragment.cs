@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Dom;
+using Starling.Html.Sanitization;
+using Starling.Html.Tokenizer;
+
+namespace Starling.Html.TreeBuilder;
+
+/// <summary>HTML §13.2.6.1 "insertion location": a target parent and the
+/// child that new nodes go in front of. A null child appends.</summary>
+internal readonly record struct InsertionLocation(Node Parent, Node? Before);
+
+public sealed partial class HtmlTreeBuilder
+{
+    // Set for the fragment parser of the HTML insertion and streaming methods
+    // (HTML §8.5.2 and §8.5.3), which inserts into its target as it parses.
+    private readonly FragmentParsing? _fragment;
+
+    /// <summary>The state that only a fragment parser with an insertion
+    /// location has.</summary>
+    internal sealed class FragmentParsing
+    {
+        /// <summary>HTML "parser sanitizer configuration".</summary>
+        public required ParserSanitizer? Sanitizer { get; init; }
+
+        /// <summary>True when a script of this parser runs when script inserts
+        /// its fragment. False when the caller of <see cref="PumpFragment"/>
+        /// decides: the element counts as already started.</summary>
+        public required bool ScriptsRunWhenInserted { get; init; }
+
+        /// <summary>HTML "invalid reference child steps". Receives a reference
+        /// child that is no longer a child of its target parent.</summary>
+        public required Action<Node>? InvalidReferenceChild { get; init; }
+
+        /// <summary>HTML "insertion target redirection map".</summary>
+        public Dictionary<Node, InsertionLocation> Redirects { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>HTML "fragment parser abort requested": the parser makes no
+        /// more changes to the DOM.</summary>
+        public bool Aborted { get; set; }
+    }
+
+    private HtmlTreeBuilder(HtmlTokenizer tokenizer, Element fragmentContext, Document fragmentDocument, FragmentParsing fragment)
+        : this(tokenizer, fragmentContext, fragmentDocument, errorCounter: null, scriptingEnabled: false)
+    {
+        _fragment = fragment;
+    }
+
+    /// <summary>HTML §13.4 "initialize an HTML fragment parser": a parser in
+    /// the context of <paramref name="context"/> that inserts the nodes of its
+    /// root at <paramref name="location"/>.</summary>
+    internal static HtmlTreeBuilder ForFragment(HtmlTokenizer tokenizer, Element context, InsertionLocation location,
+        bool allowDeclarativeShadowRoots, FragmentParsing fragment)
+    {
+        if (context.Namespace == HtmlNs)
+        {
+            tokenizer.SetState(InitialTokenizerStateFor(context.LocalName));
+        }
+
+        var document = new Document
+        {
+            AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots,
+            IsFragmentParserDocument = true,
+        };
+        var builder = new HtmlTreeBuilder(tokenizer, context, document, fragment);
+        tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
+
+        var root = document.CreateElement("html");
+        document.AppendChild(root);
+        builder._openElements.Push(root);
+        fragment.Redirects[root] = location;
+        if (context is { Namespace: HtmlNs, LocalName: "template" })
+        {
+            builder._templateInsertionModes.Push(InsertionMode.InTemplate);
+        }
+
+        builder._formElement = FindFormAncestor(context);
+        builder.ResetInsertionModeAppropriately();
+        return builder;
+    }
+
+    /// <summary>
+    /// HTML §13.4 fragment parsing algorithm for the HTML insertion methods
+    /// (HTML §8.5.2). Parses <paramref name="markup"/> in the context of
+    /// <paramref name="contextElement"/> into a new fragment of
+    /// <paramref name="ownerDocument"/>, and allows declarative shadow roots.
+    /// </summary>
+    /// <param name="markup">The markup to parse.</param>
+    /// <param name="contextElement">The parser context element.</param>
+    /// <param name="ownerDocument">The node document of the returned fragment.</param>
+    /// <param name="sanitizer">The configuration that the parser sanitizes
+    /// with as it parses. Null means no sanitization.</param>
+    /// <param name="runScripts">True when the scripts of the fragment run
+    /// when script inserts them into a document.</param>
+    public static DocumentFragment ParseFragmentForInsertion(string markup, Element contextElement,
+        Document ownerDocument, ParserSanitizer? sanitizer, bool runScripts)
+    {
+        ArgumentNullException.ThrowIfNull(markup);
+        ArgumentNullException.ThrowIfNull(contextElement);
+        ArgumentNullException.ThrowIfNull(ownerDocument);
+
+        var tokenizer = new HtmlTokenizer();
+        var result = ownerDocument.CreateDocumentFragment();
+        var builder = ForFragment(tokenizer, contextElement, new InsertionLocation(result, null), allowDeclarativeShadowRoots: true,
+            new FragmentParsing { Sanitizer = sanitizer, ScriptsRunWhenInserted = runScripts, InvalidReferenceChild = null });
+        tokenizer.Feed(markup);
+        tokenizer.EndOfInput();
+        while (builder.PumpFragment() is not null)
+        {
+        }
+
+        return result;
+    }
+
+    /// <summary>HTML "run a fragment parser": processes tokens until the
+    /// tokenizer needs more input, the parser is aborted, or the parser
+    /// reaches the end tag of an HTML <c>script</c>. Returns that script, or
+    /// null. Pending text is flushed.</summary>
+    internal Element? PumpFragment()
+    {
+        var fragment = _fragment ?? throw new InvalidOperationException("Not a fragment parser.");
+        while (!IsFinished && !fragment.Aborted && _tokenizer.ReadToken() is { } token)
+        {
+            _tokenCount++;
+            HandleToken(token);
+            if (token is EndOfFileToken)
+            {
+                IsFinished = true;
+                break;
+            }
+
+            if (_scriptReady is { } script)
+            {
+                _scriptReady = null;
+                FlushText();
+                return script;
+            }
+        }
+
+        FlushText();
+        return null;
+    }
+
+    /// <summary>HTML "abort a fragment parser": no script of the stack of open
+    /// elements runs, and the parser inserts nothing more.</summary>
+    internal void AbortFragment()
+    {
+        if (_fragment is not { } fragment)
+        {
+            return;
+        }
+
+        fragment.Aborted = true;
+        for (var i = 0; i < _openElements.Count; i++)
+        {
+            if (_openElements[i] is { Namespace: HtmlNs, LocalName: "script" } script)
+            {
+                script.ScriptAlreadyStarted = true;
+            }
+        }
+    }
+
+    // HTML "adjusted insertion location".
+    private (Node parent, Node? before) AdjustedInsertionLocation(Node parent, Node? before)
+    {
+        if (before is not null || !_fragment!.Redirects.TryGetValue(parent, out var redirected))
+        {
+            return (parent, before);
+        }
+
+        if (redirected.Before is { } reference && !ReferenceEquals(reference.ParentNode, redirected.Parent))
+        {
+            _fragment.InvalidReferenceChild?.Invoke(reference);
+        }
+
+        return (redirected.Parent, redirected.Before);
+    }
+
+    // True when a node for this location is not inserted: the parser is
+    // aborted, or the reference child left its parent.
+    private bool IsDroppedLocation(Node parent, Node? before) =>
+        _fragment is { } fragment
+        && (fragment.Aborted || (before is not null && !ReferenceEquals(before.ParentNode, parent)));
+
+    private SanitizerAction SanitizerActionFor(Element element) =>
+        _fragment?.Sanitizer?.ActionFor(element.LocalName, element.Namespace) ?? SanitizerAction.Keep;
+
+    // HTML "insert an element at the adjusted insertion location". An element
+    // that the sanitizer removes stays out of the tree and keeps its children.
+    // The children of a replaced element go where the element would have gone.
+    private void InsertSanitizedElement(Element element, Node parent, Node? before, bool alreadySanitized)
+    {
+        if (element.ParentNode is not null || parent is Document { DocumentElement: not null } || IsInclusiveAncestor(element, parent))
+        {
+            return;
+        }
+
+        if (!alreadySanitized)
+        {
+            switch (SanitizerActionFor(element))
+            {
+                case SanitizerAction.ReplaceWithChildren:
+                    _fragment!.Redirects[element] = new InsertionLocation(parent, before);
+                    return;
+                case SanitizerAction.Remove:
+                    return;
+            }
+        }
+
+        if (IsDroppedLocation(parent, before))
+        {
+            return;
+        }
+
+        // The reactions of an insertion into a connected target run before
+        // the next script of the markup.
+        using var reactions = new CustomElementReactionScope(parent);
+        parent.InsertBefore(element, before);
+    }
+
+    // HTML §13.2.6.4.4 "in head", a template start tag, from the creation of
+    // the element. The template insertion mode is already pushed.
+    private void InsertTemplateOfFragmentParser(StartTagToken start)
+    {
+        var fragment = _fragment!;
+        var host = _openElements.Current;
+        var hostIsRoot = ReferenceEquals(host, _openElements[0]);
+        var template = (HtmlTemplateElement)CreateElementForToken(start, HtmlNs);
+        var (parent, before) = AppropriatePlaceForInserting();
+        _openElements.Push(template);
+
+        // A template that the sanitizer does not keep only goes on the stack,
+        // and its contents are dropped with it.
+        if (fragment.Aborted || SanitizerActionFor(template) != SanitizerAction.Keep)
+        {
+            return;
+        }
+
+        // The sanitizer has filtered the attributes, so the element decides.
+        if (ShadowRootModeOf(template.GetAttribute("shadowrootmode")) is { } mode)
+        {
+            // A shadow root on a replaced host, which is never inserted, would be lost.
+            if (_document.AllowDeclarativeShadowRoots && !hostIsRoot && !fragment.Redirects.ContainsKey(host)
+                && TryAttachDeclarativeShadowRoot(host, mode, template) is { } shadow)
+            {
+                template.UseAsTemplateContents(shadow);
+                return;
+            }
+        }
+        else if (template.HasAttribute("for"))
+        {
+            if (before is not null && !ReferenceEquals(before.ParentNode, parent))
+            {
+                return;
+            }
+
+            if (PrepareContentPatching(ContentPatchScope(parent), template))
+            {
+                SwitchTemplateMode(ParserNamespace(template) == HtmlNs ? InsertionMode.InTemplate : InsertionMode.InBody);
+                return;
+            }
+        }
+
+        InsertSanitizedElement(template, parent, before, alreadySanitized: true);
+    }
+
+    // Null when the host has a shadow root or cannot have one.
+    private static ShadowRoot? TryAttachDeclarativeShadowRoot(Element host, ShadowRootMode mode, HtmlTemplateElement template)
+    {
+        if (host.ShadowRoot is not null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return host.AttachShadow(new ShadowRootInit
+            {
+                Mode = mode,
+                DelegatesFocus = template.HasAttribute("shadowrootdelegatesfocus"),
+                SlotAssignment = SlotAssignmentMode.Named,
+                Clonable = template.HasAttribute("shadowrootclonable"),
+                Serializable = template.HasAttribute("shadowrootserializable"),
+            });
+        }
+        catch (DomException)
+        {
+            return null;
+        }
+    }
+
+    // Adoption agency, after the inner loop: lastNode goes to the common ancestor.
+    private void PlaceLastNodeOfAdoptionAgency(Element? lastNode, Node parent, Node? before, List<Element>? pendingRedirects)
+    {
+        if (pendingRedirects is not null)
+        {
+            foreach (var replaced in pendingRedirects)
+            {
+                _fragment!.Redirects[replaced] = new InsertionLocation(parent, before);
+            }
+        }
+
+        if (lastNode is null || IsDroppedLocation(parent, before))
+        {
+            return;
+        }
+
+        lastNode.ParentNode?.RemoveChild(lastNode);
+        if (parent is not Document { DocumentElement: not null } && !IsInclusiveAncestor(lastNode, parent))
+        {
+            parent.InsertBefore(lastNode, before);
+        }
+    }
+
+    // Adoption agency: the new formatting element takes furthestBlock's
+    // children and goes where a child of furthestBlock goes.
+    private void PlaceNewElementOfAdoptionAgency(Element newElement, Element furthestBlock)
+    {
+        var (parent, before) = AdjustedInsertionLocation(furthestBlock, before: null);
+        switch (SanitizerActionFor(newElement))
+        {
+            case SanitizerAction.ReplaceWithChildren:
+                _fragment!.Redirects[newElement] = new InsertionLocation(parent, before);
+                return;
+            case SanitizerAction.Remove:
+                if (!_fragment!.Aborted)
+                {
+                    MoveChildren(furthestBlock, newElement);
+                }
+
+                return;
+        }
+
+        if (IsDroppedLocation(parent, before) || parent is Document { DocumentElement: not null })
+        {
+            return;
+        }
+
+        MoveChildren(furthestBlock, newElement);
+        parent.InsertBefore(newElement, before);
+    }
+
+    // DOM "host-including inclusive ancestor".
+    private static bool IsInclusiveAncestor(Node ancestor, Node node)
+    {
+        for (Node? current = node; current is not null;
+            current = current.ParentNode ?? (current as ShadowRoot)?.Host ?? (current as HtmlTemplateElement.TemplateContents)?.Host)
+        {
+            if (ReferenceEquals(current, ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void InsertSanitizedComment(CommentToken token, Node? overrideParent)
+    {
+        if (_fragment!.Sanitizer is { AllowsComments: false })
+        {
+            return;
+        }
+
+        var (parent, before) = overrideParent is null
+            ? AppropriatePlaceForInserting()
+            : AdjustedInsertionLocation(overrideParent, before: null);
+        if (IsDroppedLocation(parent, before))
+        {
+            return;
+        }
+
+        parent.InsertBefore(_document.CreateComment(token.Data), before);
+    }
+
+    private void InsertSanitizedProcessingInstruction(ProcessingInstructionToken token, Node? overrideParent)
+    {
+        if (_fragment!.Sanitizer is { } sanitizer && !sanitizer.AllowsProcessingInstruction(token.Target))
+        {
+            return;
+        }
+
+        var (parent, before) = overrideParent is null
+            ? AppropriatePlaceForInserting()
+            : AdjustedInsertionLocation(overrideParent, before: null);
+        if (IsDroppedLocation(parent, before))
+        {
+            return;
+        }
+
+        parent.InsertBefore(_document.CreateProcessingInstruction(token.Target, token.Data), before);
+    }
+}

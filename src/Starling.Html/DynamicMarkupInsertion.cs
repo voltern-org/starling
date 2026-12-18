@@ -43,6 +43,12 @@ public sealed class DynamicMarkupScriptHost
     /// found, or null for a script-created parser.</summary>
     public required Action<Element, Element?> QueueDeferredScript { get; init; }
 
+    /// <summary>HTML §13.2.7 "the end" for a fragment parser of the HTML
+    /// streaming methods: runs the scripts that
+    /// <see cref="QueueDeferredScript"/> received without a page parser
+    /// script, in order, each once it is ready.</summary>
+    public required Action RunStreamedDeferredScripts { get; init; }
+
     /// <summary>Prepares a parser-inserted import map.</summary>
     public required Action<Element> PrepareImportMap { get; init; }
 

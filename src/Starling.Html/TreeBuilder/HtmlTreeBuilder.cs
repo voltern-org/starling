@@ -435,6 +435,12 @@ public sealed partial class HtmlTreeBuilder
             : _document.CreateElementNS(@namespace, token.Name);
         foreach (var attr in token.Attributes)
         {
+            if (_fragment?.Sanitizer is { } sanitizer
+                && !sanitizer.AllowsAttribute(attr.Name, attributeNamespace: null, attr.Value, token.Name, @namespace))
+            {
+                continue;
+            }
+
             if (attr.Name == "is" && element.IsValue is null)
             {
                 element.SetIsValue(attr.Value);
@@ -459,7 +465,7 @@ public sealed partial class HtmlTreeBuilder
 
             // A parser-inserted script runs when its end tag is parsed, never on
             // connection (HTML §4.12.1.1).
-            if (_dynamic is not null)
+            if (_dynamic is not null || _fragment is { ScriptsRunWhenInserted: false })
             {
                 element.ScriptAlreadyStarted = true;
             }
@@ -532,7 +538,7 @@ public sealed partial class HtmlTreeBuilder
             before = anchor;
         }
 
-        return (parent, before);
+        return _fragment is null ? (parent, before) : AdjustedInsertionLocation(parent, before);
     }
 
     private static bool IsFosterParentTarget(Element e)
@@ -549,6 +555,12 @@ public sealed partial class HtmlTreeBuilder
     private void InsertElementAtAppropriatePlace(Element element)
     {
         var (parent, before) = AppropriatePlaceForInserting();
+        if (_fragment is not null)
+        {
+            InsertSanitizedElement(element, parent, before, alreadySanitized: false);
+            return;
+        }
+
         if (_dynamic is null || !MayRunCustomElementConstructor(element))
         {
             parent.InsertBefore(element, before);
@@ -591,7 +603,7 @@ public sealed partial class HtmlTreeBuilder
     {
         var (parent, before) = AppropriatePlaceForInserting();
         // Never create a text node directly under the Document.
-        if (parent is Document)
+        if (parent is Document || IsDroppedLocation(parent, before))
         {
             return null;
         }
@@ -618,6 +630,10 @@ public sealed partial class HtmlTreeBuilder
         _pending.Clear();
         _pendingParent = null;
         _pendingBefore = null;
+        if (IsDroppedLocation(parent, before))
+        {
+            return;
+        }
 
         var prevNode = before is null ? parent.LastChild : before.PreviousSibling;
         if (prevNode is Text t)
@@ -632,6 +648,12 @@ public sealed partial class HtmlTreeBuilder
 
     private void InsertComment(CommentToken token, Node? overrideParent = null)
     {
+        if (_fragment is not null)
+        {
+            InsertSanitizedComment(token, overrideParent);
+            return;
+        }
+
         if (overrideParent is not null)
         {
             overrideParent.AppendChild(_document.CreateComment(token.Data));
@@ -645,6 +667,12 @@ public sealed partial class HtmlTreeBuilder
     /// <paramref name="overrideParent"/> receives the node as its last child.</summary>
     private void InsertProcessingInstruction(ProcessingInstructionToken token, Node? overrideParent = null)
     {
+        if (_fragment is not null)
+        {
+            InsertSanitizedProcessingInstruction(token, overrideParent);
+            return;
+        }
+
         var instruction = _document.CreateProcessingInstruction(token.Target, token.Data);
         if (overrideParent is not null)
         {

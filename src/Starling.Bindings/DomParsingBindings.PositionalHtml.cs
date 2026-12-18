@@ -1,24 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
-using Starling.Dom.Editing;
 using Starling.Dom.Svg;
 using Starling.Html.TreeBuilder;
-using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings;
 
 internal static partial class DomParsingBindings
 {
-    private enum Position { Unknown, Append, Prepend, Before, After, Replace }
+    private enum Position { Unknown, Append, Prepend, Before, After, Replace, Set }
 
-    private static readonly string[] UnsupportedFilters =
+    private delegate JsValue HtmlMethod(Node node, Position position, string? sink, JsValue[] args);
+
+    private static readonly (string Name, Position Position)[] InsertionMethods =
     [
-        "attributes", "comments", "dataAttributes", "elements", "javascriptURLs", "processingInstructions",
-        "removeAttributes", "removeProcessingInstructions", "replaceWithChildrenElements",
+        ("appendHTML", Position.Append), ("prependHTML", Position.Prepend), ("beforeHTML", Position.Before),
+        ("afterHTML", Position.After), ("replaceWithHTML", Position.Replace),
     ];
 
-    internal static void InstallPositionalHtml(JsRealm realm)
+    /// <summary>HTML §8.5.2 the HTML insertion methods that take a position.</summary>
+    internal static void InstallPositionalHtml(JsRealm realm) =>
+        InstallHtmlMethods(realm, InsertionMethods, requiredArguments: 1, (node, position, sink, args) =>
+        {
+            InsertHtml(realm, node, position, sink, args);
+            return JsValue.Undefined;
+        });
+
+    // Each method has a safe form and an Unsafe form, which is a Trusted Types
+    // sink. The methods of NonDocumentTypeChildNode use the sink name "Node".
+    private static void InstallHtmlMethods(JsRealm realm, (string Name, Position Position)[] methods, int requiredArguments, HtmlMethod method)
     {
         Install<Element>("Element");
         Install<ShadowRoot>("ShadowRoot");
@@ -27,32 +37,24 @@ internal static partial class DomParsingBindings
         void Install<T>(string iface) where T : Node
         {
             var prototype = IdlInterfaces.ExistingPrototype(realm, iface);
-            if (typeof(T) != typeof(CharacterData))
+            foreach (var (name, position) in methods)
             {
-                Pair("appendHTML", Position.Append, iface);
-                Pair("prependHTML", Position.Prepend, iface);
-            }
+                var onChildNode = position is Position.Before or Position.After or Position.Replace;
+                if (onChildNode ? typeof(T) == typeof(ShadowRoot) : typeof(T) == typeof(CharacterData))
+                {
+                    continue;
+                }
 
-            if (typeof(T) != typeof(ShadowRoot))
-            {
-                Pair("beforeHTML", Position.Before, "Node");
-                Pair("afterHTML", Position.After, "Node");
-                Pair("replaceWithHTML", Position.Replace, "Node");
-            }
-
-            void Pair(string name, Position position, string sinkInterface)
-            {
                 Register(name, null);
-                Register(name + "Unsafe", $"{sinkInterface} {name}Unsafe");
+                Register(name + "Unsafe", $"{(onChildNode ? "Node" : iface)} {name}Unsafe");
 
                 void Register(string operation, string? sink)
                 {
-                    IdlInterfaces.Operation(realm, prototype, operation, 1, (receiver, args) =>
+                    IdlInterfaces.Operation(realm, prototype, operation, requiredArguments, (receiver, args) =>
                     {
                         var node = IdlMarshal.Receiver<T>(realm, receiver, iface, operation);
-                        IdlMarshal.RequireArguments(realm, args, 1, iface, operation);
-                        InsertHtml(realm, node, position, sink, args);
-                        return JsValue.Undefined;
+                        IdlMarshal.RequireArguments(realm, args, requiredArguments, iface, operation);
+                        return method(node, position, sink, args);
                     });
                 }
             }
@@ -62,31 +64,24 @@ internal static partial class DomParsingBindings
     // HTML §8.5.2: convert both arguments before policy callbacks, which can move the receiver.
     private static void InsertHtml(JsRealm realm, Node node, Position position, string? sink, JsValue[] args)
     {
-        var input = sink is null ? SinkInput.Of(IdlMarshal.ToDomString(realm, args[0])) : TrustedTypeSinks.ToHtmlInput(realm, args[0]);
-        var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), sink is null ? "SetHTMLOptions" : "SetHTMLUnsafeOptions");
-        var runScripts = sink is not null && JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, options, "runScripts"));
-        var sanitizer = IdlMarshal.DictionaryMember(realm, options, "sanitizer");
-        var remove = RemovedElements(realm, sanitizer);
-        var html = sink is not null && input.Trusted is null
-            ? TrustedTypeSinks.Compliant(realm, TrustedTypeKind.Html, input.Text, sink)
-            : input.Text;
+        var safe = sink is null;
+        var html = safe ? IdlMarshal.ToDomString(realm, args[0]) : null;
+        var input = safe ? default : TrustedTypeSinks.ToHtmlInput(realm, args[0]);
+        HtmlParserOptions options = safe
+            ? HtmlParserOptions.FromSafe(realm, IdlMarshal.Argument(args, 1))
+            : HtmlParserOptions.FromUnsafe(realm, IdlMarshal.Argument(args, 1));
+        if (sink is not null)
+        {
+            (html, options) = TrustedParserOptions.CompliantInput(realm, input, options, sink);
+        }
 
-        var parent = position is Position.Append or Position.Prepend
-            ? node is HtmlTemplateElement template ? template.Content : node
-            : node.ParentNode;
-        if (parent is null)
+        if (InsertionParent(node, position) is not { } parent)
         {
             return;
         }
 
-        var context = parent switch
-        {
-            ShadowRoot shadow => shadow.Host,
-            HtmlTemplateElement.TemplateContents contents => contents.Host,
-            Element element and not HtmlTemplateElement and not { Namespace: Element.HtmlNamespace, LocalName: "html" } => element,
-            _ => throw DomException.Create("HierarchyRequestError", "The parent does not support positional HTML insertion."),
-        };
-        if (sink is null && context is { Namespace: Element.HtmlNamespace or SvgElement.SvgNamespace, LocalName: "script" })
+        var context = ParserContext(parent, position);
+        if (safe && IsScript(context))
         {
             return;
         }
@@ -98,37 +93,10 @@ internal static partial class DomParsingBindings
             Position.After => node.NextSibling,
             _ => node,
         };
+        var sanitizer = options.ParserSanitizer(realm, safe);
         using var reactions = new CustomElementReactionScope(parent);
-        // The filters below run after the parser. A template they remove must not patch the fragment first.
-        var sanitizes = sink is null || (!sanitizer.IsUndefined && !sanitizer.IsObject);
-        var removesTemplates = sanitizes || remove?.Contains((Element.HtmlNamespace, "template")) == true;
-
-        // A declarative root can attach directly to the live context before a post-parse filter sees it.
-        var fragment = HtmlTreeBuilder.ParseFragment(html, context, parent.OwnerDocument ?? new Document(),
-            scriptingEnabled: false, allowDeclarativeShadowRoots: sink is not null && sanitizer.IsUndefined,
-            allowContentPatching: !removesTemplates);
-        if (remove is not null)
-        {
-            FilterChildren(fragment, remove);
-        }
-
-        if (sanitizes)
-        {
-            PasteSanitizer.Sanitize(fragment);
-        }
-
-        // Without trusted parser options, never authorize script execution under enforcement.
-        if (!runScripts || TrustedTypeSinks.FactoryOf(realm)?.RequiresTrustedTypes(includeReportOnly: false) == true)
-        {
-            foreach (var descendant in fragment.ShadowIncludingDescendants())
-            {
-                if (descendant is Element { LocalName: "script" } script)
-                {
-                    script.ScriptAlreadyStarted = true;
-                }
-            }
-        }
-
+        var fragment = HtmlTreeBuilder.ParseFragmentForInsertion(html!, context, parent.OwnerDocument ?? new Document(),
+            sanitizer, runScripts: !safe && options.RunsScripts);
         if (position == Position.Replace)
         {
             parent.ReplaceChild(fragment, node);
@@ -139,64 +107,29 @@ internal static partial class DomParsingBindings
         }
     }
 
-    private static HashSet<(string Namespace, string Name)>? RemovedElements(JsRealm realm, JsValue sanitizer)
+    // HTML "target for HTML insertion" of a container method, and the parent
+    // of the receiver of a child node method. Null when the receiver has no parent.
+    private static Node? InsertionParent(Node node, Position position) =>
+        position is Position.Before or Position.After or Position.Replace ? node.ParentNode
+        : node is HtmlTemplateElement template ? template.Content
+        : node;
+
+    // HTML "parser context element" of a valid target. Only a method that
+    // replaces all children takes an html element: a fragment parsed in the
+    // context of html always has a head and a body.
+    private static Element ParserContext(Node parent, Position position) => parent switch
     {
-        if (!sanitizer.IsObject)
-        {
-            if (!sanitizer.IsUndefined && IdlMarshal.ToDomString(realm, sanitizer) != "default")
-            {
-                throw new JsThrow(realm.NewTypeError("Invalid sanitizer preset."));
-            }
+        ShadowRoot shadow => shadow.Host,
+        HtmlTemplateElement.TemplateContents contents => contents.Host,
+        HtmlTemplateElement => throw InvalidParent(),
+        Element { Namespace: Element.HtmlNamespace, LocalName: "html" } html => position == Position.Set ? html : throw InvalidParent(),
+        Element element => element,
+        _ => throw InvalidParent(),
+    };
 
-            return null;
-        }
+    private static DomException InvalidParent() =>
+        DomException.Create("HierarchyRequestError", "The parent does not support HTML insertion.");
 
-        var config = sanitizer.AsObject;
-        // Never silently discard a requested restriction on an unsafe sink.
-        foreach (var member in UnsupportedFilters)
-        {
-            if (!IdlMarshal.DictionaryMember(realm, config, member).IsUndefined)
-            {
-                throw new JsThrow(realm.NewTypeError($"Unsupported sanitizer option '{member}'."));
-            }
-        }
-
-        var names = IdlMarshal.DictionaryMember(realm, config, "removeElements");
-        if (names.IsUndefined)
-        {
-            return null;
-        }
-
-        var elements = IdlMarshal.ToSequence(realm, names, value =>
-        {
-            if (!value.IsObject)
-            {
-                return (Element.HtmlNamespace, IdlMarshal.ToDomString(realm, value));
-            }
-
-            var name = IdlMarshal.ToDomString(realm, IdlMarshal.RequiredMember(realm, value.AsObject, "SanitizerElementNamespace", "name"));
-            var ns = IdlMarshal.DictionaryMember(realm, value.AsObject, "namespace");
-            return (ns.IsUndefined ? Element.HtmlNamespace : ns.IsNull ? "" : IdlMarshal.ToDomString(realm, ns), name);
-        });
-        return [.. elements];
-    }
-
-    private static void FilterChildren(Node parent, HashSet<(string Namespace, string Name)> remove)
-    {
-        var child = parent.FirstChild;
-        while (child is not null)
-        {
-            var next = child.NextSibling;
-            if (child is Element element && remove.Contains((element.Namespace, element.LocalName)))
-            {
-                parent.RemoveChild(child);
-            }
-            else if (child is Element)
-            {
-                FilterChildren(child is HtmlTemplateElement template ? template.Content : child, remove);
-            }
-
-            child = next;
-        }
-    }
+    private static bool IsScript(Element context) =>
+        context is { Namespace: Element.HtmlNamespace or SvgElement.SvgNamespace, LocalName: "script" };
 }

@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using Starling.Dom;
+using Starling.Html.Sanitization;
 
 namespace Starling.Html.TreeBuilder;
 
@@ -146,8 +147,33 @@ public sealed partial class HtmlTreeBuilder
             var bookmark = _activeFormatting.IndexOf(formattingElement);
 
             var node = furthestBlock;
-            var lastNode = furthestBlock;
+            Element? lastNode = furthestBlock;
             var nodeIndex = _openElements.IndexOf(node);
+
+            // Elements that the sanitizer replaces with their children are not
+            // in the tree. Their redirection follows the next element that is.
+            List<Element>? pendingRedirects = null;
+            if (_fragment is not null)
+            {
+                var furthestAction = SanitizerActionFor(furthestBlock);
+                if (furthestAction != SanitizerAction.Keep)
+                {
+                    lastNode = null;
+                }
+
+                if (furthestAction == SanitizerAction.ReplaceWithChildren)
+                {
+                    pendingRedirects = [furthestBlock];
+                }
+
+                var (initialParent, initialBefore) = AppropriatePlaceForInserting(commonAncestor, forceFoster: true);
+                if (IsDroppedLocation(initialParent, initialBefore))
+                {
+                    lastNode = null;
+                }
+            }
+
+            var bookmarkMoved = false;
 
             var inner = 0;
             while (true)
@@ -194,31 +220,67 @@ public sealed partial class HtmlTreeBuilder
                 node = clone;
                 nodeIndex = stackIdx;
 
-                if (lastNode == furthestBlock)
+                if (!bookmarkMoved)
                 {
                     bookmark = afeIndex + 1;
+                    bookmarkMoved = true;
                 }
 
-                node.AppendChild(lastNode);
-                lastNode = node;
+                var nodeAction = SanitizerActionFor(node);
+                if (nodeAction != SanitizerAction.ReplaceWithChildren && pendingRedirects is { Count: > 0 })
+                {
+                    foreach (var replaced in pendingRedirects)
+                    {
+                        _fragment!.Redirects[replaced] = new InsertionLocation(node, null);
+                    }
+
+                    pendingRedirects.Clear();
+                }
+
+                switch (nodeAction)
+                {
+                    case SanitizerAction.ReplaceWithChildren:
+                        (pendingRedirects ??= []).Add(node);
+                        break;
+                    case SanitizerAction.Remove:
+                        lastNode?.ParentNode?.RemoveChild(lastNode);
+                        lastNode = null;
+                        break;
+                    default:
+                        if (lastNode is not null)
+                        {
+                            node.AppendChild(lastNode);
+                        }
+
+                        lastNode = node;
+                        break;
+                }
             }
 
             // Step: place lastNode into the common ancestor (foster-parented when
             // the common ancestor is a table-context element).
             var (parent, before) = AppropriatePlaceForInserting(commonAncestor, forceFoster: true);
-            parent.InsertBefore(lastNode, before);
+            if (_fragment is null)
+            {
+                parent.InsertBefore(lastNode!, before);
+            }
+            else
+            {
+                PlaceLastNodeOfAdoptionAgency(lastNode, parent, before, pendingRedirects);
+            }
 
             // Create a new element for the formatting element, move furthestBlock's
             // children into it, then append it to furthestBlock.
             var newElement = CloneElement(formattingElement);
-            var fbChild = furthestBlock.FirstChild;
-            while (fbChild is not null)
+            if (_fragment is null)
             {
-                var next = fbChild.NextSibling;
-                newElement.AppendChild(fbChild);
-                fbChild = next;
+                MoveChildren(furthestBlock, newElement);
+                furthestBlock.AppendChild(newElement);
             }
-            furthestBlock.AppendChild(newElement);
+            else
+            {
+                PlaceNewElementOfAdoptionAgency(newElement, furthestBlock);
+            }
 
             // Update the AFE list: remove the old FE entry, insert the new one at bookmark.
             var oldAfe = _activeFormatting.IndexOf(formattingElement);
@@ -246,6 +308,27 @@ public sealed partial class HtmlTreeBuilder
             _openElements.Remove(formattingElement);
             var fbIdx = _openElements.IndexOf(furthestBlock);
             _openElements.InsertAt(fbIdx + 1, newElement);
+
+            // Replaced elements below furthestBlock now have newElement above them.
+            if (_fragment is { } fragment)
+            {
+                for (var below = fbIdx + 2; below < _openElements.Count && fragment.Redirects.ContainsKey(_openElements[below]); below++)
+                {
+                    var (belowParent, belowBefore) = AdjustedInsertionLocation(newElement, before: null);
+                    fragment.Redirects[_openElements[below]] = new InsertionLocation(belowParent, belowBefore);
+                }
+            }
+        }
+    }
+
+    private static void MoveChildren(Node from, Node to)
+    {
+        var child = from.FirstChild;
+        while (child is not null)
+        {
+            var next = child.NextSibling;
+            to.AppendChild(child);
+            child = next;
         }
     }
 }

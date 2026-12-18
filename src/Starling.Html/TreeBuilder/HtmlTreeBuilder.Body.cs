@@ -576,7 +576,7 @@ public sealed partial class HtmlTreeBuilder
                 {
                     // Trusted Types: the parser's text is the script's trusted text.
                     ScriptTextSlot.Set(popped, popped.ChildText);
-                    if (_dynamic is not null)
+                    if (_dynamic is not null || _fragment is not null)
                     {
                         _scriptReady = popped;
                     }

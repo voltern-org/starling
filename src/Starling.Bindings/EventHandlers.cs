@@ -43,6 +43,7 @@ internal static class EventHandlers
         public required HashSet<string> WindowReflecting;
         public required HashSet<string> Svg;
         public required HashSet<string> MathMl;
+        public string[]? ContentAttributes;
     }
 
     private static readonly ConditionalWeakTable<EventTarget, Dictionary<string, Handler>> Handlers = new();
@@ -90,6 +91,22 @@ internal static class EventHandlers
             _ => null,
         };
         return known?.Contains(type) == true || (elementNamespace == Element.HtmlNamespace && names.Media.Contains(type));
+    }
+
+    /// <summary>The local name of every event handler content attribute of
+    /// <paramref name="realm"/>, in any namespace.</summary>
+    internal static IReadOnlyCollection<string> ContentAttributeNames(JsRealm realm)
+    {
+        if (!Names.TryGetValue(realm, out var names))
+        {
+            return [];
+        }
+
+        return names.ContentAttributes ??=
+        [
+            .. new[] { names.Html, names.Media, names.WindowReflecting, names.Svg, names.MathMl }
+                .SelectMany(static types => types).Distinct(StringComparer.Ordinal).Select(static type => "on" + type),
+        ];
     }
 
     private static HashSet<string> HandlerTypes(JsRealm realm, string interfaceName)

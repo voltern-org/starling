@@ -14,17 +14,34 @@ internal static partial class TrustedTypesBindings
         var callbacks = new Dictionary<TrustedTypeKind, TrustedTypeCallback>();
         // Web IDL §3.2.17: members in lexicographical order.
         AddCallback(realm, options, "createHTML", TrustedTypeKind.Html, callbacks);
+        var createParserOptions = IdlMarshal.DictionaryMember(realm, options, "createParserOptions");
+        if (!createParserOptions.IsUndefined && !AbstractOperations.IsCallable(createParserOptions))
+        {
+            throw new JsThrow(realm.NewTypeError(
+                "Failed to read the 'createParserOptions' property from 'TrustedTypePolicyOptions': The provided value is not a function."));
+        }
+
         AddCallback(realm, options, "createScript", TrustedTypeKind.Script, callbacks);
         AddCallback(realm, options, "createScriptURL", TrustedTypeKind.ScriptUrl, callbacks);
         return self.CreatePolicy(name, callbacks) switch
         {
-            TrustedTypePolicyCreation.Created created => IdlInterfaces.Wrap(realm, created.Policy),
+            TrustedTypePolicyCreation.Created created => IdlInterfaces.Wrap(realm, WithParserOptions(created.Policy, createParserOptions)),
             TrustedTypePolicyCreation.BlockedByCsp => throw new JsThrow(realm.NewTypeError(
                 $"Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy \"{name}\" disallowed.")),
             TrustedTypePolicyCreation.DuplicateDefault => throw new JsThrow(realm.NewTypeError(
                 "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy \"default\" already exists.")),
             _ => throw new System.Diagnostics.UnreachableException(),
         };
+    }
+
+    private static TrustedTypePolicy WithParserOptions(TrustedTypePolicy policy, JsValue createParserOptions)
+    {
+        if (createParserOptions.IsObject)
+        {
+            TrustedParserOptions.SetCallback(policy, createParserOptions.AsObject);
+        }
+
+        return policy;
     }
 
     private static void AddCallback(JsRealm realm, JsObject? options, string member, TrustedTypeKind kind,

@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using Starling.Dom;
+using Starling.Html.Sanitization;
 using Starling.Html.Tokenizer;
 
 namespace Starling.Html.TreeBuilder;
@@ -180,20 +181,25 @@ public sealed partial class HtmlTreeBuilder
         var element = _document.CreateElementNS(@namespace, localName);
         foreach (var attr in token.Attributes)
         {
-            ApplyForeignAttribute(element, @namespace, attr);
+            ApplyForeignAttribute(element, @namespace, attr, _fragment?.Sanitizer);
         }
 
         InsertElementAtAppropriatePlace(element);
         _openElements.Push(element);
     }
 
-    private static void ApplyForeignAttribute(Element element, string @namespace, HtmlAttribute attr)
+    private static void ApplyForeignAttribute(Element element, string @namespace, HtmlAttribute attr, ParserSanitizer? sanitizer)
     {
         // §13.2.6.5 adjust foreign attributes: a handful map into the xlink/xml/
         // xmlns namespaces with a prefixed qualified name.
         if (ForeignAttrNamespaces.TryGetValue(attr.Name, out var mapped))
         {
-            element.SetAttributeNS(mapped.ns, mapped.qualified, attr.Value);
+            var local = mapped.qualified[(mapped.qualified.IndexOf(':') + 1)..];
+            if (sanitizer?.AllowsAttribute(local, mapped.ns, attr.Value, element.LocalName, @namespace) != false)
+            {
+                element.SetAttributeNS(mapped.ns, mapped.qualified, attr.Value);
+            }
+
             return;
         }
 
@@ -205,6 +211,11 @@ public sealed partial class HtmlTreeBuilder
         else if (@namespace == SvgNs && SvgAttrNames.TryGetValue(name, out var svgName))
         {
             name = svgName;
+        }
+
+        if (sanitizer?.AllowsAttribute(name, attributeNamespace: null, attr.Value, element.LocalName, @namespace) == false)
+        {
+            return;
         }
 
         if (name == attr.Name)

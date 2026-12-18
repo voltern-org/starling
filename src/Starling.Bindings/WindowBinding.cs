@@ -358,7 +358,10 @@ public static class WindowBinding
         SvgBindings.Install(realm);
         DomParsingBindings.Install(realm);
         DomParsingBindings.InstallParseHtmlUnsafe(realm);
+        SanitizerBindings.Install(realm);
+        TrustedParserOptions.Install(realm);
         DomParsingBindings.InstallPositionalHtml(realm);
+        DomParsingBindings.InstallStreamHtml(realm);
         CssomBindings.InstallDeferringStyleAttributes(realm);
         CanvasBindings.Install(realm, options.CanvasHost);
         MediaCaptureBinding.Install(realm, state.MediaCapture);

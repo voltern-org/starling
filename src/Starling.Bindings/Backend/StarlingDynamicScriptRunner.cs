@@ -62,8 +62,10 @@ internal sealed class StarlingDynamicScriptRunner
     // A null entry is a script that does not run.
     private readonly Dictionary<Element, PreparedScript?> _parsingBlocking = [];
 
-    // A parser paused until its parsing-blocking script arrives, and the step that resumes it.
-    private (PreparedScript Script, Action Resume)? _blockedParser;
+    // Each parser paused until its parsing-blocking script arrives, and the
+    // step that resumes it. The page parser and every HTML stream can wait at
+    // the same time.
+    private readonly List<(PreparedScript Script, Action Resume)> _blockedParsers = [];
 
     // Module scripts whose document load waits for them, each with the step that continues the load.
     private readonly List<(PreparedScript.Module Script, Action Then)> _loadWaits = [];
@@ -109,7 +111,7 @@ internal sealed class StarlingDynamicScriptRunner
     /// instead and do not count.</summary>
     public bool HasPending =>
         _unprepared.Count > 0 || _inOrder.Count > 0 || _asSoonAsPossible.Count > 0 || _afterParsingDone is not null
-        || _blockedParser is not null || _loadWaits.Count > 0 || _fetchWaits.Count > 0;
+        || _blockedParsers.Count > 0 || _loadWaits.Count > 0 || _fetchWaits.Count > 0;
 
     /// <summary>Queue a script-inserted external classic script or module
     /// script that the session has marked started. Its async state, read when
@@ -137,6 +139,18 @@ internal sealed class StarlingDynamicScriptRunner
         }
 
         then();
+    }
+
+    /// <summary>HTML §13.2.7 "the end" for a fragment parser of the HTML
+    /// streaming methods: run its deferred scripts in order, each once ready.
+    /// A script-created parser that is finishing keeps its own completion.</summary>
+    public void RunStreamedDeferred()
+    {
+        PrepareStarted();
+        if (_afterParsing.Exists(static entry => entry.Writer is null))
+        {
+            _afterParsingDone ??= static () => { };
+        }
     }
 
     /// <summary>Run, in order and each once its fetch finishes, the deferred
@@ -178,7 +192,11 @@ internal sealed class StarlingDynamicScriptRunner
             return true;
         }
 
-        _blockedParser = (prepared, resume);
+        if (!_blockedParsers.Exists(blocked => ReferenceEquals(blocked.Script, prepared)))
+        {
+            _blockedParsers.Add((prepared, resume));
+        }
+
         return false;
     }
 
@@ -198,7 +216,7 @@ internal sealed class StarlingDynamicScriptRunner
 
     /// <summary>True when <see cref="RunReady"/> would run or prepare a script now.</summary>
     public bool HasRunnable =>
-        _unprepared.Count > 0 || HasReady || _modules.HasCompletedFetches || _blockedParser is { Script.IsReady: true }
+        _unprepared.Count > 0 || HasReady || _modules.HasCompletedFetches || _blockedParsers.Exists(static blocked => blocked.Script.IsReady)
         || _loadWaits.Exists(static wait => wait.Script.IsReady) || _fetchWaits.Exists(static wait => wait.Fetch.IsCompleted);
 
     // The work a finished fetch makes ready runs in the next pump, which the host runs when told.
@@ -247,10 +265,11 @@ internal sealed class StarlingDynamicScriptRunner
     {
         PrepareStarted();
         var ran = RunModuleFetches();
-        if (_blockedParser is { Script.IsReady: true } blocked)
+        while (_blockedParsers.FindIndex(static blocked => blocked.Script.IsReady) is var blockedIndex and >= 0)
         {
-            _blockedParser = null;
-            blocked.Resume();
+            var resume = _blockedParsers[blockedIndex].Resume;
+            _blockedParsers.RemoveAt(blockedIndex);
+            resume();
             ran = true;
         }
 
@@ -332,9 +351,9 @@ internal sealed class StarlingDynamicScriptRunner
             AddInFlight(ref fetches, script);
         }
 
-        if (_blockedParser is { } blocked)
+        foreach (var (script, _) in _blockedParsers)
         {
-            AddInFlight(ref fetches, blocked.Script);
+            AddInFlight(ref fetches, script);
         }
 
         foreach (var (fetch, _) in _fetchWaits)
@@ -371,7 +390,7 @@ internal sealed class StarlingDynamicScriptRunner
         _modules.HasFetchesInFlight || _modules.HasCompletedFetches
         || _inOrder.Any(static script => !script.IsReady) || _asSoonAsPossible.Exists(static script => !script.IsReady)
         || _afterParsing.Exists(static entry => !entry.Script.IsReady)
-        || _blockedParser is { Script.IsReady: false }
+        || _blockedParsers.Exists(static blocked => !blocked.Script.IsReady)
         || _loadWaits.Exists(static wait => !wait.Script.IsReady)
         || _fetchWaits.Exists(static wait => !wait.Fetch.IsCompleted);
 

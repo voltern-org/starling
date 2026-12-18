@@ -134,7 +134,11 @@ public sealed partial class HtmlTreeBuilder
                 _framesetOk = false;
                 _mode = InsertionMode.InTemplate;
                 _templateInsertionModes.Push(InsertionMode.InTemplate);
-                if (!TryInsertDeclarativeShadowRoot(start) && !TryStartContentPatch(start))
+                if (_fragment is not null)
+                {
+                    InsertTemplateOfFragmentParser(start);
+                }
+                else if (!TryInsertDeclarativeShadowRoot(start) && !TryStartContentPatch(start))
                 {
                     InsertHtmlElement(start);
                 }
@@ -321,16 +325,21 @@ public sealed partial class HtmlTreeBuilder
         {
             if (attribute.Name == "shadowrootmode")
             {
-                if (attribute.Value.Equals("open", StringComparison.OrdinalIgnoreCase))
-                {
-                    return ShadowRootMode.Open;
-                }
-
-                return attribute.Value.Equals("closed", StringComparison.OrdinalIgnoreCase) ? ShadowRootMode.Closed : null;
+                return ShadowRootModeOf(attribute.Value);
             }
         }
 
         return null;
+    }
+
+    private static ShadowRootMode? ShadowRootModeOf(string? value)
+    {
+        if ("open".Equals(value, StringComparison.OrdinalIgnoreCase))
+        {
+            return ShadowRootMode.Open;
+        }
+
+        return "closed".Equals(value, StringComparison.OrdinalIgnoreCase) ? ShadowRootMode.Closed : null;
     }
 
     private static bool HasAttribute(StartTagToken start, string name)

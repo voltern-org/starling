@@ -516,6 +516,7 @@ internal sealed class StarlingScriptSession : IScriptSession
                 _dynamicRunner.StartParserDeferred(script, writer);
             }
         },
+        RunStreamedDeferredScripts = _dynamicRunner.RunStreamedDeferred,
         PrepareImportMap = script =>
         {
             if (!_scriptingDisabled)
