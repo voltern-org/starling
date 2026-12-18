@@ -82,6 +82,7 @@ public static partial class PropertyRegistry
     private static readonly PropertyId[] s_all = Enum.GetValues<PropertyId>();
     private static readonly bool[] Inherited = InheritanceTable(
     [
+        PropertyId.InterpolateSize,
         PropertyId.Color,
         PropertyId.FontFamily,
         PropertyId.FontSize,
@@ -324,6 +325,7 @@ public static partial class PropertyRegistry
             PropertyId.Width or PropertyId.Height => new CssKeyword("auto"),
             PropertyId.MinWidth or PropertyId.MinHeight => new CssKeyword("auto"),
             PropertyId.MaxWidth or PropertyId.MaxHeight => new CssKeyword("none"),
+            PropertyId.InterpolateSize => new CssKeyword("numeric-only"),
             PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft => CssLength.Zero,
             PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom or PropertyId.PaddingLeft => CssLength.Zero,
             PropertyId.BoxSizing => new CssKeyword("content-box"),

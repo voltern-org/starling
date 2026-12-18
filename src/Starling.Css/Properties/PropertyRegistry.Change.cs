@@ -121,7 +121,7 @@ public static partial class PropertyRegistry
         or PropertyId.AnimationComposition or PropertyId.AnimationTimeline or PropertyId.AnimationRangeStart
         or PropertyId.AnimationRangeEnd or PropertyId.ScrollTimelineName or PropertyId.ScrollTimelineAxis
         or PropertyId.ViewTimelineName or PropertyId.ViewTimelineAxis or PropertyId.ViewTimelineInset
-        or PropertyId.TimelineScope
+        or PropertyId.TimelineScope or PropertyId.InterpolateSize
             => PropertyChange.None,
     };
 #pragma warning restore CS8524

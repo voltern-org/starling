@@ -70,6 +70,11 @@ public static partial class Interpolator
     /// </summary>
     public static CssValue Interpolate(PropertyId property, CssValue from, CssValue to, double progress)
     {
+        if ((from is CssCalcSize || to is CssCalcSize) && IsSize(property))
+        {
+            return CombineSizes(from, to, progress) ?? Discrete(from, to, progress);
+        }
+
         if (property is PropertyId.Filter or PropertyId.BackdropFilter)
         {
             return InterpolateFilters(from, to, progress) ?? Discrete(from, to, progress);
@@ -209,6 +214,7 @@ public static partial class Interpolator
             PropertyId.Translate => TransformInterpolation.AddTranslate(underlying, value),
             PropertyId.Scale => TransformInterpolation.CombineScale(underlying, value, accumulate: false),
             PropertyId.Rotate => TransformInterpolation.AddRotate(underlying, value),
+            _ when IsSize(property) && (underlying is CssCalcSize || value is CssCalcSize) => CombineSizes(underlying, value, null),
             _ => Sum(underlying, value),
         };
         return combined ?? value;
@@ -228,6 +234,7 @@ public static partial class Interpolator
             PropertyId.Translate => TransformInterpolation.AddTranslate(underlying, value),
             PropertyId.Scale => TransformInterpolation.CombineScale(underlying, value, accumulate: true),
             PropertyId.Rotate => TransformInterpolation.AddRotate(underlying, value),
+            _ when IsSize(property) && (underlying is CssCalcSize || value is CssCalcSize) => CombineSizes(underlying, value, null),
             _ => Sum(underlying, value),
         };
         return combined ?? value;
@@ -331,7 +338,8 @@ public static partial class Interpolator
         PropertyId.BackgroundColor => true,
         PropertyId.BorderTopColor or PropertyId.BorderRightColor
             or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor => true,
-        PropertyId.Width or PropertyId.Height or PropertyId.MaxHeight => true,
+        PropertyId.Width or PropertyId.Height or PropertyId.MaxHeight or PropertyId.MinHeight
+            or PropertyId.MaxWidth or PropertyId.MinWidth or PropertyId.FlexBasis => true,
         PropertyId.BorderTopLeftRadius or PropertyId.BorderTopRightRadius
             or PropertyId.BorderBottomRightRadius or PropertyId.BorderBottomLeftRadius => true,
         PropertyId.Top or PropertyId.Right or PropertyId.Bottom or PropertyId.Left => true,

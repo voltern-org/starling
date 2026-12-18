@@ -1701,12 +1701,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // apply to the box. They do not apply to a non-replaced inline box.
     private static string? UsedSize(Box box, ComputedStyle style, string propertyName)
     {
-        var width = propertyName.Equals("width", StringComparison.OrdinalIgnoreCase);
-        if ((!width && !propertyName.Equals("height", StringComparison.OrdinalIgnoreCase)) || box.Kind is BoxKind.Inline or BoxKind.Text)
+        if (box.Kind is BoxKind.Inline or BoxKind.Text || !PropertyRegistry.TryGetPropertyId(propertyName, out var property)
+            || property is not (PropertyId.Width or PropertyId.Height or PropertyId.InlineSize or PropertyId.BlockSize))
         {
             return null;
         }
 
+        var width = StyleEngine.PhysicalProperty(style, property) == PropertyId.Width;
         var size = width ? box.Frame.Width : box.Frame.Height;
         if (style.Get(PropertyId.BoxSizing) is not CssKeyword { Name: "border-box" })
         {

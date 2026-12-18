@@ -211,6 +211,7 @@ internal static class PropertyGrammars
         ["inset-inline"] = "<'top'>{1,2}",
         ["inset-inline-end"] = "<'top'>",
         ["inset-inline-start"] = "<'top'>",
+        ["interpolate-size"] = "numeric-only | allow-keywords",
         ["isolation"] = "<isolation-mode>",
         ["justify-content"] = "normal | <content-distribution> | <overflow-position>? [ <content-position> | left | right ]",
         ["justify-items"] = "normal | stretch | <baseline-position> | <overflow-position>? [ <self-position> | left | right ] | legacy | legacy && [ left | right | center ]",

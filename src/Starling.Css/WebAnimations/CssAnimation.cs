@@ -249,9 +249,19 @@ internal sealed class CssAnimationEffect : KeyframeEffect
         foreach (var frame in rule.Frames)
         {
             var properties = new List<KeyframeProperty>(frame.Declarations.Count);
+            CompositeOperation? composite = null;
             foreach (var declaration in frame.Declarations)
             {
-                if (declaration.Value is CssCustomPropertyValue && AnimatedProperty.IsCustomName(declaration.Property))
+                if (declaration.Property == "animation-composition" && declaration.Value is CssKeyword keyword)
+                {
+                    composite = keyword.Name switch
+                    {
+                        "add" => CompositeOperation.Add,
+                        "accumulate" => CompositeOperation.Accumulate,
+                        _ => CompositeOperation.Replace,
+                    };
+                }
+                else if (declaration.Value is CssCustomPropertyValue && AnimatedProperty.IsCustomName(declaration.Property))
                 {
                     properties.Add(KeyframeProperty.FromValue(new AnimatedProperty.Custom(declaration.Property), declaration.Value));
                 }
@@ -262,7 +272,7 @@ internal sealed class CssAnimationEffect : KeyframeEffect
             }
 
             var easing = frame.SegmentTimingFunction is { } segment ? Easing.FromTimingFunction(segment) : fallback;
-            frames.Add(new EffectKeyframe(frame.Offset, frame.Offset, easing, null, properties));
+            frames.Add(new EffectKeyframe(frame.Offset, frame.Offset, easing, composite, properties));
         }
 
         return frames;

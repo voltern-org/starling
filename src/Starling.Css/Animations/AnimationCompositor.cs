@@ -248,11 +248,20 @@ public sealed class AnimationCompositor
         {
             if (DeclaresTimedTransition(staticStyle) || _transitions.HasActiveTransition(element))
             {
-                Func<PropertyId, CssValue?> read = p => staticStyle.TryGet(p, out var v) ? v : null;
+                var transitionProperty = PhysicalTransitionProperty(staticStyle, staticStyle.Get(PropertyId.TransitionProperty));
+                Func<PropertyId, CssValue?> read = p => p == PropertyId.TransitionProperty ? transitionProperty
+                    : staticStyle.TryGet(p, out var v) ? v : null;
                 foreach (var prop in Interpolator.AnimatableProperties)
                 {
-                    if (before.TryGet(prop, out var oldVal) && staticStyle.TryGet(prop, out var newVal))
+                    if (before.TryGet(prop, out var oldVal) && staticStyle.TryGet(prop, out var newVal)
+                        && !ReferenceEquals(oldVal, newVal))
                     {
+                        if (AllowsKeywords(staticStyle, prop))
+                        {
+                            oldVal = Interpolator.SizeEndpoint(oldVal);
+                            newVal = Interpolator.SizeEndpoint(newVal);
+                        }
+
                         _transitions.OnValueChanged(element, prop, oldVal, newVal, read);
                     }
                 }
@@ -546,21 +555,22 @@ public sealed class AnimationCompositor
         // value, or the result of the effects before it (Web Animations 1 §5.4).
         foreach (var key in animated)
         {
-            if (key is not AnimatedProperty.Standard { Id: var prop } || prop is PropertyId.FontSize or PropertyId.LineHeight)
+            if (key is not AnimatedProperty.Standard { Id: var prop } || prop is PropertyId.FontSize or PropertyId.LineHeight or PropertyId.InterpolateSize)
             {
                 continue;
             }
 
-            resolver.Property = prop;
-            var animVal = baseStyle.TryGet(prop, out var underlying)
-                ? _animations.GetEffective(element, prop, underlying, resolver.Resolve)
+            var physical = Interpolator.IsSize(prop) ? StyleEngine.PhysicalProperty(baseStyle, prop) : prop;
+            resolver.Property = physical;
+            var animVal = baseStyle.TryGet(physical, out var underlying)
+                ? _animations.GetEffective(element, prop, resolver.Endpoint(underlying), resolver.Resolve)
                 : _animations.GetEffective(element, prop, resolver.Resolve);
             if (animVal is null)
             {
                 continue;
             }
 
-            (overrides ??= scratch.Overrides)[prop] = animVal;
+            (overrides ??= scratch.Overrides)[physical] = Interpolator.SizeResult(animVal);
         }
 
         for (var i = 0; i < transitioned.Count; i++)
@@ -653,20 +663,51 @@ public sealed class AnimationCompositor
         Dictionary<PropertyId, CssValue>? overrides = null;
         foreach (var key in document.AnimatedProperties(element, selector))
         {
-            if (key is not AnimatedProperty.Standard { Id: var prop })
+            if (key is not AnimatedProperty.Standard { Id: var prop } || prop == PropertyId.InterpolateSize)
             {
                 continue;
             }
 
-            resolver.Property = prop;
-            var underlying = pseudoStyle.TryGet(prop, out var value) ? value : null;
+            var physical = Interpolator.IsSize(prop) ? StyleEngine.PhysicalProperty(pseudoStyle, prop) : prop;
+            resolver.Property = physical;
+            var underlying = pseudoStyle.TryGet(physical, out var value) ? resolver.Endpoint(value) : null;
             if (document.Sample(element, selector, prop, underlying, resolver.Resolve) is { } sampled)
             {
-                (overrides ??= new Dictionary<PropertyId, CssValue>())[prop] = sampled;
+                (overrides ??= new Dictionary<PropertyId, CssValue>())[physical] = Interpolator.SizeResult(sampled);
             }
         }
 
         return overrides is null ? pseudoStyle : pseudoStyle.WithOverrides(overrides);
+    }
+
+    private static bool AllowsKeywords(ComputedStyle style, PropertyId property) => Interpolator.IsSize(property)
+        && style.Get(PropertyId.InterpolateSize) is CssKeyword { Name: "allow-keywords" };
+
+    private static CssValue PhysicalTransitionProperty(ComputedStyle style, CssValue value)
+    {
+        if (value is CssValueList list)
+        {
+            CssValue[]? mapped = null;
+            for (var i = 0; i < list.Values.Count; i++)
+            {
+                var item = list.Values[i];
+                var result = PhysicalTransitionProperty(style, item);
+                if (!ReferenceEquals(result, item))
+                {
+                    (mapped ??= list.Values.ToArray())[i] = result;
+                }
+            }
+
+            return mapped is null ? list : new CssValueList(mapped);
+        }
+
+        if (value is CssKeyword keyword && PropertyRegistry.TryGetPropertyId(keyword.Name, out var id)
+            && Interpolator.IsSize(id) && StyleEngine.PhysicalProperty(style, id) is var physical && physical != id)
+        {
+            return new CssKeyword(PropertyRegistry.Name(physical));
+        }
+
+        return value;
     }
 
     /// <summary>True when a script animation in effect targets a
@@ -717,6 +758,8 @@ public sealed class AnimationCompositor
 
         public Func<CssValue, CssValue?> Resolve { get; }
 
+        public CssValue Endpoint(CssValue value) => AllowsKeywords(_style, Property) ? Interpolator.SizeEndpoint(value) : value;
+
         private CssValue? ResolveValue(CssValue value)
         {
             if (StyleEngine.ResolveKeyframeValue(value, _customProperties, _element) is not { } substituted)
@@ -724,20 +767,25 @@ public sealed class AnimationCompositor
                 return null;
             }
 
+            if (Interpolator.IsSize(Property) && substituted is CssKeyword { Name: "initial" or "unset" })
+            {
+                return Endpoint(PropertyRegistry.InitialValue(Property));
+            }
+
             var context = Property == PropertyId.FontSize ? _style.FontSizeContext : LengthContext;
             if (!ReferenceEquals(substituted, value))
             {
-                return CssCalcResolver.Resolve(substituted, context);
+                return Endpoint(CssCalcResolver.Resolve(substituted, context));
             }
 
             if (Computed.TryGetValue(value, out var cached) && cached.Context.Equals(context))
             {
-                return cached.Value;
+                return Endpoint(cached.Value);
             }
 
             var computed = CssCalcResolver.Resolve(value, context);
             Computed.AddOrUpdate(value, new ComputedKeyframe(context, computed));
-            return computed;
+            return Endpoint(computed);
         }
 
         private sealed record ComputedKeyframe(CssResolutionContext Context, CssValue Value);
