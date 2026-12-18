@@ -157,7 +157,7 @@ internal sealed class FlexLayout
                 MainSize = Math.Max(double.IsNaN(minMain) ? 0 : minMain, Math.Min(basis, maxMain)),
                 MinMain = minMain,
                 MaxMain = maxMain,
-                MaxCross = ResolveMaxCrossSize(child, props, containerWidth, explicitHeight),
+                CrossLimits = ResolveCrossLimits(child, props, containerWidth, explicitHeight),
                 MainPad = props.Axes.MainIsHorizontal
                     ? child.Padding.Horizontal + child.Border.Horizontal
                     : child.Padding.Vertical + child.Border.Vertical,
@@ -247,11 +247,10 @@ internal sealed class FlexLayout
             }
         }
         double leadingCross = 0, betweenCross = props.CrossGap;
-        if (crossDefinite && lines.Count == 1)
+        if (crossDefinite && !props.IsWrap)
         {
-            // §9.4 step 8: a single-line container with a definite cross size
-            // uses it as the line's cross size; align-content has no effect
-            // on single-line containers.
+            // Flexbox §§6, 9.4: only nowrap is single-line, even when all
+            // items in a wrapping container fit on one line.
             lineCross[0] = containerCross;
         }
         else if (crossDefinite)
@@ -491,17 +490,8 @@ internal sealed class FlexLayout
         for (var i = start; i < end; i++)
         {
             var crossSelf = MeasureCrossSize(items[i].Box, props, items[i].MainSize, containerWidth, crossSize);
-            // CSS Flexbox §4.5: the used cross size is clamped by the item's
-            // cross min/max (max-height for row, max-width for column). Clamp
-            // before the line cross size is taken so a capped item doesn't
-            // inflate the line.
-            if (crossSelf > items[i].MaxCross)
-            {
-                crossSelf = items[i].MaxCross;
-            }
-
-            items[i].CrossSize = crossSelf;
-            maxCrossOuter = Math.Max(maxCrossOuter, crossSelf + items[i].CrossPad + items[i].CrossMargin);
+            items[i].CrossSize = items[i].ClampCross(crossSelf);
+            maxCrossOuter = Math.Max(maxCrossOuter, items[i].CrossSize + items[i].CrossPad + items[i].CrossMargin);
         }
 
         var usedMain = gapTotal;
@@ -540,10 +530,7 @@ internal sealed class FlexLayout
                 && !crossAutoStart && !crossAutoEnd
                 && ChildCrossSizeIsAuto(items[i].Box, props, crossIndefinite))
             {
-                // Stretch is clamped by the item's cross max size (CSS Flexbox
-                // §9.4.11): a row item with `max-height` (or a column item with
-                // `max-width`) never stretches past its cap.
-                items[i].CrossSize = Math.Min(items[i].MaxCross, Math.Max(0, lineCrossSize - items[i].CrossPad - items[i].CrossMargin));
+                items[i].CrossSize = items[i].ClampCross(lineCrossSize - items[i].CrossPad - items[i].CrossMargin);
             }
         }
 
@@ -833,23 +820,21 @@ internal sealed class FlexLayout
         return max is { } m ? Math.Max(0, m) : double.PositiveInfinity;
     }
 
-    /// <summary>
-    /// The item's used maximum cross size (max-height for row, max-width for
-    /// column), or <see cref="double.PositiveInfinity"/> when `none`. A
-    /// percentage against an indefinite cross basis (row container with auto
-    /// height) behaves as `none` (CSS 2.1 §10.7).
-    /// </summary>
-    private double ResolveMaxCrossSize(Box.Box child, FlexContainerProps props, double containerWidth, double? containerHeight)
+    private (double Min, double Max) ResolveCrossLimits(Box.Box child, FlexContainerProps props, double containerWidth, double? containerHeight)
     {
         if (child.Kind == BoxKind.AnonymousBlock || child.Style is null)
         {
-            return double.PositiveInfinity;
+            return (0, double.PositiveInfinity);
         }
 
-        var maxProp = props.Axes.MainIsHorizontal ? PropertyId.MaxHeight : PropertyId.MaxWidth;
-        var basisPx = props.Axes.MainIsHorizontal ? containerHeight : IntrinsicSizes.PercentageBasis(containerWidth);
-        var max = BlockLayout.ContentBoxSize(child, BlockLayout.ResolveMaxLength(child.Style, maxProp, basisPx, _viewport), horizontal: maxProp == PropertyId.MaxWidth);
-        return max is { } m ? Math.Max(0, m) : double.PositiveInfinity;
+        var horizontal = !props.Axes.MainIsHorizontal;
+        var minProp = horizontal ? PropertyId.MinWidth : PropertyId.MinHeight;
+        var maxProp = horizontal ? PropertyId.MaxWidth : PropertyId.MaxHeight;
+        var basis = horizontal ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
+        var min = BlockLayout.ContentBoxSize(child, BlockLayout.ResolveLength(child.Style, minProp, basis, _viewport), horizontal) ?? 0;
+        var max = BlockLayout.ContentBoxSize(child, BlockLayout.ResolveMaxLength(child.Style, maxProp, basis, _viewport), horizontal) ?? double.PositiveInfinity;
+        min = Math.Max(0, min);
+        return (min, Math.Max(min, max));
     }
 
     private struct Item
@@ -866,9 +851,9 @@ internal sealed class FlexLayout
         /// column); <see cref="double.PositiveInfinity"/> when `none`. The item
         /// never grows past this.</summary>
         public double MaxMain;
-        /// <summary>Used maximum cross size (max-height for row, max-width for
-        /// column); <see cref="double.PositiveInfinity"/> when `none`.</summary>
-        public double MaxCross;
+        public (double Min, double Max) CrossLimits;
+        public readonly double ClampCross(double size) => Math.Clamp(size, CrossLimits.Min, CrossLimits.Max);
+
         /// <summary>Scratch state for <see cref="ResolveFlexibleLengths"/>:
         /// item is fixed at its current <see cref="MainSize"/> and takes no
         /// further part in free-space distribution.</summary>
