@@ -787,7 +787,12 @@ public sealed class InlineSvgScene
         {
             // A load can replace the current frame without a DOM or style mutation.
             var source = HtmlImageElements.CurrentImage(element)?.Image;
-            var frame = source is AnimatedImage animated ? animated.Current : source;
+            var frame = source switch
+            {
+                AnimatedImage animated => animated.Current,
+                SvgImage svg => svg.ForImageElement(),
+                _ => source,
+            };
             if (!ReferenceEquals(frame, image.Source))
             {
                 image.Source = frame;

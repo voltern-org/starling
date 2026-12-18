@@ -21,6 +21,8 @@ public sealed class SvgImage : VectorImage
     private SvgStyle _rootStyle = new();
     private readonly PixelBudget? _pageBudget;
     private readonly Lock _drawLock = new();
+    private readonly bool _embedded;
+    private SvgImage? _imageElementView;
     private SvgImage? _snapshot;
     private int _pins;
 
@@ -32,6 +34,16 @@ public sealed class SvgImage : VectorImage
         _pageBudget = budget;
         Measure(currentColor);
     }
+
+    // SVG 2 §12.3: the image element already fitted the viewport. An HTML img
+    // sharing the resource still needs the root's fit and its own raster cache.
+    private SvgImage(SvgImage source) : this(source.Root, source.Refs, source.CurrentColor, source._pageBudget)
+    {
+        _drawLock = source._drawLock;
+        _embedded = true;
+    }
+
+    internal SvgImage ForImageElement() => _imageElementView ??= new SvgImage(this);
 
     /// <inheritdoc/>
     public override NaturalSize Natural => _natural;
@@ -285,7 +297,7 @@ public sealed class SvgImage : VectorImage
         var box = ViewBox ?? (_natural.Width is { } nw && _natural.Height is { } nh ? (0d, 0d, nw, nh) : null);
         if (box is { } b)
         {
-            var (sx, sy, tx, ty) = SvgViewport.ViewBoxTransform(b, Root.PreserveAspectRatio, width, height);
+            var (sx, sy, tx, ty) = SvgViewport.ViewBoxTransform(b, _embedded ? "none" : Root.PreserveAspectRatio, width, height);
             return (new Matrix3x2((float)sx, 0, 0, (float)sy, (float)tx, (float)ty), new Vector2((float)b.Width, (float)b.Height));
         }
 
