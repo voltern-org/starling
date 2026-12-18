@@ -94,6 +94,9 @@ public sealed class DynamicMarkupInsertion
     /// <summary>After a blocking script or a handoff for paint, the host advances the parser one script at a time.</summary>
     public bool HostDrivesParser { get; private set; }
 
+    /// <summary>At a script barrier, buffered markup can remain even after the response ended.</summary>
+    public bool HasUnreadPageInput => _parser is { Kind: ParserKind.Navigation, Tokenizer.HasUnreadInput: true };
+
     /// <summary>Feeds decoded navigation input. After a blocking script, more input
     /// stays in the tokenizer until the host resumes the parser.</summary>
     public void FeedPageParser(ReadOnlySpan<char> text, bool final)

@@ -53,6 +53,8 @@ public sealed partial class HtmlTokenizer(IParseErrorSink? errorSink = null)
 
     internal HtmlTokenizer SpeculativeScanner() => new(_stream);
 
+    internal bool HasUnreadInput => _stream.Remaining != 0;
+
     private readonly Queue<HtmlToken> _emitted = new();
     private readonly IParseErrorSink _errors = errorSink ?? IParseErrorSink.Null;
 

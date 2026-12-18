@@ -1109,15 +1109,17 @@ public sealed partial class StarlingEngine
                             security, http, scrollState: scrollState, canvasPixels: canvasPixels);
                     }
 
-                    // An unfinished response can still introduce scripts that need a window.
-                    var treeScript = !isSnapshot && hasScripts && fetched.Input is not { Complete: false }
+                    // Both unread bytes and buffered markup can introduce scripts that need a window.
+                    var treeScript = !isSnapshot && hasScripts && fetched.Input is null
                         && steps is not null && !tail.IsCancellationRequested && !doc.HasEventHandlerAttributes && !HasFrames(doc)
                         && scripts.Scripts is [{ Kind: ScriptElementKind.Classic, Disposition: ScriptDisposition.None } entry]
                         && entry.Loaded is { IsCompletedSuccessfully: true, Result: { IsInline: true, Compile: { } prepared } }
+                        && !Html.DynamicMarkupInsertion.For(doc).HasUnreadPageInput
                         && doc.ElementsByTagName("link").Count == 0 && doc.ElementsByTagName("img").Count == 0
                         && preparation.TryRunDomScript(doc, entry.Element, prepared, ct);
                     if (treeScript)
                     {
+                        Html.DynamicMarkupInsertion.For(doc).ContinuePageParser(final: true);
                         StarlingTelemetry.Counter("engine.script.ok", 1);
                     }
 
