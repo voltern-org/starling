@@ -154,6 +154,7 @@ internal static class PropertyGrammars
         ["cursor"] = "[<cursor-image>,]* <cursor-predefined>",
         ["cx"] = "<length-percentage>",
         ["cy"] = "<length-percentage>",
+        ["d"] = "none | <string> | path( <string> )",
         ["direction"] = "ltr | rtl",
         ["display"] = "[ <display-outside> || <display-inside> ] | <display-listitem> | <display-internal> | <display-box> | <display-legacy> | -webkit-box | -webkit-inline-box",
         ["field-sizing"] = "fixed | content",

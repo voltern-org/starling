@@ -53,6 +53,8 @@ public static partial class GrammarGenerator
         ["max-height"] = "stretch | fit-content | -webkit-fill-available",
         // Compatibility §5.1: the legacy flexible box display values.
         ["display"] = "-webkit-box | -webkit-inline-box",
+        // Browsers accept path() in addition to SVG 2 §9.3.2's string syntax.
+        ["d"] = "path( <string> )",
     };
 
     // Specifications whose definitions extend a property with features the

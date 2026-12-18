@@ -444,7 +444,7 @@ public static partial class PropertyRegistry
             PropertyId.BackfaceVisibility => new CssKeyword("visible"),
             PropertyId.Filter or PropertyId.BackdropFilter => new CssKeyword("none"),
             PropertyId.MixBlendMode or PropertyId.BackgroundBlendMode => new CssKeyword("normal"),
-            PropertyId.ClipPath => new CssKeyword("none"),
+            PropertyId.ClipPath or PropertyId.D => new CssKeyword("none"),
             // CSS Shapes 1 §2-§3.
             PropertyId.ShapeOutside => new CssKeyword("none"),
             PropertyId.ShapeMargin => CssLength.Zero,
@@ -1389,6 +1389,21 @@ public static partial class PropertyRegistry
                     or CssUrl or CssFunctionValue || IsCssWideKeyword(values[0])))
                 {
                     yield return new PropertyDeclaration(PropertyId.ShapeOutside, values[0], important);
+                }
+                break;
+
+            case "d":
+                if (values is [CssString data])
+                {
+                    yield return new PropertyDeclaration(PropertyId.D, CssPathData.ParseSvg(data.Value), important);
+                }
+                else if (values is [CssFunctionValue] && CssBasicShapeParser.TryParseClipPath(values) is { Shape: CssPathShape path })
+                {
+                    yield return new PropertyDeclaration(PropertyId.D, path, important);
+                }
+                else if (values is [CssKeyword pathKeyword])
+                {
+                    yield return new PropertyDeclaration(PropertyId.D, pathKeyword, important);
                 }
                 break;
 

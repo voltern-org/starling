@@ -23,16 +23,29 @@ public static class CssPathData
     {
         ArgumentNullException.ThrowIfNull(data);
         var segments = new List<CssPathSegment>();
+        return Read(data, segments) ? segments : null;
+    }
+
+    internal static CssValue ParseSvg(string data)
+    {
+        // SVG 2 §9.5.4 retains complete segments before the first error.
+        var segments = new List<CssPathSegment>();
+        Read(data, segments);
+        return segments.Count == 0 ? new CssKeyword("none") : new CssPathShape(CssFillRule.Nonzero, segments);
+    }
+
+    private static bool Read(string data, List<CssPathSegment> segments)
+    {
         var i = 0;
         SkipSeparators(data, ref i, allowComma: false);
         if (i >= data.Length)
         {
-            return segments;
+            return true;
         }
 
         if (data[i] is not ('M' or 'm'))
         {
-            return null;
+            return false;
         }
 
         while (i < data.Length)
@@ -41,12 +54,12 @@ public static class CssPathData
             var count = ArgumentCount(command);
             if (count < 0)
             {
-                return null;
+                return false;
             }
 
             if (count == 0)
             {
-                segments.Add(new CssPathSegment(command, []));
+                segments.Add(new CssPathSegment('Z', []));
                 SkipSeparators(data, ref i, allowComma: false);
                 continue;
             }
@@ -59,7 +72,7 @@ public static class CssPathData
                 {
                     if (first)
                     {
-                        return null;
+                        return false;
                     }
 
                     break;
@@ -76,7 +89,7 @@ public static class CssPathData
                     var isFlag = command is 'A' or 'a' && a is 3 or 4;
                     if (!(isFlag ? TryReadFlag(data, ref i, out args[a]) : TryReadNumber(data, ref i, out args[a])))
                     {
-                        return null;
+                        return false;
                     }
                 }
 
@@ -92,7 +105,55 @@ public static class CssPathData
             }
         }
 
-        return segments;
+        return true;
+    }
+
+    internal static CssPathShape Absolute(CssPathShape path)
+    {
+        var segments = path.Segments;
+        CssPathSegment[]? result = null;
+        double x = 0, y = 0, startX = 0, startY = 0;
+        for (var i = 0; i < segments.Count; i++)
+        {
+            var command = segments[i].Command;
+            var args = segments[i].Arguments;
+            if (char.IsAsciiLetterLower(command))
+            {
+                result ??= [.. segments];
+                command = char.ToUpperInvariant(command);
+                var absolute = args.ToArray();
+                if (command is 'H' or 'V')
+                {
+                    absolute[0] += command == 'H' ? x : y;
+                }
+                else
+                {
+                    // Only the endpoint of an arc is relative.
+                    for (var j = command == 'A' ? 5 : 0; j < absolute.Length; j += 2)
+                    {
+                        absolute[j] += x;
+                        absolute[j + 1] += y;
+                    }
+                }
+
+                args = absolute;
+                result[i] = new CssPathSegment(command, args);
+            }
+
+            (x, y) = command switch
+            {
+                'Z' => (startX, startY),
+                'H' => (args[0], y),
+                'V' => (x, args[0]),
+                _ => (args[^2], args[^1]),
+            };
+            if (command == 'M')
+            {
+                (startX, startY) = (x, y);
+            }
+        }
+
+        return result is null ? path : path with { Segments = result };
     }
 
     /// <summary>Serialises <paramref name="segments"/> with one space between every token.</summary>
@@ -207,6 +268,6 @@ public static class CssPathData
             }
         }
 
-        return double.TryParse(s.AsSpan(start, i - start), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        return double.TryParse(s.AsSpan(start, i - start), NumberStyles.Float, CultureInfo.InvariantCulture, out value) && double.IsFinite(value);
     }
 }

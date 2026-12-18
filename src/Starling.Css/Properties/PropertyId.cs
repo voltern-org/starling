@@ -398,4 +398,7 @@ public enum PropertyId
     R,
     Rx,
     Ry,
+
+    // SVG 2 §9.3.2 path data.
+    D,
 }

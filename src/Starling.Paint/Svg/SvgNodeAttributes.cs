@@ -4,6 +4,7 @@ using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing.Processing;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
+using Starling.Css.Values;
 using Starling.Dom.Svg;
 using Starling.Paint.DisplayList;
 
@@ -88,7 +89,7 @@ internal static class SvgNodeAttributes
                     "line" => new SvgGeometry.Line(Length(attr, "x1"), Length(attr, "y1"), Length(attr, "x2"), Length(attr, "y2")),
                     "polyline" => new SvgGeometry.Poly(SvgGeometry.Poly.ParsePoints(attr("points")), Closed: false),
                     "polygon" => new SvgGeometry.Poly(SvgGeometry.Poly.ParsePoints(attr("points")), Closed: true),
-                    _ => SvgGeometry.PathData.Parse(attr("d")),
+                    _ => SvgGeometry.PathData.Parse(style is null ? attr("d") : (style.Get(PropertyId.D) as CssPathShape)?.Data),
                 };
                 break;
             case SvgNode.Text text:

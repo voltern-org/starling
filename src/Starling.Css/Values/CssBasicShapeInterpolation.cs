@@ -14,7 +14,7 @@ internal static class CssBasicShapeInterpolation
         (CssEllipseShape a, CssEllipseShape b) => Ellipse(a, b, p),
         (CssInsetShape a, CssInsetShape b) => Inset(a, b, p),
         (CssPolygonShape a, CssPolygonShape b) => Polygon(a, b, p),
-        (CssPathShape a, CssPathShape b) => Path(a, b, p),
+        (CssPathShape a, CssPathShape b) => InterpolatePath(a, b, p, interpolateFlags: false),
         _ => null,
     };
 
@@ -98,9 +98,8 @@ internal static class CssBasicShapeInterpolation
         return new CssPolygonShape(a.FillRule, vertices);
     }
 
-    // Paths blend when they have the same fill rule and the same commands in
-    // the same order; arc flags must match.
-    private static CssPathShape? Path(CssPathShape a, CssPathShape b, double p)
+    // SVG 2 §9.3.2 interpolates arc flags. CSS Shapes requires matching flags.
+    internal static CssPathShape? InterpolatePath(CssPathShape a, CssPathShape b, double p, bool interpolateFlags)
     {
         if (a.FillRule != b.FillRule || a.Segments.Count != b.Segments.Count)
         {
@@ -120,12 +119,13 @@ internal static class CssBasicShapeInterpolation
             for (var k = 0; k < args.Length; k++)
             {
                 var isFlag = sa.Command is 'A' or 'a' && k is 3 or 4;
-                if (isFlag && sa.Arguments[k] != sb.Arguments[k])
+                if (isFlag && !interpolateFlags && sa.Arguments[k] != sb.Arguments[k])
                 {
                     return null;
                 }
 
-                args[k] = sa.Arguments[k] + ((sb.Arguments[k] - sa.Arguments[k]) * p);
+                var value = sa.Arguments[k] + ((sb.Arguments[k] - sa.Arguments[k]) * p);
+                args[k] = isFlag && value != 0 ? 1 : value;
             }
 
             segments[i] = new CssPathSegment(sa.Command, args);

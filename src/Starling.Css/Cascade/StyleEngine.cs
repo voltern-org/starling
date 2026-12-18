@@ -3424,6 +3424,12 @@ public sealed class StyleEngine
                 continue;
             }
 
+            if (id == PropertyId.D)
+            {
+                AddGeometry(id, CssPathData.ParseSvg(attribute), order++);
+                continue;
+            }
+
             // SVG 2 §6.6: a bare number is a length in user units. Avoid tokenizing
             // a synthetic CSS declaration for every coordinate of every shape.
             var text = attribute.AsSpan().Trim(" \t\r\n");
@@ -3440,8 +3446,12 @@ public sealed class StyleEngine
                 continue;
             }
 
-            var length = number == 0 ? CssLength.Zero : new CssLength(number, CssLengthUnit.Px);
-            AddCandidate(candidates, id, new CascadedValue(length, false, StyleOrigin.Author, false, default, order++, PresentationAttributeLayerIndex)
+            AddGeometry(id, number == 0 ? CssLength.Zero : new CssLength(number, CssLengthUnit.Px), order++);
+        }
+
+        void AddGeometry(PropertyId id, CssValue value, int declarationOrder)
+        {
+            AddCandidate(candidates, id, new CascadedValue(value, false, StyleOrigin.Author, false, default, declarationOrder, PresentationAttributeLayerIndex)
             {
                 ContextRank = OwnTreeContextRank,
                 ScopeProximity = UnscopedProximity,
@@ -3521,6 +3531,7 @@ public sealed class StyleEngine
         "font-style", "font-weight", "transform", "pointer-events", "vector-effect",
     ];
 
+    private static readonly (string, PropertyId)[] s_path = [("d", PropertyId.D)];
     private static readonly (string, PropertyId)[] s_circle = [("cx", PropertyId.Cx), ("cy", PropertyId.Cy), ("r", PropertyId.R)];
     private static readonly (string, PropertyId)[] s_ellipse = [("cx", PropertyId.Cx), ("cy", PropertyId.Cy), ("rx", PropertyId.Rx), ("ry", PropertyId.Ry)];
     private static readonly (string, PropertyId)[] s_size = [("width", PropertyId.Width), ("height", PropertyId.Height)];
@@ -3531,6 +3542,7 @@ public sealed class StyleEngine
     public static ReadOnlySpan<(string Name, PropertyId Id)> SvgGeometryProperties(Element element) => element switch
     {
         Dom.Svg.SvgRectElement => s_rect,
+        Dom.Svg.SvgPathElement => s_path,
         Dom.Svg.SvgCircleElement => s_circle,
         Dom.Svg.SvgEllipseElement => s_ellipse,
         Dom.Svg.SvgImageElement or Dom.Svg.SvgForeignObjectElement or Dom.Svg.SvgUseElement => s_positioned,

@@ -126,6 +126,11 @@ public static partial class Interpolator
             return InterpolateBackgroundImage(from, to, progress);
         }
 
+        if (property == PropertyId.D && from is CssPathShape start && to is CssPathShape end)
+        {
+            return CssBasicShapeInterpolation.InterpolatePath(start, end, progress, interpolateFlags: true) ?? Discrete(from, to, progress);
+        }
+
         if (property == PropertyId.ClipPath)
         {
             return from is CssClipPath a && to is CssClipPath b && CssClipPath.Interpolate(a, b, progress) is { } clip
@@ -352,7 +357,7 @@ public static partial class Interpolator
         PropertyId.Perspective => true,
         PropertyId.BoxShadow or PropertyId.TextShadow or PropertyId.Filter or PropertyId.BackdropFilter => true,
         PropertyId.BackgroundImage => true,
-        PropertyId.ClipPath => true,
+        PropertyId.ClipPath or PropertyId.D => true,
         PropertyId.BorderImageSlice or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset => true,
         PropertyId.Fill or PropertyId.Stroke or PropertyId.StopColor or PropertyId.FloodColor => true,
         PropertyId.X or PropertyId.Y or PropertyId.Cx or PropertyId.Cy or PropertyId.R or PropertyId.Rx or PropertyId.Ry => true,

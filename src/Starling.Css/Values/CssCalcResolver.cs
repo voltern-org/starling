@@ -24,6 +24,7 @@ public static class CssCalcResolver
                 : pct,
             CssValueList list => ResolveEach(list, list.Values, ctx),
             CssFunctionValue fn => ResolveEach(fn, fn.Arguments, ctx),
+            CssPathShape path => CssPathData.Absolute(path),
             CssClipPath clip => ResolveClipPath(clip, ctx),
             CssShapeOutside shape => ResolveShapeOutside(shape, ctx),
             _ => value,
