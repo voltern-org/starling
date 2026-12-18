@@ -718,7 +718,7 @@ SVG paint and geometry queries use the complete segments before the first path d
 
 SVG definitions have no client rectangles. Length and point queries can measure a detached or hidden shape from its current attributes and style. If the engine cannot compute the outline, these queries throw `InvalidStateError`.
 
-Nested SVG percentages use the local `viewBox` or viewport size. An SVG `image` loads its `href`, or `xlink:href` when `href` is absent. Automatic dimensions use the resource’s natural size and aspect ratio, with a 300 × 150 default. Geometry and hit testing use this rectangle. Text and image stroke hits cover the whole character cell or image rectangle.
+Nested SVG percentages use the local `viewBox` or viewport size. An SVG `image` loads `href`, or `xlink:href` when `href` is absent. Automatic dimensions use the resource’s natural size and aspect ratio, with a 300 × 150 default. Starling uses this rectangle for geometry and hit testing but does not paint the embedded image. Text and image stroke hits cover the whole character cell or image rectangle.
 
 SVG shapes use the CSS cascade for `x`, `y`, `cx`, `cy`, `r`, `rx`, `ry`, `width` and `height` where they apply. Paint, hit testing and geometry queries use the same dimensions. The SVG DOM `baseVal` still reflects the attribute. A presentation attribute accepts a number in user units. A nonzero CSS length needs a unit.
 
