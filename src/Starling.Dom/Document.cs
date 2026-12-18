@@ -688,7 +688,7 @@ public sealed class Document : Node
     /// <summary>Fired after an attribute mutation on an element in this document:
     /// (element, qualifiedName, oldValue). Subscribed by MutationObserverBinding
     /// to queue attribute MutationRecords. Null when no observer is installed.</summary>
-    internal Action<Element, string, string?>? AttributeMutated { get; set; }
+    internal Action<Element, string, string?, string?>? AttributeMutated { get; set; }
 
     /// <summary>Fired after a childList mutation: (target parent, addedNodes,
     /// removedNodes, previousSibling, nextSibling) — one of added/removed is
@@ -1088,6 +1088,18 @@ public sealed class Document : Node
         return e;
     }
 
+    /// <summary>DOM §4.5 createElement in a non-HTML document. Unlike
+    /// <see cref="CreateElementNS"/>, a colon does not split a prefix.</summary>
+    public Element CreateUnprefixedElement(string? @namespace, string localName)
+    {
+        Element e = localName == "template" && @namespace == Element.HtmlNamespace
+            ? new HtmlTemplateElement(localName, @namespace)
+            : Element.CreateUnprefixed(@namespace, localName);
+        e.OwnerDocument = this;
+        NoteElementOwned(e);
+        return e;
+    }
+
     // True when (tagName, namespace) names the HTML <template> element. A null or
     // empty namespace is the HTML namespace in this engine's element model.
     private static bool IsHtmlTemplate(string tagName, string? @namespace)
@@ -1266,8 +1278,12 @@ public sealed class Document : Node
     internal LiveElementCollection ElementsByTagName(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        return Collection(ref _tagCollections, name, static (doc, key) => new LiveElementCollection(doc, element =>
-            key == "*" || element.LocalName.Equals(key, StringComparison.OrdinalIgnoreCase)));
+        return Collection(ref _tagCollections, name, static (doc, key) =>
+        {
+            var htmlName = Starling.Common.Text.AsciiCase.Lowercase(key);
+            var htmlDocument = doc.IsHtml;
+            return new LiveElementCollection(doc, element => element.HasQualifiedName(key, htmlName, htmlDocument));
+        });
     }
 
     public IReadOnlyList<Element> GetElementsByClassName(string names)
@@ -1275,7 +1291,8 @@ public sealed class Document : Node
         ArgumentNullException.ThrowIfNull(names);
         return Collection(ref _classCollections, names, static (doc, key) =>
         {
-            var classes = key.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            // DOM §4.2.6: the class names are an ordered set split on ASCII whitespace.
+            var classes = key.Split(HtmlInputTypes.AsciiWhitespace, StringSplitOptions.RemoveEmptyEntries);
             return new LiveElementCollection(doc, element => element.HasAllClasses(classes));
         });
     }

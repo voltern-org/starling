@@ -12,7 +12,14 @@ public static class DocumentFactories
                 throw DomException.Create("InvalidCharacterError", $"'{localName}' is not a valid element name");
             }
 
-            return document.IsHtml ? document.CreateElement(localName) : document.CreateElementNS(null, localName);
+            if (document.IsHtml)
+            {
+                return document.CreateElement(localName);
+            }
+
+            // DOM §4.5 createElement step 4: an XHTML document also creates HTML elements.
+            var ns = document.ContentType == "application/xhtml+xml" ? Element.HtmlNamespace : null;
+            return document.CreateUnprefixedElement(ns, localName);
         }
 
         public Element CreateQualifiedElement(string? ns, string name)

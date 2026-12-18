@@ -109,11 +109,11 @@ public sealed class MutationObserver(Action<MutationObserver> notify)
             }
         }
 
-        private void OnAttributeChanged(Element el, string attrName, string? oldValue)
+        private void OnAttributeChanged(Element el, string localName, string? @namespace, string? oldValue)
         {
             foreach (var observer in _observers)
             {
-                observer.MaybeQueueAttribute(el, attrName, oldValue);
+                observer.MaybeQueueAttribute(el, localName, @namespace, oldValue);
             }
         }
 
@@ -170,7 +170,7 @@ public sealed class MutationObserver(Action<MutationObserver> notify)
     /// <summary>DOM §4.3.4 — queue an attribute MutationRecord on this observer
     /// when one of its observations matches the mutated element (target, or an
     /// ancestor with subtree) and its options select this attribute.</summary>
-    private void MaybeQueueAttribute(Element el, string attrName, string? oldValue)
+    private void MaybeQueueAttribute(Element el, string localName, string? @namespace, string? oldValue)
     {
         foreach (var (target, opts) in _observations)
         {
@@ -184,12 +184,13 @@ public sealed class MutationObserver(Action<MutationObserver> notify)
                 continue;
             }
 
-            if (opts.AttributeFilter is { } f && !f.Contains(attrName))
+            // DOM §4.3.2: attributeFilter names attributes in no namespace only.
+            if (opts.AttributeFilter is { } f && (@namespace is not null || !f.Contains(localName)))
             {
                 continue;
             }
 
-            Enqueue(new MutationRecord.Attribute(el, attrName, opts.Attributes == ObservedValue.ChangesWithOldValue ? oldValue : null));
+            Enqueue(new MutationRecord.Attribute(el, localName, @namespace, opts.Attributes == ObservedValue.ChangesWithOldValue ? oldValue : null));
             return;
         }
     }
@@ -245,6 +246,6 @@ public abstract record MutationRecord
         get;
     }
     public sealed record Children(Node Parent, IReadOnlyList<Node> Added, IReadOnlyList<Node> Removed, Node? Previous, Node? Next) : MutationRecord(Parent);
-    public sealed record Attribute(Element Element, string Name, string? OldValue) : MutationRecord(Element);
+    public sealed record Attribute(Element Element, string Name, string? Namespace, string? OldValue) : MutationRecord(Element);
     public sealed record Data(Node Node, string? OldValue) : MutationRecord(Node);
 }

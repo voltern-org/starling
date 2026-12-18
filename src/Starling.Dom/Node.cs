@@ -314,17 +314,7 @@ public abstract class Node : EventTarget
         ArgumentNullException.ThrowIfNull(newChild);
         ArgumentNullException.ThrowIfNull(oldChild);
         EnsureValidHierarchy(newChild, oldChild, replaced: oldChild);
-
-        using var reactions = new CustomElementReactionScope(this);
-        var referenceChild = oldChild.NextSibling;
-        if (ReferenceEquals(referenceChild, newChild))
-        {
-            referenceChild = newChild.NextSibling;
-        }
-
-        oldChild.RemoveFromParent();
-        InsertBefore(newChild, referenceChild);
-        return oldChild;
+        return ReplaceChild(newChild, oldChild);
     }
 
     /// <summary>WHATWG DOM §4.4 "contains": true when <paramref name="other"/> is
@@ -744,28 +734,29 @@ public abstract class Node : EventTarget
     // nodes. The generated append/prepend/before/after/replaceWith/replaceChildren
     // bindings dispatch here.
 
-    /// <summary>ParentNode "append": insert each node after the last child.</summary>
+    /// <summary>ParentNode "append" (DOM §4.2.6): pre-insert the nodes, as one node, at the end.</summary>
     public void Append(IReadOnlyList<Node> nodes)
     {
         using var reactions = new CustomElementReactionScope(this);
-        foreach (var n in nodes)
+        if (ConvertIntoNode(nodes) is { } node)
         {
-            AppendChild(n);
+            PreInsert(node, null);
         }
     }
 
-    /// <summary>ParentNode "prepend": insert each node before the first child.</summary>
+    /// <summary>ParentNode "prepend": pre-insert the nodes, as one node, before the first child.</summary>
     public void Prepend(IReadOnlyList<Node> nodes)
     {
         using var reactions = new CustomElementReactionScope(this);
-        var reference = FirstChild;
-        foreach (var n in nodes)
+        if (ConvertIntoNode(nodes) is { } node)
         {
-            InsertBefore(n, reference);
+            PreInsert(node, FirstChild);
         }
     }
 
-    /// <summary>ChildNode "before": insert each node before this node.</summary>
+    /// <summary>ChildNode "before" (DOM §4.2.8). The nodes can include this
+    /// node's siblings, so the insertion point is the first preceding sibling
+    /// that is not one of them, found before the nodes move.</summary>
     public void Before(IReadOnlyList<Node> nodes)
     {
         if (ParentNode is not { } parent)
@@ -774,13 +765,20 @@ public abstract class Node : EventTarget
         }
 
         using var reactions = new CustomElementReactionScope(parent);
-        foreach (var n in nodes)
+        var viablePrevious = PreviousSibling;
+        while (viablePrevious is not null && Contains(nodes, viablePrevious))
         {
-            parent.InsertBefore(n, this);
+            viablePrevious = viablePrevious.PreviousSibling;
+        }
+
+        if (ConvertIntoNode(nodes) is { } node)
+        {
+            parent.PreInsert(node, viablePrevious is null ? parent.FirstChild : viablePrevious.NextSibling);
         }
     }
 
-    /// <summary>ChildNode "after": insert each node after this node.</summary>
+    /// <summary>ChildNode "after": insert the nodes before the first following
+    /// sibling that is not one of them.</summary>
     public void After(IReadOnlyList<Node> nodes)
     {
         if (ParentNode is not { } parent)
@@ -789,14 +787,15 @@ public abstract class Node : EventTarget
         }
 
         using var reactions = new CustomElementReactionScope(parent);
-        var reference = NextSibling;
-        foreach (var n in nodes)
+        var viableNext = ViableNextSibling(nodes);
+        if (ConvertIntoNode(nodes) is { } node)
         {
-            parent.InsertBefore(n, reference);
+            parent.PreInsert(node, viableNext);
         }
     }
 
-    /// <summary>ChildNode "replaceWith": replace this node with the given nodes.</summary>
+    /// <summary>ChildNode "replaceWith": replace this node with the nodes, or insert
+    /// them before the viable next sibling when one of them moved this node.</summary>
     public void ReplaceWith(IReadOnlyList<Node> nodes)
     {
         if (ParentNode is not { } parent)
@@ -805,31 +804,91 @@ public abstract class Node : EventTarget
         }
 
         using var reactions = new CustomElementReactionScope(parent);
-        var reference = NextSibling;
-        RemoveFromParent();
-        foreach (var n in nodes)
+        var viableNext = ViableNextSibling(nodes);
+        var node = ConvertIntoNode(nodes);
+        if (ReferenceEquals(ParentNode, parent))
         {
-            parent.InsertBefore(n, reference);
+            if (node is null)
+            {
+                parent.RemoveChild(this);
+            }
+            else
+            {
+                parent.ReplaceChild(node, this);
+            }
+        }
+        else if (node is not null)
+        {
+            parent.PreInsert(node, viableNext);
         }
     }
 
-    /// <summary>ParentNode "replaceChildren": replace all children with the given nodes.</summary>
+    /// <summary>ParentNode "replaceChildren": check the nodes, then replace all children with them.</summary>
     public void ReplaceChildren(IReadOnlyList<Node> nodes)
     {
         using var reactions = new CustomElementReactionScope(this);
-        while (FirstChild is { } c)
+        var node = ConvertIntoNode(nodes);
+        if (node is not null)
         {
-            c.RemoveFromParent();
+            EnsurePreInsertValidity(node, null);
         }
 
+        ReplaceAll(node);
+    }
+
+    private Node? ViableNextSibling(IReadOnlyList<Node> nodes)
+    {
+        var viableNext = NextSibling;
+        while (viableNext is not null && Contains(nodes, viableNext))
+        {
+            viableNext = viableNext.NextSibling;
+        }
+
+        return viableNext;
+    }
+
+    private static bool Contains(IReadOnlyList<Node> nodes, Node node)
+    {
         foreach (var n in nodes)
         {
-            AppendChild(n);
+            if (ReferenceEquals(n, node))
+            {
+                return true;
+            }
         }
+
+        return false;
+    }
+
+    // DOM §4.2.6 "convert nodes into a node": one node stays itself; several
+    // go into a new fragment of this node's document, in order.
+    private Node? ConvertIntoNode(IReadOnlyList<Node> nodes)
+    {
+        if (nodes.Count == 0)
+        {
+            return null;
+        }
+
+        if (nodes.Count == 1)
+        {
+            return nodes[0];
+        }
+
+        var fragment = new DocumentFragment { OwnerDocument = this as Document ?? OwnerDocument };
+        foreach (var n in nodes)
+        {
+            fragment.PreAppend(n);
+        }
+
+        return fragment;
     }
 
 
-    public Node InsertBefore(Node child, Node? referenceChild)
+    public Node InsertBefore(Node child, Node? referenceChild) => InsertReplacing(child, referenceChild, removed: null);
+
+    // DOM §4.2.3 "replace" and "replace all" report the nodes they removed in the
+    // insertion's childList record, so one record covers the whole replacement.
+    private Node InsertReplacing(Node child, Node? referenceChild, IReadOnlyList<Node>? removed)
     {
         ArgumentNullException.ThrowIfNull(child);
         using var childReactions = new CustomElementReactionScope(child);
@@ -877,12 +936,16 @@ public abstract class Node : EventTarget
             {
                 LinkChild(node, referenceChild, suppressRemoveRecord: true);
             }
+
+            // DOM §4.2.3 "insert" step 4: the fragment's observers see one removal record.
+            (fragment.OwnerDocument ?? OwnerDocument ?? this as Document)?.ChildListMutated?.Invoke(
+                fragment, null, moved, null, null);
             // Capture the inserted range's siblings before any re-entrant
             // NotifyConnected can mutate the tree, then fire one record.
             var fragPrev = moved[0].PreviousSibling;
             var fragNext = moved[^1].NextSibling;
             (OwnerDocument ?? this as Document)?.ChildListMutated?.Invoke(
-                this, moved, null, fragPrev, fragNext);
+                this, moved, removed, fragPrev, fragNext);
             SlotChangeSignals.ChildrenChanged(this, moved, null);
             foreach (var node in moved)
             {
@@ -900,7 +963,7 @@ public abstract class Node : EventTarget
         var insertedPrev = child.PreviousSibling;
         var insertedNext = child.NextSibling;
         (OwnerDocument ?? this as Document)?.ChildListMutated?.Invoke(
-            this, new[] { child }, null, insertedPrev, insertedNext);
+            this, new[] { child }, removed, insertedPrev, insertedNext);
         SlotChangeSignals.ChildrenChanged(this, [child], null);
         NotifyConnected(child);
         return child;
@@ -1060,9 +1123,51 @@ public abstract class Node : EventTarget
         }
 
         using var reactions = new CustomElementReactionScope(this);
-        InsertBefore(newChild, oldChild);
-        RemoveChild(oldChild);
+        var reference = ReferenceEquals(oldChild.NextSibling, newChild) ? newChild.NextSibling : oldChild.NextSibling;
+        if (newChild is DocumentFragment { FirstChild: null })
+        {
+            RemoveChild(oldChild);
+            return oldChild;
+        }
+
+        // DOM §4.2.3 "replace": adopting the new node removes it from its parent with
+        // its own record. The old child, if still a child, goes without one.
+        newChild.RemoveFromParent();
+        IReadOnlyList<Node>? removed = null;
+        if (ReferenceEquals(oldChild.ParentNode, this))
+        {
+            removed = [oldChild];
+            oldChild.RemoveFromParent(suppressObservers: true);
+        }
+
+        InsertReplacing(newChild, reference, removed);
         return oldChild;
+    }
+
+    /// <summary>DOM §4.2.3 "replace all": remove every child and insert
+    /// <paramref name="node"/>, reported as one childList record.</summary>
+    internal void ReplaceAll(Node? node)
+    {
+        using var reactions = new CustomElementReactionScope(this);
+        var removed = new List<Node>();
+        for (var child = FirstChild; child is not null; child = child.NextSibling)
+        {
+            removed.Add(child);
+        }
+
+        foreach (var child in removed)
+        {
+            child.RemoveFromParent(suppressObservers: true);
+        }
+
+        if (node is not null && node is not DocumentFragment { FirstChild: null })
+        {
+            InsertReplacing(node, null, removed.Count == 0 ? null : removed);
+        }
+        else if (removed.Count > 0)
+        {
+            (OwnerDocument ?? this as Document)?.ChildListMutated?.Invoke(this, null, removed, null, null);
+        }
     }
 
     public Node RemoveChild(Node child)
@@ -1653,19 +1758,10 @@ public abstract class Node : EventTarget
         }
         set
         {
-            using var reactions = new CustomElementReactionScope(this);
-            while (FirstChild is not null)
-            {
-                RemoveChild(FirstChild);
-            }
-
-            if (!string.IsNullOrEmpty(value))
-            {
-                var document = OwnerDocument ?? this as Document;
-                AppendChild(document is null
-                    ? new Text(value)
-                    : document.CreateTextNode(value));
-            }
+            // DOM §4.4 "string replace all".
+            var document = OwnerDocument ?? this as Document;
+            ReplaceAll(string.IsNullOrEmpty(value) ? null
+                : document is null ? new Text(value) : document.CreateTextNode(value));
         }
     }
 

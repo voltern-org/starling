@@ -22,7 +22,7 @@ public class Element : Node
             throw new ArgumentException("SVG elements need their interface type; use Element.CreateNamespaced.", nameof(@namespace));
         }
 
-        LocalName = tagName.ToLowerInvariant();
+        LocalName = Starling.Common.Text.AsciiCase.Lowercase(tagName);
         Namespace = @namespace ?? HtmlNamespace;
         TagName = LocalName;
         CustomElementState = InitialCustomElementState(Namespace, LocalName);
@@ -57,6 +57,11 @@ public class Element : Node
             ? Svg.SvgElement.Create(qualifiedName, local, prefix)
             : new Element(qualifiedName, local, prefix, @namespace ?? "");
     }
+
+    /// <summary>DOM §4.5 createElement in a non-HTML document: the whole name is
+    /// the local name, with no prefix and its case preserved.</summary>
+    internal static Element CreateUnprefixed(string? @namespace, string localName) =>
+        new(localName, localName, null, @namespace ?? "");
 
     public override NodeKind Kind => NodeKind.Element;
 
@@ -224,7 +229,9 @@ public class Element : Node
 
     public override string NodeName => TagName;
 
-    public string QualifiedTagName => Namespace == HtmlNamespace ? TagName.ToUpperInvariant() : TagName;
+    // DOM §4.9 tagName: HTML-uppercased only for an HTML element in an HTML document.
+    public string QualifiedTagName =>
+        Namespace == HtmlNamespace && OwnerDocument?.IsHtml != false ? TagName.ToUpperInvariant() : TagName;
 
     public string? NamespaceURI => Namespace.Length == 0 ? null : Namespace;
 
@@ -396,7 +403,7 @@ public class Element : Node
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(value);
-        var lname = name.ToLowerInvariant();
+        var lname = Starling.Common.Text.AsciiCase.Lowercase(name);
         var existing = Attributes.GetNamedItem(lname);
         if (existing is not null)
         {
@@ -458,14 +465,16 @@ public class Element : Node
     }
 
     /// <summary>DOM §4.9 getElementsByTagName over this element's descendants
-    /// (live). "*" matches any local name.</summary>
+    /// (live).</summary>
     public IReadOnlyList<Element> GetElementsByTagName(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
+        var htmlName = Starling.Common.Text.AsciiCase.Lowercase(name);
+        var htmlDocument = OwnerDocument?.IsHtml != false;
         var list = new List<Element>();
         for (var node = FirstChild; node is not null; node = node.NextInSubtree(this))
         {
-            if (node is Element child && (name == "*" || child.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            if (node is Element child && child.HasQualifiedName(name, htmlName, htmlDocument))
             {
                 list.Add(child);
             }
@@ -474,12 +483,19 @@ public class Element : Node
         return list;
     }
 
+    /// <summary>DOM §4.2.6 "list of elements with qualified name": "*" matches every
+    /// element. In an HTML document an HTML element matches the ASCII-lowercased
+    /// name; any other element matches the name exactly.</summary>
+    internal bool HasQualifiedName(string name, string htmlName, bool htmlDocument) =>
+        name == "*" || TagName == (htmlDocument && Namespace == HtmlNamespace ? htmlName : name);
+
     /// <summary>DOM §4.9 getElementsByClassName over this element's descendants.
     /// The caller re-evaluates for liveness.</summary>
     public IReadOnlyList<Element> GetElementsByClassName(string names)
     {
         ArgumentNullException.ThrowIfNull(names);
-        var classes = names.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        // DOM §4.2.6: the class names are an ordered set split on ASCII whitespace.
+        var classes = names.Split(HtmlInputTypes.AsciiWhitespace, StringSplitOptions.RemoveEmptyEntries);
         if (classes.Length == 0)
         {
             return [];
@@ -658,7 +674,7 @@ public class Element : Node
         if (OwnerDocument is { } d)
         {
             // Notify mutation observers (DOM §4.3) with the pre-change value.
-            d.AttributeMutated?.Invoke(this, attrName, oldValue);
+            d.AttributeMutated?.Invoke(this, attribute.LocalName, attribute.Namespace, oldValue);
             d.ResourceAttributeChanged?.Invoke(this, attrName);
             // HTML §4.2.4, §4.2.6: a style or link sheet's media list follows
             // its media attribute.
