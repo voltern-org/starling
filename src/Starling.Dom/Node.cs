@@ -1964,6 +1964,12 @@ public abstract class Node : EventTarget
                     document?.NoteElementOwned(owned);
                 }
 
+                if (node is ShadowRoot shadow && previous is not null && document is not null
+                    && !ReferenceEquals(previous.OutsideTemplates(), document.OutsideTemplates()))
+                {
+                    shadow.DocumentMoves++;
+                }
+
                 if (node is Element { CustomElementState: CustomElementState.Custom } element
                     && previous is not null && document is not null && !ReferenceEquals(previous, document)
                     && (document.CustomElementHost ?? previous.CustomElementHost) is { } host)

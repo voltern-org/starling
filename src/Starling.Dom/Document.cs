@@ -11,6 +11,22 @@ public sealed class Document : Node
 
     public override NodeKind Kind => NodeKind.Document;
 
+    /// <summary>The template element whose contents this document owns; null for any other document.</summary>
+    internal HtmlTemplateElement? TemplateHost { get; init; }
+
+    /// <summary>The document that holds the templates around this template contents document, or this
+    /// document when it owns no template contents.</summary>
+    internal Document OutsideTemplates()
+    {
+        var document = this;
+        while (document.TemplateHost?.OwnerDocument is { } outer && !ReferenceEquals(outer, document))
+        {
+            document = outer;
+        }
+
+        return document;
+    }
+
     public override string NodeName => "#document";
 
     public override Document? OwnerDocument

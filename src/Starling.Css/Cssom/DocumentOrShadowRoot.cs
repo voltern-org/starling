@@ -11,12 +11,39 @@ namespace Starling.Css.Cssom;
 /// </summary>
 public static class DocumentOrShadowRoot
 {
-    private static readonly ConditionalWeakTable<Node, List<CssomStyleSheet>> Adopted = new();
+    private sealed class AdoptedSheets
+    {
+        public List<CssomStyleSheet> Sheets { get; } = [];
+
+        // ShadowRoot.DocumentMoves at the last write of the list.
+        public int DocumentMoves { get; set; }
+    }
+
+    private static readonly ConditionalWeakTable<Node, AdoptedSheets> Adopted = new();
 
     public static IReadOnlyList<CssomStyleSheet> GetAdoptedStyleSheets(Node root)
     {
         ArgumentNullException.ThrowIfNull(root);
-        return Adopted.TryGetValue(root, out var sheets) ? sheets : [];
+        return Adopted.TryGetValue(root, out var adopted) ? Current(root, adopted) : [];
+    }
+
+    // A shadow root that moved to another document has no adopted sheets.
+    // Template contents are not another document here: a host can move into
+    // a template of its document and back, and keep the sheets.
+    private static List<CssomStyleSheet> Current(Node root, AdoptedSheets adopted)
+    {
+        if (root is ShadowRoot shadow && adopted.DocumentMoves != shadow.DocumentMoves)
+        {
+            adopted.DocumentMoves = shadow.DocumentMoves;
+            foreach (var sheet in adopted.Sheets)
+            {
+                sheet.RemoveAdopter(root);
+            }
+
+            adopted.Sheets.Clear();
+        }
+
+        return adopted.Sheets;
     }
 
     /// <summary>Replaces the adopted sheets of <paramref name="root"/>. Throws
@@ -36,7 +63,7 @@ public static class DocumentOrShadowRoot
             }
         }
 
-        var list = Adopted.GetOrCreateValue(root);
+        var list = Current(root, Adopted.GetOrCreateValue(root));
         if (list.SequenceEqual(sheets))
         {
             return;

@@ -24,7 +24,7 @@ public sealed class HtmlTemplateElement : Element
 
     /// <summary>The template's content fragment, created on first access and
     /// owned by a dedicated inert document.</summary>
-    public DocumentFragment Content => _content ??= new TemplateContents(this) { OwnerDocument = new Document() };
+    public DocumentFragment Content => _content ??= new TemplateContents(this) { OwnerDocument = new Document { TemplateHost = this } };
 
     internal sealed class TemplateContents(HtmlTemplateElement host) : DocumentFragment
     {

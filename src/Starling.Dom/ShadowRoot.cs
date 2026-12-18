@@ -54,6 +54,10 @@ public sealed class ShadowRoot : DocumentFragment
 
     public Element Host { get; }
 
+    /// <summary>Counts the moves of the root to another document. A move between a document and the
+    /// template contents inside it does not count. Each counted move empties <c>adoptedStyleSheets</c>.</summary>
+    internal int DocumentMoves { get; set; }
+
     /// <summary>DOM "available to element internals": the root was attached
     /// while its host was precustomized or custom.</summary>
     public bool AvailableToElementInternals { get; internal init; }
