@@ -25,12 +25,14 @@ internal static class FlexParser
         var inlineReversed = (Keyword(style, PropertyId.Direction, "ltr") == "rtl") ^ (writingMode == "sideways-lr");
         var blockReversed = writingMode is "vertical-rl" or "sideways-rl";
 
-        var wrap = Keyword(style, PropertyId.FlexWrap, "nowrap") switch
+        var wrapping = style?.Get(PropertyId.FlexWrap);
+        var wrap = wrapping switch
         {
-            "wrap" => FlexWrap.Wrap,
-            "wrap-reverse" => FlexWrap.WrapReverse,
+            CssKeyword { Name: "wrap" or "balance" } => FlexWrap.Wrap,
+            CssKeyword { Name: "wrap-reverse" } or CssValueList => FlexWrap.WrapReverse,
             _ => FlexWrap.NoWrap,
         };
+        var balance = wrapping is CssKeyword { Name: "balance" } or CssValueList;
 
         var axes = new FlexAxes(
             MainIsHorizontal: row == horizontal,
@@ -83,7 +85,10 @@ internal static class FlexParser
         var columnGap = ResolveGap(style, PropertyId.ColumnGap, horizontal ? widthBasis : heightBasis, viewport);
 
         return new FlexContainerProps(axes, wrap, justify, align, contentAlign,
-            row ? columnGap : rowGap, row ? rowGap : columnGap);
+            row ? columnGap : rowGap, row ? rowGap : columnGap)
+        {
+            BalanceLines = balance ? (int)Math.Clamp(NumberOr(style, PropertyId.FlexLineCount, 1), 1, int.MaxValue) : 0,
+        };
     }
 
     public static FlexItemProps ParseItem(ComputedStyle? style)

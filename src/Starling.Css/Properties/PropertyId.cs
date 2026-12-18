@@ -388,4 +388,5 @@ public enum PropertyId
     TextWrapStyle,
     FontKerning,
     InterpolateSize,
+    FlexLineCount,
 }

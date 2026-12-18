@@ -399,12 +399,23 @@ internal sealed class FlexLayout
     /// main size (rows always; columns only with an explicit height) breaks
     /// to a new line when the next item's outer (border-box + gap) main size
     /// would overflow the container's main size; the first item on a line is
-    /// always kept even if it alone overflows. Everything else (nowrap, or a
-    /// column sized by its content) is a single line. <c>wrap-reverse</c>
+    /// always kept even if it alone overflows. A balanced container can
+    /// require multiple lines even without a definite size. <c>wrap-reverse</c>
     /// breaks lines as <c>wrap</c> does; only their cross placement differs.
     /// </summary>
     private static List<(int Start, int Count)> BreakIntoLines(Item[] items, FlexContainerProps props, double mainSize, bool mainIsDefinite)
     {
+        if (props.BalanceLines > 0)
+        {
+            var prefix = new double[items.Length + 1];
+            for (var index = 0; index < items.Length; index++)
+            {
+                prefix[index + 1] = prefix[index] + Math.Max(0, items[index].MainOuter) + props.MainGap;
+            }
+
+            return BalancedLines.Partition(prefix, mainIsDefinite ? mainSize + props.MainGap : prefix[^1], props.BalanceLines);
+        }
+
         var lines = new List<(int, int)>();
         if (!props.IsWrap || !mainIsDefinite)
         {

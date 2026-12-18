@@ -359,7 +359,8 @@ internal static class ScrollOverflowMeasurer
             var direction = (style.Get(PropertyId.FlexDirection) as CssKeyword)?.Name;
             var column = direction is "column" or "column-reverse";
             var reverseMain = direction is "row-reverse" or "column-reverse";
-            var reverseCross = style.Get(PropertyId.FlexWrap) is CssKeyword { Name: "wrap-reverse" };
+            var reverseCross = style.Get(PropertyId.FlexWrap) is CssKeyword { Name: "wrap-reverse" }
+                or CssValueList { Values: [CssKeyword { Name: "wrap-reverse" }, _] };
             inline ^= column ? reverseCross : reverseMain;
             block ^= column ? reverseMain : reverseCross;
         }

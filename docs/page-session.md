@@ -652,6 +652,8 @@ Block, image and flex layout resolve `calc-size()` against automatic and intrins
 
 Flex lines size first and last baseline groups separately. Items with automatic cross-axis margins do not contribute to either group.
 
+`flex-wrap: balance` minimizes squared unused space across lines before flex growth or shrinkage. `flex-line-count` sets a minimum number of lines for balanced containers. These properties follow the CSS Flexbox Level 2 editor’s draft.
+
 Compatible `calc-size()` values interpolate their calculations against a common basis. The inherited `interpolate-size: allow-keywords` lets a length or percentage interpolate with a sizing keyword. The default is `numeric-only`. Individual keyframes support `animation-composition`.
 
 Script reads of geometry and used sizes sample animations at the document clock time, including before the first paint. Seeking or canceling an animation invalidates the previous layout even when the DOM has not changed.

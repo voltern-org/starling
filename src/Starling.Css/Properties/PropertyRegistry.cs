@@ -394,6 +394,7 @@ public static partial class PropertyRegistry
             // Flexbox
             PropertyId.FlexDirection => new CssKeyword("row"),
             PropertyId.FlexWrap => new CssKeyword("nowrap"),
+            PropertyId.FlexLineCount => new CssNumber(1),
             PropertyId.FlexGrow => new CssNumber(0),
             PropertyId.FlexShrink => new CssNumber(1),
             PropertyId.FlexBasis => new CssKeyword("auto"),
@@ -922,6 +923,9 @@ public static partial class PropertyRegistry
                     yield return item;
                 }
 
+                break;
+            case "flex-wrap" when values.Count == 2:
+                yield return new PropertyDeclaration(PropertyId.FlexWrap, BalancedWrap(values), important);
                 break;
             case "flex-flow":
                 foreach (var item in ExpandFlexFlow(values, important))
@@ -1962,8 +1966,10 @@ public static partial class PropertyRegistry
     private static bool IsBasisValue(CssValue value)
         => value is CssLength or CssPercentage or CssCalcSize or CssKeyword { Name: "auto" or "content" or "min-content" or "max-content" or "fit-content" } or CssFunctionValue { Name: "fit-content" or "calc" };
 
-    // A shorthand sets every longhand; an omitted one takes its initial value
-    // (CSS Cascade 5 §2, css-flexbox-1 §5.3).
+    private static CssValue BalancedWrap(List<CssValue> values) => values.Exists(static value => value is CssKeyword { Name: "wrap-reverse" })
+        ? new CssValueList([new CssKeyword("wrap-reverse"), new CssKeyword("balance")])
+        : new CssKeyword("balance");
+
     private static IEnumerable<PropertyDeclaration> ExpandFlexFlow(List<CssValue> values, bool important)
     {
         if (values is [CssKeyword { Name: "inherit" or "initial" or "unset" or "revert" or "revert-layer" } global])
@@ -1991,7 +1997,8 @@ public static partial class PropertyRegistry
         }
 
         yield return new PropertyDeclaration(PropertyId.FlexDirection, direction, important);
-        yield return new PropertyDeclaration(PropertyId.FlexWrap, wrap, important);
+        yield return new PropertyDeclaration(PropertyId.FlexWrap,
+            values.Exists(static value => value is CssKeyword { Name: "balance" }) ? BalancedWrap(values) : wrap, important);
     }
 
     private static IEnumerable<PropertyDeclaration> ExpandSlashPair(

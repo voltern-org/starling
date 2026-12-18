@@ -60,6 +60,7 @@ internal readonly record struct FlexContainerProps(
     double MainGap,
     double CrossGap)
 {
+    public required int BalanceLines { get; init; }
     public bool IsWrap => Wrap is FlexWrap.Wrap or FlexWrap.WrapReverse;
 }
 

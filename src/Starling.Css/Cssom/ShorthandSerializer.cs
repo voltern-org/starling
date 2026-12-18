@@ -37,8 +37,9 @@ internal static class ShorthandSerializer
             "text-wrap" => v[1] == "auto" ? v[0] : v[0] == "wrap" ? v[1] : $"{v[0]} {v[1]}",
             "grid-row-gap" or "grid-column-gap" => v[0],
             "page-break-before" or "page-break-after" or "page-break-inside" => PageBreak(shorthand, v[0]),
+            "flex-flow" => v[1] == "nowrap" ? v[0] : v[0] == "row" ? v[1] : $"{v[0]} {v[1]}",
             "border-top" or "border-right" or "border-bottom" or "border-left" or "border-inline-start" or "border-inline-end"
-                or "border-block-start" or "border-block-end" or "outline" or "flex" or "flex-flow" => string.Join(' ', v),
+                or "border-block-start" or "border-block-end" or "outline" or "flex" => string.Join(' ', v),
             "border" => v[0] == v[1] && v[0] == v[2] && v[0] == v[3] && v[4] == v[5] && v[4] == v[6] && v[4] == v[7]
                 && v[8] == v[9] && v[8] == v[10] && v[8] == v[11] && IsInitialBorderImage(v.AsSpan(12)) ? $"{v[0]} {v[4]} {v[8]}" : string.Empty,
             "border-image" => BorderImage(v),

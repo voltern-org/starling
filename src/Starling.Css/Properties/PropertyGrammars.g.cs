@@ -164,6 +164,7 @@ internal static class PropertyGrammars
         ["flex-direction"] = "row | row-reverse | column | column-reverse",
         ["flex-flow"] = "<'flex-direction'> || <'flex-wrap'>",
         ["flex-grow"] = "<number [0,∞]>",
+        ["flex-line-count"] = "<integer [1,∞]>",
         ["flex-shrink"] = "<number [0,∞]>",
         ["flex-wrap"] = "nowrap | [ wrap | wrap-reverse ] || balance",
         ["float"] = "block-start | block-end | inline-start | inline-end | snap-block | <snap-block()> | snap-inline | <snap-inline()> | left | right | top | bottom | none",
