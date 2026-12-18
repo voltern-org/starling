@@ -598,7 +598,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             }
 
             Activity.Current?.SetTag("bytes", body.Bytes.Length);
-            var decoded = Decode(body.Bytes, Pixels);
+            var decoded = body.PublicImage ? DecodePublicImage(body) : Decode(body.Bytes, Pixels);
             if (decoded is DecodedImage raster)
             {
                 Activity.Current?.SetTag("image.w", raster.Width);
@@ -687,13 +687,15 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         };
     }
 
-    private async Task<(byte[] Bytes, bool CorsSameOrigin, StarlingUrl ResponseUrl)?> ReadAsync(
+    private readonly record struct ImageBody(byte[] Bytes, bool CorsSameOrigin, StarlingUrl ResponseUrl, bool PublicImage);
+
+    private async Task<ImageBody?> ReadAsync(
         StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, RequestMetadata metadata, string accept, CancellationToken ct)
     {
         if (cors == ImageCorsMode.NoCors && _documentResponse is { } document && document.Url == url)
         {
             _documentResponse = null;
-            return (document.Body, true, url);
+            return new(document.Body, true, url, false);
         }
 
         // [Fetch] main fetch checks CSP before it answers a data: or file: URL too.
@@ -716,7 +718,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 return null;
             }
 
-            return (file.Value, corsRead, url);
+            return new(file.Value, corsRead, url, false);
         }
 
         if (url.IsData)
@@ -729,7 +731,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 return null;
             }
 
-            return (payload.Bytes, true, url);
+            return new(payload.Bytes, true, url, false);
         }
 
         if (!url.IsHttp && !url.IsHttps && !url.IsBlob)
@@ -754,7 +756,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             return null;
         }
 
-        return (response.Value.Body, response.Value.Type != ResponseType.Opaque, response.Value.Url);
+        return new(response.Value.Body, response.Value.Type != ResponseType.Opaque, response.Value.Url, response.Value.PublicImage);
     }
 
     /// <summary>Parses an SVG, whose rasters <paramref name="budget"/> charges,

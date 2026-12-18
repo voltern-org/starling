@@ -263,7 +263,10 @@ public sealed class NetworkResponse : IAsyncDisposable
 /// <param name="ContentType">The <c>Content-Type</c> value, or null when absent or opaque.</param>
 /// <param name="Body">The body bytes.</param>
 /// <param name="Url">The last URL after redirects, also for an opaque response.</param>
-public sealed record SubresourceResponse(ResponseType Type, int Status, string? ContentType, byte[] Body, StarlingUrl Url);
+public sealed record SubresourceResponse(ResponseType Type, int Status, string? ContentType, byte[] Body, StarlingUrl Url)
+{
+    internal bool PublicImage { get; init; }
+}
 
 /// <summary>A buffered document response from
 /// <see cref="StarlingHttpClient.FetchDocumentAsync"/>.</summary>

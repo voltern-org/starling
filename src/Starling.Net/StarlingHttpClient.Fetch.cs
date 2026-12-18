@@ -74,7 +74,13 @@ public sealed partial class StarlingHttpClient
         return body.IsErr
             ? Result<SubresourceResponse, FetchFailure>.Err(body.Error)
             : Result<SubresourceResponse, FetchFailure>.Ok(
-                new SubresourceResponse(response.Type, response.Status, response.Headers.GetFirst("Content-Type"), body.Value, run.InternalUrl));
+                new SubresourceResponse(response.Type, response.Status, response.Headers.GetFirst("Content-Type"), body.Value, run.InternalUrl)
+                {
+                    PublicImage = request.Metadata.Destination == Csp.RequestDestination.Image && response.Type == ResponseType.Basic
+                        && run.InternalUrl.IsHttps && response.Headers.Get("Cache-Control") is { } control
+                        && System.Net.Http.Headers.CacheControlHeaderValue.TryParse(control, out var directives)
+                        && directives is { Public: true, Private: false, NoStore: false },
+                });
     }
 
     /// <summary>

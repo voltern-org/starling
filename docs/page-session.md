@@ -10,7 +10,10 @@ On multicore .NET hosts with just-in-time compilation, Starling prepares shared 
 
 Each session shares a private in-memory HTTP cache with its Fetch request scopes. FusionCache tracks up to 32 MiB of estimated entry sizes. It retains up to eight variants per URL and accepts bodies up to 4 MiB. By default, closing the session discards the cache. Script-controlled [Cache Storage](cache-storage.md) is separate.
 
-The default transport can reuse HTTPS connections for `GET` requests without cookies, authorization or URL credentials. It separates connections by top-level site, destination origin and credentials mode. It keeps up to 32 idle pools. A server can associate successive sessions that reuse a connection.
+Two resources can outlive a session in the same process:
+
+- The default transport can reuse HTTPS connections for `GET` requests without cookies, authorization or URL credentials. It separates connections by top-level site, destination origin and credentials mode. It keeps up to 32 idle pools. A server can associate successive sessions that reuse a connection.
+- Starling retains up to 16 MiB of decoded still pixels for public same-origin HTTPS images. It checks the complete response body against a SHA-256 digest before reuse. The origin and pixel budget must also match. This does not bypass Fetch or HTTP revalidation.
 
 Starling caches complete `200` responses to `GET` with explicit freshness or validators. It matches the URL without its fragment, the site and `Vary` headers. Top-level navigations use the destination site. Document requests for resources use the top-level document's site. Outside a document scope, Fetch uses the requesting origin's site when no top-level site is supplied.
 

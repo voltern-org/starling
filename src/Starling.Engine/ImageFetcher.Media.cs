@@ -68,7 +68,7 @@ internal sealed partial class ImageFetcher
             return await StreamMediaAsync(fetch, metadata, referrer, load, ct).ConfigureAwait(false);
         }
 
-        (byte[] Bytes, bool CorsSameOrigin, StarlingUrl ResponseUrl)? body;
+        ImageBody? body;
         try
         {
             body = await ReadAsync(fetch.Url, fetch.Cors, referrer, metadata, "*/*", ct).ConfigureAwait(false);
