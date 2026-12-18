@@ -795,7 +795,7 @@ A page obeys the `Content-Security-Policy` and `Content-Security-Policy-Report-O
 - `eval`, `new Function`, string timers and WebAssembly compilation need `'unsafe-eval'`. WebAssembly also accepts `'wasm-unsafe-eval'`. While an enforced policy requires Trusted Types, `eval` and `new Function` also accept `'trusted-types-eval'`.
 - `base-uri`, `form-action` and `frame-ancestors` apply. An enforced `frame-ancestors` overrides `X-Frame-Options`.
 - A frame's `frame-ancestors` and `sandbox` come from its final response, after redirects. An enforced `sandbox` directive adds its sandboxing flags to the frame's. A frame that CSP blocks shows an error document and fires `load`.
-- Each violation fires `securitypolicyviolation` at the element when it is connected, else at the document. The sample is filled only with `'report-sample'`, except that a Trusted Types violation always has one. A report-only policy reports and blocks nothing.
+- Each violation fires `securitypolicyviolation` at the element when it is connected, else at the document. The sample is filled only with `'report-sample'`, except that a Trusted Types violation always has one. A report-only policy reports and blocks nothing. Each request that violates a policy reports, so two requests for one URL fire two events. A resource that the engine asks for again on a later layout or load pass is one request.
 - An about:blank frame and data: and blob: workers copy their creator's policies. Every other frame and worker uses the policies of its own response.
 
 ### Trusted Types

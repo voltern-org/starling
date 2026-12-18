@@ -45,6 +45,12 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     // parallel; their cache writes (on the network continuation) can race.
     private readonly ConcurrentDictionary<string, (FetchedSheet Fetched, StarlingUrl Url)> _byUrl = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _failed = new(StringComparer.Ordinal);
+
+    // The request each link last made, which a pass that walks a document's links joins.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Element, LinkLoad> _linkLoads = [];
+
+    // The imports a Content Security Policy blocked, by the policy list that blocked them.
+    private readonly ConcurrentDictionary<(CspList Csp, string Url), byte> _blockedImports = new();
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private readonly Func<StarlingHttpClient> _httpFactory;
@@ -125,7 +131,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         // resolve, cache probe — still runs sequentially here; only the network
         // I/O overlaps). Pass 2 awaits them all, then records each sheet against
         // its element in document order.
-        var pending = new List<(Element Link, StarlingUrl Url, Task<FetchedSheet?> Task)>();
+        var pending = new List<(Element Link, StarlingUrl Url, Task<LoadedLinkSheet?> Task)>();
         foreach (var link in document.ElementsByTagName("link"))
         {
             ct.ThrowIfCancellationRequested();
@@ -135,7 +141,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
                 continue;
             }
 
-            pending.Add((link, absolute, FetchLinkSheetAsync(absolute, link, ct)));
+            pending.Add((link, absolute, JoinLinkSheetAsync(absolute, link, ct)));
         }
 
         // Await all fetches before recording. Task.WhenAll observes every task,
@@ -143,23 +149,24 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         // also surfaces cancellation the same way the old sequential loop did.
         await Task.WhenAll(pending.Select(static p => p.Task)).ConfigureAwait(false);
 
-        var responseUrls = new Dictionary<CssomStyleSheet, StarlingUrl>(ReferenceEqualityComparer.Instance);
+        var linked = new HashSet<CssomStyleSheet>(ReferenceEqualityComparer.Instance);
         foreach (var (link, url, task) in pending)
         {
-            var sheet = task.Result; // completed; null = fetch/parse failed
-            if (sheet is null)
+            // completed; null = fetch/parse failed
+            if (task.Result is not { } loaded)
             {
                 continue;
             }
 
-            DocumentStyleSheets.SetLinkSheet(link, sheet.Sheet, url.ToString(), sheet.CorsSameOrigin);
+            DocumentStyleSheets.SetLinkSheet(link, loaded.Fetched.Sheet, url.ToString(), loaded.Fetched.CorsSameOrigin);
             if (link.Sheet is { } cssom)
             {
-                responseUrls[cssom] = sheet.Url;
+                CssImportLoader.Attach(cssom, loaded.Imports);
+                linked.Add(cssom);
             }
         }
 
-        await LoadImportsAsync(document, responseUrls, ct).ConfigureAwait(false);
+        await LoadImportsAsync(document, linked, ct).ConfigureAwait(false);
     }
 
     /// <summary>The absolute URL to fetch for <paramref name="link"/>, or null
@@ -211,7 +218,42 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
 
     internal sealed record LoadedLinkSheet(FetchedSheet Fetched, LoadedImports Imports);
 
-    internal async Task<LoadedLinkSheet?> LoadLinkSheetAsync(StarlingUrl url, Element link, CancellationToken ct)
+    private sealed record LinkLoad(StarlingUrl Url, CorsSettings Mode, Task<LoadedLinkSheet?> Load);
+
+    /// <summary>Starts a request for the sheet of <paramref name="link"/> at <paramref name="url"/>, and for
+    /// the sheet's imports.</summary>
+    internal Task<LoadedLinkSheet?> LoadLinkSheetAsync(StarlingUrl url, Element link, CancellationToken ct)
+    {
+        var load = RequestLinkSheetAsync(url, link, ct);
+        _linkLoads.AddOrUpdate(link, new LinkLoad(url, SubresourceFetch.ModeOf(link), load));
+        return load;
+    }
+
+    /// <summary>The request <paramref name="link"/> already made for <paramref name="url"/>, else a new one.
+    /// A pass that reaches a link after the link's own request started makes no second request, so it
+    /// runs no second Content Security Policy check.</summary>
+    internal Task<LoadedLinkSheet?> JoinLinkSheetAsync(StarlingUrl url, Element link, CancellationToken ct)
+    {
+        return _linkLoads.TryGetValue(link, out var made) && made.Url == url && made.Mode == SubresourceFetch.ModeOf(link)
+            && made.Load is { IsCanceled: false, IsFaulted: false }
+            ? JoinAsync(made.Load)
+            : LoadLinkSheetAsync(url, link, ct);
+
+        async Task<LoadedLinkSheet?> JoinAsync(Task<LoadedLinkSheet?> load)
+        {
+            try
+            {
+                return await load.WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                // The link cancelled its own request. This pass still needs the sheet.
+                return await LoadLinkSheetAsync(url, link, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task<LoadedLinkSheet?> RequestLinkSheetAsync(StarlingUrl url, Element link, CancellationToken ct)
     {
         var fetched = await FetchLinkSheetAsync(url, link, ct).ConfigureAwait(false);
         if (fetched is null)
@@ -230,15 +272,28 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     /// CORS settings <paramref name="mode"/>. Null when it cannot be fetched.
     /// The response's MIME type does not decide the result: a preload fetches
     /// the resource and does not process it as a style sheet.</summary>
-    internal Task<FetchedSheet?> FetchSheetAsync(StarlingUrl url, CorsSettings mode, Element link, CancellationToken ct) =>
-        FetchSheetAsync(url, mode, SubresourceFetch.ClientFor(_client, link), SubresourceFetch.MetadataOf(link, RequestDestination.Style), ct);
+    internal async Task<FetchedSheet?> FetchSheetAsync(StarlingUrl url, CorsSettings mode, Element link, CancellationToken ct) =>
+        (await RequestSheetAsync(url, mode, SubresourceFetch.ClientFor(_client, link), SubresourceFetch.MetadataOf(link, RequestDestination.Style), ct)
+            .ConfigureAwait(false)).Sheet;
 
     /// <summary>CSSOM §6.1.3: an import is a no-cors fetch whose referrer is
     /// the importing sheet, for the document's origin.</summary>
     public async Task<ImportedStyleSheet?> FetchAsync(StarlingUrl url, StarlingUrl referrer, CancellationToken ct)
     {
-        var fetched = AsStyleSheet(
-            await FetchSheetAsync(url, CorsSettings.NoCors, _client with { Url = referrer }, RequestMetadata.ScriptApi(RequestDestination.Style), ct).ConfigureAwait(false));
+        var blocked = (_client.Csp, url.ToString());
+        if (_blockedImports.ContainsKey(blocked))
+        {
+            return null;
+        }
+
+        var (response, policyBlocked) = await RequestSheetAsync(
+            url, CorsSettings.NoCors, _client with { Url = referrer }, RequestMetadata.ScriptApi(RequestDestination.Style), ct).ConfigureAwait(false);
+        if (policyBlocked)
+        {
+            _blockedImports.TryAdd(blocked, 0);
+        }
+
+        var fetched = AsStyleSheet(response);
         return fetched is null ? null : new ImportedStyleSheet(fetched.Url, fetched.Sheet, fetched.CorsSameOrigin);
     }
 
@@ -266,18 +321,20 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     private static bool IsCssType(string? contentType) =>
         contentType is null || MimeTypeRecord.Parse(contentType) is not { } type || type.Essence == "text/css";
 
-    // Loads and attaches the imports of every sheet of the document. A fetched
-    // sheet's imports resolve against its response URL, an inline sheet's
-    // against the document base.
-    private async Task LoadImportsAsync(
-        Document document, Dictionary<CssomStyleSheet, StarlingUrl> responseUrls, CancellationToken ct)
+    // Loads and attaches the imports of every sheet of the document outside <paramref name="linked"/>, the
+    // link sheets that arrived with their imports. An inline sheet's imports resolve against the document base.
+    private async Task LoadImportsAsync(Document document, HashSet<CssomStyleSheet> linked, CancellationToken ct)
     {
         var baseUrl = document.BaseUrl;
         var loads = new List<(CssomStyleSheet Sheet, Task<LoadedImports> Imports)>();
         foreach (var sheet in document.StyleSheets)
         {
-            var sheetUrl = responseUrls.TryGetValue(sheet, out var responseUrl) ? responseUrl
-                : sheet.Href is { } href && UrlParser.Parse(href) is { IsOk: true } parsed ? parsed.Value : baseUrl;
+            if (linked.Contains(sheet))
+            {
+                continue;
+            }
+
+            var sheetUrl = sheet.Href is { } href && UrlParser.Parse(href) is { IsOk: true } parsed ? parsed.Value : baseUrl;
             if (sheetUrl is not null)
             {
                 loads.Add((sheet, Imports.LoadAsync(sheet.CascadeSheet, sheetUrl, ct)));
@@ -291,17 +348,19 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         }
     }
 
-    private async Task<FetchedSheet?> FetchSheetAsync(StarlingUrl url, CorsSettings mode, FetchClient client, RequestMetadata metadata, CancellationToken ct)
+    // PolicyBlocked is true when a Content Security Policy refused the request.
+    private async Task<(FetchedSheet? Sheet, bool PolicyBlocked)> RequestSheetAsync(
+        StarlingUrl url, CorsSettings mode, FetchClient client, RequestMetadata metadata, CancellationToken ct)
     {
         var key = mode == CorsSettings.NoCors ? url.ToString() : $"{mode}|{url}";
         if (_byUrl.TryGetValue(key, out var cached))
         {
-            return SubresourceFetch.BlockedForCachedResponse(client, metadata, url, cached.Url) ? null : cached.Fetched;
+            return SubresourceFetch.BlockedForCachedResponse(client, metadata, url, cached.Url) ? (null, true) : (cached.Fetched, false);
         }
 
         if (_failed.ContainsKey(key))
         {
-            return null;
+            return (null, false);
         }
 
         var (sheet, policyBlocked) = await FetchAndParseAsync(url, key, mode, client, metadata, ct).ConfigureAwait(false);
@@ -311,7 +370,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
             _failed.TryAdd(key, 0);
         }
 
-        return sheet;
+        return (sheet, policyBlocked);
     }
 
     private async Task<(FetchedSheet? Sheet, bool PolicyBlocked)> FetchAndParseAsync(StarlingUrl url, string key, CorsSettings mode, FetchClient client, RequestMetadata metadata, CancellationToken ct)
@@ -409,6 +468,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     {
         _byUrl.Clear();
         _failed.Clear();
+        _blockedImports.Clear();
         if (_ownsHttp)
         {
             _sharedHttp?.Dispose();

@@ -275,7 +275,7 @@ internal sealed partial class ImageFetcher
                     var baseUrl = bases.TryGetValue(raw, out var sheetBase) ? sheetBase ?? _document.BaseUrl : _document.BaseUrl;
                     if (ResolveAbsolute(raw, baseUrl) is { } absolute)
                     {
-                        var fetch = _owner.FetchAndDecodeAsync(absolute, ImageCorsMode.NoCors, _owner._client.ReferrerPolicy.Value, _owner._liveScope.Token);
+                        var fetch = _owner.FetchCssImageAsync(absolute, _owner._liveScope.Token);
                         PageLoop.SignalWhenDone(_workQueued, fetch);
                         _cssInFlight.Add((raw, fetch));
                     }
@@ -395,7 +395,8 @@ internal sealed partial class ImageFetcher
 
         private void Start(ImageUpdate.Fetch fetch)
         {
-            var load = _owner.FetchAndDecodeAsync(fetch.Url, fetch.Cors, Js.Hosting.DocumentReferrers.ForElement(fetch.Request.Element), _owner._liveScope.Token);
+            var load = _owner.FetchElementImageAsync(
+                fetch.Request.Element, fetch.Url, fetch.Cors, Js.Hosting.DocumentReferrers.ForElement(fetch.Request.Element), _owner._liveScope.Token);
             PageLoop.SignalWhenDone(_workQueued, load);
             _inFlight.Add((fetch.Request, load, fetch.Density));
         }

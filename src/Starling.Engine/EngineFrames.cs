@@ -607,7 +607,7 @@ public sealed partial class StarlingEngine
                     return null;
                 }
 
-                var fetch = _stylesheets.LoadLinkSheetAsync(url, element, ct);
+                var fetch = _stylesheets.JoinLinkSheetAsync(url, element, ct);
                 return new(fetch, () =>
                 {
                     if (element.IsConnected && fetch.Result is { } loaded && _stylesheets.TryGetSheetUrl(element) == url)

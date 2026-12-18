@@ -12,6 +12,12 @@ internal sealed partial class ImageFetcher
     private readonly Dictionary<ImageSource, LinkedListNode<CacheEntry>> _entries = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, LinkedListNode<CacheEntry>> _byUrl = new(StringComparer.Ordinal);
     private readonly HashSet<string> _requestedCssUrls = new(StringComparer.Ordinal);
+
+    // The absolute URLs of the CSS images a Content Security Policy blocked.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _blockedCssImages = new(StringComparer.Ordinal);
+
+    // The request key of each element's last request, when a Content Security Policy blocked it.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Element, string> _blockedElementRequests = [];
     private readonly LinkedList<CacheEntry> _usage = [];
     private readonly HashSet<AnimatedImage> _animations = [];
 
@@ -317,6 +323,7 @@ internal sealed partial class ImageFetcher
             _byUrl.Clear();
             _fetched.Clear();
             _requestedCssUrls.Clear();
+            _blockedCssImages.Clear();
         }
     }
 }

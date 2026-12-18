@@ -132,7 +132,7 @@ internal sealed class FontFaceFetcher : IDisposable
         var warm = rules.Select(pair => WarmFirstSource(pair.Rule, pair.BaseUrl, ct)).ToArray();
         var outcomes = new List<(FontFaceRule Rule, bool Loaded)>(rules.Count);
         // Drain every started download even when registration fails or is canceled.
-        await Task.WhenAll(warm.Append(RegisterInOrderAsync())).ConfigureAwait(false);
+        await Task.WhenAll(warm.Select(static source => (Task)source.Fetch).Append(RegisterInOrderAsync())).ConfigureAwait(false);
         return outcomes;
 
         async Task RegisterInOrderAsync()
@@ -141,25 +141,29 @@ internal sealed class FontFaceFetcher : IDisposable
             // rule while later downloads are still in flight.
             for (var i = 0; i < rules.Count; i++)
             {
-                await warm[i].ConfigureAwait(false);
+                await warm[i].Fetch.ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 var (rule, baseUrl) = rules[i];
-                outcomes.Add((rule, await RegisterAsync(rule, baseUrl, registry, ct).ConfigureAwait(false)));
+                outcomes.Add((rule, await RegisterAsync(rule, baseUrl, registry, warm[i], ct).ConfigureAwait(false)));
             }
         }
     }
 
-    private Task WarmFirstSource(FontFaceRule rule, StarlingUrl? baseUrl, CancellationToken ct)
+    // The request for a rule's first supported url() source, started before registration reaches the rule.
+    // Source is null when the rule has no such source.
+    private readonly record struct WarmedSource(UrlFontSource? Source, Task<byte[]?> Fetch);
+
+    private WarmedSource WarmFirstSource(FontFaceRule rule, StarlingUrl? baseUrl, CancellationToken ct)
     {
         foreach (var source in rule.Sources)
         {
             if (source is UrlFontSource url && IsSupported(url))
             {
-                return FetchBytesAsync(url.Url, baseUrl, ct);
+                return new(url, FetchBytesAsync(url.Url, baseUrl, ct));
             }
         }
 
-        return Task.CompletedTask;
+        return new(null, Task.FromResult<byte[]?>(null));
     }
 
     /// <summary>
@@ -371,6 +375,7 @@ internal sealed class FontFaceFetcher : IDisposable
         FontFaceRule rule,
         StarlingUrl? baseUrl,
         FontFaceRegistry registry,
+        WarmedSource warmed,
         CancellationToken ct)
     {
         // CSS Fonts 4 §4.3: the user agent tries each entry in `src` in order
@@ -391,7 +396,10 @@ internal sealed class FontFaceFetcher : IDisposable
             }
 
             triedUrl = true;
-            var bytes = await FetchBytesAsync(url.Url, baseUrl, ct).ConfigureAwait(false);
+            // The warmed request is this source's request. A second one would run the policy check twice.
+            var bytes = ReferenceEquals(url, warmed.Source)
+                ? await warmed.Fetch.ConfigureAwait(false)
+                : await FetchBytesAsync(url.Url, baseUrl, ct).ConfigureAwait(false);
             if (bytes is null)
             {
                 continue;

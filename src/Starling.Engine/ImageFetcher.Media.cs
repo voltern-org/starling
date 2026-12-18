@@ -28,7 +28,7 @@ internal sealed partial class ImageFetcher
         try
         {
             var referrer = Js.Hosting.DocumentReferrers.ForElement(fetch.Track);
-            var body = await ReadAsync(fetch.Url, fetch.Cors, referrer, TrackRequest, "*/*", ct).ConfigureAwait(false);
+            var (body, _) = await ReadAsync(fetch.Url, fetch.Cors, referrer, TrackRequest, "*/*", ct).ConfigureAwait(false);
             return body is { CorsSameOrigin: true } response ? response.Bytes : null;
         }
         catch (IOException ex)
@@ -71,7 +71,7 @@ internal sealed partial class ImageFetcher
         ImageBody? body;
         try
         {
-            body = await ReadAsync(fetch.Url, fetch.Cors, referrer, metadata, "*/*", ct).ConfigureAwait(false);
+            (body, _) = await ReadAsync(fetch.Url, fetch.Cors, referrer, metadata, "*/*", ct).ConfigureAwait(false);
         }
         catch (IOException ex)
         {

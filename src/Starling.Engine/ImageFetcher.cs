@@ -293,7 +293,14 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            var load = DecodeOrNullAsync(absolute, HtmlImageElements.CorsMode(img), Js.Hosting.DocumentReferrers.ForElement(img), ct);
+            var cors = HtmlImageElements.CorsMode(img);
+            if (WasBlocked(img, absolute, cors))
+            {
+                _failed[img] = (src, srcset);
+                continue;
+            }
+
+            var load = DecodeElementImageAsync(img, absolute, cors, Js.Hosting.DocumentReferrers.ForElement(img), ct);
             (pending ??= []).Add((img, density, load));
             loads.Add(load);
         }
@@ -316,7 +323,12 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            var load = DecodeOrNullAsync(absolute, _client.ReferrerPolicy.Value, ct);
+            if (WasBlocked(video, absolute, ImageCorsMode.NoCors))
+            {
+                continue;
+            }
+
+            var load = DecodeElementImageAsync(video, absolute, ImageCorsMode.NoCors, _client.ReferrerPolicy.Value, ct);
             (pending ??= []).Add((video, 1, load));
             loads.Add(load);
         }
@@ -414,7 +426,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         // string (pass 2) so the paint-time lookup — which only sees the CSS
         // value — finds the prefetched bitmap.
         var loads = new PageLoop.PendingLoads();
-        List<(string Raw, Task<ImageSource?> Task)>? pending = null;
+        List<(string Raw, Task<FetchedImage?> Task)>? pending = null;
         foreach (var (raw, baseUrl) in rawByBase)
         {
             ct.ThrowIfCancellationRequested();
@@ -432,7 +444,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            var load = DecodeOrNullAsync(absolute, _client.ReferrerPolicy.Value, ct);
+            var load = FetchCssImageAsync(absolute, ct);
             (pending ??= []).Add((raw, load));
             loads.Add(load);
         }
@@ -447,13 +459,12 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
         foreach (var (raw, task) in pending)
         {
-            var decoded = task.Result;
-            if (decoded is null)
+            if (task.Result is not { } fetched)
             {
                 continue;
             }
 
-            Settle(raw, decoded, fromCss: false);
+            Settle(raw, fetched.Image, fromCss: false);
             Interlocked.Increment(ref _version);
         }
     }
@@ -545,29 +556,74 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             || name.StartsWith("list-style", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("--", StringComparison.Ordinal);
 
-    private Task<ImageSource?> DecodeOrNullAsync(StarlingUrl url, ReferrerPolicy referrerPolicy, CancellationToken ct)
-        => DecodeOrNullAsync(url, ImageCorsMode.NoCors, referrerPolicy, ct);
+    private static string RequestKey(StarlingUrl url, ImageCorsMode cors) => cors == ImageCorsMode.NoCors ? url.ToString() : $"{cors}|{url}";
 
-    private async Task<ImageSource?> DecodeOrNullAsync(StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, CancellationToken ct)
-        => (await FetchAndDecodeAsync(url, cors, referrerPolicy, ct).ConfigureAwait(false))?.Image;
+    /// <summary>Fetches the image <paramref name="element"/> asks for, which is a new request each time, and
+    /// records whether a Content Security Policy blocked it.</summary>
+    private async Task<FetchedImage?> FetchElementImageAsync(
+        Element element, StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, CancellationToken ct)
+    {
+        var (image, policyBlocked) = await FetchImageAsync(url, cors, referrerPolicy, ct).ConfigureAwait(false);
+        if (policyBlocked)
+        {
+            _blockedElementRequests.AddOrUpdate(element, RequestKey(url, cors));
+        }
+        else
+        {
+            _blockedElementRequests.Remove(element);
+        }
+
+        return image;
+    }
+
+    private async Task<ImageSource?> DecodeElementImageAsync(
+        Element element, StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, CancellationToken ct)
+        => (await FetchElementImageAsync(element, url, cors, referrerPolicy, ct).ConfigureAwait(false))?.Image;
+
+    // True when a policy blocked the element's last request and that request was for this URL. A pass that
+    // walks the document's elements then has no new request to make: CSP §4.1.2 reports each request once.
+    private bool WasBlocked(Element element, StarlingUrl url, ImageCorsMode cors) =>
+        _blockedElementRequests.TryGetValue(element, out var blocked) && blocked == RequestKey(url, cors);
+
+    /// <summary>Fetches the image of a style's <c>url()</c>. Layout asks for it on every pass until it arrives,
+    /// which is one request of the document: CSP §4.1.2 reports each request, so a URL that a policy blocked
+    /// is not requested again. A document's policies only grow, so the block stands.</summary>
+    private async Task<FetchedImage?> FetchCssImageAsync(StarlingUrl url, CancellationToken ct)
+    {
+        var key = url.ToString();
+        if (_blockedCssImages.ContainsKey(key))
+        {
+            return null;
+        }
+
+        var (image, policyBlocked) = await FetchImageAsync(url, ImageCorsMode.NoCors, _client.ReferrerPolicy.Value, ct).ConfigureAwait(false);
+        if (policyBlocked)
+        {
+            _blockedCssImages.TryAdd(key, 0);
+        }
+
+        return image;
+    }
 
     /// <summary>
     /// Fetches and decodes <paramref name="url"/> for the fetcher's document, through the Fetch Standard's rules for
     /// the request mode <paramref name="cors"/>. A <c>file:</c> URL loads only
-    /// for a <c>file:</c> document. Returns null on any failure, including a
-    /// response or decoded image past the <see cref="ImageLoadLimits"/>.
+    /// for a <c>file:</c> document. The image is null on any failure, including a
+    /// response or decoded image past the <see cref="ImageLoadLimits"/>. <c>PolicyBlocked</c> is true
+    /// when a Content Security Policy refused the request.
     /// </summary>
     // referrerPolicy is the requesting element's referrerpolicy attribute, else the document's policy.
     // The cache does not key on it: the response does not depend on the Referer.
-    private async Task<FetchedImage?> FetchAndDecodeAsync(StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, CancellationToken ct)
+    private async Task<(FetchedImage? Image, bool PolicyBlocked)> FetchImageAsync(
+        StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, CancellationToken ct)
     {
-        var key = cors == ImageCorsMode.NoCors ? url.ToString() : $"{cors}|{url}";
+        var key = RequestKey(url, cors);
         if (_fetched.TryGetValue(key, out var cached))
         {
             // A meta policy can arrive after the first fetch, so a cached image is checked again.
             if (SubresourceFetch.BlockedForCachedResponse(_client, ImageRequest, url, cached.ResponseUrl))
             {
-                return null;
+                return (null, true);
             }
 
             lock (_cacheLock)
@@ -577,7 +633,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                     Touch(node, fromCss: false);
                 }
             }
-            return cached;
+            return (cached, false);
         }
 
         using var _ = StarlingTelemetry.Span("engine", "fetch_image");
@@ -588,13 +644,14 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         {
             if (_fetched.TryGetValue(key, out cached))
             {
-                return SubresourceFetch.BlockedForCachedResponse(_client, ImageRequest, url, cached.ResponseUrl) ? null : cached;
+                return SubresourceFetch.BlockedForCachedResponse(_client, ImageRequest, url, cached.ResponseUrl) ? (null, true) : (cached, false);
             }
 
-            if (await ReadAsync(url, cors, referrerPolicy, ImageRequest, ImageTypes.Accept, ct).ConfigureAwait(false) is not { } body)
+            var (read, policyBlocked) = await ReadAsync(url, cors, referrerPolicy, ImageRequest, ImageTypes.Accept, ct).ConfigureAwait(false);
+            if (read is not { } body)
             {
                 StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
-                return null;
+                return (null, policyBlocked);
             }
 
             Activity.Current?.SetTag("bytes", body.Bytes.Length);
@@ -608,7 +665,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             if (_disposed)
             {
                 (decoded as IDisposable)?.Dispose();
-                return null;
+                return (null, false);
             }
 
             var fetched = new FetchedImage(decoded, body.CorsSameOrigin, body.ResponseUrl);
@@ -617,18 +674,18 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 (decoded as IDisposable)?.Dispose();
                 ImageFetcherLog.DecodedBudgetExceeded(_log, url.ToString(), Pixels.CapacityBytes);
                 StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
-                return null;
+                return (null, false);
             }
 
             // Each caller advances the version when it puts the image where layout or paint reads it.
             StarlingTelemetry.Counter("engine.fetch.image", 1);
-            return fetched;
+            return (fetched, false);
         }
         catch (Exception ex) when (ex is IOException or ImageDecodeException or SvgDecodeException)
         {
             ImageFetcherLog.ImageDecodeFailed(_log, ex, url.ToString());
             StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
-            return null;
+            return (null, false);
         }
         finally
         {
@@ -689,19 +746,20 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
     private readonly record struct ImageBody(byte[] Bytes, bool CorsSameOrigin, StarlingUrl ResponseUrl, bool PublicImage);
 
-    private async Task<ImageBody?> ReadAsync(
+    // PolicyBlocked is true when a Content Security Policy refused the request.
+    private async Task<(ImageBody? Body, bool PolicyBlocked)> ReadAsync(
         StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, RequestMetadata metadata, string accept, CancellationToken ct)
     {
         if (cors == ImageCorsMode.NoCors && _documentResponse is { } document && document.Url == url)
         {
             _documentResponse = null;
-            return new(document.Body, true, url, false);
+            return (new ImageBody(document.Body, true, url, false), false);
         }
 
         // [Fetch] main fetch checks CSP before it answers a data: or file: URL too.
         if ((url.IsFile || url.IsData) && _client.Csp.BlocksRequest(metadata, "", url, url, 0))
         {
-            return null;
+            return (null, true);
         }
 
         if (url.IsFile)
@@ -715,10 +773,10 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             if (file.IsErr)
             {
                 ImageFetcherLog.MissingLocalImage(_log, file.Error);
-                return null;
+                return (null, false);
             }
 
-            return new(file.Value, corsRead, url, false);
+            return (new ImageBody(file.Value, corsRead, url, false), false);
         }
 
         if (url.IsData)
@@ -728,16 +786,16 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             if (!DataUrl.TryDecode(url, out var payload) || payload.Bytes.Length > _limits.MaxResponseBytes)
             {
                 ImageFetcherLog.MalformedDataUrl(_log);
-                return null;
+                return (null, false);
             }
 
-            return new(payload.Bytes, true, url, false);
+            return (new ImageBody(payload.Bytes, true, url, false), false);
         }
 
         if (!url.IsHttp && !url.IsHttps && !url.IsBlob)
         {
             ImageFetcherLog.UnsupportedImageScheme(_log, url.Scheme, url.ToString());
-            return null;
+            return (null, false);
         }
 
         _sharedHttp ??= _httpFactory();
@@ -746,17 +804,17 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         if (response.IsErr)
         {
             ImageFetcherLog.ImageFetchFailed(_log, url.ToString(), response.Error.Message);
-            return null;
+            return (null, response.Error.Message == SubresourceFetch.CspBlocked);
         }
 
         Activity.Current?.SetTag("http.status_code", response.Value.Status);
         if (response.Value.Status is < 200 or >= 400)
         {
             ImageFetcherLog.ImageFetchHttpError(_log, response.Value.Status, url.ToString());
-            return null;
+            return (null, false);
         }
 
-        return new(response.Value.Body, response.Value.Type != ResponseType.Opaque, response.Value.Url, response.Value.PublicImage);
+        return (new ImageBody(response.Value.Body, response.Value.Type != ResponseType.Opaque, response.Value.Url, response.Value.PublicImage), false);
     }
 
     /// <summary>Parses an SVG, whose rasters <paramref name="budget"/> charges,
