@@ -59,6 +59,10 @@ public interface ILayoutHost
     {
     }
 
+    /// <summary>Text before whitespace processing, or null when the element's
+    /// text-transform applies throughout. Resolving pseudo-elements can force layout.</summary>
+    string? GetPseudoTransformedText(Text text) => null;
+
     /// <summary>
     /// Geometry Interfaces <c>getBoxQuads</c>: appends one quad per box
     /// fragment of <paramref name="node"/>, an element or a text node, after

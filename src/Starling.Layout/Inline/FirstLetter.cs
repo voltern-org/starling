@@ -77,6 +77,7 @@ internal sealed partial class InlineLayout
 
             var start = i == letter.Start.Run ? letter.Start.Offset : 0;
             var end = i == letter.End.Run ? letter.End.Offset : text.Text.Length;
+            text.Owner.FirstLetterSource = start..end;
             runs[i] = text with { Text = text.Text[start..end], Style = style, IsFirstLetter = true };
             if (end < text.Text.Length)
             {
@@ -88,6 +89,75 @@ internal sealed partial class InlineLayout
                 runs.Insert(i, text with { Text = text.Text[..start] });
             }
         }
+    }
+
+    internal static string? PseudoTransformedText(TextBox box, StyleEngine styles)
+    {
+        var normal = box.Style;
+        if (normal is null)
+        {
+            return null;
+        }
+
+        var line = normal;
+        if (box.FirstLineFragments > 0 && styles.HasFirstLineRules)
+        {
+            var container = box.Parent;
+            while (container is InlineBox inline && !IsAtomicInline(inline))
+            {
+                container = inline.Parent;
+            }
+
+            for (; container is not null; container = FirstLineParent(container))
+            {
+                if (container.Element is { } origin && styles.HasPseudoElementRule(origin, PseudoElement.FirstLine, authorOnly: false))
+                {
+                    line = styles.ComputePseudoElement(origin, PseudoElement.FirstLine, normal) ?? normal;
+                    break;
+                }
+            }
+        }
+
+        var letter = box.FirstLetter?.Style ?? line;
+        var transform = normal.Get(PropertyId.TextTransform);
+        var lineChanges = !Equals(line.Get(PropertyId.TextTransform), transform);
+        if (!lineChanges && Equals(letter.Get(PropertyId.TextTransform), transform))
+        {
+            return null;
+        }
+
+        // Preserve the source whitespace, including spaces removed by a soft wrap.
+        // A full case mapping can change the number of characters in a fragment.
+        var source = box.Text;
+        var range = box.FirstLetter is null ? 0..0 : box.FirstLetterSource;
+        var end = range.End.Value;
+        var lineEnd = end;
+        if (lineChanges)
+        {
+            var indices = new List<int>();
+            var rendered = TextTransforms.Apply(source[end..], normal, indices);
+            var cursor = 0;
+            for (var i = box.FirstLetter?.End ?? 0; i < box.FirstLineFragments; i++)
+            {
+                var fragment = box.Fragments[i].Text;
+                if (string.IsNullOrWhiteSpace(fragment))
+                {
+                    continue;
+                }
+
+                var at = rendered.IndexOf(fragment, cursor, StringComparison.Ordinal);
+                if (at >= 0)
+                {
+                    cursor = at + fragment.Length;
+                    lineEnd = end + (cursor < indices.Count ? indices[cursor] : source.Length - end);
+                }
+            }
+        }
+
+        return string.Concat(source[..range.Start],
+            TextTransforms.ApplyToRun(source[range], letter, box, keepLength: false),
+            TextTransforms.ApplyToRun(source[end..lineEnd], line, box, keepLength: false),
+            TextTransforms.ApplyToRun(source[lineEnd..], normal, box, keepLength: false));
     }
 
     private static Box.Box? FirstLineParent(Box.Box box)

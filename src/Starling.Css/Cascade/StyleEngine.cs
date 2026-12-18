@@ -2010,6 +2010,8 @@ public sealed class StyleEngine
     /// <summary>Whether any attached stylesheet can style an initial letter.</summary>
     public bool HasFirstLetterRules => Dependencies.TargetsPseudoElement(PseudoElement.FirstLetter);
 
+    public bool HasFirstLineRules => Dependencies.TargetsPseudoElement(PseudoElement.FirstLine);
+
     /// <summary>Whether an author rule targets this pseudo-element.</summary>
     public bool HasAuthorPseudoElementRule(Element element, PseudoElement pseudo)
         => HasPseudoElementRule(element, pseudo, authorOnly: true);

@@ -5,9 +5,8 @@ using Starling.Dom;
 
 namespace Starling.Js.Hosting;
 
-/// <summary>The <c>innerText</c> and <c>outerText</c> getters of HTML §3.2.7. They read
-/// only cascaded properties from <see cref="ILayoutHost"/>, so a read does not force
-/// layout. A null host means nothing is rendered.</summary>
+/// <summary>The <c>innerText</c> and <c>outerText</c> getters of HTML §3.2.7.
+/// A null host means nothing is rendered.</summary>
 public static class RenderedText
 {
     private const string SvgNamespace = "http://www.w3.org/2000/svg";
@@ -124,10 +123,11 @@ public static class RenderedText
 
         private WhiteSpace ParseWhiteSpace(Element element)
         {
-            return host.GetComputedProperty(element, "white-space") switch
+            var collapse = Range is null ? host.GetComputedProperty(element, "white-space-collapse") : string.Empty;
+            return (collapse.Length == 0 ? host.GetComputedProperty(element, "white-space") : collapse) switch
             {
-                "pre" or "pre-wrap" or "break-spaces" => WhiteSpace.Preserve,
-                "pre-line" => WhiteSpace.PreserveBreaks,
+                "preserve" or "pre" or "pre-wrap" or "break-spaces" => WhiteSpace.Preserve,
+                "preserve-breaks" or "pre-line" => WhiteSpace.PreserveBreaks,
                 _ => WhiteSpace.Collapse,
             };
         }
@@ -253,7 +253,8 @@ public static class RenderedText
                 LineBoundary();
             }
 
-            var data = Transform(parent, Selected(text), style.TextTransform);
+            var data = Range is null ? host.GetPseudoTransformedText(text) : null;
+            data ??= Transform(parent, Selected(text), style.TextTransform);
             for (var i = 0; i < data.Length; i++)
             {
                 var c = data[i];

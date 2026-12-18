@@ -339,6 +339,18 @@ internal sealed partial class InlineLayout
         lines.Add(new LineSpan(cursorY, finalLineHeight, line.Left, line.Right, ForcedBreak: !editableValue));
         line.PlacePendingFloats(cursorY + line.UsedHeight(finalLineHeight));
         _lineStates.Pop();
+
+        // Vertical alignment can move fragments on the same line to different heights.
+        foreach (var (owner, index) in fragments)
+        {
+            if (owner.Fragments[index].Y != lines[0].Top)
+            {
+                break;
+            }
+
+            owner.FirstLineFragments = index + 1;
+        }
+
         var growth = AlignLinesVertically(lines, aligned, line.Texts, fragments, staticBoxes, lineHeight, strutBaseline);
         TrimLineEndSpaces(lines, fragments, placedImages, placedAtomics, line.Floats.Axes);
 
@@ -3784,6 +3796,11 @@ internal sealed partial class InlineLayout
             {
                 var index = indices[i];
                 owner.Fragments.RemoveAt(index);
+                if (index < owner.FirstLineFragments)
+                {
+                    owner.FirstLineFragments--;
+                }
+
                 if (owner.FirstLetter is { } letter && index < letter.End)
                 {
                     owner.FirstLetter = (index < letter.Start ? letter.Start - 1 : letter.Start, letter.End - 1, letter.Style);
@@ -3923,6 +3940,7 @@ internal sealed partial class InlineLayout
                 case TextBox tb:
                     tb.Fragments.Clear();
                     tb.FirstLetter = null;
+                    tb.FirstLineFragments = 0;
                     runs.Add(new TextRun(tb.Text, tb.Style, tb, IsFirstLetter: false));
                     break;
                 case ImageBox img:

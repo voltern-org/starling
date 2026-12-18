@@ -237,6 +237,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         "text-decoration-color",
         "text-transform",
         "white-space",
+        "white-space-collapse",
         "word-break",
         "overflow-wrap",
         "direction",
@@ -966,6 +967,17 @@ internal sealed class BoxLayoutHost : ILayoutHost
             var local = ContentArea(layout.Text, fragment, Math.Min(left, right) - fragment.X - scrollX, Math.Abs(right - left));
             rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(local)));
         }
+    }
+
+    public string? GetPseudoTransformedText(Text text)
+    {
+        if (_style is null || !(_style.HasFirstLetterRules || _style.HasFirstLineRules))
+        {
+            return null;
+        }
+
+        EnsureFresh("innerText");
+        return BoxByText.TryGetValue(text, out var box) ? box.GetPseudoTransformedText(_style) : null;
     }
 
     public void GetTextClientRects(Text text, int start, int end, List<ViewportRect> rects)

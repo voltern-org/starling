@@ -473,6 +473,12 @@ public sealed class TextBox : Box
     /// <summary>The fragments styled by ::first-letter within this DOM text run.</summary>
     public (int Start, int End, ComputedStyle Style)? FirstLetter { get; internal set; }
 
+    internal Range FirstLetterSource { get; set; }
+    internal int FirstLineFragments { get; set; }
+
+    /// <summary>Returns null if no formatted line or letter changes the text transform.</summary>
+    public string? GetPseudoTransformedText(StyleEngine styles) => Inline.InlineLayout.PseudoTransformedText(this, styles);
+
     /// <summary>
     /// Populated by the inline formatting context: one entry per line fragment
     /// drawn from this text run. Painter consumes this list.
