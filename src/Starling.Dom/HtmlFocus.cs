@@ -553,16 +553,17 @@ public static class HtmlFocus
         }
     }
 
-    /// <summary>HTML <c>window.focus()</c> for the window of <paramref name="document"/>: each frame element
-    /// between the top-level document and <paramref name="document"/> takes focus in its own document, so that
-    /// <paramref name="document"/> has focus. As in Chrome and Firefox, the focused element of
-    /// <paramref name="document"/> does not change; the standard's focusing steps would move focus to the
-    /// viewport. <paramref name="dispatch"/> fires the focus events.</summary>
+    /// <summary>[HTML] The focusing steps for the navigable of <paramref name="document"/>, as
+    /// <c>window.focus()</c> runs them. The focusable area of a navigable is its active document, so each frame
+    /// element between the top-level document and <paramref name="document"/> takes focus in its own document,
+    /// and the viewport of <paramref name="document"/> takes focus from its focused element. Nothing changes when
+    /// the document has focus and no focused element. <paramref name="dispatch"/> fires the focus events.</summary>
     public static void FocusWindow(Document document, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(dispatch);
         EnterFrameChain(document, dispatch);
+        FocusViewport(document, dispatch);
     }
 
     /// <summary>Records that <paramref name="document"/> is the content document of the frame element

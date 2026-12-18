@@ -291,7 +291,7 @@ public static class WindowBinding
         EventTargetBinding.DefineMethod(realm, global, "scrollBy",
             (_, args) => WindowScroll(realm, args, relative: true), length: 0);
 
-        // HTML window.focus() and window.blur(). The standard gives blur() no steps.
+        // [HTML] Window focus() runs the focusing steps with the window's navigable. Window blur() does nothing.
         EventTargetBinding.DefineMethod(realm, global, "focus", (_, _) =>
         {
             HtmlFocus.FocusWindow(AssociatedDocument(realm), EventDispatch.Direct);
