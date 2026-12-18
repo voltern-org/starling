@@ -2592,15 +2592,14 @@ public sealed class StyleEngine
     }
 
     // The properties whose length has the range [0, ∞] in CSS Sizing 3,
-    // CSS Box 4, CSS Flexbox 1 and CSS Box Alignment 3.
+    // CSS Box 4, CSS Flexbox 1, CSS Box Alignment 3 and SVG 2.
     private static readonly PropertyId[] s_nonNegativeLengths =
     [
         PropertyId.Width, PropertyId.MinWidth, PropertyId.MaxWidth, PropertyId.Height, PropertyId.MinHeight, PropertyId.MaxHeight,
         PropertyId.PaddingTop, PropertyId.PaddingRight, PropertyId.PaddingBottom, PropertyId.PaddingLeft,
         PropertyId.FlexBasis, PropertyId.RowGap, PropertyId.ColumnGap,
+        PropertyId.R, PropertyId.Rx, PropertyId.Ry,
     ];
-
-    private static readonly CssLength s_zeroPx = new(0, CssLengthUnit.Px);
 
     /// <summary>
     /// Computed-value-time length resolution per CSS Values 4 §6. Resolves
@@ -2670,10 +2669,6 @@ public sealed class StyleEngine
             }
 
             values[(int)property] = CssCalcResolver.Resolve(values[(int)property], property == PropertyId.LineHeight ? lineHeightCtx : ctx);
-            if (property is PropertyId.R or PropertyId.Rx or PropertyId.Ry && values[(int)property] is CssLength { Value: < 0 })
-            {
-                values[(int)property] = CssLength.Zero;
-            }
         }
 
         // CSS Values 4 §10.12: the result of a math function is clamped to
@@ -2683,7 +2678,7 @@ public sealed class StyleEngine
         {
             if (values[(int)property] is CssLength { Value: < 0 })
             {
-                values[(int)property] = s_zeroPx;
+                values[(int)property] = CssLength.Zero;
             }
         }
 

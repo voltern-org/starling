@@ -680,6 +680,8 @@ A declaration must match its property's grammar, or the engine drops it and an e
 
 Block, image and flex layout resolve `calc-size()` against automatic and intrinsic sizes. A percentage in the calculation contributes zero when its basis is indefinite. Out-of-flow sizing remains incomplete.
 
+Negative calculated lengths compute to `0px` for `width`, `height`, their `min-` and `max-` forms, padding, `flex-basis`, row and column gaps, and SVG radii. Lab and LCH colors clamp lightness to its range. LCH colors also clamp negative chroma to zero and normalize hue to [0, 360) degrees.
+
 Flex lines size first and last baseline groups separately. Items with automatic cross-axis margins do not contribute to either group.
 
 Flex alignment uses negative free space when items or lines overflow. `safe` content alignment falls back to logical start, or to the scroll origin in scroll containers.
