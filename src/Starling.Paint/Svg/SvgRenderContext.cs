@@ -11,7 +11,7 @@ internal sealed class SvgRenderContext(ISvgReferences refs, Vector2 viewport)
     public ISvgReferences Refs { get; } = refs;
 
     /// <summary>The user-space size percentages resolve against.</summary>
-    public Vector2 Viewport { get; } = viewport;
+    public Vector2 Viewport { get; set; } = viewport;
 
     /// <summary>Offscreen images a brush samples after the call that made
     /// them returns, disposed when the draw ends.</summary>

@@ -172,6 +172,12 @@ internal static partial class SvgRenderer
                     }
 
                     break;
+                case SvgNode.Viewport viewport:
+                    var parentSize = ctx.Viewport;
+                    ctx.Viewport = viewport.UserSize(parentSize);
+                    Children(content, node, style, transform);
+                    ctx.Viewport = parentSize;
+                    break;
                 default:
                     Children(content, node, style, transform);
                     break;

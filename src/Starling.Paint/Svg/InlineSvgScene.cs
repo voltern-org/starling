@@ -493,9 +493,9 @@ public sealed class InlineSvgScene
 
         var (viewportTransform, viewport) = image.ViewportOf((float)width, (float)height, 1f);
         var node = entry.Node;
-        var toViewport = SvgRenderer.ChainTransform(node, viewportTransform, viewport);
-        var box = SvgRenderer.ObjectBoundingBox(node, viewport, depth: 0) ?? default;
-        var path = SvgRenderer.ShapePath(node, viewport);
+        var (toViewport, localSize) = SvgRenderer.ChainTransform(node, viewportTransform, viewport);
+        var box = SvgRenderer.ObjectBoundingBox(node, localSize, depth: 0) ?? default;
+        var path = SvgRenderer.ShapePath(node, localSize);
         var style = entry.Style;
         return new SvgElementGeometry(svg, new Layout.Rect(box.X, box.Y, box.Width, box.Height), toViewport,
             ToNearestViewport(node, toViewport, viewportTransform, viewport), path,
@@ -518,7 +518,7 @@ public sealed class InlineSvgScene
         }
 
         if (nearest?.Parent is not { } placedIn
-            || !Matrix3x2.Invert(SvgRenderer.ChainTransform(placedIn, viewportTransform, viewport), out var inverse))
+            || !Matrix3x2.Invert(SvgRenderer.ChainTransform(placedIn, viewportTransform, viewport).Transform, out var inverse))
         {
             return toViewport;
         }

@@ -395,6 +395,10 @@ internal abstract class SvgNode
         public (double X, double Y, double Width, double Height)? ViewBox { get; set; }
 
         public string? PreserveAspectRatio { get; set; }
+
+        public Vector2 UserSize(Vector2 outer) => ViewBox is { } box
+            ? new Vector2((float)box.Width, (float)box.Height)
+            : new Vector2(Width?.Resolve(outer.X) ?? outer.X, Height?.Resolve(outer.Y) ?? outer.Y);
     }
 
     /// <summary>A gradient or pattern, which shapes paint with by reference.</summary>

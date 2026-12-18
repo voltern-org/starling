@@ -403,8 +403,8 @@ public sealed class SvgImage : VectorImage
             return null;
         }
 
-        var transform = SvgRenderer.ChainTransform(node, Matrix3x2.Identity, viewport);
-        return SvgRenderer.ObjectBoundingBox(node, viewport, depth: 0) is { } bounds
+        var (transform, localSize) = SvgRenderer.ChainTransform(node, Matrix3x2.Identity, viewport);
+        return SvgRenderer.ObjectBoundingBox(node, localSize, depth: 0) is { } bounds
             ? SvgRenderer.TransformBounds(SvgRenderer.Pad(bounds, pad), transform)
             : RectangleF.Empty;
     }

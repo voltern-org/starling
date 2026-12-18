@@ -163,7 +163,7 @@ internal static partial class SvgRenderer
     /// viewport space, starting from <paramref name="start"/>: every
     /// ancestor's transform and nested viewport, and the node's own transform.
     /// </summary>
-    internal static Matrix3x2 ChainTransform(SvgNode node, Matrix3x2 start, Vector2 viewport)
+    internal static (Matrix3x2 Transform, Vector2 Viewport) ChainTransform(SvgNode node, Matrix3x2 start, Vector2 viewport)
     {
         var chain = new List<SvgNode>();
         for (var current = node; current is not null; current = current.Parent)
@@ -179,10 +179,11 @@ internal static partial class SvgRenderer
             if (i > 0 && element is SvgNode.Viewport nested)
             {
                 transform = NestedViewport(nested, viewport) * transform;
+                viewport = nested.UserSize(viewport);
             }
         }
 
-        return transform;
+        return (transform, viewport);
     }
 
     /// <summary>
@@ -242,7 +243,14 @@ internal static partial class SvgRenderer
         switch (node)
         {
             case var _ when IsContainer(node):
-                var inner = node is SvgNode.Viewport nested ? NestedViewport(nested, viewport) * transform : transform;
+                var inner = transform;
+                var children = query;
+                if (node is SvgNode.Viewport nested)
+                {
+                    inner = NestedViewport(nested, viewport) * transform;
+                    children = query with { Viewport = nested.UserSize(viewport) };
+                }
+
                 if (!Matrix3x2.Invert(inner, out var toLocal))
                 {
                     return null;
@@ -252,11 +260,11 @@ internal static partial class SvgRenderer
                 var candidates = lists.Count > 0 ? lists.Pop() : [];
                 try
                 {
-                    IndexOf(node, style, viewport).Candidates(Vector2.Transform(point, toLocal), candidates);
+                    IndexOf(node, style, children.Viewport).Candidates(Vector2.Transform(point, toLocal), candidates);
                     SvgNode? topmost = null;
                     foreach (var index in candidates)
                     {
-                        if (HitNode(query, node.Children[index], style, inner, depth + 1) is { } hit)
+                        if (HitNode(children, node.Children[index], style, inner, depth + 1) is { } hit)
                         {
                             if (query.All is null)
                             {
@@ -419,13 +427,16 @@ internal static partial class SvgRenderer
                         : new SvgHitExtent.Within(Pad(path.Bounds, style.StrokeReach + 1f));
                     break;
                 case SvgNode.Image image:
-                    local = new SvgHitExtent.Within(ImageArea(image, viewport).Bounds);
+                    // A load can change the natural size without a DOM or style mutation.
+                    local = image.Width is null || image.Height is null ? SvgHitExtent.Anywhere.Instance
+                        : new SvgHitExtent.Within(ImageArea(image, viewport).Bounds);
                     break;
                 case var _ when IsContainer(node):
+                    var childSize = node is SvgNode.Viewport container ? container.UserSize(viewport) : viewport;
                     local = SvgHitExtent.Nowhere.Instance;
                     foreach (var child in node.Children)
                     {
-                        local = local.Union(ExtentOf(child, style, viewport, depth + 1));
+                        local = local.Union(ExtentOf(child, style, childSize, depth + 1));
                     }
 
                     if (node is SvgNode.Viewport nested)

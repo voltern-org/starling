@@ -255,15 +255,22 @@ internal static partial class SvgRenderer
             return null;
         }
 
+        var childSize = node is SvgNode.Viewport container ? container.UserSize(viewport) : viewport;
         RectangleF? union = null;
         foreach (var child in node.Children)
         {
-            if (ObjectBoundingBox(child, viewport, depth + 1) is not { } bounds)
+            if (ObjectBoundingBox(child, childSize, depth + 1) is not { } bounds)
             {
                 continue;
             }
 
-            var mapped = TransformBounds(bounds, LocalTransform(child, viewport));
+            var transform = LocalTransform(child, childSize);
+            if (child is SvgNode.Viewport nested)
+            {
+                transform = NestedViewport(nested, childSize) * transform;
+            }
+
+            var mapped = TransformBounds(bounds, transform);
             union = union is { } u ? RectangleF.Union(u, mapped) : mapped;
         }
 
@@ -355,7 +362,10 @@ internal static partial class SvgRenderer
         }
 
         ctx.ClipDevice = device;
-        RenderChildren(canvas, viewport, style, NestedViewport(viewport, ctx.Viewport) * transform, ctx);
+        var parentSize = ctx.Viewport;
+        ctx.Viewport = viewport.UserSize(parentSize);
+        RenderChildren(canvas, viewport, style, NestedViewport(viewport, parentSize) * transform, ctx);
+        ctx.Viewport = parentSize;
     }
 
     /// <summary>A nested svg's own viewport transform: its x and y, then its view box.</summary>
