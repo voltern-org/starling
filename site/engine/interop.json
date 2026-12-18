@@ -190,6 +190,25 @@
       "completionResult": null
     },
     {
+      "name": "boxRect",
+      "parameters": [
+        "string"
+      ],
+      "result": "f64[]",
+      "parameterNames": [
+        "id"
+      ],
+      "nonNullableParameters": [
+        true
+      ],
+      "nonNullableResult": true,
+      "asyncReturn": null,
+      "statusExport": null,
+      "resultExport": null,
+      "completeExport": null,
+      "completionResult": null
+    },
+    {
       "name": "load",
       "parameters": [
         "string",

@@ -225,7 +225,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
     }
 
     private void FillOpaqueBlack()
-        => MemoryMarshal.Cast<byte, Rgba32>(_pixels).Fill(new Rgba32(0, 0, 0, 255));
+        => MemoryMarshal.Cast<byte, Rgba32>(_pixels.AsSpan()).Fill(new Rgba32(0, 0, 0, 255));
 
     public CanvasClip IntersectClip(CanvasClip? current, CanvasPath path, CanvasFillRule rule)
     {

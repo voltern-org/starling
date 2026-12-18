@@ -6,6 +6,7 @@ using Starling.Css.FontLoading;
 using Starling.Dom;
 using Starling.Html;
 using Starling.Layout.Box;
+using Starling.Layout.Compositor;
 using Starling.Layout.Tree;
 using Starling.Paint;
 using Starling.Paint.Svg;
@@ -69,6 +70,47 @@ public static partial class Demo
         s_pixelWidth = bitmap.Width;
         s_pixelHeight = bitmap.Height;
         return bitmap.Rgba;
+    }
+
+    /// <summary>
+    /// The padding box of the element with <paramref name="id"/> in the last layout, as
+    /// x, y, width and height in document CSS pixels before scrolling. Empty when no box has that id.
+    /// </summary>
+    [JSExport("boxRect")]
+    public static double[] BoxRect(string id)
+    {
+        if (s_root is null || FindBox(s_root, id) is not { } box)
+        {
+            return [];
+        }
+
+        var (x, y) = BoxCoordinates.LayoutOrigin(box);
+        var border = box.Border;
+        return
+        [
+            x + border.Left,
+            y + border.Top,
+            box.Frame.Width - border.Left - border.Right,
+            box.Frame.Height - border.Top - border.Bottom,
+        ];
+    }
+
+    private static Box? FindBox(Box box, string id)
+    {
+        if (box.Element?.GetAttribute("id") == id)
+        {
+            return box;
+        }
+
+        foreach (var child in box.Children)
+        {
+            if (FindBox(child, id) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     [JSExport("pixelWidth")]

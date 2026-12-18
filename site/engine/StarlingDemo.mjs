@@ -1,8 +1,8 @@
 const startup = Object.freeze({
-  buildFingerprint: "645234e8093b4b79c67fcdb28ca979ba525ad871f28e7eac40183f629082704a",
-  manifestSha256: "ae11383c61ee030e3993e3f47386b78fa3c2d15d1b8f9aa5a165c4fa8c663624",
+  buildFingerprint: "75cd2e561f8c636f5814301df460ff8ca7e8df0fdaddf218334a01c20829760c",
+  manifestSha256: "89d0a046dc8f43f2251c2b4145417a7e0c78b5f315ee139bf65713583d6f0206",
 });
-const exports = Object.freeze(["addFont","addPixels","addSvg","load","missingImages","paint","pixelHeight","pixelWidth"]);
+const exports = Object.freeze(["addFont","addPixels","addSvg","boxRect","load","missingImages","paint","pixelHeight","pixelWidth"]);
 const page = import("./netwasm.page.mjs");
 page.catch(() => {});
 if (typeof document !== "undefined" && document.head !== null) {
