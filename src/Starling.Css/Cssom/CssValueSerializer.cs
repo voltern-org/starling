@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using Starling.Css.Selectors;
 using Starling.Css.Tokenizer;
@@ -219,8 +220,16 @@ public static class CssValueSerializer
             return length;
         }
 
-        return value.TryFormat(buffer, out length, DecimalFormat, CultureInfo.InvariantCulture) ? length : 0;
+        // A custom format keeps only 15 significant digits, so a large integer
+        // is written from its exact value to parse back to the same number.
+        return double.IsInteger(value)
+            ? new BigInteger(value).TryFormat(buffer, out length, provider: CultureInfo.InvariantCulture) ? length : 0
+            : value.TryFormat(buffer, out length, DecimalFormat, CultureInfo.InvariantCulture) ? length : 0;
     }
+
+    private static string Expanded(double value) => double.IsInteger(value)
+        ? new BigInteger(value).ToString(CultureInfo.InvariantCulture)
+        : value.ToString(DecimalFormat, CultureInfo.InvariantCulture);
 
     internal static void AppendNumber(StringBuilder sb, double value)
     {
@@ -228,7 +237,7 @@ public static class CssValueSerializer
         var length = FormatNumber(value, buffer);
         if (length == 0)
         {
-            sb.Append(value.ToString(DecimalFormat, CultureInfo.InvariantCulture));
+            sb.Append(Expanded(value));
         }
         else
         {
@@ -247,6 +256,6 @@ public static class CssValueSerializer
 
         Span<char> buffer = stackalloc char[32];
         var length = FormatNumber(n, buffer);
-        return length == 0 ? n.ToString(DecimalFormat, CultureInfo.InvariantCulture) : new string(buffer[..length]);
+        return length == 0 ? Expanded(n) : new string(buffer[..length]);
     }
 }
