@@ -13,8 +13,11 @@ internal enum DeclarationContext
 {
     Unknown = 0,
 
-    /// <summary>Properties, as in a style rule or keyframe.</summary>
+    /// <summary>Properties, as in a style rule.</summary>
     Style,
+
+    /// <summary>The properties that a keyframe takes.</summary>
+    Keyframe,
 
     /// <summary>The descriptors of <c>@font-face</c>.</summary>
     FontFace,
@@ -142,11 +145,17 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         return _context switch
         {
             DeclarationContext.Style => IsValidProperty(declaration),
+            DeclarationContext.Keyframe => !IsIgnoredInKeyframe(name) && IsValidProperty(declaration),
             DeclarationContext.FontFace => PropertyGrammar.MatchesDescriptor("@font-face", name, declaration.Value),
             DeclarationContext.Page => PropertyGrammar.MatchesDescriptor("@page", name, declaration.Value) || IsValidProperty(declaration),
             _ => false,
         };
     }
+
+    // CSS Animations 1 §3: a keyframe ignores the properties that the
+    // specification defines, except animation-timing-function.
+    private static bool IsIgnoredInKeyframe(string name) => name is "animation" or "animation-name" or "animation-duration"
+        or "animation-iteration-count" or "animation-direction" or "animation-play-state" or "animation-delay" or "animation-fill-mode";
 
     private static bool IsValidProperty(CssDeclaration declaration)
         => IsCustom(declaration.Name) || PropertyRegistry.Parse(declaration).Any();

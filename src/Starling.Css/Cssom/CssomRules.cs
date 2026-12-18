@@ -615,7 +615,7 @@ public sealed class CssomKeyframeRule : CssomRule
     {
         _prelude = source.Prelude;
         _keyText = keyText;
-        Style = new CssomDeclarationBlock(source.Declarations) { Owner = this };
+        Style = new CssomDeclarationBlock(source.Declarations, DeclarationContext.Keyframe) { Owner = this };
         Style.Changed = NotifyChanged;
     }
 
