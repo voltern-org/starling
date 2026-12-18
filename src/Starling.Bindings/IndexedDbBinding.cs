@@ -10,10 +10,10 @@ using Starling.Js.Runtime;
 
 namespace Starling.Bindings;
 
-/// <summary>The Window members of Indexed Database.</summary>
+/// <summary>The WindowOrWorkerGlobalScope members of Indexed Database.</summary>
 internal sealed record IndexedDbWindow(IdbFactory IndexedDB);
 
-/// <summary>Installs Indexed Database (W3C Indexed Database API 3.0) on a window realm.</summary>
+/// <summary>Installs Indexed Database (W3C Indexed Database API 3.0) on a window or worker realm.</summary>
 public static class IndexedDbBinding
 {
     /// <summary>Installs the interfaces and <c>window.indexedDB</c>. The realm must
@@ -23,6 +23,11 @@ public static class IndexedDbBinding
     {
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(state);
+        return Install(runtime, state.IndexedDb, state.StorageKey, task => WindowEventLoop.TryPost(runtime.Realm, task));
+    }
+
+    internal static IdbFactory Install(JsRuntime runtime, IndexedDbStorage storage, StorageKey? key, Action<Action> post)
+    {
         var realm = runtime.Realm;
         IndexedDbBindings.Install(realm);
         RegisterEventTarget<IdbRequest>(realm);
@@ -33,7 +38,7 @@ public static class IndexedDbBinding
             Generated.DeclarativeMembersGenerated.Install(realm, name);
         }
 
-        var factory = new IdbFactory(state.IndexedDb, IndexedDbStorage.StorageKeyFor(state.StorageKey), new EventLoop(runtime));
+        var factory = new IdbFactory(storage, IndexedDbStorage.StorageKeyFor(key), new EventLoop(runtime, post));
         IndexedDbBindings.InstallWindow(realm, realm.GlobalObject, new IndexedDbWindow(factory));
         return factory;
     }
@@ -47,15 +52,11 @@ public static class IndexedDbBinding
             return wrapper;
         });
 
-    private sealed class EventLoop(JsRuntime runtime) : IIndexedDbEventLoop
+    private sealed class EventLoop(JsRuntime runtime, Action<Action> post) : IIndexedDbEventLoop
     {
         private readonly List<Action> _atCheckpointEnd = [];
 
-        public void QueueTask(Action task)
-        {
-            // A realm whose session has ended runs no more tasks, so the task is dropped.
-            WindowEventLoop.TryPost(runtime.Realm, task);
-        }
+        public void QueueTask(Action task) => post(task);
 
         public bool Dispatch(EventTarget target, Event @event)
         {

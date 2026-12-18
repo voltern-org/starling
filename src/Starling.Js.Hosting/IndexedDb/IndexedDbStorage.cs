@@ -310,6 +310,11 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
             if (aborted)
             {
                 connection.Close();
+                if (entry.DatabaseCreated)
+                {
+                    storage.Store.Remove(storageKey, name);
+                }
+
                 Fail(entry, IdbError.Abort());
             }
             else if (connection.ClosePending)

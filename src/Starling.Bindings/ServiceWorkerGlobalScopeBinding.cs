@@ -3,6 +3,7 @@ using Starling.Bindings.Backend;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Hosting;
+using Starling.Js.Hosting.IndexedDb;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Intrinsics;
 using Starling.Js.Modules;
@@ -163,6 +164,7 @@ internal sealed class ServiceWorkerInstance
 internal sealed partial class ServiceWorkerScope
 {
     private readonly JsRuntime _runtime;
+    private IdbFactory? _indexedDb;
     private readonly WorkerThread _thread;
     private readonly ServiceWorkerJobs _jobs;
     private readonly ServiceWorkerRecord _record;
@@ -334,6 +336,7 @@ internal sealed partial class ServiceWorkerScope
 
     public void Exit()
     {
+        _indexedDb?.Discard();
         WebSocketBinding.Shutdown(_runtime);
         FileApiBinding.Shutdown(_runtime);
     }
@@ -394,6 +397,7 @@ internal sealed partial class ServiceWorkerScope
         var location = new WorkerLocation(_url);
         WorkerRealms.DefineScopeMembers(realm, scopeProto, () => location, _start.Navigator, isSecureContext: true, _trustedTypes,
             _start.Caches.ForKey(_registration.StorageKey), ImportScripts);
+        _indexedDb = IndexedDbBinding.Install(_runtime, _start.IndexedDb, _registration.StorageKey, task => _thread.Post(task, null));
         ServiceWorkerBinding.InstallWorkerContainer(Environment, () => _url);
         InstallExtendableEvent(realm);
         InstallInstallEvent(realm);

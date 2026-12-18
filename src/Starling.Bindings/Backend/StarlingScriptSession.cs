@@ -200,7 +200,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         _animationClock = WebAnimationsBinding.AttachFrameClock(_runtime, _document, _loop);
         _loop.Paint = now => Html.MediaCapture.MediaStreamTrack.PaintFrames(_document, now);
         MessagingBinding.Install(_runtime);
-        WorkerBinding.Install(_runtime, options.Http, _document, owner: null);
+        WorkerBinding.Install(_runtime, options.Http, _document, options.WindowState.IndexedDb, owner: null);
         ServiceWorkerBinding.Install(_runtime, _document, options.WindowState, options.Http);
         // Frame windows have no storage partition of their own yet, so they get no indexedDB.
         _indexedDb = parent is null ? IndexedDbBinding.Install(_runtime, options.WindowState) : null;

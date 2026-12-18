@@ -183,7 +183,10 @@ public sealed class WorkerThread : IDisposable
             while (true)
             {
                 _terminate.Token.ThrowIfCancellationRequested();
-                if (TryTake(out var item))
+                // An IndexedDB success listener can queue another request indefinitely.
+                // Give the other task sources a turn before taking the next request.
+                var ranTask = TryTake(out var item);
+                if (ranTask)
                 {
                     try
                     {
@@ -193,8 +196,6 @@ public sealed class WorkerThread : IDisposable
                     {
                         item.Hold?.Dispose();
                     }
-
-                    continue;
                 }
 
                 if (IsClosing)
@@ -205,10 +206,15 @@ public sealed class WorkerThread : IDisposable
                 if (steps.HasPendingJobs())
                 {
                     steps.RunPendingJobs();
-                    continue;
+                    if (IsClosing)
+                    {
+                        return;
+                    }
+
+                    ranTask = true;
                 }
 
-                if (Loop.RunNextDueTimer())
+                if (Loop.RunNextDueTimer() || ranTask)
                 {
                     continue;
                 }

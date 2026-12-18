@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Js.Hosting;
 using Starling.Js.Hosting.Caches;
+using Starling.Js.Hosting.IndexedDb;
 using Starling.Js.Hosting.Workers;
 using Starling.Net;
 
@@ -14,11 +15,12 @@ public static class ServiceWorkerHosting
     /// They fetch with one client that <paramref name="http"/> creates on first use, and they read
     /// the caches of the shed that <paramref name="caches"/> returns at start. A worker that no window
     /// claims stops 30 seconds, on <paramref name="time"/>, after its navigation's fetch ends.</summary>
-    public static void UseHost(ServiceWorkerRegistry registry, Func<StarlingHttpClient> http, Func<CacheStorageShed> caches, TimeProvider time)
+    public static void UseHost(ServiceWorkerRegistry registry, Func<StarlingHttpClient> http, Func<CacheStorageShed> caches, IndexedDbStorage indexedDb, TimeProvider time)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(caches);
+        ArgumentNullException.ThrowIfNull(indexedDb);
         ArgumentNullException.ThrowIfNull(time);
         var client = new Lazy<StarlingHttpClient>(http, LazyThreadSafetyMode.ExecutionAndPublication);
         ServiceWorkerJobs.For(registry).Host = new ServiceWorkerHost(registration =>
@@ -27,7 +29,7 @@ public static class ServiceWorkerHosting
             var shelf = new StorageShelf(registration.StorageKey, shed.ForKey(registration.StorageKey));
             var page = new WindowNavigator(client.Value.UserAgent, client.Value.Languages, new UserActivation(static () => 0),
                 new SessionClipboard(), new LockManager(new LockRegistry(), registration.StorageKey), new StorageManager(shelf), new CredentialsContainer(null, canFetch: false));
-            return new ServiceWorkerStart(client.Value, new WorkerNavigator(page, shelf), shed);
+            return new ServiceWorkerStart(client.Value, new WorkerNavigator(page, shelf), shed, indexedDb);
         }, time);
     }
 

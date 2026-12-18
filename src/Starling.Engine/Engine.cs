@@ -81,7 +81,7 @@ public sealed partial class StarlingEngine
             _serviceWorkers = value is ServiceWorkerPersistence.Directory directory
                 ? ServiceWorkerRegistry.InDirectory(directory.Path)
                 : new ServiceWorkerRegistry();
-            Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, TimeProvider.System);
+            Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, _indexedDb, TimeProvider.System);
         }
     }
 
@@ -242,7 +242,7 @@ public sealed partial class StarlingEngine
             _httpFactory = () => new StarlingHttpClient(_pageHttpOptions);
         }
 
-        Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, TimeProvider.System);
+        Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, _indexedDb, TimeProvider.System);
     }
 
     internal StarlingEngine(ILoggerFactory loggerFactory, PageLayout layout, StarlingHttpClientOptions pageHttpOptions)

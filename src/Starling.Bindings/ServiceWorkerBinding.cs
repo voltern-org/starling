@@ -4,6 +4,7 @@ using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Hosting;
 using Starling.Js.Hosting.Caches;
+using Starling.Js.Hosting.IndexedDb;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
@@ -14,9 +15,8 @@ using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Bindings;
 
-/// <summary>What starts a service worker: the network client, the navigator
-/// identity and the Cache Storage shed of the environment that needs it to run.</summary>
-internal sealed record ServiceWorkerStart(StarlingHttpClient Http, WorkerNavigator Navigator, CacheStorageShed Caches);
+/// <summary>The network client, navigator and storage of the environment starting the worker.</summary>
+internal sealed record ServiceWorkerStart(StarlingHttpClient Http, WorkerNavigator Navigator, CacheStorageShed Caches, IndexedDbStorage IndexedDb);
 
 /// <summary>
 /// One environment that holds <c>ServiceWorker</c> and
@@ -428,7 +428,7 @@ internal static class ServiceWorkerBinding
             AncestorOrigins = state.IsNested ? FrameContext.AncestorOrigins(document) : [],
             Policies = () => EnvironmentPolicies.ForRequest(realm, document),
             Start = () => http is not null && WindowBinding.NavigatorFor(realm) is { } navigator
-                ? new ServiceWorkerStart(http, new WorkerNavigator(navigator, navigator.Storage.Shelf), state.Caches)
+                ? new ServiceWorkerStart(http, new WorkerNavigator(navigator, navigator.Storage.Shelf), state.Caches, state.IndexedDb)
                 : null,
         };
         container = new ServiceWorkerContainerHandle(environment,

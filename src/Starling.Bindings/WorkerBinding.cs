@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using Starling.Dom;
 using Starling.Dom.Events;
+using Starling.Js.Hosting.IndexedDb;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
@@ -192,8 +193,9 @@ public static partial class WorkerBinding
 
     private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(5);
 
-    private sealed class PageWorkers(JsRuntime runtime, StarlingHttpClient http, Document document, WorkerStart? owner)
+    private sealed class PageWorkers(JsRuntime runtime, StarlingHttpClient http, Document document, IndexedDbStorage indexedDb, WorkerStart? owner)
     {
+        public IndexedDbStorage IndexedDb { get; } = indexedDb;
         public WorkerNavigator? Navigator { get; } = owner?.Navigator;
         public WorkerQuota Quota { get; } = owner?.Quota ?? new WorkerQuota();
         public JsRuntime Runtime { get; } = runtime;
@@ -206,7 +208,7 @@ public static partial class WorkerBinding
 
     private static readonly ConditionalWeakTable<JsRealm, PageWorkers> Pages = [];
 
-    internal static void Install(JsRuntime runtime, StarlingHttpClient http, Document document, WorkerStart? owner)
+    internal static void Install(JsRuntime runtime, StarlingHttpClient http, Document document, IndexedDbStorage indexedDb, WorkerStart? owner)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(http);
@@ -218,7 +220,7 @@ public static partial class WorkerBinding
             return;
         }
 
-        Pages.Add(realm, new PageWorkers(runtime, http, document, owner));
+        Pages.Add(realm, new PageWorkers(runtime, http, document, indexedDb, owner));
         WorkersBindings.Install(realm);
         Register<DedicatedWorkerHandle>();
         if (owner is null)
@@ -354,6 +356,7 @@ public static partial class WorkerBinding
         };
         return new WorkerStart(parsed.Value, creator, name, isModule, navigator)
         {
+            IndexedDb = page.IndexedDb,
             Quota = page.Quota,
             ModuleCredentials = isModule ? credentials : RequestCredentials.SameOrigin,
             ScriptBlob = parsed.Value.IsBlob ? FileApiBinding.ResolveSameOrigin(realm, parsed.Value) : null,

@@ -7,6 +7,7 @@ using Starling.Dom.Events;
 using Starling.Js.Bytecode;
 using Starling.Js.Hosting;
 using Starling.Js.Hosting.Caches;
+using Starling.Js.Hosting.IndexedDb;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Modules;
 using Starling.Js.Parse;
@@ -33,6 +34,7 @@ internal sealed class SharedWorkerGlobalScopeHost : WorkerGlobalScopeHost;
 internal sealed record WorkerStart(StarlingUrl ScriptUrl, FetchClient Creator, string Name, bool IsModule, WorkerNavigator Navigator)
 {
     public required RequestCredentials ModuleCredentials { get; init; }
+    public required IndexedDbStorage IndexedDb { get; init; }
     public required WorkerQuota Quota { get; init; }
 
     /// <summary>The entry a <c>blob:</c> script URL resolved to when the
@@ -57,6 +59,7 @@ internal sealed record WorkerStart(StarlingUrl ScriptUrl, FetchClient Creator, s
 internal sealed class WorkerScope
 {
     private readonly JsRuntime _runtime;
+    private IdbFactory? _indexedDb;
     private readonly WorkerThread _thread;
     private readonly IWorkerOwner _owner;
 
@@ -268,6 +271,7 @@ internal sealed class WorkerScope
     /// created (File API §8.3, the worker's environment is gone).</summary>
     public void Exit()
     {
+        _indexedDb?.Discard();
         WorkerBinding.Shutdown(_runtime);
         _bootHold?.Dispose();
         _bootHold = null;
@@ -328,7 +332,8 @@ internal sealed class WorkerScope
         WebGLBindings.Install(Realm);
         WebGLBindings.InstallPresentation(Realm, _thread.Loop);
         InstallGlobalScope();
-        WorkerBinding.Install(_runtime, _owner.Http, _clientDocument, _start);
+        _indexedDb = IndexedDbBinding.Install(_runtime, _start.IndexedDb, _start.Navigator.Storage.Shelf?.Key, task => _thread.Post(task, null));
+        WorkerBinding.Install(_runtime, _owner.Http, _clientDocument, _start.IndexedDb, _start);
         XhrBinding.Install(_runtime, _owner.Http, _clientDocument);
         if (_owner is DedicatedWorkerHandle)
         {
@@ -580,6 +585,7 @@ internal static class WorkerRealms
 
         EventTargetBinding.Install(realm);
         DomExceptionBinding.Install(realm);
+        DomStringListBindings.Install(realm);
         CoreWebApiBinding.Install(runtime);
         FetchBinding.Install(runtime, setup.Http, setup.ClientDocument);
         TimersBinding.Install(runtime, thread.Loop, "WorkerGlobalScope");

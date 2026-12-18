@@ -433,13 +433,21 @@ public sealed class IdbTransaction : EventTarget
             }
 
             Finish();
-            Db.Loop.Dispatch(this, new Event("complete"));
-            if (_upgrade is { } upgrade)
+            try
             {
-                upgrade.Request.Transaction = null;
+                Db.Loop.Dispatch(this, new Event("complete"));
             }
+            finally
+            {
+                // Worker termination can interrupt a listener after the commit.
+                // The next open must still advance on the connection queue.
+                if (_upgrade is { } upgrade)
+                {
+                    upgrade.Request.Transaction = null;
+                }
 
-            OnFinished?.Invoke(false);
+                OnFinished?.Invoke(false);
+            }
         });
     }
 

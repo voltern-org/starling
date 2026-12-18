@@ -419,7 +419,9 @@ A worker script must be same-origin with the page, or be a `data:` URL or a same
 
 Module workers use the constructor's `credentials` option for the entry script, static imports and dynamic imports. The default is `same-origin`. Classic workers ignore this option. If an opaque script throws during `importScripts()`, the caller receives `NetworkError` instead of the script's exception.
 
-Dedicated workers have `fetch`, asynchronous `XMLHttpRequest`, `WebSocket`, `EventSource`, streams, timers, messaging, `crypto`, `performance`, `console`, `URL` with blob URLs, text encoding, `Blob`, `File`, geometry types and [WebAssembly on supported platforms](#webassembly). They do not have `FileReader`, `indexedDB` or `SharedWorker`. A secure page and its workers share [Cache Storage](cache-storage.md) and can register [service workers](service-workers.md). A worker's `console` lines go to the page console. Blob URLs that a worker creates are revoked when it ends.
+Dedicated workers have `fetch`, asynchronous `XMLHttpRequest`, `WebSocket`, `EventSource`, streams, timers, messaging, `crypto`, `performance`, `console`, `URL` with blob URLs, text encoding, `Blob`, `File`, geometry types and [WebAssembly on supported platforms](#webassembly). They do not have `FileReader` or `SharedWorker`. A secure page and its workers share [Cache Storage](cache-storage.md) and can register [service workers](service-workers.md). A worker's `console` lines go to the page console. Blob URLs that a worker creates are revoked when it ends.
+
+Top-level windows, dedicated workers, shared workers and service workers share IndexedDB within one engine and storage key. A `data:` worker has no storage key. Opening a database there throws `SecurityError`. When a worker ends, Starling aborts its unfinished transactions and closes its connections.
 
 ## Origins and storage
 
