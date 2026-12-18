@@ -451,7 +451,7 @@ public sealed partial class StarlingHttpClient
                         return Blocked("No matching HTTP cache entry.");
                     }
 
-                    var sent = await client.SendStreamAsync(hop, CredentialsIncluded, ct).ConfigureAwait(false);
+                    var sent = await client.SendStreamAsync(hop, partition, CredentialsIncluded, ct).ConfigureAwait(false);
                     if (sent.IsOk && lookup.ConflictsWith(sent.Value))
                     {
                         // A different entity tag cannot identify the stored body (RFC 9111 §4.3.4).
@@ -459,7 +459,7 @@ public sealed partial class StarlingHttpClient
                         hop.Headers.RemoveAll("If-None-Match");
                         hop.Headers.RemoveAll("If-Modified-Since");
                         lookup = lookup with { Validator = null };
-                        sent = await client.SendStreamAsync(hop, CredentialsIncluded, ct).ConfigureAwait(false);
+                        sent = await client.SendStreamAsync(hop, partition, CredentialsIncluded, ct).ConfigureAwait(false);
                     }
 
                     if (sent.IsErr)

@@ -135,7 +135,7 @@ public sealed partial class StarlingHttpClient
     {
         ArgumentNullException.ThrowIfNull(request);
         PrepareHeaders(request, includeCredentials);
-        return SendStreamAsync(request, includeCredentials, ct);
+        return SendStreamAsync(request, null, includeCredentials, ct);
     }
 
     private void PrepareHeaders(HttpRequest request, bool includeCredentials)
@@ -148,7 +148,7 @@ public sealed partial class StarlingHttpClient
         }
     }
 
-    private async Task<Result<HttpStreamResponse, NetworkError>> SendStreamAsync(HttpRequest request, bool includeCredentials, CancellationToken ct)
+    private async Task<Result<HttpStreamResponse, NetworkError>> SendStreamAsync(HttpRequest request, Site? partition, bool includeCredentials, CancellationToken ct)
     {
         var url = request.Url;
         if (!url.IsHttp && !url.IsHttps)
@@ -174,6 +174,14 @@ public sealed partial class StarlingHttpClient
         HttpResponseMessage? response = null;
         try
         {
+            var connector = _connector;
+            if (_handler is PageConnections connections && partition is not null && url.IsHttps && request.Method == "GET"
+                && !request.Headers.Contains("Cookie") && !request.Headers.Contains("Authorization")
+                && string.IsNullOrEmpty(url.Username) && string.IsNullOrEmpty(url.Password))
+            {
+                connector = connections.Select(message, new(partition, url.Host, port, includeCredentials)) ?? connector;
+            }
+
             var sendStart = Stopwatch.GetTimestamp();
             response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, lifetime.Token).ConfigureAwait(false);
             var responseStart = Stopwatch.GetTimestamp();
@@ -199,7 +207,7 @@ public sealed partial class StarlingHttpClient
                 RequestStart = Math.Max(sendStart, connection?.ConnectEnd ?? sendStart),
                 ResponseStart = responseStart,
                 Connection = connection,
-                Security = new ConnectionSecurity(protocol, url.IsHttps, url.IsHttps ? _connector?.CertificateFor(url.Host!, port) : null),
+                Security = new ConnectionSecurity(protocol, url.IsHttps, url.IsHttps ? connector?.CertificateFor(url.Host!, port) : null),
             };
             Activity.Current?.SetTag("http.status_code", result.StatusCode);
             Activity.Current?.SetTag("network.protocol.version", response.Version.ToString());

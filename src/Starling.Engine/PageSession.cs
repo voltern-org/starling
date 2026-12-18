@@ -180,6 +180,7 @@ public sealed partial class PageSession : IAsyncDisposable
             LoggerFactory = _diagnostics,
             Languages = _options.Languages,
             Transport = _options.HttpTransport,
+            SharePageConnections = true,
         };
         _http = new StarlingHttpClient(httpOptions) { HttpCachePersistence = _options.HttpCachePersistence };
         _keepalive = new Starling.Net.Fetch.KeepaliveFetches(_http);
