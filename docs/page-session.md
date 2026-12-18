@@ -720,7 +720,7 @@ SVG paint and geometry queries use the complete segments before the first path d
 
 SVG definitions have no client rectangles. Length and point queries can measure a detached or hidden shape from its current attributes and style. If the engine cannot compute the outline, these queries throw `InvalidStateError`.
 
-Nested SVG percentages use the local `viewBox` or viewport size. An SVG `image` loads `href`, or `xlink:href` when `href` is absent. Automatic dimensions use the resource’s natural size and aspect ratio, with a 300 × 150 default. Starling uses this rectangle for geometry and hit testing but does not paint the embedded image. Text and image stroke hits cover the whole character cell or image rectangle.
+Nested SVG percentages use the local `viewBox` or viewport size. An SVG `image` loads `href`, or `xlink:href` when `href` is absent. Automatic dimensions use the resource’s natural size and aspect ratio, with a 300 × 150 default. Text and image stroke hits cover the whole character cell or image rectangle.
 
 An inline SVG `image` paints the loaded raster or SVG resource. `object-fit` and `object-position` place the resource before `preserveAspectRatio` applies. The default centers the entire image. `slice` fills the rectangle and clips excess content unless `overflow` is `visible`.
 
