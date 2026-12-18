@@ -60,6 +60,7 @@ public sealed record TypeSelector(string LocalName, string? Namespace = null) : 
 {
     /// <summary>The namespace an element must be in: null for any, empty for none.</summary>
     public string? NamespaceUri { get; init; }
+    internal string HtmlLocalName { get; } = Starling.Common.Text.AsciiCase.Lowercase(LocalName);
     internal string? SerializedPrefix { get; init; } = Namespace;
 }
 

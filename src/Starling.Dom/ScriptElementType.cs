@@ -28,10 +28,24 @@ public static class ScriptElementType
         "text/x-ecmascript", "text/x-javascript",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
 
+    /// <summary>Null for inline scripts. SVG 2 gives href precedence over xlink:href.</summary>
+    public static string? SourceAttribute(Element script)
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        return script.Namespace == Svg.SvgElement.SvgNamespace
+            ? script.GetAttributeNS(null, "href") ?? script.GetAttributeNS(Svg.SvgAnimatedString.XLinkNamespace, "href")
+            : script.GetAttributeNS(null, "src");
+    }
+
     /// <summary>The element's type from its <c>type</c> and <c>language</c> attributes (steps 10 to 15).</summary>
     public static ScriptElementKind KindOf(Element script)
     {
         ArgumentNullException.ThrowIfNull(script);
+        if (script is not { LocalName: "script", Namespace: Element.HtmlNamespace or Svg.SvgElement.SvgNamespace })
+        {
+            return ScriptElementKind.None;
+        }
+
         var type = script.GetAttribute("type");
         if (type is null)
         {

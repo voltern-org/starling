@@ -912,6 +912,12 @@ public static partial class IFrameBinding
                 return;
             }
 
+            // The target may be after a blocking script. Resolve it on the completed tree.
+            if (ctx.Document.Url.Fragment is not null)
+            {
+                Js.Hosting.NavigationTargets.ScrollToFragment(ctx.Document, ctx.Document.Url.ToString(), WindowBinding.LayoutHostForRealm(ctx.Runtime!.Realm));
+            }
+
             if (session is null)
             {
                 loaded();
@@ -1145,7 +1151,7 @@ public static partial class IFrameBinding
                 continue;
             }
 
-            var hasSrc = sc.HasAttribute("src");
+            var hasSrc = ScriptElementType.SourceAttribute(sc) is not null;
             if (!hasSrc && sc.TextContent.Length == 0)
             {
                 continue;
@@ -1216,7 +1222,7 @@ public static partial class IFrameBinding
             return started.Url is null ? Task.CompletedTask : started.Source;
         }
 
-        var src = sc.GetAttribute("src");
+        var src = ScriptElementType.SourceAttribute(sc);
         var resolved = string.IsNullOrEmpty(src) ? null : ResolveAgainstDocument(sc, src);
         // The local file guard decides a file: script at its turn.
         if (ScriptElementType.KindOf(sc) != ScriptElementKind.Module || resolved is null || ParseUrl(resolved) is null or { IsFile: true })
@@ -1246,7 +1252,7 @@ public static partial class IFrameBinding
         }
 
         var cache = ctx.Runtime!.SourceCache;
-        var src = sc.GetAttribute("src");
+        var src = ScriptElementType.SourceAttribute(sc);
         if (src is null)
         {
             var text = sc.TextContent;
@@ -1306,7 +1312,7 @@ public static partial class IFrameBinding
         var isModule = ScriptElementType.KindOf(sc) == ScriptElementKind.Module;
         string source;
         string label;
-        var src = sc.GetAttribute("src");
+        var src = ScriptElementType.SourceAttribute(sc);
         string? resolved = null;
         if (src is not null)
         {

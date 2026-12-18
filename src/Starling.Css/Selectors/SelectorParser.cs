@@ -392,7 +392,7 @@ public sealed class SelectorParser
         _context.Namespaces.TryGetValue(string.Empty, out defaultNamespace);
         if (TryConsumeIdent(out var name))
         {
-            selector = new TypeSelector(Starling.Common.Text.AsciiCase.Lowercase(name)) { NamespaceUri = defaultNamespace };
+            selector = new TypeSelector(name) { NamespaceUri = defaultNamespace };
             return true;
         }
 
@@ -452,7 +452,7 @@ public sealed class SelectorParser
 
         if (TryConsumeIdent(out var localName))
         {
-            selector = new TypeSelector(Starling.Common.Text.AsciiCase.Lowercase(localName), ns) { NamespaceUri = uri, SerializedPrefix = prefix };
+            selector = new TypeSelector(localName, ns) { NamespaceUri = uri, SerializedPrefix = prefix };
             return true;
         }
         if (TryConsumeDelimiter('*'))

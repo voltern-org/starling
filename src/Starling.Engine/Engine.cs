@@ -2250,7 +2250,7 @@ public sealed partial class StarlingEngine
             var script = s.Fetcher.Scripts[s.NextParserScript];
             // A pending body script blocks parsing, not rendering of preceding content.
             if (steps is { HandedBack: false } && script.Disposition == ScriptDisposition.None
-                && !script.Loaded.IsCompleted && script.Element.HasAttribute("src")
+                && !script.Loaded.IsCompleted && ScriptElementType.SourceAttribute(script.Element) is not null
                 && s.Document.Body?.FirstChild is { } first && first != script.Element)
             {
                 await ApplyParserStylesAsync().ConfigureAwait(false);

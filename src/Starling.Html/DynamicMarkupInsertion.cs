@@ -121,7 +121,7 @@ public sealed class DynamicMarkupInsertion
         {
             if (ScriptElementType.KindOf(script) == ScriptElementKind.Classic
                 && !ScriptElementType.StopsAfterStart(script, ScriptElementKind.Classic)
-                && (script.HasAttribute("src") ? !script.HasAttribute("async") && !script.HasAttribute("defer") : script.FirstChild is not null))
+                && (ScriptElementType.SourceAttribute(script) is not null ? !script.HasAttribute("async") && !script.HasAttribute("defer") : script.FirstChild is not null))
             {
                 HostDrivesParser = true;
                 return;
@@ -574,7 +574,7 @@ public sealed class DynamicMarkupInsertion
             return;
         }
 
-        var external = script.HasAttribute("src");
+        var external = ScriptElementType.SourceAttribute(script) is not null;
         switch (kind)
         {
             case ScriptElementKind.ImportMap:

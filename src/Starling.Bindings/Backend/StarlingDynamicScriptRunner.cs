@@ -446,7 +446,7 @@ internal sealed class StarlingDynamicScriptRunner
             return null;
         }
 
-        var src = script.GetAttribute("src");
+        var src = ScriptElementType.SourceAttribute(script);
         if (string.IsNullOrWhiteSpace(src))
         {
             return new PreparedScript.Failed(script);
@@ -467,7 +467,7 @@ internal sealed class StarlingDynamicScriptRunner
     // its graph, which is ready once nothing in it is left to fetch.
     private PreparedScript? PrepareModule(Element script)
     {
-        var src = script.GetAttribute("src");
+        var src = ScriptElementType.SourceAttribute(script);
         if (src is null)
         {
             var inline = script.TextContent;
@@ -679,7 +679,7 @@ internal sealed class StarlingDynamicScriptRunner
         {
             StarlingTelemetry.Counter("engine.script.dynamic.failed", 1);
             StarlingDynamicScriptRunnerLog.UncaughtDynamicScriptError(_jsConsoleLog,
-                module.Script.GetAttribute("src") ?? "<inserted inline module>", ex.Message);
+                ScriptElementType.SourceAttribute(module.Script) ?? "<inserted inline module>", ex.Message);
         }
     }
 

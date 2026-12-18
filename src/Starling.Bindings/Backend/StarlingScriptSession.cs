@@ -623,7 +623,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // DOM has no shadow roots.
         // HTML "prepare the script element": an inline script runs its Trusted
         // Types-checked text (step 5), and only if CSP allows it (step 19).
-        if (element is { LocalName: "script" } script && !script.HasAttribute("src"))
+        if (element is { LocalName: "script" } script && ScriptElementType.SourceAttribute(script) is null)
         {
             if (PrepareScriptText(script, source) is not { } prepared)
             {
@@ -1451,7 +1451,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             return;
         }
 
-        var external = script.HasAttribute("src");
+        var external = ScriptElementType.SourceAttribute(script) is not null;
         if (!external && script.TextContent.Length == 0)
         {
             return;
@@ -1506,7 +1506,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     /// fetched.</summary>
     private void PrepareImportMap(Element script)
     {
-        var hasSrc = script.HasAttribute("src");
+        var hasSrc = ScriptElementType.SourceAttribute(script) is not null;
         var text = script.TextContent;
         if (!hasSrc && text.Length == 0)
         {

@@ -460,13 +460,10 @@ public static class SelectorMatcher
 
     private static bool MatchesType(TypeSelector selector, Element element)
     {
-        // Selectors 4 §6.1: type selectors fold only ASCII letters.
-        if (!Starling.Common.Text.AsciiCase.EqualsIgnoreCase(element.LocalName, selector.LocalName))
-        {
-            return false;
-        }
-
-        return MatchesNamespace(selector.NamespaceUri, element);
+        // HTML §4.16.2 folds the selector, never the element's local name.
+        var html = element.Namespace == Element.HtmlNamespace && element.OwnerDocument?.IsHtml != false;
+        return element.LocalName == (html ? selector.HtmlLocalName : selector.LocalName)
+            && MatchesNamespace(selector.NamespaceUri, element);
     }
 
     private static bool MatchesUniversal(UniversalSelector selector, Element element)
@@ -1189,8 +1186,7 @@ public static class SelectorMatcher
     }
 
     private static bool SameType(Element left, Element right)
-        => left.Namespace == right.Namespace &&
-           left.LocalName.Equals(right.LocalName, StringComparison.OrdinalIgnoreCase);
+        => left.Namespace == right.Namespace && left.LocalName == right.LocalName;
 
     private static Element? ParentElement(Element element) => element.ParentNode as Element;
 

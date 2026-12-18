@@ -86,20 +86,23 @@ public static class NavigationTargets
     }
 
     /// <summary>HTML "scroll to the fragment": sets the target element of <paramref name="document"/> from the
-    /// fragment of <paramref name="url"/>, then scrolls the target into view, or to the top for the top of the
-    /// document. A fragment that indicates nothing clears the target and does not scroll.</summary>
-    public static void ScrollToFragment(Document document, string url, ILayoutHost layout)
+    /// fragment of <paramref name="url"/>, then scrolls to it when the document has a layout host.
+    /// A fragment that indicates nothing clears the target and does not scroll.</summary>
+    public static void ScrollToFragment(Document document, string url, ILayoutHost? layout)
     {
-        ArgumentNullException.ThrowIfNull(layout);
         switch (SelectIndicatedPart(document, url))
         {
             case IndicatedPart.Target { Element: var target }:
                 document.TargetElement = target;
-                ElementScrolling.IntoView(layout, target, ScrollAlign.Start, ScrollAlign.Nearest);
+                if (layout is not null)
+                {
+                    ElementScrolling.IntoView(layout, target, ScrollAlign.Start, ScrollAlign.Nearest);
+                }
+
                 break;
             case IndicatedPart.TopOfDocument:
                 document.TargetElement = null;
-                layout.SetRootScrollOffset(0, 0);
+                layout?.SetRootScrollOffset(0, 0);
                 break;
             default:
                 document.TargetElement = null;

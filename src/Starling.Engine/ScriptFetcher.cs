@@ -144,7 +144,7 @@ internal sealed class ScriptFetcher : IDisposable
         }
 
         // An empty script is not started, so setting its src later runs it.
-        if (!script.HasAttribute("src") && script.TextContent.Length == 0)
+        if (ScriptElementType.SourceAttribute(script) is null && script.TextContent.Length == 0)
         {
             return;
         }
@@ -159,7 +159,7 @@ internal sealed class ScriptFetcher : IDisposable
         if (kind == ScriptElementKind.ImportMap)
         {
             var importMap = new LoadedScript(
-                script, script.TextContent, baseUrl, IsInline: !script.HasAttribute("src"), ScriptDisposition.None)
+                script, script.TextContent, baseUrl, IsInline: ScriptElementType.SourceAttribute(script) is null, ScriptDisposition.None)
             {
                 Kind = LoadedScriptKind.ImportMap,
             };
@@ -183,7 +183,7 @@ internal sealed class ScriptFetcher : IDisposable
         // once the parser reaches it. A write may change the input or base URL.
         if (disposition == ScriptDisposition.None && !load.IsCompleted && _client.Csp.IsEmpty
             && Html.DynamicMarkupInsertion.For(script.OwnerDocument!).NextSpeculativeScript() is { } candidate
-            && candidate.GetAttribute("src") is { Length: > 0 } src
+            && ScriptElementType.SourceAttribute(candidate) is { Length: > 0 } src
             && ScriptElementType.KindOf(candidate) == ScriptElementKind.Classic
             && !ScriptElementType.StopsAfterStart(candidate, ScriptElementKind.Classic)
             && ResolveAbsolute(src, baseUrl) is { Scheme: "http" or "https" } url)
@@ -225,7 +225,7 @@ internal sealed class ScriptFetcher : IDisposable
     /// </summary>
     private async Task<LoadedScript?> LoadAsync(Element script, StarlingUrl? baseUrl, CancellationToken ct)
     {
-        var src = script.GetAttribute("src");
+        var src = ScriptElementType.SourceAttribute(script);
         if (src is null)
         {
             var inline = script.TextContent;
@@ -268,7 +268,7 @@ internal sealed class ScriptFetcher : IDisposable
     /// Both are ignored for inline classic scripts, which run at once.</summary>
     private static ScriptDisposition ClassifyDisposition(Element script)
     {
-        if (!script.HasAttribute("src"))
+        if (ScriptElementType.SourceAttribute(script) is null)
         {
             return ScriptDisposition.None;
         }
@@ -292,7 +292,7 @@ internal sealed class ScriptFetcher : IDisposable
     /// graph rooted there.</summary>
     private async Task<LoadedScript?> LoadModuleAsync(Element script, ScriptDisposition disposition, StarlingUrl? baseUrl, CancellationToken ct)
     {
-        var src = script.GetAttribute("src");
+        var src = ScriptElementType.SourceAttribute(script);
         if (src is null)
         {
             var inline = script.TextContent;

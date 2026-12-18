@@ -1131,14 +1131,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         var oldUrl = History.Reload();
         History.Commit(url, new SerializedValue.Null(), state, handling == NavigationType.Replace);
         UpdateEntriesForSameDocument(from, handling);
-        if (WindowBinding.LayoutHostForRealm(Realm) is { } layout)
-        {
-            NavigationTargets.ScrollToFragment(Document, url, layout);
-        }
-        else
-        {
-            Document.TargetElement = NavigationTargets.SelectIndicatedPart(Document, url) is IndicatedPart.Target { Element: var target } ? target : null;
-        }
+        NavigationTargets.ScrollToFragment(Document, url, WindowBinding.LayoutHostForRealm(Realm));
 
         HistoryBindings.FirePopState(Realm, History);
         FireHashChangeIfNeeded(oldUrl, url);
