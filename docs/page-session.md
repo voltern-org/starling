@@ -6,6 +6,22 @@ Each `Starling.Engine.PageSession` owns one live page. Create a separate session
 
 On multicore .NET hosts with just-in-time compilation, Starling prepares shared CSS tables while it parses the first document. For the default renderer, it also initializes text shaping while the first page with body text loads. Custom rendering services keep control of their own font initialization. Cancelling a navigation does not cancel shared initialization.
 
+## Migrate a custom SVG layout host
+
+`PageSession` uses the built-in layout host. If you supply your own `Starling.Bindings.ILayoutHost`, rebuild it and update any `GetSvgGeometry(Element)` implementation. An old overload can still compile, but interface calls then use the default implementation, which returns `null`.
+
+Implement `ISvgGeometry? GetSvgGeometry(Element element, Starling.Dom.Svg.SvgGeometryQuery query)`. Callers must specify which geometry they need:
+
+| Query | Built-in behavior |
+|---|---|
+| `LayoutBox` | Client rectangles and pointer targeting exclude definitions and `display: none` subtrees. |
+| `Graphics` | `getBBox()` and matrix queries can measure definitions. A `display: none` subtree returns an empty box and null matrices. |
+| `Outline` | Length, point, fill and stroke queries use the current shape, even when hidden or detached. Return `null` if the outline cannot be computed. The bindings throw `InvalidStateError` in that case. |
+
+Change `ISvgGeometry.PointAtLength(double distance)` to return `(double X, double Y)?`. Clamp the distance to the path length in user units. Return `null` for an empty path so `getPointAtLength()` throws `InvalidStateError`. A lone `moveto` has a point even when the length is zero. Keep `(0, 0)` for an actual point at the origin.
+
+Direct callers of `InlineSvgScene.Geometry` must also pass the query as the fourth argument. `SvgElementGeometry.PointAtLength` now returns `Vector2?`.
+
 ## Reuse HTTP responses across navigations
 
 Each session shares a private in-memory HTTP cache with its Fetch request scopes. FusionCache tracks up to 32 MiB of estimated entry sizes. It retains up to eight variants per URL and accepts bodies up to 4 MiB. By default, closing the session discards the cache. Script-controlled [Cache Storage](cache-storage.md) is separate.
