@@ -632,6 +632,11 @@ public sealed class ComputedStyle
             return ContentText(value);
         }
 
+        if (property is PropertyId.FontFamily && value is CssValueList or CssString or CssKeyword)
+        {
+            return FontFamilyValueParser.Serialize(value);
+        }
+
         // Compositing 1 §3.4.3: one comma-separated entry per layer.
         return property is PropertyId.BackgroundBlendMode && value is CssValueList modes
             ? string.Join(", ", modes.Values.Select(ToCssText))

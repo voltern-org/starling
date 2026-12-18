@@ -109,6 +109,63 @@ internal static class FontFamilyValueParser
         }
     }
 
+    /// <summary>The specified value of <c>font-family</c> in
+    /// <paramref name="text"/> with each family name in its serialized form,
+    /// or null when the text holds a function or no family name.</summary>
+    public static string? SerializeSpecified(string text)
+    {
+        var components = new CssParser(text).ParseComponentValueList();
+        foreach (var component in components)
+        {
+            if (component is not CssTokenValue)
+            {
+                return null;
+            }
+        }
+
+        var families = Parse(components);
+        return families.Count == 0 ? null : string.Join(", ", families.Select(SerializeFamily));
+    }
+
+    /// <summary>The serialization of a <c>font-family</c> value: its family
+    /// names, separated by a comma and a space.</summary>
+    public static string Serialize(CssValue value) => value switch
+    {
+        CssValueList list => string.Join(", ", list.Values.Select(SerializeFamily)),
+        _ => SerializeFamily(value),
+    };
+
+    // CSS Fonts 4 §2.1: a family name that is a sequence of identifiers
+    // serializes without quotes. A name that a keyword would read differently,
+    // or that is no identifier sequence, serializes as a string.
+    private static string SerializeFamily(CssValue family) => family switch
+    {
+        CssString { Value: var name } => IsIdentifierSequence(name) && !IsReservedFamilyName(name)
+            ? name
+            : Selectors.SelectorSerializer.SerializeString(name),
+        _ => Cascade.ComputedStyle.ToCssText(family),
+    };
+
+    private static bool IsIdentifierSequence(string name)
+    {
+        foreach (var part in name.AsSpan().Split(' '))
+        {
+            var word = name[part];
+            if (word.Length == 0 || !string.Equals(Selectors.SelectorSerializer.SerializeIdent(word), word, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsReservedFamilyName(string name)
+    {
+        var lower = name.ToLowerInvariant();
+        return IsGenericFamilyKeyword(lower) || lower is "initial" or "inherit" or "unset" or "revert" or "revert-layer" or "default";
+    }
+
     private static bool IsGenericFamilyKeyword(string name) => name switch
     {
         "serif" or "sans-serif" or "monospace" or "cursive" or "fantasy"

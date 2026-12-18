@@ -631,7 +631,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         }
         else
         {
-            var canonical = CssValueSerializer.CanonicalizeDeclaration(key, value);
+            var canonical = Canonicalize(key, value);
             if (canonical is null)
             {
                 return;
@@ -1104,7 +1104,18 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
     private static readonly string[] LogicalSides = ["-inline-start", "-inline-end", "-block-start", "-block-end"];
     private static readonly string[] PhysicalSides = ["-top", "-right", "-bottom", "-left"];
 
-    private static string SerializeComponentValues(string name, IReadOnlyList<CssComponentValue> values)
+    // The specified-value text of a declaration, or null when the value is
+    // not well formed. The font-family property serializes each family name
+    // (CSS Fonts 4 §2.1); the @font-face descriptor keeps its written form.
+    private string? Canonicalize(string name, string value)
+    {
+        var canonical = CssValueSerializer.CanonicalizeDeclaration(name, value);
+        return canonical is not null && _context != DeclarationContext.FontFace && name.Equals("font-family", StringComparison.OrdinalIgnoreCase)
+            ? FontFamilyValueParser.SerializeSpecified(canonical) ?? canonical
+            : canonical;
+    }
+
+    private string SerializeComponentValues(string name, IReadOnlyList<CssComponentValue> values)
     {
         if (IsCustom(name))
         {
@@ -1115,7 +1126,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         // re-tokenizing; falls back to the raw concatenation if canonicalization
         // rejects the value (e.g. stylesheet declarations we still want to expose).
         var raw = ComponentValuesToText(values, nested: false);
-        return CssValueSerializer.CanonicalizeDeclaration(name, raw) ?? raw.Trim();
+        return Canonicalize(name, raw) ?? raw.Trim();
     }
 
     private static string ComponentValuesToText(IReadOnlyList<CssComponentValue> values, bool nested)
