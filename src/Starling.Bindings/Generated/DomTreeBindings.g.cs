@@ -733,6 +733,56 @@ internal static partial class DomTreeBindings
         var prototype = IdlInterfaces.ExistingPrototype(realm, "ProcessingInstruction");
         IdlInterfaces.Getter(realm, prototype, "target", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<ProcessingInstruction>(realm, thisValue, "ProcessingInstruction", "target").Target));
+        IdlInterfaces.Operation(realm, prototype, "hasAttributes", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<ProcessingInstruction>(realm, thisValue, "ProcessingInstruction", "hasAttributes");
+            return JsValue.Boolean(self.HasAttributes());
+        });
+        IdlInterfaces.Operation(realm, prototype, "getAttributeNames", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<ProcessingInstruction>(realm, thisValue, "ProcessingInstruction", "getAttributeNames");
+            return IdlMarshal.WrapStringArray(realm, self.GetAttributeNames());
+        });
+        IdlInterfaces.Operation(realm, prototype, "getAttribute", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<ProcessingInstruction>(realm, thisValue, "ProcessingInstruction", "getAttribute");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "getAttribute");
+            var arg0 = IdlMarshal.RequireString(realm, args, 0, "getAttribute", 1);
+            return IdlMarshal.WrapString(self.GetAttribute(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "setAttribute", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<ProcessingInstruction>(realm, thisValue, "ProcessingInstruction", "setAttribute");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "setAttribute");
+            var arg0 = IdlMarshal.RequireString(realm, args, 0, "setAttribute", 2);
+            var arg1 = IdlMarshal.RequireString(realm, args, 1, "setAttribute", 2);
+            self.SetAttribute(arg0, arg1);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "removeAttribute", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<ProcessingInstruction>(realm, thisValue, "ProcessingInstruction", "removeAttribute");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "removeAttribute");
+            var arg0 = IdlMarshal.RequireString(realm, args, 0, "removeAttribute", 1);
+            self.RemoveAttribute(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "toggleAttribute", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<ProcessingInstruction>(realm, thisValue, "ProcessingInstruction", "toggleAttribute");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "toggleAttribute");
+            var arg0 = IdlMarshal.RequireString(realm, args, 0, "toggleAttribute", 1);
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? (bool?)null : JsValue.ToBoolean(value1);
+            return JsValue.Boolean(self.ToggleAttribute(arg0, arg1));
+        });
+        IdlInterfaces.Operation(realm, prototype, "hasAttribute", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<ProcessingInstruction>(realm, thisValue, "ProcessingInstruction", "hasAttribute");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "hasAttribute");
+            var arg0 = IdlMarshal.RequireString(realm, args, 0, "hasAttribute", 1);
+            return JsValue.Boolean(self.HasAttribute(arg0));
+        });
     }
 
     private static void InstallAttr(JsRealm realm)

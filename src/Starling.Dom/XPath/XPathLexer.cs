@@ -316,7 +316,7 @@ internal static class XPathLexer
     }
 
     // XML 1.0 (Fifth Edition) NameStartChar and NameChar, without ':'.
-    private static bool IsNameStart(string text, int i, out int width)
+    internal static bool IsNameStart(string text, int i, out int width)
     {
         width = 1;
         char c = text[i];
@@ -334,7 +334,7 @@ internal static class XPathLexer
             or (>= '豈' and <= '﷏') or (>= 'ﷰ' and <= '�');
     }
 
-    private static bool IsNameChar(string text, int i, out int width)
+    internal static bool IsNameChar(string text, int i, out int width)
     {
         if (IsNameStart(text, i, out width))
         {

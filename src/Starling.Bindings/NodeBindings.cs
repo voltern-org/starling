@@ -476,8 +476,23 @@ public static class NodeBindings
         // ProcessingInstruction prototype inherits from CharacterData.prototype.
         var piProto = new JsObject(cdProto);
         realm.ProcessingInstructionPrototype = piProto;
-        var piCtor = new JsNativeFunction(realm, "ProcessingInstruction", 0, (_, _) =>
-            throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: false);
+        var piCtor = new JsNativeFunction(realm, "ProcessingInstruction", 1, (newTarget, args) =>
+        {
+            IdlInterfaces.RequireNew(realm, newTarget, "ProcessingInstruction");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "ProcessingInstruction");
+            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "ProcessingInstruction", piProto);
+            var target = IdlMarshal.ToDomString(realm, args[0]);
+            var data = args.Length > 1 && !args[1].IsUndefined ? IdlMarshal.ToDomString(realm, args[1]) : "";
+            try
+            {
+                var instruction = WindowBinding.AssociatedDocument(realm).CreateProcessingInstruction(target, data);
+                return JsValue.Object(DomWrappers.WrapWithProto(realm, instruction, prototype));
+            }
+            catch (DomException ex)
+            {
+                throw DomExceptionBinding.Throw(realm, ex.Name, ex.Message);
+            }
+        }, isConstructor: true);
         piCtor.SetPrototypeOf(cdCtor);
         piCtor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(piProto), writable: false, enumerable: false, configurable: false));

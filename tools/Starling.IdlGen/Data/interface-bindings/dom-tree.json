@@ -168,7 +168,14 @@
     {
       "interface": "ProcessingInstruction",
       "members": [
-        "target"
+        "target",
+        "hasAttributes",
+        "getAttributeNames",
+        "getAttribute",
+        "setAttribute",
+        "removeAttribute",
+        "toggleAttribute",
+        "hasAttribute"
       ]
     },
     {

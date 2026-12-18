@@ -7370,6 +7370,108 @@
     },
     {
       "interface": "ProcessingInstruction",
+      "name": "getAttribute",
+      "kind": "operation",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "argumentCount": 1,
+      "requiredArguments": 1,
+      "required": true,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "ProcessingInstruction",
+      "name": "getAttributeNames",
+      "kind": "operation",
+      "static": false,
+      "type": "sequence\u003CDOMString\u003E",
+      "nullable": false,
+      "argumentCount": 0,
+      "requiredArguments": 0,
+      "required": true,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "ProcessingInstruction",
+      "name": "hasAttribute",
+      "kind": "operation",
+      "static": false,
+      "type": "boolean",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 1,
+      "required": true,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "ProcessingInstruction",
+      "name": "hasAttributes",
+      "kind": "operation",
+      "static": false,
+      "type": "boolean",
+      "nullable": false,
+      "argumentCount": 0,
+      "requiredArguments": 0,
+      "required": true,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "ProcessingInstruction",
+      "name": "removeAttribute",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 1,
+      "required": true,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "ProcessingInstruction",
+      "name": "setAttribute",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
+      "argumentCount": 2,
+      "requiredArguments": 2,
+      "required": true,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "ProcessingInstruction",
       "name": "sheet",
       "kind": "attribute",
       "static": false,
@@ -7394,6 +7496,23 @@
       "required": true,
       "descriptor": {
         "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "ProcessingInstruction",
+      "name": "toggleAttribute",
+      "kind": "operation",
+      "static": false,
+      "type": "boolean",
+      "nullable": false,
+      "argumentCount": 2,
+      "requiredArguments": 1,
+      "required": true,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
         "enumerable": true,
         "configurable": true
       }

@@ -53,6 +53,8 @@ done
 cp ed/elements/html.json $REPO/testdata/webref/elements/
 ```
 
+`dom.idl` has the `ProcessingInstruction` interface of webref commit `568260427c1aab57ba4ee7911a878a8befc08c02`, with its constructor and attribute members. The rest of the file is at the snapshot commit. A refresh of `dom.idl` to that commit or later removes this difference.
+
 After refreshing `media-source.idl`, keep `[Exposed=Window]` on the three track lists of `SourceBuffer`, as in [Media Source Extensions §5](https://www.w3.org/TR/media-source-2/#sourcebuffer).
 
 Check a webref checkout with the parser before you copy from it:

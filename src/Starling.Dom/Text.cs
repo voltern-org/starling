@@ -142,6 +142,7 @@ public abstract class CharacterData : Node
         }
 
         DomRange.OnReplaceData(this, offset, count, data.Length);
+        OnDataReplaced();
 
         // The mutation record is due even when the data is unchanged; layout is not.
         if (changed)
@@ -162,6 +163,12 @@ public abstract class CharacterData : Node
         }
 
         OwnerDocument?.CharacterDataMutated?.Invoke(this, oldData);
+    }
+
+    /// <summary>Runs in DOM "replace data" after the data and the live ranges
+    /// change, also when the new data equals the old data.</summary>
+    private protected virtual void OnDataReplaced()
+    {
     }
 
     // Appends keep the old prefix intact. Materialize it only when the first
@@ -274,19 +281,4 @@ public sealed class CData : Text
     public override NodeKind Kind => NodeKind.CDataSection;
 
     public override string NodeName => "#cdata-section";
-}
-
-public sealed class ProcessingInstruction : CharacterData
-{
-    public ProcessingInstruction(string target, string data) : base(data)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(target);
-        Target = target;
-    }
-
-    public string Target { get; }
-
-    public override NodeKind Kind => NodeKind.ProcessingInstruction;
-
-    public override string NodeName => Target;
 }

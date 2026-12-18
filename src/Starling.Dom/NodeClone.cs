@@ -30,8 +30,7 @@ public static class NodeClone
             CData cd => doc?.CreateCDataSection(cd.Data) ?? new CData(cd.Data),
             Text t => doc?.CreateTextNode(t.Data) ?? new Text(t.Data),
             Comment c => doc?.CreateComment(c.Data) ?? new Comment(c.Data),
-            ProcessingInstruction pi => doc?.CreateProcessingInstruction(pi.Target, pi.Data)
-                ?? new ProcessingInstruction(pi.Target, pi.Data),
+            ProcessingInstruction pi => pi.CopyFor(doc),
             ShadowRoot => throw DomException.Create("NotSupportedError", "A shadow root cannot be cloned."),
             DocumentFragment when doc is not null => doc.CreateDocumentFragment(),
             DocumentFragment => new DocumentFragment(),
