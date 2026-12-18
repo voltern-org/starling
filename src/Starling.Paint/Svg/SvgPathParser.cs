@@ -13,8 +13,7 @@ namespace Starling.Paint.Svg;
 /// <remarks>
 /// Elliptical arcs (<c>A</c>/<c>a</c>) are converted to cubic Béziers using the
 /// SVG-implementation-notes endpoint→center parameterization (F.6), then split
-/// into ≤90° segments. Degenerate arcs (zero radius, coincident endpoints) fall
-/// back to a straight line, as the spec requires.
+/// into ≤90° segments. A zero radius gives a line. Coincident endpoints omit the arc.
 /// </remarks>
 internal static class SvgPathParser
 {
@@ -215,8 +214,12 @@ internal static class SvgPathParser
                             }
 
                             var p = rel ? current + new Vector2(x, y) : new Vector2(x, y);
-                            AppendArc(pb, current, p, rx, ry, xRot, largeArc, sweep);
-                            current = p; any = true;
+                            if (current != p)
+                            {
+                                AppendArc(pb, current, p, rx, ry, xRot, largeArc, sweep);
+                                current = p;
+                                any = true;
+                            }
                         }
                         lastCmd = 'A';
                         break;
@@ -228,7 +231,6 @@ internal static class SvgPathParser
                             pb.CloseFigure();
                             current = start;
                             open = false;
-                            any = true;
                         }
                         lastCmd = 'Z';
                         break;
@@ -254,12 +256,6 @@ internal static class SvgPathParser
         PathBuilder pb, Vector2 from, Vector2 to,
         float rx, float ry, float xAxisRotationDeg, bool largeArc, bool sweep)
     {
-        // Out-of-range radii: treat coincident endpoints / zero radius as a line.
-        if (from == to)
-        {
-            return;
-        }
-
         rx = Math.Abs(rx);
         ry = Math.Abs(ry);
         if (rx == 0f || ry == 0f)
