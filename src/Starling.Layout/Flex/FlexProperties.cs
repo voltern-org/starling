@@ -28,12 +28,8 @@ internal enum AlignItems : byte
     // Logical start and end keep their sides under wrap-reverse.
     Start,
     End,
-    // First-baseline alignment. Row containers align items on their first
-    // text baseline (synthesizing one from the margin-box bottom edge when an
-    // item has no text); column containers fall back to flex-start —
-    // cross-axis (horizontal) baselines need a writing-mode model this engine
-    // doesn't have.
     Baseline,
+    LastBaseline,
 }
 
 /// <summary>

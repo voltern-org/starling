@@ -9,20 +9,14 @@ namespace Starling.Layout.Flex;
 /// Flex layout (CSS Flex Box Layout Module Level 1, simplified). Handles
 /// <c>flex-direction</c>, <c>flex-wrap</c> (multi-line rows, and columns with
 /// a definite height), <c>order</c>, <c>justify-content</c>,
-/// <c>align-items</c>/<c>align-self</c> (including first-baseline alignment
-/// in row containers), <c>align-content</c> (multi-line cross distribution +
+/// <c>align-items</c>/<c>align-self</c> (including first and last baselines),
+/// <c>align-content</c> (multi-line cross distribution +
 /// line stretching), the <c>flex</c> shorthand + individual
 /// <c>flex-grow</c>/<c>shrink</c>/<c>basis</c>,
 /// <c>min-width</c>/<c>min-height</c> (and the automatic content minimum),
 /// <c>max-width</c>/<c>max-height</c> clamping with violation freezing +
 /// free-space redistribution (CSS Flexbox §9.7), and
 /// <c>gap</c>/<c>row-gap</c>/<c>column-gap</c>.
-/// Out of scope (deferred):
-/// <list type="bullet">
-///   <item>Baseline alignment in column containers — falls back to <c>flex-start</c>.</item>
-///   <item>A line's cross size doesn't grow for baseline-shifted items
-///   (max ascent + max descent), so a shifted item can overflow its line.</item>
-/// </list>
 /// </summary>
 /// <remarks>
 /// Coordinate convention matches <see cref="BlockLayout"/>: each child's
@@ -491,17 +485,47 @@ internal sealed class FlexLayout
 
         // Cross size of each item, then the line's natural cross extent.
         var maxCrossOuter = 0d;
+        var first = new BaselineGroup();
+        var last = new BaselineGroup();
         for (var i = start; i < end; i++)
         {
-            var crossSelf = MeasureCrossSize(items[i].Box, props, items[i].MainSize, containerWidth, crossSize);
-            items[i].CrossSize = items[i].ClampCross(crossSelf);
-            maxCrossOuter = Math.Max(maxCrossOuter, items[i].CrossSize + items[i].CrossPad + items[i].CrossMargin);
+            ref var item = ref items[i];
+            var crossSelf = MeasureCrossSize(item.Box, props, item.MainSize, containerWidth, crossSize);
+            item.CrossSize = item.ClampCross(crossSelf);
+            var extent = item.CrossSize + item.CrossPad;
+            var outer = extent + item.CrossMargin;
+            var align = item.Props.AlignSelf ?? props.Align;
+            var horizontal = props.Axes.MainIsHorizontal;
+            if (align is not (AlignItems.Baseline or AlignItems.LastBaseline)
+                || AutoMargins(item.Box, horizontal, mainAxis: false) != (false, false)
+                || (item.Box.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: not "horizontal-tb" }) == horizontal)
+            {
+                maxCrossOuter = Math.Max(maxCrossOuter, outer);
+                continue;
+            }
+
+            // §9.4: baseline participants cannot stretch, so their final layout is available now.
+            LayoutItemContents(item, props);
+            var isLast = align == AlignItems.LastBaseline;
+            var baseline = item.Box.TextBaseline(isLast, !horizontal) ?? (horizontal ? extent : extent / 2);
+            var margin = item.Box.Margin;
+            var fromNearEdge = (horizontal ? margin.Top : margin.Left) + baseline;
+            var distance = props.Axes.CrossIsReversed ? outer - fromNearEdge : fromNearEdge;
+            ref var group = ref (isLast ? ref last : ref first);
+            group.Include(distance, outer - distance);
+            item.BaselineOffset = distance;
         }
 
+        maxCrossOuter = Math.Max(maxCrossOuter, Math.Max(first.Extent, last.Extent));
         var usedMain = gapTotal;
         for (var i = start; i < end; i++)
         {
             usedMain += items[i].MainOuter;
+            if (items[i].BaselineOffset is { } distance)
+            {
+                var isLast = (items[i].Props.AlignSelf ?? props.Align) == AlignItems.LastBaseline;
+                items[i].BaselineOffset = isLast ? -last.After - distance : first.Before - distance;
+            }
         }
 
         return (maxCrossOuter, usedMain, justifyMain);
@@ -511,7 +535,7 @@ internal sealed class FlexLayout
     /// Position one measured flex line at its final cross size
     /// (<paramref name="lineCrossSize"/>, possibly grown by align-content
     /// stretch) and cross offset: per-item align-self/align-items stretching,
-    /// final content layout, first-baseline alignment (row containers), then
+    /// final content layout, baseline alignment, then
     /// main + cross frame placement.
     /// </summary>
     private void PositionLine(
@@ -540,38 +564,9 @@ internal sealed class FlexLayout
 
         for (var i = start; i < end; i++)
         {
-            LayoutItemContents(items[i], props);
-        }
-
-        // First-baseline alignment (CSS Flexbox §8.3, row containers): the
-        // line's shared baseline sits maxAscent below its cross-start edge,
-        // and every participating item shifts down so its own first baseline
-        // lands there. Runs after the final content layout above so the text
-        // fragments it reads carry their final positions.
-        var maxAscent = 0d;
-        if (props.Axes.MainIsHorizontal)
-        {
-            for (var i = start; i < end; i++)
+            if (items[i].BaselineOffset is null)
             {
-                if ((items[i].Props.AlignSelf ?? props.Align) != AlignItems.Baseline)
-                {
-                    continue;
-                }
-
-                // Measured from the margin-box top, which is what aligns.
-                // Under wrap-reverse the line is laid out from its bottom
-                // edge and mirrored, so the distance from the margin-box
-                // bottom aligns instead.
-                items[i].Ascent = items[i].Box.Margin.Top + ItemFirstBaseline(ref items[i]);
-                if (props.Axes.CrossIsReversed)
-                {
-                    items[i].Ascent = items[i].CrossSize + items[i].CrossPad + items[i].CrossMargin - items[i].Ascent;
-                }
-
-                if (items[i].Ascent > maxAscent)
-                {
-                    maxAscent = items[i].Ascent;
-                }
+                LayoutItemContents(items[i], props);
             }
         }
 
@@ -634,11 +629,13 @@ internal sealed class FlexLayout
                 var free = Math.Max(0, lineCrossSize - crossOuter);
                 crossInLine = crossAutoStart && crossAutoEnd ? free / 2d : crossAutoStart ? free : 0;
             }
+            else if (item.BaselineOffset is { } offset)
+            {
+                crossInLine = align == AlignItems.LastBaseline ? lineCrossSize + offset : offset;
+            }
             else
             {
-                crossInLine = props.Axes.MainIsHorizontal && align == AlignItems.Baseline
-                    ? maxAscent - item.Ascent
-                    : ResolveCrossOffset(align, lineCrossSize, crossOuter, props.Wrap == FlexWrap.WrapReverse);
+                crossInLine = ResolveCrossOffset(align, lineCrossSize, crossOuter, props.Wrap == FlexWrap.WrapReverse);
             }
 
             var cross = crossOffset + crossInLine + crossStartMargin;
@@ -867,11 +864,8 @@ internal sealed class FlexLayout
         /// (positive = min violation, negative = max violation).</summary>
         public double Violation;
         public double CrossSize;
-        /// <summary>Scratch state for the baseline pass in
-        /// <see cref="PositionLine"/>: distance from the item's border-box
-        /// top to its first text baseline (or to the synthesized margin-box
-        /// bottom edge when it has no text).</summary>
-        public double Ascent;
+        // Margin-box offset from the line's cross-start (first) or cross-end (last).
+        public double? BaselineOffset;
         /// <summary>Main-axis padding + border (both edges), in px.</summary>
         public double MainPad;
         /// <summary>Cross-axis padding + border (both edges), in px.</summary>
@@ -1531,14 +1525,10 @@ internal sealed class FlexLayout
         return align switch
         {
             AlignItems.FlexEnd => free,
-            AlignItems.Start => reverseCross ? free : 0,
-            AlignItems.End => reverseCross ? 0 : free,
+            AlignItems.Start or AlignItems.Baseline => reverseCross ? free : 0,
+            AlignItems.End or AlignItems.LastBaseline => reverseCross ? 0 : free,
             AlignItems.Center => free / 2d,
             AlignItems.Stretch => 0, // already resized to lineCross above
-            // Row baseline items are positioned by the baseline pass in
-            // PositionLine before this is consulted; reaching here means a
-            // column container, where baseline falls back to flex-start.
-            AlignItems.Baseline => 0,
             _ => 0,
         };
     }
@@ -1578,17 +1568,18 @@ internal sealed class FlexLayout
         };
     }
 
-    /// <summary>
-    /// The item's first-baseline ascent: distance from its border-box top to
-    /// the baseline of the first text fragment in its subtree, accumulating
-    /// frame + border/padding offsets exactly like the painter does. An item
-    /// with no text synthesizes its baseline from the margin-box bottom edge
-    /// (CSS Flexbox §8.5 / CSS 2.1 §10.8.1 fallback).
-    /// </summary>
-    private static double ItemFirstBaseline(ref readonly Item item)
+    private struct BaselineGroup()
     {
-        var box = item.Box;
-        return box.TextBaseline(last: false, horizontalAxis: false) ?? item.CrossSize + item.CrossPad + box.Margin.Bottom;
+        // A baseline outside the margin box gives one edge a negative distance.
+        public double Before = double.NegativeInfinity;
+        public double After = double.NegativeInfinity;
+        public readonly double Extent => Before + After;
+
+        public void Include(double before, double after)
+        {
+            Before = Math.Max(Before, before);
+            After = Math.Max(After, after);
+        }
     }
 
     private void ResolveBoxModel(Box.Box box, double containerWidth)

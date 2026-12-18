@@ -96,12 +96,8 @@ internal static class FlexParser
         var order = style?.Get(PropertyId.Order) is CssNumber orderNumber ? (int)Math.Round(orderNumber.Value) : 0;
         // `align-self: auto` (the initial) defers to the container's
         // align-items at layout time (CSS Flexbox §8.3).
-        AlignItems? alignSelf = null;
-        if (style?.Get(PropertyId.AlignSelf) is CssKeyword self
-            && !self.Name.Equals("auto", StringComparison.OrdinalIgnoreCase))
-        {
-            alignSelf = MapAlignItems(self.Name.ToLowerInvariant());
-        }
+        var self = Keyword(style, PropertyId.AlignSelf, "auto");
+        AlignItems? alignSelf = self == "auto" ? null : MapAlignItems(self);
         return new FlexItemProps(grow, Math.Max(0, shrink), basis, order, alignSelf);
     }
 
@@ -115,7 +111,8 @@ internal static class FlexParser
         "start" or "self-start" => AlignItems.Start,
         "end" or "self-end" => AlignItems.End,
         "center" => AlignItems.Center,
-        "baseline" or "first baseline" or "last baseline" => AlignItems.Baseline,
+        "baseline" or "first baseline" => AlignItems.Baseline,
+        "last baseline" => AlignItems.LastBaseline,
         _ => AlignItems.Stretch,
     };
 
@@ -164,12 +161,13 @@ internal static class FlexParser
 
     private static string Keyword(ComputedStyle? style, PropertyId id, string fallback)
     {
-        if (style is null)
+        return style?.Get(id) switch
         {
-            return fallback;
-        }
-
-        return style.Get(id) is CssKeyword k ? k.Name.ToLowerInvariant() : fallback;
+            CssKeyword k => k.Name.ToLowerInvariant(),
+            CssValueList { Values: [CssKeyword { Name: "first" }, CssKeyword { Name: "baseline" }] } => "first baseline",
+            CssValueList { Values: [CssKeyword { Name: "last" }, CssKeyword { Name: "baseline" }] } => "last baseline",
+            _ => fallback,
+        };
     }
 
     private static double NumberOrZero(ComputedStyle? style, PropertyId id)
