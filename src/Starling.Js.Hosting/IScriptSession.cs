@@ -45,13 +45,17 @@ public delegate Task<ScriptSource?> ScriptFetcherDelegate(
     LocalFileGuard localFiles, CancellationToken ct);
 
 /// <summary>The text of a fetched script.</summary>
-/// <param name="Text">The decoded source.</param>
+/// <param name="Text">The source for a classic script.</param>
 /// <param name="MutedErrors">True when the response was not CORS-same-origin. A classic script with
 /// muted errors reports its errors to script only as "Script error." (HTML §8.1.3.1).</param>
 /// <param name="MimeType">The lower-case essence of the response's MIME type, or null when the
 /// response named none, such as a <c>file:</c> URL whose extension implies no type.</param>
 public sealed record ScriptSource(string Text, bool MutedErrors, string? MimeType)
 {
+    /// <summary>The UTF-8 decoded response. Hosts that supply decoded text can
+    /// use the same source for both kinds of script.</summary>
+    public string ModuleText { get; init; } = Text;
+
     /// <summary>[HTML] "fetch a single module script": only a response of a
     /// JavaScript MIME type gives a JavaScript module script.</summary>
     public bool HasJavaScriptMimeType =>

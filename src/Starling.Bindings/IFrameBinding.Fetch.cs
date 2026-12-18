@@ -284,7 +284,9 @@ public static partial class IFrameBinding
             throw new IOException($"The module script {url} has the MIME type '{contentType}', which is not a JavaScript MIME type.");
         }
 
-        return Encoding.UTF8.GetString(fetched.Value.Bytes);
+        return mode == CorsSettings.NoCors
+            ? Encoding.UTF8.GetString(fetched.Value.Bytes)
+            : WhatwgDecoder.Utf8Decode(fetched.Value.Bytes);
     }
 
     private static StarlingUrl? ParseUrl(string url) => Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : null;

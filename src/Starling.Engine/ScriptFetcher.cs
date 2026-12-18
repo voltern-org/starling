@@ -324,8 +324,8 @@ internal sealed class ScriptFetcher : IDisposable
             return Failed(script, disposition);
         }
 
-        _scripting.PrepareModuleScript(source.Text, _lifetime);
-        return new LoadedScript(script, source.Text, absolute, IsInline: false, disposition)
+        _scripting.PrepareModuleScript(source.ModuleText, _lifetime);
+        return new LoadedScript(script, source.ModuleText, absolute, IsInline: false, disposition)
         {
             Kind = LoadedScriptKind.Module,
         };
@@ -336,13 +336,6 @@ internal sealed class ScriptFetcher : IDisposable
     /// gets an <c>error</c> event instead of running.</summary>
     private static LoadedScript Failed(Element script, ScriptDisposition disposition)
         => new(script, string.Empty, null, IsInline: false, disposition) { Kind = LoadedScriptKind.Failed };
-
-    /// <summary>Fetch a module's source through the engine's shared script-fetch
-    /// path (file:// + http), reusing the URL cache. Exposed for the engine's
-    /// <c>ModuleLoader</c> host so the whole import graph flows through one
-    /// mechanism.</summary>
-    public async Task<string?> FetchModuleSourceAsync(StarlingUrl url, CancellationToken ct) =>
-        (await FetchAsync(url, CorsSettings.Anonymous, new RequestMetadata(RequestDestination.Script, "", ParserMetadata.NotParserInserted), _client.Csp, _client.ReferrerPolicy.Value, _client.LocalFiles, ct).ConfigureAwait(false))?.Text;
 
     // HTML "prepare the script element": the parser's request carries the element's nonce and parser metadata.
     private static RequestMetadata ParserInserted(Element script) =>
@@ -458,8 +451,13 @@ internal sealed class ScriptFetcher : IDisposable
         Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
         // A file: response has no header, so its extension names its type.
         var contentType = fetched.Value.ContentType ?? (fetched.Value.Url.IsFile ? LocalFileGuard.ContentTypeOf(fetched.Value.Url) : null);
-        var source = new ScriptSource(Decode(fetched.Value.ContentType, fetched.Value.Bytes), !fetched.Value.CorsSameOrigin,
-            contentType is null ? null : FetchHeaderRules.MimeEssence(contentType));
+        // A crossorigin classic script and a module can share this cache entry.
+        // HTML "fetch a single module script" always uses UTF-8 decode.
+        var utf8 = WhatwgDecoder.Utf8Decode(fetched.Value.Bytes);
+        var classic = DecodeClassic(fetched.Value.ContentType, fetched.Value.Bytes, utf8);
+        var source = new ScriptSource(classic, !fetched.Value.CorsSameOrigin,
+            contentType is null ? null : FetchHeaderRules.MimeEssence(contentType))
+        { ModuleText = utf8 };
         if (key is not null)
         {
             _byUrl[key] = (source, fetched.Value.Url);
@@ -469,11 +467,11 @@ internal sealed class ScriptFetcher : IDisposable
         return (source, false);
     }
 
-    private static string Decode(string? contentType, byte[] bytes)
+    private static string DecodeClassic(string? contentType, byte[] bytes, string utf8)
     {
-        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        if (bytes is [0xEF, 0xBB, 0xBF, ..])
         {
-            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+            return utf8;
         }
 
         if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
@@ -489,12 +487,13 @@ internal sealed class ScriptFetcher : IDisposable
         if (contentType is { Length: > 0 })
         {
             var charset = ExtractCharset(contentType);
-            if (charset is not null && TryResolveEncoding(charset) is { } encoding)
+            if (charset is not null && TryResolveEncoding(charset) is { } encoding && encoding != Encoding.UTF8)
             {
                 return encoding.GetString(bytes);
             }
         }
-        return Encoding.UTF8.GetString(bytes);
+
+        return utf8;
     }
 
     private static string? ExtractCharset(string headerValue)

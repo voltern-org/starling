@@ -515,7 +515,7 @@ internal sealed class LinkResourceLoader
 
         var moduleFetch = parserModule ?? FetchModule(link, url, _fetchScript, _client, FetchToken);
         return new Request(link, moduleFetch, () =>
-            moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is { HasJavaScriptMimeType: true } fetched && _session.PreloadModule(url, fetched.Text), null);
+            moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is { HasJavaScriptMimeType: true } fetched && _session.PreloadModule(url, fetched.ModuleText), null);
     }
 
     private static bool ValidModuleDestination(Element link) => link.GetAttribute("as") is not { } value

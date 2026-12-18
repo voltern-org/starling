@@ -919,7 +919,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             ModuleType.JavaScript => fetched.HasJavaScriptMimeType,
             _ => true,
         };
-        return fits ? fetched.Text : null;
+        return fits ? fetched.ModuleText : null;
     }
 
     /// <summary>The fetch options a module script element gives its graph.</summary>
