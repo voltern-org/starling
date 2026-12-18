@@ -28,6 +28,11 @@ public sealed class ViewportEditing
         var editing = EditingPaintResolver.Resolve(page.Root, page.Document, page.Style, page.ScrollState, caretVisible: true,
             previous, CaretGeometry.BoxLookup.Of(page));
         _controlScroll = focused is not null && editing?.ControlScroll is { } scroll ? (focused, scroll.ScrollX) : null;
+        if (page.Scripting?.LayoutHost is { } host)
+        {
+            host.ControlScroll = _controlScroll;
+        }
+
         return editing;
     }
 }

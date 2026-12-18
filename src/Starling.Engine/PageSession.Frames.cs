@@ -638,6 +638,11 @@ public sealed partial class PageSession
         var editing = EditingPaintResolver.Resolve(page.Root, page.Document, page.Style, page.ScrollState, CaretPhase(page) == true,
             previousScroll, CaretGeometry.BoxLookup.Of(page));
         _controlScroll = focused is not null && editing?.ControlScroll is { } scroll ? (focused, scroll.ScrollX) : null;
+        if (page.Scripting?.LayoutHost is { } host)
+        {
+            host.ControlScroll = _controlScroll;
+        }
+
         return editing;
     }
 

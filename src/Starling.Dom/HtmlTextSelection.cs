@@ -201,6 +201,7 @@ public static partial class HtmlFormControls
         var selectionStart = element.SelectionStart;
         var selectionEnd = element.SelectionEnd;
         SetRelevantValue(element, string.Concat(value.AsSpan(0, s), replacement, value.AsSpan(e)));
+        element.FormStateIfAny?.ValueRanges?.Replace(Value(element), s, e - s);
         var newEnd = s + replacement.Length;
         switch (mode)
         {

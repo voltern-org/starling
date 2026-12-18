@@ -2,15 +2,14 @@
 
 namespace Starling.Dom;
 
-/// <summary>DOM §5.3 AbstractRange: the boundary points that <see cref="DomRange"/>
-/// and <see cref="StaticRange"/> share.</summary>
+/// <summary>Opaque ranges expose offsets but hide both boundary nodes.</summary>
 public interface IAbstractRange
 {
-    Node StartContainer { get; }
+    Node? StartContainer { get; }
 
     int StartOffset { get; }
 
-    Node EndContainer { get; }
+    Node? EndContainer { get; }
 
     int EndOffset { get; }
 

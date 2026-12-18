@@ -161,7 +161,7 @@ public sealed partial class PageSession
         var value = HtmlFormControls.Value(control);
         start = Math.Min(start, value.Length);
         var end = Math.Min(start + composition.Length, value.Length);
-        HtmlFormControls.SetValueFromUser(control, string.Concat(value.AsSpan(0, start), text, value.AsSpan(end)));
+        HtmlFormControls.ReplaceFromUser(control, string.Concat(value.AsSpan(0, start), text, value.AsSpan(end)), start, end - start);
         HtmlFormControls.SetSelectionRange(control, start + text.Length, start + text.Length, "none");
         Dispatch(control, CompositionInput("input", text));
         return composition with { Start = start, Length = text.Length };

@@ -7,6 +7,8 @@ namespace Starling.Dom;
 /// </summary>
 internal sealed class FormControlState
 {
+    public OpaqueRange.Tracker? ValueRanges { get; set; }
+
     /// <summary>The checkedness of an input once script or the user changed it. Setting it
     /// sets the dirty checkedness flag.</summary>
     public bool? Checkedness { get; set; }

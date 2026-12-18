@@ -1210,6 +1210,14 @@ public abstract class Node : EventTarget
         if ((OwnerDocument ?? this as Document) is { } doc)
         {
             NodeIterator.NotifyNodeRemoval(doc, this);
+            if (doc.HasOpaqueRanges && IsConnectedToDocument)
+            {
+                OpaqueRange.DisconnectFrom(this);
+                foreach (var descendant in ShadowIncludingDescendants())
+                {
+                    OpaqueRange.DisconnectFrom(descendant);
+                }
+            }
         }
 
         // DOM §5.3.4 "remove": update live Range boundary points before the
@@ -1905,6 +1913,11 @@ public abstract class Node : EventTarget
                 node.OwnerDocument = document;
                 if (node is Element owned)
                 {
+                    if (previous is not null && previous != document)
+                    {
+                        OpaqueRange.DisconnectFrom(owned);
+                    }
+
                     document?.NoteElementOwned(owned);
                 }
 

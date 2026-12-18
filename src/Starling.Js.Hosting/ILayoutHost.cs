@@ -54,6 +54,11 @@ public interface ILayoutHost
     {
     }
 
+    /// <summary>Appends viewport boxes for the control's value, or a caret for equal UTF-16 offsets.</summary>
+    void GetValueClientRects(Element control, int start, int end, List<ViewportRect> rects)
+    {
+    }
+
     /// <summary>
     /// Geometry Interfaces <c>getBoxQuads</c>: appends one quad per box
     /// fragment of <paramref name="node"/>, an element or a text node, after

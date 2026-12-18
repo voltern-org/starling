@@ -348,6 +348,7 @@ public static class WindowBinding
         // 10) Interfaces that tools/Starling.IdlGen binds in full. Selection
         //     takes and returns Range objects, so the Range group comes first.
         RangeBindings.Install(realm);
+        RangeBindings.InstallOpaqueRange(realm);
         SelectionBindings.Install(realm);
         GeometryBindings.InstallWindow(realm);
         SvgBindings.Install(realm);

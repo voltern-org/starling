@@ -153,6 +153,18 @@ public readonly struct TextControlLine
         return _stops[index];
     }
 
+    /// <summary>A selection ending inside a character includes the entire character.</summary>
+    public double SelectionEndX(int offset)
+    {
+        var index = Math.Clamp(offset, Start, End) - Start;
+        while (index < _stops.Length - 1 && float.IsNaN(_stops[index]))
+        {
+            index++;
+        }
+
+        return _stops[index];
+    }
+
     /// <summary>The offset on this line whose caret is nearest to <paramref name="x"/>.</summary>
     public int OffsetAt(double x)
     {

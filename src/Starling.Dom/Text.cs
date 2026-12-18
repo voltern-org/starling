@@ -146,6 +146,11 @@ public abstract class CharacterData : Node
         // The mutation record is due even when the data is unchanged; layout is not.
         if (changed)
         {
+            if (ParentNode is Element { LocalName: "textarea", InputValue: null } textarea)
+            {
+                textarea.FormStateIfAny?.ValueRanges?.ValueChanged(textarea);
+            }
+
             OwnerDocument?.NoteCharacterDataChange(this, oldLength);
             OnTreeMutated(affectsLayout: ParentNode is null || !NeverRenders(ParentNode));
             OwnerDocument?.RecordLayoutMutation(this, LayoutChangeKind.TextChanged);

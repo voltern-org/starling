@@ -709,6 +709,8 @@ public sealed class Document : Node
 
     internal Action<Element>? FrameElementRemovedHandlers => FrameElementRemoved;
 
+    internal bool HasOpaqueRanges { get; set; }
+
     /// <summary>Host state changed so operations waiting for visibility or system focus can retry.</summary>
     public event Action? ViewActivated;
 

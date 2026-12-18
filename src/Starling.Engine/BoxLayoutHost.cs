@@ -929,6 +929,45 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return false;
     }
 
+    // Single-line controls scroll the painted text without scrolling the CSS box.
+    internal (Element Control, double ScrollX)? ControlScroll { get; set; }
+
+    public void GetValueClientRects(Element control, int start, int end, List<ViewportRect> rects)
+    {
+        EnsureFresh("getClientRects");
+        if (!BoxByElement.TryGetValue(control, out var box) || box.TextControl is not { } layout
+            || layout.ShowsPlaceholder || HtmlFormControls.Value(control).Length == 0)
+        {
+            return;
+        }
+
+        var scrollX = ControlScroll is { } scroll && ReferenceEquals(control, scroll.Control) ? scroll.ScrollX : 0;
+        var map = _geometry.ToViewport(layout.Text);
+        if (start == end)
+        {
+            var caret = layout.Lines.CaretRect(start, Starling.Dom.Editing.CaretAffinity.Downstream);
+            rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(new Rect(caret.X - scrollX, caret.Y, 0, caret.Height))));
+            return;
+        }
+
+        var fragments = layout.Text.Fragments;
+        for (var i = 0; i < fragments.Count; i++)
+        {
+            var (first, last) = layout.FragmentRange(i);
+            if (last <= start || first >= end)
+            {
+                continue;
+            }
+
+            var fragment = fragments[i];
+            var line = layout.Lines.Lines[layout.Lines.LineIndexAt(fragment.Y)];
+            var left = start <= first ? fragment.X : line.XOf(start);
+            var right = end >= last ? fragment.X + fragment.Width : line.SelectionEndX(end);
+            var local = ContentArea(layout.Text, fragment, Math.Min(left, right) - fragment.X - scrollX, Math.Abs(right - left));
+            rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(local)));
+        }
+    }
+
     public void GetTextClientRects(Text text, int start, int end, List<ViewportRect> rects)
     {
         EnsureFresh("getClientRects");

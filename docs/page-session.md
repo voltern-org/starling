@@ -208,6 +208,12 @@ Script `focus()` does nothing for an element that is disconnected, inert or not 
 
 With no text control or editing host taking input, the page still gets `keydown` and `keyup`, and `TypeTextAsync` then throws.
 
+### Measure text in a form control
+
+`textarea` and `input` types `text`, `search`, `tel`, `url` and `password` support the tentative `createValueRange(start, end)` API. It returns an `OpaqueRange` with UTF-16 offsets in `value`. Edits move the offsets independently of the selection. Assigning a different `value` resets both offsets to zero.
+
+`getClientRects()` measures the selected text fragments. A collapsed range has no client rectangles. Its `getBoundingClientRect()` measures the caret in a nonempty control. Starling supports the earlier proposal's `disconnect()` and null boundary containers. Removing a connected control, adopting it into another document or changing its input type also disconnects its ranges.
+
 ### Edit `contenteditable` content
 
 An editing host is an element whose `contenteditable` is `true`, empty or `plaintext-only`, or the document element while `document.designMode` is `on`. A host takes key input when it, or the selection inside it, has focus. In design mode the whole document takes input. Turning design mode on moves focus to the viewport, so the focused element gets `blur` and `focusout`. Hosts are focusable and are in the Tab order. A coordinate click focuses the host and puts the caret at the character under the pointer. Focus by Tab, `focus()` or a selector click puts the caret at the host's start, unless the selection is already inside the host.

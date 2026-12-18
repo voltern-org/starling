@@ -354,33 +354,20 @@ public sealed class DomRange : IAbstractRange
 
     private void ShiftForCharacterDataReplace(CharacterData node, int offset, int count, int insertedLength)
     {
-        // §5.3.4 "replace data": for each live range:
-        // * start: if startContainer === node and offset < startOffset <= offset+count → startOffset = offset
-        // * start: if startContainer === node and startOffset > offset+count → startOffset += insertedLength - count
-        // * end: same with endOffset
         if (ReferenceEquals(StartContainer, node))
         {
-            if (StartOffset > offset && StartOffset <= offset + count)
-            {
-                StartOffset = offset;
-            }
-            else if (StartOffset > offset + count)
-            {
-                StartOffset += insertedLength - count;
-            }
+            StartOffset = OffsetAfterReplace(StartOffset, offset, count, insertedLength);
         }
+
         if (ReferenceEquals(EndContainer, node))
         {
-            if (EndOffset > offset && EndOffset <= offset + count)
-            {
-                EndOffset = offset;
-            }
-            else if (EndOffset > offset + count)
-            {
-                EndOffset += insertedLength - count;
-            }
+            EndOffset = OffsetAfterReplace(EndOffset, offset, count, insertedLength);
         }
     }
+
+    // DOM “replace data”: the replaced interval includes its trailing boundary.
+    internal static int OffsetAfterReplace(int position, int offset, int count, int insertedLength) =>
+        position > offset + count ? position - count + insertedLength : Math.Min(position, offset);
 
     private void ShiftForNodeRemoval(Node removed, Node parent, int oldIndex)
     {

@@ -130,12 +130,14 @@ public static partial class HtmlFormControls
                 return;
             case "textarea":
                 SetTextValue(element, value);
+                element.FormStateIfAny?.ValueRanges?.ValueChanged(element);
                 return;
             case "output":
                 SetOutputValue(element, value);
                 return;
             case "input":
                 SetInputValue(element, value);
+                element.FormStateIfAny?.ValueRanges?.ValueChanged(element);
                 return;
             default:
                 element.InputValue = value;
@@ -180,6 +182,18 @@ public static partial class HtmlFormControls
     /// tooLong and tooShort constraints.</summary>
     public static void SetValueFromUser(Element element, string value)
     {
+        StoreUserValue(element, value);
+        element.FormState.ValueRanges?.ValueChanged(element);
+    }
+
+    public static void ReplaceFromUser(Element element, string value, int start, int count)
+    {
+        StoreUserValue(element, value);
+        element.FormState.ValueRanges?.Replace(Value(element), start, count);
+    }
+
+    private static void StoreUserValue(Element element, string value)
+    {
         element.FormState.UncommittedEditBaseline ??= Value(element);
         if (element.LocalName == "input")
         {
@@ -192,6 +206,10 @@ public static partial class HtmlFormControls
             {
                 element.InputValue = value;
             }
+        }
+        else if (element.LocalName == "textarea")
+        {
+            SetTextValue(element, value);
         }
         else
         {
@@ -457,6 +475,9 @@ public static partial class HtmlFormControls
             case ("input", "type"):
                 TypeChanged(element, oldValue);
                 break;
+            case ("input", "value"):
+                element.FormStateIfAny?.ValueRanges?.ValueChanged(element);
+                break;
             case ("option", "selected"):
                 SelectedAttributeChanged(element);
                 break;
@@ -474,6 +495,11 @@ public static partial class HtmlFormControls
     {
         var oldType = HtmlInputTypes.TypeKeyword(oldValue);
         var newType = HtmlInputTypes.TypeOf(input);
+        if (oldType != newType)
+        {
+            OpaqueRange.DisconnectFrom(input);
+        }
+
         var oldMode = HtmlInputTypes.ValueMode(oldType);
         var newMode = HtmlInputTypes.ValueMode(newType);
         if (oldMode == InputValueMode.Value && newMode is InputValueMode.Default or InputValueMode.DefaultOn)
@@ -512,6 +538,11 @@ public static partial class HtmlFormControls
     /// them from it.</summary>
     internal static void ChildrenChanged(Node parent, Node child, bool inserted)
     {
+        if (parent is Element { LocalName: "textarea", InputValue: null } textarea)
+        {
+            textarea.FormStateIfAny?.ValueRanges?.ValueChanged(textarea);
+        }
+
         if (parent is not Element { Namespace: Element.HtmlNamespace } element
             || ListOwner(element) is not { } select
             || !ChangesOptions(element, child))
@@ -1115,6 +1146,7 @@ public static partial class HtmlFormControls
                 control.InputValue = null;
                 if (control.FormStateIfAny is { } state)
                 {
+                    state.ValueRanges?.ValueChanged(control);
                     state.Checkedness = null;
                     state.UserEditedValue = false;
                     state.UncommittedEditBaseline = null;
@@ -1126,6 +1158,7 @@ public static partial class HtmlFormControls
                 control.InputValue = null;
                 if (control.FormStateIfAny is { } textState)
                 {
+                    textState.ValueRanges?.ValueChanged(control);
                     textState.UserEditedValue = false;
                     textState.UncommittedEditBaseline = null;
                 }

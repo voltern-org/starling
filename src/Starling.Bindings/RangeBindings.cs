@@ -6,14 +6,60 @@ namespace Starling.Bindings;
 
 internal static partial class RangeBindings
 {
+    // The tentative interface is not in the WebRef snapshot used by IdlGen.
+    internal static void InstallOpaqueRange(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<OpaqueRange>(realm, "OpaqueRange", "AbstractRange");
+        IdlInterfaces.Operation(realm, prototype, "disconnect", 0, (receiver, _) =>
+        {
+            IdlMarshal.Receiver<OpaqueRange>(realm, receiver, "OpaqueRange", "disconnect").Disconnect();
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "getClientRects", 0, (receiver, _) =>
+        {
+            var range = IdlMarshal.Receiver<OpaqueRange>(realm, receiver, "OpaqueRange", "getClientRects");
+            return GeometryBindings.WrapRectList(realm, range.Collapsed ? [] : ValueRects(realm, range));
+        });
+        IdlInterfaces.Operation(realm, prototype, "getBoundingClientRect", 0, (receiver, _) =>
+        {
+            var range = IdlMarshal.Receiver<OpaqueRange>(realm, receiver, "OpaqueRange", "getBoundingClientRect");
+            return Bounds(realm, ValueRects(realm, range));
+        });
+
+        foreach (var name in new[] { "HTMLInputElement", "HTMLTextAreaElement" })
+        {
+            IdlInterfaces.Operation(realm, IdlInterfaces.ExistingPrototype(realm, name), "createValueRange", 2, (receiver, args) =>
+            {
+                var element = IdlMarshal.ElementReceiver(realm, receiver, name, "createValueRange");
+                IdlMarshal.RequireArguments(realm, args, 2, name, "createValueRange");
+                var start = AbstractOperations.ToUint32(realm, args[0]);
+                var end = AbstractOperations.ToUint32(realm, args[1]);
+                return IdlInterfaces.Wrap(realm, OpaqueRange.Create(element, start, end));
+            });
+        }
+    }
+
+    private static List<ViewportRect> ValueRects(JsRealm realm, OpaqueRange range)
+    {
+        var rects = new List<ViewportRect>();
+        if (range.Control is { IsConnected: true } control)
+        {
+            WindowBinding.LayoutHostForRealm(realm)?.GetValueClientRects(control, range.StartOffset, range.EndOffset, rects);
+        }
+
+        return rects;
+    }
+
     private static partial JsValue RangeGetClientRects(JsRealm realm, DomRange self, JsObject wrapper) =>
         GeometryBindings.WrapRectList(realm, ClientRects(WindowBinding.LayoutHostForRealm(realm), self));
 
     // CSSOM View §9: the union skips rects with a zero width or height unless
     // every rect has one, in which case the first rect is the answer.
-    private static partial JsValue RangeGetBoundingClientRect(JsRealm realm, DomRange self, JsObject wrapper)
+    private static partial JsValue RangeGetBoundingClientRect(JsRealm realm, DomRange self, JsObject wrapper) =>
+        Bounds(realm, ClientRects(WindowBinding.LayoutHostForRealm(realm), self));
+
+    private static JsValue Bounds(JsRealm realm, List<ViewportRect> rects)
     {
-        var rects = ClientRects(WindowBinding.LayoutHostForRealm(realm), self);
         ViewportRect? union = null;
         foreach (var rect in rects)
         {
