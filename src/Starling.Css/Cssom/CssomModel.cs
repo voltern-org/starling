@@ -978,11 +978,11 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         // Reuse the canonical value serializer by reconstructing raw text and
         // re-tokenizing; falls back to the raw concatenation if canonicalization
         // rejects the value (e.g. stylesheet declarations we still want to expose).
-        var raw = ComponentValuesToText(values);
+        var raw = ComponentValuesToText(values, nested: false);
         return CssValueSerializer.CanonicalizeDeclaration(name, raw) ?? raw.Trim();
     }
 
-    private static string ComponentValuesToText(IReadOnlyList<CssComponentValue> values, bool nested = false)
+    private static string ComponentValuesToText(IReadOnlyList<CssComponentValue> values, bool nested)
     {
         // Top-level declaration values lose interior whitespace during parsing
         // (the parser collapses whitespace for non-custom properties). Re-insert a

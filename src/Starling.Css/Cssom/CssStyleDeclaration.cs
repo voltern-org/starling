@@ -150,8 +150,9 @@ public sealed class InlineStyleDeclaration(Element element) : CssStyleProperties
         return block;
     }
 
-    // CSSOM §6.6.1 "update style attribute for": the attribute changes only
-    // when a declaration did, so an edit without effect queues no mutation record.
+    // CSSOM §6.6 "update style attribute for" sets the attribute to the
+    // serialized block. The callers run it only when a declaration changed,
+    // so an edit without effect queues no mutation record.
     private void Edit(Action<CssomDeclarationBlock> edit)
     {
         var block = Block();
@@ -171,17 +172,11 @@ public sealed class InlineStyleDeclaration(Element element) : CssStyleProperties
             return;
         }
 
+        // An empty block serializes as the empty string, so the attribute stays on the element.
         var attribute = block.WrittenText;
         Blocks.AddOrUpdate(element, new Parsed(attribute, block));
-        if (attribute.Length == 0)
-        {
-            element.RemoveAttribute("style");
-        }
-        else
-        {
-            InlineStylePolicy.CssomWrote(element, attribute);
-            element.SetAttribute("style", attribute);
-        }
+        InlineStylePolicy.CssomWrote(element, attribute);
+        element.SetAttribute("style", attribute);
     }
 }
 
