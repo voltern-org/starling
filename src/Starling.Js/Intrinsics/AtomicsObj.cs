@@ -359,8 +359,6 @@ public static class AtomicsObj
         }
     }
 
-    /// <summary>A finite timeout settles the promise through the host's
-    /// <see cref="JsRuntime.EnqueueTimeoutJob"/>; without one it never times out.</summary>
     private static JsValue WaitAsync(JsRealm realm, JsValue[] args)
     {
         var request = ValidateWait(realm, args, "waitAsync");
@@ -383,12 +381,47 @@ public static class AtomicsObj
             AddWaiter(block, request.ByteIndex, waiter);
         }
 
-        if (!double.IsPositiveInfinity(request.TimeoutMs) && agent.EnqueueTimeoutJob is { } enqueue)
+        if (double.IsFinite(request.TimeoutMs))
         {
-            enqueue(() => TimeOut(realm, block, request.ByteIndex, waiter), TimeSpan.FromMilliseconds(Math.Min(request.TimeoutMs, int.MaxValue)));
+            ScheduleTimeout(realm, block, request.ByteIndex, waiter, request.TimeoutMs);
         }
 
         return AsyncResult(realm, true, JsValue.Object(waiter.Promise!));
+    }
+
+    private static void ScheduleTimeout(JsRealm realm, SharedDataBlock block, int byteIndex, AtomicsWaiter waiter, double remainingMs)
+    {
+        // A host timer fits in an Int32, but the requested wait can span many timers.
+        var delay = (int)Math.Ceiling(Math.Min(remainingMs, int.MaxValue));
+
+        void Elapsed()
+        {
+            if (remainingMs > delay)
+            {
+                ScheduleTimeout(realm, block, byteIndex, waiter, remainingMs - delay);
+            }
+            else
+            {
+                TimeOut(realm, block, byteIndex, waiter);
+            }
+        }
+
+        if (waiter.Agent.ScheduleTimeoutJob is { } schedule)
+        {
+            waiter.CancelTimeout = schedule(Elapsed, delay);
+        }
+        else if (waiter.Agent.EnqueueTimeoutJob is { } enqueue)
+        {
+            waiter.CancelTimeout = EnqueueDetachable(enqueue, Elapsed, TimeSpan.FromMilliseconds(delay));
+        }
+    }
+
+    // Hosts without cancellation can retain the callback until the deadline, but not the waiter.
+    private static Action EnqueueDetachable(Action<Action, TimeSpan> enqueue, Action job, TimeSpan delay)
+    {
+        Action? pending = job;
+        enqueue(() => pending?.Invoke(), delay);
+        return () => pending = null;
     }
 
     private static void TimeOut(JsRealm realm, SharedDataBlock block, int byteIndex, AtomicsWaiter waiter)
@@ -475,22 +508,28 @@ public static class AtomicsObj
 
         foreach (var waiter in woken)
         {
-            if (waiter.Promise is not { } promise)
+            if (waiter.Promise is null)
             {
                 continue;
             }
 
             if (ReferenceEquals(waiter.Agent, realm.OwnerRuntime))
             {
-                PromiseCtor.Resolve(realm, promise, JsValue.String("ok"));
+                ResolveNotified(realm, waiter);
             }
             else
             {
                 var waiterRealm = waiter.Agent.Realm;
-                waiterRealm.Microtasks.Enqueue(() => PromiseCtor.Resolve(waiterRealm, promise, JsValue.String("ok")));
+                waiterRealm.Microtasks.Enqueue(() => ResolveNotified(waiterRealm, waiter));
             }
         }
 
         return JsValue.Number(woken.Count);
+    }
+
+    private static void ResolveNotified(JsRealm realm, AtomicsWaiter waiter)
+    {
+        waiter.CancelTimeout?.Invoke();
+        PromiseCtor.Resolve(realm, waiter.Promise!, JsValue.String("ok"));
     }
 }

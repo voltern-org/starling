@@ -101,13 +101,8 @@ public static class TimersBinding
         // keeps the page pump alive like any other task.
         PerformanceBinding.UseTaskQueue(realm, task => loop.SetTimeout(task, 0));
 
-        // HostEnqueueTimeoutJob uses the agent clock, outside the script's cancellable timer IDs.
-        runtime.EnqueueTimeoutJob = (job, delay) =>
-            loop.SetTimeout(() => runtime.WithActiveVm(job), (int)Math.Ceiling(delay.TotalMilliseconds));
-
-        // AbortSignal.timeout runs on this loop's timer task source, not the
-        // page's replaceable setTimeout, and checkpoints after its steps.
-        AbortBinding.UseTimers(realm, (steps, delay) =>
+        // Host jobs and AbortSignal.timeout use the agent clock outside the script's timer IDs.
+        Action Schedule(Action steps, int delay)
         {
             Action? pending = steps;
             var id = loop.SetTimeout(() =>
@@ -123,7 +118,10 @@ public static class TimersBinding
                 pending = null;
                 loop.ClearTimeout(id);
             };
-        });
+        }
+
+        runtime.ScheduleTimeoutJob = Schedule;
+        AbortBinding.UseTimers(realm, Schedule);
         XhrBinding.UseLoop(realm, loop);
     }
 

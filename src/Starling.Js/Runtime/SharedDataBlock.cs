@@ -46,4 +46,7 @@ internal sealed class AtomicsWaiter
 
     /// <summary>Set by <c>notify</c> under the Atomics critical section.</summary>
     public bool Notified { get; set; }
+
+    // Only the waiting agent can change its event loop's timers.
+    public Action? CancelTimeout { get; set; }
 }

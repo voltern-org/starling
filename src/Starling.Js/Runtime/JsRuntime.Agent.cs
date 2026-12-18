@@ -8,9 +8,11 @@ public sealed partial class JsRuntime
     /// browser's main thread; a host sets it for a worker agent.</summary>
     public bool CanBlock { get; set; }
 
-    /// <summary>HostEnqueueTimeoutJob: the host runs the job on this runtime's
-    /// thread once the delay has passed. The engine may call it from any thread
-    /// that shares memory with this runtime. When null, a timed
-    /// <c>Atomics.waitAsync</c> never times out.</summary>
+    /// <summary>HostEnqueueTimeoutJob for hosts without cancellation. The host
+    /// runs the job on this runtime's thread once the delay has passed.</summary>
     public Action<Action, TimeSpan>? EnqueueTimeoutJob { get; set; }
+
+    /// <summary>Schedule a job after the given milliseconds and return its cancellation
+    /// action. Both run on this agent. Takes precedence over <see cref="EnqueueTimeoutJob"/>.</summary>
+    public Func<Action, int, Action>? ScheduleTimeoutJob { get; set; }
 }
