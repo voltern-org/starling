@@ -1992,6 +1992,13 @@ internal sealed partial class InlineLayout
         // block's definite height and is auto without one.
         var specH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.Height, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
 
+        // SVG 2 §8.3: an unsized standalone axis fills the initial viewport independently of the viewBox ratio.
+        if (image.Element is Dom.Svg.SvgSvgElement { ParentNode: Document })
+        {
+            specW ??= availableWidth;
+            specH ??= _percentageHeightBasis;
+        }
+
         // §10.4 min/max constraints. When the constrained axis was derived
         // from the other axis (auto), keep aspect ratio while clamping; when
         // it was authored explicitly, clamp only that axis.

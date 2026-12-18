@@ -160,6 +160,13 @@ internal static class SvgNodeAttributes
             case SvgNode.ClipPath clip:
                 clip.BoundingBoxUnits = string.Equals(attr("clipPathUnits")?.Trim(), "objectBoundingBox", StringComparison.Ordinal);
                 break;
+            case SvgNode.Mask mask:
+                mask.UserSpaceUnits = attr("maskUnits")?.Trim() == "userSpaceOnUse";
+                mask.X = Length(attr, "x");
+                mask.Y = Length(attr, "y");
+                mask.Width = Length(attr, "width");
+                mask.Height = Length(attr, "height");
+                break;
             case SvgNode.Marker marker:
                 marker.RefX = SvgLength.ParseNumber(attr("refX"));
                 marker.RefY = SvgLength.ParseNumber(attr("refY"));

@@ -478,6 +478,15 @@ internal abstract class SvgNode
     /// <summary>A <c>&lt;mask&gt;</c>, a luminance mask of its children.</summary>
     public sealed class Mask : SvgNode
     {
+        public bool UserSpaceUnits { get; set; }
+
+        public SvgLength? X { get; set; }
+
+        public SvgLength? Y { get; set; }
+
+        public SvgLength? Width { get; set; }
+
+        public SvgLength? Height { get; set; }
     }
 
     /// <summary>A <c>&lt;marker&gt;</c>.</summary>

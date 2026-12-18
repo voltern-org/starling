@@ -111,6 +111,17 @@ internal static partial class SvgRenderer
             List<SvgDrawing>? mask = null;
             if (node.MaskRef is { } id && ctx.Refs.ElementById(id) is SvgNode.Mask resource && !ctx.ActiveRefs.Contains(resource))
             {
+                if (MaskRegion(node, resource, ctx.Viewport) is { } rect)
+                {
+                    if (rect.Width <= 0 || rect.Height <= 0)
+                    {
+                        return;
+                    }
+
+                    var region = Region(new RectanglePolygon(rect), false, transform);
+                    clip = clip is null ? region : new ClipShape.Intersection(clip, region);
+                }
+
                 mask = [];
                 Reference(mask, resource, new SvgStyle { CurrentColor = style.CurrentColor }, transform);
             }

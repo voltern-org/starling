@@ -36,6 +36,8 @@ Publish a `FrameLease<TView>` after writes complete. The release callback return
 ImageSharp and Vello CPU still execute the frozen display list with their own raster kernels.
 ImageSharp rasterizes the viewport and restricts the final copy to damage when possible.
 Child documents expose nested plans. Bitmap consumers rasterize them on demand.
-Inline SVG plans pin a detached tree for each generation, including reachable references outside the root.
+Standalone SVG documents use the same scene renderer as inline SVG. Each unsized root axis fills the viewport.
+SVG masks clip to the specified user-space region or to a region relative to the target geometry, excluding strokes.
+SVG plans pin a detached tree for each generation, including reachable references outside the root.
 Edits to the live tree cannot change an earlier plan. The last reader releases the snapshot's cache pin.
 The experimental standalone ImageSharp WebGPU path still reads pixels back. WebAssembly compiles CPU sources only.

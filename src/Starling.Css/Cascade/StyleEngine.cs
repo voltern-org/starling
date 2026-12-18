@@ -3361,7 +3361,9 @@ public sealed class StyleEngine
         Dictionary<string, List<CustomPropertyValue>> customCandidates,
         ref int order)
     {
-        foreach (var name in s_svgPresentationAttributes)
+        var names = element is Dom.Svg.SvgSvgElement { ParentNode: Document }
+            ? s_standaloneSvgPresentationAttributes : s_svgPresentationAttributes;
+        foreach (var name in names)
         {
             if (element.GetAttribute(name) is not { } attribute
                 || (name == "transform" ? TransformAttributeAsCss(attribute) : attribute) is not { } value)
@@ -3370,7 +3372,7 @@ public sealed class StyleEngine
             }
 
             // SVG 2 §6.6: a presentation attribute's length may omit its unit, meaning user units.
-            if (name == "font-size" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+            if (name is "font-size" or "width" or "height" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
             {
                 value += "px";
             }
@@ -3436,6 +3438,8 @@ public sealed class StyleEngine
         "font-style", "font-weight", "transform", "pointer-events", "vector-effect",
     ];
 
+    private static readonly string[] s_standaloneSvgPresentationAttributes = [.. s_svgPresentationAttributes, "width", "height"];
+
     private static readonly System.Collections.Frozen.FrozenSet<string> s_svgPresentationAttributeNames =
         System.Collections.Frozen.FrozenSet.ToFrozenSet(s_svgPresentationAttributes, StringComparer.Ordinal);
 
@@ -3443,7 +3447,8 @@ public sealed class StyleEngine
     /// presentation attribute, which the cascade reads as a declaration whatever the selectors
     /// name.</summary>
     internal static bool IsPresentationAttribute(Element element, string name)
-        => element.Namespace == SvgNamespace && s_svgPresentationAttributeNames.Contains(name);
+        => element.Namespace == SvgNamespace && (s_svgPresentationAttributeNames.Contains(name)
+            || (element is Dom.Svg.SvgSvgElement { ParentNode: Document } && name is "width" or "height"));
 
     private static void AddDeclarations(
         IReadOnlyList<CssDeclaration> declarations,

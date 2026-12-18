@@ -144,6 +144,18 @@ internal sealed class BoxTreeBuilder
             rootStyle = ViewportOverflowPropagation.UsedStyleOfSource(rootStyle);
         }
 
+        if (root is Dom.Svg.SvgSvgElement)
+        {
+            // The viewport contains one SVG scene. Its descendants are drawing nodes, not CSS boxes.
+            var viewport = new BlockBox(style: null, element: null) { OverflowPropagation = propagation };
+            if (DisplayKeyword(rootStyle) != "none")
+            {
+                BuildSvg(root, rootStyle, viewport, cache);
+            }
+
+            return viewport;
+        }
+
         var rootBox = new BlockBox(rootStyle, root) { OverflowPropagation = propagation };
         if (_elementMap is not null)
         {

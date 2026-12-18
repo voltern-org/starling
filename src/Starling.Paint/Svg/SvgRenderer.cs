@@ -459,8 +459,15 @@ internal static partial class SvgRenderer
 
             if (mask is not null)
             {
+                var region = MaskRegion(node, mask, ctx.Viewport);
+                if (region is { Width: <= 0 } or { Height: <= 0 })
+                {
+                    layer.Dispose();
+                    return true;
+                }
+
                 ctx.ActiveEffects.Add(mask);
-                ctx.ClipDevice = null;
+                ctx.ClipDevice = region is { } rect ? new RectanglePolygon(rect).Transform(To4x4(transform)) : null;
                 try
                 {
                     ApplyMask(layer, mask, style, transform, ctx);
@@ -651,6 +658,23 @@ internal static partial class SvgRenderer
             }
         });
         return alpha;
+    }
+
+    // CSS Masking 1 §9.1: the default region extends 10% beyond the geometry, excluding stroke.
+    private static RectangleF? MaskRegion(SvgNode node, SvgNode.Mask mask, Vector2 viewport)
+    {
+        bool obb = !mask.UserSpaceUnits;
+        var basis = obb ? ObjectBoundingBox(node, viewport, 0) : new RectangleF(0, 0, viewport.X, viewport.Y);
+        if (basis is not { } box)
+        {
+            return null;
+        }
+
+        return new RectangleF(
+            Coordinate(mask.X, obb, box.X, box.Width) ?? box.X - (0.1f * box.Width),
+            Coordinate(mask.Y, obb, box.Y, box.Height) ?? box.Y - (0.1f * box.Height),
+            Radius(mask.Width, obb, box.Width) ?? 1.2f * box.Width,
+            Radius(mask.Height, obb, box.Height) ?? 1.2f * box.Height);
     }
 
     /// <summary>SVG 1.1 §14.4: multiplies the layer's alpha by the luminance
