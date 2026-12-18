@@ -299,7 +299,7 @@ public static partial class HtmlFormControls
         }
 
         var stepMismatch = HtmlInputTypes.AllowedStep(input, type) is { } step
-            && !HtmlInputTypes.IsStepAligned(number, HtmlInputTypes.StepBase(input, type), step);
+            && !new HtmlInputTypes.StepPosition(number, HtmlInputTypes.StepBase(input, type), step).Aligned;
         return (underflow, overflow, stepMismatch);
     }
 

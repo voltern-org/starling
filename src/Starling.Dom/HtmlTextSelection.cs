@@ -292,31 +292,23 @@ public static partial class HtmlFormControls
         }
 
         var stepBase = HtmlInputTypes.StepBase(input, type);
-        if (min is { } low && max is { } high && Math.Ceiling((low - stepBase) / step) * step + stepBase > high)
+        if (min is { } low && max is { } high && new HtmlInputTypes.StepPosition(low, stepBase, step).Ceiling > high)
         {
             return;
         }
 
-        var value = HtmlInputTypes.StringToNumber(type, Value(input)) ?? 0;
-        var before = value;
-        if (!HtmlInputTypes.IsStepAligned(value, stepBase, step))
-        {
-            var steps = (value - stepBase) / step;
-            value = stepBase + (up ? Math.Ceiling(steps) : Math.Floor(steps)) * step;
-        }
-        else
-        {
-            value += (up ? step : -step) * n;
-        }
+        var before = HtmlInputTypes.StringToNumber(type, Value(input)) ?? 0;
+        var position = new HtmlInputTypes.StepPosition(before, stepBase, step);
+        var value = position.Aligned ? position.Offset(up ? n : -(long)n) : up ? position.Ceiling : position.Floor;
 
         if (min is { } minimum && value < minimum)
         {
-            value = stepBase + Math.Ceiling((minimum - stepBase) / step) * step;
+            value = new HtmlInputTypes.StepPosition(minimum, stepBase, step).Ceiling;
         }
 
         if (max is { } maximum && value > maximum)
         {
-            value = stepBase + Math.Floor((maximum - stepBase) / step) * step;
+            value = new HtmlInputTypes.StepPosition(maximum, stepBase, step).Floor;
         }
 
         // A step count large enough to overflow a double has no value to write.

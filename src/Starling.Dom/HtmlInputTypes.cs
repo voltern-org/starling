@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
 using Starling.Common.Text;
@@ -578,7 +579,8 @@ public static partial class HtmlInputTypes
                     parsed = parsed == 0 ? 1 : parsed;
                 }
 
-                return parsed * scale;
+                var scaled = parsed * scale;
+                return double.IsFinite(scaled) ? scaled : step * scale;
             }
         }
 
@@ -600,10 +602,80 @@ public static partial class HtmlInputTypes
         return type == "week" ? -259_200_000 : 0;
     }
 
-    internal static bool IsStepAligned(double value, double stepBase, double step)
+    // HTML §4.10.5.3.8 requires integral multiples. Dividing doubles can lose the
+    // entire remainder when the step is small compared with the value.
+    internal readonly struct StepPosition
     {
-        var steps = (value - stepBase) / step;
-        return Math.Abs(steps - Math.Round(steps)) < 1e-9 * Math.Max(1, Math.Abs(steps));
+        private readonly BigInteger _floor;
+        private readonly BigInteger _step;
+        private readonly BigInteger _remainder;
+        private readonly int _exponent;
+
+        public StepPosition(double value, double stepBase, double step)
+        {
+            var number = Parts(value);
+            var basis = Parts(stepBase);
+            var interval = Parts(step);
+            _exponent = Math.Min(number.Exponent, Math.Min(basis.Exponent, interval.Exponent));
+            var scaled = number.Digits * BigInteger.Pow(10, number.Exponent - _exponent);
+            var origin = basis.Digits * BigInteger.Pow(10, basis.Exponent - _exponent);
+            _step = interval.Digits * BigInteger.Pow(10, interval.Exponent - _exponent);
+            _remainder = (scaled - origin) % _step;
+            if (_remainder.Sign < 0)
+            {
+                _remainder += _step;
+            }
+
+            _floor = scaled - _remainder;
+        }
+
+        public bool Aligned => _remainder.IsZero;
+        public double Floor => Offset(0);
+        public double Ceiling => Offset(Aligned ? 0 : 1);
+        public double Nearest => Offset(_remainder * 2 < _step ? 0 : 1);
+
+        public double Offset(long count)
+        {
+            var units = _floor + _step * count;
+            return _exponent == 0 && units >= long.MinValue && units <= long.MaxValue
+                ? (long)units
+                : double.Parse(FormattableString.Invariant($"{units}e{_exponent}"), CultureInfo.InvariantCulture);
+        }
+
+        // Scale the shortest round-trip decimal, not the binary approximation.
+        private static (long Digits, int Exponent) Parts(double number)
+        {
+            if (double.IsInteger(number) && Math.Abs(number) < 1e16)
+            {
+                return ((long)number, 0);
+            }
+
+            var text = number.ToString("R", CultureInfo.InvariantCulture).AsSpan();
+            var e = text.IndexOf('E');
+            var exponent = 0;
+            if (e >= 0)
+            {
+                exponent = int.Parse(text[(e + 1)..], CultureInfo.InvariantCulture);
+                text = text[..e];
+            }
+
+            var point = text.IndexOf('.');
+            if (point >= 0)
+            {
+                exponent -= text.Length - point - 1;
+            }
+
+            long digits = 0;
+            foreach (var c in text)
+            {
+                if (char.IsAsciiDigit(c))
+                {
+                    digits = digits * 10 + (c - '0');
+                }
+            }
+
+            return (number < 0 ? -digits : digits, exponent);
+        }
     }
 
     private static string SanitizeRange(Element input, string value)
@@ -621,17 +693,14 @@ public static partial class HtmlInputTypes
         if (AllowedStep(input, "range") is { } step)
         {
             var stepBase = StepBase(input, "range");
-            if (!IsStepAligned(number, stepBase, step))
+            var position = new StepPosition(number, stepBase, step);
+            if (!position.Aligned)
             {
-                number = stepBase + (Math.Round((number - stepBase) / step, MidpointRounding.AwayFromZero) * step);
-                while (number > max)
+                var nearest = position.Nearest;
+                var candidate = nearest > max ? position.Floor : nearest < min ? position.Ceiling : nearest;
+                if (candidate >= min && candidate <= max)
                 {
-                    number -= step;
-                }
-
-                while (number < min)
-                {
-                    number += step;
+                    number = candidate;
                 }
             }
         }

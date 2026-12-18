@@ -433,14 +433,15 @@ public static partial class HtmlFormControls
         }
 
         var owner = FormOwner(radio);
-        foreach (var other in TreeRoot(radio).DescendantElements())
+        var root = TreeRoot(radio);
+        for (Node? node = root; node is not null; node = node.NextInSubtree(root))
         {
-            if (ReferenceEquals(other, radio))
+            if (node is not Element { Namespace: Element.HtmlNamespace, LocalName: "input" } other || ReferenceEquals(other, radio))
             {
                 continue;
             }
 
-            if (other.LocalName != "input" || InputType(other) != "radio")
+            if (InputType(other) != "radio")
             {
                 continue;
             }
@@ -461,6 +462,45 @@ public static partial class HtmlFormControls
 
     // ---- attribute and tree changes -------------------------------------------------------
 
+    private static void UpdateRadioGroup(Element input)
+    {
+        if (InputType(input) != "radio")
+        {
+            return;
+        }
+
+        if (input.HasAttribute("form") && input.OwnerDocument is { } document)
+        {
+            document.HasRadiosWithFormAttribute = true;
+        }
+
+        if (Checked(input))
+        {
+            UncheckOtherRadios(input);
+        }
+    }
+
+    // Resolve the final owner directly. A temporary ownerless group would clear
+    // the checked radio in a group the reassociated control never joined.
+    private static void RadioTargetChanged(Node context, string? id)
+    {
+        if (string.IsNullOrEmpty(id) || !context.IsConnected
+            || (context.OwnerDocument ?? context as Document)?.HasRadiosWithFormAttribute != true)
+        {
+            return;
+        }
+
+        var root = TreeRoot(context);
+        for (Node? node = root; node is not null; node = node.NextInSubtree(root))
+        {
+            if (node is Element { Namespace: Element.HtmlNamespace, LocalName: "input" } input
+                && input.GetAttribute("form") == id && Checked(input) && InputType(input) == "radio")
+            {
+                UncheckOtherRadios(input);
+            }
+        }
+    }
+
     internal static void AttributeChanged(Element element, string name, string? oldValue)
     {
         switch (element.LocalName, name)
@@ -474,6 +514,14 @@ public static partial class HtmlFormControls
                 break;
             case ("input", "type"):
                 TypeChanged(element, oldValue);
+                UpdateRadioGroup(element);
+                break;
+            case ("input", "name" or "form"):
+                UpdateRadioGroup(element);
+                break;
+            case (_, "id"):
+                RadioTargetChanged(element, oldValue);
+                RadioTargetChanged(element, element.Id);
                 break;
             case ("input", "value"):
                 element.FormStateIfAny?.ValueRanges?.ValueChanged(element);
@@ -533,11 +581,39 @@ public static partial class HtmlFormControls
         }
     }
 
-    /// <summary>[HTML] 4.10.7: runs a select's selectedness setting algorithm when <paramref name="child"/>, just
-    /// inserted into or removed from <paramref name="parent"/>, adds options to the select's list of options or takes
-    /// them from it.</summary>
+    private static void UpdateRadioGroups(Node parent, Node child, bool inserted)
+    {
+        // In a detached tree only acquiring an ancestor form can change a group.
+        // Do not rescan a detached subtree each time a wrapper is added.
+        if (!parent.IsConnected && (!inserted || parent is not Element container
+            || (container.LocalName != "form" && FormOwner(container) is null)))
+        {
+            return;
+        }
+
+        for (Node? node = child; node is not null; node = node.NextInSubtree(child))
+        {
+            if (node is not Element element)
+            {
+                continue;
+            }
+
+            if (element is { Namespace: Element.HtmlNamespace, LocalName: "input" }
+                && (inserted || element.HasAttribute("form")))
+            {
+                UpdateRadioGroup(element);
+            }
+
+            if (element.HasAttribute("id"))
+            {
+                RadioTargetChanged(parent, element.Id);
+            }
+        }
+    }
+
     internal static void ChildrenChanged(Node parent, Node child, bool inserted)
     {
+        UpdateRadioGroups(parent, child, inserted);
         if (parent is Element { LocalName: "textarea", InputValue: null } textarea)
         {
             textarea.FormStateIfAny?.ValueRanges?.ValueChanged(textarea);
@@ -797,7 +873,7 @@ public static partial class HtmlFormControls
 
     // ---- form owners and listed elements ---------------------------------------------------
 
-    /// <summary>The form owner (HTML §4.10.17.3). A form attribute that names no form gives no owner.</summary>
+    /// <summary>Only connected controls use an explicit form ID. Detached controls use their nearest ancestor form.</summary>
     public static Element? FormOwner(Element element)
     {
         if (element.Namespace != Element.HtmlNamespace)
@@ -805,7 +881,7 @@ public static partial class HtmlFormControls
             return null;
         }
 
-        if (IsFormControl(element) && element.GetAttribute("form") is { } formId)
+        if (element.IsConnected && IsFormControl(element) && element.GetAttribute("form") is { } formId)
         {
             return formId.Length > 0 && FindById(element, formId) is { LocalName: "form", Namespace: Element.HtmlNamespace } explicitOwner
                 ? explicitOwner

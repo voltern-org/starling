@@ -223,6 +223,10 @@ With no text control or editing host taking input, the page still gets `keydown`
 
 Read `control.validity` for live constraint flags. An input with `disabled` or `readonly` can still have a type mismatch or a custom error. Its `willValidate` is false, `checkValidity()` returns true and `validationMessage` is empty. Starling ignores invalid `pattern` expressions and matches valid patterns against the whole value.
 
+`stepMismatch`, `stepUp()`, `stepDown()` and range rounding use the same decimal steps. For example, stepping down from `1.2` by `0.3` gives `0.9`.
+
+A checked radio that joins a group clears the previous choice. Radios share a group when they have the same nonempty name, tree and form owner. Detached controls use the nearest ancestor form, even with a `form` attribute.
+
 ### Edit `contenteditable` content
 
 An editing host is an element whose `contenteditable` is `true`, empty or `plaintext-only`, or the document element while `document.designMode` is `on`. A host takes key input when it, or the selection inside it, has focus. In design mode the whole document takes input. Turning design mode on moves focus to the viewport, so the focused element gets `blur` and `focusout`. Hosts are focusable and are in the Tab order. A coordinate click focuses the host and puts the caret at the character under the pointer. Focus by Tab, `focus()` or a selector click puts the caret at the host's start, unless the selection is already inside the host.

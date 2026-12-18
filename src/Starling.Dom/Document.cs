@@ -711,6 +711,8 @@ public sealed class Document : Node
 
     internal bool HasOpaqueRanges { get; set; }
 
+    internal bool HasRadiosWithFormAttribute { get; set; }
+
     /// <summary>Host state changed so operations waiting for visibility or system focus can retry.</summary>
     public event Action? ViewActivated;
 
