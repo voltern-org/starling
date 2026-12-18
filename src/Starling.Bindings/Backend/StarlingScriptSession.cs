@@ -1137,7 +1137,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             _tasksRanLastPump = true;
             _taskBatches++;
-            MessagingBinding.RunPendingTasks(_runtime);
+            RunTaskBatch();
             return true;
         }
 
@@ -1198,7 +1198,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     {
         get
         {
-            if (!MessagingBinding.HasPendingTasks(_runtime.Realm))
+            if (!MessagingBinding.HasPendingTasks(_runtime.Realm) && _loop.PendingTaskCount == 0)
             {
                 _taskBatches = 0;
                 return false;
@@ -1206,6 +1206,13 @@ internal sealed class StarlingScriptSession : IScriptSession
 
             return _taskBatches < MessageBatchBudget;
         }
+    }
+
+    // The window's ready tasks: those its loop holds for the user interaction task source, then the posted ones.
+    private void RunTaskBatch()
+    {
+        _loop.RunQueuedTasks();
+        MessagingBinding.RunPendingTasks(_runtime);
     }
 
     public bool OnlyClockWorkPending => !HasOtherWork && HasClockWork;
@@ -1222,7 +1229,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         if (TaskFrontOpen)
         {
             _taskBatches++;
-            MessagingBinding.RunPendingTasks(_runtime);
+            RunTaskBatch();
             return true;
         }
 
@@ -1300,7 +1307,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         if (TaskFrontOpen)
         {
             _taskBatches++;
-            MessagingBinding.RunPendingTasks(_runtime);
+            RunTaskBatch();
             return true;
         }
 
@@ -1366,7 +1373,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         _dynamicRunner.RunReady();
         RunFrameAt(now);
-        MessagingBinding.RunPendingTasks(_runtime);
+        RunTaskBatch();
         Observers.ResizeObserverBinding.Update(_runtime, now, settling: false);
 
         foreach (var frame in _frames.ToArray())
@@ -1693,6 +1700,8 @@ internal sealed class StarlingScriptSession : IScriptSession
                 throw new InvalidOperationException($"Unknown loop clock {_clock}.");
         }
 
+        // A stepped frame with no elapsed time runs no timers, and the loop's queued tasks are ready whatever the clock.
+        _loop.RunQueuedTasks();
         MessagingBinding.RunPendingTasks(_runtime, System.Diagnostics.Stopwatch.GetTimestamp() + (long)(WindowTaskBudget.TotalSeconds * System.Diagnostics.Stopwatch.Frequency), atLeastOne: true);
         Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling: false);
         foreach (var frame in _frames.ToArray())
@@ -1837,7 +1846,8 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     public bool HasRunnableTasks =>
         !_disposed
-        && (_runtime.Realm.Microtasks.PendingCount > 0 || MessagingBinding.HasPendingTasks(_runtime.Realm) || _dynamicRunner.HasRunnable
+        && (_runtime.Realm.Microtasks.PendingCount > 0 || MessagingBinding.HasPendingTasks(_runtime.Realm) || _loop.PendingTaskCount > 0
+            || _dynamicRunner.HasRunnable
             || _frames.Exists(static frame => frame.HasRunnableTasks));
 
     // The task steps of one window, without its frames: its ready inserted scripts, then its queued tasks. Returns
@@ -1850,6 +1860,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         var ran = _dynamicRunner.RunReady();
+        ran |= _loop.RunQueuedTasks();
         ran |= MessagingBinding.RunPendingTasks(_runtime, deadline, atLeastOne && !ran);
         return ran;
     }

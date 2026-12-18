@@ -1017,15 +1017,9 @@ public static class SelectorMatcher
         var text = AutoDirectionalityText(element);
         foreach (var ch in text)
         {
-            var strong = StrongDirection(ch);
-            if (strong == 'L')
+            if (Starling.Common.Text.BidiStrong.IsRightToLeft(ch) is { } rightToLeft)
             {
-                return "ltr";
-            }
-
-            if (strong == 'R')
-            {
-                return "rtl";
+                return rightToLeft ? "rtl" : "ltr";
             }
         }
         return "ltr";
@@ -1061,31 +1055,6 @@ public static class SelectorMatcher
             "submit" or "reset" or "button" => true,
             _ => false,
         };
-    }
-
-    /// <summary>The strong bidi class of a character: 'L' (left-to-right), 'R' (right-to-left
-    /// or arabic), or '\0' for weak/neutral. Covers the ranges needed for first-strong detection.</summary>
-    private static char StrongDirection(char c)
-    {
-        // Basic Latin and common LTR letters.
-        if (c is >= 'A' and <= 'Z' or >= 'a' and <= 'z')
-        {
-            return 'L';
-        }
-        // Hebrew + Hebrew presentation forms (U+0590-U+05FF, U+FB1D-U+FB4F).
-        if (c is >= '֐' and <= '׿' or >= 'יִ' and <= 'ﭏ')
-        {
-            return 'R';
-        }
-        // Arabic / Syriac / Thaana / NKo / Samaritan / Mandaic (U+0600-U+08FF) and
-        // Arabic presentation forms A & B (U+FB50-U+FDFF, U+FE70-U+FEFF).
-        if (c is >= '؀' and <= 'ࣿ' or >= 'ﭐ' and <= '﷿'
-            or >= 'ﹰ' and <= '﻿')
-        {
-            return 'R';
-        }
-
-        return '\0';
     }
 
     private static bool CanBeDisabled(Element element)

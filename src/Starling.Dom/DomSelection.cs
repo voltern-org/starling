@@ -1,3 +1,5 @@
+using Starling.Dom.Events;
+
 namespace Starling.Dom;
 
 /// <summary>
@@ -35,6 +37,55 @@ public sealed class DomSelection
     /// <summary>The selection's range (the actual live Range — same identity
     /// returned by <c>getRangeAt(0)</c>), or null when the selection is empty.</summary>
     public DomRange? Range => _range;
+
+    // [Selection API] "selectionchange event": dissociating the range, associating a new one and a change to a
+    // boundary point of the associated range each schedule the event on the document.
+    private void Associate(DomRange? range)
+    {
+        if (_range is { } old && ReferenceEquals(old.Selection, this))
+        {
+            old.Selection = null;
+        }
+
+        _range = range;
+        range?.Selection = this;
+        Version++;
+        ScheduleSelectionChange();
+    }
+
+    /// <summary>A boundary point of the associated range changed.</summary>
+    internal void RangeBoundaryChanged() => ScheduleSelectionChange();
+
+    private bool _selectionChangeScheduled;
+
+    // [Selection API] "schedule a selectionchange event" on the document. The flag is the document's "has
+    // scheduled selectionchange event"; it stays false when the document has no task queue.
+    private void ScheduleSelectionChange()
+    {
+        if (_selectionChangeScheduled)
+        {
+            return;
+        }
+
+        _selectionChangeScheduled = Document.QueueUserInteractionTask(() =>
+        {
+            _selectionChangeScheduled = false;
+            Document.DispatchEvent(new Event("selectionchange") { IsTrusted = true });
+        });
+    }
+
+    /// <summary>Selection API "selectstart event": fires the cancelable, bubbling event at
+    /// <paramref name="target"/>, the node of the start of the range that a user action is about to associate.
+    /// The caller decides whether the action starts a selection. Returns false when a listener cancelled the
+    /// event, and the caller must then leave the selection as it is.</summary>
+    public bool FireSelectStart(Node target, Action<EventTarget, Event> dispatch)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(dispatch);
+        var selectStart = new Event("selectstart", new EventInit(Bubbles: true, Cancelable: true)) { IsTrusted = true };
+        dispatch(target, selectStart);
+        return !selectStart.DefaultPrevented;
+    }
 
     /// <summary>Selection API §3 direction: "forward", "backward" or "none".</summary>
     public string Direction => _direction switch
@@ -87,8 +138,7 @@ public sealed class DomSelection
             return;
         }
 
-        _range = range;
-        Version++;
+        Associate(range);
         _direction = SelectionDirection.Directionless;
     }
 
@@ -102,15 +152,18 @@ public sealed class DomSelection
             throw DomRangeException.Create("NotFoundError", "removeRange: range is not in the selection");
         }
 
-        _range = null;
-        Version++;
+        Associate(null);
         _direction = SelectionDirection.Directionless;
     }
 
     public void RemoveAllRanges()
     {
-        _range = null;
-        Version++;
+        if (_range is null)
+        {
+            return;
+        }
+
+        Associate(null);
         _direction = SelectionDirection.Directionless;
     }
 
@@ -150,10 +203,10 @@ public sealed class DomSelection
             return; // spec: silently abort
         }
 
-        _range = new DomRange(Document);
-        Version++;
-        _range.SetStart(node, offset);
-        _range.SetEnd(node, offset);
+        var collapsed = new DomRange(Document);
+        collapsed.SetStart(node, offset);
+        collapsed.SetEnd(node, offset);
+        Associate(collapsed);
         _direction = SelectionDirection.Directionless;
     }
 
@@ -162,10 +215,11 @@ public sealed class DomSelection
 
     /// <summary>Selection API §3 modify. An unknown <paramref name="alter"/>,
     /// <paramref name="direction"/> or <paramref name="granularity"/> does nothing.
-    /// <c>left</c> and <c>right</c> mean backward and forward.
+    /// <c>right</c> means forward where the text direction at the focus is left to right, and <c>left</c>
+    /// where it is right to left, which <paramref name="focusIsRightToLeft"/> states.
     /// <paramref name="layout"/> answers line moves; without it a line is the text between
     /// line breaks and blocks.</summary>
-    public void Modify(string? alter, string? direction, string? granularity, Editing.ICaretLayout? layout)
+    public void Modify(string? alter, string? direction, string? granularity, bool focusIsRightToLeft, Editing.ICaretLayout? layout)
     {
         bool extend;
         if (string.Equals(alter, "extend", StringComparison.OrdinalIgnoreCase))
@@ -183,8 +237,10 @@ public sealed class DomSelection
 
         Editing.EditDirection? way = direction?.ToLowerInvariant() switch
         {
-            "forward" or "right" => Editing.EditDirection.Forward,
-            "backward" or "left" => Editing.EditDirection.Backward,
+            "forward" => Editing.EditDirection.Forward,
+            "backward" => Editing.EditDirection.Backward,
+            "right" => focusIsRightToLeft ? Editing.EditDirection.Backward : Editing.EditDirection.Forward,
+            "left" => focusIsRightToLeft ? Editing.EditDirection.Forward : Editing.EditDirection.Backward,
             _ => null,
         };
         Editing.CaretGranularity? unit = granularity?.ToLowerInvariant() switch
@@ -216,10 +272,10 @@ public sealed class DomSelection
 
         var n = _range.StartContainer;
         var o = _range.StartOffset;
-        _range = new DomRange(Document);
-        Version++;
-        _range.SetStart(n, o);
-        _range.SetEnd(n, o);
+        var collapsed = new DomRange(Document);
+        collapsed.SetStart(n, o);
+        collapsed.SetEnd(n, o);
+        Associate(collapsed);
         _direction = SelectionDirection.Directionless;
     }
 
@@ -233,10 +289,10 @@ public sealed class DomSelection
 
         var n = _range.EndContainer;
         var o = _range.EndOffset;
-        _range = new DomRange(Document);
-        Version++;
-        _range.SetStart(n, o);
-        _range.SetEnd(n, o);
+        var collapsed = new DomRange(Document);
+        collapsed.SetStart(n, o);
+        collapsed.SetEnd(n, o);
+        Associate(collapsed);
         _direction = SelectionDirection.Directionless;
     }
 
@@ -293,8 +349,7 @@ public sealed class DomSelection
                 _direction = SelectionDirection.Backwards;
             }
         }
-        _range = newRange;
-        Version++;
+        Associate(newRange);
     }
 
     /// <summary>Selection API §3.2 setBaseAndExtent(anchorNode, anchorOffset,
@@ -324,8 +379,7 @@ public sealed class DomSelection
             newRange.SetEnd(anchorNode, anchorOffset);
             _direction = SelectionDirection.Backwards;
         }
-        _range = newRange;
-        Version++;
+        Associate(newRange);
     }
 
     /// <summary>Selection API §3.2 selectAllChildren. Replaces selection with
@@ -346,8 +400,7 @@ public sealed class DomSelection
         var newRange = new DomRange(Document);
         newRange.SetStart(node, 0);
         newRange.SetEnd(node, node.ChildNodeList.Length);
-        _range = newRange;
-        Version++;
+        Associate(newRange);
         _direction = SelectionDirection.Forwards;
     }
 

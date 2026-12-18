@@ -18,10 +18,60 @@ public sealed class DomRange : IAbstractRange
     // §4.6: A range has a start and an end, both boundary points.
     // A boundary point is a (node, offset) tuple.
 
-    public Node StartContainer { get; private set; }
-    public int StartOffset { get; private set; }
-    public Node EndContainer { get; private set; }
-    public int EndOffset { get; private set; }
+    public Node StartContainer
+    {
+        get;
+        private set
+        {
+            if (!ReferenceEquals(field, value))
+            {
+                field = value;
+                Selection?.RangeBoundaryChanged();
+            }
+        }
+    }
+
+    public int StartOffset
+    {
+        get;
+        private set
+        {
+            if (field != value)
+            {
+                field = value;
+                Selection?.RangeBoundaryChanged();
+            }
+        }
+    }
+
+    public Node EndContainer
+    {
+        get;
+        private set
+        {
+            if (!ReferenceEquals(field, value))
+            {
+                field = value;
+                Selection?.RangeBoundaryChanged();
+            }
+        }
+    }
+
+    public int EndOffset
+    {
+        get;
+        private set
+        {
+            if (field != value)
+            {
+                field = value;
+                Selection?.RangeBoundaryChanged();
+            }
+        }
+    }
+
+    /// <summary>The selection this range is the range of, or null. It hears of every boundary change.</summary>
+    internal DomSelection? Selection { get; set; }
 
     /// <summary>§4.6 — collapsed: start and end are the same boundary point.</summary>
     public bool Collapsed => ReferenceEquals(StartContainer, EndContainer) && StartOffset == EndOffset;

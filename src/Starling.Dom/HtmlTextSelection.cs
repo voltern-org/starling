@@ -108,8 +108,9 @@ public static partial class HtmlFormControls
 
     private static readonly ConditionalWeakTable<Element, object> PendingSelectionChange = [];
 
-    // [HTML] 4.10.6 queues select as an element task. [Selection API] "schedule a selectionchange event" fires
-    // one bubbling selectionchange at the control however many changes happen before its task runs.
+    // [HTML] 4.10.6 queues select as an element task on the user interaction task source. [Selection API]
+    // "schedule a selectionchange event" queues on the same source and fires one bubbling selectionchange at
+    // the control however many changes happen before its task runs.
     private static void NoteSelectionChanged(Element element, bool fireSelect)
     {
         if (element.OwnerDocument is not { } document)
@@ -119,11 +120,11 @@ public static partial class HtmlFormControls
 
         if (fireSelect)
         {
-            HtmlPopover.QueueTask(document, () => element.DispatchEvent(
+            document.QueueUserInteractionTask(() => element.DispatchEvent(
                 new Event("select", new EventInit(Bubbles: true)) { IsTrusted = true }));
         }
 
-        if (!PendingSelectionChange.TryGetValue(element, out _) && HtmlPopover.QueueTask(document, () =>
+        if (!PendingSelectionChange.TryGetValue(element, out _) && document.QueueUserInteractionTask(() =>
             {
                 PendingSelectionChange.Remove(element);
                 element.DispatchEvent(new Event("selectionchange", new EventInit(Bubbles: true)) { IsTrusted = true });

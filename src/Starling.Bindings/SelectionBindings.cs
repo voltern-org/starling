@@ -39,8 +39,29 @@ internal static partial class SelectionBindings
         var layout = needsLayout && ReferenceEquals(WindowBinding.AssociatedDocument(realm), self.Document)
             ? WindowBinding.LayoutHostForRealm(realm)?.CaretLayout
             : null;
-        self.Modify(alter, direction, granularity, layout);
+        self.Modify(alter, direction, granularity, FocusIsRightToLeft(realm, self, direction), layout);
         return JsValue.Undefined;
+    }
+
+    // [Selection API] modify() steps 7 and 8 read the resolved text direction at the focus. Starling reads it
+    // from the nearest strong character when the focus is in text, and otherwise from the computed direction
+    // of the element that holds the focus. Only left and right read it.
+    private static bool FocusIsRightToLeft(JsRealm realm, DomSelection self, string? direction)
+    {
+        if (!string.Equals(direction, "left", StringComparison.OrdinalIgnoreCase) && !string.Equals(direction, "right", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (self.FocusNode is Text text && Starling.Common.Text.BidiStrong.IsRightToLeftAt(text.Data, self.FocusOffset) is { } rightToLeft)
+        {
+            return rightToLeft;
+        }
+
+        var element = self.FocusNode as Element ?? self.FocusNode?.ParentElement;
+        return element is not null && ReferenceEquals(WindowBinding.AssociatedDocument(realm), self.Document)
+            && WindowBinding.LayoutHostForRealm(realm) is { } host
+            && host.GetComputedProperty(element, "direction") == "rtl";
     }
 
     // GetComposedRangesOptions holds ShadowRoot objects, which Starling does not

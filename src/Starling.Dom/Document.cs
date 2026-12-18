@@ -744,6 +744,23 @@ public sealed class Document : Node
 
     public QuirksMode Mode { get; internal set; } = QuirksMode.NoQuirks;
 
+    /// <summary>Queues a task on the HTML user interaction task source of the document's window. Null for a
+    /// document that no window with an event loop holds.</summary>
+    internal Action<Action>? UserInteractionTaskQueue { get; set; }
+
+    /// <summary>Queues <paramref name="task"/> on the user interaction task source. Returns false, and drops
+    /// the task, when the document has no task queue.</summary>
+    internal bool QueueUserInteractionTask(Action task)
+    {
+        if (UserInteractionTaskQueue is not { } queue)
+        {
+            return false;
+        }
+
+        queue(task);
+        return true;
+    }
+
     private DomSelection? _selection;
 
     /// <summary>Selection API §3: the selection associated with this document.

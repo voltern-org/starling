@@ -94,6 +94,7 @@ public static class WindowBinding
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
             NavigationBindings.For(document)?.SubmitForm(form, submitter, userInvolved) ?? false);
         HtmlPopover.SetTaskQueue(document, task => PopoverBindings.QueueTask(realm, task));
+        document.UserInteractionTaskQueue = task => QueueUserInteractionTask(realm, task);
         var initialUrl = address.InitialUrl;
         EnvironmentOrigins.SetSecureContext(realm, EnvironmentOrigins.IsSecureWindow(document, initialUrl));
         if (options.LayoutHost is { } layoutHost)
@@ -390,6 +391,21 @@ public static class WindowBinding
     /// if <see cref="Install"/> was never called.</summary>
     internal static JsRuntime? RuntimeForRealm(JsRealm realm)
         => RealmToRuntime.TryGetValue(realm, out var r) ? r : null;
+
+    // Browsers run a user interaction task before a timer that script sets after it, and a frame runs its due
+    // timers before the window's posted tasks. The window's event loop therefore holds these tasks and runs
+    // them before its next timer.
+    private static void QueueUserInteractionTask(JsRealm realm, Action task)
+    {
+        if (XhrBinding.LoopFor(realm) is { } loop)
+        {
+            loop.QueueTask(() => ErrorReporting.RunWithVm(realm, task));
+        }
+        else
+        {
+            PopoverBindings.QueueTask(realm, task);
+        }
+    }
 
     /// <summary>Make <see cref="RuntimeForRealm"/> find a realm that has no
     /// Window, such as a worker's.</summary>

@@ -115,6 +115,17 @@ internal sealed class CaretMap
         };
     }
 
+    /// <summary>The boundary point of a stop that starts content: where the stop ends one text node and the
+    /// next text follows with only collapsed white space between, the point lies in the following node.</summary>
+    public DomPoint PointBeforeContent(Stop stop)
+    {
+        var next = stop.Segment + 1;
+        return _segments[stop.Segment].Kind == SegmentKind.Text && stop.Position == _segments[stop.Segment].End
+            && next < _segments.Count && _segments[next] is { Kind: SegmentKind.Text, BreakBefore: false } following
+            ? new DomPoint(following.Node, following.Start)
+            : Point(stop);
+    }
+
     /// <summary>The boundary point for <paramref name="point"/> snapped onto a caret stop.</summary>
     public DomPoint Snap(DomPoint point) => Point(Locate(point));
 

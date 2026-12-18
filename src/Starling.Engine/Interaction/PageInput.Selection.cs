@@ -4,7 +4,6 @@ using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Dom.Editing;
-using Starling.Dom.Events;
 
 namespace Starling.Engine;
 
@@ -227,12 +226,7 @@ public sealed partial class PageInput
         => a.Segment < b.Segment || (a.Segment == b.Segment && a.Position < b.Position);
 
     // [Selection API] selectstart fires, cancelable, where a new selection starts. Returns false when cancelled.
-    private bool FireSelectStart(Node node)
-    {
-        var selectStart = new Event("selectstart", new EventInit(Bubbles: true, Cancelable: true)) { IsTrusted = true };
-        Dispatch(node, selectStart);
-        return !selectStart.DefaultPrevented;
-    }
+    private bool FireSelectStart(Node node) => _page().Document.Selection.FireSelectStart(node, Dispatch);
 
     // [CSS UI 4] §6.1 the used value of user-select: auto is contain on an editable element, and otherwise
     // takes none or all from the parent's used value, else text.

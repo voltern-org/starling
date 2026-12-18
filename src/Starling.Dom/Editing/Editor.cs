@@ -11,10 +11,6 @@ public sealed class Editor
 {
     private const int HistoryLimit = 100;
 
-    // A horizontal distance past any line's end. It stays finite so that hit testing still
-    // ranks candidates by their vertical distance first.
-    private const double LineReach = 1_000_000;
-
     private static readonly FrozenDictionary<string, string> Commands = new[]
     {
         "bold", "delete", "forwardDelete", "insertHTML", "insertLineBreak", "insertParagraph", "insertText",
@@ -482,12 +478,47 @@ public sealed class Editor
                 Perform(host, edit.Action, EditOrigin.User, dispatch);
                 break;
             case EditingKey.Move move:
-                ModifySelection(move.Extend, move.Direction, move.Granularity, layout);
+                MoveFromUser(move, layout, dispatch);
                 break;
             case EditingKey.SelectAll:
-                SelectAll();
+                SelectAll(dispatch);
                 break;
         }
+    }
+
+    // [Selection API] "selectstart event": a user move that extends a collapsed selection is about to
+    // associate a range that is not collapsed, so selectstart fires first at the node of that range's start.
+    // A cancelled event leaves the selection as it is.
+    private void MoveFromUser(EditingKey.Move move, ICaretLayout? layout, Action<EventTarget, Event> dispatch)
+    {
+        var selection = _document.Selection;
+        if (Destination(move.Extend, move.Direction, move.Granularity, layout) is not { } destination)
+        {
+            return;
+        }
+
+        if (move.Extend && selection.IsCollapsed && selection.FocusNode is { } focusNode)
+        {
+            var focus = new DomPoint(focusNode, selection.FocusOffset);
+            if (destination.Target != focus)
+            {
+                var start = DomPoint.Compare(destination.Target, focus) < 0 ? destination.Target : focus;
+                if (!selection.FireSelectStart(start.Node, dispatch))
+                {
+                    return;
+                }
+
+                // Listeners may have changed the document or the selection, so the move is worked out again.
+                if (Destination(move.Extend, move.Direction, move.Granularity, layout) is not { } after)
+                {
+                    return;
+                }
+
+                destination = after;
+            }
+        }
+
+        Apply(move.Extend, destination);
     }
 
     /// <summary>Selection API §3 <c>modify()</c>: moves the focus by <paramref name="granularity"/>
@@ -496,16 +527,50 @@ public sealed class Editor
     /// line is the text between line breaks and blocks.</summary>
     public void ModifySelection(bool extend, EditDirection direction, CaretGranularity granularity, ICaretLayout? layout)
     {
+        if (Destination(extend, direction, granularity, layout) is { } destination)
+        {
+            Apply(extend, destination);
+        }
+    }
+
+    // Where a move puts the focus. A character move that collapses a selection drops the goal column and the
+    // affinity that the other moves set.
+    private readonly record struct MoveDestination(DomPoint Target, CaretAffinity Affinity, double? GoalX, bool CollapsesToEdge);
+
+    private void Apply(bool extend, MoveDestination destination)
+    {
+        var selection = _document.Selection;
+        var target = destination.Target;
+        if (extend)
+        {
+            selection.Extend(target.Node, target.Offset);
+        }
+        else
+        {
+            selection.Collapse(target.Node, target.Offset);
+        }
+
+        if (destination.CollapsesToEdge)
+        {
+            return;
+        }
+
+        _goal = destination.GoalX is { } x ? (target, x) : null;
+        SetFocusAffinity(destination.Affinity);
+    }
+
+    private MoveDestination? Destination(bool extend, EditDirection direction, CaretGranularity granularity, ICaretLayout? layout)
+    {
         var selection = _document.Selection;
         if (selection.FocusNode is not { } focusNode)
         {
-            return;
+            return null;
         }
 
         var root = EditingHost.Of(focusNode) ?? _document.Body ?? _document.DocumentElement;
         if (root is null || !root.Contains(focusNode))
         {
-            return;
+            return null;
         }
 
         var forward = direction == EditDirection.Forward;
@@ -513,8 +578,7 @@ public sealed class Editor
         {
             var range = selection.Range!;
             var edge = forward ? new DomPoint(range.EndContainer, range.EndOffset) : new DomPoint(range.StartContainer, range.StartOffset);
-            selection.Collapse(edge.Node, edge.Offset);
-            return;
+            return new MoveDestination(edge, CaretAffinity.Downstream, null, CollapsesToEdge: true);
         }
 
         var map = CaretMap.For(root);
@@ -530,7 +594,8 @@ public sealed class Editor
                 target = map.Point((forward ? map.Next(stop, out _) : map.Previous(stop, out _)) ?? stop);
                 break;
             case CaretGranularity.Word:
-                target = map.Point(map.WordBoundary(stop, forward));
+                // A backward move ends at the start of a word, which is in the node that holds the word.
+                target = forward ? map.Point(map.WordBoundary(stop, forward)) : map.PointBeforeContent(map.WordBoundary(stop, forward));
                 break;
             case CaretGranularity.Sentence or CaretGranularity.SentenceBoundary:
                 target = map.Point(map.SentenceBoundary(stop, forward, toBoundary: granularity == CaretGranularity.SentenceBoundary));
@@ -545,9 +610,8 @@ public sealed class Editor
                     target = map.Point(beyond is { } next ? (forward ? next : map.ParagraphBoundary(next, forward: false)) : edge);
                     break;
                 }
-            case CaretGranularity.LineBoundary when layout is not null && layout.GetCaretRect(map.Point(stop), affinity) is { } rect
-                && layout.GetPositionFromPoint(root, forward ? rect.X + LineReach : rect.X - LineReach, rect.Y + rect.Height / 2) is { } boundary:
-                (target, targetAffinity) = Snapped(map, boundary);
+            case CaretGranularity.LineBoundary when layout is not null && layout.GetCaretRect(map.Point(stop), affinity) is { } rect:
+                (target, targetAffinity) = LineEdge(map, stop, affinity, rect, forward, layout);
                 break;
             case CaretGranularity.LineBoundary or CaretGranularity.ParagraphBoundary:
                 target = map.Point(map.ParagraphBoundary(stop, forward));
@@ -557,18 +621,43 @@ public sealed class Editor
                 break;
         }
 
-        if (extend)
+        return new MoveDestination(target, targetAffinity, goalX, CollapsesToEdge: false);
+    }
+
+    // The last caret stop, in DOM order along the move, that layout draws on the line of the caret. The edge
+    // is a DOM position and not a side of the line box: right-to-left text ends at the left of its line. A stop
+    // without a caret rectangle, such as one beside an atomic inline, counts as on the line.
+    private static (DomPoint Target, CaretAffinity Affinity) LineEdge(CaretMap map, CaretMap.Stop stop, CaretAffinity affinity, CaretRect line,
+        bool forward, ICaretLayout layout)
+    {
+        var edge = stop;
+        var edgeAffinity = affinity;
+        while ((forward ? map.Next(edge, out var unit) : map.Previous(edge, out unit)) is { } next
+            && unit.Kind is not (CaretMap.UnitKind.Break or CaretMap.UnitKind.BlockBoundary))
         {
-            selection.Extend(target.Node, target.Offset);
-        }
-        else
-        {
-            selection.Collapse(target.Node, target.Offset);
+            var point = map.Point(next);
+            if (layout.GetCaretRect(point, CaretAffinity.Downstream) is not { } rect || IsOnLine(rect, line))
+            {
+                edge = next;
+                edgeAffinity = CaretAffinity.Downstream;
+                continue;
+            }
+
+            // At a soft wrap the end of this line is also the start of the next, where it draws downstream.
+            if (forward && layout.GetCaretRect(point, CaretAffinity.Upstream) is { } wrapped && IsOnLine(wrapped, line))
+            {
+                edge = next;
+                edgeAffinity = CaretAffinity.Upstream;
+            }
+
+            break;
         }
 
-        _goal = goalX is { } x ? (target, x) : null;
-        SetFocusAffinity(targetAffinity);
+        return (map.Point(edge), edgeAffinity);
     }
+
+    private static bool IsOnLine(CaretRect rect, CaretRect line)
+        => Math.Min(rect.Bottom, line.Bottom) - Math.Max(rect.Y, line.Y) > Math.Min(rect.Height, line.Height) / 2;
 
     private void SetFocusAffinity(CaretAffinity affinity)
     {
@@ -610,25 +699,47 @@ public sealed class Editor
         SetFocusAffinity(affinity);
     }
 
-    /// <summary>Selects the contents of the editing host that holds the selection, or of the body
-    /// when the selection is not in one.</summary>
-    public void SelectAll()
+    /// <summary>The select-all command of the user: selects the contents of the editing host that holds the
+    /// selection, or of the body when the selection is not in one. [Selection API] "selectstart event": when
+    /// the selection is empty or collapsed, selectstart fires first at the node of the new range's start, and
+    /// a cancelled event leaves the selection as it is.</summary>
+    public void SelectAll(Action<EventTarget, Event> dispatch)
     {
+        ArgumentNullException.ThrowIfNull(dispatch);
         var selection = _document.Selection;
-        var host = selection.FocusNode is { } focus ? EditingHost.Of(focus) : null;
-        if (host is not null)
+        if (selection.IsCollapsed && SelectAllRange() is { } before && !selection.FireSelectStart(before.Start.Node, dispatch))
         {
-            var map = CaretMap.For(host);
-            var start = map.Start;
-            var end = map.End;
-            selection.SetBaseAndExtent(start.Node, start.Offset, end.Node, end.Offset);
             return;
         }
 
-        if ((_document.Body ?? _document.DocumentElement) is { } root)
+        // Listeners may have changed the document or the selection, so the range is worked out again.
+        if (SelectAllRange() is not { } all)
         {
-            selection.SelectAllChildren(root);
+            return;
         }
+
+        if (all.InHost)
+        {
+            selection.SetBaseAndExtent(all.Start.Node, all.Start.Offset, all.End.Node, all.End.Offset);
+        }
+        else
+        {
+            selection.SelectAllChildren(all.Start.Node);
+        }
+    }
+
+    private (DomPoint Start, DomPoint End, bool InHost)? SelectAllRange()
+    {
+        var host = _document.Selection.FocusNode is { } focus ? EditingHost.Of(focus) : null;
+        if (host is not null)
+        {
+            var map = CaretMap.For(host);
+            return (map.Start, map.End, InHost: true);
+        }
+
+        return (_document.Body ?? _document.DocumentElement) is { } root
+            ? (new DomPoint(root, 0), new DomPoint(root, root.ChildNodeList.Length), InHost: false)
+            : null;
     }
 
     // ---- execCommand ------------------------------------------------------------
@@ -656,7 +767,7 @@ public sealed class Editor
             }
             else
             {
-                SelectAll();
+                SelectAll(dispatch);
             }
 
             return true;

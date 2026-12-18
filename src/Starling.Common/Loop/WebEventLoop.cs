@@ -13,6 +13,7 @@ public sealed class WebEventLoop
     // stays in the heap and is skipped when it reaches the top.
     private readonly HashSet<int> _liveTimers = [];
     private readonly Queue<Action> _microtasks = new();
+    private readonly Queue<Action> _tasks = new();
     private AnimationBatch _pendingAnimations = new();
     private AnimationBatch? _runningAnimations;
     private AnimationBatch? _spareAnimations;
@@ -70,6 +71,8 @@ public sealed class WebEventLoop
     }
     public int PendingTimerCount => _liveTimers.Count;
     public int PendingMicrotaskCount => _microtasks.Count;
+    /// <summary>Tasks from <see cref="QueueTask(Action)"/> that have not run.</summary>
+    public int PendingTaskCount => _tasks.Count;
     /// <summary>Animation frame callbacks and rendering steps that wait for
     /// the next frame.</summary>
     public int PendingAnimationFrameCount
@@ -137,6 +140,33 @@ public sealed class WebEventLoop
     {
         ArgumentNullException.ThrowIfNull(callback);
         _microtasks.Enqueue(callback);
+    }
+
+    /// <summary>HTML "queue a task" on a task source that the loop prefers to its timers, as HTML lets a user
+    /// agent prefer the user interaction task source. <paramref name="callback"/> is ready at once, whatever
+    /// the clock. It runs in <see cref="RunQueuedTasks"/>, and before the next timer runs, so before every
+    /// timer that is set after this call. It has no handle.</summary>
+    public void QueueTask(Action callback)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        _tasks.Enqueue(callback);
+    }
+
+    /// <summary>Run the tasks that <see cref="QueueTask(Action)"/> queued before this call, in order, with a
+    /// microtask drain after each. The clock does not move. A task that one of them queues waits for the next
+    /// call or the next timer, so tasks that keep queuing tasks cannot hold the caller. Returns true when a
+    /// task ran.</summary>
+    public bool RunQueuedTasks()
+    {
+        var ran = false;
+        for (var count = _tasks.Count; count > 0 && _tasks.TryDequeue(out var task); count--)
+        {
+            task();
+            DrainMicrotasks();
+            ran = true;
+        }
+
+        return ran;
     }
 
     /// <summary>HTML "run steps after a timeout": queue <paramref name="callback"/>
@@ -316,8 +346,8 @@ public sealed class WebEventLoop
         }
     }
 
-    /// <summary>Drop every pending timer, animation frame callback, idle
-    /// callback and microtask. A discarded document's tasks never run.</summary>
+    /// <summary>Drop every pending timer, queued task, animation frame callback,
+    /// idle callback and microtask. A discarded document's tasks never run.</summary>
     public void Discard()
     {
         _timers.Clear();
@@ -331,6 +361,7 @@ public sealed class WebEventLoop
         _idleRequests.Clear();
         _idleTimeouts.Clear();
         _idleCallbacks.Clear();
+        _tasks.Clear();
         _microtasks.Clear();
     }
 
@@ -613,11 +644,14 @@ public sealed class WebEventLoop
             ran++;
         }
 
+        RunQueuedTasks();
         return ran;
     }
 
     private void RunTimer(TimerTask task, double dueMilliseconds)
     {
+        // Queued tasks go first, at the clock time before this timer's.
+        RunQueuedTasks();
         _liveTimers.Remove(task.Id);
         _nowMs = Math.Max(_nowMs, dueMilliseconds);
         _runningTimerNestingLevel = task.NestingLevel;
