@@ -526,6 +526,10 @@ public static partial class HtmlFormControls
             case ("input", "value"):
                 element.FormStateIfAny?.ValueRanges?.ValueChanged(element);
                 break;
+            case ("input", "multiple") when element.InputValue is { } value && InputType(element) == "email":
+                element.InputValue = HtmlInputTypes.Sanitize(element, "email", value);
+                element.FormStateIfAny?.ValueRanges?.ValueChanged(element);
+                break;
             case ("option", "selected"):
                 SelectedAttributeChanged(element);
                 break;

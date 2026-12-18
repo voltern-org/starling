@@ -382,7 +382,12 @@ public static partial class HtmlInputTypes
 
     private static int WeeksInYear(long year) => (int)((Week1Monday(year + 1) - Week1Monday(year)) / 7);
 
-    private static double Mod(double a, double b) => a - (b * Math.Floor(a / b));
+    private static double Mod(double a, double b)
+    {
+        // Subtracting whole days loses the time of day for large millisecond values.
+        var remainder = a % b;
+        return remainder < 0 ? remainder + b : remainder;
+    }
 
     /// <summary>A valid time string as milliseconds since midnight.</summary>
     public static double? ParseTime(string value)

@@ -99,6 +99,7 @@ internal sealed class FormControlState
     {
         AdvanceSelectednessEpoch();
         Checkedness = source.Checkedness;
+        Indeterminate = source.Indeterminate;
         Selectedness = source.Selectedness;
         SelectednessDirty = source.SelectednessDirty;
     }
