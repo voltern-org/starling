@@ -23,18 +23,31 @@ public static class CssPathData
     {
         ArgumentNullException.ThrowIfNull(data);
         var segments = new List<CssPathSegment>();
-        return Read(data, segments) ? segments : null;
+        return Read(data, segments, normalizeClose: false) ? segments : null;
+    }
+
+    internal static CssPathShape? TryParseSvgFunction(IReadOnlyList<CssValue> arguments)
+    {
+        if (arguments is not [var argument])
+        {
+            return null;
+        }
+
+        var value = argument is CssValueList { Values: [var single] } ? single : argument;
+        var segments = new List<CssPathSegment>();
+        return value is CssString data && Read(data.Value, segments, normalizeClose: true)
+            ? new CssPathShape(CssFillRule.Nonzero, segments) : null;
     }
 
     internal static CssValue ParseSvg(string data)
     {
         // SVG 2 §9.5.4 retains complete segments before the first error.
         var segments = new List<CssPathSegment>();
-        Read(data, segments);
+        Read(data, segments, normalizeClose: true);
         return segments.Count == 0 ? new CssKeyword("none") : new CssPathShape(CssFillRule.Nonzero, segments);
     }
 
-    private static bool Read(string data, List<CssPathSegment> segments)
+    private static bool Read(string data, List<CssPathSegment> segments, bool normalizeClose)
     {
         var i = SvgValueParser.SkipWhitespace(data, 0);
         if (i >= data.Length)
@@ -58,7 +71,7 @@ public static class CssPathData
 
             if (count == 0)
             {
-                segments.Add(new CssPathSegment('Z', []));
+                segments.Add(new CssPathSegment(normalizeClose ? 'Z' : command, []));
                 i = SvgValueParser.SkipWhitespace(data, i);
                 continue;
             }

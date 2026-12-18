@@ -1397,7 +1397,7 @@ public static partial class PropertyRegistry
                 {
                     yield return new PropertyDeclaration(PropertyId.D, CssPathData.ParseSvg(data.Value), important);
                 }
-                else if (values is [CssFunctionValue] && CssBasicShapeParser.TryParseClipPath(values) is { Shape: CssPathShape path })
+                else if (values is [CssFunctionValue { Name: "path" } function] && CssPathData.TryParseSvgFunction(function.Arguments) is { } path)
                 {
                     yield return new PropertyDeclaration(PropertyId.D, path, important);
                 }
