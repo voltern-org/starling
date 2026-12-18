@@ -163,7 +163,8 @@ internal static class FontFamilyValueParser
     private static bool IsReservedFamilyName(string name)
     {
         var lower = name.ToLowerInvariant();
-        return IsGenericFamilyKeyword(lower) || lower is "initial" or "inherit" or "unset" or "revert" or "revert-layer" or "default";
+        return IsGenericFamilyKeyword(lower)
+            || lower is "initial" or "inherit" or "unset" or "revert" or "revert-layer" or "revert-rule" or "default";
     }
 
     private static bool IsGenericFamilyKeyword(string name) => name switch
