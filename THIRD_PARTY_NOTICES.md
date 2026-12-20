@@ -474,7 +474,7 @@ License: MIT.
 
 ## Goo
 
-Package: `Goo` and the native libraries it brings in, such as MoltenVK, SDL and
+Package: `Goo` and the native libraries it brings in, such as SDL and
 HarfBuzz. Only `samples/GooBrowser` uses it.
 
 Source: <https://github.com/obselate/goo>

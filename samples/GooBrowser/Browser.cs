@@ -60,7 +60,7 @@ internal sealed class Browser(string? startUrl) : Cell
 
     private Row Toolbar() => new()
     {
-        BasedOn = Theme.Toolbar,
+        Style = Theme.Toolbar,
         Children =
         [
             ToolbarButton("Back", "←", !_canGoBack, () => _ = _host.BackAsync()),
@@ -70,20 +70,20 @@ internal sealed class Browser(string? startUrl) : Cell
                 : ToolbarButton("Reload", "↻", !_hasPage, () => _ = _host.ReloadAsync()),
             new TextEntry
             {
-                BasedOn = Theme.Address,
+                Style = Theme.Address,
                 FocusStyle = Theme.AddressFocus,
                 AccessibilityName = "Address",
                 AutoFocus = startUrl is null,
                 Value = _address,
-                OnChange = (Action<string>)(text => _address = text),
-                OnSubmit = (Action<string>)Navigate,
+                OnChange = text => _address = text,
+                OnSubmit = Navigate,
             },
         ],
     };
 
     private static Button ToolbarButton(string name, string glyph, bool disabled, Action click) => new()
     {
-        BasedOn = Theme.Button,
+        Style = Theme.Button,
         HoverStyle = Theme.ButtonHover,
         ActiveStyle = Theme.ButtonPress,
         DisabledStyle = Theme.ButtonDisabled,
@@ -95,7 +95,7 @@ internal sealed class Browser(string? startUrl) : Cell
 
     private Blob[] ErrorStrip() => _error.Length == 0
         ? []
-        : [new Text { BasedOn = Theme.Error, Content = _error }];
+        : [new Text { Style = Theme.Error, Content = _error }];
 
     private Container Page()
     {
@@ -109,13 +109,13 @@ internal sealed class Browser(string? startUrl) : Cell
             BackgroundColor = Color.White,
             Focusable = true,
             HitTestSelf = true,
-            OnPointerDown = (Action<PointerEvent>)OnPointerDown,
-            OnPointerUp = (Action<PointerEvent>)OnPointerUp,
-            OnPointerCancel = (Action<PointerEvent>)(_ => CancelPress()),
-            OnPointerMove = (Action<PointerEvent>)OnPointerMove,
-            OnWheel = (Action<WheelEvent>)OnWheel,
+            OnPointerDown = OnPointerDown,
+            OnPointerUp = OnPointerUp,
+            OnPointerCancel = _ => CancelPress(),
+            OnPointerMove = OnPointerMove,
+            OnWheel = OnWheel,
             OnKeyDown = OnKeyDown,
-            OnTextInput = (Action<string>)OnTextInput,
+            Ime = new TextIme { OnInput = OnTextInput },
         };
         if (_frame is { } frame)
         {
@@ -313,7 +313,7 @@ internal sealed class Browser(string? startUrl) : Cell
         var characters = StringInfo.GetTextElementEnumerator(text);
         while (characters.MoveNext())
         {
-            SendKey(characters.GetTextElement(), Host.Modifiers);
+            SendKey(characters.GetTextElement(), Host.Input.Modifiers);
         }
     }
 

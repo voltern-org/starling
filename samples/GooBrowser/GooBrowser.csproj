@@ -4,10 +4,20 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>Starling.Samples.GooBrowser</RootNamespace>
     <AssemblyName>Starling.GooBrowser</AssemblyName>
-    <!-- Goo loads MoltenVK from the app folder. A build without a runtime identifier leaves it under runtimes/. -->
     <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
   </PropertyGroup>
+
+  <!-- Goo 0.34.0 reflects over Cell methods and marshals Windows delegates.
+       Keep its AOT and trim warnings visible. Other assemblies still fail on individual warnings. -->
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2104;IL3053</WarningsNotAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <IlcArg Include="--singlewarnassembly:Goo" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Goo" />

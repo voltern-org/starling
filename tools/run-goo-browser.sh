@@ -92,7 +92,4 @@ if stale; then
 fi
 release_lock
 
-# MoltenVK logs every swapchain it creates. Keep errors only unless the caller asks for more.
-export MVK_CONFIG_LOG_LEVEL="${MVK_CONFIG_LOG_LEVEL:-1}"
-
 exec "$exe"

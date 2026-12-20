@@ -4,8 +4,8 @@ Open a web page in a [Goo](https://github.com/obselate/goo) window. Enter an add
 
 ## Run
 
-The sample uses `PageSession` for the page and Vulkan for the window. Tests covered Apple silicon Macs and Linux with Wayland.
-On Linux, start a Wayland session. On macOS, the Goo package supplies MoltenVK. Run from this folder:
+The sample uses `PageSession` for the page. Goo uses Metal on macOS and Vulkan on Linux.
+On Linux, start a Wayland session. Run this command from the sample folder.
 
 ```bash
 dotnet run -c Release
