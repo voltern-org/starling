@@ -396,7 +396,7 @@ public sealed partial class PageSession
         if (!_animationTree && page.LayoutSessionIfAny is { } session)
         {
             index = _hitIndex;
-            index.KeyTo((page.Root, session.GeometryVersion, session.StackingVersion, page.ScrollState.OffsetVersion));
+            index.KeyTo((page.Root, session.GeometryVersion, session.StackingVersion, page.ScrollState.ElementOffsetVersion));
         }
 
         return BoxHitTester.HitTest(page.Root, x + scroll.OffsetX, y + scroll.OffsetY,

@@ -335,7 +335,7 @@ public sealed class ScrollStateStore
             return;
         }
 
-        entry.MovedAt = ++OffsetVersion;
+        entry.MovedAt = element is null ? ++OffsetVersion : RecordElementMove();
         if (element is null)
         {
             _root = entry;
@@ -362,6 +362,15 @@ public sealed class ScrollStateStore
     /// derived from scroll offsets compare it to detect a stale cache.
     /// </summary>
     public int OffsetVersion { get; private set; }
+
+    // The hit index stores element offsets. The query supplies the document offset.
+    internal int ElementOffsetVersion { get; private set; }
+
+    private int RecordElementMove()
+    {
+        ElementOffsetVersion = ++OffsetVersion;
+        return ElementOffsetVersion;
+    }
 
     /// <summary>
     /// Bumps every time the geometry of a scrollbar can change: the document scroller's scrollport
@@ -588,14 +597,14 @@ public sealed class ScrollStateStore
                 }
                 if (e.X != 0 || e.Y != 0)
                 {
-                    _droppedAt = ++OffsetVersion;
+                    _droppedAt = RecordElementMove();
                 }
 
                 continue;
             }
             if (ClampEntry(ref e))
             {
-                e.MovedAt = ++OffsetVersion;
+                e.MovedAt = RecordElementMove();
                 _entries[el] = e;
             }
         }
@@ -634,7 +643,7 @@ public sealed class ScrollStateStore
             var e = _entries[el];
             if (ClampEntry(ref e))
             {
-                e.MovedAt = ++OffsetVersion;
+                e.MovedAt = RecordElementMove();
                 _entries[el] = e;
             }
         }
@@ -669,7 +678,7 @@ public sealed class ScrollStateStore
 
         if (e.X != 0 || e.Y != 0)
         {
-            _droppedAt = ++OffsetVersion; // a dropped entry reads as offset (0,0) from now on
+            _droppedAt = RecordElementMove();
         }
     }
 
@@ -727,7 +736,7 @@ public sealed class ScrollStateStore
     {
         if (_entries.TryGetValue(element, out var e) && ClampEntry(ref e))
         {
-            e.MovedAt = ++OffsetVersion;
+            e.MovedAt = RecordElementMove();
             _entries[element] = e;
         }
     }

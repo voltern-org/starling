@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Diagnostics;
 using Starling.Common.Image;
 using Starling.Dom;
 using Starling.Dom.Editing;
@@ -89,17 +90,17 @@ public sealed partial class PageSession
             return same;
         }
 
+        using var planning = StarlingTelemetry.Span("paint", "display_list");
         var editing = ResolveEditingPaint(page);
         var picker = SelectPickerLayout.Of(page);
         var pickerBounds = picker is null ? (Starling.Layout.Rect?)null
             : new Starling.Layout.Rect(picker.Bounds.X + viewport.X, picker.Bounds.Y + viewport.Y, picker.Bounds.Width, picker.Bounds.Height);
         var overlay = picker?.Paint(viewport.X, viewport.Y);
-        var displayList = _displayList ??= new();
         RenderPlan plan;
         var damageBase = _retainedFrame?.Revision == slotRevision ? slotVersion : null;
         if (_animationTree && editing is null && overlay is null)
         {
-            displayList.ForgetPaintOrder();
+            var displayList = _displayList ??= new();
             // A frame whose animations change only transforms, opacities, filters, clip paths and
             // masks repaints where those elements painted and now paint. Its display list patches the
             // last frame's when only transforms, opacities and filters change.
@@ -114,8 +115,9 @@ public sealed partial class PageSession
         {
             _animatedInk.Clear();
             var region = _retainedFrame is { } retained ? ChangedRegion(retained) : null;
+            // Damage limits rasterization. The plan still needs the whole viewport for other outputs.
             plan = _layout.Renderer.PlanViewport(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing, displayList, overlay, ScrollbarMode.Overlay, region, damageBase);
+                paintStyle, editing, paintOrder: null, overlay, ScrollbarMode.Overlay, region, damageBase);
         }
 
         ForgetScene();
@@ -137,7 +139,6 @@ public sealed partial class PageSession
                 return null;
             }
 
-            KeepPaintOrder(displayList, retained, inputs, damage);
             if (regions.Count == 0)
             {
                 return new Starling.Layout.Rect(0, 0, 0, 0);
@@ -154,24 +155,6 @@ public sealed partial class PageSession
             }
 
             return new Starling.Layout.Rect(left, top, right - left, bottom - top);
-        }
-    }
-
-    // Marks in the paint order each box that took a new style since the retained frame, and drops the
-    // order when a scroll moved the boxes it recorded or a control's text changed.
-    private void KeepPaintOrder(Paint.DisplayList.RetainedDisplayList displayList, RetainedFrame retained,
-        FrameInputs inputs, IReadOnlyList<Starling.Layout.Incremental.PaintDamage> damage)
-    {
-        // A control's text changes without a restyle.
-        if (inputs.ScrollVersion != retained.Inputs.ScrollVersion || inputs.Editing != retained.Inputs.Editing || _repaintControls.Count > 0)
-        {
-            displayList.ForgetPaintOrder();
-            return;
-        }
-
-        foreach (var (box, before) in damage)
-        {
-            displayList.Restyled(box, before);
         }
     }
 
