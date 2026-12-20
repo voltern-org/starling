@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Diagnostics;
 using Starling.Common;
+using Starling.Common.Diagnostics;
 using Starling.Dom.Events;
 using Starling.Engine;
 
@@ -80,6 +81,7 @@ internal sealed class BrowserInputQueue(PageSession session, Func<PageState, Tas
 
     private async Task<Result<PageState, RenderError>> DispatchAsync(BrowserInput input)
     {
+        using var span = StarlingTelemetry.Span("input", input is BrowserInput.Release ? "release" : "dispatch");
         if (input is BrowserInput.Release(var x, var y, var mods))
         {
             return await session.MouseUpAsync(x, y, MouseButton.Primary, mods.HasFlag(EventModifiers.Shift),

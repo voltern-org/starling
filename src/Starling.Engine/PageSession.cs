@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Logging;
 using Starling.Common;
+using Starling.Common.Diagnostics;
 using Starling.Common.Image;
 using Starling.Css.FontLoading;
 using Starling.Css.Properties;
@@ -1315,7 +1316,13 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private async Task<T> WithGateAsync<T>(Func<Task<T>> work, CancellationToken ct)
     {
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        var admission = _gate.WaitAsync(ct);
+        if (!admission.IsCompletedSuccessfully)
+        {
+            using var wait = StarlingTelemetry.Span("session", "wait");
+            await admission.ConfigureAwait(false);
+        }
+
         var previous = PageSessionDiagnostics.Current.Value;
         try
         {
@@ -1404,6 +1411,7 @@ public sealed partial class PageSession : IAsyncDisposable
         var deadline = started + (long)(LoopTurnBudget.TotalSeconds * Stopwatch.Frequency);
         if (_page?.Scripting is { } scripting)
         {
+            using var span = StarlingTelemetry.Span("session", "tasks");
             scripting.RunDueRefresh(_clock.ElapsedMilliseconds);
             if (_settle is { Done.IsCompleted: false })
             {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common;
+using Starling.Common.Diagnostics;
 using Starling.Common.Image;
 using Starling.Engine;
 
@@ -187,6 +188,7 @@ internal sealed class BrowserHost : IAsyncDisposable
 
     private async Task PublishAsync(PageState state)
     {
+        using var span = StarlingTelemetry.Span("goo", "present");
         StateChanged?.Invoke(this, state);
         var ct = _life.Token;
         await Task.Run(() => _output!.PresentIfChangedAsync(ct), ct);
@@ -202,7 +204,12 @@ internal sealed class BrowserHost : IAsyncDisposable
             while (true)
             {
                 await ticks.WaitForNextTickAsync(ct);
-                var state = await Run(s => s.AdvanceAsync(ct: ct));
+                PageState state;
+                using (StarlingTelemetry.Span("goo", "advance"))
+                {
+                    state = await Run(s => s.AdvanceAsync(ct: ct));
+                }
+
                 await PublishAsync(state);
             }
         }

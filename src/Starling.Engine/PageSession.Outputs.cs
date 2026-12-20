@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Diagnostics;
 using Starling.Common.Image;
 using Starling.Dom;
 using Starling.Paint;
@@ -277,7 +278,12 @@ public sealed partial class PageSession
                         {
                             using var previous = _slot;
                             _slot = null;
-                            var next = await _device.SubmitAsync(scene.Plan, previous, token).ConfigureAwait(false);
+                            IFrameLease<TView> next;
+                            using (StarlingTelemetry.Span("paint", "submit"))
+                            {
+                                next = await _device.SubmitAsync(scene.Plan, previous, token).ConfigureAwait(false);
+                            }
+
                             if (next.Descriptor.Extent != scene.Plan.Extent || next.Descriptor.Scale != scene.Plan.Scale)
                             {
                                 next.Dispose();
