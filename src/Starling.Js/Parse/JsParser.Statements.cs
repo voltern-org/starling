@@ -494,50 +494,27 @@ public ref partial struct JsParser
             }
             else
             {
-                if (Check(JsTokenKind.LBracket) || Check(JsTokenKind.LBrace))
+                var headTok = _current;
+                var expr = ParseExpressionNoIn();
+                if (Check(JsTokenKind.In))
                 {
-                    var cover = ParseLeftHandSide();
-                    if (Check(JsTokenKind.In))
-                    {
-                        return FinishForIn(start, cover, isAwait);
-                    }
-
-                    if (IsContextualOf())
-                    {
-                        return FinishForOf(start, cover, isAwait);
-                    }
-
-                    var exprInit = cover;
-                    init = new ExpressionStatement(exprInit, exprInit.Start, exprInit.End);
+                    return FinishForIn(start, expr, isAwait);
                 }
-                else
+
+                if (IsContextualOf())
                 {
-                    var headTok = _current;
-                    var expr = ParseExpressionNoIn();
-                    if (Check(JsTokenKind.In))
+                    // §14.7.5 excludes bare `async` before `of`, except in `for await`.
+                    if (!isAwait && expr is Identifier { Name: "async" }
+                        && headTok.Kind == JsTokenKind.Identifier && !headTok.ContainsEscape)
                     {
-                        return FinishForIn(start, expr, isAwait);
+                        throw new JsParseException(
+                            "'async' may not be the left-hand side of a for-of loop", expr.Start);
                     }
 
-                    if (IsContextualOf())
-                    {
-                        // §14.7.5 — a for-of LeftHandSide may not be the single
-                        // token `async` (`for (async of …)` has a
-                        // [lookahead ≠ async of] restriction to keep it distinct
-                        // from `for await`). The bare `async` here is an error;
-                        // an escaped or parenthesized `async`, or `for await
-                        // (async of …)`, is not restricted.
-                        if (!isAwait && expr is Identifier { Name: "async" }
-                            && headTok.Kind == JsTokenKind.Identifier && !headTok.ContainsEscape)
-                        {
-                            throw new JsParseException(
-                                "'async' may not be the left-hand side of a for-of loop", expr.Start);
-                        }
-
-                        return FinishForOf(start, expr, isAwait);
-                    }
-                    init = new ExpressionStatement(expr, expr.Start, expr.End);
+                    return FinishForOf(start, expr, isAwait);
                 }
+
+                init = new ExpressionStatement(expr, expr.Start, expr.End);
             }
         }
         // wp:M3-04g — `for await` is only valid in the for-of form.
