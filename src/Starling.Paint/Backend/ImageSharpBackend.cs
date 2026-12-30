@@ -1694,11 +1694,36 @@ internal sealed partial class ImageSharpBackend : IDisposable
             return;
         }
 
+        var visible = new Rectangle(left, top, right - left, bottom - top);
+        // An integer translation maps each visible pixel to one source pixel, even when the halo exceeds the target.
+        if (sourceToDevice == Matrix4x4.CreateTranslation(bounds.Left, bounds.Top, 0)
+            && bounds.Left == MathF.Truncate(bounds.Left) && bounds.Top == MathF.Truncate(bounds.Top))
+        {
+            var crop = new Rectangle(sourceRect.X + (left - (int)bounds.Left), sourceRect.Y + (top - (int)bounds.Top),
+                visible.Width, visible.Height);
+            if (sourceRect.Contains(crop))
+            {
+                DrawDevicePixels(canvas, src, crop, visible);
+                return;
+            }
+        }
+
         // The transform weights kernel taps outside the source as transparent,
         // which a large magnification stretches into a wide faded border.
         // Replicating the edge pixels outward clamps the edges instead, as
         // canvas.DrawImage's resize does.
         const int edgePad = 2;
+        var paddedToVisible = Matrix4x4.CreateTranslation(-edgePad, -edgePad, 0f)
+            * sourceToDevice
+            * Matrix4x4.CreateTranslation(-left, -top, 0f);
+#if STARLING_BLOOD
+        if (BloodResampler.TryTransform(src, sourceRect, edgePad, paddedToVisible, visible.Size) is { } sampled)
+        {
+            pendingImageSources.Add(sampled);
+            DrawDevicePixels(canvas, sampled, sampled.Bounds, visible);
+            return;
+        }
+#endif
         using var padded = new Image<Rgba32>(sourceRect.Width + (2 * edgePad), sourceRect.Height + (2 * edgePad));
         src.ProcessPixelRows(padded, (source, target) =>
         {
@@ -1713,22 +1738,9 @@ internal sealed partial class ImageSharpBackend : IDisposable
             }
         });
 
-        var visible = new Rectangle(left, top, right - left, bottom - top);
-        var paddedToVisible = Matrix4x4.CreateTranslation(-edgePad, -edgePad, 0f)
-            * sourceToDevice
-            * Matrix4x4.CreateTranslation(-left, -top, 0f);
         var part = padded.Clone(ctx => ctx.Transform(padded.Bounds, paddedToVisible, visible.Size, KnownResamplers.Triangle));
         pendingImageSources.Add(part);
-
-        canvas.Save(new DrawingOptions());
-        try
-        {
-            canvas.DrawImage(part, part.Bounds, visible);
-        }
-        finally
-        {
-            canvas.Restore();
-        }
+        DrawDevicePixels(canvas, part, part.Bounds, visible);
     }
 
     private Font ResolveFont(FontSpec spec, float size) => _fontSelector.Resolve(spec, size);
@@ -1922,7 +1934,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
             canvas.Clip(ClipOperation.Difference, BuildClipPath(shadow.Bounds, shadow.Radii));
             if (fast)
             {
-                DrawDeviceScaledShadow(canvas, shadowImage, sourceRect, new RectangleF(
+                DrawDevicePixels(canvas, shadowImage, sourceRect, new RectangleF(
                     (float)(geometry.Destination.X + current.E * rasterScale),
                     (float)(geometry.Destination.Y + current.F * rasterScale),
                     geometry.ImageWidth,
@@ -1959,15 +1971,12 @@ internal sealed partial class ImageSharpBackend : IDisposable
         Spread = shadow.Spread * scale,
     };
 
-    /// <summary>Blits a device-resolution shadow raster at a device-pixel
-    /// destination under an identity transform. Source and destination are the
-    /// same size, so the draw is a plain blit — no resampling pass runs.</summary>
-    private static void DrawDeviceScaledShadow(DrawingCanvas canvas, Image<Rgba32> shadowImage, Rectangle sourceRect, RectangleF deviceDest)
+    private static void DrawDevicePixels(DrawingCanvas canvas, Image<Rgba32> image, Rectangle sourceRect, RectangleF deviceDest)
     {
         canvas.Save(new DrawingOptions());
         try
         {
-            canvas.DrawImage(shadowImage, sourceRect, deviceDest);
+            canvas.DrawImage(image, sourceRect, deviceDest);
         }
         finally
         {
@@ -2015,7 +2024,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
             var shapeSmall = BuildRoundedRectPath(silhouetteSmall, ScaleRadii(grown, 1f / down));
             var small = new Image<Rgba32>(w, h, new Rgba32(0, 0, 0, 0));
             small.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shapeSmall)));
-            small.Mutate(ctx => ctx.GaussianBlur(sigma / down));
+            LayerBlur.GaussianBlur(small, sigma / down, BlurEdge.Clamp);
             small.Mutate(ctx => ctx.Resize(geometry.ImageWidth, geometry.ImageHeight));
             return small;
         }
@@ -2027,7 +2036,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
         shadowImage.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shape)));
         if (shadow.Blur > 0)
         {
-            shadowImage.Mutate(ctx => ctx.GaussianBlur(sigma));
+            LayerBlur.GaussianBlur(shadowImage, sigma, BlurEdge.Clamp);
         }
 
         return shadowImage;
@@ -2091,7 +2100,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
         var sourceRect = new Rectangle(0, 0, imgW, imgH);
         if (fast)
         {
-            DrawDeviceScaledShadow(canvas, shadowImage, sourceRect, new RectangleF(
+            DrawDevicePixels(canvas, shadowImage, sourceRect, new RectangleF(
                 (float)(scaled.Bounds.X + current.E * rasterScale - margin),
                 (float)(scaled.Bounds.Y + current.F * rasterScale - margin),
                 imgW,

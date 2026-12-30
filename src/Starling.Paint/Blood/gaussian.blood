@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace resample
+
+// Offsets select neighboring pixels on the first pass and rows on the second.
+// Keep the tap order and round each product before adding it to the sum.
+@export("starling_gaussian_f32")
+pub fn gaussian_row(input: [f32], offsets: [u32], weights: [f32], mut output: [f32]) -> i32 {
+    if output.len() % 64 != 0 || weights.len() != offsets.len() {
+        return 0
+    }
+    for block in 0u64..(output.len() / 64) {
+        let x = block * 64
+        let a = std.simd.f32x8.splat(0.0f32)
+        let b = a
+        let c = a
+        let d = a
+        let e = a
+        let f = a
+        let g = a
+        let h = a
+        for tap in 0u64..weights.len() {
+            let w = std.simd.f32x8.splat(weights[tap])
+            let i = x + offsets[tap].to_u64()
+            let pixels = input[i..i + 64]
+            a = std.simd.f32x8.add(a, std.simd.f32x8.mul(w, std.simd.f32x8.load_slice(pixels, 0)))
+            b = std.simd.f32x8.add(b, std.simd.f32x8.mul(w, std.simd.f32x8.load_slice(pixels, 8)))
+            c = std.simd.f32x8.add(c, std.simd.f32x8.mul(w, std.simd.f32x8.load_slice(pixels, 16)))
+            d = std.simd.f32x8.add(d, std.simd.f32x8.mul(w, std.simd.f32x8.load_slice(pixels, 24)))
+            e = std.simd.f32x8.add(e, std.simd.f32x8.mul(w, std.simd.f32x8.load_slice(pixels, 32)))
+            f = std.simd.f32x8.add(f, std.simd.f32x8.mul(w, std.simd.f32x8.load_slice(pixels, 40)))
+            g = std.simd.f32x8.add(g, std.simd.f32x8.mul(w, std.simd.f32x8.load_slice(pixels, 48)))
+            h = std.simd.f32x8.add(h, std.simd.f32x8.mul(w, std.simd.f32x8.load_slice(pixels, 56)))
+        }
+        std.simd.f32x8.store_slice(a, mut output, x)
+        std.simd.f32x8.store_slice(b, mut output, x + 8)
+        std.simd.f32x8.store_slice(c, mut output, x + 16)
+        std.simd.f32x8.store_slice(d, mut output, x + 24)
+        std.simd.f32x8.store_slice(e, mut output, x + 32)
+        std.simd.f32x8.store_slice(f, mut output, x + 40)
+        std.simd.f32x8.store_slice(g, mut output, x + 48)
+        std.simd.f32x8.store_slice(h, mut output, x + 56)
+    }
+    1
+}

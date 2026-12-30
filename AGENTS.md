@@ -25,9 +25,9 @@ Starling is an embeddable .NET web engine. Use [the roadmap](docs/roadmap.md) fo
 
 ## Native dependencies
 
-- Confine engine `[LibraryImport]` declarations to two places. `Starling.Codecs` owns platform image decoding. `WasmtimeNative.cs` in `Starling.Bindings` calls the libwasmtime C API for modules, instances, functions, tables, memories, tags and exceptions. Wasmtime.Dotnet's types for those abort the process on `exnref` and GC reference types, so Starling uses Wasmtime.Dotnet only for the engine, the store and one parameterless host function that takes a pending exception. Use `[LibraryImport]`, not `[DllImport]`.
+- Confine engine `[LibraryImport]` declarations to three places. `Starling.Codecs` owns platform image decoding. `BloodResampler.cs` in `Starling.Paint` calls only the optional Blood library for resampling and Gaussian blur. `WasmtimeNative.cs` in `Starling.Bindings` calls the libwasmtime C API for modules, instances, functions, tables, memories, tags and exceptions. Wasmtime.Dotnet's types for those abort the process on `exnref` and GC reference types, so Starling uses Wasmtime.Dotnet only for the engine, the store and one parameterless host function that takes a pending exception. Use `[LibraryImport]`, not `[DllImport]`.
 - Keep other engine modules free of direct P/Invoke. `Starling.Net` uses .NET HTTP and crypto APIs, with server certificates validated with platform trust.
-- `Starling.Paint` reaches native graphics code only through the ImageSharp WebGPU package, which loads wgpu-native for the opt-in backend. It is not a precedent for new interop.
+- Keep the Blood library free of calls to other programs and third-party native libraries. The opt-in ImageSharp WebGPU package loads wgpu-native. Neither path permits other native graphics calls.
 - Keep the engine independent of Aspire and telemetry-daemon host plumbing.
 
 ## C# rules

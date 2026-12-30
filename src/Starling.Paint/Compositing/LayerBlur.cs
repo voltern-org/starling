@@ -31,7 +31,7 @@ internal enum BlurEdge
 /// with three box passes per axis whose variance matches the Gaussian, and
 /// scale back up, so the cost no longer grows with the radius.
 /// </summary>
-internal static class LayerBlur
+internal static partial class LayerBlur
 {
     // At and above this deviation in device pixels the blur works on a
     // reduced copy. The image it produces is low-passed enough that the
@@ -84,8 +84,14 @@ internal static class LayerBlur
         }
     }
 
-    private static void GaussianBlur(Image<Rgba32> image, float sigma, BlurEdge edge)
+    internal static void GaussianBlur(Image<Rgba32> image, float sigma, BlurEdge edge)
     {
+#if STARLING_BLOOD
+        if (sigma > 0 && sigma < ReducedSigma && image.Frames.Count == 1 && TryBloodBlur(image, sigma, edge))
+        {
+            return;
+        }
+#endif
         if (edge == BlurEdge.Mirror)
         {
             image.Mutate(ctx => ctx.GaussianBlur(image.Bounds, sigma, BorderWrappingMode.Mirror, BorderWrappingMode.Mirror));

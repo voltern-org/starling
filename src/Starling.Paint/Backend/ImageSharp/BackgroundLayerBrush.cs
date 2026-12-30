@@ -143,6 +143,7 @@ internal sealed class BackgroundLayerBrush : Brush
         private readonly PixelBlender<TPixel> _blender;
         private readonly BackgroundTiling _tiling;
         private readonly TileSource _source;
+        private readonly bool _normalOver;
 
         // Device pixel to page CSS px, in double so that tiles deep in a long
         // page keep sub-pixel positions.
@@ -160,6 +161,8 @@ internal sealed class BackgroundLayerBrush : Brush
             _blender = PixelOperations<TPixel>.Instance.GetPixelBlender(options);
             _tiling = tiling;
             _source = source;
+            _normalOver = typeof(TPixel) == typeof(Rgba32) && options.ColorBlendingMode == PixelColorBlendingMode.Normal
+                && options.AlphaCompositionMode == PixelAlphaCompositionMode.SrcOver && options.BlendPercentage == 1f;
 
             double m11 = toDevice.M11, m12 = toDevice.M12, m21 = toDevice.M21, m22 = toDevice.M22;
             var det = (m11 * m22) - (m12 * m21);
@@ -182,16 +185,15 @@ internal sealed class BackgroundLayerBrush : Brush
                 return;
             }
 
-            var count = scanline.Length;
-            var overlays = workspace.GetOverlays(count);
-            var amounts = workspace.GetAmounts(count);
             if (_b == 0 && _c == 0 && _source.IsRaster)
             {
-                BlitRow(scanline, x, y, overlays, amounts);
-                _blender.Blend(Configuration, destinationRow, destinationRow, overlays, amounts);
+                BlitRow(destinationRow, scanline, x, y, workspace);
                 return;
             }
 
+            var count = scanline.Length;
+            var overlays = workspace.GetOverlays(count);
+            var amounts = workspace.GetAmounts(count);
             var px = x + 0.5;
             var py = y + 0.5;
             var u = (px * _a) + (py * _c) + _e;
@@ -213,30 +215,87 @@ internal sealed class BackgroundLayerBrush : Brush
                 amounts[i] = color.A == 0 ? 0 : coverage;
             }
 
-            _blender.Blend(Configuration, destinationRow, destinationRow, overlays, amounts);
+            _blender.Blend(Configuration, destinationRow, destinationRow, overlays, amounts, workspace.GetBlendScratch(count, 3));
         }
 
         // An axis-aligned row over a raster tile: the tile row is found once,
         // and the column steps through it, wrapping at each tile.
-        private void BlitRow(ReadOnlySpan<float> scanline, int x, int y, Span<TPixel> overlays, Span<float> amounts)
+        private void BlitRow(Span<TPixel> destination, ReadOnlySpan<float> scanline, int x, int y, BrushWorkspace<TPixel> workspace)
         {
             var count = scanline.Length;
             var tileX = _tiling.X;
             if (!TryLocal(((y + 0.5) * _d) + _f, _tiling.Y, out var ly))
             {
-                amounts[..count].Clear();
+                var empty = workspace.GetAmounts(count);
+                empty.Clear();
+                _blender.Blend(Configuration, destination, destination, workspace.GetOverlays(count), empty, workspace.GetBlendScratch(count, 3));
                 return;
             }
 
             var row = _source.Row(ly / _tiling.Y.Size);
-            var columns = row.Length / tileX.Size;
             var u = ((x + 0.5) * _a) + _e - tileX.Origin;
             if (tileX.Repeats)
             {
                 u -= Math.Floor(u / tileX.Step) * tileX.Step;
             }
 
-            for (var i = 0; i < count; i++)
+            if (!_normalOver || !TryMapColumns(u, row.Length, count, out var column))
+            {
+                var overlays = workspace.GetOverlays(count);
+                var amounts = workspace.GetAmounts(count);
+                SampleRow(row, u, scanline, overlays, amounts);
+                _blender.Blend(Configuration, destination, destination, overlays, amounts, workspace.GetBlendScratch(count, 3));
+                return;
+            }
+
+            var source = MemoryMarshal.Cast<Rgba32, TPixel>(row);
+            if (_source.IsOpaque && !MemoryMarshal.Cast<float, int>(scanline).ContainsAnyExcept(BitConverter.SingleToInt32Bits(1f)))
+            {
+                CopyTile(source, column, destination);
+                return;
+            }
+
+            if (count <= source.Length - column)
+            {
+                source = source.Slice(column, count);
+            }
+            else
+            {
+                var repeated = workspace.GetOverlays(count);
+                CopyTile(source, column, repeated);
+                source = repeated;
+            }
+
+            _blender.Blend(Configuration, destination, destination, source, scanline, workspace.GetBlendScratch(count, 3));
+        }
+
+        private bool TryMapColumns(double u, int columns, int count, out int column)
+        {
+            // A power-of-two step keeps half-pixel positions exact as the sampler advances.
+            var start = u / _a;
+            column = (int)start;
+            if (!double.IsPow2(_a) || start < 0 || start >= columns || (start != column && start != column + 0.5))
+            {
+                return false;
+            }
+
+            var tile = _tiling.X;
+            var width = tile.Size / _a;
+            var fits = count <= columns - column;
+            if (width == columns)
+            {
+                return fits || (tile.Repeats && tile.Step == tile.Size);
+            }
+
+            // Rounding the width preserves the column at each pixel center until the first wrap.
+            return fits && start == column + 0.5 && Math.Abs(width - columns) < 0.5;
+        }
+
+        private void SampleRow(ReadOnlySpan<Rgba32> row, double u, ReadOnlySpan<float> scanline, Span<TPixel> overlays, Span<float> amounts)
+        {
+            var tileX = _tiling.X;
+            var columns = row.Length / tileX.Size;
+            for (var i = 0; i < scanline.Length; i++)
             {
                 var coverage = scanline[i];
                 if (coverage <= 0 || u < 0 || u >= tileX.Size)
@@ -256,6 +315,25 @@ internal sealed class BackgroundLayerBrush : Brush
                 {
                     u -= Math.Floor(u / tileX.Step) * tileX.Step;
                 }
+            }
+        }
+
+        private static void CopyTile(ReadOnlySpan<TPixel> source, int column, Span<TPixel> destination)
+        {
+            var first = Math.Min(source.Length - column, destination.Length);
+            source.Slice(column, first).CopyTo(destination);
+            if (first == destination.Length)
+            {
+                return;
+            }
+
+            var next = Math.Min(column, destination.Length - first);
+            source[..next].CopyTo(destination[first..]);
+            for (var filled = first + next; filled < destination.Length;)
+            {
+                var length = Math.Min(filled, destination.Length - filled);
+                destination[..length].CopyTo(destination[filled..]);
+                filled += length;
             }
         }
 
@@ -288,6 +366,8 @@ internal sealed class TileSource
         _height = height;
         _shader = shader;
         _shaderArea = shaderArea;
+        IsOpaque = pixels is not null && BitConverter.IsLittleEndian
+            && !MemoryMarshal.Cast<Rgba32, uint>(pixels).ContainsAnyInRange(0u, 0xfeffffffu);
     }
 
     public static TileSource Empty { get; } = new(null, 0, 0, null, default);
@@ -307,6 +387,8 @@ internal sealed class TileSource
 
     /// <summary>Whether the tile is a raster, so <see cref="Row"/> applies.</summary>
     public bool IsRaster => _pixels is not null;
+
+    public bool IsOpaque { get; }
 
     /// <summary>The raster row at fraction <paramref name="fy"/> (0..1) of the tile.</summary>
     public ReadOnlySpan<Rgba32> Row(double fy)

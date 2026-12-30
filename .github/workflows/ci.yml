@@ -45,25 +45,16 @@ jobs:
       - name: dotnet format
         run: dotnet format --verify-no-changes
       - name: interop seam policy — confine native interop
-        # Native LibraryImport is confined to Starling.Codecs (image decode),
-        # which the list omits, and to WasmtimeNative.cs in Starling.Bindings
-        # (the libwasmtime C API), which the grep excludes. Every other engine
-        # project stays P/Invoke-free. CPU paint uses managed ImageSharp.Drawing.
+        # Only image decoding, Wasmtime and the optional Blood filters use native calls.
         run: |
           status=0
-          grep -rn --include='*.cs' --exclude='WasmtimeNative.cs' 'DllImport\|LibraryImport' \
-              src/Starling.Common/   \
-              src/Starling.Url/      \
-              src/Starling.Net/      \
-              src/Starling.Html/     \
-              src/Starling.Dom/      \
-              src/Starling.Css/      \
-              src/Starling.Layout/   \
-              src/Starling.Paint/    \
-              src/Starling.Ui/       \
-              src/Starling.Js/       \
-              src/Starling.Js.Hosting/    \
-              src/Starling.Bindings/ \
-              src/Starling.Engine/ || status=$?
+          git grep -n 'DllImport\|LibraryImport' -- \
+              'src/Starling.Common/*.cs' 'src/Starling.Url/*.cs' 'src/Starling.Net/*.cs' \
+              'src/Starling.Html/*.cs' 'src/Starling.Dom/*.cs' 'src/Starling.Css/*.cs' \
+              'src/Starling.Layout/*.cs' 'src/Starling.Paint/*.cs' 'src/Starling.Ui/*.cs' \
+              'src/Starling.Js/*.cs' 'src/Starling.Js.Hosting/*.cs' \
+              'src/Starling.Bindings/*.cs' 'src/Starling.Engine/*.cs' \
+              ':(exclude)src/Starling.Bindings/WasmtimeNative.cs' \
+              ':(exclude)src/Starling.Paint/Backend/ImageSharp/BloodResampler.cs' || status=$?
           # Only exit 1 means grep completed without a match.
           test "$status" -eq 1

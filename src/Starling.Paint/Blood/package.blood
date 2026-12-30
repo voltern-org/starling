@@ -1,0 +1,5 @@
+Package {
+    name: "resample"
+    toolchain: "0.0.28"
+    ffi: Ffi { symbols: ["starling_triangle_f32", "starling_gaussian_f32"] }
+}

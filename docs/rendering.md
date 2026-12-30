@@ -8,6 +8,36 @@ Your app can display a page in a window, draw it on a game object or save an ima
 
 The Metal example ran on Apple’s virtual GPU. The [Windows x64 example](../samples/VelloGpu/README.md#build-and-consume-windows-x64-assets) ran under Wine with software Vulkan. Verify native Windows and physical Vulkan devices separately.
 
+## Build with Blood resampling and blur on Linux x64
+
+Starling crops oversized images and layers directly for whole-pixel shifts at 1:1 scale.
+For other axis-aligned draws, source builds can use Blood to sample the visible area.
+The filter reads up to four pixels per output pixel. ImageSharp handles rotation,
+perspective, large reductions and samples outside the padded image.
+Starling also uses ImageSharp if the library fails to load.
+
+Blood runs both passes of the exact Gaussian blur when the standard deviation
+is below 8 device pixels. Each tile reuses matching rows within that blur.
+Repeated patterns benefit more than photos. Larger layer blurs still use the
+reduced image and three box passes.
+
+Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and Clang 16 or later.
+From the repository root, build the library for the host and pass its absolute path to the app build:
+
+```sh
+mkdir -p artifacts
+lib="$PWD/artifacts/libstarling_resample.so"
+(cd src/Starling.Paint/Blood && BLOOD_CPU=generic blood build resample --release --emit cdylib -o "$lib")
+dotnet publish src/Starling.Headless -c Release -p:PublishAot=false -p:StarlingBloodLibrary="$lib" -o artifacts/headless
+```
+
+For hosts that support x86-64-v3, use `BLOOD_CPU=x86-64-v3` for wider vector operations.
+Keep `generic` when the app must also run on older processors.
+
+The publish step copies the library beside the app. The library uses the system C runtime.
+It runs no other programs and needs no Blood compiler at runtime.
+Omit `StarlingBloodLibrary` to build with ImageSharp alone.
+
 ## Choose how the host receives frames
 
 Set `RenderOptions.Rendering` before constructing `PageSession` to supply bitmap, text and canvas factories.

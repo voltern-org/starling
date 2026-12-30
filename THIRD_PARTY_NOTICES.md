@@ -6,6 +6,11 @@ states a different license.
 This file tracks third-party code, data, and assets that ship in this repo or
 are required by the current build.
 
+## Blood runtime
+
+The optional resampling and blur library includes runtime code from [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28).
+The build copies its [MIT license](src/Starling.Paint/Blood/Blood-LICENSE.txt) beside the library.
+
 ## WHATWG Encoding indexes
 
 Starling.Common embeds the unmodified [Encoding Standard indexes](https://encoding.spec.whatwg.org/indexes.json)

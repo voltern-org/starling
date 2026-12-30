@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace resample
+
+// Keep both weights separate to match the reference sampler's rounding order.
+@inline(always)
+fn weighted_pixel(row: [f32], at: u64, wx: f32, wy: f32) -> simd<f32, 4> {
+    let premul = std.simd.f32x4.load_slice(row, at)
+    let horizontal = std.simd.f32x4.mul(premul, std.simd.f32x4.splat(wx))
+    std.simd.f32x4.mul(horizontal, std.simd.f32x4.splat(wy))
+}
+
+@export("starling_triangle_f32")
+pub fn triangle_row(top: [f32], bottom: [f32], mut output: [f32], columns: [f32], fy: f32) -> i32 {
+    for x in 0u64..columns.len() {
+        let px = columns[x]
+        let left = px.to_i32()
+        let fx = px - left.to_f32()
+        let i = left.to_u64() * 4
+        let sum = weighted_pixel(top, i, 1.0f32 - fx, 1.0f32 - fy)
+        if fx > 0.0f32 {
+            sum = std.simd.f32x4.add(sum, weighted_pixel(top, i + 4, fx, 1.0f32 - fy))
+        }
+        if fy > 0.0f32 {
+            sum = std.simd.f32x4.add(sum, weighted_pixel(bottom, i, 1.0f32 - fx, fy))
+            if fx > 0.0f32 {
+                sum = std.simd.f32x4.add(sum, weighted_pixel(bottom, i + 4, fx, fy))
+            }
+        }
+        std.simd.f32x4.store_slice(sum, mut output, x * 4)
+    }
+    1
+}

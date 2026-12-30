@@ -2,6 +2,14 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(StarlingBloodLibrary)' != ''">
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);STARLING_BLOOD</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(StarlingBloodLibrary)' != ''">
+    <None Include="$(StarlingBloodLibrary)" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Blood/Blood-LICENSE.txt" TargetPath="Blood-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Starling.Paint.Tests" />
     <InternalsVisibleTo Include="Starling.Paint.NeutralStub" />
