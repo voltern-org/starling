@@ -76,7 +76,7 @@ internal static class DocumentFontUses
         }
 
         var generatesBoxes = canHaveInlineBoxes && (display == "contents" ||
-            (BoxTreeBuilder.ReplacedTag(element) is null && !BoxTreeBuilder.ShowsControlLabel(element)));
+            (BoxTreeBuilder.ReplacedTag(element) is null && !BoxTreeBuilder.ReplacesControlChildren(element)));
         var childParent = display == "contents" ? parentBox : computed;
         foreach (var child in FlatTree.Children(element))
         {

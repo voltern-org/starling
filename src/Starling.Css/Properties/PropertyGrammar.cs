@@ -656,7 +656,7 @@ internal static class PropertyGrammar
         CssTokenValue { Token: var token } => IsNumericToken(type, token),
         CssFunction query when AnchorQueries.IsQuery(query.Name) => type.Name is "length" or "length-percentage"
             && ParsesAs(query, static value => value is CssAnchor or CssAnchorSize),
-        CssFunction function when IsMathFunction(function.Name) => AcceptsCalcType(type.Name, CalcType(function)),
+        CssFunction function when IsMathFunction(function.Name) => AcceptsCalcType(type.Name, CalcType(function, type.Name)),
         _ => false,
     };
 
@@ -713,11 +713,11 @@ internal static class PropertyGrammar
     private static bool IsMathFunction(string name)
         => CssValueParser.IsMathFunction(name.ToLowerInvariant());
 
-    private static NumericType CalcType(CssFunction function)
+    private static NumericType CalcType(CssFunction function, string slot)
     {
         try
         {
-            return CalcEvaluator.ParseFunctionNode(function.Name, function.Values).Type;
+            return CalcEvaluator.FunctionType(function, slot == "length-percentage");
         }
         catch (FormatException)
         {

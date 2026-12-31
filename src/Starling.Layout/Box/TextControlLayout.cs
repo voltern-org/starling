@@ -33,6 +33,20 @@ public sealed class TextControlLayout
     /// <summary>True when the run draws the placeholder, whose fragments cover no value offsets.</summary>
     public bool ShowsPlaceholder { get; }
 
+    // A blockified control can wrap its value in an anonymous block.
+    internal (double Left, double Top) RunOrigin(Box control)
+    {
+        var left = 0d;
+        var top = 0d;
+        for (var box = Text.Parent; box is not null && !ReferenceEquals(box, control); box = box.Parent)
+        {
+            left += box.Frame.X + box.Border.Left + box.Padding.Left;
+            top += box.Frame.Y + box.Border.Top + box.Padding.Top;
+        }
+
+        return (left, top);
+    }
+
     /// <summary>The value offsets [Start, End) that fragment <paramref name="index"/> of
     /// <see cref="Text"/> draws.</summary>
     public (int Start, int End) FragmentRange(int index) => (_fragmentStarts[index], _fragmentEnds[index]);

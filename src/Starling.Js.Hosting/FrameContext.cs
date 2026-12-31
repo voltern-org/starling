@@ -16,9 +16,11 @@ public sealed class FrameContext
         Frame = frame ?? throw new ArgumentNullException(nameof(frame));
         TargetName = frame.GetAttribute("name") ?? "";
         Document = BuildBlankDocument();
+        Document.IsInitialAboutBlank = true;
         Document.ApplySandboxingFlags(sandboxingFlags);
         Document.InitializeVisibilityState(frame.OwnerDocument?.VisibilityState ?? DocumentVisibilityState.Visible);
         DocumentUrl = "about:blank";
+        History.Navigate(DocumentUrl, new DocumentRequest.Host());
         Document.SetUrl(AboutBlank, frame.OwnerDocument?.BaseUrl);
         Containers.AddOrUpdate(Document, this);
         HtmlFocus.SetContainer(Document, frame);
@@ -53,10 +55,10 @@ public sealed class FrameContext
     public bool AttributesProcessed { get; set; }
 
     /// <summary>True until the frame shows a document other than its initial about:blank.</summary>
-    public bool ShowsInitialDocument
-    {
-        get; private set;
-    } = true;
+    public bool ShowsInitialDocument => Document.IsInitialAboutBlank;
+
+    /// <summary>The history of this child navigable, shared by the active window.</summary>
+    public SessionHistory History { get; private set; } = new(SessionHistory.DefaultMaxEntries);
 
     public static bool IsFrameElement(Element element) => element.LocalName.Equals("iframe", StringComparison.OrdinalIgnoreCase)
         || element.LocalName.Equals("frame", StringComparison.OrdinalIgnoreCase);
@@ -66,7 +68,12 @@ public sealed class FrameContext
     /// is the document's origin when it is opaque whatever the URL, as for an error document; null when
     /// the URL, or the container for about:blank and about:srcdoc, gives the origin.</summary>
     /// <exception cref="ArgumentException"><paramref name="opaqueOrigin"/> is not opaque.</exception>
-    public void Replace(Document document, string url, SandboxingFlagSet sandboxingFlags, Url.Origin? opaqueOrigin)
+    public void Replace(Document document, string url, SandboxingFlagSet sandboxingFlags, Url.Origin? opaqueOrigin) =>
+        Replace(document, url, sandboxingFlags, opaqueOrigin, null);
+
+    /// <summary>Commit a document with the history prepared by its navigation.
+    /// A frame attribute change creates an entry when the response arrives.</summary>
+    public void Replace(Document document, string url, SandboxingFlagSet sandboxingFlags, Url.Origin? opaqueOrigin, SessionHistory? pending)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
@@ -75,6 +82,22 @@ public sealed class FrameContext
             throw new ArgumentException("The origin is not opaque.", nameof(opaqueOrigin));
         }
 
+        if (pending is null)
+        {
+            pending = History.Fork();
+            var plan = HtmlNavigation.Plan(History.Reload(), url,
+                Document.ReadyState == DocumentReadyState.Complete ? NavigationHistoryBehavior.Auto : NavigationHistoryBehavior.Replace,
+                ShowsInitialDocument);
+            _ = plan.Replace
+                ? pending.Replace(url, new DocumentRequest.Host())
+                : pending.Navigate(url, new DocumentRequest.Host());
+        }
+        else if (pending.Current != url)
+        {
+            pending.Redirect(url, pending.CurrentEntry.Request);
+        }
+
+        History = pending;
         OpaqueOrigin = opaqueOrigin;
         document.ApplySandboxingFlags(sandboxingFlags);
         document.InitializeVisibilityState(Frame.OwnerDocument?.VisibilityState ?? DocumentVisibilityState.Visible);
@@ -82,7 +105,6 @@ public sealed class FrameContext
         document.SetUrl(Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : AboutBlank, Frame.OwnerDocument?.BaseUrl);
         Document = document;
         DocumentUrl = url;
-        ShowsInitialDocument = false;
         Containers.AddOrUpdate(document, this);
         HtmlFocus.SetContainer(document, Frame);
     }

@@ -119,8 +119,18 @@ public sealed class CssomStyleSheet : IStyleSheet
     }
 
     /// <summary>The <c>&lt;style&gt;</c> or <c>&lt;link&gt;</c> element of the
-    /// sheet, or null for a constructed sheet.</summary>
-    public Element? OwnerNode { get; }
+    /// sheet, or null after removal or for a constructed sheet.</summary>
+    public Element? OwnerNode { get; private set; }
+
+    internal void DetachOwner()
+    {
+        if (_cascade is { OwnerNode: not null })
+        {
+            _cascade = _cascade with { OwnerNode = null };
+        }
+        OwnerNode = null;
+        _setName = null;
+    }
 
     /// <summary>The document a constructed sheet was made for, or null when
     /// the sheet was not constructed.</summary>

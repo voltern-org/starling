@@ -1254,6 +1254,12 @@ public sealed partial class PageSession : IAsyncDisposable
         for (var count = 0; _scriptNavigation is { } request; count++)
         {
             _scriptNavigation = null;
+            if (request.IsCanceled)
+            {
+                request.Complete(null);
+                continue;
+            }
+
             followed = true;
             if (count == MaxPageNavigationsPerCall)
             {

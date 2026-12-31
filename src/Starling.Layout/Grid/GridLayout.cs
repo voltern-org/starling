@@ -483,9 +483,9 @@ internal sealed partial class GridLayout
             }
             else
             {
-                // A replaced item or text input has no soft wrap opportunity.
+                // A replaced item, text input or slider has no soft wrap opportunity.
                 // Its fit-content size cannot fall below its intrinsic width.
-                inline[i] = item is ImageBox || Inline.InlineLayout.IsTextEntryInput(item.Element)
+                inline[i] = item is ImageBox || Inline.InlineLayout.IsTextEntryInput(item.Element) || Inline.InlineLayout.IsRangeInput(item.Element)
                     ? maxContentW[i] : Math.Min(maxContentW[i], availInline);
                 effJ[i] = NonStretch(jAlign[i]);
             }

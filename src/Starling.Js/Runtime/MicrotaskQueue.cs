@@ -43,7 +43,26 @@ public sealed class MicrotaskQueue
     // takes the lock only around TryDequeue, releasing it while the job runs
     // so jobs can recursively enqueue without deadlocking.
     private readonly object _lock = new();
-    private readonly Queue<Action> _queue = new();
+    private readonly Queue<Job> _queue = new();
+    private sealed record Destination(MicrotaskQueue Queue, JsRuntime Runtime);
+    private Destination? _destination;
+
+    // Forwarding a job to the page must keep the frame's execution context
+    // and exception reporter, even if the frame is removed before the drain.
+    private readonly record struct Job(Action Callback, JsRuntime? Runtime)
+    {
+        public void Run()
+        {
+            if (Runtime is null)
+            {
+                Callback();
+            }
+            else
+            {
+                Runtime.RunMicrotask(Callback);
+            }
+        }
+    }
     private Action<Action>? _hostScheduler;
     private bool _draining;
     private TaskCompletionSource? _jobQueued;
@@ -88,12 +107,19 @@ public sealed class MicrotaskQueue
     public void Enqueue(Action job)
     {
         ArgumentNullException.ThrowIfNull(job);
+        EnqueueJob(new Job(job, null));
+    }
+
+    private void EnqueueJob(Job job)
+    {
+        Destination? destination;
         Action<Action>? scheduler;
         TaskCompletionSource? waiter = null;
         lock (_lock)
         {
             scheduler = _hostScheduler;
-            if (scheduler is null)
+            destination = _destination;
+            if (scheduler is null && destination is null)
             {
                 _queue.Enqueue(job);
                 waiter = _jobQueued;
@@ -101,14 +127,27 @@ public sealed class MicrotaskQueue
             }
         }
 
-        if (scheduler is null)
+        if (scheduler is not null)
+        {
+            scheduler(job.Runtime is null ? job.Callback : job.Run);
+        }
+        else if (destination is not null)
+        {
+            destination.Queue.EnqueueJob(new Job(job.Callback, job.Runtime ?? destination.Runtime));
+        }
+        else
         {
             waiter?.TrySetResult();
             Enqueued?.Invoke();
-            return;
         }
+    }
 
-        scheduler(job);
+    internal void ShareWith(MicrotaskQueue? queue, JsRuntime runtime)
+    {
+        lock (_lock)
+        {
+            _destination = queue is null ? null : new Destination(queue, runtime);
+        }
     }
 
     /// <summary>The most jobs one <see cref="DrainAll"/> runs, or null for
@@ -150,7 +189,7 @@ public sealed class MicrotaskQueue
         var limit = CheckpointJobLimit;
         for (var ran = 0; limit is not { } max || ran < max; ran++)
         {
-            Action? job;
+            Job job;
             lock (_lock)
             {
                 if (_hostScheduler is not null)
@@ -166,11 +205,11 @@ public sealed class MicrotaskQueue
 
             try
             {
-                job();
+                job.Run();
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                UncaughtHandler(ex);
+                (job.Runtime?.Realm.Microtasks ?? this).UncaughtHandler(ex);
             }
         }
     }

@@ -225,7 +225,7 @@ public sealed partial class RenderPlan
             BackgroundTileImage.CrossFade fade => new BackgroundTileImage.CrossFade(FreezeParts(fade.Parts)),
             BackgroundTileImage.Gradient gradient => new BackgroundTileImage.Gradient(
                 gradient.Value with { Stops = gradient.Value.Stops.ToImmutableArray() }),
-            BackgroundTileImage.Raster raster => new BackgroundTileImage.Raster(Retain(raster.Source)),
+            BackgroundTileImage.Raster raster => raster with { Source = Retain(raster.Source) },
             BackgroundTileImage.Vector { Source: SvgImage svg } => new BackgroundTileImage.Vector(Retain(svg)),
             _ => image,
         };

@@ -432,6 +432,12 @@ public sealed class BrowserSession : IDisposable
         {
             var request = _scriptNavigation;
             _scriptNavigation = null;
+            if (request is { IsCanceled: true })
+            {
+                request.Complete(null);
+                return null;
+            }
+
             return request;
         }
     }

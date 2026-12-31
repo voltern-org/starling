@@ -113,3 +113,115 @@ pub fn canvas_language(language: [u16], rows: [u16]) -> i32 {
     }
     best
 }
+
+// HTML canvas TextMetrics. Font size and size-adjust precede the units
+// per em, ascender and descender. NaN means no metric override or BASE
+// coordinate. BASE coordinates are relative to the roman baseline.
+@export("starling_canvas_baselines_f64")
+pub fn canvas_baselines(data: [f64], mut result: [f64]) -> i32 {
+    if data.len() != 10 || result.len() != 6 {
+        return 0
+    }
+    for i in 0u64..10u64 {
+        if !std.f64.is_finite(data[i]) && !(i >= 5 && std.f64.is_nan(data[i])) {
+            return 0
+        }
+    }
+    let size = data[0]
+    let adjusted = data[1]
+    if size < 0.0 || adjusted < 0.0 || data[2] <= 0.0 || data[5] < 0.0 || data[6] < 0.0 {
+        return 0
+    }
+    let scale = adjusted / data[2]
+    let ascent = if std.f64.is_nan(data[5]) { data[3] * scale } else { adjusted * data[5] }
+    let descent = if std.f64.is_nan(data[6]) { std.f64.abs(data[4]) * scale } else { adjusted * data[6] }
+    let height = ascent + descent
+    let above = if height > 0.0 { size * ascent / height } else { size }
+    let roman = if std.f64.is_nan(data[7]) { 0.0 } else { data[7] }
+    let hanging = if std.f64.is_nan(data[8]) { ascent * 0.8 } else { (data[8] - roman) * scale }
+    let ideographic = if std.f64.is_nan(data[9]) { descent } else { (roman - data[9]) * scale }
+    if !std.f64.is_finite(height) || !std.f64.is_finite(above) || !std.f64.is_finite(size - above) ||
+            !std.f64.is_finite(hanging) || !std.f64.is_finite(ideographic) {
+        return 0
+    }
+    result[0] = ascent
+    result[1] = descent
+    result[2] = above
+    result[3] = size - above
+    result[4] = hanging
+    result[5] = ideographic
+    1
+}
+
+fn canvas_base_u16(table: [u8], position: u64) -> u64 {
+    table[position].to_u64() * 256 + table[position + 1].to_u64()
+}
+
+fn canvas_base_tag(table: [u8], position: u64) -> u64 {
+    canvas_base_u16(table, position) * 65536 + canvas_base_u16(table, position + 2)
+}
+
+// OpenType BASE horizontal axis. Use DFLT, then latn, then the first
+// script. The design coordinates in formats 2 and 3 precede optional
+// contour-point or device refinements. Canvas measures in CSS pixels.
+@export("starling_canvas_font_table_u8")
+pub fn canvas_font_table(table: [u8], mut result: [f64]) -> i32 {
+    let length = table.len()
+    if result.len() != 3 || length < 8 || canvas_base_u16(table, 0) != 1 {
+        return 0
+    }
+    let minor = canvas_base_u16(table, 2)
+    let axis = canvas_base_u16(table, 4)
+    if minor > 1 || axis < 8 + 4 * minor || axis + 4 > length {
+        return 0
+    }
+    let tags = axis + canvas_base_u16(table, axis)
+    let scripts = axis + canvas_base_u16(table, axis + 2)
+    if tags < axis + 4 || scripts < axis + 4 || tags + 2 > length || scripts + 2 > length {
+        return 0
+    }
+    let count = canvas_base_u16(table, tags)
+    let records = canvas_base_u16(table, scripts)
+    if count == 0 || records == 0 || tags + 2 + 4 * count > length || scripts + 2 + 6 * records > length {
+        return 0
+    }
+
+    let chosen = scripts + 2
+    for i in 0u64..records {
+        let at = scripts + 2 + 6 * i
+        let tag = canvas_base_tag(table, at)
+        if tag == 1145457748 { // DFLT
+            chosen = at
+            break
+        }
+        if tag == 1818326126 { chosen = at } // latn
+    }
+    let script = scripts + canvas_base_u16(table, chosen + 4)
+    if script < scripts + 2 + 6 * records || script + 6 > length { return 0 }
+    let values = script + canvas_base_u16(table, script)
+    if values < script + 6 + 6 * canvas_base_u16(table, script + 4) || values + 4 + 2 * count > length ||
+            canvas_base_u16(table, values) >= count || canvas_base_u16(table, values + 2) != count {
+        return 0
+    }
+    let roman = std.f64.NAN
+    let hanging = std.f64.NAN
+    let ideographic = std.f64.NAN
+    for i in 0u64..count {
+        let base = values + canvas_base_u16(table, values + 4 + 2 * i)
+        if base < values + 4 + 2 * count || base + 4 > length { return 0 }
+        let format = canvas_base_u16(table, base)
+        if format < 1 || format > 3 || (format == 2 && base + 8 > length) || (format == 3 && base + 6 > length) {
+            return 0
+        }
+        let coordinate = canvas_base_u16(table, base + 2).to_f64()
+        if coordinate >= 32768.0 { coordinate -= 65536.0 }
+        let tag = canvas_base_tag(table, tags + 2 + 4 * i)
+        if tag == 1919905134 { roman = coordinate } // romn
+        if tag == 1751215719 { hanging = coordinate } // hang
+        if tag == 1768187247 { ideographic = coordinate } // ideo
+    }
+    result[0] = roman
+    result[1] = hanging
+    result[2] = ideographic
+    1
+}

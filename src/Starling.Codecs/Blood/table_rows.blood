@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Tables 3 §3.10. Each triple is minimum height, requested fraction
+// and whether the track has a specified height. Spacing is already removed.
+// Modes 1, 2 and 3 distribute among rows, row groups and spanning rows.
+@export("starling_table_rows_f64")
+pub fn table_rows(mut data: [f64], available: f64, mode: i32) -> i32 {
+    if data.len() == 0 || data.len() % 3 != 0 || !std.f64.is_finite(available)
+        || available < 0.0 || mode < 1 || mode > 3 {
+        return 0
+    }
+
+    let base = 0.0
+    let demand = 0.0
+    let remaining = 1.0
+    let priority: i32 = 0
+    let i = 0u64
+    while i < data.len() {
+        let minimum = data[i]
+        let percentage = data[i + 1]
+        let constrained = data[i + 2]
+        if !std.f64.is_finite(minimum) || minimum < 0.0
+            || !std.f64.is_finite(percentage) || percentage < 0.0
+            || (constrained != 0.0 && constrained != 1.0) {
+            return 0
+        }
+        base += minimum
+        let fraction = if mode == 3 { 0.0 } else { std.f64.min(remaining, percentage) }
+        if mode == 1 {
+            remaining -= fraction
+        }
+        demand += std.f64.max(0.0, available * fraction - minimum)
+        let rank = table_row_rank(percentage, constrained, mode)
+        if rank > priority {
+            priority = rank
+        }
+        i += 3
+    }
+    if !std.f64.is_finite(base) || !std.f64.is_finite(demand) {
+        return 0
+    }
+    if available <= base {
+        return 1
+    }
+    if mode == 3 && base == 0.0 {
+        data[data.len() - 3] = available
+        return 1
+    }
+
+    // Interpolate between the base and reference sizes when the percentage
+    // claims exceed the remaining room. Never shrink a row below its minimum.
+    let room = available - base
+    let ratio = if demand > room { room / demand } else { 1.0 }
+    let weight = 0.0
+    let count: f64 = 0.0
+    remaining = 1.0
+    i = 0
+    while i < data.len() {
+        let percentage = data[i + 1]
+        let fraction = if mode == 3 { 0.0 } else { std.f64.min(remaining, percentage) }
+        if mode == 1 {
+            remaining -= fraction
+        }
+        data[i] += std.f64.max(0.0, available * fraction - data[i]) * ratio
+        if table_row_rank(percentage, data[i + 2], mode) == priority {
+            weight += data[i]
+            count += 1.0
+        }
+        i += 3
+    }
+
+    // Prefer automatic tracks. Use content heights as weights unless all
+    // recipients are empty, in which case the shares are equal.
+    let extra = room - demand
+    if extra > 0.0 {
+        i = 0
+        while i < data.len() {
+            if table_row_rank(data[i + 1], data[i + 2], mode) == priority {
+                let share = if weight > 0.0 { data[i] / weight } else { 1.0 / count }
+                data[i] += extra * share
+            }
+            i += 3
+        }
+    }
+    1
+}
+
+fn table_row_rank(percentage: f64, constrained: f64, mode: i32) -> i32 {
+    if mode == 3 {
+        return 0
+    }
+    if constrained == 0.0 {
+        return 2
+    }
+    if mode == 2 && percentage == 0.0 {
+        return 1
+    }
+    0
+}

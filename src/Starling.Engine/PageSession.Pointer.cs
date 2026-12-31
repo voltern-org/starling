@@ -4,9 +4,7 @@ using Starling.Common;
 using Starling.Css.Cascade;
 using Starling.Css.Selectors;
 using Starling.Dom;
-using Starling.Bindings;
 using Starling.Dom.Events;
-using Starling.Js.Hosting;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Paint.Svg;
@@ -409,76 +407,14 @@ public sealed partial class PageSession
     private Element? HitTarget(double x, double y)
     {
         var hit = InlineSvgHitTest.Target(Hit(x, y).Box, x, y, PaintStyle, RequirePage().ScrollState);
-        ILayoutHost? host = RequirePage().Scripting?.LayoutHost;
-        for (var depth = 0; hit is not null && host is not null && depth < MaxFrameHitDepth; depth++)
-        {
-            if (FrameContent(host, hit, x, y) is not { Inside: true } frame || frame.Layout.HitTest(frame.X, frame.Y) is not { } inner)
-            {
-                break;
-            }
-
-            (hit, host, x, y) = (inner, frame.Layout, frame.X, frame.Y);
-        }
-
-        return hit;
+        return FrameHitTesting.Descend(RequirePage().Scripting?.LayoutHost, hit, x, y);
     }
 
-    // Matches the frame nesting cap of the engine's frame layouts.
-    private const int MaxFrameHitDepth = 8;
-
-    // A page viewport point in the viewport of a document that HitTarget returns elements of. The point itself for
-    // the page's document, or for one that no laid-out frame shows.
-    private (double X, double Y) DocumentPoint(Document document, double x, double y) =>
-        PointIn(document, x, y, 0) is { } placed ? (placed.X, placed.Y) : (x, y);
+    private (double X, double Y) DocumentPoint(Document document, double x, double y)
+        => FrameHitTesting.DocumentPoint(RequirePage(), document, x, y);
 
     private (double X, double Y, double Width, double Height)? FrameContentPoint(Element element, double x, double y)
-    {
-        if (element.OwnerDocument is not { } document || PointIn(document, x, y, 0) is not { } placed
-            || !placed.Layout.TryGetBoxSizes(element, out var sizes)
-            || !placed.Layout.TryConvertPoint(document, QuadBox.Border, element, QuadBox.Content, placed.X, placed.Y, out var point))
-        {
-            return null;
-        }
-
-        return (point.X, point.Y, sizes.ContentWidth, sizes.ContentHeight);
-    }
-
-    private (ILayoutHost Layout, double X, double Y)? PointIn(Document document, double x, double y, int depth)
-    {
-        var page = RequirePage();
-        if (ReferenceEquals(document, page.Document))
-        {
-            return page.Scripting?.LayoutHost is { } host ? (host, x, y) : null;
-        }
-
-        if (depth >= MaxFrameHitDepth || FrameContext.FrameOf(document) is not { OwnerDocument: { } container } frameElement
-            || PointIn(container, x, y, depth + 1) is not { } parent
-            || FrameContent(parent.Layout, frameElement, parent.X, parent.Y) is not { } frame || !ReferenceEquals(frame.Document, document))
-        {
-            return null;
-        }
-
-        return (frame.Layout, frame.X, frame.Y);
-    }
-
-    // The document a frame element shows, its layout, and the viewport point (x, y) of the layout that holds the
-    // element mapped back through the element's transforms into its content box. Inside is false for a point outside
-    // that content box, which a captured pointer can still report.
-    private static (Document Document, ILayoutHost Layout, double X, double Y, bool Inside)? FrameContent(
-        ILayoutHost host, Element element, double x, double y)
-    {
-        if (!IFrameBinding.IsFrameElement(element) || HtmlDialog.IsInert(element) || IFrameBinding.TryGetContext(element) is not { } context
-            || host.ForFrame(element, context.Document) is not { } layout || element.OwnerDocument is not { } owner
-            || !host.TryGetBoxSizes(element, out var sizes)
-            || !host.TryConvertPoint(owner, QuadBox.Border, element, QuadBox.Content, x, y, out var point)
-            || !double.IsFinite(point.X) || !double.IsFinite(point.Y))
-        {
-            return null;
-        }
-
-        var inside = point.X >= 0 && point.Y >= 0 && point.X < sizes.ContentWidth && point.Y < sizes.ContentHeight;
-        return (context.Document, layout, point.X, point.Y, inside);
-    }
+        => FrameHitTesting.FrameContentPoint(RequirePage(), element, x, y);
 }
 
 /// <summary>A mouse button, numbered as the DOM <c>MouseEvent.button</c> value.</summary>

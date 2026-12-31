@@ -929,7 +929,7 @@ public sealed class LayoutSession
     // control's label or placeholder, or a top-layer element and its backdrop.
     private static bool HoldsRuleDerivedBoxes(Element element, Box.Box box)
     {
-        if (box.FirstTextRules is not null || box.InTopLayer || element.LocalName == "input" || BoxTreeBuilder.ShowsControlLabel(element))
+        if (box.FirstTextRules is not null || box.InTopLayer || element.LocalName == "input" || BoxTreeBuilder.ReplacesControlChildren(element))
         {
             return true;
         }

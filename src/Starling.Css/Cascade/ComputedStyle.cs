@@ -1102,6 +1102,16 @@ public sealed class ComputedStyle
     public BackgroundClip BottomBackgroundClip => _bottomBackgroundClip ??= CssBackground.BottomClip(
         Get(PropertyId.BackgroundImage), Get(PropertyId.BackgroundClip));
 
+    /// <summary>The inherited interpolation preference for scaled images.</summary>
+    public ImageRendering ImageRendering => Get(PropertyId.ImageRendering) switch
+    {
+        CssKeyword { Name: "smooth" } => ImageRendering.Smooth,
+        CssKeyword { Name: "high-quality" } => ImageRendering.HighQuality,
+        CssKeyword { Name: "pixelated" } => ImageRendering.Pixelated,
+        CssKeyword { Name: "crisp-edges" } => ImageRendering.CrispEdges,
+        _ => ImageRendering.Auto,
+    };
+
     /// <summary>The positioning scheme of <c>position</c>; a value it does not name is <c>static</c>.</summary>
     public PositionScheme PositionScheme => _positionScheme ??= Get(PropertyId.Position) is CssKeyword { Name: var name }
         ? name.Equals("relative", StringComparison.OrdinalIgnoreCase) ? PositionScheme.Relative

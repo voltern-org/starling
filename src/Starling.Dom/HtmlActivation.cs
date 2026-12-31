@@ -82,8 +82,10 @@ public static class HtmlActivation
     /// a click already in progress at <paramref name="element"/> left it unfired.</summary>
     internal static PointerEvent? ClickFromUser(Element element, Action<EventTarget, Event> dispatch) => FireSyntheticClick(element, trusted: true, dispatch);
 
-    // [HTML] "fire a synthetic pointer event" named click: no pointing device caused this click.
-    private static PointerEvent? FireSyntheticClick(Element element, bool trusted, Action<EventTarget, Event> dispatch)
+    // A label forwards the initiating click. Keyboard and script activation
+    // have no pointing device, and use the non-pointer sentinel.
+    private static PointerEvent? FireSyntheticClick(Element element, bool trusted, Action<EventTarget, Event> dispatch,
+        MouseEvent? source = null)
     {
         if (HtmlFormControls.IsFormControl(element) && HtmlFormControls.IsActuallyDisabled(element))
         {
@@ -98,9 +100,19 @@ public static class HtmlActivation
         ClicksInProgress.Add(element, element);
         try
         {
+            var pointer = source as PointerEvent;
             var click = new PointerEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true))
             {
-                PointerId = PointerEvent.NonPointerId,
+                PointerId = pointer?.PointerId ?? PointerEvent.NonPointerId,
+                PointerType = pointer?.PointerType ?? string.Empty,
+                IsPrimary = pointer?.IsPrimary == true,
+                Detail = pointer?.Detail ?? 0,
+                ClientX = source?.ClientX ?? 0,
+                ClientY = source?.ClientY ?? 0,
+                ScreenX = source?.ScreenX ?? 0,
+                ScreenY = source?.ScreenY ?? 0,
+                Modifiers = source?.Modifiers ?? default,
+                Buttons = source?.Buttons ?? 0,
                 View = element.OwnerDocument?.WindowTarget,
                 IsTrusted = trusted,
             };
@@ -118,7 +130,8 @@ public static class HtmlActivation
 
     internal static bool HasActivationBehavior(Element element) => element.LocalName switch
     {
-        "input" or "button" or "label" or "summary" => true,
+        "input" => HtmlFormControls.InputType(element) != "hidden",
+        "button" or "label" or "summary" => true,
         "a" or "area" => element.HasAttribute("href"),
         _ => false,
     };
@@ -275,9 +288,11 @@ public static class HtmlActivation
     internal static void FireInputAndChange(Element input, Action<EventTarget, Event> dispatch)
     {
         HtmlFormControls.SetUserValidityOf(input, value: true);
-        dispatch(input, new Event("input", new EventInit(Bubbles: true, Composed: true)) { IsTrusted = true });
+        dispatch(input, InputEvent());
         dispatch(input, ChangeEvent());
     }
+
+    internal static Event InputEvent() => new("input", new EventInit(Bubbles: true, Composed: true)) { IsTrusted = true };
 
     /// <summary>[HTML] <c>change</c>, which bubbles but is not composed.</summary>
     internal static Event ChangeEvent() => new("change", new EventInit(Bubbles: true)) { IsTrusted = true };
@@ -454,7 +469,7 @@ public static class HtmlActivation
             HtmlFocus.FocusFromUser(control, FocusTrigger.Pointer, EventDispatch.Direct);
         }
 
-        FireSyntheticClick(control, @event.IsTrusted, EventDispatch.Direct);
+        FireSyntheticClick(control, @event.IsTrusted, EventDispatch.Direct, @event as MouseEvent);
     }
 
     private static Element? LabeledControl(Element label) => HtmlFormControls.LabeledControl(label);

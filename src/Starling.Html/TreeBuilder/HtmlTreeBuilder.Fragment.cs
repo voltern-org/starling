@@ -203,11 +203,17 @@ public sealed partial class HtmlTreeBuilder
         }
 
         fragment.Aborted = true;
-        for (var i = 0; i < _openElements.Count; i++)
+        // Abort can interrupt an insertion. Keep the stack intact until
+        // that call returns, but run the pop steps now, innermost first.
+        for (var i = _openElements.Count - 1; i >= 0; i--)
         {
             if (_openElements[i] is { Namespace: HtmlNs, LocalName: "script" } script)
             {
                 script.ScriptAlreadyStarted = true;
+            }
+            else
+            {
+                FinishStyle(_openElements[i]);
             }
         }
     }

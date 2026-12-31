@@ -94,7 +94,7 @@ public static partial class HtmlMediaElements
         var track = new TextTrack(TrackKind(e), e.GetAttribute("label") ?? "", e.GetAttribute("srclang") ?? "", TextTrackMode.Disabled)
         {
             TrackElement = e,
-            TextTrackId = e.GetAttribute("id") ?? "",
+            TextTrackId = e.GetAttributeNS(null, "id") ?? "",
         };
         return new TrackElementState(track);
     });
@@ -198,7 +198,7 @@ public static partial class HtmlMediaElements
                 track.Language = trackElement.GetAttribute("srclang") ?? "";
                 return;
             case "id":
-                track.TextTrackId = trackElement.GetAttribute("id") ?? "";
+                track.TextTrackId = trackElement.GetAttributeNS(null, "id") ?? "";
                 return;
             case "src":
                 state.Generation++;

@@ -105,7 +105,7 @@ public static partial class PropertyRegistry
         or PropertyId.MaskSize or PropertyId.MaskRepeat or PropertyId.MaskClip or PropertyId.MaskOrigin
         or PropertyId.MaskComposite or PropertyId.MaskMode or PropertyId.WillChange or PropertyId.Isolation
         or PropertyId.ScrollbarColor or PropertyId.AccentColor or PropertyId.CaretColor or PropertyId.ColorScheme
-        or PropertyId.PrintColorAdjust or PropertyId.ForcedColorAdjust
+        or PropertyId.PrintColorAdjust or PropertyId.ForcedColorAdjust or PropertyId.ImageRendering
         or PropertyId.OutlineWidth or PropertyId.OutlineStyle or PropertyId.OutlineColor or PropertyId.OutlineOffset
         or PropertyId.Resize or PropertyId.BorderInlineStartStyle or PropertyId.BorderInlineEndStyle
         or PropertyId.BorderBlockStartStyle or PropertyId.BorderBlockEndStyle or PropertyId.BorderInlineStartColor

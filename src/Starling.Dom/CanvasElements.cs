@@ -65,6 +65,10 @@ public sealed record CanvasHost(ICanvasRasterizer Rasterizer, Func<Element, Canv
 
     internal Func<Element, string, double?>? LengthUnitOf { get; init; }
 
+    // A worker has a separate font source even when its canvases draw
+    // against the same pixel budget as its creator.
+    internal Func<Document, (ICanvasRasterizer Rasterizer, IDisposable Lifetime)>? CreateWorkerRasterizer { get; init; }
+
     /// <summary>Decodes encoded image bytes, or gives null for bytes that are
     /// not a supported image. Null for a host that decodes nothing.</summary>
     public Func<ReadOnlyMemory<byte>, DecodedImage?>? DecodeImage { get; init; }

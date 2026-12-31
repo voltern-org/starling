@@ -19,8 +19,11 @@ internal sealed class CanvasTextLayout
     public CanvasTextLayout(string text, Font font, double factor, CanvasTextOptions style)
     {
         Font = font;
+        text = SingleLine(text);
         Factor = factor;
         var options = ImageSharpFontLookup.BaselineTextOptions(font, !style.Kerning, style.LetterSpacing != 0, text);
+        // Editor mode retains every trailing breaking space.
+        options.TextInteractionMode = TextInteractionMode.Editor;
         options.TextDirection = style.RightToLeft ? TextDirection.RightToLeft : TextDirection.LeftToRight;
         options.Tracking += (float)(style.LetterSpacing / factor / font.Size);
         _colorSupport = options.ColorFontSupport;
@@ -31,25 +34,30 @@ internal sealed class CanvasTextLayout
         }
 
         var measured = _block.Measure(-1);
-        Advance = measured.Advance.Width;
-        Ink = _block.MeasureBounds(-1);
-        if (style.WordSpacing == 0 && style.LetterSpacing == 0)
-        {
-            return;
-        }
-
         var metrics = measured.GetGlyphMetrics().Span;
-        if (metrics.IsEmpty || !NeedsAdjustment(metrics, style.WordSpacing))
+        var sum = 0d;
+        var move = false;
+        foreach (ref readonly var glyph in metrics)
         {
+            sum += glyph.Advance.Width;
+            var kind = Kind(glyph.CodePoint.Value);
+            move |= kind == 2 || (kind == 1 && style.WordSpacing != 0);
+        }
+        Advance = ImageSharpTextMeasurer.StableAdvance(measured.Advance.Width, sum, metrics.Length);
+        if (metrics.IsEmpty || (!move && !char.IsWhiteSpace(text[0]) && !char.IsWhiteSpace(text[^1])))
+        {
+            Ink = _block.MeasureBounds(-1);
             return;
         }
 
-        // Keep shaping, kerning and bidirectional order across the whole
-        // string. Only the origins change at word separators and controls.
+        // The run's visual ink excludes blank cells even at its edges.
+        // Keep drawing the entire shaped block if no glyphs move.
         var length = checked(metrics.Length * 6);
+        var scratch = checked(length + (move ? 0 : metrics.Length + 5));
         double[]? rented = null;
-        Span<double> input = length <= 384 ? stackalloc double[length]
-            : (rented = ArrayPool<double>.Shared.Rent(length)).AsSpan(0, length);
+        Span<double> buffer = scratch <= 384 ? stackalloc double[scratch]
+            : (rented = ArrayPool<double>.Shared.Rent(scratch)).AsSpan(0, scratch);
+        var input = buffer[..length];
         try
         {
             for (var i = 0; i < metrics.Length; i++)
@@ -64,9 +72,14 @@ internal sealed class CanvasTextLayout
                 input[offset + 5] = Kind(glyph.CodePoint.Value);
             }
 
-            _shifts = new double[metrics.Length + 5];
-            Adjust(input, style.WordSpacing / factor, _shifts);
-            var bounds = _shifts.AsSpan(metrics.Length);
+            Span<double> shifts = buffer[length..];
+            if (move)
+            {
+                _shifts = new double[metrics.Length + 5];
+                shifts = _shifts;
+            }
+            Adjust(input, style.WordSpacing / factor, shifts);
+            var bounds = shifts[metrics.Length..];
             Advance += bounds[0];
             Ink = new FontRectangle((float)bounds[1], (float)bounds[2], (float)(bounds[3] - bounds[1]), (float)(bounds[4] - bounds[2]));
         }
@@ -119,17 +132,36 @@ internal sealed class CanvasTextLayout
         _ => ShapedRun.IsBidiControl(code) ? 2 : 0,
     };
 
-    private static bool NeedsAdjustment(ReadOnlySpan<GlyphMetrics> glyphs, double wordSpacing)
+    private static readonly SearchValues<char> LineControls = SearchValues.Create("\0\v\u0085\u2028\u2029");
+
+    // Canvas text occupies one line. Suppress zero-width controls before
+    // shaping so they cannot add a missing-glyph box or a tracking gap.
+    private static string SingleLine(string text)
     {
-        foreach (ref readonly var glyph in glyphs)
+        if (!text.AsSpan().ContainsAny(LineControls))
         {
-            var kind = Kind(glyph.CodePoint.Value);
-            if (kind == 2 || (kind == 1 && wordSpacing != 0))
+            return text;
+        }
+
+        var length = 0;
+        foreach (var ch in text)
+        {
+            if (ch is not ('\0' or '\u2028' or '\u2029'))
             {
-                return true;
+                length++;
             }
         }
-        return false;
+        return string.Create(length, text, static (result, source) =>
+        {
+            var i = 0;
+            foreach (var ch in source)
+            {
+                if (ch is not ('\0' or '\u2028' or '\u2029'))
+                {
+                    result[i++] = ch is '\v' or '\u0085' ? ' ' : ch;
+                }
+            }
+        });
     }
 
     private static void Adjust(ReadOnlySpan<double> glyphs, double spacing, Span<double> result)

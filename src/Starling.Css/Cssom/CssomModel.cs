@@ -343,6 +343,11 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         {
             text = ShorthandSerializer.GridTracks(text, declaration.Value);
         }
+        if (name is "object-fit" or "object-position" && !PropertyRegistry.IsCssWideKeyword(text)
+            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } contentPosition and not CssPendingSubstitution)
+        {
+            text = ValueText(contentPosition);
+        }
         if (name == "font-palette" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } palette and not CssPendingSubstitution)
         {
             text = CssFontPalette.Serialize(palette);
@@ -445,7 +450,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         }
 
         var values = new Dictionary<PropertyId, CssValue>();
-        foreach (var parsed in PropertyRegistry.Parse(declaration))
+        foreach (var parsed in PropertyRegistry.ParseForOrigin(declaration, userAgent: false, preserveFontCalculations: true))
         {
             if (!IsShorthandId[(int)parsed.Id])
             {
@@ -474,6 +479,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
                 {
                     PropertyId.TextDecorationColor or PropertyId.TextEmphasisColor when colorName is not null => colorName,
                     PropertyId.FontFamily when value is not CssPendingSubstitution => FontFamilyValueParser.Serialize(value),
+                    _ when name == "font" && value is CssCalc calculation => CalculationText.SpecifiedFontTerm(calculation),
                     PropertyId.ContainerName when value is not CssPendingSubstitution => CssValueSerializer.ContainerName(value),
                     PropertyId.PositionTryFallbacks when value is not CssPendingSubstitution => CssPositionOption.Serialize(value, computed: false),
                     PropertyId.PositionTryOrder when value is CssKeyword order => order.Name,

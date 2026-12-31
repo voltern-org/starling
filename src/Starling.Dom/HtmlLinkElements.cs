@@ -77,9 +77,10 @@ public static class HtmlLinkElements
     internal static bool HasRelationship(Element link, Relationships relationship) =>
         (Rel(link) & relationship) != 0;
 
-    internal static Relationships Rel(Element link)
+    internal static Relationships Rel(Element link) => ParseRel(link.GetAttribute("rel").AsSpan());
+
+    internal static Relationships ParseRel(ReadOnlySpan<char> rel)
     {
-        var rel = link.GetAttribute("rel").AsSpan();
         if (rel.IsEmpty)
         {
             return Relationships.None;

@@ -37,7 +37,7 @@ internal static class FontFaceBinding
     private static readonly ConditionalWeakTable<JsObject, ReadyState> ReadyStates = [];
     private static readonly ConditionalWeakTable<JsObject, StrongBox<JsValue>> FontFacesArrays = [];
 
-    public static void Install(JsRuntime runtime, Document document, StarlingHttpClient? http)
+    public static void Install(JsRuntime runtime, Document document, StarlingHttpClient? http, bool worker = false)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(document);
@@ -58,8 +58,18 @@ internal static class FontFaceBinding
             set.LoadingFinished += (_, loaded, failed) => OnLoadingFinished(realm, wrapper, set, loaded, failed);
             return wrapper;
         });
-        FontFaceBindings.Install(realm);
+        if (worker)
+        {
+            FontFaceBindings.InstallWorker(realm);
+        }
+        else
+        {
+            FontFaceBindings.Install(realm);
+        }
     }
+
+    internal static JsValue WorkerFonts(JsRealm realm) =>
+        IdlInterfaces.Wrap(realm, PageOf(realm).Document.Fonts);
 
     private static Page PageOf(JsRealm realm) =>
         Pages.TryGetValue(realm, out var page) ? page : throw new InvalidOperationException("FontFace is not installed in this realm.");
@@ -310,6 +320,17 @@ internal static class FontFaceBinding
 
 internal static partial class FontFaceBindings
 {
+    // Workers expose the set and face interfaces without a Document.
+    internal static void InstallWorker(JsRealm realm)
+    {
+        if (IdlInterfaces.TryBeginGroup(realm, "FontFace"))
+        {
+            InstallFontFace(realm);
+            InstallFontFaceSetLoadEvent(realm);
+            InstallFontFaceSet(realm);
+        }
+    }
+
     private static partial Func<FontFaceModel> ConstructFontFace(JsRealm realm, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 2, "FontFace", "constructor");

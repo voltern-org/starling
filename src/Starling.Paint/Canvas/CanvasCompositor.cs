@@ -22,6 +22,14 @@ internal abstract class CanvasLayer(Rectangle area)
     /// inside <see cref="Area"/>.</summary>
     public abstract void Sample(int x, int y, out float r, out float g, out float b, out float a);
 
+    // The clear operator uses the extent of the shape independently of
+    // the source color. A filtered layer has only the resulting alpha.
+    public virtual float ClearCoverage(int x, int y)
+    {
+        Sample(x, y, out _, out _, out _, out var alpha);
+        return alpha;
+    }
+
     public virtual void CopyAlpha(int x, int y, Span<byte> output)
     {
         for (var i = 0; i < output.Length; i++)
@@ -41,6 +49,8 @@ internal abstract class CanvasLayer(Rectangle area)
 internal sealed class CoverageLayer(CanvasCoverage coverage, CanvasSampler sampler) : CanvasLayer(coverage.Area)
 {
     public bool IsPaintConstantAcrossRow => sampler.IsConstantAcrossRow;
+
+    public override float ClearCoverage(int x, int y) => coverage.Alpha[(y - Area.Y) * Area.Width + x - Area.X] / 255f;
 
     public ReadOnlySpan<byte> RowCoverage(int x, int y, int width) =>
         coverage.Alpha.AsSpan((y - Area.Y) * Area.Width + x - Area.X, width);
@@ -146,6 +156,8 @@ internal sealed class MaskLayer(Rectangle area, ReadOnlyMemory<byte> alpha, Canv
 {
     private readonly float _a = (float)color.Alpha;
 
+    public override float ClearCoverage(int x, int y) => alpha.Span[(y - Area.Y) * Area.Width + x - Area.X] / 255f;
+
     public override void Sample(int x, int y, out float r, out float g, out float b, out float a)
     {
         var k = alpha.Span[(y - Area.Y) * Area.Width + x - Area.X] / 255f * _a;
@@ -201,7 +213,15 @@ internal static class CanvasCompositor
                 }
 
                 float sr = 0, sg = 0, sb = 0, sa = 0;
-                if (la.Contains(x, y))
+                if (op == CanvasCompositeOperation.Clear)
+                {
+                    keep *= layer.ClearCoverage(x, y);
+                    if (keep == 0)
+                    {
+                        continue;
+                    }
+                }
+                else if (la.Contains(x, y))
                 {
                     layer.Sample(x, y, out sr, out sg, out sb, out sa);
                     sr *= ga;
@@ -267,7 +287,12 @@ internal static class CanvasCompositor
                     int d = (start + i) * 4;
                     int n = i * 9;
                     float r = 0, g = 0, b = 0, a = 0;
-                    if (layer.Area.Contains(x + i, y))
+                    var keep = clip is null ? 1 : coverage[start + i] / 255d;
+                    if (op == CanvasCompositeOperation.Clear)
+                    {
+                        keep *= layer.ClearCoverage(x + i, y);
+                    }
+                    else if (layer.Area.Contains(x + i, y))
                     {
                         layer.Sample(x + i, y, out r, out g, out b, out a);
                     }
@@ -281,7 +306,7 @@ internal static class CanvasCompositor
                     batch[n + 5] = (double)target[d + 1] * alpha;
                     batch[n + 6] = (double)target[d + 2] * alpha;
                     batch[n + 7] = alpha;
-                    batch[n + 8] = clip is null ? 1 : coverage[start + i] / 255d;
+                    batch[n + 8] = keep;
                 }
 
                 CompositeBatch(batch[..(count * 9)], op);
@@ -366,6 +391,7 @@ internal static class CanvasCompositor
             case CanvasCompositeOperation.DestinationIn: fa = 0; fb = sa; break;
             case CanvasCompositeOperation.DestinationOut: fa = 0; fb = 1 - sa; break;
             case CanvasCompositeOperation.DestinationAtop: fa = 1 - da; fb = sa; break;
+            case CanvasCompositeOperation.Clear: fa = 0; fb = 0; break;
             case CanvasCompositeOperation.Copy: fa = 1; fb = 0; break;
             case CanvasCompositeOperation.Xor: fa = 1 - da; fb = 1 - sa; break;
             default:

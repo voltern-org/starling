@@ -137,14 +137,8 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
         var ink = layout.Ink;
         var f = (float)factor;
         ink = new FontRectangle(ink.X * f, ink.Y * f, ink.Width * f, ink.Height * f);
-        var metrics = resolved.FontMetrics;
-        var scale = resolved.Size / metrics.UnitsPerEm * factor;
-        var ascent = metrics.HorizontalMetrics.Ascender * scale;
-        var descent = Math.Abs(metrics.HorizontalMetrics.Descender * scale);
-
-        // The em box splits in the ratio of the font's ascent and descent;
-        // the hanging baseline sits at 80% of the ascent, as in Chromium.
-        var emAscent = ascent + descent > 0 ? font.SizePx * ascent / (ascent + descent) : font.SizePx;
+        Span<double> baselines = stackalloc double[6];
+        MeasureBaselines(resolved, factor, font.SizePx, baselines);
         return new CanvasTextMeasure
         {
             Advance = advance,
@@ -152,13 +146,44 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
             InkRight = ink.IsEmpty ? 0 : ink.Right,
             InkAscent = ink.IsEmpty ? 0 : -ink.Top,
             InkDescent = ink.IsEmpty ? 0 : ink.Bottom,
-            FontAscent = ascent,
-            FontDescent = descent,
-            EmAscent = emAscent,
-            EmDescent = font.SizePx - emAscent,
-            HangingBaseline = ascent * 0.8,
-            IdeographicBaseline = descent,
+            FontAscent = baselines[0],
+            FontDescent = baselines[1],
+            EmAscent = baselines[2],
+            EmDescent = baselines[3],
+            HangingBaseline = baselines[4],
+            IdeographicBaseline = baselines[5],
         };
+    }
+
+    private static void MeasureBaselines(Font font, double factor, double size, Span<double> result)
+    {
+        var metrics = font.FontMetrics;
+        var overrides = ImageSharpFontLookup.MetricsFor(font);
+        // Keep scale in double precision, including for non-power-of-two em sizes.
+        var adjusted = font.Size * factor;
+        var horizontal = metrics.HorizontalMetrics;
+        var (roman, hanging, ideographic) = CanvasFontBaselines.For(metrics);
+#if STARLING_BLOOD_ENGINE
+        ReadOnlySpan<double> data = [size, adjusted, metrics.UnitsPerEm, horizontal.Ascender, horizontal.Descender,
+            overrides?.Ascent ?? double.NaN, overrides?.Descent ?? double.NaN, roman, hanging, ideographic];
+        if (Starling.Codecs.BloodNative.TryCanvasBaselines(data, result))
+        {
+            return;
+        }
+#endif
+        var scale = adjusted / metrics.UnitsPerEm;
+        var ascent = overrides?.Ascent * adjusted is >= 0 and < double.PositiveInfinity and var a
+            ? a : horizontal.Ascender * scale;
+        var descent = overrides?.Descent * adjusted is >= 0 and < double.PositiveInfinity and var d
+            ? d : Math.Abs(horizontal.Descender * scale);
+        var emAscent = ascent + descent > 0 ? size * ascent / (ascent + descent) : size;
+        var origin = double.IsNaN(roman) ? 0 : roman;
+        result[0] = ascent;
+        result[1] = descent;
+        result[2] = emAscent;
+        result[3] = size - emAscent;
+        result[4] = double.IsNaN(hanging) ? ascent * 0.8 : (hanging - origin) * scale;
+        result[5] = double.IsNaN(ideographic) ? descent : (origin - ideographic) * scale;
     }
 
     public bool StrokeContains(CanvasPath path, CanvasStrokeStyle style, CanvasMatrix transform, double x, double y)

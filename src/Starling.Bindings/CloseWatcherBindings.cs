@@ -26,8 +26,8 @@ internal static partial class CloseWatcherBindings
             return wrapper;
         });
         var prototype = IdlInterfaces.ExistingPrototype(realm, "CloseWatcher");
-        EventTargetBinding.DefineEventHandlerAccessor(realm, prototype, "cancel", reflectWindow: false);
-        EventTargetBinding.DefineEventHandlerAccessor(realm, prototype, "close", reflectWindow: false);
+        EventTargetBinding.DefineEventHandlerAccessor<HtmlCloseWatcher>(realm, prototype, "CloseWatcher", "cancel");
+        EventTargetBinding.DefineEventHandlerAccessor<HtmlCloseWatcher>(realm, prototype, "CloseWatcher", "close");
     }
 
     private static partial Func<HtmlCloseWatcher> ConstructCloseWatcher(JsRealm realm, JsValue[] args)

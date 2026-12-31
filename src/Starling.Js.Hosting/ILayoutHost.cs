@@ -305,6 +305,12 @@ public interface ILayoutHost
         return false;
     }
 
+    /// <summary>The embedded document's viewport, in CSS pixels. The
+    /// default is the frame's content box before object fitting.</summary>
+    (int Width, int Height)? GetFrameViewportSize(Element frame)
+        => TryGetBoxSizes(frame, out var box)
+            ? ((int)Math.Round(box.ContentWidth), (int)Math.Round(box.ContentHeight)) : null;
+
     /// <summary>
     /// The element whose box is topmost at a viewport point, or null when no
     /// box is there or the host cannot hit-test.
@@ -323,7 +329,7 @@ public interface ILayoutHost
     Starling.Dom.Editing.ICaretLayout? CaretLayout => null;
 
     /// <summary>The host for script in the window of <paramref name="document"/>, which the frame element
-    /// <paramref name="frame"/> of this host's document shows. Its viewport is the frame's content box.
+    /// <paramref name="frame"/> of this host's document shows. Its viewport follows <see cref="GetFrameViewportSize"/>.
     /// Null when the host lays out no frame documents, or the frame does not show that document.
     /// Default: null.</summary>
     ILayoutHost? ForFrame(Element frame, Document document) => null;

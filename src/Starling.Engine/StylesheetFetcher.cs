@@ -178,7 +178,8 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     /// resolves against the link's document base URL.</summary>
     internal StarlingUrl? TryGetSheetUrl(Element link)
     {
-        if (!HtmlLinkElements.HasRelationship(link, HtmlLinkElements.Relationships.StyleSheet) || link.HasAttribute("disabled"))
+        if (!HtmlLinkElements.HasRelationship(link, HtmlLinkElements.Relationships.StyleSheet) || link.HasAttribute("disabled")
+            || !LinkResourceLoader.SupportsStyleType(link))
         {
             return null;
         }

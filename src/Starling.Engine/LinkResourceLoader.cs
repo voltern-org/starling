@@ -31,37 +31,27 @@ namespace Starling.Engine;
 /// sheets, modules and events change the document on the thread that runs
 /// script. A link with both types is processed as a stylesheet.
 /// </remarks>
-internal sealed class LinkResourceLoader
+internal sealed partial class LinkResourceLoader
 {
     /// <summary>One fetch for one link. <see cref="Complete"/> runs on the
     /// script thread after <see cref="Fetch"/> finishes and returns true for
     /// <c>load</c>, false for <c>error</c>. <see cref="Cancel"/>, when set,
     /// aborts the fetch once the request is replaced or its link leaves the
     /// document.</summary>
-    private sealed record Request(Element Link, Task Fetch, Func<bool> Complete, CancellationTokenSource? Cancel, bool DelaysLoad = false);
+    private sealed record Request(Element? Link, Task Fetch, Func<bool> Complete, CancellationTokenSource? Cancel, bool DelaysLoad = false);
 
     /// <summary>The imports a sheet gained after it loaded, from an inserted
     /// <c>&lt;style&gt;</c>, new text or <c>insertRule</c>. <see cref="Cancel"/>
     /// aborts the fetches when the sheet leaves the document.</summary>
     private sealed record ImportLoad(CssomStyleSheet Sheet, Task<LoadedImports> Fetch, CancellationTokenSource Cancel);
 
-    // Fetch destinations the `as` attribute maps to a state. A value outside
-    // this set maps to no state, which modulepreload treats as "script".
-    private static readonly FrozenSet<string> Destinations = FrozenSet.ToFrozenSet(
+    // Unknown as values default to script. Only known states outside the
+    // module preload destinations reject a modulepreload request.
+    private static readonly FrozenSet<string> NonModuleDestinations = FrozenSet.ToFrozenSet(
     [
-        "audio", "audioworklet", "document", "embed", "fetch", "font", "frame", "iframe", "image", "json",
-        "manifest", "object", "paintworklet", "report", "script", "serviceworker", "sharedworker", "style",
-        "text", "track", "video", "webidentity", "worker", "xslt",
+        "audio", "document", "embed", "fetch", "font", "frame", "iframe", "image", "manifest", "object",
+        "report", "track", "video", "webidentity", "xslt",
     ], StringComparer.OrdinalIgnoreCase);
-
-    // The script-like module preload destinations. "json", "style" and "text"
-    // are module preload destinations too, but the module map holds only
-    // JavaScript modules, so those links fire error.
-    private static readonly FrozenSet<string> ScriptLikeDestinations = FrozenSet.ToFrozenSet(
-    [
-        "script", "audioworklet", "paintworklet", "serviceworker", "sharedworker", "worker",
-    ], StringComparer.OrdinalIgnoreCase);
-
 
     private readonly StylesheetFetcher _stylesheets;
     private readonly ScriptFetcherDelegate _fetchScript;
@@ -109,9 +99,14 @@ internal sealed class LinkResourceLoader
         _session = session;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _fetchScope = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        if (client.Preloads?.HeaderFetches is { IsCompleted: false } loading)
+        {
+            PageLoop.SignalWhenDone(workQueued, loading);
+        }
     }
 
-    internal sealed record ParserPreload(Task<bool>? Resource = null, Task<ScriptSource?>? Module = null);
+    internal sealed record ParserPreload(Task<bool>? Resource = null, Task<ScriptSource?>? Module = null,
+        RequestDestination? ModuleDestination = null, string? ModuleUrl = null);
 
     // Style links start in the stylesheet scan, other resources alongside
     // scripts. The realm alone updates the module map and dispatches events.
@@ -134,11 +129,11 @@ internal sealed class LinkResourceLoader
                 (scripts.ParserPreloads ??= [])[link] = new ParserPreload(Resource: fetch);
             }
         }
-        else if (!styleOnly && ValidModuleDestination(link)
+        else if (!styleOnly && ModuleDestination(link.GetAttribute("as")) is { } moduleDestination
             && link.GetAttribute("href") is { Length: > 0 } href && link.OwnerDocument?.ResolveUrl(href) is { } url)
         {
-            var module = FetchModule(link, url, scripts.FetchSourceAsync, scripts.Client, ct);
-            (scripts.ParserPreloads ??= [])[link] = new ParserPreload(Module: module);
+            var module = FetchModule(link, url, moduleDestination, scripts.FetchSourceAsync, scripts.Client, ct);
+            (scripts.ParserPreloads ??= [])[link] = new ParserPreload(Module: module, ModuleDestination: moduleDestination, ModuleUrl: url.ToString());
         }
     }
 
@@ -171,7 +166,24 @@ internal sealed class LinkResourceLoader
             return;
         }
 
+        if (name == "type" && HtmlLinkElements.HasRelationship(element, Relationships.StyleSheet))
+        {
+            if (SupportsStyleType(element))
+            {
+                lock (_pending)
+                {
+                    if (_current.ContainsKey(element) || element.Sheet is not null)
+                    {
+                        return;
+                    }
+                }
+            }
+            Process(element);
+            return;
+        }
+
         if (name is "href" or "rel" or "disabled"
+            || name == "crossorigin" && HtmlLinkElements.HasRelationship(element, Relationships.StyleSheet)
             || name == "as" && (HtmlLinkElements.Rel(element) & (Relationships.Preload | Relationships.StyleSheet)) == Relationships.Preload
             || name is "type" or "media" && _deferredPreloads.TryGetValue(element, out _))
         {
@@ -179,9 +191,14 @@ internal sealed class LinkResourceLoader
         }
     }
 
+    internal static bool SupportsStyleType(Element link) =>
+        link.GetAttribute("type") is not { Length: > 0 } hint
+        || MimeTypeRecord.Parse(hint) is { } mime && MatchType(mime) == Preload.Style;
+
     internal static bool IsBlockingSheet(Element element) =>
         HtmlLinkElements.BlocksRendering(element) && !element.HasAttribute("disabled")
-        && (element.LocalName == "style" || HtmlLinkElements.HasRelationship(element, Relationships.StyleSheet) && !HtmlLinkElements.IsAlternateStyleSheet(element))
+        && (element.LocalName == "style" || HtmlLinkElements.HasRelationship(element, Relationships.StyleSheet)
+            && SupportsStyleType(element) && !HtmlLinkElements.IsAlternateStyleSheet(element))
         && MatchesMedia(element);
 
     internal static MediaContext? BlockingMedia(Node? owner) =>
@@ -228,6 +245,11 @@ internal sealed class LinkResourceLoader
     /// can still wait for preload events after load.</summary>
     public async Task<bool> DrainAsync(CancellationToken ct, bool includePreloads)
     {
+        if (includePreloads)
+        {
+            await WaitForHeaderPreloadsAsync(_client, ct).ConfigureAwait(false);
+            _lifetime.Token.ThrowIfCancellationRequested();
+        }
         if (!includePreloads && CompleteFinished())
         {
             return true;
@@ -317,6 +339,10 @@ internal sealed class LinkResourceLoader
     public Task WhenFetchesSettle()
     {
         var pending = new PageLoop.PendingLoads();
+        if (_client.Preloads?.HeaderFetches is { IsCompleted: false } loading)
+        {
+            pending.Add(loading);
+        }
         lock (_pending)
         {
             foreach (var request in _pending)
@@ -353,7 +379,7 @@ internal sealed class LinkResourceLoader
         {
             lock (_pending)
             {
-                return _pending.Count > 0 || _imports.Count > 0;
+                return _pending.Count > 0 || _imports.Count > 0 || _client.Preloads?.HeaderFetches is { IsCompleted: false };
             }
         }
     }
@@ -510,7 +536,7 @@ internal sealed class LinkResourceLoader
 
             foreach (var request in gone ?? [])
             {
-                _current.Remove(request.Link);
+                _current.Remove(request.Link!);
             }
         }
 
@@ -566,7 +592,7 @@ internal sealed class LinkResourceLoader
 
         // HTML §4.6.8 modulepreload step 3: a destination that is not a module
         // preload destination fires error without a fetch.
-        if (!ValidModuleDestination(link))
+        if (ModuleDestination(link.GetAttribute("as")) is not { } destination)
         {
             return new Request(link, Task.CompletedTask, static () => false, null);
         }
@@ -576,27 +602,53 @@ internal sealed class LinkResourceLoader
             return null;
         }
 
-        var moduleFetch = parserPreload?.Module ?? FetchModule(link, url, _fetchScript, _client, FetchToken);
+        var moduleFetch = parserPreload is { Module: { } preload } && parserPreload.ModuleDestination == destination
+            && parserPreload.ModuleUrl == url.ToString() ? preload : FetchModule(link, url, destination, _fetchScript, _client, FetchToken);
         return new Request(link, moduleFetch, () =>
-            moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is { HasJavaScriptMimeType: true } fetched && _session.PreloadModule(url, fetched.ModuleText), null);
+            moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is { } fetched && _session.PreloadModule(url, fetched, destination), null);
     }
 
-    private static bool ValidModuleDestination(Element link) => link.GetAttribute("as") is not { } value
-        || !Destinations.Contains(value) || ScriptLikeDestinations.Contains(value);
+    private static RequestDestination? ModuleDestination(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return RequestDestination.Script;
+        }
+#if STARLING_BLOOD_ENGINE
+        if (BloodNative.HtmlResourceType(value, 8) is { } mode)
+        {
+            return mode switch
+            {
+                1 => RequestDestination.Script,
+                2 => RequestDestination.Json,
+                3 => RequestDestination.Style,
+                4 => RequestDestination.Text,
+                _ => null,
+            };
+        }
+#endif
+        return AsciiCase.EqualsIgnoreCase(value, "json") ? RequestDestination.Json
+            : AsciiCase.EqualsIgnoreCase(value, "style") ? RequestDestination.Style
+            : AsciiCase.EqualsIgnoreCase(value, "text") ? RequestDestination.Text
+            : System.Text.Ascii.IsValid(value) && NonModuleDestinations.Contains(value) ? null : RequestDestination.Script;
+    }
 
-    private static Task<ScriptSource?> FetchModule(Element link, StarlingUrl url, ScriptFetcherDelegate fetch, FetchClient client, CancellationToken ct) =>
+    private static Task<ScriptSource?> FetchModule(Element link, StarlingUrl url, RequestDestination destination,
+        ScriptFetcherDelegate fetch, FetchClient client, CancellationToken ct) =>
         fetch(url, SubresourceFetch.ModeOf(link) is CorsSettings.UseCredentials ? CorsSettings.UseCredentials : CorsSettings.Anonymous,
-            SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(client, link).Csp,
+            SubresourceFetch.MetadataOf(link, destination) with { RenderBlocking = false, InitiatorType = "script" },
+            SubresourceFetch.ClientFor(client, link).Csp,
             Js.Hosting.DocumentReferrers.ForElement(link), client.LocalFiles, ct);
 
     // HTML "link type preload" recognizes fewer as keywords than modulepreload.
     private enum Preload { None, Fetch, Font, Image, Script, Style, Track }
 
-    private static Preload DestinationOf(Element link)
+    private static Preload DestinationOf(Element link) =>
+        MatchPreloadType(ParseDestination(link.GetAttribute("as").AsSpan()), link.GetAttribute("type"));
+
+    private static Preload MatchPreloadType(Preload destination, string? type)
     {
-        var name = link.GetAttribute("as").AsSpan();
-        var destination = ParseDestination(name);
-        if (destination is Preload.None or Preload.Fetch || link.GetAttribute("type") is not { Length: > 0 } type)
+        if (destination is Preload.None or Preload.Fetch || string.IsNullOrEmpty(type))
         {
             return destination;
         }
@@ -676,10 +728,8 @@ internal sealed class LinkResourceLoader
         return new Request(link, fetch, () => fetch.IsCompletedSuccessfully && fetch.Result, null);
     }
 
-    private static async Task<bool> FetchPreloadAsync(StarlingHttpClient http, FetchClient owner, StarlingUrl url,
-        Preload preload, Element link, CancellationToken ct)
-    {
-        var destination = preload switch
+    private static RequestDestination RequestDestinationOf(Preload preload) =>
+        preload switch
         {
             Preload.Style => RequestDestination.Style,
             Preload.Script => RequestDestination.Script,
@@ -688,10 +738,17 @@ internal sealed class LinkResourceLoader
             Preload.Track => RequestDestination.Track,
             _ => RequestDestination.Empty,
         };
+
+    private static Task<bool> FetchPreloadAsync(StarlingHttpClient http, FetchClient owner, StarlingUrl url,
+        Preload preload, Element link, CancellationToken ct) =>
+        FetchPreloadAsync(http, SubresourceFetch.ClientFor(owner, link), url, SubresourceFetch.ModeOf(link),
+            SubresourceFetch.MetadataOf(link, RequestDestinationOf(preload)), ct);
+
+    private static async Task<bool> FetchPreloadAsync(StarlingHttpClient http, FetchClient client, StarlingUrl url,
+        CorsSettings cors, RequestMetadata metadata, CancellationToken ct)
+    {
+        var destination = metadata.Destination;
         var accept = GuardedFetch.ScriptAccept(destination);
-        var cors = SubresourceFetch.ModeOf(link);
-        var client = SubresourceFetch.ClientFor(owner, link);
-        var metadata = SubresourceFetch.MetadataOf(link, destination);
         if (url.IsHttp || url.IsHttps)
         {
             var request = GuardedFetch.Request(url, client, accept,
@@ -826,6 +883,12 @@ internal sealed class LinkResourceLoader
     private void Complete(Request request)
     {
         request.Cancel?.Dispose();
+        if (request.Link is null)
+        {
+            // A header can prepare a module without an event target.
+            request.Complete();
+            return;
+        }
         lock (_pending)
         {
             if (!_current.TryGetValue(request.Link, out var current) || !ReferenceEquals(current, request))

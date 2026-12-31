@@ -59,6 +59,17 @@ internal sealed partial class BlockLayout
 
     internal (double Min, double Max) VerticalIntrinsicInlineSizes(Box.Box box, double availableBlockSize, double? definiteWidth = null)
     {
+        if (Inline.InlineLayout.IsRangeInput(box.Element))
+        {
+            return (RangeControlLayout.InlineSize, RangeControlLayout.InlineSize);
+        }
+
+        if (box.ScrollsInput)
+        {
+            var advance = _inline.InputContentWidth(box);
+            return (advance, advance);
+        }
+
         if (box.Kind == BoxKind.AnonymousBlock)
         {
             var mode = (box.Style?.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "vertical-lr";
@@ -127,6 +138,17 @@ internal sealed partial class BlockLayout
 
     internal double LayoutVerticalItem(Box.Box box, double inlineSize, double? blockSize, double availableBlockSize, bool measure)
     {
+        if (Inline.InlineLayout.IsRangeInput(box.Element))
+        {
+            return RangeControlLayout.BlockSize;
+        }
+
+        if (box.ScrollsInput)
+        {
+            _inline.LayoutBlockTextControl(box, blockSize ?? availableBlockSize);
+            return box.TextControlWidth ?? 0;
+        }
+
         var mode = (box.Style?.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "vertical-lr";
         if (box.Kind == BoxKind.AnonymousBlock)
         {

@@ -223,6 +223,13 @@ public interface IScriptSession : IDisposable
     /// linking or evaluating it. Returns false when the parse fails.</summary>
     bool PreloadModule(StarlingUrl url, string source);
 
+    /// <summary>Register the fetched module without evaluation. The destination
+    /// selects the module type and its MIME check. Return true for a successful
+    /// transfer even if a later import will report a parse error. Hosts without
+    /// typed module support retain their JavaScript preload behavior.</summary>
+    bool PreloadModule(StarlingUrl url, ScriptSource source, Net.Csp.RequestDestination destination) =>
+        destination == Net.Csp.RequestDestination.Script && source.HasJavaScriptMimeType && PreloadModule(url, source.ModuleText);
+
     /// <summary>Fire <c>DOMContentLoaded</c> on the document/window.</summary>
     void FireDomContentLoaded();
 

@@ -5,7 +5,7 @@ public static partial class CalcEvaluator
 {
     // Keep in sync with css_math.blood. Both paths use radians at the
     // numeric boundary and canonical CSS units for their input dimensions.
-    private enum MathFunction { Sin = 1, Cos, Tan, Asin, Acos, Atan, Atan2, Sqrt, Exp, Log, Pow, Hypot }
+    private enum MathFunction { Sin = 1, Cos, Tan, Asin, Acos, Atan, Atan2, Sqrt, Exp, Log, Pow, Hypot, Progress = 21, UnclampedProgress }
 
     private static MathFunction Operation(string name) => name switch
     {
@@ -21,14 +21,17 @@ public static partial class CalcEvaluator
         "log" => MathFunction.Log,
         "pow" => MathFunction.Pow,
         "hypot" => MathFunction.Hypot,
+        "progress" => MathFunction.Progress,
+        "progress-no-clamp" => MathFunction.UnclampedProgress,
         _ => throw new ArgumentOutOfRangeException(nameof(name)),
     };
 
-    private static CalcNode MathFunc(string name, CalcNode[] args)
+    private static CalcNode MathFunc(string name, CalcNode[] args, MathScope scope)
     {
         var op = Operation(name);
         bool validArity = op switch
         {
+            MathFunction.Progress or MathFunction.UnclampedProgress => args.Length == 3,
             MathFunction.Hypot => args.Length >= 1,
             MathFunction.Log => args.Length is 1 or 2,
             MathFunction.Atan2 or MathFunction.Pow => args.Length == 2,
@@ -49,6 +52,11 @@ public static partial class CalcEvaluator
         // expressed in a common unit. Percentages can defer that decision.
         var resultType = op switch
         {
+            // A number from a mix of lengths and percentages still has
+            // a length percentage hint. Reject it in a scalar slot.
+            MathFunction.Progress or MathFunction.UnclampedProgress
+                when input != NumericType.Unknown && (input != NumericType.LengthPercentage || !scope.NoLengthBasis)
+                => NumericType.Number,
             MathFunction.Hypot => input,
             MathFunction.Atan2 when input != NumericType.Unknown => NumericType.Angle,
             MathFunction.Asin or MathFunction.Acos or MathFunction.Atan when input == NumericType.Number => NumericType.Angle,
@@ -133,6 +141,18 @@ public static partial class CalcEvaluator
         if (values.Contains(double.NaN))
         {
             return double.NaN;
+        }
+        if (op is MathFunction.Progress or MathFunction.UnclampedProgress)
+        {
+            var start = values[1];
+            var end = values[2];
+            if (start == end)
+            {
+                return op == MathFunction.Progress || x == start ? 0
+                    : x < start ? double.NegativeInfinity : double.PositiveInfinity;
+            }
+            var result = (x - start) / (end - start);
+            return op == MathFunction.UnclampedProgress ? result : Math.Max(0, Math.Min(1, result));
         }
         if (op == MathFunction.Hypot)
         {

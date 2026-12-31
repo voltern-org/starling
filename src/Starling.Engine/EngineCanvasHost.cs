@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Codecs;
 using Starling.Common.Image;
+using Starling.Css.FontLoading;
 using Starling.Dom;
 using Starling.Net;
 using Starling.Paint.Svg;
@@ -27,6 +28,12 @@ internal static class EngineCanvasHost
             new PixelScope(images.Pixels))
         {
             DecodeImage = DecodeOrNull,
+            CreateWorkerRasterizer = worker =>
+            {
+                var fonts = new FontFaceRegistry();
+                fonts.Track(worker.Fonts);
+                return (services.CreateCanvas(fonts), fonts);
+            },
         };
     }
 

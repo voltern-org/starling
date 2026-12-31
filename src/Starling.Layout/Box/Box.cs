@@ -66,6 +66,10 @@ public abstract class Box
         _ => false,
     };
 
+    // HTML §15.5.1. Widgets stay atomic even with display:inline.
+    internal bool IsFormWidget => Element is { Namespace: Dom.Element.HtmlNamespace,
+        LocalName: "meter" or "progress" or "textarea" or "input" or "button" or "select" };
+
     private bool SupportsLayoutAndPaintContainment(ComputedStyle style)
     {
         if (Kind is BoxKind.Text or BoxKind.AnonymousBlock || (Element is null && GeneratedFor is null))
@@ -79,7 +83,8 @@ public abstract class Box
             "table-row" or "table-row-group" or "table-header-group" or "table-footer-group"
                 or "table-column" or "table-column-group" or "ruby-base" or "ruby-text"
                 or "ruby-base-container" or "ruby-text-container" => false,
-            _ => Kind != BoxKind.Inline || display is "inline-block" or "inline-grid" or "inline-grid-lanes" or "inline-flex" or "inline-table",
+            _ => Kind != BoxKind.Inline || IsFormWidget
+                || display is "inline-block" or "inline-grid" or "inline-grid-lanes" or "inline-flex" or "inline-table",
         };
     }
 

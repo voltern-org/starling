@@ -126,8 +126,8 @@ internal sealed class DocumentNamedElements
 
     private static bool CarriesName(Element element) =>
         element.Namespace == Element.HtmlNamespace
-        && (!string.IsNullOrEmpty(element.GetAttribute("id"))
-            || (Counts(element, "name") && !string.IsNullOrEmpty(element.GetAttribute("name"))));
+        && (!string.IsNullOrEmpty(element.GetAttributeNS(null, "id"))
+            || (Counts(element, "name") && !string.IsNullOrEmpty(element.GetAttributeNS(null, "name"))));
 
     /// <summary>Whether the <paramref name="attributeLocalName"/> attribute of
     /// <paramref name="element"/> names it for a named-property lookup.</summary>
@@ -143,10 +143,10 @@ internal sealed class DocumentNamedElements
             return;
         }
 
-        Add(element.GetAttribute("id"), element);
+        Add(element.GetAttributeNS(null, "id"), element);
         if (Counts(element, "name"))
         {
-            Add(element.GetAttribute("name"), element);
+            Add(element.GetAttributeNS(null, "name"), element);
         }
     }
 
@@ -157,10 +157,10 @@ internal sealed class DocumentNamedElements
             return;
         }
 
-        Remove(element.GetAttribute("id"), element);
+        Remove(element.GetAttributeNS(null, "id"), element);
         if (Counts(element, "name"))
         {
-            Remove(element.GetAttribute("name"), element);
+            Remove(element.GetAttributeNS(null, "name"), element);
         }
     }
 

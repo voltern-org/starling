@@ -21,16 +21,7 @@ pub fn html_range_position(mut v: [f64], operation: i32) -> i32 {
     let length = extent - diameter
     let span = maximum - minimum
     if operation == 0 {
-        let fraction = 0.0f64
-        if sample > minimum {
-            if sample >= maximum {
-                fraction = 1.0
-            } else if std.f64.is_finite(span) {
-                fraction = (sample - minimum) / span
-            } else {
-                fraction = (sample * 0.5 - minimum * 0.5) / (maximum * 0.5 - minimum * 0.5)
-            }
-        }
+        let fraction = html_range_fraction(sample, minimum, maximum)
         if reversed { fraction = 1.0 - fraction }
         v[0] = start + fraction * length
         return 1

@@ -92,6 +92,7 @@ public sealed partial class StyleEngine
                 }
                 if (_sheetIndexes.ContainsKey(s_userAgentSheet))
                 {
+                    merged.UnionWith(IndexFor(s_tableContextSheet, _loggerFactory).Dependencies);
                     merged.UnionWith(IndexFor(s_listOptionSheet, _loggerFactory).Dependencies);
                     merged.UnionWith(IndexFor(s_baseOptionSheet, _loggerFactory).Dependencies);
                 }
@@ -300,6 +301,7 @@ public sealed partial class StyleEngine
     // engines built for the same document hold the same sheets.
     private static readonly StyleSheet s_userAgentSheet = UaStyleSheet.Parse();
     private static readonly StyleSheet s_quirksSheet = UaStyleSheet.ParseQuirks();
+    private static readonly StyleSheet s_tableContextSheet = UaStyleSheet.ParseTableContext();
     private static readonly StyleSheet s_listOptionSheet = UaStyleSheet.ParseListOption();
     private static readonly StyleSheet s_baseOptionSheet = UaStyleSheet.ParseBaseOption();
 
@@ -310,6 +312,7 @@ public sealed partial class StyleEngine
         ArgumentNullException.ThrowIfNull(loggerFactory);
         IndexFor(s_userAgentSheet, loggerFactory);
         IndexFor(s_quirksSheet, loggerFactory);
+        IndexFor(s_tableContextSheet, loggerFactory);
         IndexFor(s_listOptionSheet, loggerFactory);
         IndexFor(s_baseOptionSheet, loggerFactory);
     }
@@ -2421,11 +2424,11 @@ public sealed partial class StyleEngine
                     OwnTreeContextRank,
                     selectorScratch,
                     selectorScratchSeen, sharing);
-                if (ReferenceEquals(sheet, s_userAgentSheet) && HtmlFormControls.SelectOf(element) is { } select
-                    && OptionStyleSheet(select, element, parentStyle, context, sharing) is { } optionSheet)
+                if (ReferenceEquals(sheet, s_userAgentSheet)
+                    && ContextStyleSheet(element, parentStyle, context, sharing) is { } extraSheet)
                 {
                     GatherFromIndexedRules(
-                        IndexFor(optionSheet, _loggerFactory),
+                        IndexFor(extraSheet, _loggerFactory),
                         sheet.Origin,
                         element,
                         treeContext,
@@ -2528,11 +2531,16 @@ public sealed partial class StyleEngine
             inlineStyle = styleAttribute;
         }
 
-        // An SVG element's presentation attributes, the attribute values
-        // attr() reads, a previous URL base and the size of a query container
-        // are inputs the key does not hold.
+        // CSS Position 4 §3.1 applies to the element and its backdrop, not to
+        // the originating element's other pseudo-elements.
+        var topLayer = context.PseudoElement is null or PseudoElement.Backdrop
+            && element.OwnerDocument is { TopLayer.Count: > 0 } layerDocument
+            && layerDocument.DocumentElement != element && layerDocument.TopLayer.Contains(element);
+
+        // Top layer membership, SVG presentation attributes, attr() reads,
+        // earlier URL bases and query container sizes are absent from the key.
         var shareable = sharing is not null && context.PseudoElement is null && element.Namespace != SvgNamespace
-            && t_containerRead is null
+            && !topLayer && t_containerRead is null
             && !matched.ReadsAttributes
             && (inlineStyle is null || !inlineStyle.Contains('(')
                 || (!inlineStyle.Contains("attr(", StringComparison.OrdinalIgnoreCase)
@@ -2745,6 +2753,18 @@ public sealed partial class StyleEngine
             && !CssDisplay.IsInlineListItem(parentStyle?.Get(PropertyId.Display)))
         {
             values[(int)PropertyId.Display] = OutsideMarkerDisplay;
+        }
+
+        if (topLayer)
+        {
+            if (values[(int)PropertyId.Display] is CssKeyword { Name: "contents" })
+            {
+                values[(int)PropertyId.Display] = new CssKeyword("block");
+            }
+            if (values[(int)PropertyId.Position] is not CssKeyword { Name: "absolute" or "fixed" })
+            {
+                values[(int)PropertyId.Position] = new CssKeyword("absolute");
+            }
         }
 
         // Resolve logical parent alignment in the parent's writing direction.
@@ -3623,6 +3643,23 @@ public sealed partial class StyleEngine
 
     private static bool HasBaseAppearance(ComputedStyle style)
         => style.Get(PropertyId.Appearance) is CssKeyword { Name: "base" or "base-select" };
+
+    private StyleSheet? ContextStyleSheet(
+        Element element, ComputedStyle? parent, SelectorMatchContext context, CascadeCache? cache)
+    {
+        if (element.Namespace == Element.HtmlNamespace && context.PseudoElement is null)
+        {
+            if (element.LocalName == "form" && element.OwnerDocument?.IsHtml == true
+                || element.LocalName == "th" && element.ParentNode is not null
+                && parent?.Get(PropertyId.TextAlignAll) is CssKeyword { Name: "start" })
+            {
+                return s_tableContextSheet;
+            }
+        }
+
+        return HtmlFormControls.SelectOf(element) is { } select
+            ? OptionStyleSheet(select, element, parent, context, cache) : null;
+    }
 
     private StyleSheet? OptionStyleSheet(
         Element select, Element option, ComputedStyle? parent, SelectorMatchContext context, CascadeCache? cache)

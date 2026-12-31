@@ -82,7 +82,7 @@ public abstract class Node : EventTarget
 
         if (FirstChild is null && this is not Element { ShadowRoot: not null })
         {
-            _connected = connected;
+            SetConnection(connected);
             return;
         }
 
@@ -90,7 +90,7 @@ public abstract class Node : EventTarget
         pending.Push(this);
         while (pending.TryPop(out var node))
         {
-            node._connected = connected;
+            node.SetConnection(connected);
             for (var child = node.FirstChild; child is not null; child = child.NextSibling)
             {
                 pending.Push(child);
@@ -100,6 +100,15 @@ public abstract class Node : EventTarget
             {
                 pending.Push(shadow);
             }
+        }
+    }
+
+    private void SetConnection(bool connected)
+    {
+        _connected = connected;
+        if (!connected && this is Element { LocalName: "style" or "link" } owner)
+        {
+            HtmlStyleElements.Disconnected(owner);
         }
     }
 
@@ -1524,7 +1533,9 @@ public abstract class Node : EventTarget
             parent.LastChild = PreviousSibling;
         }
 
-        ParentNode = null;
+        // An atomic move keeps its shadow-including root and connection.
+        // Insertion updates the shadow-tree flag for the new parent.
+        _parentNode = null;
         PreviousSibling = null;
         NextSibling = null;
         parent._childNodeList?.ChildRemoved();
@@ -2009,6 +2020,7 @@ public abstract class Node : EventTarget
                     if (previous is not null && previous != document)
                     {
                         OpaqueRange.DisconnectFrom(owned);
+                        HtmlImageElements.Adopted(owned);
                         if (owned.RegistryMode.Scoped is { } scoped && document is { CustomElementHost: null })
                         {
                             document.ScopedReactionHost ??= scoped;

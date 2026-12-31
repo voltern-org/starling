@@ -147,7 +147,7 @@ public sealed partial class ModuleLoader
         var record = Walk(graph.Load!);
         Link(record);
         EvaluateToPromise(record);
-        _runtime.Realm.Microtasks.DrainAll();
+        _runtime.DrainMicrotasks();
         if (record.EvaluationError is { } error)
         {
             throw error;

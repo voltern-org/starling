@@ -16,7 +16,7 @@ public static partial class HtmlFormControls
             return;
         }
 
-        if (!document.MayHaveCustomFormReferences && element.HasAttribute("form"))
+        if (!document.MayHaveCustomFormReferences && element.HasAttributeNS(null, "form"))
         {
             document.MayHaveCustomFormReferences = true;
         }
@@ -42,7 +42,7 @@ public static partial class HtmlFormControls
     {
         foreach (var element in TreeRoot(context).DescendantElements())
         {
-            if (element.FormAssociated is not null && element.GetAttribute("form") is { Length: > 0 } target
+            if (element.FormAssociated is not null && element.GetAttributeNS(null, "form") is { Length: > 0 } target
                 && (target == oldId || target == id || more?.Contains(target) == true))
             {
                 UpdateFormAssociatedState(element);

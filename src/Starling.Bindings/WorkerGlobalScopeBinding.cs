@@ -61,6 +61,7 @@ internal sealed class WorkerScope
 {
     private readonly JsRuntime _runtime;
     private IdbFactory? _indexedDb;
+    private IDisposable? _canvasFonts;
     private readonly WorkerThread _thread;
     private readonly IWorkerOwner _owner;
 
@@ -288,6 +289,7 @@ internal sealed class WorkerScope
         FileApiBinding.Shutdown(_runtime);
         MediaSourceBindings.ShutdownDedicatedWorker(Realm);
         CanvasBindings.EndRealm(Realm);
+        _canvasFonts?.Dispose();
     }
 
     /// <summary>A message from the page: fire <c>message</c> at the global.</summary>
@@ -331,7 +333,19 @@ internal sealed class WorkerScope
             ForwardError = _owner.ForwardError,
             HoldOwner = _owner.HoldPage,
         });
-        CanvasBindings.InstallWorker(Realm, (_owner as DedicatedWorkerHandle)?.CanvasHost);
+        var canvas = (_owner as DedicatedWorkerHandle)?.CanvasHost;
+        if (canvas?.CreateWorkerRasterizer?.Invoke(_clientDocument) is { } worker)
+        {
+            _canvasFonts = worker.Lifetime;
+            canvas = canvas with
+            {
+                Rasterizer = worker.Rasterizer,
+                StyleOf = null,
+                LengthUnitOf = null,
+                ResolveImage = static _ => new CanvasImageState.Broken(),
+            };
+        }
+        CanvasBindings.InstallWorker(Realm, canvas);
         WebGLBindings.Install(Realm);
         WebGLBindings.InstallPresentation(Realm, _thread.Loop);
         InstallGlobalScope();
@@ -598,6 +612,7 @@ internal static class WorkerRealms
         DomStringListBindings.Install(realm);
         CoreWebApiBinding.Install(runtime);
         FetchBinding.Install(runtime, setup.Http, setup.ClientDocument);
+        FontFaceBinding.Install(runtime, setup.ClientDocument, setup.Http, worker: true);
         TimersBinding.Install(runtime, thread.Loop, "WorkerGlobalScope");
         MessagingBinding.InstallChannel(runtime);
         BroadcastChannelBinding.Install(runtime, setup.BroadcastChannels, setup.Origin);
@@ -639,6 +654,11 @@ internal static class WorkerRealms
         }
 
         IdlInterfaces.Getter(realm, scopeProto, "self", thisValue => RequireGlobal(realm, thisValue, "self"));
+        IdlInterfaces.Getter(realm, scopeProto, "fonts", thisValue =>
+        {
+            RequireGlobal(realm, thisValue, "fonts");
+            return FontFaceBinding.WorkerFonts(realm);
+        });
         IdlInterfaces.Getter(realm, scopeProto, "location", thisValue =>
         {
             RequireGlobal(realm, thisValue, "location");

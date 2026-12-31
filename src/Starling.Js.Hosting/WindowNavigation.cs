@@ -59,14 +59,15 @@ public sealed class WindowNavigation : EventTarget
         _history = history;
         _documentEntry = history.CurrentEntry;
         _fullyActive = fullyActive;
-        _opaqueOrigin = document.SandboxedOrigin is not null || OriginOf(_documentEntry.Url) is not { IsOpaque: false };
+        _opaqueOrigin = document.IsInitialAboutBlank || document.SandboxedOrigin is not null
+            || OriginOf(_documentEntry) is not { IsOpaque: false };
         Activation = CreateActivation(history.Activation);
     }
 
     public SessionHistory History => _history;
 
     /// <summary>HTML "has entries and events disabled": the document is not fully active or its origin
-    /// is opaque, which includes the initial <c>about:blank</c> document.</summary>
+    /// is opaque, or the window shows the initial <c>about:blank</c> document.</summary>
     public bool EntriesAndEventsDisabled => _opaqueOrigin || !_fullyActive();
 
     public bool IsFullyActive => _fullyActive();
@@ -248,14 +249,13 @@ public sealed class WindowNavigation : EventTarget
         return new NavigationActivation(from, current, activation.NavigationType);
     }
 
-    // An entry keeps only its URL. Entries of one document share that
-    // document's origin. Other entries take their URL's origin, so the
-    // entries of two opaque-origin documents are never the same origin.
+    // about:blank and about:srcdoc can inherit their creator's origin.
+    // Only an entry that has never had a document needs the URL fallback.
     private static bool SameOrigin(SessionHistoryEntry a, SessionHistoryEntry b) =>
-        a.IsSameDocument(b) || (OriginOf(a.Url) is { } first && OriginOf(b.Url) is { } second && first == second);
+        a.IsSameDocument(b) || (OriginOf(a) is { } first && OriginOf(b) is { } second && first == second);
 
-    private static Url.Origin? OriginOf(string url) =>
-        UrlParser.Parse(url) is { IsOk: true } parsed ? Url.Origin.Of(parsed.Value) : null;
+    private static Url.Origin? OriginOf(SessionHistoryEntry entry) =>
+        entry.DocumentState.Origin ?? (UrlParser.Parse(entry.Url) is { IsOk: true } parsed ? Url.Origin.Of(parsed.Value) : null);
 }
 
 /// <summary>HTML NavigationHistoryEntry. It keeps reading its session history entry after the entry
@@ -428,13 +428,13 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
             return null;
         }
 
-        return action.Scheme switch
+        return HtmlNavigation.SubmissionMode(action, post) switch
         {
-            "http" or "https" when post => new FormNavigation(action.ToString(), Encode(data.Entries,
+            FormActionMode.SubmitBody => new FormNavigation(action.ToString(), Encode(data.Entries,
                 Attribute(submitter, form, "formenctype", "enctype"), data.Encoding)),
-            "http" or "https" or "file" or "data" when !post => new FormNavigation(
+            FormActionMode.MutateQuery => new FormNavigation(
                 BuildGetUrl(action, HtmlFormControls.ToNameValuePairs(data.Entries), data.Encoding), null),
-            "javascript" or "data" => new FormNavigation(action.ToString(), null),
+            FormActionMode.GetActionUrl => new FormNavigation(action.ToString(), null),
             _ => null,
         };
     }

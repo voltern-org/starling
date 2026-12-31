@@ -2,7 +2,7 @@
 namespace Starling.Common.Canvas;
 
 /// <summary>The Porter-Duff operators and blend modes of
-/// <c>globalCompositeOperation</c>, in the order the Compositing standard lists them.</summary>
+/// <c>globalCompositeOperation</c>. Numeric values also identify the operation to the Blood compositor.</summary>
 public enum CanvasCompositeOperation
 {
     SourceOver,
@@ -31,6 +31,7 @@ public enum CanvasCompositeOperation
     Saturation,
     Color,
     Luminosity,
+    Clear,
 }
 
 public enum CanvasLineCap

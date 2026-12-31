@@ -487,7 +487,7 @@ public sealed class TransitionEngine
         or PropertyId.ScrollTimelineAxis or PropertyId.ViewTimelineName or PropertyId.ViewTimelineAxis
         or PropertyId.ViewTimelineInset or PropertyId.TimelineScope or PropertyId.Direction or PropertyId.WritingMode
         or PropertyId.TextOrientation or PropertyId.UnicodeBidi or PropertyId.WillChange or PropertyId.Contain
-        or PropertyId.Container or PropertyId.ContainerType or PropertyId.ContainerName);
+        or PropertyId.Container or PropertyId.ContainerType or PropertyId.ContainerName or PropertyId.InterpolateSize);
 
     private static readonly PropertyId[] WithDiscrete = Array.FindAll(Enum.GetValues<PropertyId>(), Transitionable);
 

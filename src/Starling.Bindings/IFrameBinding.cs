@@ -72,6 +72,10 @@ public static partial class IFrameBinding
 
         public bool HasPendingSheets => _sheets.Count != 0;
 
+        /// <summary>When provided, each child document gets a fetcher with its
+        /// own module sources, preloaded responses and resource timings.</summary>
+        public Func<Js.Hosting.WindowState, CancellationToken, Js.Hosting.ScriptFetcherDelegate>? CreateScriptFetcher { get; init; }
+
         internal void AttachLinks(Backend.StarlingScriptSession session, Js.Hosting.ScriptFetcherDelegate fetcher) =>
             attachLinks(session, fetcher, session.Lifetime);
 
@@ -135,6 +139,7 @@ public static partial class IFrameBinding
         /// <summary>The client id that the frame's navigation in progress reserved for the
         /// window it creates; null when no navigation reserved one.</summary>
         internal string? ReservedClientId { get; set; }
+        internal Document? NavigatingFrom { get; set; }
         internal string ActiveClientId { get; set; } = "";
         public Element Frame => Context.Frame;
         public Document Document => Context.Document;
@@ -250,9 +255,10 @@ public static partial class IFrameBinding
         AbortFrameFetch(frame);
         if (Contexts.TryGetValue(frame, out var context))
         {
-            EndWindows(context.Document, context);
-            // A frame that is inserted again gets a new navigable.
+            // navigateerror can synchronously reinsert the frame. It must
+            // get a new context, independent of the one we are destroying.
             Contexts.Remove(frame);
+            EndWindows(context.Document, context, removed: true);
         }
     }
 
@@ -263,11 +269,12 @@ public static partial class IFrameBinding
     // Ends root's window, then the window of every frame nested in document.
     // A loop, not recursion: nesting depth is under page control. A frame
     // moved into its own document makes a cycle, so each document is visited once.
-    private static void EndWindows(Document document, BrowsingContext? root)
+    private static void EndWindows(Document document, BrowsingContext? root, bool removed = false)
     {
+        var windows = new List<JsRuntime>();
         if (root?.Runtime is { } rootRuntime)
         {
-            EndWindow(rootRuntime);
+            windows.Add(rootRuntime);
         }
 
         var visited = new HashSet<Document>(ReferenceEqualityComparer.Instance);
@@ -280,6 +287,11 @@ public static partial class IFrameBinding
                 continue;
             }
 
+            if (removed)
+            {
+                WindowBinding.MarkDocumentDestroyed(current);
+            }
+
             foreach (var (frame, context) in Contexts)
             {
                 if (!ReferenceEquals(frame.OwnerDocument, current))
@@ -290,10 +302,51 @@ public static partial class IFrameBinding
                 AbortFrameFetch(frame);
                 if (context.Runtime is { } runtime)
                 {
-                    EndWindow(runtime);
+                    windows.Add(runtime);
                 }
 
                 pending.Push(context.Document);
+            }
+        }
+
+        // No handler may stream into this document or a descendant after
+        // removal. Use the original windows even if a handler moves a frame.
+        if (removed)
+        {
+            NavigationBindings.For(document)?.ChildNavigableDestroyed();
+        }
+
+        // A parent session disposes its descendants. Give the descendants
+        // their own unload steps first, while the parent is still available.
+        var replacing = root is not null && !removed;
+        if (replacing)
+        {
+            document.UnloadCounter++;
+        }
+
+        try
+        {
+            if (replacing)
+            {
+                foreach (var runtime in windows)
+                {
+                    if (!ReferenceEquals(root!.Runtime, runtime))
+                    {
+                        Backend.StarlingScriptSession.ForRealm(runtime.Realm)?.FireBeforeUnload();
+                    }
+                }
+            }
+
+            for (var i = windows.Count - 1; i >= 0; i--)
+            {
+                EndWindow(windows[i]);
+            }
+        }
+        finally
+        {
+            if (replacing)
+            {
+                document.UnloadCounter--;
             }
         }
     }
@@ -345,10 +398,39 @@ public static partial class IFrameBinding
         return null;
     }
 
+    internal static bool HasPendingNavigation(Document document) =>
+        FrameContext.FrameOf(document) is { } frame && TryGetContext(frame) is { } ctx
+        && (ctx.Context.ShowsInitialDocument || ReferenceEquals(ctx.NavigatingFrom, document)) && HasOngoingNavigation(frame);
+
+    internal static void StopLoading(Document document)
+    {
+        if (FrameContext.FrameOf(document) is { } frame && TryGetContext(frame) is { } ctx
+            && ReferenceEquals(ctx.Document, document))
+        {
+            ctx.NavigatingFrom = null;
+            AbortFrameFetch(frame);
+        }
+    }
+
+    private static void BeforeUnload(BrowsingContext ctx)
+    {
+        if (ctx.Runtime is { } runtime && !ctx.Context.ShowsInitialDocument)
+        {
+            Backend.StarlingScriptSession.ForRealm(runtime.Realm)?.FireBeforeUnload();
+        }
+    }
+
     // opaqueOrigin is the document's origin when it is opaque whatever its URL.
     private static void AssignDocument(
-        BrowsingContext ctx, Document doc, string url, SandboxingFlagSet sandboxingFlags, Url.Origin? opaqueOrigin, PermissionsPolicyHeader permissionsPolicy)
+        BrowsingContext ctx, Document doc, string url, SandboxingFlagSet sandboxingFlags, Url.Origin? opaqueOrigin,
+        PermissionsPolicyHeader permissionsPolicy, Js.Hosting.SessionHistory? pending = null)
     {
+        ctx.NavigatingFrom = null;
+        if (pending is null)
+        {
+            BeforeUnload(ctx);
+        }
+
         // The navigable keeps the name the outgoing window had; the next window starts with it.
         if (ctx.WindowObject is { } outgoing)
         {
@@ -359,7 +441,7 @@ public static partial class IFrameBinding
         EndWindows(ctx.Document, ctx);
 
         ctx.Resources = null;
-        ctx.Context.Replace(doc, url, sandboxingFlags, opaqueOrigin);
+        ctx.Context.Replace(doc, url, sandboxingFlags, opaqueOrigin, pending);
         if (ctx.Frame.LocalName is "object" or "embed")
         {
             ctx.Frame.SetEmbeddedDocument(ErrorDocuments.TryGetValue(doc, out _) ? null : doc);
@@ -373,7 +455,7 @@ public static partial class IFrameBinding
         {
             // The origin EnvironmentOrigins derives: the sandbox's or the fixed opaque origin, the
             // container's for about:blank and about:srcdoc, else the URL's.
-            var origin = doc.SandboxedOrigin ?? opaqueOrigin ?? (url is "about:blank" or "about:srcdoc"
+            var origin = doc.SandboxedOrigin ?? opaqueOrigin ?? (HtmlNavigation.InheritsFrameEnvironment(url)
                 ? Js.Hosting.DocumentPermissionsPolicies.PolicyOf(container).Origin
                 : ParseUrl(url) is { } parsed ? Url.Origin.Of(parsed) : Url.Origin.NewOpaque());
             Js.Hosting.DocumentPermissionsPolicies.Open(doc, ctx.Frame, origin, permissionsPolicy);
@@ -578,7 +660,7 @@ public static partial class IFrameBinding
     // of the page's frame slots.
     private static void NavigateFrame(
         JsRealm parentRealm, Element frame, ParentEnv parentEnv, string resolved, BlobUrlEntry? blob, DocumentPost? post, FetchClient? client,
-        Action retry, Action<Document?>? completed)
+        Action retry, Action<Document?>? completed, Js.Hosting.SessionHistory? pendingHistory = null)
     {
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
@@ -618,6 +700,7 @@ public static partial class IFrameBinding
         var replacesClientId = ctx.ActiveClientId;
         var parentRuntime = WindowBinding.RuntimeForRealm(parentRealm);
         var loop = WindowEventLoop.For(parentRealm);
+        ctx.NavigatingFrom = ctx.Document;
         var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
         var token = fetch.Token;
         var destination = FrameDestination(frame);
@@ -701,7 +784,8 @@ public static partial class IFrameBinding
 
                 try
                 {
-                    Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, resultingClientId, sandboxingFlags, token, timing, Loaded, () => Finish(fireLoad: false));
+                    Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, resultingClientId, sandboxingFlags, token,
+                        timing, Loaded, () => Finish(fireLoad: false), pendingHistory);
                 }
                 catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
                 {
@@ -733,7 +817,7 @@ public static partial class IFrameBinding
     private static void Complete(
         JsRealm parentRealm, Element frame, BrowsingContext ctx, ParentEnv parent, string requested,
         Result<FrameResponse, string> fetched, string resultingClientId, SandboxingFlagSet sandboxingFlags, CancellationToken lifetime,
-        FrameResourceTiming? timing, Action loaded, Action kept)
+        FrameResourceTiming? timing, Action loaded, Action kept, Js.Hosting.SessionHistory? pending)
     {
         if (fetched.IsErr)
         {
@@ -809,7 +893,7 @@ public static partial class IFrameBinding
                     && OriginAgentClusters.Requested(body.Headers);
                 ctx.ReservedClientId = resultingClientId;
                 LoadIntoFrame(ctx, parent, url, document.Content, body.Policies, embedder, PermissionsPolicyHeader.FromResponse(body.Headers),
-                    requestsOriginAgentCluster, sandboxingFlags, creatorOrigin: null, input, lifetime, loaded);
+                    requestsOriginAgentCluster, sandboxingFlags, creatorOrigin: null, input, lifetime, loaded, pending, body.Headers.Get("Link"));
                 break;
 
             case var other:
@@ -818,6 +902,12 @@ public static partial class IFrameBinding
                 IFrameBindingLog.SubframeNotLoaded(parent.Log, url, other is NavigationResponseOutcome.NoContent noContent
                     ? $"HTTP {noContent.Status} has no content to display."
                     : $"{((NavigationResponseOutcome.Download)other).MimeType} is a download, not a document.");
+                ctx.NavigatingFrom = null;
+                if (pending is not null)
+                {
+                    NavigationBindings.For(ctx.Document)?.AbortNavigationThatLoadedNothing();
+                }
+
                 kept();
                 break;
         }
@@ -877,7 +967,8 @@ public static partial class IFrameBinding
     private static void LoadIntoFrame(
         BrowsingContext ctx, ParentEnv parent, string url, NavigationContent content, ImmutableArray<ContentSecurityPolicy> policies,
         EmbedderPolicy embedder, PermissionsPolicyHeader permissionsPolicy, bool requestsOriginAgentCluster, SandboxingFlagSet sandboxingFlags,
-        Url.Origin? creatorOrigin, FrameInput? input, CancellationToken lifetime, Action loaded)
+        Url.Origin? creatorOrigin, FrameInput? input, CancellationToken lifetime, Action loaded, Js.Hosting.SessionHistory? pending = null,
+        string? linkHeader = null)
     {
         // The flags apply before parsing, so <noscript> parses with scripting disabled.
         sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(policies));
@@ -908,7 +999,9 @@ public static partial class IFrameBinding
         }
 
         document.ApplySandboxingFlags(sandboxingFlags);
-        AssignDocument(ctx, document, url, sandboxingFlags, creatorOrigin is { IsOpaque: true } ? creatorOrigin : null, permissionsPolicy);
+        ResourcePreloads.SetLinkHeader(document, linkHeader);
+        AssignDocument(ctx, document, url, sandboxingFlags, creatorOrigin is { IsOpaque: true } ? creatorOrigin : null,
+            permissionsPolicy, pending);
 
         // [HTML] A document at a local-scheme URL has a copy of its creator's policy
         // container. The container document creates the frame's documents.
@@ -962,6 +1055,11 @@ public static partial class IFrameBinding
             session.SetDocumentReadiness(DocumentReadyState.Interactive);
             void RunDeferred()
             {
+                if (lifetime.IsCancellationRequested)
+                {
+                    return;
+                }
+
                 if (afterParsing.Count != 0 && BlockingSheet(ctx) is { } pending)
                 {
                     session.RunAfterFetch(pending.Fetch, RunDeferred);
@@ -1018,7 +1116,7 @@ public static partial class IFrameBinding
         BrowsingContext ctx, ParentEnv parent, string url, Backend.StarlingScriptSession session,
         List<Element> scripts, int index, CancellationToken ct, Action then)
     {
-        for (; index < scripts.Count; index++)
+        for (; index < scripts.Count && !ct.IsCancellationRequested; index++)
         {
             if (FrameScriptFetch(ctx, parent, url, scripts[index], ct) is { IsCompleted: false } fetch)
             {
@@ -1036,7 +1134,10 @@ public static partial class IFrameBinding
             }
         }
 
-        then();
+        if (!ct.IsCancellationRequested)
+        {
+            then();
+        }
     }
 
     /// <summary>HTML §4.12.1.1 "prepare the script element" for each parser-inserted script of a frame document,
@@ -1111,6 +1212,12 @@ public static partial class IFrameBinding
                 }
 
                 var nextScript = markup.ContinuePageParser(final: input is null || input.Complete);
+                if (!Active())
+                {
+                    input?.Close();
+                    return;
+                }
+
                 foreach (var style in markup.TakeParserStyles())
                 {
                     if (style.IsConnected)
@@ -1524,9 +1631,9 @@ public static partial class IFrameBinding
         if (frame.LocalName is "object" or "embed")
         {
             var target = ParseUrl(resolved);
-            if (target is not null && MatchesAboutBlank(target))
+            if (target is not null && HtmlNavigation.MatchesAboutBlank(target))
             {
-                ShowAboutBlank(parentRealm, frame, parentEnv, initialInsertion: false);
+                ShowAboutBlank(parentRealm, frame, parentEnv, initialInsertion: false, url: resolved);
                 return;
             }
             if (target is not { Scheme: "http" or "https" or "file" or "blob" or "data" })
@@ -1599,16 +1706,17 @@ public static partial class IFrameBinding
 
     // HTML "navigate": about:blank and javascript: URLs load without a fetch, so
     // frame-src does not apply to them.
-    private static bool TryNavigateWithoutFetch(JsRealm parentRealm, Element frame, ParentEnv parent, string url, bool initialInsertion)
+    private static bool TryNavigateWithoutFetch(JsRealm parentRealm, Element frame, ParentEnv parent, string url, bool initialInsertion,
+        Js.Hosting.SessionHistory? pending = null)
     {
         if (ParseUrl(url) is not { } parsed)
         {
             return false;
         }
 
-        if (MatchesAboutBlank(parsed))
+        if (HtmlNavigation.MatchesAboutBlank(parsed))
         {
-            ShowAboutBlank(parentRealm, frame, parent, initialInsertion);
+            ShowAboutBlank(parentRealm, frame, parent, initialInsertion, pending, url);
             return true;
         }
 
@@ -1621,24 +1729,20 @@ public static partial class IFrameBinding
         return false;
     }
 
-    // HTML "matches about:blank": the about scheme, the path blank and no authority.
-    private static bool MatchesAboutBlank(Url.Url url) =>
-        url.Scheme == "about" && url.Path == "blank" && url.Host is null
-        && string.IsNullOrEmpty(url.Username) && string.IsNullOrEmpty(url.Password);
-
     // HTML "process the iframe attributes": a frame on its initial about:blank keeps
     // it for an about:blank src. A navigation, or any other frame, shows a new
     // about:blank document, which takes its container's origin, base URL and policies.
-    private static void ShowAboutBlank(JsRealm parentRealm, Element frame, ParentEnv parent, bool initialInsertion)
+    private static void ShowAboutBlank(JsRealm parentRealm, Element frame, ParentEnv parent, bool initialInsertion,
+        Js.Hosting.SessionHistory? pending = null, string url = "about:blank")
     {
         var ctx = EnsureContext(frame);
-        if (!initialInsertion || !ctx.Context.ShowsInitialDocument)
+        if (!initialInsertion || !ctx.Context.ShowsInitialDocument || url != "about:blank")
         {
             var content = new NavigationContent.Html(new DecodedHtml("", WhatwgEncodingLabels.Canonical.Utf8));
-            LoadThenFireLoad(parentRealm, frame, parent, "about:blank",
-                loaded => LoadIntoFrame(ctx, parent, "about:blank", content, [], Js.Hosting.DocumentEmbedderPolicies.Of(frame.OwnerDocument!),
+            LoadThenFireLoad(parentRealm, frame, parent, url,
+                loaded => LoadIntoFrame(ctx, parent, url, content, [], Js.Hosting.DocumentEmbedderPolicies.Of(frame.OwnerDocument!),
                     PermissionsPolicyHeader.None, requestsOriginAgentCluster: false, DocumentSandboxing.CreationFlags(frame), creatorOrigin: null,
-                    input: null, LifetimeOf(parentRealm), loaded));
+                    input: null, LifetimeOf(parentRealm), loaded, pending));
             return;
         }
 
@@ -1706,21 +1810,20 @@ public static partial class IFrameBinding
 
         switch (request)
         {
-            case Js.Hosting.DocumentNavigationRequest.Load load:
-                var post = load.Post is { } form ? new DocumentPost(form.Body, form.ContentType) : null;
-                PostToContainer(parentRealm, () => NavigateFrameFromScript(parentRealm, ctx, parent, load.Url, load.Blob, post, load.Initiator));
-                break;
-            case Js.Hosting.DocumentNavigationRequest.Reload when ParseUrl(ctx.DocumentUrl) is { IsHttp: true } or { IsHttps: true } or { IsFile: true }:
-                var reloaded = ctx.DocumentUrl;
-                PostToContainer(parentRealm, () => NavigateFrameFromScript(parentRealm, ctx, parent, reloaded, null, null, null));
+            case Js.Hosting.DocumentNavigationRequest.Load or Js.Hosting.DocumentNavigationRequest.Reload or Js.Hosting.DocumentNavigationRequest.Traverse:
+                var pending = request.PlanHistory(ctx.Context.History);
+                var initiator = (request as Js.Hosting.DocumentNavigationRequest.Load)?.Initiator;
+                BeforeUnload(ctx);
+                PostToContainer(parentRealm, () => NavigateFrameFromScript(parentRealm, ctx, parent, pending, initiator, request));
                 break;
             case Js.Hosting.DocumentNavigationRequest.JavaScriptResult result:
                 var shown = ctx.Document;
-                var url = ctx.DocumentUrl;
+                var replacement = request.PlanHistory(ctx.Context.History);
+                var url = replacement.Reload();
                 PostToContainer(parentRealm, () =>
                 {
                     // A later navigation of the frame replaced the document the script ran in.
-                    if (!ReferenceEquals(ctx.Document, shown) || TryGetContext(frame) != ctx)
+                    if (request.IsCanceled || !ReferenceEquals(ctx.Document, shown) || TryGetContext(frame) != ctx)
                     {
                         return;
                     }
@@ -1729,7 +1832,7 @@ public static partial class IFrameBinding
                     LoadThenFireLoad(parentRealm, frame, parent, url,
                         loaded => LoadIntoFrame(ctx, parent, url, content, [], Js.Hosting.DocumentEmbedderPolicies.Of(ctx.Document),
                             PermissionsPolicyHeader.None, requestsOriginAgentCluster: false, DocumentSandboxing.CreationFlags(frame), result.Creator.Origin,
-                            input: null, LifetimeOf(parentRealm), loaded));
+                            input: null, LifetimeOf(parentRealm), loaded, replacement));
                 });
                 break;
         }
@@ -1739,28 +1842,33 @@ public static partial class IFrameBinding
     // starts. It ends any load in flight, as a new src does. initiator is the
     // document that started it, or null for a reload.
     private static void NavigateFrameFromScript(
-        JsRealm parentRealm, BrowsingContext ctx, ParentEnv parent, string url, BlobUrlEntry? blob, DocumentPost? post,
-        Js.Hosting.NavigationInitiator? initiator)
+        JsRealm parentRealm, BrowsingContext ctx, ParentEnv parent, Js.Hosting.SessionHistory pending,
+        Js.Hosting.NavigationInitiator? initiator, Js.Hosting.DocumentNavigationRequest request)
     {
         var frame = ctx.Frame;
-        if (!frame.IsConnected || TryGetContext(frame) != ctx)
+        if (request.IsCanceled || !frame.IsConnected || TryGetContext(frame) != ctx)
         {
             initiator?.NavigationCompleted?.Invoke(null);
             return;
         }
 
+        var url = pending.Reload();
         AbortFrameFetch(frame);
-        if (TryNavigateWithoutFetch(parentRealm, frame, parent, url, initialInsertion: false))
+        if (TryNavigateWithoutFetch(parentRealm, frame, parent, url, initialInsertion: false, pending))
         {
             initiator?.NavigationCompleted?.Invoke(ctx.Document);
             return;
         }
 
-        var client = initiator is null
+        var page = pending.CurrentEntry.Request as Js.Hosting.DocumentRequest.Page;
+        var post = page?.Post is { } body ? new DocumentPost(body.Body, body.ContentType) : null;
+        var source = initiator ?? (page is null ? null : new Js.Hosting.NavigationInitiator(
+            page.Origin, page.Referrer, page.ReferrerPolicy, UserActivation: false) { Creator = page.Creator });
+        var client = source is null
             ? FrameClient(parentRealm, parent, frame, initiatedByContainer: false)
-            : InitiatorClient(parentRealm, frame, initiator);
-        NavigateFrame(parentRealm, frame, parent, url, blob, post, client,
-            () => NavigateFrameFromScript(parentRealm, ctx, parent, url, blob, post, initiator), initiator?.NavigationCompleted);
+            : InitiatorClient(parentRealm, frame, source);
+        NavigateFrame(parentRealm, frame, parent, url, page?.Blob, post, client,
+            () => NavigateFrameFromScript(parentRealm, ctx, parent, pending, initiator, request), initiator?.NavigationCompleted, pending);
     }
 
     // A task on the event loop of the frame's container.
@@ -1794,6 +1902,11 @@ public static partial class IFrameBinding
         // Navigation runs in a task. The inserting script can still observe
         // the initial document, remove the frame or replace the pending source.
         var lifetime = LifetimeOf(parentRealm);
+        if (TryGetContext(frame) is { } ctx)
+        {
+            ctx.NavigatingFrom = ctx.Document;
+        }
+
         var pending = BeginFrameFetch(frame, lifetime);
         var token = pending.Token;
         var delay = WindowBinding.RuntimeForRealm(parentRealm) is { } runtime ? FetchBinding.DelayLoad(runtime) : null;
@@ -1812,7 +1925,7 @@ public static partial class IFrameBinding
 
             try
             {
-                LoadSrcdocIntoFrame(EnsureContext(frame), parentEnv, frame, srcdoc, lifetime, Finish);
+                LoadSrcdocIntoFrame(EnsureContext(frame), parentEnv, frame, srcdoc, token, Finish);
             }
             catch (OperationCanceledException)
             {

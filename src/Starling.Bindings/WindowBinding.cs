@@ -109,7 +109,7 @@ public static class WindowBinding
             NavigationBindings.For(document)?.SubmitForm(form, submitter, userInvolved) ?? false);
         HtmlPopover.SetTaskQueue(document, task => PopoverBindings.QueueTask(realm, task));
         document.UserInteractionTaskQueue = task => QueueUserInteractionTask(realm, task);
-        document.SelectMicrotaskQueue = realm.Microtasks.Enqueue;
+        document.QueueDomMicrotask = realm.Microtasks.Enqueue;
         var initialUrl = address.InitialUrl;
         EnvironmentOrigins.SetSecureContext(realm, EnvironmentOrigins.IsSecureWindow(document, initialUrl));
         if (options.LayoutHost is { } layoutHost)
@@ -260,7 +260,10 @@ public static class WindowBinding
             new Hosting.CredentialsContainer(state.WebAuthn, canFetch: options.HttpClient is not null));
         var trustedTypes = new Hosting.TrustedTypePolicyFactory(() => EnvironmentPolicies.Of(realm, document), violations => CspReporting.Queue(document, null, violations));
         var originKeyed = state.TopLevel.History.ObtainOriginKeyedAgentCluster(state.Origin, Hosting.DocumentOriginAgentClusters.IsRequested(document));
-        var host = new Hosting.WindowHost(state, navigator, trustedTypes, originKeyed);
+        var host = new Hosting.WindowHost(state, navigator, trustedTypes, originKeyed)
+        {
+            StopNavigable = () => NavigationBindings.For(document)?.StopLoading(),
+        };
         RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport, !state.IsNested));
         DomStringListBindings.Install(realm);
         WindowServicesBindings.Install(realm);
@@ -347,6 +350,10 @@ public static class WindowBinding
         //    installs first so WindowBinding.UrlFor consults its current entry
         //    when other bindings read the document URL during their own setup.
         var traverse = HistoryBinding.Install(runtime, document, state.History);
+        if (state.IsNested)
+        {
+            state.History.EnterDocument(state.Origin, state.ClientId);
+        }
         NavigationBinding.Install(runtime, document, state);
         StorageBinding.Install(runtime, document, state.LocalStorageArea, state.SessionStorageArea);
         BroadcastChannelBinding.Install(runtime, state.BroadcastChannels, state.Origin);
@@ -743,8 +750,14 @@ public static class WindowBinding
     {
         FullscreenBindings.Unload(doc);
         ActiveRealms.Remove(doc);
-        doc.WindowDiscarded = true;
+        MarkDocumentDestroyed(doc);
         NavigationBindings.For(doc)?.CancelFormPlans();
+    }
+
+    internal static void MarkDocumentDestroyed(Document doc)
+    {
+        doc.WindowDiscarded = true;
+        DomParsingBindings.DocumentDestroyed(doc);
     }
 
     internal static JsRealm? ActiveRealm(Document doc) => ActiveRealms.TryGetValue(doc, out var realm) ? realm : null;
@@ -1069,7 +1082,21 @@ public static class WindowBinding
     public static void FireBeforeUnload(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        FireWindowEvent(runtime.Realm, new BeforeUnloadEvent("beforeunload", new EventInit(Cancelable: true)), legacyTargetOverride: true);
+        var document = AssociatedDocument(runtime.Realm);
+        if (document.UnloadCounter != 0)
+        {
+            return;
+        }
+
+        document.UnloadCounter++;
+        try
+        {
+            FireWindowEvent(runtime.Realm, new BeforeUnloadEvent("beforeunload", new EventInit(Cancelable: true)), legacyTargetOverride: true);
+        }
+        finally
+        {
+            document.UnloadCounter--;
+        }
     }
 
     /// <summary>HTML "unload a document": <c>pagehide</c>, then the visibility state becomes hidden, which fires
@@ -1077,9 +1104,18 @@ public static class WindowBinding
     public static void FireUnload(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        FirePageTransition(runtime.Realm, "pagehide");
-        AssociatedDocument(runtime.Realm).UpdateVisibilityState(DocumentVisibilityState.Hidden);
-        FireWindowEvent(runtime.Realm, new Event("unload"), legacyTargetOverride: true);
+        var document = AssociatedDocument(runtime.Realm);
+        document.UnloadCounter++;
+        try
+        {
+            FirePageTransition(runtime.Realm, "pagehide");
+            document.UpdateVisibilityState(DocumentVisibilityState.Hidden);
+            FireWindowEvent(runtime.Realm, new Event("unload"), legacyTargetOverride: true);
+        }
+        finally
+        {
+            document.UnloadCounter--;
+        }
     }
 
     // [HTML] "fire a page transition event". Starling keeps no back/forward

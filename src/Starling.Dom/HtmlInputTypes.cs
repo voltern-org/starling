@@ -789,6 +789,12 @@ public static partial class HtmlInputTypes
         }
     }
 
+    internal static double Midpoint(double min, double max)
+    {
+        var sum = min + max;
+        return double.IsFinite(sum) ? sum / 2 : min / 2 + max / 2;
+    }
+
     private static string SanitizeRange(Element input, string value)
     {
         var min = Minimum(input, "range") ?? 0;
@@ -799,7 +805,7 @@ public static partial class HtmlInputTypes
         }
 
         var valid = IsValidFloat(value);
-        var original = valid ? double.Parse(value, NumberStyles.Float, CultureInfo.InvariantCulture) : min + ((max - min) / 2);
+        var original = valid ? double.Parse(value, NumberStyles.Float, CultureInfo.InvariantCulture) : Midpoint(min, max);
         var number = Math.Clamp(original, min, max);
         if (AllowedStep(input, "range") is { } step)
         {

@@ -114,6 +114,15 @@ internal static class HtmlControlKeys
         var step = UserStep(range, type);
         var value = HtmlInputTypes.StringToNumber(type, HtmlFormControls.Value(range)) ?? min;
         var page = Math.Max(step, (max - min) / 10);
+        if (key is "ArrowLeft" or "ArrowRight" or "ArrowUp" or "ArrowDown")
+        {
+            bool horizontal = key is "ArrowLeft" or "ArrowRight";
+            if (range.OwnerDocument?.ReverseSliderArrow?.Invoke(range, horizontal)
+                ?? (horizontal && HtmlDirectionality.IsRightToLeft(range)))
+            {
+                step = -step;
+            }
+        }
         double? target = key switch
         {
             "ArrowRight" or "ArrowUp" => value + step,
@@ -129,7 +138,10 @@ internal static class HtmlControlKeys
             return false;
         }
 
-        SetFromUser(range, type, t, dispatch);
+        if (HtmlFormControls.SetRangeValueFromUser(range, t))
+        {
+            HtmlActivation.FireInputAndChange(range, dispatch);
+        }
         return true;
     }
 

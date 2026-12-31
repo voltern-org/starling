@@ -32,10 +32,13 @@ public static partial class CalcEvaluator
     public static CalcNode ParseFunctionNode(string name, IReadOnlyList<CssComponentValue> values)
         => ParseFunctionNode(name, values, MathScope.Normal);
 
+    internal static NumericType FunctionType(CssFunction function, bool lengthPercentage)
+        => ParseFunctionNode(function.Name, function.Values, new MathScope(false, null, !lengthPercentage)).Type;
+
     internal static CalcNode ParseColorChannel(CssFunction function, string channels)
         => ParseFunctionNode(function.Name, function.Values, new MathScope(false, channels));
 
-    private readonly record struct MathScope(bool AllowsSize, string? ColorChannels)
+    private readonly record struct MathScope(bool AllowsSize, string? ColorChannels, bool NoLengthBasis = false)
     {
         public static MathScope Normal => default;
         public static MathScope SizeBasis => default;
@@ -117,6 +120,20 @@ public static partial class CalcEvaluator
             }
         }
 
+        if (lower == "progress")
+        {
+            while (position < input.Length && input[position] is CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            {
+                position++;
+            }
+            if (position < input.Length && input[position] is CssTokenValue { Token.Type: CssTokenType.Ident } keyword
+                && keyword.Token.Value.Equals("no-clamp", StringComparison.OrdinalIgnoreCase))
+            {
+                lower = "progress-no-clamp";
+                position++;
+            }
+        }
+
         int count = input.ArgumentCount(position);
         if (lower == "calc")
         {
@@ -141,7 +158,8 @@ public static partial class CalcEvaluator
             "mod" or "rem" => ModRem(lower, args),
             "abs" or "sign" => UnaryFunc(lower, args),
             "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2"
-                or "sqrt" or "exp" or "log" or "pow" or "hypot" => MathFunc(lower, args),
+                or "sqrt" or "exp" or "log" or "pow" or "hypot"
+                or "progress" or "progress-no-clamp" => MathFunc(lower, args, scope),
             _ => new CalcFunction(lower, args, args.Length > 0 ? args[0].Type : NumericType.Unknown),
         };
     }

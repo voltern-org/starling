@@ -20,6 +20,24 @@ public static class CssCalcResolver
             return CssBorderImage.ComputeSlice(value, ctx);
         }
         var resolved = Resolve(value, ctx, SystemColors.AppliesTo(property));
+        // The unit exemption for zero affects syntax only. A box edge
+        // expanded from a shorthand still computes to an absolute length.
+        if (resolved is CssNumber { Value: 0 } && property is PropertyId.PaddingTop or PropertyId.PaddingRight
+            or PropertyId.PaddingBottom or PropertyId.PaddingLeft or PropertyId.MarginTop or PropertyId.MarginRight
+            or PropertyId.MarginBottom or PropertyId.MarginLeft or PropertyId.Top or PropertyId.Right
+            or PropertyId.Bottom or PropertyId.Left)
+        {
+            return CssLength.Zero;
+        }
+        if (property == PropertyId.ObjectPosition && resolved is CssValueList components
+            && CssBackground.TryParsePosition(components.Values, out var placement))
+        {
+            return new CssValueList([Coordinate(placement.X), Coordinate(placement.Y)]);
+
+            static CssValue Coordinate(BackgroundPositionAxis axis)
+                => axis.Calculation is not null ? new CssCalc(axis.FromStart())
+                    : (axis.Edge == BackgroundEdge.Start ? axis.Offset : axis.Offset.FromOppositeEdge()).ToCssValue();
+        }
         if (property is PropertyId.CounterReset or PropertyId.CounterSet or PropertyId.CounterIncrement)
         {
             return CssCounters.Computed(resolved);
@@ -384,7 +402,8 @@ public static class CssCalcResolver
             "abs" => Literal(Math.Abs(GetValue(args[0])), PreferredUnit(args), args[0].Type),
             "sign" => Literal(CalcEvaluator.Sign(GetValue(args[0])), default, NumericType.Number),
             "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2"
-                or "sqrt" or "exp" or "log" or "pow" or "hypot" => CalcEvaluator.FoldMath(name, args),
+                or "sqrt" or "exp" or "log" or "pow" or "hypot"
+                or "progress" or "progress-no-clamp" => CalcEvaluator.FoldMath(name, args),
             "round" => Literal(CalcEvaluator.Round(GetValue(args[0]), GetValue(args[1]), round ? f.Name.AsSpan(6) : "nearest"),
                 PreferredUnit(args), args[0].Type),
             _ => changed is null ? f : f with { Arguments = changed },

@@ -6,7 +6,7 @@ using Starling.Css.Values;
 
 namespace Starling.Css.Cssom;
 
-internal static class CalculationText
+internal static partial class CalculationText
 {
     // CSS Values 4 §10.13. Even a calculation reduced to one literal
     // retains calc() in specified style. A substitution remains verbatim.
@@ -149,6 +149,9 @@ internal static class CalculationText
             case CalcColorChannel channel:
                 text.Append(channel.Name);
                 break;
+            case CalcBinary { Op: CalcOperator.Add or CalcOperator.Subtract } sum:
+                AppendSum(text, sum, nested);
+                break;
             case CalcBinary binary:
                 if (nested)
                 {
@@ -157,26 +160,13 @@ internal static class CalculationText
                 var left = binary.Left;
                 var right = binary.Right;
                 var op = binary.Op;
-                // Sort the negative percentage before the dimension in a sum.
-                if (op == CalcOperator.Subtract && left is CalcLength && right is CalcPercentage percent)
-                {
-                    right = new CalcPercentage(-percent.Value);
-                    op = CalcOperator.Add;
-                }
-                else if (op == CalcOperator.Subtract && left is CalcFunction or CalcColorChannel && right is CalcNumber offset)
-                {
-                    right = new CalcNumber(-offset.Value);
-                    op = CalcOperator.Add;
-                }
-                if (op is CalcOperator.Add or CalcOperator.Multiply && Order(left) > Order(right))
+                if (op == CalcOperator.Multiply && Order(left) > Order(right))
                 {
                     (left, right) = (right, left);
                 }
                 Append(text, left, nested: true);
                 text.Append(op switch
                 {
-                    CalcOperator.Add => " + ",
-                    CalcOperator.Subtract => " - ",
                     CalcOperator.Multiply => " * ",
                     CalcOperator.Divide => " / ",
                     _ => throw new ArgumentOutOfRangeException(nameof(node)),
@@ -223,7 +213,11 @@ internal static class CalculationText
                 text.Append(')');
                 break;
             case CalcFunction function:
-                if (function.Name.StartsWith("round-", StringComparison.Ordinal))
+                if (function.Name == "progress-no-clamp")
+                {
+                    text.Append("progress(no-clamp ");
+                }
+                else if (function.Name.StartsWith("round-", StringComparison.Ordinal))
                 {
                     text.Append("round(").Append(function.Name.AsSpan(6)).Append(", ");
                 }
@@ -243,6 +237,18 @@ internal static class CalculationText
                 break;
             case CalcLength length when !length.Unit.IsAbsolute():
                 AppendLiteral(text, length.Value, length.Unit.ToCssText());
+                break;
+            case CalcNegate negate:
+                if (nested)
+                {
+                    text.Append('(');
+                }
+                text.Append("-1 * ");
+                Append(text, negate.Operand, nested: true);
+                if (nested)
+                {
+                    text.Append(')');
+                }
                 break;
             default:
                 AppendLiteral(text, CalcEvaluator.GetAbsoluteValue(node), node switch

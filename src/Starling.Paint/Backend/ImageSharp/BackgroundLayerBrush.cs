@@ -6,6 +6,7 @@ using SixLabors.ImageSharp.Drawing.Processing;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors.Transforms;
+using Starling.Css.Values;
 using Starling.Paint.DisplayList;
 using Starling.Paint.Gradients;
 
@@ -28,7 +29,7 @@ internal sealed partial class BackgroundLayerBrush : Brush
 
     // A raster tile larger than this many device pixels samples the decoded
     // image at its own resolution.
-    private const long MaxRasterTilePixels = 1L << 24;
+    internal const long MaxRasterTilePixels = 1L << 24;
 
     private readonly BackgroundTileImage _image;
     private readonly BackgroundTiling _tiling;
@@ -105,7 +106,7 @@ internal sealed partial class BackgroundLayerBrush : Brush
         if (image is BackgroundTileImage.Raster raster)
         {
             return (long)deviceWidth * deviceHeight <= MaxRasterTilePixels
-                ? _cache.GetRaster(raster.Source, deviceWidth, deviceHeight, _resampler)
+                ? _cache.GetRaster(raster.Source, deviceWidth, deviceHeight, _resampler, raster.Rendering)
                 : _cache.GetRaster(raster.Source, raster.Source.Width, raster.Source.Height, _resampler);
         }
         if (image is BackgroundTileImage.Vector vector)
@@ -142,7 +143,8 @@ internal sealed partial class BackgroundLayerBrush : Brush
             }
 
             return (long)deviceWidth * deviceHeight <= MaxRasterTilePixels
-                ? _cache.GetRaster(image, deviceWidth, deviceHeight, _resampler, crop)
+                ? _cache.GetRaster(image, deviceWidth, deviceHeight, _resampler, crop,
+                    tile is BackgroundTileImage.Raster slice ? slice.Rendering : ImageRendering.Auto)
                 : _cache.GetRaster(image, crop.Width, crop.Height, _resampler, crop);
         }
 
@@ -497,22 +499,25 @@ internal sealed class BackgroundTileCache
         }
     }
 
-    public TileSource GetRaster(Common.Image.DecodedImage image, int width, int height, IResampler resampler)
-        => GetRaster(image, width, height, resampler, new Rectangle(0, 0, image.Width, image.Height));
+    public TileSource GetRaster(Common.Image.DecodedImage image, int width, int height, IResampler resampler,
+        ImageRendering rendering = ImageRendering.Auto)
+        => GetRaster(image, width, height, resampler, new Rectangle(0, 0, image.Width, image.Height), rendering);
 
     /// <summary>The pixels <paramref name="crop"/> of <paramref name="image"/> resized to <paramref name="width"/> by <paramref name="height"/>.</summary>
-    public TileSource GetRaster(Common.Image.DecodedImage image, int width, int height, IResampler resampler, Rectangle crop)
+    public TileSource GetRaster(Common.Image.DecodedImage image, int width, int height, IResampler resampler,
+        Rectangle crop, ImageRendering rendering = ImageRendering.Auto)
     {
-        var key = new RasterKey(image, width, height, crop);
+        var key = new RasterKey(image, width, height, crop, rendering);
         if (TryGet(key, out var cached))
         {
             return cached;
         }
 
-        return GetOrBuild(key, () => Resample(image, width, height, resampler, crop));
+        return GetOrBuild(key, () => Resample(image, width, height, resampler, crop, rendering));
     }
 
-    private static TileSource Resample(Common.Image.DecodedImage image, int width, int height, IResampler resampler, Rectangle crop)
+    private static TileSource Resample(Common.Image.DecodedImage image, int width, int height, IResampler resampler,
+        Rectangle crop, ImageRendering rendering)
     {
         var pixels = new Rgba32[width * height];
         var source = MemoryMarshal.Cast<byte, Rgba32>(image.Pixels.Span);
@@ -521,7 +526,7 @@ internal sealed class BackgroundTileCache
         {
             source[..pixels.Length].CopyTo(pixels);
         }
-        else
+        else if (!PixelScaling.TryScale(source, image.Width, image.Height, crop, pixels, width, height, rendering))
         {
             using var decoded = Image.LoadPixelData<Rgba32>(source[..(image.Width * image.Height)], image.Width, image.Height);
             decoded.Mutate(ctx =>
@@ -537,7 +542,7 @@ internal sealed class BackgroundTileCache
                     {
                         Size = new Size(width, height),
                         Mode = ResizeMode.Stretch,
-                        Sampler = resampler,
+                        Sampler = rendering == ImageRendering.HighQuality ? KnownResamplers.Lanczos3 : resampler,
                         PremultiplyAlpha = true,
                     });
                 }
@@ -669,7 +674,7 @@ internal sealed class BackgroundTileCache
 
     private sealed record Entry(object Key, TileSource Tile);
 
-    private readonly record struct RasterKey(Common.Image.DecodedImage Image, int Width, int Height, Rectangle Crop);
+    private readonly record struct RasterKey(Common.Image.DecodedImage Image, int Width, int Height, Rectangle Crop, ImageRendering Rendering);
 
     // Compares the gradient by value: the stop lists of equal gradients on
     // different boxes are different list instances.

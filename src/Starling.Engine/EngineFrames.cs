@@ -443,6 +443,7 @@ public sealed partial class StarlingEngine
             private readonly Lock _loadLock = new();
             private readonly Starling.Layout.Scroll.ScrollStateStore _scrollState = new();
             private readonly BoxLayoutHost _layout;
+            private ScriptFetcher? _scripts;
             private Starling.Layout.Incremental.LayoutSession? _layoutSession;
             private Task? _load;
             private Action? _resourcesReady;
@@ -482,11 +483,27 @@ public sealed partial class StarlingEngine
                 _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client, document);
                 Resources = new IFrameBinding.FrameResources(StartSheet, DelayLoad, (session, fetchScript, ct) =>
                 {
+                    var headerModules = client.Preloads?.TakeLinkHeader() is { } header
+                        ? LinkResourceLoader.StartHeaderPreloads(header, owner._http, _scripts?.Client ?? client,
+                            fetchScript, Media(), owner._options.FontSize, ct)
+                        : null;
                     Links = new LinkResourceLoader(_stylesheets, fetchScript, owner._http, client, session,
                         owner._options.WorkQueued, owner._options.FontSize, ct);
+                    Links.QueueHeaderModules(headerModules);
                     document.NodeConnected += Links.OnConnected;
                     document.ResourceAttributeChanged += Links.OnAttributeChanged;
-                });
+                })
+                {
+                    CreateScriptFetcher = (window, ct) =>
+                    {
+                        _scripts ??= new ScriptFetcher(engine._loggerFactory, owner._http,
+                            client with { Origin = window.Origin }, engine._scripting.ForWindow(window), ct)
+                        {
+                            InitialFontSize = owner._options.FontSize,
+                        };
+                        return _scripts.FetchSourceAsync;
+                    },
+                };
                 _webFonts = new FontFaceRegistry();
                 _webFonts.Track(document.Fonts);
                 _fontFaces = new FontFaceFetcher(engine._loggerFactory, owner._http, client);
@@ -499,6 +516,7 @@ public sealed partial class StarlingEngine
                     () => engine.EnumerateAuthorSheets(document, _stylesheets), honorLazy: false, owner._options.WorkQueued);
                 _layout = new BoxLayoutHost(document, _ => LayOut(), BuildCascade, _scrollState, _images.Frames, LayoutInputs);
                 Live.Layout = _layout;
+                Live.RefreshViewport = RefreshImageViewport;
             }
 
             private static int AttributeSize(Element frame, string attribute, int fallback) =>
@@ -513,13 +531,13 @@ public sealed partial class StarlingEngine
                 return _layout;
             }
 
-            // The frame's content box in its container's layout, rounded up as paint rounds it. A frame
-            // without a box keeps its last size.
+            // Round the fitted viewport as paint rounds it. A frame without
+            // a box keeps its last size.
             private (int Width, int Height) Viewport()
             {
-                if (!_painting && _container is { } container && container.TryGetBoxSizes(Element, out var box, out var scheme))
+                if (!_painting && _container is { } container && container.TryGetFrameViewport(Element, out var box, out var scheme))
                 {
-                    _viewport = ((int)Math.Ceiling(box.ContentWidth), (int)Math.Ceiling(box.ContentHeight));
+                    _viewport = ((int)Math.Ceiling(box.Width), (int)Math.Ceiling(box.Height));
                     _prefersDark = scheme.PrefersDark;
                 }
 
@@ -784,6 +802,7 @@ public sealed partial class StarlingEngine
                 }
 
                 _painted?.Image.Dispose();
+                _scripts?.Dispose();
                 _images.Dispose();
                 _stylesheets.Dispose();
                 _webFonts.Dispose();

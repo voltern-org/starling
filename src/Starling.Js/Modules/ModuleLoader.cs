@@ -394,10 +394,20 @@ public sealed partial class ModuleLoader
     /// once, such as from a source it primed. Otherwise this returns false
     /// without waiting, and the module registers when
     /// <see cref="RunCompletedFetches"/> takes up its fetch.</summary>
-    public bool Preload(string url)
+    public bool Preload(string url) => Preload(url, ModuleType.JavaScript);
+
+    /// <summary>Preload a module using the same URL and type key as a later
+    /// import. Returns false if its source is unavailable, the type is not
+    /// supported by the host, or parsing fails.</summary>
+    public bool Preload(string url, ModuleType type)
     {
+        if (type == ModuleType.Css && CssModuleFactory is null)
+        {
+            return false;
+        }
+
         var loaded = false;
-        var load = StartLoad(new ModuleKey(url, ModuleType.JavaScript), withDependencies: false, hostDefined: null, _ => loaded = true);
+        var load = StartLoad(new ModuleKey(url, type), withDependencies: false, hostDefined: null, _ => loaded = true);
         if (!loaded)
         {
             // A fetch that finished at once waits to be taken up.

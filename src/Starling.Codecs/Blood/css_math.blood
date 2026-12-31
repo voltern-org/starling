@@ -151,7 +151,7 @@ pub fn css_random_key(kinds: [u8]) -> i32 {
 @export("starling_css_math_f64")
 pub fn css_math(function: i32, values: [f64], mut result: [f64]) -> i32 {
     let n = values.len()
-    if result.len() != 1 || n == 0 || function < 1 || function > 20 {
+    if result.len() != 1 || n == 0 || function < 1 || function > 22 {
         return 0
     }
     for i in 0u64..n {
@@ -162,7 +162,29 @@ pub fn css_math(function: i32, values: [f64], mut result: [f64]) -> i32 {
 
     let x = values[0]
     let y: f64 = 0.0
-    if function == 20 {
+    if function == 21 || function == 22 {
+        // CSS Values 5 §5. A collapsed interval returns zero unless
+        // no-clamp requests a signed infinity for an unequal value.
+        if n != 3 {
+            return 0
+        }
+        let start = values[1]
+        let end = values[2]
+        if start == end {
+            if function == 22 && x != start {
+                return 0
+            }
+        } else {
+            y = (x - start) / (end - start)
+            if function == 21 {
+                if y <= 0.0 {
+                    y = 0.0
+                } else if y > 1.0 {
+                    y = 1.0
+                }
+            }
+        }
+    } else if function == 20 {
         // CSS Values 5 §9.3. Use the same base fraction for continuous
         // and stepped ranges. Exactly 1 maps to its predecessor.
         if (n != 3 && n != 4) || x < 0.0 || x > 1.0 {

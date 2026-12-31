@@ -353,6 +353,7 @@ public sealed partial class StarlingEngine
         using var webFonts = new FontFaceRegistry();
         webFonts.Track(doc.Fonts);
         doc.Fonts.Media = options.MediaFor();
+        LinkResourceLoader.StartHeaderPreloads(scripts, doc.Fonts.Media, ct);
         using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client);
 
         // Start the stylesheet request first. Fonts are discovered once it arrives.
@@ -528,6 +529,7 @@ public sealed partial class StarlingEngine
                 }
             }
         }
+        await LinkResourceLoader.WaitForHeaderPreloadsAsync(client, ct).ConfigureAwait(false);
         if (roz.Checkpoint(RenderStage.RanScripts) is { } scriptsErr)
         {
             return FailLimit(scriptsErr);
@@ -939,6 +941,7 @@ public sealed partial class StarlingEngine
             // A stop ends the load but not the page: it must not cancel ct, which also interrupts running script.
             using var loadTail = stop is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct, stop.LoadStopped);
             var tail = loadTail?.Token ?? ct;
+            LinkResourceLoader.StartHeaderPreloads(scripts, doc.Fonts.Media, tail);
             void DisposeScripts()
             {
                 if (scriptsDisposed)
@@ -1453,6 +1456,7 @@ public sealed partial class StarlingEngine
                     else
                     {
                         DisposeScripts();
+                        await LinkResourceLoader.WaitForHeaderPreloadsAsync(client, ct).ConfigureAwait(false);
                         await images
                             .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, ct)
                             .ConfigureAwait(false);
@@ -2180,6 +2184,8 @@ public sealed partial class StarlingEngine
             canvasHost, images, lateStartFrameMs: null, clock, workQueued, ct);
         session.Links.QueueParserLinks(document, scriptFetcher.ParserPreloads);
         scriptFetcher.ParserPreloads = null;
+        session.Links.QueueHeaderModules(scriptFetcher.HeaderModules);
+        scriptFetcher.HeaderModules = null;
         session.Session.SetDocumentReadiness(DocumentReadyState.Loading);
         return session;
     }
@@ -2283,6 +2289,7 @@ public sealed partial class StarlingEngine
                     return;
                 }
 
+                s.Images.SelectPendingSources();
                 ExecuteScript(s, loaded, ct);
                 // [HTML] A script that this one wrote blocks the parser until its
                 // fetch completes. The event loop runs tasks meanwhile.
@@ -2300,6 +2307,7 @@ public sealed partial class StarlingEngine
 
         if (!stopped.IsCancellationRequested)
         {
+            s.Images.SelectPendingSources();
             s.Session.SetDocumentReadiness(DocumentReadyState.Interactive);
         }
     }
@@ -2961,7 +2969,7 @@ public sealed partial class StarlingEngine
             // HTML §4.12.2 — <noscript> content is inert when scripting is
             // enabled (always, in this engine); its fallback CSS must not
             // contribute fonts/backgrounds any more than it contributes rules.
-            if (HasNoscriptAncestor(styleElement) || !HtmlStyleElements.HasCssType(styleElement))
+            if (HasNoscriptAncestor(styleElement) || !HtmlStyleElements.IsReady(styleElement))
             {
                 continue;
             }

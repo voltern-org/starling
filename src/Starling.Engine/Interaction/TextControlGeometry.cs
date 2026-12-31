@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common.Text;
+using Starling.Css.Properties;
+using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Dom.Editing;
 using Starling.Layout;
@@ -17,6 +19,7 @@ internal sealed class TextControlGeometry
 {
     private readonly ScrollStateStore? _scroll;
     private readonly double _textScrollX;
+    private readonly InputTextGeometry? _input;
 
     private TextControlGeometry(Box box, TextControlLayout layout, ScrollStateStore? scroll, double textScrollX)
     {
@@ -25,7 +28,16 @@ internal sealed class TextControlGeometry
         _scroll = scroll;
         ScrollsAsBox = scroll is not null && scroll.TryGet(box.Element!, out _);
         _textScrollX = textScrollX;
-        (RunLeft, RunTop) = RunOrigin(box, layout.Text);
+        if (box.ScrollsInput)
+        {
+            var input = InputTextGeometry.For(box, layout);
+            _input = input;
+            (RunLeft, RunTop) = (input.RunLeft, input.RunTop);
+        }
+        else
+        {
+            (RunLeft, RunTop) = layout.RunOrigin(box);
+        }
     }
 
     public Box Box { get; }
@@ -65,7 +77,7 @@ internal sealed class TextControlGeometry
         {
             if (ReferenceEquals(box.Element, control))
             {
-                return box.TextControl is { } layout ? new TextControlGeometry(box, layout, scroll, textScrollX) : null;
+                return ForBox(box, scroll, textScrollX);
             }
 
             for (var i = box.Children.Count - 1; i >= 0; i--)
@@ -77,26 +89,65 @@ internal sealed class TextControlGeometry
         return null;
     }
 
+    internal static TextControlGeometry? ForBox(Box box, ScrollStateStore? scroll, double textScrollX = 0)
+        => box.TextControl is { } layout ? new TextControlGeometry(box, layout, scroll, textScrollX) : null;
+
+    // Without a measured scrollport the frame resolver scrolls the run when it paints.
+    internal void RevealCaret()
+    {
+        if (!ScrollsAsBox)
+        {
+            return;
+        }
+
+        var collapsed = Control.SelectionStart == Control.SelectionEnd;
+        var focus = Control.SelectionDirection == "backward" ? Control.SelectionStart : Control.SelectionEnd;
+        var affinity = collapsed ? HtmlFormControls.SelectionAffinity(Control) : CaretAffinity.Downstream;
+        var (x, y) = ScrollToShow(focus, affinity, TextControlLayout.CaretWidth);
+        if ((x, y) != Scroll)
+        {
+            _scroll!.Write(Control, x, y);
+        }
+    }
+
     /// <summary>The caret at <paramref name="offset"/> relative to the control's border-box
     /// origin, with the scroll offset applied.</summary>
     public Rect CaretInBorderBox(int offset, CaretAffinity affinity, double width)
     {
         var caret = Lines.CaretRect(offset, affinity);
         var (scrollX, scrollY) = Scroll;
-        return new Rect(ContentLeft + RunLeft + CaretLeft(caret.X, width) - scrollX, ContentTop + RunTop + caret.Y - scrollY, width, caret.Height);
+        var local = new Rect(CaretLeft(caret.X, width), caret.Y, width, caret.Height);
+        var rect = _input?.ToPhysical(local) ?? local;
+        return rect with { X = ContentLeft + RunLeft + rect.X - scrollX, Y = ContentTop + RunTop + rect.Y - scrollY };
     }
 
     // An input's scroll extent ends at the last glyph. Keep a caret on that boundary
     // inside the editing area without moving an off-screen caret into view.
     public double CaretLeft(double x, double width)
     {
-        if (Box.ScrollsInput && ScrollsAsBox)
+        x = CaretPosition(x);
+        if (_input is { } input && ScrollsAsBox)
         {
-            var edge = Scroll.X + VisibleWidth - RunLeft;
+            var (scrollX, scrollY) = Scroll;
+            var edge = input.ToLogical(scrollX + VisibleWidth - RunLeft,
+                scrollY + (input.Transform.B < 0 ? 0 : VisibleHeight) - RunTop).X;
             if (x <= edge && x + width > edge)
             {
                 return Math.Max(0, edge - width);
             }
+        }
+        return x;
+    }
+
+    // A paragraph boundary follows the base direction even when the last
+    // run has the opposite direction.
+    private double CaretPosition(double x)
+    {
+        if (_input is not null && Box.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" })
+        {
+            var line = Lines.Lines[0];
+            var end = line.XOf(line.End);
+            return x == end ? 0 : x == 0 ? end : x;
         }
         return x;
     }
@@ -111,7 +162,13 @@ internal sealed class TextControlGeometry
         }
 
         var (scrollX, scrollY) = Scroll;
-        return Lines.PositionAt(localX - ContentLeft - RunLeft + scrollX, localY - ContentTop - RunTop + scrollY);
+        localX += scrollX - ContentLeft - RunLeft;
+        localY += scrollY - ContentTop - RunTop;
+        if (_input is { } input)
+        {
+            (localX, localY) = input.ToLogical(localX, localY);
+        }
+        return Lines.PositionAt(localX, localY);
     }
 
     /// <summary>The scroll offset that brings the caret at <paramref name="offset"/> into the
@@ -121,6 +178,17 @@ internal sealed class TextControlGeometry
     {
         var caret = Lines.CaretRect(offset, affinity);
         var (x, y) = Scroll;
+        if (_input is { } input && ScrollsAsBox)
+        {
+            var rect = input.ToPhysical(new Rect(CaretPosition(caret.X), caret.Y, caretWidth, caret.Height));
+            // Reveal works in nonnegative coordinates. In a reversed axis,
+            // the leading scroll position can be negative.
+            var low = input.Range.Min;
+            return Box.VerticalInput
+                ? (0, low + TextEditing.Reveal(y - low, RunTop + rect.Y - low, RunTop + rect.Bottom - low, VisibleHeight))
+                : (low + TextEditing.Reveal(x - low, RunLeft + rect.X - low, RunLeft + rect.Right - low, VisibleWidth), 0);
+        }
+
         y = TextEditing.Reveal(y, RunTop + caret.Y, RunTop + caret.Bottom, VisibleHeight);
         x = TextEditing.Reveal(x, RunLeft + caret.X, RunLeft + caret.X + caretWidth, VisibleWidth);
         if (!ScrollsAsBox)
@@ -146,17 +214,4 @@ internal sealed class TextControlGeometry
 
     private double ContentTop => Box.Border.Top + Box.Padding.Top;
 
-    // A blockified control wraps its run in anonymous blocks.
-    private static (double Left, double Top) RunOrigin(Box control, TextBox run)
-    {
-        var left = 0d;
-        var top = 0d;
-        for (var box = run.Parent; box is not null && !ReferenceEquals(box, control); box = box.Parent)
-        {
-            left += box.Frame.X + box.Border.Left + box.Padding.Left;
-            top += box.Frame.Y + box.Border.Top + box.Padding.Top;
-        }
-
-        return (left, top);
-    }
 }

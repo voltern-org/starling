@@ -154,10 +154,13 @@ public sealed class LayoutEngine
 
         // A control sized to its text changes size only when its text's width or line count does, and
         // only on an axis whose used size follows the text.
+        var verticalInput = !textarea && control.VerticalInput;
+        var inlineAxis = verticalInput ? Css.Properties.PropertyId.Height : Css.Properties.PropertyId.Width;
         if (sizesToContent
-            && ((FollowsContent(control, Css.Properties.PropertyId.Height) && control.TextControlHeight != height)
-                || (FollowsContent(control, Css.Properties.PropertyId.Width)
-                    && (textarea ? inline.TextareaContentWidth(control) : inline.ContentSizedInputWidth(control)) != control.TextControlWidth)))
+            && ((textarea && FollowsContent(control, Css.Properties.PropertyId.Height) && control.TextControlHeight != height)
+                || (FollowsContent(control, inlineAxis)
+                    && (textarea ? inline.TextareaContentWidth(control) : inline.ContentSizedInputWidth(control))
+                        != (verticalInput ? height : control.TextControlWidth))))
         {
             return false;
         }

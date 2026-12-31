@@ -13,6 +13,42 @@ public abstract record DocumentNavigationRequest
     {
     }
 
+    /// <summary>State for the new navigation API entry, or null to use the default for this request.</summary>
+    public SerializedValue? NavigationState { get; init; }
+
+    /// <summary>True if a stop or a later navigation superseded this queued request.</summary>
+    public bool IsCanceled { get; private set; }
+
+    public void Cancel() => IsCanceled = true;
+
+    /// <summary>Prepare a history for this navigation. The current document
+    /// keeps its own history until the response commits.</summary>
+    public SessionHistory PlanHistory(SessionHistory history)
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        var pending = history.Fork();
+        switch (this)
+        {
+            case Load load:
+                var request = load.HistoryRequest();
+                _ = load.Replace ? pending.Replace(load.Url, request) : pending.Navigate(load.Url, request);
+                break;
+            case Traverse traverse:
+                pending.Go(traverse.Delta);
+                break;
+            case JavaScriptResult:
+                pending.Replace(pending.Reload(), pending.CurrentEntry.Request);
+                break;
+        }
+
+        if (NavigationState is not null && this is Load or Reload)
+        {
+            pending.SetNavigationState(pending.CurrentEntry.Id, NavigationState);
+        }
+
+        return pending;
+    }
+
     /// <summary>Reports the committed document to the initiator, or null if the host abandoned the load.</summary>
     public void Complete(Document? document)
     {
@@ -33,6 +69,15 @@ public abstract record DocumentNavigationRequest
 
         /// <summary>The document that started the navigation, whose URL and policy decide the referrer.</summary>
         public required NavigationInitiator Initiator { get; init; }
+
+        /// <summary>The request data a reload or history traversal can reuse.</summary>
+        public DocumentRequest.Page HistoryRequest() =>
+            new(Initiator.Origin, Initiator.Referrer, Initiator.ReferrerPolicy)
+            {
+                Post = Post is { } body ? new PostResource(body.Body, body.ContentType) : null,
+                Creator = Initiator.Creator,
+                Blob = Blob,
+            };
     }
 
     /// <summary>Load the current entry again with the request that loaded it. <paramref name="UserActivation"/> is

@@ -125,7 +125,7 @@ public abstract record ImageUpdate
 public static class HtmlImageElements
 {
     private static readonly ConditionalWeakTable<Element, ImageState> States = [];
-    private sealed record Scheduler(Action<Element> Schedule, Action<Element>? Removed);
+    private sealed record Scheduler(Action<Element> Schedule, Action<Element>? Removed, Func<string?, string?, bool>? SameReferrerPolicy);
     private static readonly ConditionalWeakTable<Document, Scheduler> Schedulers = [];
     private static readonly ConditionalWeakTable<Document, AutoSizeUpdates> AutoSizes = [];
 
@@ -181,7 +181,8 @@ public static class HtmlImageElements
     public static void Attach(Document document, Action<Element>? scheduler)
         => Attach(document, scheduler, null);
 
-    internal static void Attach(Document document, Action<Element>? scheduler, Action<Element>? removed)
+    internal static void Attach(Document document, Action<Element>? scheduler, Action<Element>? removed,
+        Func<string?, string?, bool>? sameReferrerPolicy = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         if (scheduler is null)
@@ -195,7 +196,7 @@ public static class HtmlImageElements
         }
         else
         {
-            Schedulers.AddOrUpdate(document, new Scheduler(scheduler, removed));
+            Schedulers.AddOrUpdate(document, new Scheduler(scheduler, removed, sameReferrerPolicy));
         }
     }
 
@@ -387,6 +388,9 @@ public static class HtmlImageElements
     internal static bool IsSelectingSource(Element image) =>
         States.TryGetValue(image, out var state) && state.Generation != state.RanGeneration;
 
+    internal static int UpdateGeneration(Element image) =>
+        States.TryGetValue(image, out var state) ? state.Generation : 0;
+
     /// <summary>True when the current request is broken and none is pending.</summary>
     public static bool IsBroken(Element image)
     {
@@ -466,7 +470,7 @@ public static class HtmlImageElements
 
     /// <summary>HTML §4.8.4.3.6: a change to an attribute of an image or of a
     /// <c>source</c> in a <c>picture</c> is a relevant mutation.</summary>
-    internal static void AttributeChanged(Element element, string name)
+    internal static void AttributeChanged(Element element, string name, string? oldValue)
     {
         if (element.Namespace != Element.HtmlNamespace)
         {
@@ -479,18 +483,45 @@ public static class HtmlImageElements
                 States.Remove(element);
                 break;
             case ("input", "src" or "type"):
-            case ("img", "src" or "srcset" or "sizes" or "crossorigin" or "referrerpolicy"):
+            case ("img", "src" or "srcset" or "sizes"):
                 RequestUpdate(element);
                 break;
+            case ("img", "crossorigin"):
+                if (CorsMode(element) != ParseCorsMode(oldValue))
+                {
+                    RequestUpdate(element);
+                }
+                break;
+            case ("img", "referrerpolicy"):
+                if (element.OwnerDocument is { } document && Schedulers.TryGetValue(document, out var scheduler)
+                    && scheduler.SameReferrerPolicy?.Invoke(oldValue, element.GetAttribute(name)) != true)
+                {
+                    RequestUpdate(element);
+                }
+                break;
             case ("source", "srcset" or "sizes" or "media" or "type" or "width" or "height")
-                when element.ParentNode is Element { LocalName: "picture" } picture:
-                UpdatePictureImages(picture);
+                when element.ParentNode is Element { LocalName: "picture", Namespace: Element.HtmlNamespace }:
+                UpdatePictureImages(element.NextSibling);
                 break;
         }
     }
 
-    /// <summary>Inserting or removing a child of a <c>picture</c> is a relevant
-    /// mutation of its images, and of an image that leaves it.</summary>
+    // A request and its environment belong to the document that started it.
+    // The adopting steps also run for images in detached subtrees.
+    internal static void Adopted(Element element)
+    {
+        if (!IsLoadableImage(element))
+        {
+            return;
+        }
+        if (States.Remove(element, out var old))
+        {
+            SettleWaiters(old, decoded: false, beforeGeneration: int.MaxValue);
+        }
+        RequestUpdate(element);
+    }
+
+    /// <summary>HTML insertion and removing steps for images and sources.</summary>
     internal static void ChildrenChanged(Node parent, Node child)
     {
         if ((parent.OwnerDocument ?? parent as Document) is { } document && Schedulers.TryGetValue(document, out var scheduler))
@@ -512,10 +543,15 @@ public static class HtmlImageElements
             return;
         }
 
-        UpdatePictureImages(picture);
-        if (child is Element removed && IsImage(removed) && removed.ParentNode != picture)
+        if (child is Element { LocalName: "source", Namespace: Element.HtmlNamespace })
         {
-            RequestUpdate(removed);
+            // Inserting or removing a source affects every image, whereas
+            // changing its attributes affects only following images.
+            UpdatePictureImages(picture.FirstChild);
+        }
+        else if (child is Element image && IsImage(image))
+        {
+            RequestUpdate(image);
         }
     }
 
@@ -549,9 +585,9 @@ public static class HtmlImageElements
         }
     }
 
-    private static void UpdatePictureImages(Element picture)
+    private static void UpdatePictureImages(Node? first)
     {
-        for (var child = picture.FirstChild; child is not null; child = child.NextSibling)
+        for (var child = first; child is not null; child = child.NextSibling)
         {
             if (child is Element element && IsImage(element))
             {
@@ -591,7 +627,10 @@ public static class HtmlImageElements
 
     /// <summary>The request mode of <paramref name="image"/>'s <c>crossorigin</c> attribute, a CORS settings
     /// attribute (HTML §2.5.4): no attribute is no-cors, and an invalid value is Anonymous.</summary>
-    public static ImageCorsMode CorsMode(Element image) => (image ?? throw new ArgumentNullException(nameof(image))).GetAttribute("crossorigin") switch
+    public static ImageCorsMode CorsMode(Element image) =>
+        ParseCorsMode((image ?? throw new ArgumentNullException(nameof(image))).GetAttribute("crossorigin"));
+
+    private static ImageCorsMode ParseCorsMode(string? raw) => raw switch
     {
         null => ImageCorsMode.NoCors,
         var value when value.Equals("use-credentials", StringComparison.OrdinalIgnoreCase) => ImageCorsMode.UseCredentials,

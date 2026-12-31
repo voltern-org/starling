@@ -861,7 +861,7 @@ public sealed class AnimationCompositor
             {
                 scopes = TreeNameScopes.With(scopes, prop, _transitions.CurrentScope(element, prop));
             }
-            (overrides ??= scratch.Overrides)[prop] = transVal;
+            (overrides ??= scratch.Overrides)[prop] = Interpolator.SizeResult(transVal);
         }
 
         var frame = overrides is null && ReferenceEquals(customProperties, baseStyle.CustomProperties)

@@ -257,15 +257,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             paintGlyphs[next++] = new PaintGlyph(i, gm.GlyphId, face, origins[i], gm.Bounds.Y - offset.Y);
         }
 
-        // Each single-precision pen addition can lose up to half a unit in the last place.
-        // Preserve the shaper's width when it differs from the sum by more than that bound.
-        var advance = measured.Advance.Width - hidden;
-        if (advance is > 0 and < float.MaxValue &&
-            Math.Abs(advance - pen) <= (MathF.BitIncrement(advance) - advance) * (0.5d * metrics.Length))
-        {
-            advance = (float)pen;
-        }
-
+        var advance = StableAdvance(measured.Advance.Width - hidden, pen, metrics.Length);
         return new ImageSharpShapedRun(text, font, glyphs, advance, faces?.ToArray() ?? [font], paintGlyphs, origins, disableKerning, letterSpacing, rightToLeft)
         {
             DirectionalOverride = directionalOverride,
@@ -273,6 +265,12 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             SourceIndices = sourceIndices,
         };
     }
+
+    // Each single-precision pen addition can lose up to half a unit in
+    // the last place. Outside that bound preserve the shaper's width.
+    internal static float StableAdvance(float width, double sum, int count)
+        => width is > 0 and < float.MaxValue
+            && Math.Abs(width - sum) <= (MathF.BitIncrement(width) - width) * (0.5d * count) ? (float)sum : width;
 
     void IBidiTextMeasurer.ResolveBidi(ReadOnlySpan<int> scalars, bool rightToLeft, Span<int> levels, Span<int> order)
     {

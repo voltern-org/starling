@@ -167,6 +167,10 @@ public sealed class SessionHistory
         if (previous != origin)
         {
             state.TargetName = "";
+            if (Activation is { NavigationType: NavigationType.Replace, Previous: not null })
+            {
+                _entries = _entries.SetItem(Index, CurrentEntry with { Key = Guid.NewGuid().ToString() });
+            }
         }
 
         state.Origin = origin;
@@ -254,7 +258,7 @@ public sealed class SessionHistory
         return url;
     }
 
-    /// <summary>Replace the current entry with one for a new document. The entry keeps its navigation API key.</summary>
+    /// <summary>Replace the entry. EnterDocument keeps its key only if the origin stays the same.</summary>
     public string Replace(string url, DocumentRequest request)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
@@ -544,9 +548,13 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
         ArgumentNullException.ThrowIfNull(frame);
         ArgumentNullException.ThrowIfNull(requestNavigation);
         var url = frame.DocumentUrl;
-        var history = new SessionHistory(SessionHistory.DefaultMaxEntries);
-        history.Navigate(url, new DocumentRequest.Host());
-        var timing = NavigationTiming.StartNow(NavigationTimingType.Navigate);
+        var history = frame.History;
+        var timing = NavigationTiming.StartNow(history.Activation?.NavigationType switch
+        {
+            NavigationType.Traverse => NavigationTimingType.BackForward,
+            NavigationType.Reload => NavigationTimingType.Reload,
+            _ => NavigationTimingType.Navigate,
+        });
         var keepalive = Keepalive?.Session.NewGroup();
         if ((frame.Document.SandboxedOrigin ?? frame.OpaqueOrigin) is { } sandboxed)
         {
@@ -562,7 +570,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
             };
         }
 
-        return url is "about:blank" or "about:srcdoc"
+        return Dom.HtmlNavigation.InheritsFrameEnvironment(url)
             ? new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Caches, Clipboard, timing, ServiceWorkers)
             {
                 Identity = Identity,

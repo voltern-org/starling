@@ -38,6 +38,11 @@ public sealed partial class PageInput
         /// <summary>A press on the timeline of media controls: each move seeks along it.</summary>
         public sealed record Scrub(Element Media) : DragSelection;
 
+        public sealed record Slider(Element Control, double Initial) : DragSelection
+        {
+            public bool Changed { get; set; }
+        }
+
         public sealed record Switch(Element Control, Layout.SwitchControlLayout Layout, double Start, bool On) : DragSelection
         {
             public bool Crossed { get; set; }
@@ -184,6 +189,9 @@ public sealed partial class PageInput
                 break;
             case DragSelection.Switch thumb:
                 ExtendSwitchDrag(thumb, x, y);
+                break;
+            case DragSelection.Slider slider:
+                ExtendSliderDrag(slider, x, y);
                 break;
             case DragSelection.InControl control:
                 if (!ReferenceEquals(_page().Document.FocusedElement, control.Control) || !control.Control.IsConnectedToDocument)

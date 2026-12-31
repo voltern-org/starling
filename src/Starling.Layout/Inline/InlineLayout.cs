@@ -1950,7 +1950,13 @@ internal sealed partial class InlineLayout
         else
         {
             contentWidth = LayoutAtomicContent(box, fontSize, spec);
-            contentHeight = WidgetContentHeight(box.Element, lineHeight);
+            contentHeight = WidgetContentHeight(box, lineHeight);
+            if (box.VerticalInput && box.ScrollsInput)
+            {
+                (contentWidth, contentHeight) = (contentHeight, contentWidth);
+                box.TextControlHeight = contentHeight;
+                box.TextControlWidth = contentWidth;
+            }
         }
 
         // CSS width: prefer an explicit value if the cascade gave us one.
@@ -2072,19 +2078,20 @@ internal sealed partial class InlineLayout
     /// <summary>The content height of a one-line form control: Chrome's 16px
     /// range track, a file control's button (the line plus 1px padding and a
     /// 2px border on each side), else one line.</summary>
-    private static double WidgetContentHeight(Element? element, double lineHeight)
-        => IsRangeInput(element) ? RangeTrackHeight
-            : element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input
-                && input.GetAttribute("type")?.Trim() is { } type && type.Equals("file", StringComparison.OrdinalIgnoreCase)
+    private static double WidgetContentHeight(Box.Box box, double lineHeight)
+        => IsRangeInput(box.Element) ? RangeTrackHeight(box)
+            : box.Element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input
+                && HtmlFormControls.InputType(input) == "file"
                 ? lineHeight + 6
                 : lineHeight;
 
     /// <summary>Chrome's content height of a range control, inline or blockified.</summary>
-    internal const double RangeTrackHeight = 16;
+    internal static double RangeTrackHeight(Box.Box box)
+        => box.VerticalInput ? RangeControlLayout.InlineSize : RangeControlLayout.BlockSize;
 
     internal static bool IsRangeInput(Element? element)
         => element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input
-            && input.GetAttribute("type")?.Trim() is { } type && type.Equals("range", StringComparison.OrdinalIgnoreCase);
+            && HtmlFormControls.InputType(input) == "range";
 
     /// <summary>A form control whose text stays on one line: <c>&lt;input&gt;</c> and
     /// <c>&lt;select&gt;</c>.</summary>
@@ -2190,7 +2197,15 @@ internal sealed partial class InlineLayout
         labelWidth = Math.Max(labelWidth, LayoutAtomicContent(control, fontSize, spec));
         // The block formatting context centres this line in a taller box.
         PlaceControlTextLine(control, lineHeight);
-        control.TextControlWidth = IsTextEntryInput(control.Element) ? InputContentWidth(control) : labelWidth;
+        var advance = IsTextEntryInput(control.Element) ? InputContentWidth(control) : labelWidth;
+        if (control.VerticalInput && control.ScrollsInput)
+        {
+            control.TextControlWidth = lineHeight;
+            control.TextControlHeight = advance;
+            return advance;
+        }
+
+        control.TextControlWidth = advance;
         return lineHeight;
     }
 
@@ -2219,15 +2234,15 @@ internal sealed partial class InlineLayout
     {
         var fontSize = ResolveFontSize(box.Style);
         var spec = ResolveFontSpec(box.Style);
-        if (box.Element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input
-            && input.GetAttribute("type")?.Trim() is { } type)
+        if (box.Element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input)
         {
-            if (type.Equals("range", StringComparison.OrdinalIgnoreCase))
+            var type = HtmlFormControls.InputType(input);
+            if (type == "range")
             {
-                return 129;
+                return box.VerticalInput ? RangeControlLayout.BlockSize : RangeControlLayout.InlineSize;
             }
 
-            if (type.Equals("file", StringComparison.OrdinalIgnoreCase))
+            if (type == "file")
             {
                 return Math.Ceiling(34 * _measurer.MeasureWidth("0", fontSize, spec));
             }
@@ -4844,7 +4859,7 @@ internal sealed partial class InlineLayout
         }
 
         return box.Style.Get(PropertyId.Display) is CssKeyword k
-            && (CssDisplay.IsInlineListRoot(k.Name)
+            && (box.IsFormWidget || CssDisplay.IsInlineListRoot(k.Name)
                 || k.Name.Equals("inline-block", StringComparison.OrdinalIgnoreCase)
                 || k.Name.Equals("inline-flex", StringComparison.OrdinalIgnoreCase)
                 || k.Name.Equals("inline-grid", StringComparison.OrdinalIgnoreCase)

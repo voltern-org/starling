@@ -316,8 +316,6 @@ internal static class ScrollOverflowMeasurer
         if (box.ScrollsInput && box.TextControl is { } control)
         {
             var vertical = box.VerticalInput;
-            var line = control.Lines.Lines[0];
-            var width = line.XOf(line.End);
             if (vertical)
             {
                 portH = Math.Max(0, portH - box.Padding.Vertical);
@@ -326,7 +324,7 @@ internal static class ScrollOverflowMeasurer
             {
                 portW = Math.Max(0, portW - box.Padding.Horizontal);
             }
-            var range = ScrollRange.Of(0, width - (vertical ? portH : portW));
+            var range = InputTextGeometry.For(box, control).Range;
             store.RecordGeometry(box.Element!, portW, portH, vertical ? ScrollRange.None : range,
                 vertical ? range : ScrollRange.None, ScrollbarAxes.None);
             return;

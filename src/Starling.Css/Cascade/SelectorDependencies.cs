@@ -251,7 +251,7 @@ internal sealed partial class SelectorDependencies
         var inHas = _hasAttributeNames.Contains("id");
         var inSibling = _siblingAttributeNames.Contains("id");
         var named = _attributeNames.Contains("id");
-        foreach (var id in (ReadOnlySpan<string?>)[oldValue, element.GetAttribute("id")])
+        foreach (var id in (ReadOnlySpan<string?>)[oldValue, element.GetAttributeNS(null, "id")])
         {
             if (!string.IsNullOrEmpty(id))
             {

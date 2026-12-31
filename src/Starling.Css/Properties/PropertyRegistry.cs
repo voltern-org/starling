@@ -167,6 +167,7 @@ public static partial class PropertyRegistry
         PropertyId.ColorScheme,
         PropertyId.PrintColorAdjust,
         PropertyId.ForcedColorAdjust,
+        PropertyId.ImageRendering,
         // CSS Scrollbars 1 §2: scrollbar-color is inherited. §3: scrollbar-width is not.
         PropertyId.ScrollbarColor,
         // CSS Lists 3 §2: list-style-* are inherited so a marker type set on
@@ -261,7 +262,7 @@ public static partial class PropertyRegistry
     internal static bool ReservedTransitionName(CssValue value)
         => value is CssKeyword keyword && keyword.Ident.StartsWith("-ua-", StringComparison.OrdinalIgnoreCase);
 
-    internal static IEnumerable<PropertyDeclaration> ParseForOrigin(CssDeclaration declaration, bool userAgent)
+    internal static IEnumerable<PropertyDeclaration> ParseForOrigin(CssDeclaration declaration, bool userAgent, bool preserveFontCalculations = false)
     {
         ArgumentNullException.ThrowIfNull(declaration);
         if (declaration.Name.StartsWith("--", StringComparison.Ordinal))
@@ -336,7 +337,7 @@ public static partial class PropertyRegistry
                 namedIdentifiers: name is "transition" or "transition-property" or "animation" or "animation-name" or "animation-timeline" or "color-scheme"
                     or "view-transition-name" or "container-name" or "container",
                 preserveCalculations: name is "animation-range" or "animation-range-start" or "animation-range-end"
-                    or "border-image-slice" or "border-image");
+                    or "border-image-slice" or "border-image" || (preserveFontCalculations && name == "font"));
         if (values is null)
         {
             yield break;
@@ -605,7 +606,7 @@ public static partial class PropertyRegistry
             PropertyId.AccentColor or PropertyId.CaretColor => new CssKeyword("auto"),
             PropertyId.ColorScheme => new CssKeyword("normal"),
             PropertyId.PrintColorAdjust => new CssKeyword("economy"),
-            PropertyId.ForcedColorAdjust => new CssKeyword("auto"),
+            PropertyId.ForcedColorAdjust or PropertyId.ImageRendering => new CssKeyword("auto"),
             PropertyId.Appearance => new CssKeyword("none"),
             PropertyId.PointerEvents => new CssKeyword("auto"),
             PropertyId.UserSelect => new CssKeyword("auto"),
@@ -767,6 +768,20 @@ public static partial class PropertyRegistry
     {
         switch (name)
         {
+            // CSS Images 4 §4.1. The contain constraint is implicit when
+            // the scale-down flag stands alone.
+            case "object-fit" when values.Count == 2:
+                var cover = values[0] is CssKeyword { Name: "cover" } || values[1] is CssKeyword { Name: "cover" };
+                yield return new PropertyDeclaration(PropertyId.ObjectFit,
+                    new CssKeyword(cover ? "cover scale-down" : "scale-down"), important);
+                break;
+            case "object-position" when !IsCssWideKeyword(values[0]):
+                if (values.Count != 3 && CssBackground.TrySplitPosition(values, out var objectX, out var objectY))
+                {
+                    yield return new PropertyDeclaration(PropertyId.ObjectPosition,
+                        new CssValueList([.. objectX, .. objectY]), important);
+                }
+                break;
             case "position-try" or "position-try-fallbacks":
                 {
                     var shorthand = name == "position-try";
@@ -950,35 +965,24 @@ public static partial class PropertyRegistry
                 }
 
             case "border":
-                // CSS Backgrounds 3 §4.4: border also resets border-image.
+                // CSS Backgrounds 3 §3.4. All sides reset omitted components,
+                // and the physical border shorthand also resets border-image.
+                var border = BorderParts(values);
+                foreach (var longhand in ShorthandLonghands["border-width"])
+                {
+                    yield return new PropertyDeclaration(longhand, border.Width, important);
+                }
+                foreach (var longhand in ShorthandLonghands["border-style"])
+                {
+                    yield return new PropertyDeclaration(longhand, border.Style, important);
+                }
+                foreach (var longhand in ShorthandLonghands["border-color"])
+                {
+                    yield return new PropertyDeclaration(longhand, border.Color, important);
+                }
                 foreach (var longhand in BorderImageLonghands)
                 {
                     yield return new PropertyDeclaration(longhand, InitialValue(longhand), important);
-                }
-
-                foreach (var value in values)
-                {
-                    if (IsBorderStyle(value))
-                    {
-                        foreach (var item in Box(PropertyId.BorderTopStyle, PropertyId.BorderRightStyle, PropertyId.BorderBottomStyle, PropertyId.BorderLeftStyle, [value], important))
-                        {
-                            yield return item;
-                        }
-                    }
-                    else if (IsColorLike(value))
-                    {
-                        foreach (var item in Box(PropertyId.BorderTopColor, PropertyId.BorderRightColor, PropertyId.BorderBottomColor, PropertyId.BorderLeftColor, [value], important))
-                        {
-                            yield return item;
-                        }
-                    }
-                    else
-                    {
-                        foreach (var item in Box(PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth, [value], important))
-                        {
-                            yield return item;
-                        }
-                    }
                 }
                 break;
             // CSS Scroll-Driven Animations 1 §3.1 — `scroll-timeline: <name> <axis>?`.
@@ -2474,21 +2478,36 @@ public static partial class PropertyRegistry
         List<CssValue> values,
         bool important)
     {
+        var (width, style, color) = BorderParts(values);
+        yield return new PropertyDeclaration(widthId, width, important);
+        yield return new PropertyDeclaration(styleId, style, important);
+        yield return new PropertyDeclaration(colorId, color, important);
+    }
+
+    private static readonly CssKeyword InitialBorderWidth = new("medium");
+
+    private static (CssValue Width, CssValue Style, CssValue Color) BorderParts(List<CssValue> values)
+    {
+        CssValue? width = null, style = null, color = null;
         foreach (var value in values)
         {
             if (IsBorderStyle(value))
             {
-                yield return new PropertyDeclaration(styleId, value, important);
+                style = value;
             }
             else if (IsColorLike(value))
             {
-                yield return new PropertyDeclaration(colorId, value, important);
+                color = value;
             }
             else
             {
-                yield return new PropertyDeclaration(widthId, value, important);
+                width = value;
             }
         }
+
+        return (width ?? InitialBorderWidth,
+            style ?? InitialValue(PropertyId.BorderTopStyle),
+            color ?? InitialValue(PropertyId.BorderTopColor));
     }
 
     private static IEnumerable<PropertyDeclaration> ExpandTextDecoration(List<CssValue> values, bool important)

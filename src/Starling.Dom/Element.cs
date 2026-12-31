@@ -307,8 +307,8 @@ public class Element : Node
 
     public string Id
     {
-        get => GetAttribute("id") ?? string.Empty;
-        set => SetAttribute("id", value);
+        get => GetAttributeNS(null, "id") ?? string.Empty;
+        set => SetAttributeNS(null, "id", value);
     }
 
     /// <summary>Reflects the <c>class</c> attribute. DOM §4.9 <c>className</c>.</summary>
@@ -710,7 +710,7 @@ public class Element : Node
         if (attribute.Namespace is null && Namespace == HtmlNamespace)
         {
             HtmlFormControls.AttributeChanged(this, attribute.LocalName, oldValue);
-            HtmlImageElements.AttributeChanged(this, attribute.LocalName);
+            HtmlImageElements.AttributeChanged(this, attribute.LocalName, oldValue);
             HtmlMediaElements.AttributeChanged(this, attribute.LocalName);
             HtmlIFrameElements.AttributeChanged(this, attribute.LocalName);
             HtmlScriptElements.AttributeChanged(this, attribute);
@@ -761,7 +761,16 @@ public class Element : Node
         {
             // Notify mutation observers (DOM §4.3) with the pre-change value.
             d.AttributeMutated?.Invoke(this, attribute.LocalName, attribute.Namespace, oldValue);
-            d.ResourceAttributeChanged?.Invoke(this, attrName);
+            // An unchanged href or rel does not create another external link.
+            if (changed || LocalName != "link" || attrName is not ("href" or "rel"))
+            {
+                d.ResourceAttributeChanged?.Invoke(this, attrName);
+            }
+            if (attrName == "type" && attribute.Namespace is null && LocalName == "style" && IsConnected)
+            {
+                HtmlStyleElements.Update(this);
+                d.NotifyStyleSheetsChanged();
+            }
             // HTML §4.2.4, §4.2.6: a style or link sheet's media list follows
             // its media attribute.
             if (attrName == "media" && LocalName is "style" or "link"

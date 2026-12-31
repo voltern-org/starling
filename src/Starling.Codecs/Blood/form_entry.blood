@@ -56,3 +56,21 @@ pub fn html_form_entry(kind: i32, flags: i32) -> i32 {
     }
     result
 }
+
+// HTML §4.10.22.3, action URL and method. Scheme-specific submission
+// modes are query mutation (1), an entity body (2), or GET of the URL (3).
+@export("starling_html_form_action")
+pub fn html_form_action(scheme: [u16], flags: i32) -> i32 {
+    if scheme.len() == 0 || flags < 0 || flags > 3 { return 0 }
+    let post = (flags & 1) != 0
+    if starling_ascii_keyword(scheme, "http") || starling_ascii_keyword(scheme, "https") {
+        return if post { 2 } else { 1 }
+    }
+    if starling_ascii_keyword(scheme, "data")
+        || ((flags & 2) != 0 && starling_ascii_keyword(scheme, "about")) {
+        return if post { 3 } else { 1 }
+    }
+    if starling_ascii_keyword(scheme, "javascript") { return 3 }
+    if !post && starling_ascii_keyword(scheme, "file") { return 1 }
+    -1
+}

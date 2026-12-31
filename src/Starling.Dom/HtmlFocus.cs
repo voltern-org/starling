@@ -81,11 +81,26 @@ public static class HtmlFocus
     public static void FocusFromScript(Element element, FocusOptions options)
     {
         ArgumentNullException.ThrowIfNull(element);
+        // HTML §4.10.4. A label without its own focusable area delegates
+        // to its control. A hidden label may still name a visible control.
+        if (element is { Namespace: Element.HtmlNamespace, LocalName: "label" }
+            && (!IsFocusable(element) || !LabelFocusRendered(element)))
+        {
+            if (!element.IsConnectedToDocument || HtmlDialog.IsInert(element)
+                || HtmlFormControls.LabeledControl(element) is not { } control || !LabelFocusRendered(control))
+            {
+                return;
+            }
+            element = control;
+        }
         if (FocusableArea(element) is { } area)
         {
             RunFocusingSteps(area, FocusTrigger.Script, options, CaretPlacement.Keep, EventDispatch.Direct);
         }
     }
+
+    private static bool LabelFocusRendered(Element element)
+        => element.OwnerDocument?.IsLabelFocusRendered?.Invoke(element) ?? !element.HasAttribute("hidden");
 
     /// <summary>The element the focusing steps give focus to for <paramref name="target"/>: the target when it is
     /// focusable, else for a host that delegates focus the focused element inside it or its focus delegate, else
@@ -356,6 +371,13 @@ public static class HtmlFocus
         document.FocusVisible = false;
         dispatch(old, FocusEvent("blur", bubbles: false, related, document));
         dispatch(old, FocusEvent("focusout", bubbles: true, related, document));
+        // Blur listeners still see the editing position. Once focus has
+        // moved, a single-line field shows its value from the beginning.
+        if (old.LocalName == "input" && HtmlFormControls.IsTextControl(old)
+            && !ReferenceEquals(document.FocusedElement, old))
+        {
+            document.ResetInputScroll?.Invoke(old);
+        }
     }
 
     // [Selectors 4] §6.4 leaves :focus-visible to heuristics. Chrome and Firefox both match keyboard focus and

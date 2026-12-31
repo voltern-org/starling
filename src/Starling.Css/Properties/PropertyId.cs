@@ -116,6 +116,7 @@ public enum PropertyId
     AspectRatio,
     ObjectFit,
     ObjectPosition,
+    ImageRendering,
     ContainIntrinsicWidth,
     ContainIntrinsicHeight,
     ContainIntrinsicInlineSize,

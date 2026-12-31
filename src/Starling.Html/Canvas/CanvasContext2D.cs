@@ -106,6 +106,7 @@ public abstract class CanvasContext2D
 {
     private static readonly FrozenDictionary<string, CanvasCompositeOperation> CompositeOperations = new Dictionary<string, CanvasCompositeOperation>(StringComparer.Ordinal)
     {
+        ["clear"] = CanvasCompositeOperation.Clear,
         ["source-over"] = CanvasCompositeOperation.SourceOver,
         ["source-in"] = CanvasCompositeOperation.SourceIn,
         ["source-out"] = CanvasCompositeOperation.SourceOut,
@@ -1115,7 +1116,7 @@ public abstract class CanvasContext2D
         var image = source.Image switch
         {
             VectorImage vector => RasterizeFor(vector, ref from, to),
-            var raster => (DecodedImage)raster,
+            var raster => raster.PixelsAtConcreteSize(BitmapWidth, BitmapHeight),
         };
         if (CanvasSources.Clip(image, from, to) is not var (clippedFrom, clippedTo))
         {

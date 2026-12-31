@@ -86,6 +86,7 @@ internal sealed class ScriptFetcher : IDisposable
     public IReadOnlyList<ParserScript> Scripts => _scripts;
 
     internal Dictionary<Element, LinkResourceLoader.ParserPreload>? ParserPreloads { get; set; }
+    internal List<LinkResourceLoader.HeaderModule>? HeaderModules { get; set; }
     internal double InitialFontSize { get; init; } = RenderOptions.DefaultFontSize;
 
     internal StarlingHttpClient Http => _sharedHttp ??= _httpFactory();

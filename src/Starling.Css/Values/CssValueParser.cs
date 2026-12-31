@@ -262,7 +262,7 @@ public static class CssValueParser
 
     internal static bool IsMathFunction(string name)
         => name is "calc" or "min" or "max" or "clamp" or "round" or "mod" or "rem"
-            or "sibling-count" or "sibling-index" or "calc-mix" or "random"
+            or "sibling-count" or "sibling-index" or "calc-mix" or "random" or "progress"
             or "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2"
             or "sqrt" or "pow" or "hypot" or "log" or "exp"
             or "abs" or "sign";

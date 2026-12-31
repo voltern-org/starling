@@ -198,7 +198,11 @@ public abstract record BackgroundTileImage
     }
 
     /// <summary>A decoded raster image.</summary>
-    public sealed record Raster(DecodedImage Source) : BackgroundTileImage;
+    public sealed record Raster(DecodedImage Source) : BackgroundTileImage
+    {
+        /// <summary>Interpolation for the tile after fitting and slicing.</summary>
+        public ImageRendering Rendering { get; init; }
+    }
 
     /// <summary>A vector image, drawn at the tile's device size.</summary>
     public sealed record Vector(VectorImage Source) : BackgroundTileImage;

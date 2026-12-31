@@ -67,6 +67,12 @@ public sealed class DynamicMarkupScriptHost
     /// <summary>Prepares a parser-inserted import map.</summary>
     public required Action<Element> PrepareImportMap { get; init; }
 
+    /// <summary>HTML §8.4.1 step 8: stop a pending navigation before replacing the document.</summary>
+    public Action? StopPendingNavigation { get; init; }
+
+    /// <summary>Abandons the response whose parser open() replaces.</summary>
+    public Action? DiscardNavigationInput { get; init; }
+
     /// <summary>HTML §8.4.1 steps 9 and 10: erases the event listeners and
     /// event handlers of each target, and of the document's global object.</summary>
     public required Action<IReadOnlyList<EventTarget>> EraseEventListenersAndHandlers { get; init; }
@@ -103,6 +109,7 @@ public sealed class DynamicMarkupInsertion
     private Element? _pendingParsingBlockingScript;
     private int _scriptNestingLevel;
     private bool _runningSvgScript;
+    private bool _activeParserWasAborted;
 
     // Nested calls to open(), write() and close(), made by script that one
     // of them runs: an event listener, or a custom element reaction of the
@@ -123,6 +130,11 @@ public sealed class DynamicMarkupInsertion
     /// stays in the tokenizer until the host resumes the parser.</summary>
     public void FeedPageParser(ReadOnlySpan<char> text, bool final)
     {
+        if (_activeParserWasAborted)
+        {
+            return;
+        }
+
         if (HostDrivesParser)
         {
             if (_parser is { Kind: ParserKind.Navigation } parser)
@@ -157,6 +169,27 @@ public sealed class DynamicMarkupInsertion
                 return;
             }
         }
+    }
+
+    /// <summary>HTML §7.5.11. A stopped parser cannot restart through open or write.</summary>
+    public void AbortActiveParser()
+    {
+        if (_activeParserWasAborted || (_parser is null && _pageParserScript is null))
+        {
+            return;
+        }
+
+        _activeParserWasAborted = true;
+        DiscardParser();
+        _document.UpdateReadiness(DocumentReadyState.Interactive);
+        _document.UpdateReadiness(DocumentReadyState.Complete);
+    }
+
+    private void DiscardParser()
+    {
+        _parser = null;
+        _pendingParsingBlockingScript = null;
+        _parserStyles = null;
     }
 
     /// <summary>Returns the next script, or null when input is exhausted or the parser was aborted.</summary>
@@ -239,7 +272,13 @@ public sealed class DynamicMarkupInsertion
 
         while (!parser.Builder.IsFinished)
         {
-            if (parser.Builder.PumpUntilScript() is { } script)
+            var next = parser.Builder.PumpUntilScript();
+            if (!ReferenceEquals(parser, _parser))
+            {
+                return null;
+            }
+
+            if (next is { } script)
             {
                 // The parser suppressed connection-time preparation. The host
                 // now applies the normal preparation steps at the end tag.
@@ -379,8 +418,8 @@ public sealed class DynamicMarkupInsertion
     public void Write(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        ThrowIfMarkupInsertionForbidden();
-        if (_callDepth >= MaxScriptNestingLevel)
+        var action = ActionFor(MarkupMethod.Write);
+        if (action == MarkupAction.Ignore || _callDepth >= MaxScriptNestingLevel)
         {
             return;
         }
@@ -389,7 +428,7 @@ public sealed class DynamicMarkupInsertion
         try
         {
             using var reactions = new CustomElementReactionScope(_document);
-            WriteCore(text);
+            WriteCore(text, action);
         }
         finally
         {
@@ -397,15 +436,10 @@ public sealed class DynamicMarkupInsertion
         }
     }
 
-    private void WriteCore(string text)
+    private void WriteCore(string text, MarkupAction action)
     {
-        if (!InsertionPointDefined)
+        if (action == MarkupAction.OpenFirst)
         {
-            if (IgnoreDestructiveWritesCounter > 0)
-            {
-                return;
-            }
-
             OpenCore();
             if (!InsertionPointDefined)
             {
@@ -431,8 +465,7 @@ public sealed class DynamicMarkupInsertion
     /// or while a custom element constructor runs from the parser.</exception>
     public Document Open()
     {
-        ThrowIfMarkupInsertionForbidden();
-        if (_callDepth >= MaxScriptNestingLevel)
+        if (ActionFor(MarkupMethod.Open) == MarkupAction.Ignore || _callDepth >= MaxScriptNestingLevel)
         {
             return _document;
         }
@@ -451,11 +484,7 @@ public sealed class DynamicMarkupInsertion
 
     private Document OpenCore()
     {
-        // Step 5: open() from a parser-executed script does nothing.
-        if (_scriptNestingLevel > 0)
-        {
-            return _document;
-        }
+        ScriptHost?.StopPendingNavigation?.Invoke();
 
         // Steps 9 and 10.
         var targets = new List<EventTarget> { _document };
@@ -476,20 +505,20 @@ public sealed class DynamicMarkupInsertion
             }
         }
 
-        // Step 11: abort the active parser.
-        if (_parser is not null)
+        // Replacing a parser through open does not complete the old load.
+        if (_parser is { Kind: ParserKind.Navigation })
         {
-            _parser = null;
-            _pendingParsingBlockingScript = null;
-            _document.UpdateReadiness(DocumentReadyState.Interactive);
-            _document.UpdateReadiness(DocumentReadyState.Complete);
+            ScriptHost?.DiscardNavigationInput?.Invoke();
         }
+
+        DiscardParser();
 
         // Step 12.
         _document.ReplaceChildren([]);
 
         // Step 13.
         ScriptHost?.UpdateUrlAndHistory();
+        _document.IsInitialAboutBlank = false;
 
         // Step 16.
         _document.Mode = QuirksMode.NoQuirks;
@@ -509,8 +538,7 @@ public sealed class DynamicMarkupInsertion
     /// or while a custom element constructor runs from the parser.</exception>
     public void Close()
     {
-        ThrowIfMarkupInsertionForbidden();
-        if (_callDepth >= MaxScriptNestingLevel)
+        if (ActionFor(MarkupMethod.Close) == MarkupAction.Ignore || _callDepth >= MaxScriptNestingLevel)
         {
             return;
         }
@@ -543,17 +571,63 @@ public sealed class DynamicMarkupInsertion
         Pump(parser);
     }
 
-    private void ThrowIfMarkupInsertionForbidden()
+    private enum MarkupMethod { Open, Write, Close }
+
+    private enum MarkupAction { Proceed = 1, Ignore, OpenFirst, XmlError, ParserError }
+
+    private MarkupAction ActionFor(MarkupMethod method)
     {
+        var action = Decide(method);
+        return action switch
+        {
+            MarkupAction.XmlError => throw DomException.Create("InvalidStateError", "Dynamic markup insertion is not allowed in an XML document."),
+            MarkupAction.ParserError => throw DomException.Create("InvalidStateError", "Dynamic markup insertion is not allowed while the parser creates a custom element or prepares a content patch."),
+            _ => action,
+        };
+    }
+
+    private MarkupAction Decide(MarkupMethod method)
+    {
+#if STARLING_BLOOD_ENGINE
+        var flags = (!_document.IsHtml ? 1 : 0) | (ThrowOnDynamicMarkupInsertionCounter > 0 ? 2 : 0)
+            | (_scriptNestingLevel > 0 ? 4 : 0) | (_document.UnloadCounter > 0 ? 8 : 0)
+            | (_activeParserWasAborted ? 16 : 0) | (InsertionPointDefined ? 32 : 0)
+            | (IgnoreDestructiveWritesCounter > 0 ? 64 : 0) | (_parser is { IsScriptCreated: true } ? 128 : 0);
+        var action = Codecs.BloodNative.HtmlMarkupAction((int)method, flags);
+        if (action is >= 1 and <= 5)
+        {
+            return (MarkupAction)action;
+        }
+#endif
         if (!_document.IsHtml)
         {
-            throw DomException.Create("InvalidStateError", "Dynamic markup insertion is not allowed in an XML document.");
+            return MarkupAction.XmlError;
         }
-
         if (ThrowOnDynamicMarkupInsertionCounter > 0)
         {
-            throw DomException.Create("InvalidStateError", "Dynamic markup insertion is not allowed while the parser creates a custom element or prepares a content patch.");
+            return MarkupAction.ParserError;
         }
+        if (method == MarkupMethod.Close)
+        {
+            return _parser is { IsScriptCreated: true } ? MarkupAction.Proceed : MarkupAction.Ignore;
+        }
+        if (_activeParserWasAborted)
+        {
+            return MarkupAction.Ignore;
+        }
+        if (method == MarkupMethod.Write && InsertionPointDefined)
+        {
+            return MarkupAction.Proceed;
+        }
+        if (_scriptNestingLevel > 0 || _document.UnloadCounter > 0)
+        {
+            return MarkupAction.Ignore;
+        }
+        if (method == MarkupMethod.Open)
+        {
+            return MarkupAction.Proceed;
+        }
+        return IgnoreDestructiveWritesCounter > 0 ? MarkupAction.Ignore : MarkupAction.OpenFirst;
     }
 
     private ActiveParser ResumePageParser(Element script)
@@ -606,7 +680,7 @@ public sealed class DynamicMarkupInsertion
                 return;
             }
 
-            if (!script.IsConnected || ScriptHost is not { } host)
+            if (!ReferenceEquals(parser, _parser) || !script.IsConnected || ScriptHost is not { } host)
             {
                 continue;
             }

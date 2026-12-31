@@ -48,8 +48,11 @@ public sealed class WindowHost
         }
     }
 
+    /// <summary>The window's stop algorithm, including its navigation API and active parser.</summary>
+    public Action? StopNavigable { get; init; }
+
     /// <summary>HTML window.stop(): stop loading the window's navigable.</summary>
-    public void Stop() => _state.StopLoading?.Invoke();
+    public void Stop() => (StopNavigable ?? _state.StopLoading)?.Invoke();
 
     /// <summary>HTML: the blur() method steps are to do nothing.</summary>
     public void Blur()

@@ -8,7 +8,7 @@ namespace Starling.Css.Animations;
 public static partial class Interpolator
 {
     private static bool IsBackgroundList(PropertyId property) => property is
-        PropertyId.BackgroundPositionX or PropertyId.BackgroundPositionY or PropertyId.BackgroundSize;
+        PropertyId.BackgroundPositionX or PropertyId.BackgroundPositionY or PropertyId.BackgroundSize or PropertyId.ObjectPosition;
 
     private static CssValue? CombineBackground(PropertyId property, CssValue from, CssValue to, double? progress)
         => property switch
@@ -19,8 +19,33 @@ public static partial class Interpolator
                 CssBackground.ParsePositionsY(to), progress, CombineBackgroundPosition),
             PropertyId.BackgroundSize => CombineLayers(CssBackground.ParseSizes(from),
                 CssBackground.ParseSizes(to), progress, CombineBackgroundSize),
+            PropertyId.ObjectPosition => CombineObjectPosition(from, to, progress),
             _ => null,
         };
+
+    // Object-position has exactly one pair. Use the same start-edge math
+    // as a background layer for each coordinate, including additive effects.
+    private static CssValueList? CombineObjectPosition(CssValue from, CssValue to, double? progress)
+    {
+        if (!TryPosition(from, out var a) || !TryPosition(to, out var b))
+        {
+            return null;
+        }
+        return new CssValueList([
+            CombineBackgroundPosition(a.X, b.X, progress),
+            CombineBackgroundPosition(a.Y, b.Y, progress),
+        ]);
+
+        static bool TryPosition(CssValue value, out BackgroundPosition position)
+        {
+            if (value is CssKeyword { Name: "50% 50%" })
+            {
+                position = Center;
+                return true;
+            }
+            return CssBackground.TryParsePosition(value is CssValueList list ? list.Values : [value], out position);
+        }
+    }
 
     // Web Animations §5.2. Repeat both lists to their least common multiple.
     // If any component cannot combine, the whole property becomes discrete.

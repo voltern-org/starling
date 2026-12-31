@@ -125,7 +125,7 @@ public static partial class HtmlFormControls
         else if (element.LocalName == "option" && SelectOf(element) is { } select)
         {
             // A standalone DOM without a window has no later microtask checkpoint.
-            var op = select.OwnerDocument?.SelectMicrotaskQueue is null
+            var op = select.OwnerDocument?.QueueDomMicrotask is null
                 ? SelectOperation.PerformPending : SelectOperation.OptionConnected;
             UpdateSelectedContent(select, op);
         }
@@ -188,7 +188,7 @@ public static partial class HtmlFormControls
                 return;
             case SelectAction.Schedule:
                 state.Pending = true;
-                if (select.OwnerDocument?.SelectMicrotaskQueue is { } queue)
+                if (select.OwnerDocument?.QueueDomMicrotask is { } queue)
                 {
                     ScheduleSelectUpdate(select, queue);
                 }

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Cascade;
-using Starling.Css.Properties;
-using Starling.Css.Values;
 using Starling.Dom;
 
 namespace Starling.Layout;
@@ -11,10 +9,8 @@ internal readonly record struct SwitchControlLayout(double Width, double Height,
 {
     internal static SwitchControlLayout For(ComputedStyle style, double width, double height)
     {
-        var writingMode = (style.Get(PropertyId.WritingMode) as CssKeyword)?.Name;
-        bool vertical = writingMode is "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr";
-        bool rtl = style.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
-        return new(width, height, vertical, rtl ^ (writingMode == "sideways-lr"));
+        var axis = ControlAxis.For(style);
+        return new(width, height, axis.Vertical, axis.Reversed);
     }
 
     internal Rect Thumb(Element control)

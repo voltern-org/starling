@@ -466,7 +466,7 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
                     Key(element, SelectorKeyKind.Id, oldValue);
                 }
 
-                if (element.GetAttribute("id") is { } id)
+                if (element.GetAttributeNS(null, "id") is { } id)
                 {
                     Key(element, SelectorKeyKind.Id, id);
                 }

@@ -396,7 +396,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
     {
         using var image = sampler as CanvasSampler.ImageSampler;
         var filter = state.Filter as CanvasFilterChain;
-        if (sampler is null || (filter is null && !(state.GlobalAlpha > 0)))
+        if (sampler is null || (filter is null && !(state.GlobalAlpha > 0) && state.Composite != CanvasCompositeOperation.Clear))
         {
             DrawNothing(state);
             return;

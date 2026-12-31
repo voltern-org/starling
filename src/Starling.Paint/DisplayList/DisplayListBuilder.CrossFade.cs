@@ -8,7 +8,8 @@ namespace Starling.Paint.DisplayList;
 public sealed partial class DisplayListBuilder
 {
     private static (BackgroundTileImage Image, NaturalSize Natural) ResolveCrossFade(
-        BackgroundImage.CrossFade fade, IImageResolver? images, CssColor currentColor, double defaultWidth, double defaultHeight)
+        BackgroundImage.CrossFade fade, IImageResolver? images, CssColor currentColor, double defaultWidth, double defaultHeight,
+        ImageRendering rendering)
     {
         var count = fade.Parts.Count;
         var tiles = new BackgroundTileImage.Part[count];
@@ -16,7 +17,7 @@ public sealed partial class DisplayListBuilder
         for (var i = 0; i < count; i++)
         {
             var part = fade.Parts[i];
-            var tile = ResolveTileImage(part.Image, images, currentColor, defaultWidth, defaultHeight);
+            var tile = ResolveTileImage(part.Image, images, currentColor, defaultWidth, defaultHeight, rendering);
             tiles[i] = new BackgroundTileImage.Part(tile?.Image ?? new BackgroundTileImage.Solid(CssColor.Transparent), part.Weight);
 
             // CSS Images 4 §2.6.2. A source without natural dimensions

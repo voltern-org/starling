@@ -10,11 +10,12 @@ internal static class HtmlFullscreen
 {
     private static readonly ConditionalWeakTable<Element, Flags> Elements = [];
 
-    private sealed class Flags(bool frame, bool lockKeys, Action<Document, bool> exit)
+    private sealed class Flags(bool frame, bool lockKeys, Action<Document, bool> exit, Func<Document, long> time)
     {
         public bool DirectFrame { get; } = frame;
         public bool LockKeys { get; set; } = lockKeys;
         public Action<Document, bool> Exit { get; } = exit;
+        public Func<Document, long> Time { get; } = time;
         public long? EscapeStarted { get; set; }
     }
 
@@ -51,7 +52,8 @@ internal static class HtmlFullscreen
 
     public static bool IsDirectFrame(Element frame) => Elements.TryGetValue(frame, out var flags) && flags.DirectFrame;
 
-    public static bool Enter(Document document, Element element, bool directFrame, bool lockKeys, Action<Document, bool> exit)
+    public static bool Enter(Document document, Element element, bool directFrame, bool lockKeys,
+        Action<Document, bool> exit, Func<Document, long> time)
     {
         var previous = Current(document);
         if (previous == element)
@@ -59,12 +61,19 @@ internal static class HtmlFullscreen
             if (Elements.TryGetValue(element, out var flags))
             {
                 flags.LockKeys = lockKeys;
+                flags.EscapeStarted = null;
             }
             return false;
         }
 
         HtmlPopover.HidePopoversOutside(element);
-        Elements.AddOrUpdate(element, new Flags(directFrame || IsDirectFrame(element), lockKeys, exit));
+        // A beforetoggle listener can detach the target after the request
+        // succeeded. The change event still belongs to the original document.
+        if (!element.IsConnected || element.OwnerDocument != document)
+        {
+            return true;
+        }
+        Elements.AddOrUpdate(element, new Flags(directFrame || IsDirectFrame(element), lockKeys, exit, time));
         document.AddToTopLayer(element);
         Changed(element);
         if (previous is not null)
@@ -161,11 +170,12 @@ internal static class HtmlFullscreen
         }
         if (flags.LockKeys)
         {
+            var now = flags.Time(document);
             if (key.Type == "keydown")
             {
-                flags.EscapeStarted ??= key.TimeStamp;
+                flags.EscapeStarted ??= now;
             }
-            var held = flags.EscapeStarted is { } start && key.TimeStamp - start >= 1500;
+            var held = flags.EscapeStarted is { } start && now - start >= 1500;
             if (key.Type == "keyup")
             {
                 flags.EscapeStarted = null;

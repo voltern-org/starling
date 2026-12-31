@@ -104,7 +104,18 @@ internal sealed partial class ImageFetcher
                 }
                 else if (HtmlImageElements.ReactToEnvironmentChange(image, _environment) is ImageUpdate.Fetch fetch)
                 {
-                    Start(fetch);
+                    // HTML §4.8.4.3. An automatic size change sets "maybe omit
+                    // events". Same-URL updates only change the natural size.
+                    if (HtmlImageElements.CurrentImage(image) is { } current
+                        && HtmlImageElements.CurrentSrc(image) == fetch.Request.CurrentUrl)
+                    {
+                        HtmlImageElements.Finish(fetch.Request, current with { Density = fetch.Density });
+                        Interlocked.Increment(ref _owner._version);
+                    }
+                    else
+                    {
+                        Start(fetch);
+                    }
                 }
             }
         }

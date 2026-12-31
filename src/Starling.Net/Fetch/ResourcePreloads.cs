@@ -40,6 +40,21 @@ internal sealed class ResourcePreloads
 
     private readonly Lock _gate = new();
     private Dictionary<Key, Entry>? _entries;
+    private string? _linkHeader;
+
+    // A final navigation response can supply Link fields before the engine
+    // creates the fetch client and knows the document's viewport.
+    internal static void SetLinkHeader(object document, string? value)
+    {
+        if (!string.IsNullOrEmpty(value))
+        {
+            ForDocument(document)._linkHeader = value;
+        }
+    }
+
+    internal string? TakeLinkHeader() => Interlocked.Exchange(ref _linkHeader, null);
+
+    internal Task? HeaderFetches { get; set; }
 
     internal static ResourcePreloads ForDocument(object document) => Documents.GetOrCreateValue(document);
 

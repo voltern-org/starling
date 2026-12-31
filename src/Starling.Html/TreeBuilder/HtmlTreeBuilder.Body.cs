@@ -594,6 +594,13 @@ public sealed partial class HtmlTreeBuilder
                 return;
             case EndTagToken:
                 FlushText();
+                if (_openElements.Current is { Namespace: HtmlNs, LocalName: "script" })
+                {
+                    // The script is still the current node. An observer can
+                    // remove it or replace the parser before preparation.
+                    _dynamic?.ScriptHost?.PerformMicrotaskCheckpoint();
+                }
+
                 var popped = _openElements.Current;
                 _openElements.Pop();
                 _mode = _originalMode;

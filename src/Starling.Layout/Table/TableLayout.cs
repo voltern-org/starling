@@ -62,7 +62,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
 
     /// <summary>A row group, or a run of rows directly in the table when
     /// <see cref="Box"/> is null.</summary>
-    private sealed record Group(Box.Box? Box, List<Row> Rows);
+    private sealed record Group(Box.Box? Box, List<Row> Rows, bool IsBody = true);
 
     /// <summary>Row groups in display order: the header first and the footer
     /// last (CSS 2.1 §17.2).</summary>
@@ -154,7 +154,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     /// Lays out the captions and the grid of <paramref name="table"/> at the
     /// content-box <paramref name="width"/> and returns the content height.
     /// </summary>
-    internal double Layout(Box.Box table, double width, bool measure)
+    internal double Layout(Box.Box table, double width, double? specifiedHeight, bool measure)
     {
         var structure = GetStructure(table);
         var (hs, vs) = Spacing(table);
@@ -181,18 +181,24 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         var gridTop = y;
         foreach (var group in structure.Groups)
         {
-            var top = y;
             foreach (var row in group.Rows)
             {
                 MeasureRow(row, x, hs, available, rightToLeft, measure);
             }
 
             SizeRowSpans(group.Rows, vs);
+        }
+
+        DistributeHeight(structure, specifiedHeight, vs);
+        var tableHasHeight = specifiedHeight.HasValue;
+        foreach (var group in structure.Groups)
+        {
+            var top = y;
             for (var i = 0; i < group.Rows.Count; i++)
             {
                 var row = group.Rows[i];
                 var height = row.Height;
-                AlignCells(group.Rows, i, vs, measure);
+                AlignCells(group.Rows, i, vs, tableHasHeight, measure);
                 ClearEdges(row.Box);
                 row.Box.Frame = group.Box is null
                     ? new Rect(hs, y, gridWidth, height)
@@ -368,7 +374,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         return height;
     }
 
-    private static void SizeRowSpans(List<Row> rows, double spacing)
+    private void SizeRowSpans(List<Row> rows, double spacing)
     {
         List<(int Start, Cell Cell)>? spanning = null;
         for (var i = 0; i < rows.Count; i++)
@@ -398,6 +404,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             var byRow = left.Start.CompareTo(right.Start);
             return byRow != 0 ? byRow : left.Cell.Column.CompareTo(right.Cell.Column);
         });
+        Span<double> tracks = rows.Count <= 64 ? stackalloc double[3 * rows.Count] : new double[3 * rows.Count];
         foreach (var (start, cell) in spanning)
         {
             var height = SpanHeight(rows, start, cell.RowSpan, spacing);
@@ -407,21 +414,12 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
                 continue;
             }
 
-            var bases = height - (cell.RowSpan - 1) * spacing;
-            if (bases == 0)
-            {
-                rows[start + cell.RowSpan - 1].Height += extra;
-                continue;
-            }
-
-            for (var i = start; i < start + cell.RowSpan; i++)
-            {
-                rows[i].Height += extra * rows[i].Height / bases;
-            }
+            var target = Math.Max(0, cell.MinimumHeight - (cell.RowSpan - 1) * spacing);
+            DistributeRows(rows, start, cell.RowSpan, tracks, target, HeightMode.Span);
         }
     }
 
-    private static void AlignCells(List<Row> rows, int index, double spacing, bool measure)
+    private void AlignCells(List<Row> rows, int index, double spacing, bool tableHasHeight, bool measure)
     {
         var row = rows[index];
         foreach (var entry in row.Cells)
@@ -429,7 +427,12 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             var cell = entry.Box;
             var height = SpanHeight(rows, index, entry.RowSpan, spacing);
             cell.Frame = cell.Frame with { Height = height };
-            var available = height - cell.Padding.Vertical - cell.Border.Vertical;
+            var available = Math.Max(0, height - cell.Padding.Vertical - cell.Border.Vertical);
+            if (ResolveCellContents(cell, tableHasHeight))
+            {
+                var inner = Math.Max(0, cell.Frame.Width - cell.Padding.Horizontal - cell.Border.Horizontal);
+                entry.ContentHeight = block.LayoutItem(cell, inner, available, subgrid: default, measure);
+            }
             var slack = available - entry.ContentHeight;
             var dy = entry.Baseline is { } baseline ? row.Baseline - baseline
                 : cell.Style?.Get(PropertyId.AlignContent) is { } align and not CssKeyword { Name: "normal" }
@@ -929,10 +932,10 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
                     captions.Add(child);
                     break;
                 case "table-header-group" when header.Count == 0:
-                    header.Add(BuildGroup(child));
+                    header.Add(BuildGroup(child, isBody: false));
                     break;
                 case "table-footer-group" when footer.Count == 0:
-                    footer.Add(BuildGroup(child));
+                    footer.Add(BuildGroup(child, isBody: false));
                     break;
                 case "table-header-group" or "table-footer-group" or "table-row-group":
                     body.Add(BuildGroup(child));
@@ -955,7 +958,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         return structure;
     }
 
-    private static Group BuildGroup(Box.Box group)
+    private static Group BuildGroup(Box.Box group, bool isBody = true)
     {
         var rows = new List<Row>();
         foreach (var child in group.Children)
@@ -966,7 +969,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             }
         }
 
-        return new Group(group, rows);
+        return new Group(group, rows, isBody);
     }
 
     private static int PlaceCells(Group group)

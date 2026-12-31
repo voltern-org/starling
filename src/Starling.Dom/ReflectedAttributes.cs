@@ -159,19 +159,15 @@ public static class ReflectedAttributes
     /// high and optimum points, each clamped to the range that the others give.</summary>
     public static double GetMeter(Element element, string member)
     {
-        double min = ParseFloat(element.GetAttribute("min")) ?? 0;
-        double max = Math.Max(ParseFloat(element.GetAttribute("max")) ?? 1, min);
-        double Clamped(string attribute, double defaultValue, double lower) =>
-            Math.Clamp(ParseFloat(element.GetAttribute(attribute)) ?? defaultValue, lower, max);
-
+        var meter = HtmlGauge.Meter(element);
         return member switch
         {
-            "min" => min,
-            "max" => max,
-            "value" => Clamped("value", 0, min),
-            "low" => Clamped("low", min, min),
-            "high" => Clamped("high", max, Clamped("low", min, min)),
-            "optimum" => Clamped("optimum", (min + max) / 2, min),
+            "min" => meter.Minimum,
+            "max" => meter.Maximum,
+            "value" => meter.Value,
+            "low" => meter.Low,
+            "high" => meter.High,
+            "optimum" => meter.Optimum,
             _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Not a meter member."),
         };
     }
@@ -211,73 +207,78 @@ public static class ReflectedAttributes
     /// type is not applied.</summary>
     public static string GetAutocomplete(Element element)
     {
-        if (element.GetAttribute("autocomplete") is not { } value)
+        if (element.GetAttributeNS(null, "autocomplete") is not { Length: > 0 } value)
         {
             return "";
         }
 
-        var tokens = value.ToLowerInvariant().Split(AsciiWhitespace, StringSplitOptions.RemoveEmptyEntries);
-        if (tokens.Length == 0)
+        // A section, an address hint, a contact hint, a field, and a credential
+        // can contribute at most five tokens to the exposed value.
+        var tokens = Starling.Common.Text.AsciiCase.Lowercase(value)
+            .Split(AsciiWhitespace, 6, StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length is 0 or > 5)
         {
             return "";
         }
 
-        // A hidden input wears the autofill anchor mantle, which has no on or off state.
-        bool anchor = element.LocalName == "input" && Ascii.EqualsIgnoreCase(element.GetAttribute("type") ?? "", "hidden");
-        if (tokens is [var only] && only is "on" or "off")
+        Span<byte> kinds = stackalloc byte[tokens.Length];
+        for (int i = 0; i < tokens.Length; i++)
         {
-            return anchor ? "" : only;
+            kinds[i] = AutofillToken(tokens[i]);
         }
 
-        int index = tokens.Length - 1;
-        bool webauthn = tokens[index] == "webauthn";
-        if (webauthn)
+        bool anchor = element.LocalName == "input" && HtmlInputTypes.TypeOf(element) == "hidden";
+        return ValidAutofillTokens(kinds, anchor) ? string.Join(' ', tokens) : "";
+    }
+
+    // Category numbers shared with starling_html_autocomplete.
+    private const byte Normal = 1, Contact = 2, Credential = 3, Section = 4, Address = 5, ContactHint = 6, Toggle = 7;
+
+    private static byte AutofillToken(string token) => token switch
+    {
+        "on" or "off" => Toggle,
+        "webauthn" => Credential,
+        "shipping" or "billing" => Address,
+        "home" or "work" or "mobile" or "fax" or "pager" => ContactHint,
+        _ when token.StartsWith("section-", StringComparison.Ordinal) => Section,
+        _ when ContactFieldNames.Contains(token) => Contact,
+        _ when NormalFieldNames.Contains(token) => Normal,
+        _ => 0,
+    };
+
+    private static bool ValidAutofillTokens(ReadOnlySpan<byte> tokens, bool anchor)
+    {
+#if STARLING_BLOOD_ENGINE
+        var result = Starling.Codecs.BloodNative.HtmlAutocomplete(tokens, anchor ? 1 : 0);
+        if (result != 0)
         {
-            index--;
-            if (index < 0)
+            return result > 0;
+        }
+#endif
+        if (tokens is [Toggle])
+        {
+            return !anchor;
+        }
+
+        // A credential can stand alone or follow a field.
+        if (tokens[^1] == Credential)
+        {
+            if (tokens.Length == 1)
             {
-                return "";
+                return true;
             }
+            tokens = tokens[..^1];
         }
 
-        string field = tokens[index];
-        bool contact = ContactFieldNames.Contains(field);
-        if (!contact && !NormalFieldNames.Contains(field))
+        if (tokens is [Section, ..])
         {
-            return "";
+            tokens = tokens[1..];
         }
-
-        var result = new List<string>(5) { field };
-        index--;
-        if (contact && index >= 0 && tokens[index] is "home" or "work" or "mobile" or "fax" or "pager")
+        if (tokens is [Address, ..])
         {
-            result.Insert(0, tokens[index]);
-            index--;
+            tokens = tokens[1..];
         }
-
-        if (index >= 0 && tokens[index] is "shipping" or "billing")
-        {
-            result.Insert(0, tokens[index]);
-            index--;
-        }
-
-        if (index >= 0 && tokens[index].StartsWith("section-", StringComparison.Ordinal))
-        {
-            result.Insert(0, tokens[index]);
-            index--;
-        }
-
-        if (index >= 0)
-        {
-            return "";
-        }
-
-        if (webauthn)
-        {
-            result.Add("webauthn");
-        }
-
-        return string.Join(' ', result);
+        return tokens is [Normal or Contact] or [ContactHint, Contact];
     }
 
     // ---- Element? and FrozenArray<Element>? -----------------------------------
@@ -392,23 +393,7 @@ public static class ReflectedAttributes
     }
 
     private static Element? FindById(Element element, string id)
-    {
-        var root = element.GetRootNode(default);
-        if (root is Element rootElement && rootElement.GetAttribute("id") == id)
-        {
-            return rootElement;
-        }
-
-        foreach (var node in root.Descendants())
-        {
-            if (node is Element candidate && candidate.GetAttribute("id") == id)
-            {
-                return candidate;
-            }
-        }
-
-        return null;
-    }
+        => HtmlFormControls.FindById(element, id);
 
     // ---- HTML microsyntaxes -----------------------------------------------------
 

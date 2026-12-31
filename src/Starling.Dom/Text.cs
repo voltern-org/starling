@@ -156,14 +156,15 @@ public abstract class CharacterData : Node
             OwnerDocument?.NoteCharacterDataChange(this, oldLength);
             OnTreeMutated(affectsLayout: ParentNode is null || !NeverRenders(ParentNode));
             OwnerDocument?.RecordLayoutMutation(this, LayoutChangeKind.TextChanged);
-            // HTML §4.2.6: a style element's sheet follows its child text.
-            if (ParentNode is Element { LocalName: "style" } style)
+        }
+
+        // The children changed steps run on replacement, even for equal text.
+        if (ParentNode is Element { LocalName: "style" } style)
+        {
+            HtmlStyleElements.Update(style);
+            if (IsConnectedToDocument)
             {
-                HtmlStyleElements.Update(style);
-                if (IsConnectedToDocument)
-                {
-                    OwnerDocument?.NotifyStyleSheetsChanged();
-                }
+                OwnerDocument?.NotifyStyleSheetsChanged();
             }
         }
 

@@ -27,11 +27,14 @@ internal static partial class FullscreenBindings
             return;
         }
         Install(realm);
-        foreach (var name in new[] { "Element", "Document" })
+        AttachEvents<Element>("Element");
+        AttachEvents<Document>("Document");
+
+        void AttachEvents<T>(string name) where T : EventTarget
         {
             var prototype = IdlInterfaces.ExistingPrototype(realm, name);
-            EventTargetBinding.DefineEventHandlerAccessor(realm, prototype, "fullscreenchange", reflectWindow: false);
-            EventTargetBinding.DefineEventHandlerAccessor(realm, prototype, "fullscreenerror", reflectWindow: false);
+            EventTargetBinding.DefineEventHandlerAccessor<T>(realm, prototype, name, "fullscreenchange");
+            EventTargetBinding.DefineEventHandlerAccessor<T>(realm, prototype, name, "fullscreenerror");
         }
     }
 
@@ -81,7 +84,7 @@ internal static partial class FullscreenBindings
 
         WindowBinding.ConsumeActivation(window);
         var promise = new JsPromise(realm.PromisePrototype);
-        WindowEventLoop.Post(window, () =>
+        Post(window, () =>
         {
             if (!Ready(document, self) || !WindowBinding.IsActiveDocument(window, document))
             {
@@ -96,11 +99,12 @@ internal static partial class FullscreenBindings
             for (var owner = document; ; )
             {
                 var direct = current == self && current is { Namespace: Element.HtmlNamespace, LocalName: "iframe" };
-                if (HtmlFullscreen.Enter(owner, current, direct, current == self && lockKeys, Exit))
+                if (HtmlFullscreen.Enter(owner, current, direct, current == self && lockKeys, Exit, Time))
                 {
                     Queue(owner, "fullscreenchange", current);
                 }
-                if (FrameContext.FrameOf(owner) is not { OwnerDocument: { } parent } frame)
+                if (!current.IsConnected || current.OwnerDocument != owner
+                    || FrameContext.FrameOf(owner) is not { OwnerDocument: { } parent } frame)
                 {
                     break;
                 }
@@ -122,7 +126,7 @@ internal static partial class FullscreenBindings
 
         // Overlapping requests can both start while the same layer is still active.
         var promise = new JsPromise(realm.PromisePrototype);
-        WindowEventLoop.Post(window, () =>
+        Post(window, () =>
         {
             Exit(self, false);
             PromiseCtor.Resolve(realm, promise, JsValue.Undefined);
@@ -130,10 +134,43 @@ internal static partial class FullscreenBindings
         return JsValue.Object(promise);
     }
 
+    // A fullscreen operation belongs to the top-level viewport. Removing
+    // the requesting frame stops its own task queue, but the caller still
+    // observes the operation's result from the original realm.
+    private static void Post(JsRealm window, Action task)
+    {
+        var top = WindowProxies.TopOf(window);
+        if (top != window && WindowBinding.RuntimeForRealm(window) is { } runtime)
+        {
+            WindowEventLoop.Post(top, () => runtime.WithActiveVm(task));
+        }
+        else
+        {
+            WindowEventLoop.Post(window, task);
+        }
+    }
+
+    private static long Time(Document document)
+        => WindowBinding.ActiveRealm(document) is { } window && Hosts.TryGetValue(window, out var host)
+            ? host.Loop.NowMilliseconds : Environment.TickCount64;
+
     private static void Exit(Document document, bool full)
     {
-        if (HtmlFullscreen.Current(document) is null)
+        if (HtmlFullscreen.Current(document) is not { } active)
         {
+            return;
+        }
+
+        // Fullscreen §3 steps 7 and 11–12. Removing the top entry immediately
+        // reveals the one below it. A fresh exit then uses the remaining stack.
+        if (!full && !active.IsConnected && HtmlFullscreen.Depth(document) > 1)
+        {
+            HtmlFullscreen.Leave(document, active);
+            if (WindowBinding.ActiveRealm(document) is { } realm)
+            {
+                WindowEventLoop.Post(realm, () => Exit(document, false));
+            }
+            Queue(document, "fullscreenchange", active);
             return;
         }
 

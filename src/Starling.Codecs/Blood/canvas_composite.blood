@@ -6,7 +6,7 @@ namespace starling
 // the source tuple only. Operation numbers follow CanvasCompositeOperation.
 @export("starling_canvas_composite_f64")
 pub fn canvas_composite(mut values: [f64], operation: i32) -> i32 {
-    if operation < 0 || operation > 25 || values.len() == 0 || values.len() % 9 != 0 {
+    if operation < 0 || operation > 26 || values.len() == 0 || values.len() % 9 != 0 {
         return 0
     }
     let i = 0u64
@@ -29,7 +29,7 @@ pub fn canvas_composite(mut values: [f64], operation: i32) -> i32 {
         let sa = values[i + 3]
         let da = values[i + 7]
         let keep = values[i + 8]
-        if operation <= 10 {
+        if operation <= 10 || operation == 26 {
             let fa = 1.0f64
             let fb = 1.0f64
             if operation == 0 { fb = 1.0 - sa }
@@ -42,6 +42,9 @@ pub fn canvas_composite(mut values: [f64], operation: i32) -> i32 {
             if operation == 7 { fa = 1.0 - da; fb = sa }
             if operation == 9 { fb = 0.0 }
             if operation == 10 { fa = 1.0 - da; fb = 1.0 - sa }
+            // clear ignores both colors. The caller passes shape coverage
+            // together with the clip so a transparent shape can still erase.
+            if operation == 26 { fa = 0.0; fb = 0.0 }
             let channel = 0u64
             while channel < 4 {
                 let dest = values[i + 4 + channel]

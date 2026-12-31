@@ -152,7 +152,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
         if (document is not null)
         {
             HtmlFocus.SetRevealer(document, RevealFocused);
+            document.IsLabelFocusRendered = IsLabelFocusRendered;
             document.SvgLengthContext = SvgLengthContext;
+            document.ReverseSliderArrow = ReverseSliderArrow;
+            document.ResetInputScroll = ResetInputScroll;
         }
     }
 
@@ -190,7 +193,26 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _laidOutVersion = document.LayoutInvalidationVersion;
         _laidOut = false;
         HtmlFocus.SetRevealer(document, RevealFocused);
+        document.IsLabelFocusRendered = IsLabelFocusRendered;
         document.SvgLengthContext = SvgLengthContext;
+        document.ReverseSliderArrow = ReverseSliderArrow;
+        document.ResetInputScroll = ResetInputScroll;
+    }
+
+    private void ResetInputScroll(Element input) => _scrollState?.Write(input, 0, 0);
+
+    private bool ReverseSliderArrow(Element input, bool horizontal)
+    {
+        EnsureFresh("range-key");
+        if (FirstBox(input)?.Style is not { } style)
+        {
+            return horizontal && HtmlDirectionality.IsRightToLeft(input);
+        }
+
+        var axis = ControlAxis.For(style);
+        return horizontal
+            ? (axis.Vertical ? style.Get(PropertyId.WritingMode) is CssKeyword { Name: "sideways-lr" } : axis.Reversed)
+            : axis.Vertical && !axis.Reversed;
     }
 
     public ILayoutHost? ForFrame(Element frame, Document document)
@@ -226,6 +248,11 @@ internal sealed class BoxLayoutHost : ILayoutHost
         if (!inView)
         {
             ElementScrolling.IntoView(this, element, ScrollAlign.Center, ScrollAlign.Center);
+        }
+
+        if (element.SelectionStart == element.SelectionEnd && FirstBox(element) is { ScrollsInput: true } control)
+        {
+            TextControlGeometry.ForBox(control, _scrollState)?.RevealCaret();
         }
     }
 
@@ -1084,10 +1111,12 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         var scrollX = ControlScroll is { } scroll && ReferenceEquals(control, scroll.Control) ? scroll.ScrollX : 0;
         var map = _geometry.ToViewport(layout.Text);
+        InputTextGeometry? input = box.ScrollsInput ? InputTextGeometry.For(box, layout) : null;
         if (start == end)
         {
             var caret = layout.Lines.CaretRect(start, Starling.Dom.Editing.CaretAffinity.Downstream);
-            rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(new Rect(caret.X - scrollX, caret.Y, 0, caret.Height))));
+            var local = new Rect(caret.X - scrollX, caret.Y, 0, caret.Height);
+            rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(input?.ToPhysical(local) ?? local)));
             return;
         }
 
@@ -1105,7 +1134,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             var left = start <= first ? fragment.X : line.XOf(start);
             var right = end >= last ? fragment.X + fragment.Width : line.SelectionEndX(end);
             var local = ContentArea(layout.Text, fragment, Math.Min(left, right) - fragment.X - scrollX, Math.Abs(right - left));
-            rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(local)));
+            rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(input?.ToPhysical(local) ?? local)));
         }
     }
 
@@ -1497,10 +1526,36 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return true;
     }
 
+    private bool IsLabelFocusRendered(Element element)
+    {
+        EnsureFresh("label-focus");
+        return BoxByElement.TryGetValue(element, out var box)
+            && box.Style?.Get(PropertyId.Visibility) is not CssKeyword { Name: "hidden" or "collapse" };
+    }
+
     public bool TryGetBoxSizes(Element element, out BoxSizes sizes)
         => TryGetBoxSizes(element, out sizes, out _);
 
-    internal bool TryGetBoxSizes(Element element, out BoxSizes sizes, out FrameColorScheme scheme)
+    public (int Width, int Height)? GetFrameViewportSize(Element frame)
+        => TryGetFrameViewport(frame, out var rect, out _)
+            ? ((int)Math.Ceiling(rect.Width), (int)Math.Ceiling(rect.Height)) : null;
+
+    internal bool TryGetFrameViewport(Element element, out Rect viewport, out FrameColorScheme scheme)
+    {
+        if (!TryGetBoxSizes(element, out var sizes, out scheme))
+        {
+            viewport = default;
+            return false;
+        }
+        viewport = new Rect(0, 0, sizes.ContentWidth, sizes.ContentHeight);
+        if (element.LocalName is "object" or "embed" && BoxByElement.TryGetValue(element, out var box) && box is ImageBox image)
+        {
+            viewport = ReplacedContent.Fit(image, viewport, image.Style);
+        }
+        return viewport.Width <= int.MaxValue && viewport.Height <= int.MaxValue;
+    }
+
+    private bool TryGetBoxSizes(Element element, out BoxSizes sizes, out FrameColorScheme scheme)
     {
         EnsureFresh("resize-observer");
         if (!BoxByElement.TryGetValue(element, out var box))
@@ -2157,7 +2212,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // apply to the box. They do not apply to a non-replaced inline box.
     private static string? UsedSize(Box box, ComputedStyle style, string propertyName)
     {
-        if ((box.Kind is BoxKind.Inline or BoxKind.Text && box.GridPositioningTracks is null
+        if (((box.Kind == BoxKind.Text || BoxTreeBuilder.IsNonAtomicInline(box)) && box.GridPositioningTracks is null
                 && box is not MarkerBox { Position: MarkerPosition.Outside })
             || !PropertyRegistry.TryGetPropertyId(propertyName, out var property)
             || property is not (PropertyId.Width or PropertyId.Height or PropertyId.InlineSize or PropertyId.BlockSize))
@@ -2180,7 +2235,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // does not apply to a table part other than a caption.
     private static string? UsedMargin(Box box, ComputedStyle style, string propertyName)
     {
-        if (box.Kind is BoxKind.Inline or BoxKind.Text || !PropertyRegistry.TryGetPropertyId(propertyName, out var side))
+        if (box.Kind == BoxKind.Text || BoxTreeBuilder.IsNonAtomicInline(box) || !PropertyRegistry.TryGetPropertyId(propertyName, out var side))
         {
             return null;
         }

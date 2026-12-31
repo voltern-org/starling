@@ -15,6 +15,7 @@ internal static class HtmlEmbeddedImages
     private static readonly ConditionalWeakTable<Document, Decode> Decoders = new();
     private static readonly ConditionalWeakTable<Element, ImageSource> Images = new();
     private static readonly ConditionalWeakTable<Element, SvgSize> Sizes = new();
+    private static readonly ConditionalWeakTable<Document, SvgSize> ObjectViewports = new();
 
     private sealed record SvgSize(NaturalSize Natural);
 
@@ -31,9 +32,13 @@ internal static class HtmlEmbeddedImages
         var natural = NaturalSize.Partial(SvgViewport.AbsoluteLength(root.GetAttributeNS(null, "width")),
             SvgViewport.AbsoluteLength(root.GetAttributeNS(null, "height")),
             viewBox is { } rect ? rect.Width / rect.Height : null);
-        Sizes.AddOrUpdate(element, new SvgSize(natural));
+        var size = new SvgSize(natural);
+        Sizes.AddOrUpdate(element, size);
+        ObjectViewports.AddOrUpdate(document, size);
         return true;
     }
+
+    internal static bool UsesObjectViewport(Document document) => ObjectViewports.TryGetValue(document, out _);
 
     internal static NaturalSize? SvgDimensions(Element element) =>
         element.ShowsEmbeddedDocument && Sizes.TryGetValue(element, out var size) ? size.Natural : null;

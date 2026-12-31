@@ -1366,6 +1366,7 @@ public sealed partial class DisplayListBuilder
     private static void EmitMarker(MarkerBox marker, Rect rect, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images)
     {
         var color = marker.Style?.GetColor(PropertyId.Color) ?? CssColor.Black;
+        var rendering = marker.Style?.ImageRendering ?? ImageRendering.Auto;
         var round = CornerRadii.Uniform(rect.Width / 2, rect.Width / 2, rect.Width / 2, rect.Width / 2);
         switch (marker.Content)
         {
@@ -1379,10 +1380,10 @@ public sealed partial class DisplayListBuilder
                 Emit(list, new FillRect(rect, color, FillRectPixelAlignment.Preserve), rect, current, cull);
                 break;
             case MarkerContent.Image { Source: DecodedImage raster }:
-                Emit(list, new DrawImage(rect, raster), rect, current, cull);
+                PaintRaster(raster);
                 break;
             case MarkerContent.Image { Source: AnimatedImage animated }:
-                Emit(list, new DrawImage(rect, animated.Current), rect, current, cull);
+                PaintRaster(animated.Current);
                 break;
             case MarkerContent.Image { Source: VectorImage vector }:
                 Emit(list, new DrawVectorImage(rect, vector, rect), rect, current, cull);
@@ -1390,9 +1391,21 @@ public sealed partial class DisplayListBuilder
             case MarkerContent.Gradient gradient:
                 PaintTile(new BackgroundTileImage.Gradient(gradient.Value));
                 break;
-            case MarkerContent.Generated generated when ResolveTileImage(generated.Value, images, color, rect.Width, rect.Height) is var (tile, _):
+            case MarkerContent.Generated generated when ResolveTileImage(generated.Value, images, color, rect.Width, rect.Height, rendering) is var (tile, _):
                 PaintTile(tile);
                 break;
+        }
+
+        void PaintRaster(DecodedImage raster)
+        {
+            if (rendering == ImageRendering.Auto)
+            {
+                Emit(list, new DrawImage(rect, raster), rect, current, cull);
+            }
+            else
+            {
+                PaintTile(new BackgroundTileImage.Raster(raster) { Rendering = rendering });
+            }
         }
 
         void PaintTile(BackgroundTileImage tile)
@@ -1801,6 +1814,8 @@ public sealed partial class DisplayListBuilder
 
         // Canvas bitmaps, video frames and frame documents change after layout, so paint reads them from the element.
         var style = EffectiveStyle(imageBox, styleOverride);
+        var contentRect = new Rect(contentX, contentY, contentW, contentH);
+        var (imgX, imgY, fitW, fitH) = ReplacedContent.Fit(imageBox, contentRect, style);
         var source = imageBox.ContentImage is not null ? imageBox.Source
             : imageBox.Element is { LocalName: "video" } video
             && HtmlVideoFrames.CurrentFrame(video, hasPoster: imageBox.Source is not null) is { } videoFrame
@@ -1808,7 +1823,10 @@ public sealed partial class DisplayListBuilder
             : imageBox.Source ?? imageBox.Element switch
             {
                 { } canvas when CanvasElements.IsCanvas(canvas) => CanvasElements.Snapshot(canvas),
-                { LocalName: "iframe" or "object" or "embed" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH),
+                // The fitted size is the SVG viewport. Fitting an already
+                // painted document would stretch its absolute lengths.
+                { LocalName: "iframe" or "object" or "embed" } frame when fitW <= int.MaxValue && fitH <= int.MaxValue
+                    => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(fitW), (int)Math.Ceiling(fitH),
                     OverlayScrollbars is null ? ScrollbarMode.None : ScrollbarMode.Overlay, style?.EmbeddedColorScheme ?? default),
                 _ => null,
             };
@@ -1818,11 +1836,8 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        var fitName = style?.Get(PropertyId.ObjectFit) is CssKeyword fitKeyword ? fitKeyword.Name : "fill";
-
         // CSS Backgrounds 3 §5.3: replaced content is clipped to the curve of
         // the content box, which the border and padding shrink.
-        var contentRect = new Rect(contentX, contentY, contentW, contentH);
         var clipRadii = style is null
             ? default
             : ShrinkRadiiPerSide(
@@ -1844,32 +1859,38 @@ public sealed partial class DisplayListBuilder
             list.Add(PopClip.Instance);
         }
 
-        // Natural size in CSS px. A ratio-only intrinsic size (e.g. an SVG
-        // with only a viewBox) has no definite natural size: contain/cover
-        // still work off the ratio, while `none` degrades to fill and
-        // `scale-down` to contain (§4.5 — the default object size is the
-        // content box, and contain never exceeds it).
-        var naturalW = imageBox.IntrinsicWidth;
-        var naturalH = imageBox.IntrinsicHeight;
-        var (imgX, imgY, fitW, fitH) = FitObject(contentRect, naturalW, naturalH, imageBox.Natural,
-            fitName, style?.Get(PropertyId.ObjectPosition));
+        void DrawTile(BackgroundTileImage tile)
+        {
+            var visible = Intersect(new Rect(imgX, imgY, fitW, fitH), contentRect);
+            if (visible.Width <= 0 || visible.Height <= 0)
+            {
+                return;
+            }
+            var tiling = new BackgroundTiling(BackgroundTileAxis.Single(imgX, fitW), BackgroundTileAxis.Single(imgY, fitH));
+            Draw(new DrawBackgroundLayer(visible, CornerRadii.None, tile, tiling), visible);
+        }
 
         if (source is null)
         {
             if (fitW > 0 && fitH > 0 && ResolveTileImage(imageBox.ContentImage!, images,
-                    style?.GetColor(PropertyId.Color) ?? CssColor.Black, fitW, fitH) is var (tile, _))
+                    style?.GetColor(PropertyId.Color) ?? CssColor.Black, fitW, fitH, style?.ImageRendering ?? default) is var (tile, _))
             {
-                var tiling = new BackgroundTiling(BackgroundTileAxis.Single(imgX, fitW), BackgroundTileAxis.Single(imgY, fitH));
-                Draw(new DrawBackgroundLayer(contentRect, CornerRadii.None, tile, tiling), contentRect);
+                DrawTile(tile);
             }
             return;
         }
 
-        // Fast path — the fitted image covers the content box exactly (the
-        // `fill` default): one whole-source blit, the same item this arm
-        // emitted before object-fit existed.
+        // A fractional origin must survive clipping. Rounding a source
+        // rectangle before the blit would move internal edges.
+        var fractional = !double.IsInteger(imgX - contentX) || !double.IsInteger(imgY - contentY);
         if (source is VectorImage vector)
         {
+            if (fractional)
+            {
+                DrawTile(new BackgroundTileImage.Vector(vector));
+                return;
+            }
+
             var visible = Intersect(new Rect(imgX, imgY, fitW, fitH), contentRect);
             if (visible.Width > 0 && visible.Height > 0)
             {
@@ -1880,6 +1901,14 @@ public sealed partial class DisplayListBuilder
         }
 
         var decoded = source is AnimatedImage animated ? animated.Current : (DecodedImage)source;
+        // CSS Images 3 §5.2 scales the full fitted image before clipping.
+        // Share the tile cache with backgrounds and generated content.
+        if ((fractional || style is { ImageRendering: not ImageRendering.Auto }) && fitW > 0 && fitH > 0)
+        {
+            DrawTile(new BackgroundTileImage.Raster(decoded) { Rendering = style?.ImageRendering ?? default });
+            return;
+        }
+
         if (imgX == contentX && imgY == contentY && fitW == contentW && fitH == contentH)
         {
             Draw(new DrawImage(contentRect, decoded), contentRect);
@@ -1912,111 +1941,6 @@ public sealed partial class DisplayListBuilder
         Draw(new DrawImage(dest, decoded, new Rect(srcX, srcY, srcW, srcH)), dest);
     }
 
-    internal static Rect FitObject(Rect box, double width, double height, NaturalDimensions natural, string fit, CssValue? position)
-    {
-        if (width <= 0 || height <= 0 || natural == NaturalDimensions.None || fit == "fill")
-        {
-            return box;
-        }
-
-        var contain = Math.Min(box.Width / width, box.Height / height);
-        var scale = fit switch
-        {
-            "cover" => Math.Max(box.Width / width, box.Height / height),
-            "none" when natural == NaturalDimensions.Size => 1,
-            "scale-down" when natural == NaturalDimensions.Size => Math.Min(1, contain),
-            "contain" or "scale-down" => contain,
-            _ => 0,
-        };
-        if (scale == 0)
-        {
-            return box;
-        }
-
-        var (x, y) = ResolveObjectPosition(position, box.Width, box.Height, width * scale, height * scale);
-        return new Rect(box.X + x, box.Y + y, width * scale, height * scale);
-    }
-
-    /// <summary>
-    /// Resolves <c>object-position</c> (CSS Images 3 §4.6, a CSS
-    /// <c>&lt;position&gt;</c>) to the fitted image's top-left offset inside
-    /// the content box. Percentages resolve against the leftover space
-    /// (content − fitted, so 50% centres and 100% flush-ends); lengths offset
-    /// from the top/left edge; keyword pairs accept either axis order. The
-    /// four-value edge-offset form (<c>right 10px bottom 5px</c>) offsets
-    /// from the named edge. The initial value (stored as the raw keyword
-    /// "50% 50%") and anything unrecognised resolve to the centre.
-    /// </summary>
-    private static (double X, double Y) ResolveObjectPosition(CssValue? value, double boxW, double boxH, double imgW, double imgH)
-    {
-        if (value is CssValueList list)
-        {
-            var vs = list.Values;
-            if (vs.Count >= 4)
-            {
-                // <edge> <offset> <edge> <offset> — e.g. "right 10px bottom 5px".
-                var ex = ResolvePositionEdgeOffset(vs[0], vs[1], boxW, imgW);
-                var ey = ResolvePositionEdgeOffset(vs[2], vs[3], boxH, imgH);
-                return (ex, ey);
-            }
-            CssValue? xv = vs.Count > 0 ? vs[0] : null;
-            CssValue? yv = vs.Count > 1 ? vs[1] : null;
-            // Keyword pairs may come axis-swapped ("top left"): when the first
-            // names the vertical axis or the second the horizontal one, swap.
-            if (IsVerticalPositionKeyword(xv) || IsHorizontalPositionKeyword(yv))
-            {
-                (xv, yv) = (yv, xv);
-            }
-
-            return (ResolvePositionAxis(xv, boxW, imgW), ResolvePositionAxis(yv, boxH, imgH));
-        }
-
-        // Single value: that axis is explicit, the other centres (the missing
-        // axis pattern in ResolvePositionAxis handles the null).
-        if (IsVerticalPositionKeyword(value))
-        {
-            return (ResolvePositionAxis(null, boxW, imgW), ResolvePositionAxis(value, boxH, imgH));
-        }
-
-        return (ResolvePositionAxis(value, boxW, imgW), ResolvePositionAxis(null, boxH, imgH));
-    }
-
-    private static bool IsVerticalPositionKeyword(CssValue? value)
-        => value is CssKeyword { Name: "top" or "bottom" };
-
-    private static bool IsHorizontalPositionKeyword(CssValue? value)
-        => value is CssKeyword { Name: "left" or "right" };
-
-    private static double ResolvePositionAxis(CssValue? value, double boxSize, double imgSize)
-        => value switch
-        {
-            CssLength len => Starling.Layout.Block.BlockLayout.ToPx(len),
-            CssPercentage pct => (boxSize - imgSize) * pct.Value / 100d,
-            CssNumber n => n.Value,
-            CssKeyword { Name: "left" or "top" } => 0,
-            CssKeyword { Name: "right" or "bottom" } => boxSize - imgSize,
-            // center / missing axis / the raw "50% 50%" initial keyword.
-            _ => (boxSize - imgSize) * 0.5,
-        };
-
-    /// <summary>Edge-offset form of one <c>&lt;position&gt;</c> axis:
-    /// <c>left|top &lt;offset&gt;</c> offsets from the start edge,
-    /// <c>right|bottom &lt;offset&gt;</c> from the end edge (so
-    /// <c>right 20%</c> equals <c>80%</c>).</summary>
-    private static double ResolvePositionEdgeOffset(CssValue edge, CssValue offset, double boxSize, double imgSize)
-    {
-        var off = offset switch
-        {
-            CssLength len => Starling.Layout.Block.BlockLayout.ToPx(len),
-            CssPercentage pct => (boxSize - imgSize) * pct.Value / 100d,
-            CssNumber n => n.Value,
-            _ => 0d,
-        };
-        return edge is CssKeyword { Name: "right" or "bottom" }
-            ? boxSize - imgSize - off
-            : off;
-    }
-
     /// <summary>
     /// The <see cref="PushMask"/> for a box with a paintable <c>mask-image</c>,
     /// or null when it has none. The mask image is sized, positioned and tiled
@@ -2037,7 +1961,7 @@ public sealed partial class DisplayListBuilder
             _ => CssBackground.ParseImages(maskValue) is [var first] ? first : null,
         };
         if (source is null || ResolveTileImage(source, images,
-            style.GetColor(PropertyId.Color), box.Frame.Width, box.Frame.Height) is not var (image, natural))
+            style.GetColor(PropertyId.Color), box.Frame.Width, box.Frame.Height, style.ImageRendering) is not var (image, natural))
         {
             return null;
         }
@@ -2658,17 +2582,12 @@ public sealed partial class DisplayListBuilder
         }
 
         var name = element.LocalName;
-        if (name is not ("input" or "select"))
+        if (element.Namespace != Element.HtmlNamespace || name is not ("input" or "select" or "meter" or "progress"))
         {
             return;
         }
 
-        if (style.Get(PropertyId.Appearance) is not CssKeyword appearance
-            || !string.Equals(appearance.Name, "auto", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
+        var native = style.Get(PropertyId.Appearance) is CssKeyword { Name: "auto" };
         var w = box.Frame.Width;
         var h = box.Frame.Height;
         if (w <= 0 || h <= 0)
@@ -2676,9 +2595,20 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        if (name == "input" && string.Equals(element.GetAttribute("type")?.Trim(), "range", StringComparison.OrdinalIgnoreCase))
+        if (name is "meter" or "progress")
         {
-            EmitRangeSlider(element, new Rect(x, y, w, h), list, current, cull, style);
+            var content = new Rect(x + box.Border.Left + box.Padding.Left, y + box.Border.Top + box.Padding.Top,
+                w - box.Border.Horizontal - box.Padding.Horizontal, h - box.Border.Vertical - box.Padding.Vertical);
+            EmitGauge(element, content, list, current, cull, style, native);
+            return;
+        }
+        if (name == "input" && HtmlFormControls.InputType(element) == "range")
+        {
+            EmitRangeSlider(element, new Rect(x, y, w, h), list, current, cull, style, native);
+            return;
+        }
+        if (!native)
+        {
             return;
         }
 
@@ -2785,47 +2715,45 @@ public sealed partial class DisplayListBuilder
 
     private static readonly CssColor SwitchLightThumb = new(255, 255, 255);
 
-    /// <summary>
-    /// HTML §15.5.13: a range control depicts a horizontal slider whose lowest value is on the left, or on the
-    /// right when <c>direction</c> is <c>rtl</c>. The track and thumb follow Chrome: a 4px rounded track, filled
-    /// from the low end to the thumb, and a 16px round thumb, both in the CSS UI 4 accent color.
-    /// </summary>
-    private static void EmitRangeSlider(Element element, Rect box, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style)
+    /// <summary>HTML §15.5.8. The fill runs from inline start to the thumb.</summary>
+    private static void EmitRangeSlider(Element element, Rect box, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, bool native)
     {
-        const double thumbSize = 16d;
-        const double trackHeight = 4d;
-        var thumb = Math.Min(thumbSize, Math.Min(box.Width, box.Height));
-        var min = HtmlInputTypes.Minimum(element, "range") ?? 0;
-        var max = Math.Max(min, HtmlInputTypes.Maximum(element, "range") ?? 100);
-        var value = HtmlInputTypes.StringToNumber("range", HtmlFormControls.Value(element)) ?? min;
-        var fraction = max > min ? Math.Clamp((value - min) / (max - min), 0, 1) : 0;
-        var rtl = style.Get(PropertyId.Direction) is CssKeyword { Name: var direction }
-            && direction.Equals("rtl", StringComparison.OrdinalIgnoreCase);
-        if (rtl)
-        {
-            fraction = 1 - fraction;
-        }
+        var slider = RangeControlLayout.For(element, style, box.Width, box.Height);
+        Rect Along(double start, double side, double length, double depth) => slider.Axis.Vertical
+            ? new Rect(box.X + side, box.Y + start, depth, length)
+            : new Rect(box.X + start, box.Y + side, length, depth);
 
         var accent = style.Get(PropertyId.AccentColor) is CssKeyword ? RangeAccentColor : style.GetColor(PropertyId.AccentColor);
-        var centerX = box.X + (thumb / 2d) + (fraction * (box.Width - thumb));
-        var centerY = box.Y + (box.Height / 2d);
-        var radius = trackHeight / 2d;
-        var track = new Rect(box.X, centerY - radius, box.Width, trackHeight);
-        var radii = CornerRadii.Uniform(radius, radius, radius, radius);
-        Emit(list, new FillRoundedRect(track, radii, RangeTrackColor), track, current, cull);
-        Emit(list, new StrokeRoundedRect(track, radii, RangeTrackBorderColor, 1d), track, current, cull);
-
-        // The fill runs from the low end to the thumb.
-        var filled = rtl
-            ? new Rect(centerX, track.Y, track.X + track.Width - centerX, trackHeight)
-            : new Rect(track.X, track.Y, centerX - track.X, trackHeight);
-        if (filled.Width > 0)
+        var center = slider.ThumbCenter(element);
+        // A slider keeps its thumb in primitive appearance (CSS UI §7.2).
+        if (native)
         {
+            var thickness = Math.Min(slider.Depth, 4);
+            var radius = thickness / 2;
+            var inset = (slider.Depth - thickness) / 2;
+            var track = Along(0, inset, slider.Extent, thickness);
+            var radii = CornerRadii.Uniform(radius, radius, radius, radius);
+            Emit(list, new FillRoundedRect(track, radii, RangeTrackColor), track, current, cull);
+            Emit(list, new StrokeRoundedRect(track, radii, RangeTrackBorderColor, 1d), track, current, cull);
+
+            var filled = slider.Axis.Reversed ? Along(center, inset, slider.Extent - center, thickness)
+                : Along(0, inset, center, thickness);
             Emit(list, new FillRoundedRect(filled, radii, accent), filled, current, cull);
+
+            if (inset > 1 && HtmlFormControls.List(element) is { } datalist)
+            {
+                var tickDepth = Math.Min(inset - 1, 3);
+                var color = style.GetColor(PropertyId.Color);
+                foreach (var value in slider.Ticks(element, datalist))
+                {
+                    var tick = Along(slider.Position(value) - 0.5, inset + thickness + 1, 1, tickDepth);
+                    Emit(list, new FillRect(tick, color, FillRectPixelAlignment.Preserve), tick, current, cull);
+                }
+            }
         }
 
-        var thumbRect = new Rect(centerX - (thumb / 2d), centerY - (thumb / 2d), thumb, thumb);
-        var thumbRadius = thumb / 2d;
+        var thumbRadius = slider.Diameter / 2;
+        var thumbRect = Along(center - thumbRadius, (slider.Depth - slider.Diameter) / 2, slider.Diameter, slider.Diameter);
         Emit(list, new FillRoundedRect(thumbRect, CornerRadii.Uniform(thumbRadius, thumbRadius, thumbRadius, thumbRadius), accent), thumbRect, current, cull);
     }
 
@@ -2931,7 +2859,8 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        var holder = text.IsControlValue ? text.Parent : null;
+        var holder = text.IsControlValue || text.IsPlaceholder ? text.Parent : null;
+        var mappedInput = false;
         if (holder is not null)
         {
             var control = holder;
@@ -2942,12 +2871,25 @@ public sealed partial class DisplayListBuilder
             // The value moves with the scroll container. Its viewport stays attached to the control.
             var scroll = control.Element is { } element && _scrollOffsets is not null
                 ? _scrollOffsets(element) : default;
-            list.Add(new PushClip(new Rect(x - text.Frame.X + scroll.X, y - text.Frame.Y + scroll.Y,
-                Math.Max(0, holder.Frame.Width - holder.Border.Horizontal - holder.Padding.Horizontal),
-                Math.Max(0, holder.Frame.Height - holder.Border.Vertical - holder.Padding.Vertical))));
+            InputTextGeometry? input = control.ScrollsInput && control.TextControl is { } layout
+                ? InputTextGeometry.For(control, layout) : null;
+            var clip = input is { } port
+                ? new Rect(x - text.Frame.X + scroll.X - port.RunLeft, y - text.Frame.Y + scroll.Y - port.RunTop, port.Width, port.Height)
+                : new Rect(x - text.Frame.X + scroll.X, y - text.Frame.Y + scroll.Y,
+                    Math.Max(0, holder.Frame.Width - holder.Border.Horizontal - holder.Padding.Horizontal),
+                    Math.Max(0, holder.Frame.Height - holder.Border.Vertical - holder.Padding.Vertical));
+            list.Add(new PushClip(clip));
             if (Editing?.ControlScroll is { } scrolled && ReferenceEquals(scrolled.Value, text))
             {
                 x -= scrolled.ScrollX;
+            }
+            if (input is { Transform.IsIdentity: false } geometry)
+            {
+                var transform = Matrix2D.Translate(x, y).Multiply(geometry.Transform);
+                list.Add(new PushTransform(transform));
+                current = current.Multiply(transform);
+                x = y = 0;
+                mappedInput = true;
             }
         }
 
@@ -2978,6 +2920,10 @@ public sealed partial class DisplayListBuilder
             EmitCaret(caret, x, y, list, current, cull);
         }
 
+        if (mappedInput)
+        {
+            list.Add(PopTransform.Instance);
+        }
         if (holder is not null)
         {
             list.Add(PopClip.Instance);

@@ -152,6 +152,17 @@ internal sealed class BoxTreeBuilder
             var viewport = new BlockBox(style: null, element: null) { OverflowPropagation = propagation };
             if (DisplayKeyword(rootStyle) != "none")
             {
+                // SVG 2 §8.3. An object or embed establishes the initial
+                // SVG viewport. Its fitted size supersedes the root's
+                // intrinsic dimensions, unlike a standalone SVG or iframe.
+                if (HtmlEmbeddedImages.UsesObjectViewport(document))
+                {
+                    rootStyle = rootStyle.WithOverrides(new Dictionary<PropertyId, CssValue>
+                    {
+                        [PropertyId.Width] = new CssLength(_style.MediaContext.ViewportWidthPx, CssLengthUnit.Px),
+                        [PropertyId.Height] = new CssLength(_style.MediaContext.ViewportHeightPx, CssLengthUnit.Px),
+                    });
+                }
                 BuildSvg(root, rootStyle, viewport, cache);
             }
 
@@ -361,7 +372,7 @@ internal sealed class BoxTreeBuilder
                 && (string.Equals(element.LocalName, "img", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(element.LocalName, "video", StringComparison.OrdinalIgnoreCase)
                     || element.LocalName == "audio"
-                    || ShowsControlLabel(element)))
+                    || ReplacesControlChildren(element)))
             {
                 continue;
             }
@@ -553,7 +564,7 @@ internal sealed class BoxTreeBuilder
 
         // CSS Content 3 §2 — synthesize ::before before children.
         AppendPseudoElement(element, elementStyle, box, PseudoElement.Before, cache);
-        if (ShowsControlLabel(element))
+        if (ReplacesControlChildren(element))
         {
             AppendFormControlLabel(element, elementStyle, box);
         }
@@ -1320,8 +1331,8 @@ internal sealed class BoxTreeBuilder
         return false;
     }
 
-    private static bool IsNonAtomicInline(Box.Box box)
-        => box is InlineBox && box.Style is { } style && IsInlineFlowOrRuby(DisplayKeyword(style));
+    internal static bool IsNonAtomicInline(Box.Box box)
+        => box is InlineBox && !box.IsFormWidget && box.Style is { } style && IsInlineFlowOrRuby(DisplayKeyword(style));
 
     private static bool IsInlineFlowOrRuby(string display)
         => display is "inline" or "ruby" or "ruby-base" or "ruby-text" or "ruby-base-container" or "ruby-text-container"
@@ -1910,14 +1921,20 @@ internal sealed class BoxTreeBuilder
         }
     }
 
-    // A textarea and a drop-down select draw a label in place of their children's boxes. A list box select
-    // lays its options out as rows.
-    internal static bool ShowsControlLabel(Element element)
+    // Textareas and drop-downs draw a label. Gauges depict their value.
+    // List boxes instead lay out their options as rows.
+    internal static bool ReplacesControlChildren(Element element)
         => element.Namespace == Element.HtmlNamespace
-            && (element.LocalName == "textarea" || (element.LocalName == "select" && !HtmlFormControls.IsListBox(element)));
+            && (element.LocalName is "textarea" or "meter" or "progress"
+                || (element.LocalName == "select" && !HtmlFormControls.IsListBox(element)));
 
     private void AppendFormControlLabel(Element element, ComputedStyle style, Box.Box box)
     {
+        if (element.LocalName is "meter" or "progress")
+        {
+            return;
+        }
+
         if (element.LocalName == "select")
         {
             var label = SelectedOptionLabel(element);
@@ -1943,7 +1960,7 @@ internal sealed class BoxTreeBuilder
         }
 
         box.AppendChild(element.GetAttribute("placeholder") is { Length: > 0 } placeholder
-            ? PlaceholderText(element, NormalizePlaceholderNewlines(placeholder), style)
+            ? PlaceholderText(element, placeholder, style)
             : new TextBox(string.Empty, style));
     }
 
@@ -1961,9 +1978,7 @@ internal sealed class BoxTreeBuilder
         ArgumentNullException.ThrowIfNull(controlStyle);
         return ShownControlValue(control) is { } shown
             ? new TextBox(shown, controlStyle) { IsControlValue = true }
-            : PlaceholderText(styles, control, control.LocalName == "textarea"
-                ? NormalizePlaceholderNewlines(control.GetAttribute("placeholder")!)
-                : control.GetAttribute("placeholder")!, controlStyle);
+            : PlaceholderText(styles, control, control.GetAttribute("placeholder")!, controlStyle);
     }
 
     /// <summary>The text the value run of text control <paramref name="control"/> shows, or null when
@@ -1984,9 +1999,6 @@ internal sealed class BoxTreeBuilder
             : value;
     }
 
-    // [Spec] HTML §4.10.11: a textarea placeholder's line breaks are line feeds.
-    private static string NormalizePlaceholderNewlines(string placeholder) => HtmlFormControls.NormalizeNewlines(placeholder);
-
     /// <summary>
     /// CSS Pseudo 4 §4.3: the placeholder text is styled by the control's
     /// <c>::placeholder</c> rules, so author <c>opacity</c> or
@@ -1996,7 +2008,13 @@ internal sealed class BoxTreeBuilder
         => PlaceholderText(_style, control, placeholder, controlStyle);
 
     private static TextBox PlaceholderText(StyleEngine styles, Element control, string placeholder, ComputedStyle controlStyle)
-        => new(placeholder, styles.ComputePseudoElement(control, PseudoElement.Placeholder, controlStyle)) { IsPlaceholder = true };
+    {
+        // HTML §4.10.5 and §4.10.11. Single-line controls strip line breaks.
+        // A textarea keeps each one as a single line feed.
+        var text = control.LocalName == "textarea" ? HtmlFormControls.NormalizeNewlines(placeholder)
+            : HtmlInputTypes.StripNewlines(placeholder);
+        return new(text, styles.ComputePseudoElement(control, PseudoElement.Placeholder, controlStyle)) { IsPlaceholder = true };
+    }
 
     private static string SelectedOptionLabel(Element select)
         => HtmlFormControls.FirstSelectedOption(select) is { } option
@@ -2540,7 +2558,7 @@ internal sealed class BoxTreeBuilder
                 return false;
             }
 
-            if (!ShowsControlLabel(element) && !RecountChildren(element, live, cache, changed))
+            if (!ReplacesControlChildren(element) && !RecountChildren(element, live, cache, changed))
             {
                 return false;
             }

@@ -59,6 +59,10 @@ public sealed class Document : Node
     /// <summary>Supplies the SVG user-space viewport and font size in pixels when layout is available.</summary>
     public Func<Element, (double Width, double Height, double FontSize)?>? SvgLengthContext { get; set; }
 
+    // True when the computed writing mode reverses this pair of range keys.
+    internal Func<Element, bool, bool>? ReverseSliderArrow { get; set; }
+    internal Action<Element>? ResetInputScroll { get; set; }
+
     public int MutationVersion { get; private set; }
 
     // A parser's marker index checks removals lazily. Only a new
@@ -595,6 +599,7 @@ public sealed class Document : Node
     }
 
     // Selector queries can run inside an input listener before a layout pass.
+    internal Func<Element, bool>? IsLabelFocusRendered { get; set; }
     internal Element? SpacePressed { get; set; }
     internal Element? PointerPressed { get; set; }
 
@@ -830,12 +835,14 @@ public sealed class Document : Node
     /// document that no window with an event loop holds.</summary>
     internal Action<Action>? UserInteractionTaskQueue { get; set; }
 
-    /// <summary>The window's microtask queue for deferred selectedcontent updates.</summary>
-    internal Action<Action>? SelectMicrotaskQueue { get; set; }
+    /// <summary>The associated window's microtask queue for DOM updates.</summary>
+    internal Action<Action>? QueueDomMicrotask { get; set; }
     internal bool MayHoldSelectedContent { get; private set; }
     internal bool MayHaveParserFormOwners { get; set; }
 
     internal bool WindowDiscarded { get; set; }
+    internal bool IsInitialAboutBlank { get; set; }
+    internal int UnloadCounter { get; set; }
     internal int PlannedFormNavigations { get; set; }
 
     /// <summary>Queues <paramref name="task"/> on the user interaction task source. Returns false, and drops

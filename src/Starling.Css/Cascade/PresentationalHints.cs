@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Text;
 using Starling.Css.Parser;
 using Starling.Css.Selectors;
 using Starling.Css.Values;
@@ -67,16 +68,26 @@ internal static class PresentationalHints
         Row("size", ["font"], Source.Element, value => LegacyFontSize(value) is { } size ? $"font-size: {size}" : null),
 
         // §15.3.4 alignment.
-        Row("align", ["div", "p", "h1", "h2", "h3", "h4", "h5", "h6", .. s_rowsAndCells], Source.Element, value => value.Trim().ToLowerInvariant() switch
+        Row("align", ["div", "p", "h1", "h2", "h3", "h4", "h5", "h6"], Source.Element, value => value.Trim().ToLowerInvariant() switch
         {
             "left" or "right" or "justify" => $"text-align: {value.Trim().ToLowerInvariant()}",
             "center" or "middle" => "text-align: center",
             _ => null,
         }),
-        Row("align", ["table"], Source.Element, value => value.Trim().ToLowerInvariant() switch
+        Row("align", s_rowsAndCells, Source.Element, value => TableKeyword(value) switch
         {
-            "left" or "right" => $"float: {value.Trim().ToLowerInvariant()}",
-            "center" => "margin-left: auto; margin-right: auto",
+            "left" => "text-align: left",
+            "right" => "text-align: right",
+            "justify" => "text-align: justify",
+            "center" or "middle" or "absmiddle" => "text-align: center",
+            _ => null,
+        }),
+        Row("align", ["caption"], Source.Element, value => Ascii.EqualsIgnoreCase(value, "bottom") ? "caption-side: bottom" : null),
+        Row("align", ["table"], Source.Element, value => TableKeyword(value) switch
+        {
+            "left" => "float: left",
+            "right" => "float: right",
+            "center" => "margin-inline: auto",
             _ => null,
         }),
         Row("align", s_embedded, Source.Element, value => value.Trim().ToLowerInvariant() switch
@@ -89,9 +100,9 @@ internal static class PresentationalHints
             "absbottom" => "vertical-align: bottom",
             _ => null,
         }),
-        Row("valign", ["col", .. s_rowsAndCells], Source.Element, value => value.Trim().ToLowerInvariant() switch
+        Row("valign", s_rowsAndCells, Source.Element, value => TableKeyword(value) switch
         {
-            "top" or "middle" or "bottom" or "baseline" => $"vertical-align: {value.Trim().ToLowerInvariant()}",
+            ("top" or "middle" or "bottom" or "baseline") and var align => $"vertical-align: {align}",
             _ => null,
         }),
         Row("nowrap", s_cells, Source.Element, _ => "white-space: nowrap"),
@@ -112,28 +123,32 @@ internal static class PresentationalHints
         Row("type", ["li"], Source.Element, value => HtmlListPresentation.Type(HtmlListPresentation.Kind.Item, value)),
 
         // §15.3.8 tables, §15.4.3 embedded content.
-        Row("width", ["table", "col", "td", "th"], Source.Element, value => Dimension(value, allowZero: false) is { } width ? $"width: {width}" : null),
-        Row("height", ["table", "tr", "td", "th"], Source.Element, value => Dimension(value, allowZero: false) is { } height ? $"height: {height}" : null),
-        Row("width", ["hr", "input", .. s_embedded], Source.Element, value => Dimension(value, allowZero: true) is { } width ? $"width: {width}" : null),
-        Row("height", ["input", .. s_embedded], Source.Element, value => Dimension(value, allowZero: true) is { } height ? $"height: {height}" : null),
+        Row("width", ["table", "td", "th"], Source.Element, value => Dimension(value, allowZero: false) is { } width ? $"width: {width}" : null),
+        Row("height", s_cells, Source.Element, value => Dimension(value, allowZero: false) is { } height ? $"height: {height}" : null),
+        Row("width", ["hr", "input", "col", .. s_embedded], Source.Element, value => Dimension(value, allowZero: true) is { } width ? $"width: {width}" : null),
+        Row("height", ["input", "table", "thead", "tbody", "tfoot", "tr", .. s_embedded], Source.Element, value => Dimension(value, allowZero: true) is { } height ? $"height: {height}" : null),
         // §15.4.3: both attributes also give the ratio, which a natural ratio overrides.
         Row("width", ["img", "input", "video"], Source.Element, AspectRatio) with { Partner = "height" },
         Row("hspace", s_embedded, Source.Element, value => Dimension(value, allowZero: true) is { } space ? $"margin-left: {space}; margin-right: {space}" : null),
         Row("vspace", s_embedded, Source.Element, value => Dimension(value, allowZero: true) is { } space ? $"margin-top: {space}; margin-bottom: {space}" : null),
-        Row("rules", ["table"], Source.Element, value => value.ToLowerInvariant() is "none" or "groups" or "rows" or "cols" or "all"
+        Row("rules", ["table"], Source.Element, value => TableKeyword(value) is "none" or "groups" or "rows" or "cols" or "all"
             ? "border-style: hidden; border-collapse: collapse" : null),
-        Row("rules", ["thead", "tbody", "tfoot"], Source.TableGrid, value => value.Equals("groups", StringComparison.OrdinalIgnoreCase)
+        Row("rules", ["thead", "tbody", "tfoot"], Source.TableGrid, value => Ascii.EqualsIgnoreCase(value, "groups")
             ? "border-block-width: 1px; border-block-style: solid" : null),
-        Row("rules", ["colgroup"], Source.TableGrid, value => value.Equals("groups", StringComparison.OrdinalIgnoreCase)
+        Row("rules", ["colgroup"], Source.TableGrid, value => Ascii.EqualsIgnoreCase(value, "groups")
             ? "border-inline-width: 1px; border-inline-style: solid" : null),
-        Row("rules", ["tr"], Source.TableGrid, value => value.Equals("rows", StringComparison.OrdinalIgnoreCase)
+        Row("rules", ["tr"], Source.TableGrid, value => Ascii.EqualsIgnoreCase(value, "rows")
             ? "border-block-width: 1px; border-block-style: solid" : null),
-        Row("border", ["table"], Source.Element, value => NonNegativeInteger(value) is > 0 and var width
-            ? $"border: {width}px outset rgb(128, 128, 128)"
-            : null),
+        Row("frame", ["table"], Source.Element, value => FrameStyle(value) is null ? null : "border-width: 1px"),
+        Row("border", ["table"], Source.Element, value => (NonNegativeInteger(value) ?? 1) is > 0 and var width
+            ? $"border-width: {width}px; border-style: outset"
+            : "border-width: 0px"),
+        Row("frame", ["table"], Source.Element, FrameStyle),
+        Row("bordercolor", ["table"], Source.Element, TableBorderColor),
+        Row("bordercolor", s_cells, Source.TableGrid, TableBorderColor) with { ReadValue = CellBorderColor },
         Row("border", ["img", "object"], Source.Element, value => NonNegativeInteger(value) is { } width ? $"border: {width}px solid" : null),
-        Row("border", s_cells, Source.Table, value => NonNegativeInteger(value) is > 0 ? "border: 1px inset rgb(128, 128, 128)" : null),
-        Row("rules", s_cells, Source.TableGrid, value => value.ToLowerInvariant() switch
+        Row("border", s_cells, Source.TableGrid, value => NonNegativeInteger(value) != 0 ? "border-width: 1px; border-style: inset" : null),
+        Row("rules", s_cells, Source.TableGrid, value => TableKeyword(value) switch
         {
             "none" or "groups" or "rows" => "border-width: 1px; border-style: none",
             "cols" => "border-width: 1px; border-block-style: none; border-inline-style: solid",
@@ -319,6 +334,39 @@ internal static class PresentationalHints
         var css = hint.Map(value);
         var declarations = css is null ? [] : new CssParser(css).ParseDeclarationList();
         return s_declarations.GetOrAdd((hint, value), declarations);
+    }
+
+    private static string? TableKeyword(string value)
+        => value.Length <= 9 && Ascii.IsValid(value) ? value.ToLowerInvariant() : null;
+
+    private static string? FrameStyle(string value) => TableKeyword(value) switch
+    {
+        "void" => "border-style: hidden",
+        "above" => "border-style: outset hidden hidden hidden",
+        "below" => "border-style: hidden hidden outset hidden",
+        "hsides" => "border-style: outset hidden",
+        "lhs" => "border-style: hidden hidden hidden outset",
+        "rhs" => "border-style: hidden outset hidden hidden",
+        "vsides" => "border-style: hidden outset",
+        "box" or "border" => "border-style: outset",
+        _ => null,
+    };
+
+    private static string? TableBorderColor(string value)
+        => LegacyColor(value) is { } color ? $"border-color: {color}" : null;
+
+    private static string? CellBorderColor(Element table)
+    {
+        if (table.GetAttribute("bordercolor") is not { } color)
+        {
+            return null;
+        }
+
+        // Only borders produced by the table attributes take their legacy
+        // color from the table. A CSS border keeps the cell's currentColor.
+        return (table.GetAttribute("border") is { } border && NonNegativeInteger(border) != 0)
+            || (table.GetAttribute("rules") is { } rules && TableKeyword(rules) is "cols" or "all")
+            ? color : null;
     }
 
     private static string Quote(string url) => "\"" + url.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";

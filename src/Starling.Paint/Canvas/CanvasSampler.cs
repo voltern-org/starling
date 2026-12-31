@@ -258,7 +258,9 @@ internal abstract class CanvasSampler
 
             if (filter == CanvasImageFilter.Nearest)
             {
-                Texel((int)Math.Floor(ix), (int)Math.Floor(iy), out r, out g, out b, out a);
+                // Centers are at n + 0.5. At an exact source boundary,
+                // choose the earlier texel even under a reflected transform.
+                Texel((int)(Math.Ceiling(ix) - 1), (int)(Math.Ceiling(iy) - 1), out r, out g, out b, out a);
                 return;
             }
 

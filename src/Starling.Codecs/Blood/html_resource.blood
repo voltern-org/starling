@@ -157,6 +157,25 @@ fn html_preload_destination(name: [u16]) -> i32 {
     0
 }
 
+// Module preloads distinguish unsupported destinations (0) from an
+// unrecognized keyword, which has the same default as script (1).
+fn html_module_destination(name: [u16]) -> i32 {
+    if starling_ascii_keyword(name, "json") { return 2 }
+    if starling_ascii_keyword(name, "style") { return 3 }
+    if starling_ascii_keyword(name, "text") { return 4 }
+    if starling_ascii_keyword(name, "audio") || starling_ascii_keyword(name, "document")
+        || starling_ascii_keyword(name, "embed") || starling_ascii_keyword(name, "fetch")
+        || starling_ascii_keyword(name, "font") || starling_ascii_keyword(name, "frame")
+        || starling_ascii_keyword(name, "iframe") || starling_ascii_keyword(name, "image")
+        || starling_ascii_keyword(name, "manifest") || starling_ascii_keyword(name, "object")
+        || starling_ascii_keyword(name, "report") || starling_ascii_keyword(name, "track")
+        || starling_ascii_keyword(name, "video") || starling_ascii_keyword(name, "webidentity")
+        || starling_ascii_keyword(name, "xslt") {
+        return 0
+    }
+    1
+}
+
 fn html_preload_type(name: [u16]) -> i32 {
     if css_name_is(name, "font/woff") || css_name_is(name, "font/woff2")
         || css_name_is(name, "font/ttf") || css_name_is(name, "font/otf") {
@@ -184,5 +203,6 @@ pub fn html_resource_type(input: [u16], mode: i32) -> i32 {
     if mode == 4 { return html_preload_type(input) }
     if mode == 5 { return html_number_syntax(input) }
     if mode == 6 || mode == 7 { return html_script_kind(input, mode == 7) }
+    if mode == 8 { return html_module_destination(input) }
     -1
 }

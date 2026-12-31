@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Images §§4.5–4.6. A fit mode and a ratio-only flag select how the
+// natural size fits the content box. Percentages position the remaining
+// space, which is negative on a cropped axis. Inputs are x, y, width,
+// height, natural width/height and the pixel and proportional offsets
+// for each axis. Replace the first four entries with the fitted rectangle.
+@export("starling_object_fit")
+pub fn object_fit(flags: i32, mut metrics: [f64]) -> i32 {
+    let mode = flags & 7
+    if flags < 0 || flags > 37 || (flags >= 16 && flags < 32) || mode > 5 || metrics.len() < 10 {
+        return 2
+    }
+    let i: u64 = 0
+    while i < 10 {
+        if !std.f64.is_finite(metrics[i]) || (i >= 2 && i < 6 && metrics[i] <= 0.0) {
+            return 2
+        }
+        i = i + 1
+    }
+    let horizontal = metrics[2] / metrics[4]
+    let vertical = metrics[3] / metrics[5]
+    let cover = mode == 2 || mode == 5
+    let scale = horizontal
+    if (cover && vertical > horizontal) || (!cover && vertical < horizontal) {
+        scale = vertical
+    }
+    let has_size = (flags & 8) == 0
+    if has_size && (mode == 3 || ((mode == 4 || mode == 5) && scale > 1.0)) {
+        scale = 1.0
+    }
+
+    let width = metrics[4] * scale
+    let height = metrics[5] * scale
+    // Without a ratio, none keeps an available dimension and takes each
+    // missing dimension from the content box. Scale-down caps each axis.
+    if (flags & 32) != 0 {
+        width = metrics[2]
+        height = metrics[3]
+        if mode == 3 || ((mode == 4 || mode == 5) && metrics[4] < width) {
+            width = metrics[4]
+        }
+        if mode == 3 || ((mode == 4 || mode == 5) && metrics[5] < height) {
+            height = metrics[5]
+        }
+    } else if mode == 0 {
+        width = metrics[2]
+        height = metrics[3]
+    }
+    let x = metrics[0] + (metrics[2] - width) * metrics[7] + metrics[6]
+    let y = metrics[1] + (metrics[3] - height) * metrics[9] + metrics[8]
+    if !std.f64.is_finite(width) || !std.f64.is_finite(height) || width <= 0.0 || height <= 0.0 || !std.f64.is_finite(x) || !std.f64.is_finite(y) {
+        return 2
+    }
+
+    metrics[0] = x
+    metrics[1] = y
+    metrics[2] = width
+    metrics[3] = height
+    1
+}
+
+// CSS Images §5.2. Map each destination pixel center into the source
+// crop. The input has two source dimensions, a crop rectangle, then two
+// destination dimensions. Products of nonnegative i32 extents fit u64.
+@export("starling_nearest_pixels")
+pub fn nearest_pixels(source: [u32], mut target: [u32], geometry: [i32]) -> i32 {
+    if geometry.len() < 8 {
+        return 2
+    }
+    let i: u64 = 0
+    while i < 8 {
+        if geometry[i] < 0 || (geometry[i] == 0 && i != 2 && i != 3) {
+            return 2
+        }
+        i = i + 1
+    }
+    let stride = geometry[0].to_u64()
+    let rows = geometry[1].to_u64()
+    let left = geometry[2].to_u64()
+    let top = geometry[3].to_u64()
+    let width = geometry[4].to_u64()
+    let height = geometry[5].to_u64()
+    let columns = geometry[6].to_u64()
+    let lines = geometry[7].to_u64()
+    if left + width > stride || top + height > rows || stride * rows > source.len() || columns * lines > target.len() {
+        return 2
+    }
+    let y: u64 = 0
+    while y < lines {
+        let sy = top + ((2 * y + 1) * height) / (2 * lines)
+        let row = sy * stride + left
+        let x: u64 = 0
+        while x < columns {
+            let sx = ((2 * x + 1) * width) / (2 * columns)
+            target[y * columns + x] = source[row + sx]
+            x = x + 1
+        }
+        y = y + 1
+    }
+    1
+}

@@ -466,7 +466,7 @@ public sealed partial class PageInput
 
             // Select pickers and caret placement read the page's layout, so they serve its document only.
             if (!PressMediaControls(target, pointer) && ReferenceEquals(targetDocument, document)
-                && !PressSelect(target, pointer.Modifiers) && !PressSwitch(target, pointer)
+                && !PressSelect(target, pointer.Modifiers) && !PressSwitch(target, pointer) && !PressSlider(target, pointer)
                 && selectionVersion == (target.FormStateIfAny?.SelectionApiVersion ?? 0))
             {
                 SelectFromPress(target, pointer.X, pointer.Y, count, (pointer.Modifiers & EventModifiers.Shift) != 0);
@@ -565,11 +565,13 @@ public sealed partial class PageInput
         _pressTargets.Remove(pointer.Button, out var pressed);
         DragSelection.InListBox? listBox = null;
         DragSelection.Switch? thumb = null;
+        DragSelection.Slider? slider = null;
         if (pointer.Button == MouseButton.Primary)
         {
             ActiveElement = null;
             listBox = _drag as DragSelection.InListBox;
             thumb = _drag as DragSelection.Switch;
+            slider = _drag as DragSelection.Slider;
             _drag = null;
         }
 
@@ -620,6 +622,11 @@ public sealed partial class PageInput
         if (thumb is not null)
         {
             clickTarget = ReleaseSwitch(thumb, clickTarget, captured);
+        }
+
+        if (slider is not null)
+        {
+            ReleaseSlider(slider);
         }
 
         if (clickTarget is null)

@@ -25,7 +25,7 @@ public static class UaStyleSheet
         }
 
         /* WHATWG HTML §15.3.8 "Tables". */
-        table { display: table; box-sizing: border-box; border-spacing: 2px; text-indent: initial; }
+        table { display: table; box-sizing: border-box; border-spacing: 2px; border-collapse: separate; text-indent: initial; }
         caption { display: table-caption; text-align: center; }
         colgroup { display: table-column-group; }
         col { display: table-column; }
@@ -35,7 +35,11 @@ public static class UaStyleSheet
         table > tr { vertical-align: middle; }
         tr { display: table-row; vertical-align: inherit; }
         td, th { display: table-cell; vertical-align: inherit; padding: 1px; }
-        th { font-weight: bold; text-align: center; }
+        th { font-weight: bold; }
+        thead, tbody, tfoot, tr { border-color: inherit; }
+        colgroup[hidden], col[hidden], thead[hidden], tbody[hidden], tfoot[hidden], tr[hidden] {
+          visibility: collapse;
+        }
 
         /* HTML §15.3.1 hidden elements. */
         area, base, basefont, datalist, head, link, meta, noembed, noframes,
@@ -81,7 +85,7 @@ public static class UaStyleSheet
            declarations, so author CSS such as `[hidden] { display: block }`
            still shows the element. until-found keeps the box and hides only
            its contents; embed keeps a zero-size inline box. */
-        [hidden]:not([hidden=until-found i]):not(embed) { display: none; }
+        [hidden]:not([hidden=until-found i]):not(embed, colgroup, col, thead, tbody, tfoot, tr) { display: none; }
         [hidden=until-found i]:not(embed) { content-visibility: hidden; }
         embed[hidden] { display: inline; height: 0px; width: 0px; }
 
@@ -240,6 +244,16 @@ public static class UaStyleSheet
         tt, code, kbd, samp { font-family: monospace; }
         listing, plaintext, pre, xmp, tt, code, kbd, samp { text-autospace: no-autospace; }
 
+        /* HTML §15.5.14–15: the long dimension of each gauge follows its inline axis. */
+        meter, progress {
+          appearance: auto;
+          display: inline-block;
+          vertical-align: -0.2em;
+          block-size: 1em;
+        }
+        meter { inline-size: 5em; }
+        progress { inline-size: 10em; }
+
         /* Form controls. Real browsers render these as platform-native widgets;
            we approximate with CSS so an unstyled `<input>`/`<button>` shows up
            as a recognisable box. Author CSS still overrides everything here. */
@@ -252,7 +266,8 @@ public static class UaStyleSheet
           /* Chrome's edges. With appearance:auto the painter draws an inset
              or outset border as a 1px native frame. */
           border: 2px inset ButtonBorder;
-          padding: 1px 2px;
+          padding-block: 1px;
+          padding-inline: 2px;
           margin: 0;
           appearance: auto;
         }
@@ -279,7 +294,8 @@ public static class UaStyleSheet
         }
         button, input[type="submit"], input[type="button"], input[type="reset"] {
           border-style: outset;
-          padding: 1px 6px;
+          padding-block: 1px;
+          padding-inline: 6px;
           text-align: center;
         }
         input[type="hidden"] { display: none; }
@@ -300,9 +316,10 @@ public static class UaStyleSheet
           border: 1px solid ButtonBorder;
         }
         input[type="color"] {
-          width: 50px;
-          height: 27px;
-          padding: 1px 2px;
+          inline-size: 50px;
+          block-size: 27px;
+          padding-block: 1px;
+          padding-inline: 2px;
           box-sizing: border-box;
         }
 
@@ -384,6 +401,13 @@ public static class UaStyleSheet
         """;
 
     public static StyleSheet Parse() => CssParser.ParseStyleSheet(Source, StyleOrigin.UserAgent);
+
+    // HTML §15.3.8 conditions these two rules on the document type and
+    // the computed text alignment of the parent, respectively.
+    internal static StyleSheet ParseTableContext() => CssParser.ParseStyleSheet("""
+        :is(table, thead, tbody, tfoot, tr) > form { display: none !important; }
+        th { text-align: center; }
+        """, StyleOrigin.UserAgent);
 
     // These rules only apply to members of the option list. In particular, copies
     // in selectedcontent inherit the button's colors even when they are disabled.

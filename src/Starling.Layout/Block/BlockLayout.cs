@@ -166,7 +166,7 @@ internal sealed partial class BlockLayout
         }
         else if (Table.TableLayout.IsTable(item))
         {
-            content = Tables.Layout(item, containerWidth, measure);
+            content = Tables.Layout(item, containerWidth, containerHeight, measure);
         }
         else
         {
@@ -253,10 +253,11 @@ internal sealed partial class BlockLayout
             return _inline.LayoutBlockTextarea(parent, containerWidth);
         }
 
-        // HTML §15.5.13: a blockified range control keeps its track height.
+        // Intrinsic probes need the track width even though a slider has no text run.
         if (parent is not InlineBox && Inline.InlineLayout.IsRangeInput(parent.Element))
         {
-            return Inline.InlineLayout.RangeTrackHeight;
+            parent.TextControlWidth = _inline.InputContentWidth(parent);
+            return Inline.InlineLayout.RangeTrackHeight(parent);
         }
 
         if (parent.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" } mode)
@@ -1346,7 +1347,7 @@ internal sealed partial class BlockLayout
         }
         else if (box is not InlineBox && Inline.InlineLayout.IsRangeInput(box.Element))
         {
-            // HTML §15.5.13: a blockified range control keeps its track width.
+            // HTML §15.5.8: a blockified range control keeps its track width.
             tentative = _inline.InputContentWidth(box);
         }
         else if (box is not InlineBox && Inline.InlineLayout.IsTextarea(box.Element))
@@ -1673,7 +1674,7 @@ internal sealed partial class BlockLayout
 
         if (Table.TableLayout.IsTable(box))
         {
-            return Tables.Layout(box, width, measure);
+            return Tables.Layout(box, width, height, measure);
         }
 
         return LayoutChildren(box, width, height, measure, reuseHeight, floats);

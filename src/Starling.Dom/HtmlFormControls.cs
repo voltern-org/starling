@@ -65,13 +65,14 @@ public static partial class HtmlFormControls
     public static string InputType(Element element) => element.LocalName switch
     {
         "input" => HtmlInputTypes.TypeOf(element),
-        "button" => element.GetAttribute("type")?.ToLowerInvariant() switch
+        "button" => HtmlInputTypes.TypeOf(element) switch
         {
             "reset" => "reset",
             "button" => "button",
             "submit" => "submit",
-            // The Auto state: a button with command or commandfor is a plain button.
-            _ => element.HasAttribute("commandfor") || element.HasAttribute("command") ? "button" : "submit",
+            // HTML §4.10.6. An Auto button can be a select's internal button or a command invoker.
+            _ => element.ParentElement is { Namespace: Element.HtmlNamespace, LocalName: "select" }
+                || element.HasAttributeNS(null, "commandfor") || element.HasAttributeNS(null, "command") ? "button" : "submit",
         },
         _ => (element.GetAttribute("type") ?? "text").Trim().ToLowerInvariant(),
     };
@@ -187,6 +188,27 @@ public static partial class HtmlFormControls
     {
         StoreUserValue(element, value);
         element.FormState.ValueRanges?.ValueChanged(element);
+    }
+
+    // Sliders always expose the sanitized value, including during a drag. A
+    // movement within the same step does not make a new edit.
+    internal static bool SetRangeValueFromUser(Element input, double number)
+    {
+        if (!double.IsFinite(number))
+        {
+            return false;
+        }
+
+        var value = HtmlInputTypes.Sanitize(input, "range", HtmlInputTypes.FormatFloat(number));
+        if (HtmlInputTypes.StringToNumber("range", value) == HtmlInputTypes.StringToNumber("range", Value(input)))
+        {
+            return false;
+        }
+
+        input.InputValue = value;
+        input.FormState.UserEditedValue = true;
+        input.FormState.UncommittedEditBaseline = null;
+        return true;
     }
 
     public static void ReplaceFromUser(Element element, string value, int start, int count)
@@ -497,7 +519,7 @@ public static partial class HtmlFormControls
             return;
         }
 
-        if (input.HasAttribute("form") && input.OwnerDocument is { } document)
+        if (input.HasAttributeNS(null, "form") && input.OwnerDocument is { } document)
         {
             document.HasRadiosWithFormAttribute = true;
         }
@@ -522,7 +544,7 @@ public static partial class HtmlFormControls
         for (Node? node = root; node is not null; node = node.NextInSubtree(root))
         {
             if (node is Element { Namespace: Element.HtmlNamespace, LocalName: "input" } input
-                && input.GetAttribute("form") == id && Checked(input) && InputType(input) == "radio")
+                && input.GetAttributeNS(null, "form") == id && Checked(input) && InputType(input) == "radio")
             {
                 UncheckOtherRadios(input);
             }
@@ -674,7 +696,7 @@ public static partial class HtmlFormControls
             }
 
             if (element is { Namespace: Element.HtmlNamespace, LocalName: "input" }
-                && (inserted || element.HasAttribute("form")))
+                && (inserted || element.HasAttributeNS(null, "form")))
             {
                 UpdateRadioGroup(element);
             }
@@ -971,7 +993,7 @@ public static partial class HtmlFormControls
             return assigned;
         }
 
-        if (element.IsConnected && IsFormControl(element) && element.GetAttribute("form") is { } formId)
+        if (element.IsConnected && IsFormControl(element) && element.GetAttributeNS(null, "form") is { } formId)
         {
             return formId.Length > 0 && FindById(element, formId) is { LocalName: "form", Namespace: Element.HtmlNamespace } explicitOwner
                 ? explicitOwner
@@ -1007,9 +1029,10 @@ public static partial class HtmlFormControls
             return null;
         }
 
-        foreach (var candidate in TreeRoot(context).DescendantElements())
+        var root = TreeRoot(context);
+        for (Node? node = root; node is not null; node = node.NextInSubtree(root))
         {
-            if (candidate.Id == id)
+            if (node is Element candidate && candidate.Id == id)
             {
                 return candidate;
             }
@@ -1074,7 +1097,7 @@ public static partial class HtmlFormControls
     /// <summary>The labeled control of a label element (HTML §4.10.4).</summary>
     public static Element? LabeledControl(Element label)
     {
-        if (label.GetAttribute("for") is { } id)
+        if (label.GetAttributeNS(null, "for") is { } id)
         {
             return FindById(label, id) is { } byId && IsLabelable(byId) ? byId : null;
         }
@@ -1100,9 +1123,12 @@ public static partial class HtmlFormControls
         }
 
         var labels = new List<Element>();
-        foreach (var candidate in TreeRoot(control).DescendantElements())
+        // A detached tree may itself be rooted at the label.
+        var root = TreeRoot(control);
+        for (Node? node = root; node is not null; node = node.NextInSubtree(root))
         {
-            if (candidate is { LocalName: "label", Namespace: Element.HtmlNamespace } && ReferenceEquals(LabeledControl(candidate), control))
+            if (node is Element { LocalName: "label", Namespace: Element.HtmlNamespace } candidate
+                && ReferenceEquals(LabeledControl(candidate), control))
             {
                 labels.Add(candidate);
             }

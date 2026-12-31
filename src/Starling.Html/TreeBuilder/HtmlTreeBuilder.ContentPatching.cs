@@ -18,7 +18,8 @@ public sealed partial class HtmlTreeBuilder
     // A template in body can patch head. A fragment parser whose context or
     // target is body does not have body on its stack.
     private Node ContentPatchScope(Node scope) =>
-        scope is Element element && ReferenceEquals(element.OwnerDocument?.Body, element)
+        scope is Element { OwnerDocument: { IsFragmentParserDocument: false } owner } element
+            && ReferenceEquals(owner.Body, element)
             && _openElements.Contains(element) && element.ParentNode is { } bodyParent
             ? bodyParent
             : scope;
