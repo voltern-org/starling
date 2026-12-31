@@ -74,6 +74,7 @@ internal sealed class SfntMetrics
     public int StrikeoutSize { get; }
     public int AverageCharWidth { get; }
     public int MaxCharWidth { get; }
+    public int CapHeight { get; }
 
     public SfntMetrics(ReadOnlySpan<byte> head, ReadOnlySpan<byte> hhea, ReadOnlySpan<byte> os2, ReadOnlySpan<byte> post)
     {
@@ -81,6 +82,7 @@ internal sealed class SfntMetrics
         MaxCharWidth = Read(head, 40) - Read(head, 36);
         AverageCharWidth = Read(os2, 2);
         XHeight = Read(os2, 0) >= 2 ? Read(os2, 86) : 0;
+        CapHeight = Read(os2, 0) >= 2 ? Read(os2, 88) : 0;
         StrikeoutPosition = Read(os2, 28);
         StrikeoutSize = Read(os2, 26);
         UnderlinePosition = Read(post, 8);

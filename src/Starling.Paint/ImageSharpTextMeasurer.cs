@@ -361,8 +361,15 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
     internal static (double Cap, double IcWidth, double IcHeight) FontUnitMetrics(Font font)
     {
-        var capBounds = BloodFonts.Paths(ShapeRun("H", font, false, 0), Vector2.Zero).Bounds;
-        var cap = capBounds.Height > 0 ? Math.Ceiling(-capBounds.Top) : font.Size * 0.7;
+        var metrics = font.FontMetrics;
+        var scale = metrics.UnitsPerEm > 0 ? font.Size / (double)metrics.UnitsPerEm : font.Size / 1000d;
+        var cap = metrics.CapHeight * scale;
+        if (cap <= 0)
+        {
+            var capBounds = BloodFonts.Paths(ShapeRun("H", font, false, 0), Vector2.Zero).Bounds;
+            cap = capBounds.Height > 0 ? Math.Ceiling(-capBounds.Top) : font.Size * 0.7;
+        }
+
         var water = ShapeRun("\u6c34", font, false, 0);
         var width = water.Advance > 0 ? water.Advance : font.Size;
         return (cap, width, font.Size);
