@@ -557,7 +557,7 @@ internal sealed class StarlingDynamicScriptRunner
         var src = ScriptElementType.SourceAttribute(script);
         if (src is null)
         {
-            var inline = script.TextContent;
+            var inline = script.ChildText;
             if (string.IsNullOrWhiteSpace(inline) || script.OwnerDocument is not { } document)
             {
                 return null;
@@ -788,7 +788,11 @@ internal sealed class StarlingDynamicScriptRunner
 
     // HTML "prepare the script element": a script-inserted element's request carries its nonce.
     private static Net.Csp.RequestMetadata Metadata(Element script) =>
-        new(Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.NotParserInserted);
+        new(Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.NotParserInserted)
+        {
+            IntegrityMetadata = script.GetAttribute("integrity"),
+            RenderBlocking = HtmlLinkElements.BlocksRendering(script),
+        };
 
     private Net.Csp.CspList CspFor(Element script) => DocumentCsp.ForElement(script) ?? _documentCsp();
 

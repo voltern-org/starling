@@ -5,8 +5,8 @@ using Starling.Js.Runtime;
 
 namespace Starling.Bindings;
 
-/// <summary>HTML §9.5 <c>BroadcastChannel</c>. Channels of the windows that
-/// share one <see cref="BroadcastChannelHub"/> reach each other.</summary>
+/// <summary>HTML §9.5 <c>BroadcastChannel</c>. Windows and workers that
+/// share an origin and a <see cref="BroadcastChannelHub"/> reach each other.</summary>
 internal static class BroadcastChannelBinding
 {
     internal sealed class RealmChannels(BroadcastChannelHub hub)
@@ -20,15 +20,17 @@ internal static class BroadcastChannelBinding
         /// <summary>False once the realm's document stopped being fully active.</summary>
         public bool Active { get; set; } = true;
 
+        public JsRealm? LoopOwner { get; set; }
+
         public List<BroadcastChannel> Open { get; } = [];
     }
 
     private static readonly ConditionalWeakTable<JsRealm, RealmChannels> Realms = new();
 
-    /// <summary>Defines <c>BroadcastChannel</c> in a window realm.</summary>
-    /// <param name="runtime">The window's runtime.</param>
+    /// <summary>Defines <c>BroadcastChannel</c> in a window or worker realm.</summary>
+    /// <param name="runtime">The global object's runtime.</param>
     /// <param name="hub">The host's hub.</param>
-    /// <param name="origin">The origin of the window's document.</param>
+    /// <param name="origin">The origin of the environment.</param>
     public static void Install(JsRuntime runtime, BroadcastChannelHub hub, Url.Origin origin)
     {
         ArgumentNullException.ThrowIfNull(origin);
@@ -73,6 +75,10 @@ internal static class BroadcastChannelBinding
 
         channels.Open.Clear();
     }
+
+    // HTML §9.5 orders one agent's recipients by creation time. A queue
+    // per frame would group tasks by window and change that order.
+    internal static void SetLoopOwner(JsRealm frame, JsRealm owner) => Channels(frame).LoopOwner = owner;
 
     internal static RealmChannels Channels(JsRealm realm) =>
         Realms.TryGetValue(realm, out var channels) ? channels : throw new InvalidOperationException("BroadcastChannel is not installed.");
@@ -132,7 +138,7 @@ internal static partial class BroadcastChannelBindings
             channels.Open.RemoveAll(static c => c.Closed);
             var origin = channels.Origin;
             var box = new StrongBox<BroadcastChannel?>();
-            var loop = WindowEventLoop.For(realm);
+            var loop = WindowEventLoop.For(channels.LoopOwner ?? realm);
             var channel = channels.Hub.Open(origin, name, (message, from) => BroadcastChannelBinding.Deliver(realm, loop, box, message, from));
             box.Value = channel;
             if (channels.Active)

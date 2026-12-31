@@ -258,6 +258,15 @@ public sealed record RestyledElement(Element Element, PropertyChange Change, Com
             }
         }
 
+        // The same declarations can select different glyphs or start
+        // contributing a border to the dimensions of a box.
+        if (change < PropertyChange.Layout
+            && (!before.NamedAlternates.AsSpan().SequenceEqual(after.NamedAlternates.AsSpan())
+                || before.BorderSuppressionChanged(after)))
+        {
+            return PropertyChange.Layout;
+        }
+
         return change;
     }
 }

@@ -19,6 +19,8 @@ public enum SlotAssignmentMode
 /// applies the <c>ShadowRootInit</c> defaults.</summary>
 public sealed record ShadowRootInit
 {
+    internal CustomElementRegistryMode RegistryMode { get; init; }
+
     public required ShadowRootMode Mode { get; init; }
 
     public required bool DelegatesFocus { get; init; }
@@ -43,6 +45,7 @@ public sealed class ShadowRoot : DocumentFragment
     internal ShadowRoot(Element host, ShadowRootInit init)
     {
         Host = host;
+        RegistryMode = init.RegistryMode;
         Mode = init.Mode;
         DelegatesFocus = init.DelegatesFocus;
         SlotAssignment = init.SlotAssignment;
@@ -54,13 +57,15 @@ public sealed class ShadowRoot : DocumentFragment
 
     public Element Host { get; }
 
+    internal CustomElementRegistryMode RegistryMode { get; set; }
+
     /// <summary>Counts the moves of the root to another document. A move between a document and the
     /// template contents inside it does not count. Each counted move empties <c>adoptedStyleSheets</c>.</summary>
     internal int DocumentMoves { get; set; }
 
     /// <summary>DOM "available to element internals": the root was attached
     /// while its host was precustomized or custom.</summary>
-    public bool AvailableToElementInternals { get; internal init; }
+    public bool AvailableToElementInternals { get; internal set; }
 
     /// <summary>Closed mode hides the root from script-facing members only,
     /// such as <see cref="Element.OpenShadowRoot"/>. Engine code sees every

@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Grid 2 §8.5. Each placed item is its own occupancy rectangle, so a
+// distant explicit line or a large span never allocates a grid of cells.
+// Header: cross-axis count, flow-axis count. Records: row, height, column,
+// width. A -1 start denotes automatic placement prior to the respective pass.
+const GP_END: i32 = 2147483647
+
+// The earliest free column, or the negative of the first row worth
+// retrying. An item blocking any part of the search remains in the way
+// until its bottom edge. A partial first row must restart at the next row.
+fn gp_horizontal(data: [i32], row: i32, height: i32, first: i32, width: i32, columns: i32) -> i32 {
+    let next = if first > 0 { row + 1 } else { GP_END }
+    let col = first
+    while col <= columns - width {
+        let before = col
+        let j = 2u64
+        while j < data.len() {
+            let r = data[j]
+            let c = data[j + 2]
+            if r >= 0 && c != -1 && r < row + height && row < r + data[j + 1] {
+                // Step 2 temporarily tags its own placements for sparse rows.
+                if c < 0 { c = -2 - c }
+                let right = c + data[j + 3]
+                if c < col + width && col < right {
+                    col = right
+                    let bottom = r + data[j + 1]
+                    if bottom < next { next = bottom }
+                    if col > columns - width { break }
+                }
+            }
+            j += 4
+        }
+        if col == before { return col }
+    }
+    -next
+}
+
+fn gp_vertical(data: [i32], first: i32, height: i32, col: i32, width: i32) -> i32 {
+    let row = first
+    while row <= GP_END - height {
+        let before = row
+        let j = 2u64
+        while j < data.len() {
+            let r = data[j]
+            let c = data[j + 2]
+            if r >= 0 && c < col + width && col < c + data[j + 3]
+                && r < row + height && row < r + data[j + 1] {
+                row = r + data[j + 1]
+                if row > GP_END - height { return -1 }
+            }
+            j += 4
+        }
+        if row == before { return row }
+    }
+    -1
+}
+
+@export("starling_grid_place_i32")
+pub fn grid_place(mut data: [i32], dense: i32) -> i32 {
+    if data.len() < 2 || (data.len() - 2) % 4 != 0 || data[0] < 1 || dense < 0 || dense > 1 { return 0 }
+    let columns = data[0]
+    let rows = 0i32
+    let simple = true
+    let i = 2u64
+    // Step 1. Definite items occupy their cells even if they overlap.
+    while i < data.len() {
+        let r = data[i]
+        let h = data[i + 1]
+        let c = data[i + 2]
+        let w = data[i + 3]
+        if r < -1 || c < -1 || h < 1 || w < 1 || r > GP_END - h || w > columns || c > columns - w {
+            return 0
+        }
+        if r >= 0 && r + h > rows { rows = r + h }
+        if r >= 0 || c >= 0 || h != 1 || (dense != 0 && w != data[5]) { simple = false }
+        i += 4
+    }
+
+    // Steps 2–3. Items locked to a row may extend the opposite axis.
+    i = 2
+    while i < data.len() {
+        let r = data[i]
+        if r >= 0 && data[i + 2] == -1 {
+            let first = 0i32
+            if dense == 0 {
+                let j = 2u64
+                while j < i {
+                    if data[j] == r && data[j + 2] < -1 {
+                        first = -2 - data[j + 2] + data[j + 3]
+                    }
+                    j += 4
+                }
+            }
+            let w = data[i + 3]
+            let c = gp_horizontal(data, r, data[i + 1], first, w, GP_END)
+            if c < 0 { return 0 }
+            data[i + 2] = -2 - c
+            if c + w > columns { columns = c + w }
+        }
+        i += 4
+    }
+    i = 4
+    while i < data.len() {
+        if data[i] < -1 { data[i] = -2 - data[i] }
+        i += 4
+    }
+
+    // Step 4. A plain run of auto items needs only the cursor. Otherwise
+    // use rectangle intersections to skip occupied ranges in one step.
+    let row = 0i32
+    let col = 0i32
+    // Occupancy only grows. A dense search for an identical span can
+    // skip every position rejected by its last search and the item itself.
+    let starts: [i32; 64] = [0i32; 64]
+    i = 2
+    while i < data.len() {
+        if data[i] == -1 {
+            let h = data[i + 1]
+            let w = data[i + 3]
+            if simple {
+                if col > columns - w {
+                    row += 1
+                    col = 0
+                }
+                data[i] = row
+                data[i + 2] = col
+                col += w
+            } else {
+                if dense != 0 {
+                    row = 0
+                    col = 0
+                }
+                let fixed = data[i + 2]
+                if fixed >= 0 {
+                    if fixed < col { row += 1 }
+                    col = fixed
+                    row = gp_vertical(data, row, h, col, w)
+                    if row < 0 { return 0 }
+                } else {
+                    let slot = ((w.to_u64() + 7 * h.to_u64()) % 16) * 4
+                    if dense != 0 && starts[slot] == h && starts[slot + 1] == w {
+                        row = starts[slot + 2]
+                        col = starts[slot + 3]
+                    }
+                    loop {
+                        if row > GP_END - h { return 0 }
+                        let at = gp_horizontal(data, row, h, col, w, columns)
+                        if at >= 0 {
+                            col = at
+                            break
+                        }
+                        row = -at
+                        col = 0
+                    }
+                    if dense != 0 {
+                        starts[slot] = h
+                        starts[slot + 1] = w
+                        starts[slot + 2] = row
+                        starts[slot + 3] = col + w
+                    }
+                }
+                data[i] = row
+                data[i + 2] = col
+            }
+            if row + h > rows { rows = row + h }
+        }
+        i += 4
+    }
+    data[0] = columns
+    data[1] = rows
+    1
+}

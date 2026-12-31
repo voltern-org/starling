@@ -97,6 +97,54 @@ internal static class SfntFaces
 
     private readonly record struct TableRecord(uint Tag, long Offset, int Length);
 
+    // Reuse the SFNT writer for a private shaping face. Read all table
+    // offsets from the validated original and recalculate both checksums.
+    internal static byte[]? WithTable(Stream font, uint tag, ReadOnlyMemory<byte> replacement)
+    {
+        if (!font.CanSeek)
+        {
+            return null;
+        }
+
+        var directory = font.Position;
+        if (ReadAt(font, directory, 4) is not { } header)
+        {
+            return null;
+        }
+
+        var flavor = BinaryPrimitives.ReadUInt32BigEndian(header);
+        if (flavor is not (0x00010000 or 0x4F54544F or 0x74727565)
+            || TableRecords(font, directory) is not { Count: > 0 and < 4096 } records)
+        {
+            return null;
+        }
+
+        var tables = new Dictionary<uint, ReadOnlyMemory<byte>>(records.Count);
+        long size = 12 + 16 * records.Count;
+        foreach (var record in records)
+        {
+            size += (record.Length + 3L) & ~3L;
+            if (size > Woff2Decoder.MaxDecodedSize)
+            {
+                return null;
+            }
+
+            if (record.Tag == tag)
+            {
+                if (record.Length != replacement.Length || !tables.TryAdd(tag, replacement))
+                {
+                    return null;
+                }
+            }
+            else if (ReadAt(font, record.Offset, record.Length) is not { } data || !tables.TryAdd(record.Tag, data))
+            {
+                return null;
+            }
+        }
+
+        return tables.ContainsKey(tag) ? Woff2Decoder.WriteSfnt(flavor, tables) : null;
+    }
+
     private static int Pad4(int length) => (length + 3) & ~3;
 
     private static long[] FaceDirectories(Stream font)

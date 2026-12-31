@@ -28,8 +28,11 @@ public sealed partial class HtmlTreeBuilder
                 InsertProcessingInstruction(instruction, overrideParent: _document);
                 return;
             case DoctypeToken doctype:
-                _document.AppendChild(_document.CreateDocumentType(
-                    doctype.Name ?? "", doctype.PublicId ?? "", doctype.SystemId ?? ""));
+                if (_document.DocumentElement is null && _document.Doctype is null)
+                {
+                    _document.AppendChild(_document.CreateDocumentType(
+                        doctype.Name ?? "", doctype.PublicId ?? "", doctype.SystemId ?? ""));
+                }
                 _document.Mode = _document.IsIframeSrcdocDocument ? QuirksMode.NoQuirks : DetermineQuirksMode(doctype);
                 _mode = InsertionMode.BeforeHtml;
                 return;
@@ -134,14 +137,7 @@ public sealed partial class HtmlTreeBuilder
                 _framesetOk = false;
                 _mode = InsertionMode.InTemplate;
                 _templateInsertionModes.Push(InsertionMode.InTemplate);
-                if (_adjusted is not null)
-                {
-                    InsertTemplateAtAdjustedLocation(start);
-                }
-                else if (!TryInsertDeclarativeShadowRoot(start) && !TryStartContentPatch(start))
-                {
-                    InsertHtmlElement(start);
-                }
+                InsertTemplateAtAdjustedLocation(start);
 
                 return;
             case EndTagToken { Name: "template" }:
@@ -266,71 +262,6 @@ public sealed partial class HtmlTreeBuilder
         _framesetOk = false;
         _mode = InsertionMode.InBody;
         return true;
-    }
-
-    /// <summary>
-    /// §13.2.6.4.4 "in head", a template start tag, steps 6 and 7: a template
-    /// with a valid <c>shadowrootmode</c> attaches a shadow root to the
-    /// adjusted current node and parses its contents into that root. The
-    /// template element itself goes only on the stack of open elements.
-    /// Returns false when the ordinary template steps apply.
-    /// </summary>
-    private bool TryInsertDeclarativeShadowRoot(StartTagToken start)
-    {
-        if (!_document.AllowDeclarativeShadowRoots
-            || ShadowRootModeOf(start) is not { } mode
-            || AdjustedCurrentNode is not { } host
-            || ReferenceEquals(host, _openElements[0]))
-        {
-            return false;
-        }
-
-        var template = (HtmlTemplateElement)CreateElementForToken(start, HtmlNs);
-        ShadowRoot? shadow = null;
-        if (host.ShadowRoot is null)
-        {
-            try
-            {
-                shadow = host.AttachDeclarativeShadow(new ShadowRootInit
-                {
-                    Mode = mode,
-                    DelegatesFocus = HasAttribute(start, "shadowrootdelegatesfocus"),
-                    SlotAssignment = SlotAssignmentOf(AttributeValue(start, "shadowrootslotassignment")),
-                    Clonable = HasAttribute(start, "shadowrootclonable"),
-                    Serializable = HasAttribute(start, "shadowrootserializable"),
-                });
-            }
-            catch (DomException)
-            {
-                // Step 7.f.2: report the exception, then insert the template
-                // as an ordinary element.
-            }
-        }
-
-        if (shadow is null)
-        {
-            InsertElementAtAppropriatePlace(template);
-        }
-        else
-        {
-            template.UseAsTemplateContents(shadow);
-        }
-
-        _openElements.Push(template);
-        return true;
-    }
-
-    private static ShadowRootMode? ShadowRootModeOf(StartTagToken start)
-    {
-        foreach (var attribute in start.Attributes)
-        {
-            if (attribute.Name == "shadowrootmode")
-            {
-                return ShadowRootModeOf(attribute.Value);
-            }
-        }
-
-        return null;
     }
 
     private static ShadowRootMode? ShadowRootModeOf(string? value)

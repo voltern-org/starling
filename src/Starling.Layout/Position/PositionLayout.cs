@@ -39,7 +39,7 @@ namespace Starling.Layout.Position;
 ///   does not affect paint order — the painter still walks tree order.</item>
 /// </list>
 /// </summary>
-internal sealed class PositionLayout
+internal sealed partial class PositionLayout
 {
     private readonly BlockLayout _block;
     private readonly Size _viewport;
@@ -54,11 +54,14 @@ internal sealed class PositionLayout
     /// clamped-relative layout shift, keeping static renders pixel-identical.</summary>
     private readonly Scroll.ScrollStateStore? _scroll;
 
-    public PositionLayout(BlockLayout block, Size viewport, Scroll.ScrollStateStore? scrollStore = null)
+    private readonly StyleEngine? _style;
+
+    public PositionLayout(BlockLayout block, Size viewport, Scroll.ScrollStateStore? scrollStore = null, StyleEngine? style = null)
     {
         _block = block;
         _viewport = viewport;
         _scroll = scrollStore;
+        _style = style;
         _initialContainingBlock = new Rect(0, 0, viewport.Width, viewport.Height);
     }
 
@@ -78,7 +81,15 @@ internal sealed class PositionLayout
         // Then place out-of-flow descendants. We do this as a second pass
         // because resolving a containing block needs ancestors with final
         // frames already written.
-        PositionOutOfFlow(root);
+        // Bound repeated work on long chains of forward anchor references.
+        for (var pass = 0; pass < 16; pass++)
+        {
+            PositionOutOfFlow(root);
+            if (_anchors?.LateGeometryChanged(_scroll) != true)
+            {
+                break;
+            }
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -211,6 +222,8 @@ internal sealed class PositionLayout
 
     private void PositionOutOfFlow(Box.Box root)
     {
+        _anchors = null;
+        _anchorVersion = null;
         var ancestors = new Stack<ContainingBlock>();
         var pending = new Stack<(Box.Box Parent, int NextChild, Origins Origins, int Depth)>();
         var rootOrigins = PositionBox(root, default, ancestors, root.Style);
@@ -239,6 +252,10 @@ internal sealed class PositionLayout
                     break;
                 }
             }
+        }
+        if (root is BlockBox block)
+        {
+            block.AnchorLayoutVersion = _anchorVersion;
         }
     }
 
@@ -317,6 +334,10 @@ internal sealed class PositionLayout
             ContainingBlock? found = null;
             foreach (var ancestor in ancestorStack)
             {
+                if (box.InTopLayer)
+                {
+                    break;
+                }
                 if (props.Kind != PositionKind.Fixed || ancestor.ContainsFixed)
                 {
                     found = ancestor;
@@ -348,9 +369,27 @@ internal sealed class PositionLayout
                 box.SetStaticPosition(x, y, fromRight, fromBottom);
             }
 
-            PlaceAbsoluteOrFixed(box, props, cb, parentContentOriginX, parentContentOriginY,
-                staticDocX: parentContentOriginX + box.StaticX,
-                staticDocY: parentContentOriginY + box.StaticY, containingStyle: found?.Box.Style ?? initialStyle);
+            var containingStyle = found?.Box.Style ?? initialStyle;
+            var originalStyle = box.Style;
+            try
+            {
+                var context = new PlacementContext(cb, parentContentOriginX, parentContentOriginY, initialStyle, containingStyle);
+                if (originalStyle?.Get(PropertyId.PositionTryFallbacks) is CssValueList options)
+                {
+                    (props, cb) = TryOptions(box, context, originalStyle, options.Values);
+                }
+                else
+                {
+                    var placement = ResolveAnchors(box, containingStyle, ref props, ref cb);
+                    PlaceCandidate(box, context, props, cb, placement);
+                }
+                ResolveAnchorVisibility(box, context, props, cb);
+            }
+            finally
+            {
+                // Keep the queries for subsequent layouts with new anchor dimensions.
+                box.Style = originalStyle;
+            }
 
             if (box.Parent is { Kind: not BoxKind.AnonymousBlock } parent && BlockLayout.IsFlexContainer(parent.Style))
             {
@@ -423,156 +462,122 @@ internal sealed class PositionLayout
         Rect cbDocRect,
         double parentContentOriginX,
         double parentContentOriginY,
-        double staticDocX,
-        double staticDocY,
-        ComputedStyle? containingStyle)
+        StaticAxis staticX,
+        StaticAxis staticY,
+        ComputedStyle? containingStyle,
+        AnchorPlacement? placement)
     {
         var containingMode = ModeOf(containingStyle);
         ResolveBoxModel(box, containingMode is WritingMode.HorizontalTb ? cbDocRect.Width : cbDocRect.Height);
 
+        var (xAxis, yAxis) = PositionedAlignment(box, props.Kind, containingMode, containingStyle);
+        if (placement is { } p)
+        {
+            xAxis = p.Apply(xAxis, horizontal: true);
+            yAxis = p.Apply(yAxis, horizontal: false);
+        }
+        var ratioSize = PreferredRatioSize(box, props, cbDocRect, xAxis, yAxis);
         if (ModeOf(box.Style) is not WritingMode.HorizontalTb)
         {
-            PlaceVertical(box, props, cbDocRect, parentContentOriginX, parentContentOriginY, staticDocX, staticDocY,
-                containingMode, containingStyle);
+            PlaceVertical(box, props, cbDocRect, parentContentOriginX, parentContentOriginY, staticX, staticY,
+                xAxis, yAxis, ratioSize);
             return;
         }
 
-        var containingVertical = containingMode is not WritingMode.HorizontalTb;
-        var (reverseX, reverseY) = ReversedAxes(containingMode, containingStyle);
+        var horizontalEdges = box.Padding.Horizontal + box.Border.Horizontal;
+        var verticalEdges = box.Padding.Vertical + box.Border.Vertical;
+        var leftInset = props.Left.Resolve(cbDocRect.Width);
+        var rightInset = props.Right.Resolve(cbDocRect.Width);
+        var topInset = props.Top.Resolve(cbDocRect.Height);
+        var bottomInset = props.Bottom.Resolve(cbDocRect.Height);
 
-        // Resolve explicit width/height (auto → null). ResolveAxis consumes
-        // BORDER-BOX sizes, so a resolved content-box width/height gets the
-        // box's own padding + border added back — without that, a padded
-        // positioned box lost its padding from the frame (and the content
-        // width subtraction below removed it a second time).
-        var widthResolved = BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Width, cbDocRect.Width, _viewport, allowAuto: true), horizontal: true)
-            ?? IntrinsicWidth(box, props, cbDocRect)
-            ?? (box is Box.ImageBox image
-                ? _block.ReplacedSize(image, cbDocRect.Width).Width
-                : ShrinkToFitWidth(box, props, cbDocRect, staticDocX));
-        var availableWidth = System.Math.Max(0, cbDocRect.Width - box.Margin.Horizontal - box.Padding.Horizontal - box.Border.Horizontal);
-        if (widthResolved is { } tentativeWidth)
+        // A definite block size can determine a descendant's intrinsic
+        // contribution through a percentage height and preferred ratio.
+        var contentHeight = ratioSize?.Height
+            ?? BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Height, cbDocRect.Height, _viewport, allowAuto: true), horizontal: false);
+        if (contentHeight is null && yAxis.Stretch && topInset is { } t && bottomInset is { } b
+            && !IsIntrinsicKeyword(box.Style?.Get(PropertyId.Height)))
         {
-            widthResolved = _block.ClampWidth(box, tentativeWidth, availableWidth, cbDocRect.Width);
+            contentHeight = Math.Max(0, cbDocRect.Height - t - b - box.Margin.Vertical - verticalEdges);
         }
-        var heightResolved = BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Height, cbDocRect.Height, _viewport, allowAuto: true), horizontal: false);
-        if (widthResolved is { } wr)
+        if (contentHeight is { } definite)
         {
-            widthResolved = wr + box.Padding.Horizontal + box.Border.Horizontal;
+            contentHeight = _block.ClampHeight(box, definite, cbDocRect.Height);
         }
 
-        if (heightResolved is { } hr)
+        var availableWidth = Math.Max(0, cbDocRect.Width - box.Margin.Horizontal - horizontalEdges);
+        var width = ratioSize?.Width
+            ?? BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Width, cbDocRect.Width, _viewport, allowAuto: true), horizontal: true)
+            ?? IntrinsicWidth(box, props, cbDocRect);
+        if (width is null)
         {
-            heightResolved = hr + box.Padding.Vertical + box.Border.Vertical;
+            if (xAxis.Stretch && leftInset is { } l && rightInset is { } r)
+            {
+                width = Math.Max(0, cbDocRect.Width - l - r - box.Margin.Horizontal - horizontalEdges);
+            }
+            else if (box is ImageBox image)
+            {
+                width = _block.ReplacedSize(image, cbDocRect.Width).Width;
+            }
+            else
+            {
+                var space = staticX.Available(leftInset, rightInset, cbDocRect.Width);
+                var stretch = Math.Max(0, space - box.Margin.Horizontal - horizontalEdges);
+                width = box.Style?.Get(PropertyId.Width) is CssKeyword { Name: "stretch" }
+                    ? stretch : Math.Max(_block.FitContentWidth(box, stretch, cbDocRect.Width, contentHeight), _block.InputContentWidth(box));
+            }
         }
 
-        // Resolve insets against the containing block's content-box
-        // dimensions.
-        var marginLeftAuto = IsAutoMargin(box, PropertyId.MarginLeft);
-        var marginRightAuto = IsAutoMargin(box, PropertyId.MarginRight);
-        var (left, right, usedWidth, marginLeft, marginRight) = ResolveAxis(
-            startInset: props.Left,
-            endInset: props.Right,
-            cbStart: cbDocRect.X,
-            cbExtent: cbDocRect.Width,
-            explicitSize: widthResolved,
-            startMargin: box.Margin.Left,
-            endMargin: box.Margin.Right,
-            startMarginAuto: marginLeftAuto,
-            endMarginAuto: marginRightAuto,
-            staticEdge: staticDocX, fromEnd: box.StaticFromRight,
-            logicalStartAtEnd: reverseX, isInlineAxis: !containingVertical);
-
-        // CSS 2.1 §10.4: a width that the insets alone set is clamped too.
-        var insetContentWidth = System.Math.Max(0, usedWidth - box.Padding.Horizontal - box.Border.Horizontal);
-        if (widthResolved is null && _block.ClampWidth(box, insetContentWidth, insetContentWidth, cbDocRect.Width) is var clamped
-            && clamped != insetContentWidth)
+        var contentWidth = _block.ClampWidth(box, width.Value, availableWidth, cbDocRect.Width);
+        var isTable = Table.TableLayout.IsTable(box);
+        if (isTable)
         {
-            (left, right, usedWidth, marginLeft, marginRight) = ResolveAxis(
-                startInset: props.Left,
-                endInset: props.Right,
-                cbStart: cbDocRect.X,
-                cbExtent: cbDocRect.Width,
-                explicitSize: clamped + box.Padding.Horizontal + box.Border.Horizontal,
-                startMargin: box.Margin.Left,
-                endMargin: box.Margin.Right,
-                startMarginAuto: marginLeftAuto,
-                endMarginAuto: marginRightAuto,
-                staticEdge: staticDocX, fromEnd: box.StaticFromRight,
-                logicalStartAtEnd: reverseX, isInlineAxis: !containingVertical);
+            contentWidth = Math.Max(contentWidth, _block.MinContentWidth(box, cbDocRect.Width));
         }
+        var (left, usedWidth, marginLeft, marginRight) = ResolveAxis(
+            props.Left, props.Right, cbDocRect.X, cbDocRect.Width, contentWidth + horizontalEdges,
+            box.Margin.Left, box.Margin.Right,
+            IsAutoMargin(box, PropertyId.MarginLeft), IsAutoMargin(box, PropertyId.MarginRight),
+            staticX, xAxis);
 
-        // css-sizing-3: min-content, max-content and fit-content heights are the content height, so two insets
-        // do not stretch the box.
-        var bothVerticalInsets =
-            props.Top.Resolve(cbDocRect.Height) is not null &&
-            props.Bottom.Resolve(cbDocRect.Height) is not null &&
-            !IsIntrinsicKeyword(box.Style?.Get(PropertyId.Height));
-
-        // CSS 2.1 §10.6.4: a specified height, or an auto height between two
-        // set insets, is known before the contents, so the formatting context
-        // the box establishes lays out at it: grid rows and flex lines fill it,
-        // and percentage heights inside resolve against it.
-        double? definiteHeight = heightResolved;
-        if (definiteHeight is null && bothVerticalInsets && box is not Box.ImageBox)
-        {
-            definiteHeight = ResolveAxis(
-                startInset: props.Top,
-                endInset: props.Bottom,
-                cbStart: cbDocRect.Y,
-                cbExtent: cbDocRect.Height,
-                explicitSize: null,
-                startMargin: box.Margin.Top,
-                endMargin: box.Margin.Bottom,
-                startMarginAuto: false,
-                endMarginAuto: false,
-                staticEdge: staticDocY, fromEnd: box.StaticFromBottom, logicalStartAtEnd: reverseY, isInlineAxis: true).UsedSize;
-        }
-
-        // Lay the contents out at the used width in the formatting context the
-        // box establishes (block, flex or grid) for its natural height.
-        var contentWidth = System.Math.Max(0, usedWidth - box.Padding.Horizontal - box.Border.Horizontal);
-        var contentHeight = definiteHeight is { } outerHeight
-            ? System.Math.Max(0, outerHeight - box.Padding.Vertical - box.Border.Vertical)
-            : (double?)null;
         var naturalHeight = _block.LayoutItem(box, contentWidth, contentHeight, subgrid: default);
 
         // CSS 2.1 §10.6.5 — a replaced element (e.g. <img>) with height:auto takes
         // its height from the intrinsic ratio at the used width, NOT from the
         // content height or the insets. Without this, an absolutely-positioned
         // image (e.g. the hero's decorative "echo" birds) collapsed to h=0.
-        double? replacedHeight = null;
-        if (box is Box.ImageBox img && heightResolved is null)
+        if (box is Box.ImageBox img && contentHeight is null)
         {
             var iw = img.IntrinsicWidth > 0 ? img.IntrinsicWidth : 1;
             var ih = img.IntrinsicHeight > 0 ? img.IntrinsicHeight : 1;
             var replacedContentW = System.Math.Max(0, usedWidth - box.Padding.Horizontal - box.Border.Horizontal);
-            var replacedContentH = img.Natural == Box.NaturalDimensions.None ? ih : replacedContentW * (ih / iw);
-            replacedHeight = replacedContentH + box.Padding.Vertical + box.Border.Vertical;
+            naturalHeight = img.Natural == Box.NaturalDimensions.None ? img.IntrinsicHeight : replacedContentW * (ih / iw);
         }
 
-        // CSS 2.1 §10.6.4 — when height is `auto` but BOTH top and bottom are
-        // specified, the used height is derived from the insets (cb height minus
-        // top/bottom), exactly like the width axis derives width from left/right.
-        // Only when at most one vertical inset is set does auto height shrink-wrap
-        // to the content. Without this, an inset-sized overlay (e.g. a glow with
-        // `inset: -56px`) collapsed to its zero content height and never painted.
-        var heightExplicit = heightResolved ?? replacedHeight ?? (bothVerticalInsets
-            ? (double?)null
-            : naturalHeight + box.Padding.Vertical + box.Border.Vertical);
+        // CSS 2.1 §10.7. Resolve anchoring and auto margins at the constrained
+        // height, including when the insets supplied the tentative height.
+        var constrainedHeight = contentHeight ?? _block.ClampHeight(box, naturalHeight, cbDocRect.Height);
+        if (isTable)
+        {
+            constrainedHeight = Math.Max(constrainedHeight, naturalHeight);
+        }
+        if (contentHeight is null && constrainedHeight != naturalHeight
+            && (BlockLayout.IsFlexContainer(box.Style) || BlockLayout.IsGridContainer(box.Style)))
+        {
+            _block.LayoutItem(box, contentWidth, constrainedHeight, subgrid: default);
+        }
 
-        var (top, _, usedHeight, marginTop, marginBottom) = ResolveAxis(
+        var (top, usedHeight, marginTop, marginBottom) = ResolveAxis(
             startInset: props.Top,
             endInset: props.Bottom,
             cbStart: cbDocRect.Y,
             cbExtent: cbDocRect.Height,
-            explicitSize: heightExplicit,
+            explicitSize: constrainedHeight + verticalEdges,
             startMargin: box.Margin.Top,
             endMargin: box.Margin.Bottom,
             startMarginAuto: IsAutoMargin(box, PropertyId.MarginTop),
             endMarginAuto: IsAutoMargin(box, PropertyId.MarginBottom),
-            staticEdge: staticDocY, fromEnd: box.StaticFromBottom, logicalStartAtEnd: reverseY, isInlineAxis: true);
-        _ = right;
+            fallback: staticY, alignment: yAxis);
         box.Margin = new Edges(marginTop, marginRight, marginBottom, marginLeft);
 
         // Document-space top-left of the element's *border box*.
@@ -593,25 +598,39 @@ internal sealed class PositionLayout
         Rect containingRect,
         double parentContentOriginX,
         double parentContentOriginY,
-        double staticDocX,
-        double staticDocY,
-        WritingMode containingMode,
-        ComputedStyle? containingStyle)
+        StaticAxis staticX,
+        StaticAxis staticY,
+        AxisAlignment xAxis,
+        AxisAlignment yAxis,
+        Size? ratioSize)
     {
         var (widthBasis, heightBasis) = (containingRect.Width, containingRect.Height);
         var (left, right) = (props.Left.Resolve(widthBasis), props.Right.Resolve(widthBasis));
         var (top, bottom) = (props.Top.Resolve(heightBasis), props.Bottom.Resolve(heightBasis));
         var horizontalEdges = box.Padding.Horizontal + box.Border.Horizontal;
         var verticalEdges = box.Padding.Vertical + box.Border.Vertical;
-        var availableWidth = System.Math.Max(0, AvailableAxisSpace(left, right, containingRect.X, widthBasis,
-            staticDocX, box.StaticFromRight) - box.Margin.Horizontal - horizontalEdges);
-        var availableHeight = System.Math.Max(0, AvailableAxisSpace(top, bottom, containingRect.Y, heightBasis,
-            staticDocY, box.StaticFromBottom) - box.Margin.Vertical - verticalEdges);
+        var availableWidth = Math.Max(0, staticX.Available(left, right, widthBasis) - box.Margin.Horizontal - horizontalEdges);
+        var availableHeight = Math.Max(0, staticY.Available(top, bottom, heightBasis) - box.Margin.Vertical - verticalEdges);
 
         double contentWidth, contentHeight;
         if (box is Box.ImageBox image)
         {
             var (width, height) = _block.PositionedReplacedSize(image, widthBasis, heightBasis);
+            if (ratioSize is { } specified)
+            {
+                (width, height) = (specified.Width, specified.Height);
+            }
+            else
+            {
+                if (xAxis.Stretch && left.HasValue && right.HasValue && image.Style?.Get(PropertyId.Width) is CssKeyword { Name: "auto" })
+                {
+                    width = availableWidth;
+                }
+                if (yAxis.Stretch && top.HasValue && bottom.HasValue && image.Style?.Get(PropertyId.Height) is CssKeyword { Name: "auto" })
+                {
+                    height = availableHeight;
+                }
+            }
             contentWidth = ClampSize(box, width, widthBasis, horizontal: true);
             contentHeight = ClampSize(box, height, heightBasis, horizontal: false);
         }
@@ -619,14 +638,14 @@ internal sealed class PositionLayout
         {
             // In vertical writing modes the inline size is physical height. It determines
             // the number of columns and therefore the natural block size (physical width).
-            var height = BlockLayout.ContentBoxSize(box,
+            var height = ratioSize?.Height ?? BlockLayout.ContentBoxSize(box,
                 BlockLayout.ResolveLength(box.Style, PropertyId.Height, heightBasis, _viewport, allowAuto: true),
                 horizontal: false);
             var heightValue = box.Style?.Get(PropertyId.Height);
-            var width = BlockLayout.ContentBoxSize(box,
+            var width = ratioSize?.Width ?? BlockLayout.ContentBoxSize(box,
                 BlockLayout.ResolveLength(box.Style, PropertyId.Width, widthBasis, _viewport, allowAuto: true),
                 horizontal: true);
-            if (width is null && left.HasValue && right.HasValue && !IsIntrinsicKeyword(box.Style?.Get(PropertyId.Width)))
+            if (width is null && xAxis.Stretch && left.HasValue && right.HasValue && !IsIntrinsicKeyword(box.Style?.Get(PropertyId.Width)))
             {
                 width = availableWidth;
             }
@@ -642,7 +661,7 @@ internal sealed class PositionLayout
                     return _block.LayoutItem(box, width ?? availableWidth, null, subgrid: default, measure: true);
                 }
 
-                var (min, max) = intrinsic ??= _block.VerticalIntrinsicInlineSizes(box, availableWidth);
+                var (min, max) = intrinsic ??= _block.VerticalIntrinsicInlineSizes(box, availableWidth, width);
                 return value switch
                 {
                     CssKeyword { Name: "min-content" } => min,
@@ -657,7 +676,7 @@ internal sealed class PositionLayout
 
             var minHeightValue = box.Style?.Get(PropertyId.MinHeight);
             var maxHeightValue = box.Style?.Get(PropertyId.MaxHeight);
-            contentHeight = height ?? (top.HasValue && bottom.HasValue && !IsIntrinsicKeyword(heightValue)
+            contentHeight = height ?? (yAxis.Stretch && top.HasValue && bottom.HasValue && !IsIntrinsicKeyword(heightValue)
                 ? availableHeight
                 : ResolveIntrinsic(heightValue, availableHeight));
             contentHeight = ClampSize(box, contentHeight, heightBasis, horizontal: false,
@@ -668,28 +687,34 @@ internal sealed class PositionLayout
                 ? _block.LayoutVerticalItem(box, contentHeight, null, availableWidth, measure: true)
                 : _block.FitContentWidth(box, availableWidth, widthBasis));
             contentWidth = ClampSize(box, naturalWidth, widthBasis, horizontal: true);
+            if (Table.TableLayout.IsTable(box))
+            {
+                contentWidth = Math.Max(contentWidth, _block.MinContentWidth(box, widthBasis));
+            }
             if (usesVerticalBlockFlow)
             {
                 _block.LayoutVerticalItem(box, contentHeight, contentWidth, availableWidth, measure: false);
             }
             else
             {
-                _block.LayoutItem(box, contentWidth, contentHeight, subgrid: default);
+                var naturalHeight = _block.LayoutItem(box, contentWidth, contentHeight, subgrid: default);
+                if (Table.TableLayout.IsTable(box))
+                {
+                    contentHeight = Math.Max(contentHeight, naturalHeight);
+                }
             }
         }
 
-        var (reverseX, reverseY) = ReversedAxes(containingMode, containingStyle);
-
-        var (x, _, usedWidth, marginLeft, marginRight) = ResolveAxis(
+        var (x, usedWidth, marginLeft, marginRight) = ResolveAxis(
             props.Left, props.Right, containingRect.X, widthBasis, contentWidth + horizontalEdges,
             box.Margin.Left, box.Margin.Right,
             IsAutoMargin(box, PropertyId.MarginLeft), IsAutoMargin(box, PropertyId.MarginRight),
-            staticDocX, box.StaticFromRight, reverseX, containingMode is WritingMode.HorizontalTb);
-        var (y, _, usedHeight, marginTop, marginBottom) = ResolveAxis(
+            staticX, xAxis);
+        var (y, usedHeight, marginTop, marginBottom) = ResolveAxis(
             props.Top, props.Bottom, containingRect.Y, heightBasis, contentHeight + verticalEdges,
             box.Margin.Top, box.Margin.Bottom,
             IsAutoMargin(box, PropertyId.MarginTop), IsAutoMargin(box, PropertyId.MarginBottom),
-            staticDocY, box.StaticFromBottom, reverseY, containingMode is not WritingMode.HorizontalTb);
+            staticY, yAxis);
         box.Margin = new Edges(marginTop, marginRight, marginBottom, marginLeft);
         box.Frame = new Rect(x + marginLeft - parentContentOriginX, y + marginTop - parentContentOriginY,
             usedWidth, usedHeight);
@@ -719,11 +744,6 @@ internal sealed class PositionLayout
         "sideways-lr" => WritingMode.SidewaysLr,
         _ => WritingMode.HorizontalTb,
     };
-
-    private static double AvailableAxisSpace(double? start, double? end, double containingStart, double extent,
-        double staticEdge, bool staticFromEnd)
-        => start.HasValue || end.HasValue ? extent - (start ?? 0) - (end ?? 0)
-            : staticFromEnd ? staticEdge - containingStart : containingStart + extent - staticEdge;
 
     /// <summary>
     /// True when <paramref name="box"/> is the containing block for fixed
@@ -779,125 +799,54 @@ internal sealed class PositionLayout
             ? PositionedProps.Static
             : PositionParser.Parse(style, _viewport);
 
-    /// <summary>
-    /// CSS 2.1 §10.3.7: the content width of a non-replaced box with an auto
-    /// width and at least one auto horizontal inset is
-    /// min(max(min-content, available), max-content). The available width
-    /// excludes the set inset, or the static position when both are auto.
-    /// Returns null when both insets are set, so the insets size the box, and
-    /// for a replaced box, which takes its replaced size (§10.3.8).
-    /// </summary>
-    private double? ShrinkToFitWidth(Box.Box box, PositionedProps props, Rect cbDocRect, double staticDocX)
-    {
-        var left = props.Left.Resolve(cbDocRect.Width);
-        var right = props.Right.Resolve(cbDocRect.Width);
-        if ((left is not null && right is not null) || box is Box.ImageBox)
-        {
-            return null;
-        }
-
-        var available = AvailableAxisSpace(left, right, cbDocRect.X, cbDocRect.Width, staticDocX, box.StaticFromRight);
-        available -= box.Margin.Horizontal + box.Padding.Horizontal + box.Border.Horizontal;
-        // A text input's size attribute sets its intrinsic width (HTML §15.5.15).
-        return System.Math.Max(
-            _block.FitContentWidth(box, System.Math.Max(0, available), cbDocRect.Width),
-            _block.InputContentWidth(box));
-    }
-
-    /// <summary>
-    /// Resolve one axis of a positioned box (CSS 2.1 §10.3.7 horizontal, §10.6.4 vertical, with the auto margins of
-    /// css-position-3 §4.1). Returns the document-space start and end of the margin box, the border-box size and the
-    /// used margins. <paramref name="staticEdge"/> is the hypothetical static position, used when both insets are
-    /// auto. An auto margin enters as 0 and takes the free space only when both insets and the size are set.
-    /// </summary>
-    private static (double Start, double End, double UsedSize, double StartMargin, double EndMargin) ResolveAxis(
-        Inset startInset,
-        Inset endInset,
-        double cbStart,
-        double cbExtent,
-        double? explicitSize,
-        double startMargin,
-        double endMargin,
-        bool startMarginAuto,
-        bool endMarginAuto,
-        double staticEdge, bool fromEnd,
-        bool logicalStartAtEnd,
-        bool isInlineAxis)
+    // CSS Position 3 §§4.2–4.3. Both definite insets allow alignment.
+    // Otherwise the single stronger inset or the static edge wins.
+    private static (double Start, double UsedSize, double StartMargin, double EndMargin) ResolveAxis(
+        Inset startInset, Inset endInset, double cbStart, double cbExtent, double explicitSize,
+        double startMargin, double endMargin, bool startMarginAuto, bool endMarginAuto,
+        StaticAxis fallback, AxisAlignment alignment)
     {
         var s = startInset.Resolve(cbExtent);
         var e = endInset.Resolve(cbExtent);
-
-        double startCoord;
-        double usedSize;
-
+        var size = Math.Max(0, explicitSize);
+        var marginBox = startMargin + size + endMargin;
+        double start;
         if (s is null && e is null)
         {
-            // Both auto → the hypothetical static position recorded by the
-            // flow pass (CSS 2.1 §10.3.7 rule 1 / §10.6.4 rule 1): the box
-            // stays where in-flow layout would have put it.
-            usedSize = explicitSize ?? 0;
-            startCoord = fromEnd ? staticEdge - endMargin - usedSize - startMargin : staticEdge;
+            start = fallback.Anchor - fallback.Fraction * marginBox;
         }
-        else if (s is { } sv && e is null)
+        else if (s is null)
         {
-            startCoord = cbStart + sv;
-            usedSize = explicitSize ?? 0;
+            start = cbStart + cbExtent - e!.Value - marginBox;
         }
-        else if (s is null && e is { } ev)
+        else if (e is null)
         {
-            // End edge anchored: place start = cbEnd - end - usedSize - margins.
-            usedSize = explicitSize ?? 0;
-            startCoord = cbStart + cbExtent - ev - usedSize - startMargin - endMargin;
+            start = cbStart + s.Value;
         }
-        else
+        else if ((startMarginAuto || endMarginAuto) && !alignment.IgnoreAutoMargins)
         {
-            var startVal = s!.Value;
-            var endVal = e!.Value;
-            startCoord = cbStart + startVal;
-            if (explicitSize is { } sz)
+            start = cbStart + s.Value;
+            var free = cbExtent - s.Value - e.Value - marginBox;
+            if (startMarginAuto && endMarginAuto && (free >= 0 || !alignment.Inline))
             {
-                usedSize = sz;
-                var free = cbExtent - startVal - endVal - sz - startMargin - endMargin;
-                if (startMarginAuto && endMarginAuto)
-                {
-                    // Equal margins, unless that makes them negative: then the start margin is 0.
-                    var half = free / 2;
-                    if (free >= 0 || !isInlineAxis)
-                    {
-                        startMargin += half;
-                        endMargin += half;
-                    }
-                    else if (logicalStartAtEnd)
-                    {
-                        startMargin += free;
-                    }
-                    else
-                    {
-                        endMargin += free;
-                    }
-                }
-                else if (startMarginAuto)
-                {
-                    startMargin += free;
-                }
-                else if (endMarginAuto)
-                {
-                    endMargin += free;
-                }
-
-                else if (logicalStartAtEnd)
-                {
-                    startCoord += free;
-                }
+                startMargin += free / 2;
+                endMargin += free / 2;
+            }
+            else if (startMarginAuto && (!endMarginAuto || alignment.Reversed))
+            {
+                startMargin += free;
             }
             else
             {
-                usedSize = System.Math.Max(0, cbExtent - startVal - endVal - startMargin - endMargin);
+                endMargin += free;
             }
         }
+        else
+        {
+            start = cbStart + alignment.Coordinate(cbExtent, s.Value, e.Value, marginBox);
+        }
 
-        usedSize = System.Math.Max(0, usedSize);
-        return (startCoord, startCoord + startMargin + endMargin + usedSize, usedSize, startMargin, endMargin);
+        return (start, size, startMargin, endMargin);
     }
 
     private static bool IsAutoMargin(Box.Box box, PropertyId margin)

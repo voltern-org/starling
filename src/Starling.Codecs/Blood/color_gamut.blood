@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Color 4 §14.2.2. Reduce OkLCh chroma while keeping lightness and
+// hue. Interpolate the Oklab a,b vector to avoid trigonometric round trips.
+fn color_gamut(mut channels: [f64], p3: bool) -> i32 {
+    if channels.len() != 3 {
+        return 0
+    }
+    let light = channels[0]
+    let a = channels[1]
+    let b = channels[2]
+    if !std.f64.is_finite(light) || !std.f64.is_finite(a) || !std.f64.is_finite(b) {
+        return 0
+    }
+    let endpoint = 0.0001f64
+    let epsilon = 0.000001f64
+    if light <= endpoint || light >= 1.0 - endpoint {
+        let rail = if light <= endpoint { 0.0 } else { 1.0 }
+        channels[0] = rail
+        channels[1] = rail
+        channels[2] = rail
+        return 1
+    }
+    let chroma = std.f64.hypot(a, b)
+    if !std.f64.is_finite(chroma) {
+        return 0
+    }
+
+    let minimum = 0.0f64
+    let maximum = chroma
+    let inside = true
+    let sample = chroma
+    let red = 0.0f64
+    let green = 0.0f64
+    let blue = 0.0f64
+    let initial = true
+    while initial || maximum - minimum > epsilon {
+        let ratio = if initial { 1.0 } else { sample / chroma }
+        let ax = a * ratio
+        let bx = b * ratio
+        let srgb = gamut_linear_srgb(light, ax, bx)
+        let rgb = if p3 { canvas_srgb_to_p3(srgb.0, srgb.1, srgb.2) } else { srgb }
+        let in_range = gamut_unit(rgb.0) && gamut_unit(rgb.1) && gamut_unit(rgb.2)
+        if !initial && inside && in_range {
+            minimum = sample
+        } else {
+            red = gamut_clamp(rgb.0)
+            green = gamut_clamp(rgb.1)
+            blue = gamut_clamp(rgb.2)
+            if in_range {
+                break
+            }
+            let bounded = if p3 { canvas_p3_to_srgb(red, green, blue) } else { (red, green, blue) }
+            let clipped = gamut_oklab(bounded.0, bounded.1, bounded.2)
+            let dl = clipped.0 - light
+            let da = clipped.1 - ax
+            let db = clipped.2 - bx
+            let delta = std.f64.sqrt(dl * dl + da * da + db * db)
+            if delta < 0.02 {
+                if initial || 0.02 - delta < epsilon {
+                    break
+                }
+                minimum = sample
+                inside = false
+            } else {
+                maximum = sample
+            }
+        }
+        initial = false
+        sample = minimum + (maximum - minimum) * 0.5
+    }
+    channels[0] = color_mix_encode(red, 10)
+    channels[1] = color_mix_encode(green, 10)
+    channels[2] = color_mix_encode(blue, 10)
+    return 1
+}
+
+fn gamut_unit(value: f64) -> bool {
+    value >= 0.0 && value <= 1.0
+}
+
+fn gamut_clamp(value: f64) -> f64 {
+    std.f64.min(1.0, std.f64.max(0.0, value))
+}
+
+// The matrices combine the XYZ and LMS transforms in ColorConversion.
+fn gamut_linear_srgb(light: f64, a: f64, b: f64) -> (f64, f64, f64) {
+    let l0 = light + 0.3963377773761749 * a + 0.2158037573099136 * b
+    let m0 = light - 0.1055613458156586 * a - 0.0638541728258133 * b
+    let s0 = light - 0.0894841775298119 * a - 1.2914855480194092 * b
+    let l = l0 * l0 * l0
+    let m = m0 * m0 * m0
+    let s = s0 * s0 * s0
+    let r = 4.07674163607596 * l - 3.307711539258063 * m + 0.23096990318210486 * s
+    let g = -1.2684379732850315 * l + 2.609757349287688 * m - 0.3413193760026572 * s
+    let blue = -0.004196076138675495 * l - 0.7034186179359363 * m + 1.7076146940746117 * s
+    return (r, g, blue)
+}
+
+fn gamut_oklab(r: f64, g: f64, blue: f64) -> (f64, f64, f64) {
+    let l = std.f64.cbrt(0.41222146947076294 * r + 0.5363325372617349 * g + 0.051445993267502196 * blue)
+    let m = std.f64.cbrt(0.21190349581782517 * r + 0.6806995506452345 * g + 0.10739695353694056 * blue)
+    let s = std.f64.cbrt(0.08830245919005639 * r + 0.2817188391361215 * g + 0.6299787016738223 * blue)
+    let light = 0.210454268309314 * l + 0.7936177747023054 * m - 0.0040720430116193 * s
+    let a = 1.9779985324311684 * l - 2.42859224204858 * m + 0.450593709617411 * s
+    let b = 0.0259040424655478 * l + 0.7827717124575296 * m - 0.8086757549230774 * s
+    return (light, a, b)
+}

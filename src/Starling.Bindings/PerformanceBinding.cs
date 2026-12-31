@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
+using Starling.Dom.Events;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 
@@ -7,14 +8,14 @@ namespace Starling.Bindings;
 
 /// <summary>
 /// High Resolution Time 3, Performance Timeline 2, User Timing 3 and
-/// Navigation Timing 2: the window's <c>performance</c> object.
+/// Navigation and Resource Timing: the window's <c>performance</c> object.
 /// </summary>
 /// <remarks>
 /// <c>now()</c> reads the page clock that requestAnimationFrame timestamps and
 /// timers also use. The time origin is the navigation start, so the fetch
 /// milestones of the navigation entry come before the first script runs.
 /// </remarks>
-public static class PerformanceBinding
+public static partial class PerformanceBinding
 {
     private static readonly ConditionalWeakTable<JsRealm, StrongBox<Action<Action>>> TaskQueues = new();
     private static readonly ConditionalWeakTable<JsRealm, WindowPerformance> Performances = new();
@@ -61,11 +62,15 @@ public static class PerformanceBinding
         });
         Performances.AddOrUpdate(realm, performance);
 
+        EventTargetBinding.Install(realm);
         PerformanceTimelineBindings.Install(realm, performance.Timeline);
         IdlInterfaces.RegisterWrapper<WindowPerformance>(realm, (prototype, implementation) =>
         {
             var wrapper = new IdlInterfaces.PlatformObject(realm, prototype, implementation);
-            EventTargetBinding.BindWrapper(wrapper, new InMemoryEventTarget());
+            var events = new InMemoryEventTarget();
+            EventTargetBinding.BindWrapper(wrapper, events);
+            performance.Timeline.ResourceTimingBufferFull = () =>
+                events.DispatchEvent(new Event("resourcetimingbufferfull") { IsTrusted = true });
             return wrapper;
         });
         Generated.DeclarativeMembersGenerated.Install(realm, "PerformanceNavigation");
@@ -88,6 +93,7 @@ public static class PerformanceBinding
         prototype.Delete("timing");
         prototype.Delete("navigation");
         WorkerRealms.AddOrUpdate(runtime.Realm, new object());
+        AttachResourceTimings(runtime.Realm, document: null);
     }
 
     private static readonly ConditionalWeakTable<JsRealm, object> WorkerRealms = new();

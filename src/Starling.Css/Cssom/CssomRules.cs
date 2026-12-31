@@ -58,7 +58,7 @@ public abstract class CssomRule
     internal static CssomRule Parse(string text, CssomRuleContext context, SelectorParseContext selectors)
     {
         text ??= string.Empty;
-        var rule = context == CssomRuleContext.StyleRule ? ParseNested(text, selectors) : ParseTopLevel(text, context, selectors);
+        var rule = selectors.Nesting is not null ? ParseNested(text, context, selectors) : ParseTopLevel(text, context, selectors);
         return rule is { IsExposed: true } ? rule : throw DomException.Create("SyntaxError", $"'{text}' is not a valid rule.");
     }
 
@@ -73,7 +73,7 @@ public abstract class CssomRule
         return Create(single, context, selectors);
     }
 
-    private static CssomRule? ParseNested(string text, SelectorParseContext selectors)
+    private static CssomRule? ParseNested(string text, CssomRuleContext context, SelectorParseContext selectors)
     {
         // An unmatched `}` would close the wrapper block early.
         var depth = 0;
@@ -98,12 +98,15 @@ public abstract class CssomRule
 
         if (parent.Declarations.Count == 0 && parent.NestedRulesOrEmpty is [var single and not StyleRule { IsNestedDeclarations: true }])
         {
-            return Create(single, CssomRuleContext.StyleRule, selectors);
+            return Create(single, context, selectors);
         }
 
-        return parent.NestedRulesOrEmpty.Count == 0 && parent.Declarations.Count > 0
-            ? new CssomNestedDeclarations(parent.Declarations)
-            : null;
+        if (parent.NestedRulesOrEmpty.Count != 0 || parent.Declarations.Count == 0)
+        {
+            return null;
+        }
+        var declarations = new CssomNestedDeclarations(parent.Declarations);
+        return declarations.Style.Count == 0 ? null : declarations;
     }
 
     private static IReadOnlyList<CssToken> Tokens(string text) => CssTokenizer.Tokenize(text);
@@ -112,12 +115,21 @@ public abstract class CssomRule
     /// whose selectors parse in <paramref name="selectors"/>.</summary>
     internal static CssomRule Create(CssRule source, CssomRuleContext context, SelectorParseContext selectors)
     {
-        var children = context == CssomRuleContext.StyleRule ? CssomRuleContext.StyleRule : CssomRuleContext.GroupingRule;
+        var children = context is CssomRuleContext.StyleRule or CssomRuleContext.Function ? context : CssomRuleContext.GroupingRule;
+        if (context == CssomRuleContext.Function)
+        {
+            return source switch
+            {
+                StyleRule { IsNestedDeclarations: true } group => new CssomFunctionDeclarations(group.Declarations),
+                AtRule condition when CreateAtRule(condition, context, children, selectors) is CssomConditionRule rule => rule,
+                _ => new CssomUnexposedRule(source),
+            };
+        }
         return source switch
         {
             StyleRule { IsNestedDeclarations: true } declarations => new CssomNestedDeclarations(declarations.Declarations),
-            StyleRule style when CssomStyleRule.SelectorsAreValid(style.Prelude, context == CssomRuleContext.StyleRule, selectors) =>
-                new CssomStyleRule(style, context == CssomRuleContext.StyleRule, selectors),
+            StyleRule style when CssomStyleRule.TryParseSelectors(style.Prelude, selectors) is not null =>
+                new CssomStyleRule(style, selectors),
             AtRule at => CreateAtRule(at, context, children, selectors) ?? new CssomUnexposedRule(at),
             _ => new CssomUnexposedRule(source),
         };
@@ -133,12 +145,19 @@ public abstract class CssomRule
                 "media" => new CssomMediaRule(at, children, selectors),
                 "supports" when at.Prelude.Count > 0 => new CssomSupportsRule(at, children, selectors),
                 "container" when at.Prelude.Count > 0 => new CssomContainerRule(at, children, selectors),
-                "layer" when CssomLayerNames.Parse(at.Prelude) is { Count: <= 1 } names => new CssomLayerBlockRule(at, names, children, selectors),
+                "layer" when LayerNameParser.Parse(at) is { } names => new CssomLayerBlockRule(at, names, children, selectors),
                 "starting-style" when at.Prelude.Count == 0 => new CssomStartingStyleRule(at, children, selectors),
+                "scope" => CssomScopeRule.TryCreate(at, children, selectors),
                 "keyframes" or "-webkit-keyframes" when context != CssomRuleContext.StyleRule
                     && CssomKeyframesRule.NameOf(at.Prelude) is { } keyframesName => new CssomKeyframesRule(at, keyframesName),
                 "font-face" when context != CssomRuleContext.StyleRule && at.Prelude.Count == 0 => new CssomFontFaceRule(at),
+                "function" when context != CssomRuleContext.StyleRule && Values.CustomFunction.Parse(at) is { } function =>
+                    new CssomFunctionRule(function, selectors),
+                "font-feature-values" when context != CssomRuleContext.StyleRule => CssomFontFeatureValuesRule.TryCreate(at),
+                "font-palette-values" when context != CssomRuleContext.StyleRule => CssomFontPaletteValuesRule.TryCreate(at),
                 "counter-style" when context != CssomRuleContext.StyleRule => CssomCounterStyleRule.TryCreate(at),
+                "position-try" when context != CssomRuleContext.StyleRule && CssomPositionTryRule.NameOf(at) is { } option =>
+                    new CssomPositionTryRule(at, option),
                 "page" when context != CssomRuleContext.StyleRule && CssomPageRule.SelectorTextOf(at.Prelude) is { } pageSelector =>
                     new CssomPageRule(at, pageSelector),
                 "property" when context != CssomRuleContext.StyleRule && PropertyDefinitionParser.TryParse(at, out var registered) =>
@@ -149,7 +168,7 @@ public abstract class CssomRule
 
         return name switch
         {
-            "layer" when CssomLayerNames.Parse(at.Prelude) is { Count: > 0 } names => new CssomLayerStatementRule(at, names),
+            "layer" when LayerNameParser.Parse(at) is { } names => new CssomLayerStatementRule(at, names),
             "import" when ImportRuleParser.TryParse(at, out var import) => new CssomImportRule(at, import),
             "namespace" when CssomNamespaceRule.TryCreate(at) is { } ns => ns,
             _ => null,
@@ -190,7 +209,16 @@ public abstract class CssomGroupingRule : CssomRule
 
     private protected List<CssRule> ChildCascadeRules() => [.. CssRules.CascadeRules];
 
-    private protected IEnumerable<string> ChildTexts() => CssRules.Rules.Select(r => r.Serialize());
+    private protected IEnumerable<string> ChildTexts()
+    {
+        foreach (var child in CssRules.Rules)
+        {
+            if (child.Serialize() is { Length: > 0 } text)
+            {
+                yield return text;
+            }
+        }
+    }
 
     private protected void Invalidate()
     {
@@ -238,19 +266,21 @@ public sealed class CssomMediaRule : CssomConditionRule
 public sealed class CssomSupportsRule : CssomConditionRule
 {
     private readonly AtRule _source;
+    private readonly SelectorParseContext _selectors;
 
     internal CssomSupportsRule(AtRule source, CssomRuleContext childContext, SelectorParseContext selectors)
         : base(source.Rules, childContext, selectors)
     {
         _source = source;
+        _selectors = selectors;
     }
 
     public override ushort Type => 12;
 
-    public override string ConditionText => CssomText.Prelude(_source.Prelude);
+    public override string ConditionText => CssomText.Prelude(_source.Prelude, supportsCondition: true);
 
     /// <summary>CSS Conditional 5 §8.2: whether Starling supports the condition.</summary>
-    public bool Matches => SupportsEvaluator.Evaluate(_source.Prelude);
+    public bool Matches => SupportsEvaluator.Evaluate(_source.Prelude, _selectors);
 
     internal override string Serialize() => CssomText.Block($"@supports {ConditionText}", ChildTexts());
 
@@ -351,6 +381,7 @@ public sealed class CssomImportRule : CssomRule
 {
     private readonly AtRule _source;
     private readonly IReadOnlyList<CssComponentValue>? _supports;
+    private readonly ImportScope? _scope;
 
     internal CssomImportRule(AtRule source, ImportRule import)
     {
@@ -358,6 +389,7 @@ public sealed class CssomImportRule : CssomRule
         Href = import.Url;
         LayerName = import.LayerName;
         _supports = import.SupportsCondition;
+        _scope = import.Scope;
         Media = new CssomMediaList(import.MediaQueryText, NotifyChanged);
     }
 
@@ -379,12 +411,49 @@ public sealed class CssomImportRule : CssomRule
     /// <summary>The condition of <c>supports()</c>, or null without one.</summary>
     public string? SupportsText => _supports is null ? null : CssomText.Verbatim(_supports);
 
-    /// <summary>CSS Cascade 5 §6.4: the imported rules take effect at the
-    /// rule's position, under its media, <c>supports()</c> and <c>layer</c>.</summary>
-    // CSS Cascade 5 §2: the imported sheet's URLs resolve against its own URL.
+    /// <summary>CSS Cascade 6 §2. The imported rules apply at the import's
+    /// position, with its conditions, layer and scope.</summary>
     internal override CssRule CascadeRule => StyleSheet?.CascadeSheet is { } sheet
-        ? Wrap(sheet.BaseUrl is { } baseUrl ? StyleEngine.WithBaseUrl(sheet.Rules, baseUrl) : sheet.Rules)
+        ? Wrap(RulesForCascade(sheet))
         : _source;
+
+    // CSS Cascade 5 §2. An import reserves its layer even when the load
+    // fails. Leave the original rule available to the loader. The cascade
+    // sees an empty layer under the same conditions as the loaded rules.
+    internal static IReadOnlyList<CssRule> RulesForCascade(StyleSheet sheet)
+    {
+        var rules = sheet.BaseUrl is { } baseUrl ? StyleEngine.WithBaseUrl(sheet.Rules, baseUrl) : sheet.Rules;
+        CssRule[]? rewritten = null;
+        for (var i = 0; i < rules.Count; i++)
+        {
+            if (rules[i] is AtRule { FromImport: true })
+            {
+                continue;
+            }
+
+            if (rules[i] is not AtRule { HasBlock: false } at)
+            {
+                break;
+            }
+
+            if (at.Name.Equals("layer", StringComparison.OrdinalIgnoreCase) || at.Name.Equals("charset", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!at.Name.Equals("import", StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            if (ImportRuleParser.TryParse(at, out var import) && import.LayerName is not null)
+            {
+                (rewritten ??= [.. rules])[i] = new CssomImportRule(at, import).Wrap([]);
+            }
+        }
+
+        return rewritten ?? rules;
+    }
 
     /// <summary>True once a fetch of the imported sheet failed.</summary>
     internal bool LoadFailed { get; private set; }
@@ -404,6 +473,11 @@ public sealed class CssomImportRule : CssomRule
     private AtRule Wrap(IReadOnlyList<CssRule> rules)
     {
         var wrapped = new List<CssRule>(rules);
+        if (_scope is not null)
+        {
+            wrapped = [new AtRule("scope", _scope.Prelude, wrapped, []) { HasBlock = true, FromImport = true }];
+        }
+
         if (LayerName is { } layer)
         {
             wrapped = [Block(layer.Length == 0 ? "@layer {}" : $"@layer {layer} {{}}", wrapped)];
@@ -419,7 +493,7 @@ public sealed class CssomImportRule : CssomRule
             wrapped = [Block($"@media {Media.MediaText} {{}}", wrapped)];
         }
 
-        return wrapped.Count == 1 && wrapped[0] is AtRule outer
+        return wrapped.Count == 1 && wrapped[0] is AtRule { FromImport: true } outer
             ? outer
             : Block("@media all {}", wrapped);
     }
@@ -433,6 +507,11 @@ public sealed class CssomImportRule : CssomRule
         if (LayerName is { } layer)
         {
             sb.Append(layer.Length == 0 ? " layer" : $" layer({layer})");
+        }
+
+        if (_scope is not null)
+        {
+            sb.Append(' ').Append(_scope.Text);
         }
 
         if (SupportsText is { } supports)
@@ -470,26 +549,8 @@ public sealed class CssomNamespaceRule : CssomRule
 
     internal override CssRule CascadeRule => _source;
 
-    // CSS Namespaces 3 §2: `@namespace <prefix>? [<string> | <url>];`
-    internal static CssomNamespaceRule? TryCreate(AtRule rule)
-    {
-        var parts = rule.Prelude.Where(v => v is not CssTokenValue { Token.Type: CssTokenType.Whitespace }).ToList();
-        var prefix = string.Empty;
-        if (parts is [CssTokenValue { Token.Type: CssTokenType.Ident } ident, _])
-        {
-            prefix = ident.Token.Value;
-            parts.RemoveAt(0);
-        }
-
-        string? uri = parts switch
-        {
-            [CssTokenValue { Token.Type: CssTokenType.String or CssTokenType.Url } token] => token.Token.Value,
-            [CssFunction { Name: var name, Values: var values }] when name.Equals("url", StringComparison.OrdinalIgnoreCase) =>
-                values.OfType<CssTokenValue>().FirstOrDefault(v => v.Token.Type == CssTokenType.String)?.Token.Value,
-            _ => null,
-        };
-        return uri is null ? null : new CssomNamespaceRule(rule, prefix, uri);
-    }
+    internal static CssomNamespaceRule? TryCreate(AtRule rule) =>
+        NamespaceRuleParser.TryParse(rule, out var prefix, out var uri) ? new CssomNamespaceRule(rule, prefix, uri) : null;
 
     internal override string Serialize() =>
         $"@namespace {(Prefix.Length > 0 ? SelectorSerializer.SerializeIdent(Prefix) + " " : string.Empty)}url({SelectorSerializer.SerializeString(NamespaceURI)});";
@@ -594,7 +655,7 @@ public sealed class CssomKeyframesRule : CssomRule
     // CSS Animations 1 §3: `none` and the CSS-wide keywords are not valid
     // <custom-ident> names.
     private static bool NeedsString(string name) =>
-        name.Length == 0 || name.ToLowerInvariant() is "none" or "initial" or "inherit" or "unset" or "default" or "revert" or "revert-layer"
+        AnimationText.Reserved(name)
         || CssTokenizer.Tokenize(name).Where(t => t.Type != CssTokenType.Eof).ToList() is not [{ Type: CssTokenType.Ident } ident]
         || ident.Value != name;
 
@@ -789,51 +850,4 @@ internal sealed class CssomUnexposedRule(CssRule source) : CssomRule
     internal override CssRule CascadeRule => source;
 
     internal override string Serialize() => string.Empty;
-}
-
-/// <summary>CSS Cascade 5 §6.4.1 layer names in a prelude.</summary>
-internal static class CssomLayerNames
-{
-    /// <summary>The comma-separated dotted names, or null when the prelude is
-    /// not a list of layer names.</summary>
-    public static IReadOnlyList<string>? Parse(IReadOnlyList<CssComponentValue> prelude)
-    {
-        var names = new List<string>();
-        var current = new StringBuilder();
-        var expectIdent = true;
-        foreach (var value in prelude)
-        {
-            switch (value)
-            {
-                case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
-                    continue;
-                case CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } } when expectIdent:
-                    current.Append(SelectorSerializer.SerializeIdent(ident));
-                    expectIdent = false;
-                    break;
-                case CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '.' } } when !expectIdent:
-                    current.Append('.');
-                    expectIdent = true;
-                    break;
-                case CssTokenValue { Token.Type: CssTokenType.Comma } when !expectIdent:
-                    names.Add(current.ToString());
-                    current.Clear();
-                    expectIdent = true;
-                    break;
-                default:
-                    return null;
-            }
-        }
-
-        if (current.Length > 0 && !expectIdent)
-        {
-            names.Add(current.ToString());
-        }
-        else if (current.Length > 0 || names.Count > 0)
-        {
-            return null;
-        }
-
-        return names;
-    }
 }

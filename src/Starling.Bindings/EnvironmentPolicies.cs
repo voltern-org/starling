@@ -82,7 +82,7 @@ public static class EnvironmentPolicies
             // creator's policy container. A loop, as script sets the nesting depth.
             var source = document;
             var sourceUrl = url;
-            while (sourceUrl is "about:blank" or "about:srcdoc"
+            while (HtmlNavigation.InheritsFrameEnvironment(sourceUrl)
                 && DocumentCsp.For(source) is null
                 && FrameContext.FrameOf(source)?.OwnerDocument is { } container)
             {

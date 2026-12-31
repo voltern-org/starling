@@ -39,7 +39,7 @@ internal static partial class SvgRenderer
         {
             var (width, height) = natural.Concrete(box.Width, box.Height);
             var dimensions = natural.Width is null && natural.Height is null ? NaturalDimensions.RatioOnly : NaturalDimensions.Size;
-            box = DisplayListBuilder.FitObject(box, width, height, dimensions, image.ObjectFit, image.ObjectPosition);
+            box = ReplacedContent.Fit(box, width, height, dimensions, image.ObjectFit, image.ObjectPosition);
             var (sx, sy, tx, ty) = SvgViewport.ViewBoxTransform((0, 0, ratio, 1), image.PreserveAspectRatio, box.Width, box.Height);
             box = new Rect(box.X + tx, box.Y + ty, sx * ratio, sy);
         }

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 namespace Starling.Dom;
 
-/// <summary>The script element's source attribute change step, which the host that runs scripts handles. It runs
-/// whether script or the host set the attribute.</summary>
+/// <summary>Script preparation steps for attribute changes and child insertions.</summary>
 public static class HtmlScriptElements
 {
     /// <summary>Runs <paramref name="srcSet"/> when a connected script gets an HTML src or SVG href,
@@ -22,6 +21,18 @@ public static class HtmlScriptElements
         if (ReferenceEquals(document.ScriptSrcSet, srcSet))
         {
             document.ScriptSrcSet = null;
+        }
+    }
+
+    // HTML §4.12.1.1. Run once after the whole insertion, before post-connection
+    // steps. Removing children and editing an existing Text node do not qualify.
+    internal static void ChildrenInserted(Node parent)
+    {
+        if (parent is Element { LocalName: "script", ScriptAlreadyStarted: false } script
+            && script.Namespace is Element.HtmlNamespace or Svg.SvgElement.SvgNamespace
+            && script.OwnerDocument?.ScriptChildrenInserted is { } prepare && script.IsConnected)
+        {
+            prepare(script);
         }
     }
 

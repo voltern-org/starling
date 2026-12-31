@@ -2,7 +2,6 @@
 using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Js.Hosting;
-using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 using Starling.Net;
 
@@ -27,7 +26,7 @@ internal static partial class WebDataBindings
         string type = MimeType(realm, options);
         var modified = IdlMarshal.DictionaryMember(realm, options.IsObject ? options.AsObject : null, "lastModified");
         long? timestamp = modified.IsUndefined ? null : (long)AbstractOperations.ToNumber(realm, modified);
-        return () => new WebFile(bytes(), WebBlob.NormalizeType(type), name, timestamp ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        return () => new WebFile(bytes(), WebBlob.NormalizeType(type), name, timestamp ?? realm.TimeProvider.GetUtcNow().ToUnixTimeMilliseconds());
     }
 
     private static string MimeType(JsRealm realm, JsValue options)
@@ -91,7 +90,7 @@ internal static partial class WebDataBindings
         var formValue = IdlMarshal.Argument(args, 0);
         if (formValue.IsUndefined)
         {
-            return static () => new WebFormData();
+            return () => new WebFormData(realm.TimeProvider);
         }
 
         var form = DomWrappers.UnwrapElement(formValue) is { LocalName: "form", Namespace: Element.HtmlNamespace } f
@@ -123,7 +122,7 @@ internal static partial class WebDataBindings
 
             var entries = HtmlFormControls.ConstructFormDataEntries(form, submitter, WhatwgEncodingLabels.Canonical.Utf8)
                 ?? throw DomException.Create("InvalidStateError", "Failed to construct 'FormData': the form is already constructing its entry list.");
-            return WebFormFile.ToFormData(entries);
+            return WebFormFile.ToFormData(entries, realm.TimeProvider);
         };
     }
 
@@ -149,42 +148,6 @@ internal static partial class WebDataBindings
     };
 
     private static partial void InstallFormDataIterable(JsRealm realm, JsObject prototype)
-    {
-        EventTargetBinding.DefineMethod(realm, prototype, "forEach", (thisV, args) =>
-        {
-            var self = IdlMarshal.Receiver<WebFormData>(realm, thisV, "FormData", "forEach");
-            if (args.Length == 0 || !AbstractOperations.IsCallable(args[0]))
-            {
-                throw new JsThrow(realm.NewTypeError("FormData.forEach requires a callable"));
-            }
-
-            foreach (var entry in self.Entries)
-            {
-                AbstractOperations.Call(realm.ActiveVm, args[0], IdlMarshal.Argument(args, 1), [Value(realm, entry), JsValue.String(entry.Name), thisV]);
-            }
-
-            return JsValue.Undefined;
-        }, 1);
-
-        foreach (var name in new[] { "entries", "keys", "values" })
-        {
-            EventTargetBinding.DefineMethod(realm, prototype, name, (thisV, _) =>
-            {
-                var array = new JsArray(realm);
-                foreach (var entry in IdlMarshal.Receiver<WebFormData>(realm, thisV, "FormData", name).Entries)
-                {
-                    array.Push(name switch
-                    {
-                        "keys" => JsValue.String(entry.Name),
-                        "values" => Value(realm, entry),
-                        _ => JsValue.Object(new JsArray(realm, [JsValue.String(entry.Name), Value(realm, entry)])),
-                    });
-                }
-
-                return IteratorIntrinsics.CreateArrayIterator(realm, JsValue.Object(array), ArrayIteratorKind.Value);
-            }, 0);
-        }
-
-        prototype.DefineOwnProperty(SymbolCtor.Iterator, PropertyDescriptor.BuiltinMethod(prototype.Get("entries")));
-    }
+        => IdlStringPairs.InstallIterable<WebFormData, WebFormData.Entry>(realm, prototype, "FormData",
+            static self => self.Entries, static entry => entry.Name, entry => Value(realm, entry));
 }

@@ -52,8 +52,89 @@ public sealed class CssParser
         }
     }
 
+    // CSS Style Attributes §3. The input has no enclosing block, so a
+    // stray closing brace cannot terminate the list.
     public IReadOnlyList<CssDeclaration> ParseDeclarationList()
-        => ParseDeclarationsAndNested(allowNesting: false).Declarations;
+    {
+        var declarations = new List<CssDeclaration>();
+        while (!IsEnd)
+        {
+            SkipWhitespaceAndSemicolons();
+            if (IsEnd)
+            {
+                break;
+            }
+
+            if (Current.Type != CssTokenType.Ident || PeekNonWhitespace(1).Type != CssTokenType.Colon)
+            {
+                SkipInvalidStyleItem();
+                continue;
+            }
+
+            var declaration = ConsumeDeclaration(standalone: true);
+            if (!HasInvalidToken(declaration.Value))
+            {
+                declarations.Add(declaration);
+            }
+        }
+
+        return declarations;
+    }
+
+    internal static bool HasInvalidToken(IReadOnlyList<CssComponentValue> values)
+    {
+        for (var i = 0; i < values.Count; i++)
+        {
+            if (values[i] is CssTokenValue { Token.Type: CssTokenType.RightBrace or CssTokenType.RightSquare
+                or CssTokenType.RightParen or CssTokenType.BadString or CssTokenType.BadUrl })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void SkipInvalidStyleItem(bool inDescriptorList = false)
+    {
+        var stopAtBlock = inDescriptorList || Current.Type == CssTokenType.AtKeyword;
+#if STARLING_BLOOD_ENGINE
+        // Recovery alone needs the token kinds. Limit lookahead so an
+        // invalid prefix cannot make each error scan the rest of the sheet.
+        Span<byte> kinds = stackalloc byte[Math.Min(256, _tokens.Count - _position)];
+        for (var i = 0; i < kinds.Length; i++)
+        {
+            kinds[i] = _tokens[_position + i].Type switch
+            {
+                CssTokenType.Semicolon => 1,
+                CssTokenType.LeftBrace => 2,
+                CssTokenType.RightBrace => 3,
+                CssTokenType.LeftSquare => 4,
+                CssTokenType.RightSquare => 5,
+                CssTokenType.LeftParen or CssTokenType.Function => 6,
+                CssTokenType.RightParen => 7,
+                CssTokenType.Eof => 8,
+                _ => 0,
+            };
+        }
+
+        var skip = Starling.Codecs.BloodNative.CssDeclarationRecovery(kinds, inDescriptorList ? 3 : stopAtBlock ? 2 : 1);
+        if (skip > 0 && skip <= kinds.Length)
+        {
+            _position += skip;
+            return;
+        }
+#endif
+        while (!IsEnd && !(inDescriptorList && Current.Type == CssTokenType.RightBrace) && !ConsumeIf(CssTokenType.Semicolon))
+        {
+            var block = stopAtBlock && Current.Type == CssTokenType.LeftBrace;
+            ConsumeComponentValue();
+            if (block)
+            {
+                break;
+            }
+        }
+    }
 
     /// <summary>CSS Syntax 3 §5.3.10 "parse a list of component values". Whitespace
     /// tokens are kept. A stray closing token stays a token of its own.</summary>
@@ -86,7 +167,7 @@ public sealed class CssParser
             }
 
             if (Current.Type == CssTokenType.Ident && PeekNonWhitespace(1).Type == CssTokenType.Colon &&
-                !LooksLikeNestedRuleStart())
+                (Current.Value.StartsWith("--", StringComparison.Ordinal) || !LooksLikeNestedRuleStart()))
             {
                 (trailing ?? declarations).Add(ConsumeDeclaration());
                 continue;
@@ -104,7 +185,14 @@ public sealed class CssParser
                 continue;
             }
 
-            ConsumeUntil(CssTokenType.Semicolon, CssTokenType.RightBrace);
+            if (allowNesting)
+            {
+                ConsumeUntil(CssTokenType.Semicolon, CssTokenType.RightBrace);
+            }
+            else
+            {
+                SkipInvalidStyleItem(inDescriptorList: true);
+            }
         }
 
         FlushTrailing();
@@ -130,7 +218,7 @@ public sealed class CssParser
         for (var i = _position; i < _tokens.Count; i++)
         {
             var t = _tokens[i].Type;
-            if (t == CssTokenType.LeftParen || t == CssTokenType.LeftSquare)
+            if (t is CssTokenType.LeftParen or CssTokenType.Function or CssTokenType.LeftSquare)
             {
                 depth++;
             }
@@ -200,9 +288,11 @@ public sealed class CssParser
         _position++;
         // CSS Syntax 3 §5.5.2: inside a block, an unmatched `}` ends the at-rule and is
         // left for the enclosing block, so the rules after that block still parse.
+        // CSS Cascade 5 §6.4.2 disallows whitespace around a layer name's periods.
+        var keepWhitespace = name.Equals("layer", StringComparison.OrdinalIgnoreCase);
         var prelude = context == RuleContext.Stylesheet
-            ? ConsumeComponentValuesUntil(preserveWhitespace: false, CssTokenType.Semicolon, CssTokenType.LeftBrace)
-            : ConsumeComponentValuesUntil(preserveWhitespace: false, CssTokenType.Semicolon, CssTokenType.LeftBrace, CssTokenType.RightBrace);
+            ? ConsumeComponentValuesUntil(keepWhitespace, CssTokenType.Semicolon, CssTokenType.LeftBrace)
+            : ConsumeComponentValuesUntil(keepWhitespace, CssTokenType.Semicolon, CssTokenType.LeftBrace, CssTokenType.RightBrace);
         if (Current.Type == CssTokenType.Semicolon)
         {
             _position++;
@@ -237,21 +327,24 @@ public sealed class CssParser
         // Parse the body as declarations so the strongly-typed parsers
         // downstream see the descriptors.
         if (name.Equals("font-face", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("font-palette-values", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("counter-style", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("position-try", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("property", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("view-transition", StringComparison.OrdinalIgnoreCase))
         {
-            var declarations = ParseDeclarationList();
+            var declarations = ParseDeclarationsAndNested(allowNesting: false).Declarations;
             ConsumeIf(CssTokenType.RightBrace);
             return new AtRule(name, prelude, [], declarations) { HasBlock = true };
         }
 
-        // CSS Paged Media 3 §3: an @page body holds descriptors and margin rules.
-        if (name.Equals("page", StringComparison.OrdinalIgnoreCase) && context != RuleContext.StyleRuleBlock)
+        // Both at-rules accept descriptors and child blocks of descriptors.
+        if (context != RuleContext.StyleRuleBlock && (name.Equals("page", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("font-feature-values", StringComparison.OrdinalIgnoreCase)))
         {
-            var (descriptors, marginRules) = ParsePageBody();
+            var (descriptors, children) = ParseDescriptorBody();
             ConsumeIf(CssTokenType.RightBrace);
-            return new AtRule(name, prelude, marginRules, descriptors) { HasBlock = true };
+            return new AtRule(name, prelude, children, descriptors) { HasBlock = true };
         }
 
         // CSS Nesting 1: when an at-rule (media/supports/layer) appears inside a style rule,
@@ -261,7 +354,8 @@ public sealed class CssParser
         // CSS Cascade 6 §2.5: declarations directly in @scope apply as if in
         // a `:where(:scope)` rule, which `&` stands for there.
         if ((context == RuleContext.StyleRuleBlock && IsConditionalAtRule(name))
-            || name.Equals("scope", StringComparison.OrdinalIgnoreCase))
+            || name.Equals("scope", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("function", StringComparison.OrdinalIgnoreCase))
         {
             var (decls, nested) = ParseDeclarationsAndNested(allowNesting: true);
             var combined = new List<CssRule>();
@@ -280,10 +374,10 @@ public sealed class CssParser
         return new AtRule(name, prelude, rules, []) { HasBlock = true };
     }
 
-    private (IReadOnlyList<CssDeclaration> Descriptors, IReadOnlyList<CssRule> MarginRules) ParsePageBody()
+    private (IReadOnlyList<CssDeclaration> Descriptors, IReadOnlyList<CssRule> Children) ParseDescriptorBody()
     {
         var descriptors = new List<CssDeclaration>();
-        var marginRules = new List<CssRule>();
+        var children = new List<CssRule>();
         while (!IsEnd && Current.Type != CssTokenType.RightBrace)
         {
             SkipWhitespaceAndSemicolons();
@@ -294,20 +388,20 @@ public sealed class CssParser
 
             if (Current.Type == CssTokenType.AtKeyword)
             {
-                var marginName = Current.Value;
+                var name = Current.Value;
                 _position++;
-                var marginPrelude = ConsumeComponentValuesUntil(preserveWhitespace: false, CssTokenType.Semicolon, CssTokenType.LeftBrace, CssTokenType.RightBrace);
+                var prelude = ConsumeComponentValuesUntil(preserveWhitespace: false, CssTokenType.Semicolon, CssTokenType.LeftBrace, CssTokenType.RightBrace);
                 if (Current.Type != CssTokenType.LeftBrace)
                 {
                     ConsumeIf(CssTokenType.Semicolon);
-                    marginRules.Add(new AtRule(marginName, marginPrelude, [], []) { HasBlock = false });
+                    children.Add(new AtRule(name, prelude, [], []) { HasBlock = false });
                     continue;
                 }
 
                 _position++;
-                var marginDescriptors = ParseDeclarationList();
+                var declarations = ParseDeclarationsAndNested(allowNesting: false).Declarations;
                 ConsumeIf(CssTokenType.RightBrace);
-                marginRules.Add(new AtRule(marginName, marginPrelude, [], marginDescriptors) { HasBlock = true });
+                children.Add(new AtRule(name, prelude, [], declarations) { HasBlock = true });
                 continue;
             }
 
@@ -317,10 +411,10 @@ public sealed class CssParser
                 continue;
             }
 
-            ConsumeUntil(CssTokenType.Semicolon, CssTokenType.RightBrace);
+            SkipInvalidStyleItem(inDescriptorList: true);
         }
 
-        return (descriptors, marginRules);
+        return (descriptors, children);
     }
 
     private static bool IsConditionalAtRule(string name)
@@ -391,7 +485,7 @@ public sealed class CssParser
         }
     }
 
-    private CssDeclaration ConsumeDeclaration()
+    private CssDeclaration ConsumeDeclaration(bool standalone = false)
     {
         var name = Current.Value;
         _position++;
@@ -402,12 +496,13 @@ public sealed class CssParser
         // author wrote it. The @property initial-value descriptor is such a
         // value too. Other declarations drop top-level white space.
         var keepsSource = name.StartsWith("--", StringComparison.Ordinal)
-            || name.Equals("initial-value", StringComparison.OrdinalIgnoreCase);
+            || name.Equals("initial-value", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("result", StringComparison.OrdinalIgnoreCase);
         var valueStart = _position;
         var values = ConsumeComponentValuesUntil(
             preserveWhitespace: keepsSource,
             CssTokenType.Semicolon,
-            CssTokenType.RightBrace);
+            standalone ? CssTokenType.Eof : CssTokenType.RightBrace);
         var valueEnd = _position;
         if (keepsSource)
         {
@@ -467,9 +562,13 @@ public sealed class CssParser
     private List<CssComponentValue> ConsumeComponentValuesUntil(
         bool preserveWhitespace,
         params CssTokenType[] terminators)
-    {
-        var values = new List<CssComponentValue>();
+        => ConsumeComponentValuesUntil([], preserveWhitespace, terminators);
 
+    private List<CssComponentValue> ConsumeComponentValuesUntil(
+        List<CssComponentValue> values,
+        bool preserveWhitespace,
+        params CssTokenType[] terminators)
+    {
         // The brackets that are open in a run of tokens at the depth limit.
         // A terminator inside them does not end the list.
         var openInRun = 0;
@@ -479,6 +578,11 @@ public sealed class CssParser
             {
                 _position++;
                 continue;
+            }
+
+            if (Current.Type == CssTokenType.Comma && values is SelectorArguments arguments && _tokens is CssTokenList tokens)
+            {
+                arguments.AddComma(tokens.Start(_position));
             }
 
             if (_blockDepth < MaxNestingDepth)
@@ -534,14 +638,47 @@ public sealed class CssParser
     private CssFunction ConsumeFunction()
     {
         var name = Consume().Value;
+        var tokens = _tokens as CssTokenList;
+        SelectorArguments? arguments = null;
+        if (tokens is not null && (name.Equals("is", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("where", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("matches", StringComparison.OrdinalIgnoreCase)))
+        {
+            // The token after the opening parenthesis can skip comments.
+            var start = tokens.Source.IndexOf('(', tokens.Start(_position - 1)) + 1;
+            arguments = new SelectorArguments(tokens.Source, start);
+        }
+
         _blockDepth++;
         var values = ConsumeComponentValuesUntil(
+            arguments ?? new List<CssComponentValue>(),
             preserveWhitespace: true,
             CssTokenType.RightParen,
             CssTokenType.Eof);
         _blockDepth--;
+        if (arguments is not null)
+        {
+            arguments.End = tokens!.Start(_position);
+        }
         ConsumeIf(CssTokenType.RightParen);
         return new CssFunction(name, values);
+    }
+
+    // Only forgiving selector lists need their original spelling. Store
+    // offsets of top-level commas and copy text only for an invalid item.
+    internal sealed class SelectorArguments(string source, int start) : List<CssComponentValue>
+    {
+        private List<int>? _commas;
+        public int End { private get; set; }
+
+        public void AddComma(int offset) => (_commas ??= []).Add(offset);
+
+        public string ItemText(int index)
+        {
+            var first = index == 0 ? start : _commas![index - 1] + 1;
+            var last = _commas is not null && index < _commas.Count ? _commas[index] : End;
+            return source.AsSpan(first, last - first).Trim(CssWhitespace).ToString();
+        }
     }
 
     private void SkipWhitespaceAndSemicolons()

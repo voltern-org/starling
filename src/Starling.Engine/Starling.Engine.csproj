@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup Condition="'$(StarlingBloodEngine)' == 'true'">
+    <DefineConstants>$(DefineConstants);STARLING_BLOOD_ENGINE</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <!-- Starling.Package publishes under the package ID Starling.Engine. NuGet
@@ -9,6 +12,7 @@
   <ItemGroup>
     <!-- Engine.Tests exercises internal helpers like ExtractDisplayText. -->
     <InternalsVisibleTo Include="Starling.Engine.Tests" />
+    <InternalsVisibleTo Include="Starling.Wpt.Tests" />
     <!-- Gui reads JsEngineSelector.Selected to label the active JS engine in the
          sidebar footer (mirrors the InternalsVisibleTo Starling.Paint already grants). -->
   </ItemGroup>

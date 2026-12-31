@@ -1,3 +1,5 @@
+using Starling.Css.Properties;
+
 namespace Starling.Css.Values;
 
 /// <summary>
@@ -8,27 +10,99 @@ namespace Starling.Css.Values;
 /// </summary>
 public static class CssCalcResolver
 {
+    // A selected none in light-dark() is an image, even in list-style-image.
+    private static readonly CssFunctionValue TransparentImage = new("image", [CssColor.Transparent]);
+
+    internal static CssValue ResolveProperty(PropertyId property, CssValue value, CssResolutionContext ctx)
+    {
+        if (property == PropertyId.BorderImageSlice && value is CssCalc or CssValueList)
+        {
+            return CssBorderImage.ComputeSlice(value, ctx);
+        }
+        var resolved = Resolve(value, ctx, SystemColors.AppliesTo(property));
+        // The unit exemption for zero affects syntax only. A box edge
+        // expanded from a shorthand still computes to an absolute length.
+        if (resolved is CssNumber { Value: 0 } && property is PropertyId.PaddingTop or PropertyId.PaddingRight
+            or PropertyId.PaddingBottom or PropertyId.PaddingLeft or PropertyId.MarginTop or PropertyId.MarginRight
+            or PropertyId.MarginBottom or PropertyId.MarginLeft or PropertyId.Top or PropertyId.Right
+            or PropertyId.Bottom or PropertyId.Left)
+        {
+            return CssLength.Zero;
+        }
+        if (property == PropertyId.ObjectPosition && resolved is CssValueList components
+            && CssBackground.TryParsePosition(components.Values, out var placement))
+        {
+            return new CssValueList([Coordinate(placement.X), Coordinate(placement.Y)]);
+
+            static CssValue Coordinate(BackgroundPositionAxis axis)
+                => axis.Calculation is not null ? new CssCalc(axis.FromStart())
+                    : (axis.Edge == BackgroundEdge.Start ? axis.Offset : axis.Offset.FromOppositeEdge()).ToCssValue();
+        }
+        if (property is PropertyId.CounterReset or PropertyId.CounterSet or PropertyId.CounterIncrement)
+        {
+            return CssCounters.Computed(resolved);
+        }
+        return property == PropertyId.TextShadow ? CssShadowShape.ComputedTextShadow(resolved) : resolved;
+    }
+
     /// <summary>Resolve any <see cref="CssValue"/> into a fully-evaluated form.
     /// Returns the input unchanged when no resolution is needed. When
     /// <see cref="CssResolutionContext.HasPercentageBasis"/> is false,
     /// percentages are preserved symbolically.</summary>
     public static CssValue Resolve(CssValue value, CssResolutionContext ctx)
-        => value switch
+        => Resolve(value, ctx, resolveColors: false);
+
+    private static CssValue Resolve(CssValue value, CssResolutionContext ctx, bool resolveColors)
+        => Computed(value switch
         {
             CssCalc calc => ResolveCalc(calc, ctx),
+            CssColorExpression expression => expression.Compute(ctx),
+            CssKeyword keyword when resolveColors && SystemColors.TryGet(keyword.Name, ctx.DarkColorScheme, out var system)
+                => system,
             CssCalcSize size => new CssCalcSize(Resolve(size.Basis, ctx), Resolve(size.Calculation, ctx)),
             CssLength { Unit: CssLengthUnit.Px } len => len,
             CssLength len => new CssLength(ToPx(len.Value, len.Unit, ctx), CssLengthUnit.Px),
+            CssTime { Unit: CssTimeUnit.Milliseconds } time => new CssTime(time.InSeconds, CssTimeUnit.Seconds),
             CssPercentage pct => ctx.HasPercentageBasis
                 ? new CssLength(pct.Value / 100.0 * ctx.PercentageBasisPx, CssLengthUnit.Px)
                 : pct,
-            CssValueList list => ResolveEach(list, list.Values, ctx),
-            CssFunctionValue fn => ResolveEach(fn, fn.Arguments, ctx),
+            CssValueList list => ResolveEach(list, list.Values, ctx, resolveColors),
+            CssFunctionValue { Name: "light-dark", Arguments: [var light, var dark] }
+                => (ctx.DarkColorScheme ? dark : light) is CssKeyword { Name: "none" }
+                    ? TransparentImage : Resolve(ctx.DarkColorScheme ? dark : light, ctx, resolveColors),
+            CssFunctionValue { Name: "palette-mix" } palette
+                => ResolveEach(palette, palette.Arguments, ctx.WithNumericPercentages(), resolveColors),
+            CssFunctionValue { Name: "cross-fade" } fade => CssBackground.ComputeCrossFade(
+                (CssFunctionValue)ResolveEach(fade, fade.Arguments, ctx, resolveColors: true)),
+            CssFunctionValue fn => ResolveEach(fn, fn.Arguments, ctx, resolveColors),
             CssPathShape path => CssPathData.Absolute(path),
             CssClipPath clip => ResolveClipPath(clip, ctx),
             CssShapeOutside shape => ResolveShapeOutside(shape, ctx),
             _ => value,
-        };
+        });
+
+    // CSS Values §10.9.2. Only a top-level calculation loses IEEE
+    // sentinels. Keep them inside ResolveNode so, for example, dividing
+    // by a negative zero can still produce negative infinity.
+    private static CssValue Computed(CssValue value) => value switch
+    {
+        CssNumber n when Special(n.Value) => new CssNumber(Finite(n.Value)),
+        CssLength l when Special(l.Value) => new CssLength(Finite(l.Value), CssLengthUnit.Px),
+        CssPercentage p when Special(p.Value) => new CssPercentage(Finite(p.Value) * 100),
+        CssTime t when Special(t.Value) => new CssTime(Finite(t.Value), CssTimeUnit.Seconds),
+        CssAngle a when Special(a.Value) => new CssAngle(0, CssAngleUnit.Degrees),
+        CssFrequency f when Special(f.Value) => new CssFrequency(Finite(f.Value), CssFrequencyUnit.Hertz),
+        CssResolution r when Special(r.InDppx) => new CssResolution(Math.Max(0, Finite(r.InDppx)), CssResolutionUnit.Dppx),
+        CssResolution r when r.Unit != CssResolutionUnit.Dppx || r.Value < 0
+            => new CssResolution(Math.Max(0, r.InDppx), CssResolutionUnit.Dppx),
+        _ => value,
+    };
+
+    private static bool Special(double value) => !double.IsFinite(value) || value == 0 && double.IsNegative(value);
+
+    // Use the last consecutive integer representable by the float-based
+    // renderer for infinity. Leave all authored finite magnitudes alone.
+    private static double Finite(double value) => double.IsInfinity(value) ? Math.CopySign(1 << 24, value) : 0;
 
     // Separate from Resolve so the lambda's closure is allocated only for clip paths.
     private static CssClipPath ResolveClipPath(CssClipPath clip, CssResolutionContext ctx)
@@ -69,13 +143,13 @@ public static class CssCalcResolver
             : NodeToValue(node);
     }
 
-    private static CssValue ResolveEach(CssValue parent, IReadOnlyList<CssValue> values, CssResolutionContext ctx)
+    private static CssValue ResolveEach(CssValue parent, IReadOnlyList<CssValue> values, CssResolutionContext ctx, bool resolveColors)
     {
         CssValue[]? changed = null;
         for (int i = 0; i < values.Count; i++)
         {
             var original = values[i];
-            var resolved = Resolve(original, ctx);
+            var resolved = Resolve(original, ctx, resolveColors);
             if (changed is null && !ReferenceEquals(original, resolved))
             {
                 changed = CopyPrefix(values, i);
@@ -121,8 +195,46 @@ public static class CssCalcResolver
                 return matches(len.Unit);
             case CssCalc calc:
                 return UsesUnit(calc.Expression, matches);
+            case CssAnchor anchor:
+                return UsesUnit(anchor.Side, matches) || anchor.Fallback is { } fallback && UsesUnit(fallback, matches);
+            case CssAnchorSize sizeQuery:
+                return sizeQuery.Fallback is { } sizeFallback && UsesUnit(sizeFallback, matches);
             case CssCalcSize size:
                 return UsesUnit(size.Basis, matches) || UsesUnit(size.Calculation, matches);
+            case CssCalculatedColor { Color: var color }:
+                return color.First.Calculation is { } first && UsesUnit(first, matches)
+                    || color.Second.Calculation is { } second && UsesUnit(second, matches)
+                    || color.Third.Calculation is { } third && UsesUnit(third, matches)
+                    || color.Alpha.Calculation is { } alpha && UsesUnit(alpha, matches);
+            case CssRelativeColor relative:
+                foreach (var channel in relative.Channels)
+                {
+                    if (channel.Node is { } expression && UsesUnit(expression, matches))
+                    {
+                        return true;
+                    }
+                }
+                return UsesUnit(relative.Origin, matches);
+            case CssColorMix mix:
+                foreach (var item in mix.Items)
+                {
+                    if (UsesUnit(item.Color, matches) || item.Weight is { } weight && UsesUnit(weight, matches))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            case CssColorLayers layers:
+                foreach (var layer in layers.Layers)
+                {
+                    if (UsesUnit(layer.Color, matches))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            case CssContrastColor contrast:
+                return UsesUnit(contrast.Background, matches);
             case CssValueList list:
                 foreach (var v in list.Values)
                 {
@@ -170,6 +282,8 @@ public static class CssCalcResolver
         {
             case CalcLength l:
                 return matches(l.Unit);
+            case CalcAnchor query:
+                return UsesUnit(query.Query, matches);
             case CalcNegate n:
                 return UsesUnit(n.Operand, matches);
             case CalcBinary b:
@@ -189,10 +303,12 @@ public static class CssCalcResolver
         }
     }
 
-    /// <summary>True when <paramref name="value"/> has a length relative to the root element's font: rem or rlh.</summary>
+    /// <summary>True when <paramref name="value"/> has a length relative to the root element's font.</summary>
     public static bool UsesRootFontUnits(CssValue value) => UsesUnit(value, IsRootFontUnit);
 
-    private static bool IsRootFontUnit(CssLengthUnit unit) => unit is CssLengthUnit.Rem or CssLengthUnit.Rlh;
+    private static bool IsRootFontUnit(CssLengthUnit unit)
+        => unit is CssLengthUnit.Rem or CssLengthUnit.Rlh or CssLengthUnit.Rex
+            or CssLengthUnit.Rcap or CssLengthUnit.Rch or CssLengthUnit.Ric;
 
     private static bool IsFontRelativeUnit(CssLengthUnit unit)
         => unit is CssLengthUnit.Em or CssLengthUnit.Ex or CssLengthUnit.Ch or CssLengthUnit.Cap
@@ -225,6 +341,8 @@ public static class CssCalcResolver
             CalcResolution r => new CalcResolution(r.InDppx(), CssResolutionUnit.Dppx),
             CalcNegate n => Negate(ResolveNode(n.Operand, ctx)),
             CalcBinary b => Combine(b.Op, ResolveNode(b.Left, ctx), ResolveNode(b.Right, ctx), b.ResultType),
+            CalcFunction { Name: "calc", Arguments: [var numeric] } => ResolveNode(numeric, ctx),
+            CalcFunction { Name: "calc-mix" } mix => CalcEvaluator.ResolveMix(mix, ctx),
             CalcFunction f => ResolveFunction(f, ctx),
             _ => node,
         };
@@ -253,10 +371,20 @@ public static class CssCalcResolver
                 percentage = resolved is CalcPercentage;
             }
 
+            if (IsLiteralOrFolded(resolved) && double.IsNaN(GetValue(resolved)))
+            {
+                return CalcEvaluator.CanonicalLiteral(double.NaN, f.Type);
+            }
+
             // Percentages without a basis can only be compared with percentages.
             canFold &= IsLiteralOrFolded(resolved) && (resolved is CalcPercentage) == percentage;
         }
 
+        if (f.Name == "random")
+        {
+            return CalcEvaluator.SimplifyRandom(changed is null ? f : f with { Arguments = changed },
+                percentages: ctx.NumericPercentages && f.Type == NumericType.Percentage);
+        }
         if (!canFold)
         {
             return changed is null ? f : f with { Arguments = changed };
@@ -268,11 +396,14 @@ public static class CssCalcResolver
         return name switch
         {
             "min" or "max" => Literal(Extreme(args, name == "min"), PreferredUnit(args), args[0].Type),
-            "clamp" => Literal(Math.Clamp(GetValue(args[1]), GetValue(args[0]), GetValue(args[2])), PreferredUnit(args), args[1].Type),
-            "mod" => DoMod(GetValue(args[0]), GetValue(args[1]), PreferredUnit(args), args[0].Type, true),
-            "rem" => DoMod(GetValue(args[0]), GetValue(args[1]), PreferredUnit(args), args[0].Type, false),
+            "clamp" => Literal(Math.Max(GetValue(args[0]), Math.Min(GetValue(args[1]), GetValue(args[2]))), PreferredUnit(args), args[1].Type),
+            "mod" or "rem" => Literal(CalcEvaluator.Remainder(GetValue(args[0]), GetValue(args[1]), name == "mod"),
+                PreferredUnit(args), args[0].Type),
             "abs" => Literal(Math.Abs(GetValue(args[0])), PreferredUnit(args), args[0].Type),
-            "sign" => Literal(Math.Sign(GetValue(args[0])), default, NumericType.Number),
+            "sign" => Literal(CalcEvaluator.Sign(GetValue(args[0])), default, NumericType.Number),
+            "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2"
+                or "sqrt" or "exp" or "log" or "pow" or "hypot"
+                or "progress" or "progress-no-clamp" => CalcEvaluator.FoldMath(name, args),
             "round" => Literal(CalcEvaluator.Round(GetValue(args[0]), GetValue(args[1]), round ? f.Name.AsSpan(6) : "nearest"),
                 PreferredUnit(args), args[0].Type),
             _ => changed is null ? f : f with { Arguments = changed },
@@ -290,25 +421,10 @@ public static class CssCalcResolver
         for (int i = 1; i < args.Count; i++)
         {
             double next = GetValue(args[i]);
-            int order = next.CompareTo(result);
-            if (minimum ? order < 0 : order > 0)
-            {
-                result = next;
-            }
+            result = minimum ? Math.Min(result, next) : Math.Max(result, next);
         }
 
         return result;
-    }
-
-    private static CalcNode DoMod(double a, double b, UnitKind unit, NumericType type, bool isMod)
-    {
-        if (b == 0)
-        {
-            return Literal(double.NaN, unit, type);
-        }
-
-        var v = isMod ? a - Math.Floor(a / b) * b : a - Math.Truncate(a / b) * b;
-        return Literal(v, unit, type);
     }
 
     private static CalcNode Combine(CalcOperator op, CalcNode left, CalcNode right, NumericType resultType)
@@ -320,7 +436,7 @@ public static class CssCalcResolver
                 CalcOperator.Add => new CalcNumber(ln.Value + rn.Value),
                 CalcOperator.Subtract => new CalcNumber(ln.Value - rn.Value),
                 CalcOperator.Multiply => new CalcNumber(ln.Value * rn.Value),
-                CalcOperator.Divide => new CalcNumber(rn.Value == 0 ? double.NaN : ln.Value / rn.Value),
+                CalcOperator.Divide => new CalcNumber(ln.Value / rn.Value),
                 _ => new CalcBinary(op, left, right, resultType),
             };
         }
@@ -328,7 +444,12 @@ public static class CssCalcResolver
         {
             if (right is CalcNumber n2)
             {
-                return Scale(left, op == CalcOperator.Multiply ? n2.Value : (n2.Value == 0 ? double.NaN : 1.0 / n2.Value));
+                return Scale(left, op == CalcOperator.Multiply ? n2.Value : 1.0 / n2.Value);
+            }
+
+            if (op == CalcOperator.Divide && left.Type == right.Type && IsLiteralOrFolded(left) && IsLiteralOrFolded(right))
+            {
+                return new CalcNumber(GetValue(left) / GetValue(right));
             }
 
             if (left is CalcNumber n1 && op == CalcOperator.Multiply)
@@ -350,6 +471,14 @@ public static class CssCalcResolver
         {
             var sum = lA.Value + (op == CalcOperator.Add ? 1 : -1) * rA.Value;
             return new CalcAngle(sum, CssAngleUnit.Degrees);
+        }
+        if (op is CalcOperator.Add or CalcOperator.Subtract && left is CalcTime lT && right is CalcTime rT)
+        {
+            return CalcEvaluator.AddTimes(op, lT, rT);
+        }
+        if (op is CalcOperator.Add or CalcOperator.Subtract && left is CalcResolution lR && right is CalcResolution rR)
+        {
+            return CalcEvaluator.AddResolutions(op, lR, rR);
         }
         return new CalcBinary(op, left, right, resultType);
     }
@@ -411,6 +540,10 @@ public static class CssCalcResolver
             CssLengthUnit.Ic => value * ctx.IcAdvancePx,
             CssLengthUnit.Lh => value * ctx.LineHeightPx,
             CssLengthUnit.Rlh => value * ctx.RootLineHeightPx,
+            CssLengthUnit.Rex => value * (ctx.RootMetrics?.XHeight.Value ?? ctx.RootFontSizePx * .5),
+            CssLengthUnit.Rcap => value * (ctx.RootMetrics?.CapHeight.Value ?? ctx.RootFontSizePx * .7),
+            CssLengthUnit.Rch => value * (ctx.RootMetrics?.ZeroAdvance.Value ?? ctx.RootFontSizePx * .5),
+            CssLengthUnit.Ric => value * (ctx.RootMetrics?.IcAdvance.Value ?? ctx.RootFontSizePx),
             CssLengthUnit.Vw => value * ctx.ViewportWidthPx / 100.0,
             CssLengthUnit.Vh => value * ctx.ViewportHeightPx / 100.0,
             CssLengthUnit.Vmin => value * Math.Min(ctx.ViewportWidthPx, ctx.ViewportHeightPx) / 100.0,
@@ -419,14 +552,20 @@ public static class CssCalcResolver
             CssLengthUnit.Vb => value * ctx.ViewportBlockPx / 100.0,
             CssLengthUnit.Svw => value * ctx.SmallViewportWidthPx / 100.0,
             CssLengthUnit.Svh => value * ctx.SmallViewportHeightPx / 100.0,
+            CssLengthUnit.Svi => value * (ctx.HorizontalViewport ? ctx.SmallViewportWidthPx : ctx.SmallViewportHeightPx) / 100.0,
+            CssLengthUnit.Svb => value * (ctx.HorizontalViewport ? ctx.SmallViewportHeightPx : ctx.SmallViewportWidthPx) / 100.0,
             CssLengthUnit.Svmin => value * Math.Min(ctx.SmallViewportWidthPx, ctx.SmallViewportHeightPx) / 100.0,
             CssLengthUnit.Svmax => value * Math.Max(ctx.SmallViewportWidthPx, ctx.SmallViewportHeightPx) / 100.0,
             CssLengthUnit.Lvw => value * ctx.LargeViewportWidthPx / 100.0,
             CssLengthUnit.Lvh => value * ctx.LargeViewportHeightPx / 100.0,
+            CssLengthUnit.Lvi => value * (ctx.HorizontalViewport ? ctx.LargeViewportWidthPx : ctx.LargeViewportHeightPx) / 100.0,
+            CssLengthUnit.Lvb => value * (ctx.HorizontalViewport ? ctx.LargeViewportHeightPx : ctx.LargeViewportWidthPx) / 100.0,
             CssLengthUnit.Lvmin => value * Math.Min(ctx.LargeViewportWidthPx, ctx.LargeViewportHeightPx) / 100.0,
             CssLengthUnit.Lvmax => value * Math.Max(ctx.LargeViewportWidthPx, ctx.LargeViewportHeightPx) / 100.0,
             CssLengthUnit.Dvw => value * ctx.DynamicViewportWidthPx / 100.0,
             CssLengthUnit.Dvh => value * ctx.DynamicViewportHeightPx / 100.0,
+            CssLengthUnit.Dvi => value * (ctx.HorizontalViewport ? ctx.DynamicViewportWidthPx : ctx.DynamicViewportHeightPx) / 100.0,
+            CssLengthUnit.Dvb => value * (ctx.HorizontalViewport ? ctx.DynamicViewportHeightPx : ctx.DynamicViewportWidthPx) / 100.0,
             CssLengthUnit.Dvmin => value * Math.Min(ctx.DynamicViewportWidthPx, ctx.DynamicViewportHeightPx) / 100.0,
             CssLengthUnit.Dvmax => value * Math.Max(ctx.DynamicViewportWidthPx, ctx.DynamicViewportHeightPx) / 100.0,
             CssLengthUnit.Cqw => value * ctx.ContainerWidthPx / 100.0,

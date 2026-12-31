@@ -59,14 +59,15 @@ public sealed class WindowNavigation : EventTarget
         _history = history;
         _documentEntry = history.CurrentEntry;
         _fullyActive = fullyActive;
-        _opaqueOrigin = document.SandboxedOrigin is not null || OriginOf(_documentEntry.Url) is not { IsOpaque: false };
+        _opaqueOrigin = document.IsInitialAboutBlank || document.SandboxedOrigin is not null
+            || OriginOf(_documentEntry) is not { IsOpaque: false };
         Activation = CreateActivation(history.Activation);
     }
 
     public SessionHistory History => _history;
 
     /// <summary>HTML "has entries and events disabled": the document is not fully active or its origin
-    /// is opaque, which includes the initial <c>about:blank</c> document.</summary>
+    /// is opaque, or the window shows the initial <c>about:blank</c> document.</summary>
     public bool EntriesAndEventsDisabled => _opaqueOrigin || !_fullyActive();
 
     public bool IsFullyActive => _fullyActive();
@@ -248,14 +249,13 @@ public sealed class WindowNavigation : EventTarget
         return new NavigationActivation(from, current, activation.NavigationType);
     }
 
-    // An entry keeps only its URL. Entries of one document share that
-    // document's origin. Other entries take their URL's origin, so the
-    // entries of two opaque-origin documents are never the same origin.
+    // about:blank and about:srcdoc can inherit their creator's origin.
+    // Only an entry that has never had a document needs the URL fallback.
     private static bool SameOrigin(SessionHistoryEntry a, SessionHistoryEntry b) =>
-        a.IsSameDocument(b) || (OriginOf(a.Url) is { } first && OriginOf(b.Url) is { } second && first == second);
+        a.IsSameDocument(b) || (OriginOf(a) is { } first && OriginOf(b) is { } second && first == second);
 
-    private static Url.Origin? OriginOf(string url) =>
-        UrlParser.Parse(url) is { IsOk: true } parsed ? Url.Origin.Of(parsed.Value) : null;
+    private static Url.Origin? OriginOf(SessionHistoryEntry entry) =>
+        entry.DocumentState.Origin ?? (UrlParser.Parse(entry.Url) is { IsOk: true } parsed ? Url.Origin.Of(parsed.Value) : null);
 }
 
 /// <summary>HTML NavigationHistoryEntry. It keeps reading its session history entry after the entry
@@ -396,7 +396,13 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
     {
         ArgumentNullException.ThrowIfNull(form);
         ArgumentNullException.ThrowIfNull(submitter);
-        if (form.OwnerDocument is not { } formDocument || submitter.OwnerDocument is not { } submitterDocument)
+        var data = form.FormStateIfAny?.Submission;
+        if (!ReferenceEquals(data?.Submitter, submitter))
+        {
+            data = HtmlFormControls.PrepareSubmission(form, submitter, fromSubmitMethod: false);
+        }
+
+        if (data is null || form.OwnerDocument is not { } formDocument || submitter.OwnerDocument is not { } submitterDocument)
         {
             return null;
         }
@@ -422,38 +428,18 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
             return null;
         }
 
-        // The formdata event can change accept-charset after the encoding is selected.
-        var encoding = SubmissionEncoding(form);
-        if (HtmlFormControls.ConstructFormDataEntries(form, ReferenceEquals(submitter, form) ? null : submitter, encoding) is not { } entries)
+        return HtmlNavigation.SubmissionMode(action, post) switch
         {
-            return null;
-        }
-
-        return action.Scheme switch
-        {
-            "http" or "https" when post => new FormNavigation(action.ToString(), Encode(entries, Attribute(submitter, form, "formenctype", "enctype"), encoding)),
-            "http" or "https" or "file" or "data" when !post => new FormNavigation(BuildGetUrl(action, HtmlFormControls.ToNameValuePairs(entries), encoding), null),
+            FormActionMode.SubmitBody => new FormNavigation(action.ToString(), Encode(data.Entries,
+                Attribute(submitter, form, "formenctype", "enctype"), data.Encoding)),
+            FormActionMode.MutateQuery => new FormNavigation(
+                BuildGetUrl(action, HtmlFormControls.ToNameValuePairs(data.Entries), data.Encoding), null),
+            FormActionMode.GetActionUrl => new FormNavigation(action.ToString(), null),
             _ => null,
         };
     }
 
-    public static string SubmissionEncoding(Element form)
-    {
-        if (!form.HasAttribute("accept-charset"))
-        {
-            return WhatwgEncoder.OutputEncoding(form.OwnerDocument?.CharacterSet ?? WhatwgEncodingLabels.Canonical.Utf8);
-        }
-
-        foreach (var label in form.TokenListFor("accept-charset"))
-        {
-            if (WhatwgEncodingLabels.TryGetCanonicalName(label) is { } name)
-            {
-                return WhatwgEncoder.OutputEncoding(name);
-            }
-        }
-
-        return WhatwgEncodingLabels.Canonical.Utf8;
-    }
+    public static string SubmissionEncoding(Element form) => HtmlFormControls.SubmissionEncoding(form);
 
     private static string? Attribute(Element submitter, Element form, string submitterName, string formName) =>
         !ReferenceEquals(submitter, form) && submitter.HasAttribute(submitterName)
@@ -473,7 +459,8 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
                 var text = new System.Text.StringBuilder();
                 foreach (var entry in entries)
                 {
-                    text.Append(entry.Name).Append('=').Append(entry.Value).Append("\r\n");
+                    var (name, value) = HtmlFormControls.SubmissionPair(entry);
+                    text.Append(name).Append('=').Append(value).Append("\r\n");
                 }
 
                 return new FormPostBody(entries, WhatwgEncoder.Encode(text.ToString(), encoding), PlainTextType);
@@ -494,7 +481,8 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
         builder.AppendLiteral('?');
         foreach (var entry in entries)
         {
-            builder.AppendFormField(entry.Name, entry.Value);
+            var (name, value) = HtmlFormControls.SubmissionPair(entry);
+            builder.AppendFormField(name, value);
         }
 
         if (action.Fragment is not null)
@@ -516,7 +504,8 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
         using var builder = new UrlStringBuilder(stackalloc char[512]);
         foreach (var entry in entries)
         {
-            builder.AppendFormField(entry.Name, entry.Value);
+            var (name, value) = HtmlFormControls.SubmissionPair(entry);
+            builder.AppendFormField(name, value);
         }
 
         return builder.ToAsciiBytes();
@@ -532,9 +521,10 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
                 builder.Append('&');
             }
 
-            AppendEncoded(builder, entry.Name, encoding);
+            var (name, value) = HtmlFormControls.SubmissionPair(entry);
+            AppendEncoded(builder, name, encoding);
             builder.Append('=');
-            AppendEncoded(builder, entry.Value, encoding);
+            AppendEncoded(builder, value, encoding);
         }
 
         return builder.ToString();

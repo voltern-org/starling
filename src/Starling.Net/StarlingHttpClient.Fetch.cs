@@ -61,7 +61,7 @@ public sealed partial class StarlingHttpClient
         ArgumentNullException.ThrowIfNull(request);
         ArgumentOutOfRangeException.ThrowIfNegative(maxBodyBytes);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var run = new FetchRun(this, request, keepOpaqueBody: true, navigation: false);
+        var run = new FetchRun(this, request, keepOpaqueBody: true, navigation: false) { IntegrityBodyLimit = maxBodyBytes };
         var fetched = await run.RunAsync(ct).ConfigureAwait(false);
         run = run.Winner;
         if (fetched.IsErr)
@@ -71,6 +71,7 @@ public sealed partial class StarlingHttpClient
 
         await using var response = fetched.Value;
         var body = await BufferBodyAsync(response, run.BufferedBody, maxBodyBytes, ct).ConfigureAwait(false);
+        response.CompleteTiming(body.IsOk ? body.Value.LongLength : 0);
         return body.IsErr
             ? Result<SubresourceResponse, FetchFailure>.Err(body.Error)
             : Result<SubresourceResponse, FetchFailure>.Ok(
@@ -178,18 +179,26 @@ public sealed partial class StarlingHttpClient
             Response = timing.Response with { ResponseEnd = complete ? Stopwatch.GetTimestamp() : 0 },
         };
 
-        public ValueTask<Result<byte[], FetchFailure>> BufferAsync(CancellationToken ct) =>
-            client.BufferBodyAsync(Response, buffered, limit, ct);
+        public async ValueTask<Result<byte[], FetchFailure>> BufferAsync(CancellationToken ct)
+        {
+            var body = await client.BufferBodyAsync(Response, buffered, limit, ct).ConfigureAwait(false);
+            Response.CompleteTiming(body.IsOk ? body.Value.LongLength : 0);
+            return body;
+        }
 
         public ValueTask DisposeAsync() => Response.DisposeAsync();
     }
 
-    private async ValueTask<Result<byte[], FetchFailure>> BufferBodyAsync(NetworkResponse response, byte[]? buffered,
-        int maxBodyBytes, CancellationToken ct)
+    private ValueTask<Result<byte[], FetchFailure>> BufferBodyAsync(NetworkResponse response, byte[]? buffered,
+        int maxBodyBytes, CancellationToken ct) =>
+        BufferBodyAsync(response.Body, response.Headers, buffered, maxBodyBytes, ct);
+
+    private async ValueTask<Result<byte[], FetchFailure>> BufferBodyAsync(Stream? source, HttpHeaders headers,
+        byte[]? buffered, int maxBodyBytes, CancellationToken ct)
     {
-        long? declared = long.TryParse(response.Headers.GetFirst("Content-Length"), NumberStyles.None,
+        long? declared = long.TryParse(headers.GetFirst("Content-Length"), NumberStyles.None,
             CultureInfo.InvariantCulture, out var length) ? length : null;
-        if (response.Body is not { } stream)
+        if (source is not { } stream)
         {
             if (buffered is null)
             {
@@ -295,7 +304,7 @@ public sealed partial class StarlingHttpClient
         return psl.RegistrableDomain(originHost) is { } domain && string.Equals(domain, psl.RegistrableDomain(host), StringComparison.Ordinal);
     }
 
-    private sealed class FetchRun(StarlingHttpClient client, NetworkRequest request, bool keepOpaqueBody, bool navigation)
+    private sealed partial class FetchRun(StarlingHttpClient client, NetworkRequest request, bool keepOpaqueBody, bool navigation)
     {
         private readonly HttpHeaders _headers = request.Headers.Clone();
         private readonly List<StarlingUrl> _urlList = [request.Url];
@@ -352,6 +361,10 @@ public sealed partial class StarlingHttpClient
         // of the array directly for file, blob, data and integrity-checked responses.
         public byte[]? BufferedBody { get; private set; }
 
+        // SRI consumes the stream before the caller sees it. Honor the
+        // same byte limit and body deadline as the ordinary buffered path.
+        internal int IntegrityBodyLimit { get; init; } = Array.MaxLength;
+
         private MemoryStream? OpenBufferedBody(byte[] bytes)
         {
             if (keepOpaqueBody || navigation)
@@ -375,7 +388,11 @@ public sealed partial class StarlingHttpClient
                 && !(request.EmbedderPolicy == EmbedderPolicy.Credentialless && _tainting == Tainting.Opaque))
             || (request.Credentials == RequestCredentials.SameOrigin && _tainting == Tainting.Basic);
 
-        public async Task<Result<NetworkResponse, FetchFailure>> RunAsync(CancellationToken ct)
+        public Task<Result<NetworkResponse, FetchFailure>> RunAsync(CancellationToken ct)
+            => request.Timing.Report is not null && (request.Url.IsHttp || request.Url.IsHttps)
+                ? RunTimedAsync(ct) : RunCoreAsync(ct);
+
+        private async Task<Result<NetworkResponse, FetchFailure>> RunCoreAsync(CancellationToken ct)
         {
             if (!_headers.Contains("Accept"))
             {
@@ -417,6 +434,11 @@ public sealed partial class StarlingHttpClient
                     return Blocked(refusal);
                 }
 
+                if (_urlList.Count == 1 && request.Preloads?.Take(request) is { } candidate)
+                {
+                    return await ConsumePreloadAsync(candidate.Fetch, ct).ConfigureAwait(false);
+                }
+
                 if (Current.IsData || Current.IsBlob)
                 {
                     // [Fetch] main fetch determines the request's referrer whatever the scheme.
@@ -451,6 +473,9 @@ public sealed partial class StarlingHttpClient
                 var partition = client._documentSite ?? request.TopLevelSite ?? Site.Of(navigation ? Origin.Of(Current) : request.Origin);
                 var lookup = cache.Lookup(hop, partition, request.Cache);
                 var response = lookup.Hit;
+                _timingStarted = true;
+                _cacheHit = response is not null;
+                _revalidated = false;
                 if (response is null)
                 {
                     if (request.Cache == RequestCache.OnlyIfCached)
@@ -474,9 +499,14 @@ public sealed partial class StarlingHttpClient
                         return Transport(sent.Error);
                     }
 
+                    _revalidated = sent.Value.StatusCode == 304;
                     response = await cache.ReceiveAsync(lookup, hop, sent.Value).ConfigureAwait(false);
                 }
 
+                if (request.Timing.Report is not null && !TimingAllowed(response.Headers))
+                {
+                    _timingFailed = true;
+                }
                 if (_tainting == Tainting.Cors && !CorsCheck.Passes(response.Headers, SerializedOrigin, CredentialsIncluded))
                 {
                     await response.DisposeAsync().ConfigureAwait(false);
@@ -529,7 +559,8 @@ public sealed partial class StarlingHttpClient
                 return !navigation ? "A script cannot make a navigation request."
                     : Current.IsHttp || Current.IsHttps || Current.IsBlob ? null
                     : Current.IsData && (request.Trigger is RequestTrigger.Host or RequestTrigger.HostWithoutActivation
-                        || request.Metadata.Destination is Csp.RequestDestination.IFrame or Csp.RequestDestination.Frame) ? null
+                        || request.Metadata.Destination is Csp.RequestDestination.IFrame or Csp.RequestDestination.Frame
+                            or Csp.RequestDestination.Object or Csp.RequestDestination.Embed) ? null
                     : $"The scheme '{Current.Scheme}' cannot be navigated to.";
             }
 
@@ -919,8 +950,12 @@ public sealed partial class StarlingHttpClient
                 {
                     if (body is not null)
                     {
-                        bytes = await ReadRemainingAsync(body, Array.MaxLength, ct).ConfigureAwait(false)
-                            ?? throw new IOException("The response body exceeds the maximum array length.");
+                        var read = await client.BufferBodyAsync(body, response.Headers, null, IntegrityBodyLimit, ct).ConfigureAwait(false);
+                        if (read.IsErr)
+                        {
+                            return Result<NetworkResponse, FetchFailure>.Err(read.Error);
+                        }
+                        bytes = read.Value;
                         body = OpenBufferedBody(bytes);
                     }
                 }
@@ -951,9 +986,11 @@ public sealed partial class StarlingHttpClient
             var clone = request with { ServiceWorker = null, Headers = _headers, Method = _method, Body = _body, Redirect = redirect };
             var run = new FetchRun(client, clone, keepBody, navigation)
             {
+                IntegrityBodyLimit = IntegrityBodyLimit,
                 _referrerPolicy = _referrerPolicy,
                 _tainting = _tainting,
                 _taintedOrigin = _taintedOrigin,
+                _timingFailed = _timingFailed,
                 _crossOriginRedirect = _crossOriginRedirect,
                 _firstFetchStart = _firstFetchStart,
                 _redirectEnd = _redirectEnd,
@@ -974,7 +1011,7 @@ public sealed partial class StarlingHttpClient
             {
                 var preload = NetworkRun(RequestRedirect.Manual, keepBody: false);
                 preload._headers.Set("Service-Worker-Navigation-Preload", value);
-                return preload.RunAsync(ct);
+                return preload.RunCoreAsync(ct);
             }
 
             var headers = _headers.Clone();
@@ -1000,7 +1037,7 @@ public sealed partial class StarlingHttpClient
             {
                 using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 var run = NetworkRun(request.Redirect, keepOpaqueBody);
-                var network = run.RunAsync(stop.Token);
+                var network = run.RunCoreAsync(stop.Token);
                 try
                 {
                     outcome = await race.SelectAsync(network, static result => result.IsOk
@@ -1083,7 +1120,7 @@ public sealed partial class StarlingHttpClient
                 await using var source = body;
                 try
                 {
-                    var bytes = source is null ? [] : await respond.ReadBodyAsync(Array.MaxLength, ct).ConfigureAwait(false);
+                    var bytes = source is null ? [] : await respond.ReadBodyAsync(IntegrityBodyLimit, ct).ConfigureAwait(false);
                     if (response.Type == ResponseType.Opaque || bytes is null || !Integrity.Matches(bytes, request.Integrity))
                     {
                         return Blocked("The response does not match the request's integrity metadata.");

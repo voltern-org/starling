@@ -96,30 +96,26 @@ public readonly record struct BorderImageWidthValue
     public double Resolve(double borderWidth, double areaSize, double sliceSize) => _kind switch
     {
         Kind.Number => Multiple * borderWidth,
-        Kind.Length => Length.Resolve(areaSize),
+        Kind.Length => Math.Max(0, Length.Resolve(areaSize)),
         _ => sliceSize,
     };
 
     public CssValue ToCssValue() => _kind switch
     {
         Kind.Number => new CssNumber(Multiple),
-        Kind.Length => CssBorderImage.LengthValue(Length),
+        Kind.Length => Length.ToCssValue(),
         _ => new CssKeyword("auto"),
     };
 
-    internal bool TryInterpolate(BorderImageWidthValue to, double progress, out BorderImageWidthValue result)
-    {
-        result = this;
-        if (_kind != to._kind || _kind == Kind.Auto)
-        {
-            return false;
-        }
+    internal bool SameKind(BorderImageWidthValue other) => _kind == other._kind;
 
-        result = _kind == Kind.Number
-            ? Number(CssBorderImage.Lerp(Multiple, to.Multiple, progress))
-            : LengthPercentage(CssBorderImage.Lerp(Length, to.Length, progress));
-        return true;
-    }
+    internal BorderImageWidthValue Combine(BorderImageWidthValue other, double? progress) => _kind switch
+    {
+        Kind.Number => Number(CssBorderImage.CombineNumber(Multiple, other.Multiple, progress)),
+        Kind.Length => LengthPercentage(CssNumericInterpolation.CombineLengthPercentage(
+            Length, other.Length, progress, signed: false)),
+        _ => Auto,
+    };
 }
 
 /// <summary>One <c>border-image-outset</c> value: a multiple of the border width or a length.</summary>
@@ -207,6 +203,54 @@ public static class CssBorderImage
 
         image = CssBackground.ParseImages(parts[0]) is [var only] ? only : BackgroundImage.None.Instance;
         return image is not BackgroundImage.None;
+    }
+
+    internal static CssValue ComputeSlice(CssValue value, CssResolutionContext context)
+    {
+        if (value is not CssValueList list)
+        {
+            return ComputePart(value, context);
+        }
+        CssValue[]? changed = null;
+        for (var i = 0; i < list.Values.Count; i++)
+        {
+            var next = ComputePart(list.Values[i], context);
+            if (!ReferenceEquals(list.Values[i], next))
+            {
+                (changed ??= [.. list.Values])[i] = next;
+            }
+        }
+        return changed is null ? value : new CssValueList(changed);
+
+        static CssValue ComputePart(CssValue part, CssResolutionContext context)
+        {
+            var computed = part is CssCalc ? CssCalcResolver.Resolve(part, context.WithNumericPercentages()) : part;
+            return computed switch
+            {
+                CssNumber { Value: < 0 } => new CssNumber(0),
+                CssPercentage { Value: < 0 } => new CssPercentage(0),
+                _ => computed,
+            };
+        }
+    }
+
+    private static bool SliceMember(CssValue value)
+        => value is CssNumber or CssPercentage or CssKeyword { Name: "fill" }
+            or CssCalc { Expression.Type: NumericType.Percentage or NumericType.Number };
+
+    // Validate the number and percentage positions without evaluating a
+    // calculation. Its result is clamped after substitution on each element.
+    private static bool ValidSlice(IReadOnlyList<CssValue> parts)
+    {
+        CssValue[]? checkedParts = null;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (parts[i] is CssCalc && SliceMember(parts[i]))
+            {
+                (checkedParts ??= [.. parts])[i] = new CssNumber(0);
+            }
+        }
+        return TryParseSlice(checkedParts ?? parts, out _);
     }
 
     /// <summary><c>[&lt;number [0,∞]&gt; | &lt;percentage [0,∞]&gt;]{1,4} &amp;&amp; fill?</c>.</summary>
@@ -368,16 +412,16 @@ public static class CssBorderImage
                 continue;
             }
 
-            if (slice is null && value is CssNumber or CssPercentage or CssKeyword { Name: "fill" })
+            if (slice is null && SliceMember(value))
             {
                 var end = i;
-                while (end < values.Count && values[end] is CssNumber or CssPercentage or CssKeyword { Name: "fill" })
+                while (end < values.Count && SliceMember(values[end]))
                 {
                     end++;
                 }
 
                 slice = Group(values, i, end);
-                if (!TryParseSlice(Parts(slice), out _))
+                if (!ValidSlice(Parts(slice)))
                 {
                     return false;
                 }
@@ -438,8 +482,9 @@ public static class CssBorderImage
     /// <summary>True when <paramref name="parts"/> is a valid value of the longhand <paramref name="property"/>.</summary>
     public static bool IsValid(Properties.PropertyId property, IReadOnlyList<CssValue> parts) => property switch
     {
-        Properties.PropertyId.BorderImageSource => TryParseSource(parts, out _),
-        Properties.PropertyId.BorderImageSlice => TryParseSlice(parts, out _),
+        Properties.PropertyId.BorderImageSource => parts is [var source] && CssBackground.IsImageChoice(source)
+            || TryParseSource(parts, out _),
+        Properties.PropertyId.BorderImageSlice => ValidSlice(parts),
         Properties.PropertyId.BorderImageWidth => TryParseWidth(ForValidation(parts), out _),
         Properties.PropertyId.BorderImageOutset => TryParseOutset(ForValidation(parts), out _),
         Properties.PropertyId.BorderImageRepeat => TryParseRepeat(parts, out _),
@@ -502,6 +547,18 @@ public static class CssBorderImage
 
     /// <summary>The slice <paramref name="progress"/> of the way from <paramref name="from"/>, or null when the pair only switches discretely.</summary>
     public static CssValue? InterpolateSlice(CssValue from, CssValue to, double progress)
+        => CombineSlice(from, to, progress);
+
+    /// <inheritdoc cref="InterpolateSlice"/>
+    public static CssValue? InterpolateWidth(CssValue from, CssValue to, double progress)
+        => CombineWidth(from, to, progress);
+
+    /// <inheritdoc cref="InterpolateSlice"/>
+    public static CssValue? InterpolateOutset(CssValue from, CssValue to, double progress)
+        => CombineOutset(from, to, progress);
+
+    // A null progress adds corresponding sides after expanding the shorthand.
+    internal static CssValue? CombineSlice(CssValue from, CssValue to, double? progress)
     {
         if (!TryParseSlice(Parts(from), out var a) || !TryParseSlice(Parts(to), out var b) || a.Fill != b.Fill
             || !SameKinds(a.Sides, b.Sides, static (x, y) => x.SameKind(y)))
@@ -510,24 +567,22 @@ public static class CssBorderImage
         }
 
         return ToCssValue(new BorderImageSlice(
-            Map(a.Sides, b.Sides, (x, y) => x.WithValue(Lerp(x.Value, y.Value, progress))),
+            Map(a.Sides, b.Sides, progress, static (x, y, t) => x.WithValue(CombineNumber(x.Value, y.Value, t))),
             a.Fill));
     }
 
-    /// <inheritdoc cref="InterpolateSlice"/>
-    public static CssValue? InterpolateWidth(CssValue from, CssValue to, double progress)
+    internal static CssValue? CombineWidth(CssValue from, CssValue to, double? progress)
     {
         if (!TryParseWidth(Parts(from), out var a) || !TryParseWidth(Parts(to), out var b)
-            || !SameKinds(a, b, static (x, y) => x.TryInterpolate(y, 0, out _)))
+            || !SameKinds(a, b, static (x, y) => x.SameKind(y)))
         {
             return null;
         }
 
-        return ToCssValue(Map(a, b, (x, y) => x.TryInterpolate(y, progress, out var r) ? r : x));
+        return ToCssValue(Map(a, b, progress, static (x, y, t) => x.Combine(y, t)));
     }
 
-    /// <inheritdoc cref="InterpolateSlice"/>
-    public static CssValue? InterpolateOutset(CssValue from, CssValue to, double progress)
+    internal static CssValue? CombineOutset(CssValue from, CssValue to, double? progress)
     {
         if (!TryParseOutset(Parts(from), out var a) || !TryParseOutset(Parts(to), out var b)
             || !SameKinds(a, b, static (x, y) => x.SameKind(y)))
@@ -535,38 +590,11 @@ public static class CssBorderImage
             return null;
         }
 
-        return ToCssValue(Map(a, b, (x, y) => x.WithValue(Lerp(x.Value, y.Value, progress))));
+        return ToCssValue(Map(a, b, progress, static (x, y, t) => x.WithValue(CombineNumber(x.Value, y.Value, t))));
     }
 
-    internal static double Lerp(double a, double b, double t) => a + ((b - a) * t);
-
-    internal static LinearLengthPercentage Lerp(LinearLengthPercentage a, LinearLengthPercentage b, double t)
-    {
-        if (a.Percent == 0 && b.Percent == 0)
-        {
-            return LinearLengthPercentage.Length(Lerp(a.Px, b.Px, t));
-        }
-
-        return a.Px == 0 && b.Px == 0
-            ? LinearLengthPercentage.Percentage(Lerp(a.Percent, b.Percent, t))
-            : LinearLengthPercentage.Sum(Lerp(a.Px, b.Px, t), Lerp(a.Percent, b.Percent, t));
-    }
-
-    internal static CssValue LengthValue(LinearLengthPercentage length)
-    {
-        if (length.Percent == 0)
-        {
-            return new CssLength(length.Px, CssLengthUnit.Px);
-        }
-
-        return length.Px == 0
-            ? new CssPercentage(length.Percent)
-            : new CssCalc(new CalcBinary(
-                CalcOperator.Add,
-                new CalcPercentage(length.Percent),
-                new CalcLength(length.Px, CssLengthUnit.Px),
-                NumericType.Length));
-    }
+    internal static double CombineNumber(double from, double to, double? progress)
+        => progress is { } t ? CssNumericInterpolation.Blend(from, to, t, 0, double.PositiveInfinity) : from + to;
 
     // ---- helpers -------------------------------------------------------------
 
@@ -580,6 +608,7 @@ public static class CssBorderImage
 
     private static bool IsImage(CssValue value)
         => value is CssUrl or CssGradient
+            || CssBackground.IsImageChoice(value)
             || (value is CssFunctionValue && CssBackground.ParseImages(value) is [not BackgroundImage.None]);
 
     private static bool IsSlash(CssValue value) => value is CssKeyword { Name: "/" };
@@ -634,7 +663,9 @@ public static class CssBorderImage
             return false;
         }
 
-        return (allowPercentage || length.Percent == 0) && length.Px >= 0 && length.Percent >= 0;
+        // The sign of a length-percentage sum can depend on the area.
+        return (allowPercentage || length.Percent == 0)
+            && ((allowPercentage && value is CssCalc) || (length.Px >= 0 && length.Percent >= 0));
     }
 
     private static BorderImageRepeatStyle? RepeatStyle(CssValue value) => value switch
@@ -695,9 +726,10 @@ public static class CssBorderImage
         where T : struct
         => same(a.Top, b.Top) && same(a.Right, b.Right) && same(a.Bottom, b.Bottom) && same(a.Left, b.Left);
 
-    private static BorderImageSides<T> Map<T>(BorderImageSides<T> a, BorderImageSides<T> b, Func<T, T, T> map)
+    private static BorderImageSides<T> Map<T>(BorderImageSides<T> a, BorderImageSides<T> b, double? progress, Func<T, T, double?, T> map)
         where T : struct
-        => new(map(a.Top, b.Top), map(a.Right, b.Right), map(a.Bottom, b.Bottom), map(a.Left, b.Left));
+        => new(map(a.Top, b.Top, progress), map(a.Right, b.Right, progress),
+            map(a.Bottom, b.Bottom, progress), map(a.Left, b.Left, progress));
 
     private static string Text(CssValue value)
     {

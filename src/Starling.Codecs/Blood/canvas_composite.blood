@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// Compositing and Blending 1 §§9–10. Each batch entry holds the
+// premultiplied source, premultiplied backdrop and clip coverage. Replace
+// the source tuple only. Operation numbers follow CanvasCompositeOperation.
+@export("starling_canvas_composite_f64")
+pub fn canvas_composite(mut values: [f64], operation: i32) -> i32 {
+    if operation < 0 || operation > 26 || values.len() == 0 || values.len() % 9 != 0 {
+        return 0
+    }
+    let i = 0u64
+    while i < values.len() {
+        if !gamut_unit(values[i + 3]) || !gamut_unit(values[i + 7]) || !gamut_unit(values[i + 8]) {
+            return 0
+        }
+        let j = 0u64
+        while j < 3 {
+            if !std.f64.is_finite(values[i + j]) || !std.f64.is_finite(values[i + 4 + j]) {
+                return 0
+            }
+            j += 1
+        }
+        i += 9
+    }
+
+    i = 0
+    while i < values.len() {
+        let sa = values[i + 3]
+        let da = values[i + 7]
+        let keep = values[i + 8]
+        if operation <= 10 || operation == 26 {
+            let fa = 1.0f64
+            let fb = 1.0f64
+            if operation == 0 { fb = 1.0 - sa }
+            if operation == 1 { fa = da; fb = 0.0 }
+            if operation == 2 { fa = 1.0 - da; fb = 0.0 }
+            if operation == 3 { fa = da; fb = 1.0 - sa }
+            if operation == 4 { fa = 1.0 - da }
+            if operation == 5 { fa = 0.0; fb = sa }
+            if operation == 6 { fa = 0.0; fb = 1.0 - sa }
+            if operation == 7 { fa = 1.0 - da; fb = sa }
+            if operation == 9 { fb = 0.0 }
+            if operation == 10 { fa = 1.0 - da; fb = 1.0 - sa }
+            // clear ignores both colors. The caller passes shape coverage
+            // together with the clip so a transparent shape can still erase.
+            if operation == 26 { fa = 0.0; fb = 0.0 }
+            let channel = 0u64
+            while channel < 4 {
+                let dest = values[i + 4 + channel]
+                let out = values[i + channel] * fa + dest * fb
+                if operation == 8 {
+                    out = std.f64.min(1.0, out)
+                }
+                values[i + channel] = canvas_clip(out, dest, keep)
+                channel += 1
+            }
+        } else {
+            let s = std.f64.max(0.000001, sa)
+            let d = std.f64.max(0.000001, da)
+            let mixed = color_blend(operation - 10,
+                gamut_clamp(values[i] / s), gamut_clamp(values[i + 1] / s), gamut_clamp(values[i + 2] / s),
+                gamut_clamp(values[i + 4] / d), gamut_clamp(values[i + 5] / d), gamut_clamp(values[i + 6] / d))
+            let channel = 0u64
+            while channel < 3 {
+                let b = if channel == 0 { mixed.0 } else if channel == 1 { mixed.1 } else { mixed.2 }
+                let dest = values[i + 4 + channel]
+                let out = values[i + channel] * (1.0 - da) + dest * (1.0 - sa) + b * sa * da
+                values[i + channel] = canvas_clip(out, dest, keep)
+                channel += 1
+            }
+            values[i + 3] = canvas_clip(sa + da - sa * da, da, keep)
+        }
+        i += 9
+    }
+    return 1
+}
+
+fn canvas_clip(value: f64, backdrop: f64, coverage: f64) -> f64 {
+    if coverage == 1.0 {
+        return value
+    }
+    return backdrop + (value - backdrop) * coverage
+}

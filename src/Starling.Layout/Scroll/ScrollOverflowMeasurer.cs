@@ -26,11 +26,9 @@ namespace Starling.Layout.Scroll;
 ///   unreachable in a left-to-right, top-to-bottom box and must not widen the scrolling area (CSSOM View
 ///   scrolling-area definition).</item>
 /// </list>
-/// <para>Block-end padding joins the scrollable overflow once content
-/// overflows past the content box's block end (Chromium and Firefox:
-/// <c>padding:10px</c> plus a 300px child in a 100px-tall scroller gives
-/// <c>scrollHeight</c> 320). The inline axis stays content-only, matching
-/// Chromium's block-container behavior.</para>
+/// <para>End padding goes around in-flow and floated content, including
+/// its end margins. A positioned box or a deeper descendant can extend
+/// the scrolling area farther with its own border edge.</para>
 /// <para>A <c>position: fixed</c> descendant anchored to the viewport contributes
 /// to no scrolling area. An out-of-flow descendant counts only in the
 /// scrolling areas of the boxes on its containing-block chain: its parents
@@ -150,7 +148,7 @@ internal static class ScrollOverflowMeasurer
         {
             var ox = style.Get(PropertyId.OverflowX);
             var oy = style.Get(PropertyId.OverflowY);
-            if (IsScrollKeyword(ox) || IsScrollKeyword(oy))
+            if (IsScrollKeyword(ox) || IsScrollKeyword(oy) || box.ScrollsInput)
             {
                 f |= ScrollBoxFlags.ScrollContainer | ScrollBoxFlags.ClipsOverflow;
             }
@@ -260,10 +258,17 @@ internal static class ScrollOverflowMeasurer
     private static void RecordRoot(
         Box.Box root, Size viewport, ScrollStateStore store, bool trustCaches, Compositor.TransformInputs transforms)
     {
-        double right = 0, bottom = 0;
+        var (reverseX, reverseY) = ReversedAxes(root, viewport: true);
+        double left = 0, top = 0, right = 0, bottom = 0;
         if ((Classify(root) & ScrollBoxFlags.FixedPosition) == 0)
         {
             var (r, b) = SubtreeExtent(root, cacheable: true, trustCaches, transforms);
+            if (reverseX || reverseY)
+            {
+                var (l, t) = ChildStart(root, transforms);
+                left = root.Frame.X + l;
+                top = root.Frame.Y + t;
+            }
 
             // Escapees still pending at the root belong to the initial
             // containing block, whose scrolling area is the document's.
@@ -273,6 +278,13 @@ internal static class ScrollOverflowMeasurer
                 List<Box.Box>? nested = null;
                 foreach (var escapee in pending)
                 {
+                    if (reverseX || reverseY)
+                    {
+                        var (x, y) = BoxCoordinates.LayoutOrigin(escapee);
+                        var (l, t) = ChildStart(escapee, transforms);
+                        left = Math.Min(left, x + l);
+                        top = Math.Min(top, y + t);
+                    }
                     AddEscapee(escapee, root, root.Border.Left + root.Padding.Left, root.Border.Top + root.Padding.Top,
                         cacheable: true, trustCaches, transforms, ref r, ref b, ref nested);
                 }
@@ -285,7 +297,8 @@ internal static class ScrollOverflowMeasurer
         }
         store.RecordRootGeometry(
             viewport.Width, viewport.Height,
-            Math.Max(viewport.Width, right), Math.Max(viewport.Height, bottom),
+            reverseX ? ScrollRange.Of(left, 0) : ScrollRange.Of(0, right - viewport.Width),
+            reverseY ? ScrollRange.Of(top, 0) : ScrollRange.Of(0, bottom - viewport.Height),
             root is BlockBox block ? block.OverflowPropagation.Overflow : default);
     }
 
@@ -297,6 +310,25 @@ internal static class ScrollOverflowMeasurer
     {
         var portW = Math.Max(0, box.Frame.Width - box.Border.Horizontal);
         var portH = Math.Max(0, box.Frame.Height - box.Border.Vertical);
+
+        // CSSOM View §6. The single-line editing area excludes inline padding. Its text,
+        // without the insertion caret, sets the scroll extent only in the inline axis.
+        if (box.ScrollsInput && box.TextControl is { } control)
+        {
+            var vertical = box.VerticalInput;
+            if (vertical)
+            {
+                portH = Math.Max(0, portH - box.Padding.Vertical);
+            }
+            else
+            {
+                portW = Math.Max(0, portW - box.Padding.Horizontal);
+            }
+            var range = InputTextGeometry.For(box, control).Range;
+            store.RecordGeometry(box.Element!, portW, portH, vertical ? ScrollRange.None : range,
+                vertical ? range : ScrollRange.None, ScrollbarAxes.None);
+            return;
+        }
 
         // Children frames are in the container's content-box space; the
         // overflow rect is measured from the padding-box origin, which is
@@ -310,15 +342,15 @@ internal static class ScrollOverflowMeasurer
             // An escapee whose containing block is outside the scroller is
             // not part of its scrolling area. SubtreeExtent passes it up.
             AddChild(box, child, cdx, cdy, cacheableInterior, trustCaches, transforms, ref right, ref bottom, ref outside);
-        }
 
-        // Block-end padding joins the scrollable overflow once content
-        // overflows past the content box's block end (Chromium: padding:10px
-        // + a 300px child in a 100px-tall scroller => scrollHeight 320). The
-        // inline axis stays content-only, matching Chromium block containers.
-        if (bottom > portH - box.Padding.Bottom)
-        {
-            bottom += box.Padding.Bottom;
+            // CSS Overflow 3 §2.2. Include enough padding for end alignment,
+            // without adding it a second time to descendant overflow.
+            if (child is not TextBox && !Block.BlockLayout.IsOutOfFlow(child.Style))
+            {
+                var end = BottomMargin(child);
+                right = Math.Max(right, child.Frame.Right + child.Margin.Right + box.Padding.Horizontal);
+                bottom = Math.Max(bottom, child.Frame.Bottom + end + box.Padding.Vertical);
+            }
         }
 
         // CSS Overflow 3 §2.2: the scrollable overflow rectangle always
@@ -334,6 +366,16 @@ internal static class ScrollOverflowMeasurer
             rangeY = reverseY ? ScrollRange.Of(top, 0) : rangeY;
         }
 
+        // A scroll container may still clip its other axis. No scroll offset
+        // can be applied to that axis, including through scrollTo().
+        if (box.Style?.Get(PropertyId.OverflowX) is CssKeyword { Name: "clip" })
+        {
+            rangeX = ScrollRange.None;
+        }
+        if (box.Style?.Get(PropertyId.OverflowY) is CssKeyword { Name: "clip" })
+        {
+            rangeY = ScrollRange.None;
+        }
         store.RecordGeometry(box.Element!, portW, portH, rangeX, rangeY, BarAxes(box));
     }
 
@@ -344,7 +386,7 @@ internal static class ScrollOverflowMeasurer
     /// The axes whose start side is the right or bottom edge. Flex reversal
     /// acts on the logical axes before they map to physical scroll offsets.
     /// </summary>
-    private static (bool X, bool Y) ReversedAxes(Box.Box box)
+    internal static (bool X, bool Y) ReversedAxes(Box.Box box, bool viewport = false)
     {
         if (box.Style is not { } style)
         {
@@ -354,7 +396,7 @@ internal static class ScrollOverflowMeasurer
         var mode = (style.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "horizontal-tb";
         var inline = (style.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }) ^ (mode == "sideways-lr");
         var block = mode is "vertical-rl" or "sideways-rl";
-        if (style.Get(PropertyId.Display) is CssKeyword { Name: "flex" or "inline-flex" })
+        if (!viewport && style.Get(PropertyId.Display) is CssKeyword { Name: "flex" or "inline-flex" })
         {
             var direction = (style.Get(PropertyId.FlexDirection) as CssKeyword)?.Name;
             var column = direction is "column" or "column-reverse";
@@ -386,9 +428,30 @@ internal static class ScrollOverflowMeasurer
             var (l, t) = ChildStart(child, transforms);
             left = Math.Min(left, box.Padding.Left + child.Frame.X + l);
             top = Math.Min(top, box.Padding.Top + child.Frame.Y + t);
+            if (child is not TextBox && !Block.BlockLayout.IsOutOfFlow(child.Style))
+            {
+                left = Math.Min(left, child.Frame.X - LeftMargin(box, child));
+                top = Math.Min(top, child.Frame.Y - child.Margin.Top);
+            }
         }
 
         return (left, top);
+    }
+
+    internal static double BottomMargin(Box.Box child)
+        => child.CollapsedMarginBottom == default ? child.Margin.Bottom : child.CollapsedMarginBottom.Collapsed;
+
+    internal static double LeftMargin(Box.Box box, Box.Box child)
+    {
+        var margin = child.Margin.Left;
+        if (margin < 0 && box.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" })
+        {
+            // Over-constrained RTL blocks absorb inline overflow in
+            // their used left margin. Count the declared margin here.
+            var basis = box.Frame.Width - box.Border.Horizontal - box.Padding.Horizontal;
+            margin = Block.BlockLayout.ResolveLength(child.Style, PropertyId.MarginLeft, basis) ?? 0;
+        }
+        return margin;
     }
 
     // The smallest left and top of a subtree relative to its frame origin,

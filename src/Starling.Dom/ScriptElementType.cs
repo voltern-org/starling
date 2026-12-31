@@ -47,21 +47,28 @@ public static class ScriptElementType
         }
 
         var type = script.GetAttribute("type");
-        if (type is null)
-        {
-            var language = script.GetAttribute("language");
-            if (string.IsNullOrEmpty(language))
-            {
-                return ScriptElementKind.Classic;
-            }
-
-            // The type string is "text/" followed by the language, unstripped.
-            return IsTextJavaScript(language) ? ScriptElementKind.Classic : ScriptElementKind.None;
-        }
-
-        if (type.Length == 0)
+        // SVG has no legacy language attribute. Only an absent HTML type
+        // falls back to the text/ subtype, with no whitespace stripping.
+        var attribute = type ?? (script.Namespace == Element.HtmlNamespace ? script.GetAttribute("language") : null);
+        if (string.IsNullOrEmpty(attribute))
         {
             return ScriptElementKind.Classic;
+        }
+
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.HtmlResourceType(attribute, mode: type is null ? 7 : 6) is { } kind)
+        {
+            return (ScriptElementKind)kind;
+        }
+#endif
+
+        if (!System.Text.Ascii.IsValid(attribute))
+        {
+            return ScriptElementKind.None;
+        }
+        if (type is null)
+        {
+            return IsTextJavaScript(attribute) ? ScriptElementKind.Classic : ScriptElementKind.None;
         }
 
         var typeString = type.AsSpan().Trim(AsciiWhitespace.AsSpan());
@@ -86,7 +93,7 @@ public static class ScriptElementType
     public static bool StopsAfterStart(Element script, ScriptElementKind kind)
     {
         ArgumentNullException.ThrowIfNull(script);
-        if (kind != ScriptElementKind.Classic)
+        if (kind != ScriptElementKind.Classic || script.Namespace != Element.HtmlNamespace)
         {
             return false;
         }

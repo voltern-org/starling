@@ -49,6 +49,13 @@ public static class NodeBindings
         PointerCaptureBindings.Install(realm);
         FormCollectionBindings.Install(realm);
         HtmlMembersBindings.Install(realm);
+
+        // HTML §4.10.5.1.17. The pinned Web IDL predates the switch attribute.
+        var input = new DeclarativeMembers(realm, "HTMLInputElement");
+        if (input.Interface("HTMLInputElement"))
+        {
+            input.Bool("switch", "switch");
+        }
     }
 
     // =====================================================================

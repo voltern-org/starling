@@ -44,36 +44,23 @@ internal static class PageNavigations
             return Result<PlannedPageLoad, string>.Err(refusal);
         }
 
+        var pending = request.PlanHistory(history);
         switch (request)
         {
             case DocumentNavigationRequest.Load load:
-                var pending = history.Fork();
-                var documentRequest = RequestOf(load);
-                _ = load.Replace ? pending.Replace(load.Url, documentRequest) : pending.Navigate(load.Url, documentRequest);
                 return Ok(pending, DocumentContent.Fetched.Instance, load.Initiator.UserActivation);
             case DocumentNavigationRequest.Reload reload:
-                return Ok(history.Fork(), DocumentContent.Fetched.Instance, reload.UserActivation);
+                return Ok(pending, DocumentContent.Fetched.Instance, reload.UserActivation);
             case DocumentNavigationRequest.Traverse traverse:
-                var target = history.Fork();
-                target.Go(traverse.Delta);
-                return Ok(target, DocumentContent.Fetched.Instance, traverse.UserActivation);
+                return Ok(pending, DocumentContent.Fetched.Instance, traverse.UserActivation);
             case DocumentNavigationRequest.JavaScriptResult result:
-                // HTML "evaluate a javascript: URL": the result replaces the entry, which keeps its request.
-                var replaced = history.Fork();
-                replaced.Replace(replaced.Reload(), replaced.CurrentEntry.Request);
-                return Ok(replaced, new DocumentContent.JavaScriptResult(result.Html, result.Creator), userActivation: false);
+                return Ok(pending, new DocumentContent.JavaScriptResult(result.Html, result.Creator), userActivation: false);
             default:
                 throw new InvalidOperationException($"Unknown navigation request {request}.");
         }
     }
 
-    internal static DocumentRequest.Page RequestOf(DocumentNavigationRequest.Load load) =>
-        new(load.Initiator.Origin, load.Initiator.Referrer, load.Initiator.ReferrerPolicy)
-        {
-            Post = load.Post is { } body ? new PostResource(body.Body, body.ContentType) : null,
-            Creator = load.Initiator.Creator,
-            Blob = load.Blob,
-        };
+    internal static DocumentRequest.Page RequestOf(DocumentNavigationRequest.Load load) => load.HistoryRequest();
 
     private static Result<PlannedPageLoad, string> Ok(SessionHistory pending, DocumentContent content, bool userActivation) =>
         Result<PlannedPageLoad, string>.Ok(new PlannedPageLoad(pending, content, userActivation));

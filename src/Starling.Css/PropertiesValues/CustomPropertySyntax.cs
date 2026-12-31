@@ -53,7 +53,13 @@ internal sealed class CustomPropertySyntax
 
     private readonly Component[] _alternatives;
 
-    private CustomPropertySyntax(Component[] alternatives) => _alternatives = alternatives;
+    private CustomPropertySyntax(Component[] alternatives)
+    {
+        _alternatives = alternatives;
+        IncludesLength = alternatives.Any(static option => option is DataTypeComponent { IsLength: true });
+    }
+
+    internal bool IncludesLength { get; }
 
     /// <summary>The syntax <c>*</c>, which any token sequence matches.</summary>
     public static CustomPropertySyntax Universal { get; } = new([]);
@@ -162,7 +168,17 @@ internal sealed class CustomPropertySyntax
             if (alternative.Matches(value))
             {
                 var text = alternative.Compute(value, context, baseUrl);
-                return new SourcedComponentValues(new CssParser(text).ParseComponentValueList(), text);
+                var values = new CssParser(text).ParseComponentValueList();
+                if (ArbitrarySubstitution.HasAttributeValue(value))
+                {
+                    var marked = new CssComponentValue[values.Count];
+                    for (var i = 0; i < marked.Length; i++)
+                    {
+                        marked[i] = values[i] with { AttributeTainted = true };
+                    }
+                    return new SourcedComponentValues(marked, text);
+                }
+                return new SourcedComponentValues(values, text);
             }
         }
 
@@ -272,11 +288,7 @@ internal sealed class CustomPropertySyntax
     }
 
     private static bool IsReservedIdent(string ident)
-        => ident.Equals("inherit", StringComparison.OrdinalIgnoreCase)
-            || ident.Equals("initial", StringComparison.OrdinalIgnoreCase)
-            || ident.Equals("unset", StringComparison.OrdinalIgnoreCase)
-            || ident.Equals("revert", StringComparison.OrdinalIgnoreCase)
-            || ident.Equals("revert-layer", StringComparison.OrdinalIgnoreCase)
+        => Properties.PropertyRegistry.IsCssWideKeyword(ident)
             || ident.Equals("default", StringComparison.OrdinalIgnoreCase);
 
     private enum Multiplier
@@ -418,6 +430,8 @@ internal sealed class CustomPropertySyntax
 
     private sealed class DataTypeComponent(DataType type, Multiplier multiplier) : Component(multiplier)
     {
+        internal bool IsLength => type is DataType.Length or DataType.LengthPercentage;
+
         protected override bool MatchesWhole(List<CssComponentValue> items)
             => type == DataType.TransformList
                 ? items.TrueForAll(item => IsType(DataType.TransformFunction, item))
@@ -442,7 +456,9 @@ internal sealed class CustomPropertySyntax
                 return Format(integer.Number);
             }
 
-            var resolved = CssCalcResolver.Resolve(CssValueParser.Parse([item]), context);
+            var value = CssValueParser.Parse([item]);
+            var resolved = CssCalcResolver.Resolve(value, type == DataType.Percentage && value is CssCalc
+                ? context.WithNumericPercentages() : context);
             return (type, resolved) switch
             {
                 (DataType.Length or DataType.LengthPercentage, CssLength length) => Format(Px(length, context)) + "px",
@@ -450,6 +466,7 @@ internal sealed class CustomPropertySyntax
                 (DataType.Integer, CssNumber number) => Format(Math.Round(number.Value, MidpointRounding.AwayFromZero)),
                 (DataType.Number, CssNumber number) => Format(number.Value),
                 (DataType.Percentage or DataType.LengthPercentage, CssPercentage percentage) => Format(percentage.Value) + "%",
+                (DataType.LengthPercentage, CssCalc calc) => NumericValues.ComputedSum(calc) ?? AsSpecified(item),
                 (DataType.Angle, CssAngle angle) => Format(angle.InDegrees) + "deg",
                 (DataType.Time, CssTime time) => Format(time.InSeconds) + "s",
                 (DataType.Resolution, CssResolution resolution) => Format(resolution.InDppx) + "dppx",
@@ -498,7 +515,7 @@ internal sealed class CustomPropertySyntax
             }
 
             return value is CssUrl url && Starling.Url.UrlParser.Parse(url.Value, baseUrl) is { IsOk: true } parsed
-                ? AsSpecified(new CssTokenValue(new CssToken(CssTokenType.Url, parsed.Value.ToString())))
+                ? ComputedStyle.ToCssText(new CssUrl(parsed.Value.ToString()))
                 : null;
         }
 
@@ -549,7 +566,8 @@ internal sealed class CustomPropertySyntax
                 DataType.Angle => value is CssAngle || IsCalc(value, NumericType.Angle),
                 DataType.Time => value is CssTime || IsCalc(value, NumericType.Time),
                 DataType.Resolution => value is CssResolution || IsCalc(value, NumericType.Resolution),
-                DataType.Color => value is CssColor or CssKeyword { Name: "currentcolor" },
+                DataType.Color => value is CssColor or CssKeyword { Name: "currentcolor" }
+                    || (value is CssFunctionValue { Name: "light-dark" } && Properties.PropertyGrammar.IsColor(item)),
                 DataType.Url => value is CssUrl,
                 DataType.Image => value is CssUrl || value is CssFunctionValue function && ImageFunctions.Contains(function.Name),
                 DataType.String => value is CssString,
@@ -567,6 +585,9 @@ internal sealed class CustomPropertySyntax
     /// resolutions in dppx.</summary>
     private static class NumericValues
     {
+        public static string? ComputedSum(CssCalc calc)
+            => TrySplit(calc, out var px, out var percent, out var parts) ? LengthPercentage(px, percent, parts) : null;
+
         public static string? Combine(DataType type, CssValue? a, CssValue? b, Func<double, double, double> combine)
         {
             switch (type)

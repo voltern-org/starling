@@ -6,7 +6,7 @@ public static class UaStyleSheet
 {
     public const string Source = """
         html, body, div, section, article, main, header, footer, nav, aside,
-        p, h1, h2, h3, h4, h5, h6, hgroup, blockquote, pre, address, figure, figcaption,
+        p, :heading, hgroup, blockquote, pre, address, figure, figcaption,
         listing, plaintext, xmp, search, dialog,
         ul, ol, menu, dir, li, dl, dt, dd, form, fieldset, legend {
           display: block;
@@ -17,8 +17,15 @@ public static class UaStyleSheet
         svg * { transform-origin: 0 0; }
         svg image { overflow: hidden; }
 
+        /* HTML §15.4.4. Size containment breaks the feedback loop between
+           an image's selected resource and its automatic source size. */
+        img:is([sizes="auto" i], [sizes^="auto," i]) {
+          contain: size !important;
+          contain-intrinsic-size: 300px 150px;
+        }
+
         /* WHATWG HTML §15.3.8 "Tables". */
-        table { display: table; box-sizing: border-box; border-spacing: 2px; text-indent: initial; }
+        table { display: table; box-sizing: border-box; border-spacing: 2px; border-collapse: separate; text-indent: initial; }
         caption { display: table-caption; text-align: center; }
         colgroup { display: table-column-group; }
         col { display: table-column; }
@@ -28,7 +35,11 @@ public static class UaStyleSheet
         table > tr { vertical-align: middle; }
         tr { display: table-row; vertical-align: inherit; }
         td, th { display: table-cell; vertical-align: inherit; padding: 1px; }
-        th { font-weight: bold; text-align: center; }
+        th { font-weight: bold; }
+        thead, tbody, tfoot, tr { border-color: inherit; }
+        colgroup[hidden], col[hidden], thead[hidden], tbody[hidden], tfoot[hidden], tr[hidden] {
+          visibility: collapse;
+        }
 
         /* HTML §15.3.1 hidden elements. */
         area, base, basefont, datalist, head, link, meta, noembed, noframes,
@@ -38,6 +49,28 @@ public static class UaStyleSheet
 
         /* CSS Shadow 1 §4.1.1: a slot generates no box of its own. */
         slot { display: contents; }
+
+        /* HTML §15.3.4, phrasing content. */
+        q::before { content: open-quote; }
+        q::after { content: close-quote; }
+
+        /* CSS Ruby 1, Appendix A.1. */
+        ruby { display: ruby; }
+        rbc { display: ruby-base-container; }
+        rtc { display: ruby-text-container; }
+        rb { display: ruby-base; white-space: nowrap; }
+        rt { display: ruby-text; }
+        ruby, rb, rt, rbc, rtc { unicode-bidi: isolate; }
+        rtc, rt {
+          font-variant-east-asian: ruby;
+          text-emphasis: none;
+          white-space: nowrap;
+          line-height: 1;
+        }
+        rtc, :not(rtc) > rt { font-size: 50%; }
+        rtc:lang(zh), rt:lang(zh) { ruby-align: center; }
+        rtc:lang(zh-TW), :not(rtc) > rt:lang(zh-TW),
+        rtc:lang(zh-Hanb), :not(rtc) > rt:lang(zh-Hanb) { font-size: 30%; }
 
         /* WHATWG HTML §15.3.1 "Hidden elements": when the scripting flag is
            enabled the UA sheet applies `noscript { display: none !important; }`.
@@ -52,7 +85,7 @@ public static class UaStyleSheet
            declarations, so author CSS such as `[hidden] { display: block }`
            still shows the element. until-found keeps the box and hides only
            its contents; embed keeps a zero-size inline box. */
-        [hidden]:not([hidden=until-found i]):not(embed) { display: none; }
+        [hidden]:not([hidden=until-found i]):not(embed, colgroup, col, thead, tbody, tfoot, tr) { display: none; }
         [hidden=until-found i]:not(embed) { content-visibility: hidden; }
         embed[hidden] { display: inline; height: 0px; width: 0px; }
 
@@ -98,6 +131,22 @@ public static class UaStyleSheet
           max-height: calc(100% - 6px - 2em);
         }
         ::backdrop { position: fixed; inset: 0; }
+        *|*:not(:root):fullscreen {
+          position: fixed !important;
+          inset: 0 !important;
+          margin: 0 !important;
+          box-sizing: border-box !important;
+          min-width: 0 !important;
+          min-height: 0 !important;
+          max-width: none !important;
+          max-height: none !important;
+          width: 100% !important;
+          height: 100% !important;
+          transform: none !important;
+          object-fit: contain;
+        }
+        iframe:fullscreen { border: none !important; padding: 0 !important; }
+        *|*:not(:root):fullscreen::backdrop { background: black; }
         dialog::backdrop { background: rgba(0, 0, 0, 0.1); }
         [popover]:popover-open:not(dialog)::backdrop { pointer-events: none !important; background-color: transparent; }
         [popover] {
@@ -112,33 +161,30 @@ public static class UaStyleSheet
           color: CanvasText;
           background-color: Canvas;
         }
-        h1 { display: block; font-size: 2em; margin: 0.67em 0; font-weight: 700; }
-        h2 { display: block; font-size: 1.5em; margin: 0.83em 0; font-weight: 700; }
-        h3 { display: block; font-size: 1.17em; margin: 1em 0; font-weight: 700; }
-        h4 { display: block; margin: 1.33em 0; font-weight: 700; }
-        h5 { display: block; font-size: 0.83em; margin: 1.67em 0; font-weight: 700; }
-        h6 { display: block; font-size: 0.67em; margin: 2.33em 0; font-weight: 700; }
+        /* HTML §15.3.6 uses the computed heading level for size and spacing. */
+        :heading { font-weight: 700; }
+        :heading(1) { font-size: 2em; margin-block: 0.67em; }
+        :heading(2) { font-size: 1.5em; margin-block: 0.83em; }
+        :heading(3) { font-size: 1.17em; margin-block: 1em; }
+        :heading(4) { font-size: 1em; margin-block: 1.33em; }
+        :heading(5) { font-size: 0.83em; margin-block: 1.67em; }
+        :heading(6, 7, 8, 9) { font-size: 0.67em; margin-block: 2.33em; }
         /* HTML §15.3.7 lists. list-style-type inherits, so setting it on the
            container reaches every <li> descendant. */
-        dir, dl, menu, ol, ul { margin-top: 1em; margin-bottom: 1em; }
-        :is(dir, dl, menu, ol, ul) :is(dir, dl, menu, ol, ul) { margin-top: 0px; margin-bottom: 0px; }
-        dd { margin-left: 40px; }
-        dir, menu, ol, ul { padding-left: 40px; }
+        dir, dl, menu, ol, ul { margin-block: 1em; }
+        :is(dir, dl, menu, ol, ul) :is(dir, dl, menu, ol, ul) { margin-block: 0px; }
+        dd { margin-inline-start: 40px; }
+        dir, menu, ol, ul { padding-inline-start: 40px; }
         ol { list-style-type: decimal; }
-        dir, menu, ol, ul { counter-reset: list-item; }
+        menu, ol, ul { counter-reset: list-item; }
         dir, menu, ul { list-style-type: disc; }
         :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: circle; }
         :is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: square; }
-        li { display: list-item; }
-        ol[type="1"], li[type="1"] { list-style-type: decimal; }
-        ol[type=a s], li[type=a s] { list-style-type: lower-alpha; }
-        ol[type=A s], li[type=A s] { list-style-type: upper-alpha; }
-        ol[type=i s], li[type=i s] { list-style-type: lower-roman; }
-        ol[type=I s], li[type=I s] { list-style-type: upper-roman; }
-        ul[type=none i], li[type=none i] { list-style-type: none; }
-        ul[type=disc i], li[type=disc i] { list-style-type: disc; }
-        ul[type=circle i], li[type=circle i] { list-style-type: circle; }
-        ul[type=square i], li[type=square i] { list-style-type: square; }
+        li { display: list-item; text-align: match-parent; }
+        /* CSS Lists 3 §3.1.1 isolates the marker from the item's text. */
+        ::marker, ::before::marker, ::after::marker {
+            unicode-bidi: isolate; text-transform: none; text-indent: initial; font-variant-numeric: tabular-nums;
+        }
         hr {
           display: block;
           margin: 0.5em 0;
@@ -147,8 +193,8 @@ public static class UaStyleSheet
           border-width: 1px 0 0 0;
         }
         /* HTML §15.3.4 phrasing content. */
-        :link { color: #0000ee; }
-        :visited { color: #551a8b; }
+        :link { color: LinkText; }
+        :visited { color: VisitedText; }
         :any-link { text-decoration: underline; cursor: pointer; }
         u, ins { text-decoration: underline; }
         s, strike, del { text-decoration: line-through; }
@@ -159,7 +205,7 @@ public static class UaStyleSheet
         sub { vertical-align: sub; }
         sup { vertical-align: super; }
         sub, sup { line-height: normal; font-size: smaller; }
-        mark { background: yellow; color: black; }
+        mark { background-color: Mark; color: MarkText; }
 
         /* HTML §15.3.13: <details>/<summary> defaults. Each is block-level, and
            a closed <details> renders only its <summary> child — every other
@@ -176,14 +222,37 @@ public static class UaStyleSheet
            as `<font color>`, as presentational hints. */
         center { display: block; text-align: center; }
         /* HTML §15.3.5 bidirectional text. */
-        [dir]:dir(ltr), bdi:dir(ltr) { direction: ltr; }
+        [dir]:dir(ltr), bdi:dir(ltr), input[type=tel i]:dir(ltr) { direction: ltr; }
         [dir]:dir(rtl), bdi:dir(rtl) { direction: rtl; }
-        bdi, output, [dir] { unicode-bidi: isolate; }
+        address, blockquote, center, div, figure, figcaption, footer, form, header, hr,
+        legend, listing, main, p, plaintext, pre, summary, xmp, article, aside,
+        :heading, hgroup, nav, search, section, table, caption, colgroup, col, thead,
+        tbody, tfoot, tr, td, th, dir, dd, dl, dt, menu, ol, ul, li, bdi, output,
+        [dir=ltr i], [dir=rtl i], [dir=auto i] { unicode-bidi: isolate; }
+        bdo, bdo[dir] { unicode-bidi: isolate-override; }
+        /* An absent or unknown input type is in the Text state. */
+        input[dir=auto i]:not([type=hidden i], [type=password i], [type=date i],
+            [type=month i], [type=week i], [type=time i], [type=datetime-local i],
+            [type=number i], [type=range i], [type=color i], [type=checkbox i],
+            [type=radio i], [type=file i], [type=submit i], [type=image i],
+            [type=reset i], [type=button i]),
+        textarea[dir=auto i], pre[dir=auto i] { unicode-bidi: plaintext; }
         font { display: inline; }
         nobr { white-space: nowrap; }
         /* A plaintext-only editing host keeps the line feeds that Enter inserts, as in Chrome. */
         [contenteditable="plaintext-only" i] { white-space: pre-wrap; }
         tt, code, kbd, samp { font-family: monospace; }
+        listing, plaintext, pre, xmp, tt, code, kbd, samp { text-autospace: no-autospace; }
+
+        /* HTML §15.5.14–15: the long dimension of each gauge follows its inline axis. */
+        meter, progress {
+          appearance: auto;
+          display: inline-block;
+          vertical-align: -0.2em;
+          block-size: 1em;
+        }
+        meter { inline-size: 5em; }
+        progress { inline-size: 10em; }
 
         /* Form controls. Real browsers render these as platform-native widgets;
            we approximate with CSS so an unstyled `<input>`/`<button>` shows up
@@ -192,12 +261,13 @@ public static class UaStyleSheet
           display: inline-block;
           font-family: sans-serif;
           font-size: 10pt;
-          color: black;
-          background-color: white;
+          color: FieldText;
+          background-color: Field;
           /* Chrome's edges. With appearance:auto the painter draws an inset
              or outset border as a 1px native frame. */
-          border: 2px inset #767676;
-          padding: 1px 2px;
+          border: 2px inset ButtonBorder;
+          padding-block: 1px;
+          padding-inline: 2px;
           margin: 0;
           appearance: auto;
         }
@@ -216,15 +286,28 @@ public static class UaStyleSheet
           overflow-clip-margin: 0 !important;
         }
         input[type=image i] { overflow-clip-margin: content-box !important; }
+        input[type=button i], input[type=reset i], input[type=submit i], input[type=file i],
+        input[type=date i], input[type=time i], input[type=month i], input[type=week i],
+        input[type=datetime-local i] { white-space: pre; }
         /* CSS Pseudo 4 §4.3 leaves the placeholder's look to the UA. Chrome's muted gray. */
         ::placeholder { color: #757575; }
+        button, input[type="submit"], input[type="button"], input[type="reset"], input[type="color"] {
+          color: ButtonText;
+          background-color: ButtonFace;
+        }
         button, input[type="submit"], input[type="button"], input[type="reset"] {
-          background-color: #efefef;
           border-style: outset;
-          padding: 1px 6px;
+          padding-block: 1px;
+          padding-inline: 6px;
           text-align: center;
         }
         input[type="hidden"] { display: none; }
+        input[type="image" i] {
+          border: none;
+          padding: 0;
+          background-color: transparent;
+          cursor: pointer;
+        }
         /* Chrome: range and file controls have no padding or border, a range
            has a 2px margin, and a color well is a 50x27 border box. */
         input[type="range"], input[type="file"] {
@@ -233,12 +316,13 @@ public static class UaStyleSheet
         }
         input[type="range"] { margin: 2px; }
         input[type="color"], input[type="checkbox"], input[type="radio"], select, textarea {
-          border: 1px solid #767676;
+          border: 1px solid ButtonBorder;
         }
         input[type="color"] {
-          width: 50px;
-          height: 27px;
-          padding: 1px 2px;
+          inline-size: 50px;
+          block-size: 27px;
+          padding-block: 1px;
+          padding-inline: 2px;
           box-sizing: border-box;
         }
 
@@ -259,6 +343,12 @@ public static class UaStyleSheet
           padding: 0;
         }
         input[type="radio"] { border-radius: 50%; }
+        input[type="checkbox"][switch] {
+          inline-size: 28px;
+          block-size: 16px;
+          border: none;
+          border-radius: 999px;
+        }
         /* Chrome's UA margins for the check controls. */
         input[type="checkbox"] { margin: 3px 3px 3px 4px; }
         input[type="radio"] { margin: 3px 3px 0 5px; }
@@ -278,8 +368,8 @@ public static class UaStyleSheet
         /* A drop-down select shows the label of its selected option, and the
            engine paints its picker. */
         select { padding: 1px 16px 1px 4px; }
-        option { display: none; }
-        select > option:first-child { display: inline; }
+        option { display: block; }
+        select selectedcontent > option:not(:checked) { display: none; }
 
         /* HTML §15.5.15 and Chrome: a list box shows its options and group
            labels as rows and scrolls them. The engine decides which selects
@@ -292,35 +382,17 @@ public static class UaStyleSheet
           user-select: none;
           vertical-align: text-bottom;
         }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option, select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup {
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup {
           display: block;
           line-height: normal;
+          font-weight: bolder;
         }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option {
-          padding: 0 2px 1px;
-          min-height: 1.2em;
-          white-space: nowrap;
-        }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup { font-weight: bolder; }
         select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup::before {
           content: attr(label);
           display: block;
           padding: 0 2px 1px;
           min-height: 1.2em;
         }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup > option {
-          padding-inline-start: 20px;
-          font-weight: normal;
-        }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option:checked {
-          background-color: rgb(200, 200, 200);
-          color: black;
-        }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])):focus option:checked {
-          background-color: rgb(30, 144, 255);
-          color: white;
-        }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option:disabled { color: rgb(109, 109, 109); }
 
         /* Muted disabled state. We don't track focus/active/checked yet, but
            the :disabled selector matches the HTML attribute today. */
@@ -332,4 +404,55 @@ public static class UaStyleSheet
         """;
 
     public static StyleSheet Parse() => CssParser.ParseStyleSheet(Source, StyleOrigin.UserAgent);
+
+    // HTML §15.3.8 conditions these two rules on the document type and
+    // the computed text alignment of the parent, respectively.
+    internal static StyleSheet ParseTableContext() => CssParser.ParseStyleSheet("""
+        :is(table, thead, tbody, tfoot, tr) > form { display: none !important; }
+        th { text-align: center; }
+        """, StyleOrigin.UserAgent);
+
+    // These rules only apply to members of the option list. In particular, copies
+    // in selectedcontent inherit the button's colors even when they are disabled.
+    internal static StyleSheet ParseListOption() => CssParser.ParseStyleSheet("""
+        option {
+          line-height: normal;
+          padding: 0 2px 1px;
+          min-height: 1.2em;
+          white-space: nowrap;
+        }
+        optgroup option {
+          padding-inline-start: 20px;
+          font-weight: normal;
+        }
+        option:checked { background-color: rgb(200, 200, 200); color: black; }
+        select:focus option:checked { background-color: rgb(30, 144, 255); color: white; }
+        option:disabled { color: rgb(109, 109, 109); }
+        """, StyleOrigin.UserAgent);
+
+    internal static StyleSheet ParseBaseOption() => CssParser.ParseStyleSheet("""
+        option {
+          display: flex;
+          align-items: center;
+          gap: 0.5em;
+          min-inline-size: 24px;
+          min-block-size: max(24px, 1lh);
+          padding-inline: 0.5em;
+          padding-block-end: 0;
+          white-space: nowrap;
+        }
+        optgroup option { font-weight: normal; }
+        option:enabled:hover { background-color: color-mix(in srgb, currentColor 10%, transparent); }
+        option:enabled:active { background-color: color-mix(in srgb, currentColor 20%, transparent); }
+        option:disabled { color: color-mix(in srgb, currentColor 50%, transparent); }
+        option::checkmark { content: '\2713' / ''; }
+        option:not(:checked)::checkmark { visibility: hidden; }
+        """, StyleOrigin.UserAgent);
+
+    internal static StyleSheet ParseQuirks() => CssParser.ParseStyleSheet("""
+        @namespace "http://www.w3.org/1999/xhtml";
+        li { list-style-position: inside; }
+        li :is(dir, menu, ol, ul) { list-style-position: outside; }
+        :is(dir, menu, ol, ul) :is(dir, menu, ol, ul, li) { list-style-position: unset; }
+        """, StyleOrigin.UserAgent);
 }

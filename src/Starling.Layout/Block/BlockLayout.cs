@@ -96,7 +96,8 @@ internal sealed partial class BlockLayout
     /// must establish the inline formatting context directly instead of trying
     /// to block-stack its text (which silently drops it).
     /// </summary>
-    internal double LayoutItem(Box.Box item, double containerWidth, double? containerHeight, Grid.SubgridTracks subgrid, bool measure = false, bool reuseHeight = false)
+    internal double LayoutItem(Box.Box item, double containerWidth, double? containerHeight, Grid.SubgridTracks subgrid,
+        bool measure = false, bool reuseHeight = false, double? gridProbeContainer = null)
     {
         if (item.Kind == BoxKind.AnonymousBlock)
         {
@@ -160,19 +161,19 @@ internal sealed partial class BlockLayout
         }
         else if (IsGridContainer(item.Style))
         {
-            var grid = new Starling.Layout.Grid.GridLayout(this, _viewport);
+            var grid = new Starling.Layout.Grid.GridLayout(this, _viewport, gridProbeContainer);
             content = grid.Layout(item, containerWidth, containerHeight, subgrid);
         }
         else if (Table.TableLayout.IsTable(item))
         {
-            content = Tables.Layout(item, containerWidth, measure);
+            content = Tables.Layout(item, containerWidth, containerHeight, measure);
         }
         else
         {
             content = LayoutChildren(item, containerWidth, containerHeight, measure, reuseHeight);
             if (!measure && containerHeight is { } itemHeight)
             {
-                CenterButtonContent(item, itemHeight, content);
+                AlignBlockContent(item, itemHeight, content);
             }
         }
 
@@ -181,7 +182,7 @@ internal sealed partial class BlockLayout
         content = IntrinsicSizes.ContainedHeight(item) ?? content;
         if (measure)
         {
-            item.ItemMeasureConstraint = subgrid.IsStandalone ? cs : null;
+            item.ItemMeasureConstraint = subgrid.IsStandalone && (gridProbeContainer is null || !IsGridContainer(item.Style)) ? cs : null;
             item.ItemMeasuredContent = content;
             item.LaidConstraint = null;
             // This measurement REWROTE the subtree's frames (e.g. the
@@ -252,10 +253,11 @@ internal sealed partial class BlockLayout
             return _inline.LayoutBlockTextarea(parent, containerWidth);
         }
 
-        // HTML §15.5.13: a blockified range control keeps its track height.
+        // Intrinsic probes need the track width even though a slider has no text run.
         if (parent is not InlineBox && Inline.InlineLayout.IsRangeInput(parent.Element))
         {
-            return Inline.InlineLayout.RangeTrackHeight;
+            parent.TextControlWidth = _inline.InputContentWidth(parent);
+            return Inline.InlineLayout.RangeTrackHeight(parent);
         }
 
         if (parent.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" } mode)
@@ -282,6 +284,7 @@ internal sealed partial class BlockLayout
         int first = 0, int end = int.MaxValue, List<Box.Box>? children = null)
     {
         children ??= parent.Children;
+        using var group = measure ? null : _inline.OpenTextGroup(parent);
         var flow = new BlockFlow(CollapsesTopMarginWithChildren(parent));
         var isRoot = outer is null || !IsBlockFlowWithoutFormattingContext(parent);
         var floats = isRoot ? new FloatSpace(new FloatContext(containerWidth), 0, 0) : outer!.Value;
@@ -411,12 +414,17 @@ internal sealed partial class BlockLayout
         /// A <paramref name="borderTop"/> from clearance or from float
         /// avoidance sets its top border edge, and the margins above it no
         /// longer adjoin its own (CSS 2.2 §8.3.1, §9.5.2).</summary>
-        public void Place(Box.Box child, double width, double height, double? borderTop = null)
+        public void Place(Box.Box child, double width, double height, double? borderTop = null, double? containerWidth = null)
         {
+            var x = child.Margin.Left;
+            if (containerWidth is { } available && available != width + child.Margin.Horizontal)
+            {
+                x += BlockJustification.For(child).Offset(child, available, width + child.Margin.Horizontal, vertical: false);
+            }
             if (borderTop is { } top)
             {
                 Flush();
-                child.Frame = new Rect(child.Margin.Left, top, width, height);
+                child.Frame = new Rect(x, top, width, height);
                 Y = top + height;
                 Pending = child.CollapsedMarginBottom;
                 return;
@@ -428,14 +436,14 @@ internal sealed partial class BlockLayout
                 // a bottom border, below the margins before it and its top
                 // margin. Floats inside it are placed from there.
                 Pending = Pending.Append(child.CollapsedMarginTop);
-                child.Frame = new Rect(child.Margin.Left, PendingY, width, 0);
+                child.Frame = new Rect(x, PendingY, width, 0);
                 Pending = Pending.Append(child.CollapsedMarginBottom);
                 return;
             }
 
             Pending = Pending.Append(child.CollapsedMarginTop);
             Flush();
-            child.Frame = new Rect(child.Margin.Left, Y, width, height);
+            child.Frame = new Rect(x, Y, width, height);
             Y += height;
             Pending = child.CollapsedMarginBottom;
         }
@@ -485,7 +493,7 @@ internal sealed partial class BlockLayout
     /// flow-root, a contained or query container, a multi-column container,
     /// or a form control or table part.
     /// </summary>
-    private static bool IsBlockFlowWithoutFormattingContext(Box.Box box)
+    internal static bool IsBlockFlowWithoutFormattingContext(Box.Box box)
     {
         if (box is not BlockBox || box.Kind == BoxKind.AnonymousBlock || box.Element is not { } element
             || box.Style is not { } style || box.Parent is not { } parent
@@ -501,7 +509,8 @@ internal sealed partial class BlockLayout
             return false;
         }
 
-        return style.Get(PropertyId.OverflowX) is CssKeyword { Name: "visible" or "clip" }
+        return style.Get(PropertyId.AlignContent) is CssKeyword { Name: "normal" }
+            && style.Get(PropertyId.OverflowX) is CssKeyword { Name: "visible" or "clip" }
             && style.Get(PropertyId.OverflowY) is CssKeyword { Name: "visible" or "clip" }
             && style.Get(PropertyId.ContainerType) is CssKeyword { Name: "normal" or "scroll-state" }
             && style.Get(PropertyId.ColumnCount) is CssKeyword { Name: "auto" }
@@ -555,7 +564,7 @@ internal sealed partial class BlockLayout
             : null;
     }
 
-    private double? FloatFitContentWidth(Box.Box child, double containerWidth)
+    private double? AutoFitContentWidth(Box.Box child, double containerWidth)
     {
         if (HasExplicitWidth(child.Style) || child is ImageBox || Inline.InlineLayout.IsSingleLineInput(child.Element))
         {
@@ -586,20 +595,32 @@ internal sealed partial class BlockLayout
             return;
         }
 
-        var explicitHeight = ClampedHeight(child, containerHeight);
-        // An auto-width float shrinks to fit (CSS 2.1 §10.3.5); an
-        // inline-size-contained one has its empty fit-content width
-        // (css-contain-2 §3.2). Replaced boxes and text fields keep their
-        // intrinsic widths.
-        var width = ContentWidth(child, containerWidth, TransferredWidth(child, explicitHeight) ?? IntrinsicSizes.ContainedWidth(child) ?? FloatFitContentWidth(child, containerWidth));
-        var height = LayoutAtWidth(child, width, explicitHeight, containerHeight, measure: false, reuseHeight: false, floats: null);
-        child.Frame = new Rect(0, 0, width + child.Padding.Horizontal + child.Border.Horizontal, height);
+        LayoutShrinkToFitBox(child, containerWidth, containerHeight);
 
         // Floats have no reuse key — this re-laid the box wholesale, so the
         // scroll-extent caches up the chain are stale (and a float scroller
         // owes a re-measure). Children laid above go through the stamped
         // seams and report themselves.
         NoteRelaid(child);
+    }
+
+    // Auto-width floats and atomic inlines shrink to fit (CSS 2.2 §10.3.5, §10.3.9).
+    // A size-contained box contributes as if empty (css-contain-2 §3.2).
+    internal void LayoutShrinkToFitBox(Box.Box child, double containerWidth, double? containerHeight)
+    {
+        var explicitHeight = ClampedHeight(child, containerHeight)
+            ?? OrthogonalInlineSize(child, containerWidth, containerHeight);
+        var orthogonal = explicitHeight is { } inlineSize
+            && child.Parent?.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "horizontal-tb" }
+            && child.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" }
+            && child.Style.Get(PropertyId.Width) is CssKeyword { Name: "auto" }
+            && !IsFlexContainer(child.Style) && !IsGridContainer(child.Style) && !Table.TableLayout.IsTable(child)
+            ? LayoutVerticalItem(child, inlineSize, null, containerWidth, measure: true) : (double?)null;
+        var preferred = TransferredWidth(child, explicitHeight) ?? IntrinsicSizes.ContainedWidth(child)
+            ?? orthogonal ?? AutoFitContentWidth(child, containerWidth);
+        var width = ContentWidth(child, containerWidth, preferred);
+        var height = LayoutAtWidth(child, width, explicitHeight, containerHeight, measure: false, reuseHeight: false, floats: null);
+        child.Frame = new Rect(0, 0, width + child.Padding.Horizontal + child.Border.Horizontal, height);
     }
 
     /// <summary>
@@ -730,13 +751,13 @@ internal sealed partial class BlockLayout
         if (_incremental && measure && reuseHeight && reusable && !child.SubtreeDirty
             && child.LaidConstraintMeasure == cs && child.Kind != BoxKind.AnonymousBlock)
         {
-            flow.Place(child, child.Frame.Width, child.MeasuredHeight);
+            flow.Place(child, child.Frame.Width, child.MeasuredHeight, containerWidth: AlignmentWidth(containerWidth, measure));
             child.RelShiftValid = false; // fresh natural frame — see NoteRelaid
             ForgetFinalLayouts(child);
             return;
         }
 
-        if (_incremental && !measure && reusable && !child.SubtreeDirty && child.LaidConstraint == cs)
+        if (_incremental && !measure && reusable && !_inline.HasTextGroup && !child.SubtreeDirty && child.LaidConstraint == cs)
         {
             if (child.Kind == BoxKind.AnonymousBlock)
             {
@@ -744,7 +765,7 @@ internal sealed partial class BlockLayout
                 return;
             }
 
-            flow.Place(child, child.Frame.Width, child.Frame.Height);
+            flow.Place(child, child.Frame.Width, child.Frame.Height, containerWidth: containerWidth);
             // This is a NATURAL stack position: a relative/sticky child reused
             // in place must re-derive its shift from it, even when it lands
             // exactly on the previous pass's shifted frame (see NoteRelaid).
@@ -805,13 +826,14 @@ internal sealed partial class BlockLayout
         if (child is ImageBox image)
         {
             var (imageWidth, imageHeight) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight);
-            ResolveHorizontalMargins(image, containerWidth, imageWidth);
+            var alignmentWidth = AlignmentWidth(containerWidth, measure);
+            ResolveHorizontalMargins(image, alignmentWidth, imageWidth);
             SetCollapsedMargins(image, separatesBottom: true);
             flow.Place(
                 image,
                 imageWidth + image.Padding.Horizontal + image.Border.Horizontal,
                 imageHeight + image.Padding.Vertical + image.Border.Vertical,
-                borderTop);
+                borderTop, alignmentWidth);
             child.TouchesFloats = besideFloats;
             Stamp(image, cs, measure);
             return;
@@ -858,17 +880,30 @@ internal sealed partial class BlockLayout
         // Height first: a definite height plus a preferred aspect ratio can
         // transfer into an auto width (css-sizing-4 §5), so the width
         // resolution below needs it.
-        var explicitHeight = ClampedHeight(child, containerHeight);
+        var explicitHeight = ClampedHeight(child, containerHeight)
+            ?? OrthogonalInlineSize(child, containerWidth, containerHeight);
         var preferredWidth = TransferredWidth(child, explicitHeight);
+        var justification = BlockJustification.For(child);
+        if (justification.Position == "stretch" && child.Style?.Get(PropertyId.Width) is CssKeyword { Name: "auto" })
+        {
+            preferredWidth = Math.Max(0, containerWidth - child.Margin.Horizontal - child.Border.Horizontal - child.Padding.Horizontal);
+        }
         if (preferredWidth is null && explicitHeight is { } inlineSize
             && child.Parent?.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "horizontal-tb" }
             && child.Style?.Get(PropertyId.Width) is CssKeyword { Name: "auto" }
             && child.Style.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" }
-            && !IsGridContainer(child.Style) && !IsFlexContainer(child.Style) && !Table.TableLayout.IsTable(child))
+            && !IsGridContainer(child.Style) && !Table.TableLayout.IsTable(child))
         {
             // In horizontal block flow the orthogonal child's auto width is its
             // content-based block size. Resolve margins in the parent's axes below.
-            preferredWidth = LayoutVerticalItem(child, inlineSize, null, containerWidth, measure: true);
+            preferredWidth = IsFlexContainer(child.Style)
+                ? new Flex.FlexLayout(this, _viewport).OrthogonalWidth(child, inlineSize)
+                : LayoutVerticalItem(child, inlineSize, null, containerWidth, measure: true);
+        }
+
+        if (justification.FitAuto && preferredWidth is null && !IntrinsicSizes.IsProbe(containerWidth))
+        {
+            preferredWidth = AutoFitContentWidth(child, containerWidth);
         }
 
         // Keep the min-content probe narrow enough to expose every wrap.
@@ -876,15 +911,16 @@ internal sealed partial class BlockLayout
         var width = measure && containerWidth == 0 && preferredWidth is null
             && child.Style?.Get(PropertyId.Width) is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" or "stretch" } }
             ? 0 : ContentWidth(child, containerWidth, preferredWidth);
-        ResolveHorizontalMargins(child, containerWidth, width);
+        var alignmentWidth = AlignmentWidth(containerWidth, measure);
+        ResolveHorizontalMargins(child, alignmentWidth, width);
         var height = LayoutAtWidth(child, width, explicitHeight, containerHeight, measure, reuseHeight, floats);
-        flow.Place(child, width + child.Padding.Horizontal + child.Border.Horizontal, height, borderTop);
+        flow.Place(child, width + child.Padding.Horizontal + child.Border.Horizontal, height, borderTop, alignmentWidth);
     }
 
     /// <summary>The outside marker of list item <paramref name="box"/>, its
     /// first child or the first child of its first anonymous block, with
     /// that parent's content origin in the item's content box.</summary>
-    private static (MarkerBox Marker, double ParentX, double ParentY)? OutsideMarker(Box.Box box)
+    internal static (MarkerBox Marker, double ParentX, double ParentY)? OutsideMarker(Box.Box box)
     {
         if (box.Children.Count == 0)
         {
@@ -913,7 +949,7 @@ internal sealed partial class BlockLayout
         var childContentHeight = LayoutContents(child, width, explicitHeight, measure, reuseHeight, floats);
         if (OutsideMarker(child) is var (marker, parentX, parentY))
         {
-            childContentHeight = Math.Max(childContentHeight, _inline.PlaceOutsideMarker(child, marker, parentX, parentY));
+            childContentHeight = Math.Max(childContentHeight, _inline.PlaceOutsideMarker(child, marker, parentX, parentY, width));
         }
 
         // The specified table height is a minimum for its rows (CSS 2.2 §17.5.3).
@@ -924,7 +960,7 @@ internal sealed partial class BlockLayout
         var resolvedHeight = explicitHeight ?? AutoHeight(child, width, containerHeight, ref childContentHeight, measure, reuseHeight);
         if (!measure)
         {
-            CenterButtonContent(child, resolvedHeight, childContentHeight);
+            AlignBlockContent(child, resolvedHeight, childContentHeight, containerHeight);
         }
         // A min-height or max-height that changed the height separates the
         // last child's bottom margin from the box's (CSS 2.2 §8.3.1), so that
@@ -952,6 +988,7 @@ internal sealed partial class BlockLayout
         var context = floats.Context;
         var explicitHeight = child is ImageBox ? null : ClampedHeight(child, containerHeight);
         var transferredWidth = TransferredWidth(child, explicitHeight);
+        var justification = BlockJustification.For(child);
         var rtl = child.Parent?.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
         var leftAuto = IsAutoMargin(child.Style, PropertyId.MarginLeft);
         var rightAuto = IsAutoMargin(child.Style, PropertyId.MarginRight);
@@ -995,7 +1032,12 @@ internal sealed partial class BlockLayout
             }
             else
             {
-                content = ContentWidth(child, containerWidth, transferredWidth, available);
+                var preferred = transferredWidth;
+                if (justification.FitAuto && preferred is null && !HasExplicitWidth(child.Style))
+                {
+                    preferred = FitContentWidth(child, available, containerWidth);
+                }
+                content = ContentWidth(child, containerWidth, preferred, available);
                 height = 0;
             }
 
@@ -1003,6 +1045,8 @@ internal sealed partial class BlockLayout
             var footprint = Table.TableLayout.IsTable(child) ? Tables.WidthIncludingCaptions(child, content) : width;
             var slack = right - left - footprint;
             x = slack > 0 && leftAuto && rightAuto ? left + slack / 2
+                : justification.Active && !(slack > 0 && (leftAuto || rightAuto))
+                    ? left + justification.Offset(child, right - left, footprint, vertical: false)
                 : rtl || (slack > 0 && leftAuto) ? right - footprint
                 : left;
 
@@ -1127,13 +1171,17 @@ internal sealed partial class BlockLayout
         box.ItemLaidConstraint = null;
     }
 
+    // Intrinsic probes measure the contribution before alignment. An RTL
+    // offset in a zero-width probe would move that contribution off the left.
+    private static double? AlignmentWidth(double width, bool measure)
+        => measure && (width == 0 || IntrinsicSizes.IsProbe(width)) ? null : width;
+
     /// <summary>Resolves normal-flow horizontal margins after sizing the border
     /// box. Auto margins share positive space. An over-constrained box keeps
     /// the containing block's start margin (CSS 2.2 §10.3.3).</summary>
-    private static void ResolveHorizontalMargins(Box.Box child, double containerWidth, double usedWidth)
+    private static void ResolveHorizontalMargins(Box.Box child, double? alignmentWidth, double usedWidth)
     {
-        // An intrinsic width probe has no free space to distribute.
-        if (IntrinsicSizes.IsProbe(containerWidth))
+        if (alignmentWidth is not { } containerWidth)
         {
             return;
         }
@@ -1159,7 +1207,8 @@ internal sealed partial class BlockLayout
 
         // BlockFlow places the border box from the physical left. In RTL the
         // physical right margin governs placement, including negative slack.
-        if (child.Parent?.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" })
+        if (child.Parent?.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }
+            && !BlockJustification.For(child).Active)
         {
             child.Margin = margin with { Left = margin.Left + slack };
         }
@@ -1197,7 +1246,9 @@ internal sealed partial class BlockLayout
         }
 
         return k.Name.Equals("grid", StringComparison.OrdinalIgnoreCase)
-            || k.Name.Equals("inline-grid", StringComparison.OrdinalIgnoreCase);
+            || k.Name.Equals("inline-grid", StringComparison.OrdinalIgnoreCase)
+            || k.Name.Equals("grid-lanes", StringComparison.OrdinalIgnoreCase)
+            || k.Name.Equals("inline-grid-lanes", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool HasExplicitWidth(ComputedStyle? style)
@@ -1279,6 +1330,13 @@ internal sealed partial class BlockLayout
         {
             tentative = tw;
         }
+        else if (box.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-lr" or "vertical-rl" or "sideways-lr" or "sideways-rl" }
+            && box.Parent?.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "horizontal-tb" }
+            && IntrinsicSizes.ContainedWidth(box) is { } contained)
+        {
+            // An orthogonal child's block size comes from its content.
+            tentative = contained;
+        }
         else if (box is not InlineBox && Inline.InlineLayout.IsSingleLineInput(box.Element))
         {
             // A blockified text field or button-type input keeps its intrinsic
@@ -1289,13 +1347,20 @@ internal sealed partial class BlockLayout
         }
         else if (box is not InlineBox && Inline.InlineLayout.IsRangeInput(box.Element))
         {
-            // HTML §15.5.13: a blockified range control keeps its track width.
+            // HTML §15.5.8: a blockified range control keeps its track width.
             tentative = _inline.InputContentWidth(box);
         }
         else if (box is not InlineBox && Inline.InlineLayout.IsTextarea(box.Element))
         {
             // HTML §15.5.16: a blockified textarea keeps its cols width.
             tentative = _inline.TextareaContentWidth(box);
+        }
+        else if (box is not InlineBox && box.GeneratedFor is null
+            && box.Element is { LocalName: "select", Namespace: Starling.Dom.Element.HtmlNamespace })
+        {
+            // HTML §15.5.15. A block-level select keeps its intrinsic
+            // inline size, including any size containment override.
+            tentative = MaxContentWidth(box, containerWidth);
         }
         else if (box is not InlineBox && box.Element is { LocalName: "button", Namespace: Starling.Dom.Element.HtmlNamespace })
         {
@@ -1405,7 +1470,7 @@ internal sealed partial class BlockLayout
                 resolved = ApplySize(box, size, width, IntrinsicSizes.PercentageBasis(containerWidth), horizontal: true);
                 return true;
             case CssKeyword { Name: "min-content" }:
-                resolved = MinContentWidth(box);
+                resolved = MinContentWidth(box, containerWidth);
                 return true;
             case CssKeyword { Name: "max-content" }:
                 resolved = MaxContentWidth(box, containerWidth);
@@ -1441,14 +1506,14 @@ internal sealed partial class BlockLayout
     /// width so every soft-wrap opportunity breaks; the widest unbreakable run
     /// (longest word, widest replaced box) remains. Cached per box per pass.
     /// </summary>
-    internal double MinContentWidth(Box.Box box)
+    internal double MinContentWidth(Box.Box box, double containerWidth = IntrinsicSizes.ProbeWidth)
     {
         if (IntrinsicSizes.ContainedWidth(box) is { } contained)
         {
             return contained;
         }
 
-        if (!box.SubtreeDirty && box.CachedMinContentWidth is { } cached)
+        if (!box.SubtreeDirty && box.CachedMinContentWidth is { } cached && !Grid.GridLayout.DependsOnProbeContainer(box))
         {
             return cached;
         }
@@ -1468,7 +1533,7 @@ internal sealed partial class BlockLayout
         }
         else
         {
-            LayoutItem(box, 0d, null, subgrid: default, measure: true);
+            LayoutItem(box, 0d, null, subgrid: default, measure: true, gridProbeContainer: containerWidth);
             min = IntrinsicSizes.ContentExtent(box);
         }
 
@@ -1501,7 +1566,7 @@ internal sealed partial class BlockLayout
             return Tables.ContentWidths(box).Max;
         }
 
-        if (!box.SubtreeDirty && box.CachedMaxContentWidth is { } cached)
+        if (!box.SubtreeDirty && box.CachedMaxContentWidth is { } cached && !Grid.GridLayout.DependsOnProbeContainer(box))
         {
             return cached;
         }
@@ -1512,7 +1577,7 @@ internal sealed partial class BlockLayout
             return columns;
         }
 
-        LayoutItem(box, IntrinsicSizes.ProbeWidth, null, subgrid: default, measure: true);
+        LayoutItem(box, IntrinsicSizes.ProbeWidth, null, subgrid: default, measure: true, gridProbeContainer: containerWidth);
         var max = IntrinsicSizes.ContentExtent(box, maxContent: true);
         box.CachedMaxContentWidth = max;
         return max;
@@ -1523,11 +1588,51 @@ internal sealed partial class BlockLayout
     /// min-content and max-content — shrink-to-fit with the caller's stretch
     /// size in place of the available space.
     /// </summary>
-    internal double FitContentWidth(Box.Box box, double stretch, double containerWidth)
+    internal double FitContentWidth(Box.Box box, double stretch, double containerWidth, double? definiteHeight = null)
     {
-        var min = MinContentWidth(box);
+        var min = MinContentWidth(box, containerWidth);
         var max = MaxContentWidth(box, containerWidth);
+        if (!IsFlexContainer(box.Style) && !IsGridContainer(box.Style) && !Table.TableLayout.IsTable(box)
+            && IntrinsicSizes.ContainedWidth(box) is null)
+        {
+            foreach (var child in box.Children)
+            {
+                if (child is not BlockBox || child.Kind == BoxKind.AnonymousBlock || IsOutOfFlow(child.Style))
+                {
+                    continue;
+                }
+                var floor = IntrinsicInlineFloor(child, definiteHeight, vertical: false);
+                if (floor > 0)
+                {
+                    var extent = floor + child.Border.Horizontal + child.Padding.Horizontal + child.Margin.Horizontal;
+                    min = Math.Max(min, extent);
+                    max = Math.Max(max, extent);
+                }
+            }
+        }
         return Math.Min(max, Math.Max(min, stretch));
+    }
+
+    // A cyclic percentage is indefinite during an intrinsic probe.
+    // A definite size on the other axis can still transfer through a ratio.
+    private double IntrinsicInlineFloor(Box.Box child, double? blockSize, bool vertical)
+    {
+        var min = vertical ? PropertyId.MinHeight : PropertyId.MinWidth;
+        var inline = vertical ? PropertyId.Height : PropertyId.Width;
+        var block = vertical ? PropertyId.Width : PropertyId.Height;
+        var floor = ContentBoxSize(child, ResolveLength(child.Style, min, null, _viewport), !vertical) ?? 0;
+        if (child.Style?.Get(inline) is (CssPercentage or CssKeyword { Name: "auto" })
+            && IntrinsicSizes.TryGetPreferredRatio(child.Style, out var ratio)
+            && ContentBoxSize(child, ResolveLength(child.Style, block, blockSize, _viewport, allowAuto: true), vertical) is { } definite)
+        {
+            var transferred = vertical
+                ? IntrinsicSizes.RatioContentHeight(child, definite, ratio)
+                : IntrinsicSizes.RatioContentWidth(child, definite, ratio);
+            var max = vertical ? PropertyId.MaxHeight : PropertyId.MaxWidth;
+            var limit = ContentBoxSize(child, ResolveMaxLength(child.Style, max, null, _viewport), !vertical);
+            floor = Math.Max(floor, Math.Min(transferred, limit ?? double.PositiveInfinity));
+        }
+        return floor;
     }
 
     /// <summary>
@@ -1535,9 +1640,9 @@ internal sealed partial class BlockLayout
     /// is definite, and the box has a preferred aspect ratio, the tentative
     /// width is height × ratio (min/max-width then clamp it as usual).
     /// </summary>
-    private static double? TransferredWidth(Box.Box child, double? explicitHeight)
+    private static double? TransferredWidth(Box.Box child, double? explicitHeight, bool cyclic = false)
     {
-        if (explicitHeight is not { } h || HasExplicitWidth(child.Style))
+        if (explicitHeight is not { } h || (!cyclic && HasExplicitWidth(child.Style)))
         {
             return null;
         }
@@ -1569,7 +1674,7 @@ internal sealed partial class BlockLayout
 
         if (Table.TableLayout.IsTable(box))
         {
-            return Tables.Layout(box, width, measure);
+            return Tables.Layout(box, width, height, measure);
         }
 
         return LayoutChildren(box, width, height, measure, reuseHeight, floats);
@@ -1637,7 +1742,7 @@ internal sealed partial class BlockLayout
     /// <paramref name="containerHeight"/>; without one the minimum is 0 and
     /// the maximum is none.
     /// </summary>
-    private double ClampHeight(Box.Box box, double height, double? containerHeight)
+    internal double ClampHeight(Box.Box box, double height, double? containerHeight)
     {
         if (box.Style is not { } style)
         {
@@ -1714,32 +1819,46 @@ internal sealed partial class BlockLayout
         return transferred;
     }
 
-    /// <summary>
-    /// HTML §15.5.13 button layout: a <c>&lt;button&gt;</c> that is not a flex
-    /// or grid container lays its content out in an anonymous button content
-    /// box, centered in the block axis when it is shorter than the button's
-    /// content box. A flex or grid button keeps the author's alignment, and
-    /// content taller than the box stays at the top. A block-level one-line
-    /// <c>&lt;input&gt;</c> centers its text line the same way (HTML §15.5.15),
-    /// as the inline formatting context does for an inline-level one. Shifts
-    /// the in-flow content laid out at <paramref name="usedHeight"/> by half
-    /// the slack.
-    /// </summary>
-    internal static void CenterButtonContent(Box.Box box, double contentHeight, double usedHeight)
+    /// <summary>CSS Box Alignment 3 §5.1.1 treats the full in-flow contents,
+    /// including contained floats, as a single alignment subject.</summary>
+    internal static void AlignBlockContent(Box.Box box, double contentHeight, double usedHeight, double? containerHeight = null)
     {
-        var dy = (contentHeight - usedHeight) / 2d;
-        var centers = box.Element is { LocalName: "button", Namespace: Starling.Dom.Element.HtmlNamespace }
-            || (box.Element is { LocalName: "select", Namespace: Starling.Dom.Element.HtmlNamespace } select && !Starling.Dom.HtmlFormControls.IsListBox(select))
-            || (box is not InlineBox && Inline.InlineLayout.IsSingleLineInput(box.Element));
-        if (dy <= 0
-            || !centers
-            || IsFlexContainer(box.Style)
-            || IsGridContainer(box.Style))
+        if (contentHeight == usedHeight || box.Style is not { } style)
         {
             return;
         }
 
-        ShiftContent(box, dy);
+        var alignment = style.Get(PropertyId.AlignContent);
+        // HTML §15.5.13–15.5.15. Controls center their anonymous content
+        // by default. Their flex and grid formatting contexts align themselves.
+        var centers = box.Element is { LocalName: "button", Namespace: Starling.Dom.Element.HtmlNamespace }
+            || (box.Element is { LocalName: "select", Namespace: Starling.Dom.Element.HtmlNamespace } select && !Starling.Dom.HtmlFormControls.IsListBox(select))
+            || (box is not InlineBox && Inline.InlineLayout.IsSingleLineInput(box.Element));
+        if ((!centers && alignment is CssKeyword { Name: "normal" })
+            || IsFlexContainer(style) || IsGridContainer(style) || Table.TableLayout.IsTable(box)
+            || style.Get(PropertyId.Display) is CssKeyword { Name: "table-cell" or "ruby" or "block ruby"
+                or "ruby-base" or "ruby-text" or "ruby-base-container" or "ruby-text-container" }
+            || style.Get(PropertyId.WritingMode) is not CssKeyword { Name: "horizontal-tb" })
+        {
+            return;
+        }
+
+        // A block split across columns has no single alignment container.
+        // Keep its contents at the start of the fragmented flow.
+        if (containerHeight is { } limit && contentHeight + box.Border.Vertical + box.Padding.Vertical > limit
+            && box.Parent?.Style is { } parent && !SpansColumns(box)
+            && style.Get(PropertyId.BreakInside) is CssKeyword { Name: "auto" }
+            && (parent.Get(PropertyId.ColumnCount) is CssNumber
+                || parent.Get(PropertyId.ColumnWidth) is not CssKeyword { Name: "auto" }))
+        {
+            return;
+        }
+
+        var dy = BlockAlignment.Offset(alignment, contentHeight, usedHeight, centers);
+        if (dy != 0)
+        {
+            ShiftContent(box, dy);
+        }
     }
 
     /// <summary>Moves the in-flow content laid out in <paramref name="parent"/>
@@ -1758,8 +1877,10 @@ internal sealed partial class BlockLayout
                     }
                     break;
                 case { } oof when IsOutOfFlow(oof.Style):
+                    oof.StaticY += dy;
                     break;
-                case InlineBox span when span.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }:
+                case InlineBox span when span.Style?.Get(PropertyId.Display) is CssKeyword textDisplay
+                    && (textDisplay.Name == "inline" || CssDisplay.IsInlineListItem(textDisplay.Name)):
                     // A non-atomic span's content shares this formatting
                     // context's coordinates.
                     span.Frame = span.Frame with { Y = span.Frame.Y + dy };
@@ -1830,7 +1951,7 @@ internal sealed partial class BlockLayout
         }
 
         var styleValue = style.Get(styleId);
-        if (styleValue is CssKeyword k && k.Name == "none")
+        if (styleValue is CssKeyword { Name: "none" or "hidden" })
         {
             return 0;
         }

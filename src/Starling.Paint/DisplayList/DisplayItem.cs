@@ -198,13 +198,23 @@ public abstract record BackgroundTileImage
     }
 
     /// <summary>A decoded raster image.</summary>
-    public sealed record Raster(DecodedImage Source) : BackgroundTileImage;
+    public sealed record Raster(DecodedImage Source) : BackgroundTileImage
+    {
+        /// <summary>Interpolation for the tile after fitting and slicing.</summary>
+        public ImageRendering Rendering { get; init; }
+    }
 
     /// <summary>A vector image, drawn at the tile's device size.</summary>
     public sealed record Vector(VectorImage Source) : BackgroundTileImage;
 
     /// <summary>A CSS <c>&lt;gradient&gt;</c> (CSS Images 3 §3) drawn into the tile box.</summary>
     public sealed record Gradient(CssGradient Value) : BackgroundTileImage;
+
+    public sealed record Solid(CssColor Color) : BackgroundTileImage;
+
+    public readonly record struct Part(BackgroundTileImage Image, double Weight);
+
+    public sealed record CrossFade(IReadOnlyList<Part> Parts) : BackgroundTileImage;
 }
 
 /// <summary>Where background tiles sit on both axes, in page CSS px.</summary>
@@ -419,17 +429,21 @@ public enum TextDecorationStyleKind
     Wavy,
 }
 
+internal enum UnderlinePosition
+{
+    Auto,
+    FromFont,
+    Under,
+    Over,
+}
+
 /// <summary>
 /// Paints one or more decoration lines (underline / overline / line-through)
 /// across a single text run (CSS Text Decoration 3 §2). The run is described by
 /// its left edge <see cref="X"/>, <see cref="Width"/>, the glyph
 /// baseline <see cref="BaselineY"/>, and the <see cref="FontSize"/> so
-/// the backend can resolve exact vertical positions from real font metrics
-/// (ascender / x-height / underline position). <see cref="Thickness"/> is
-/// the resolved line thickness in CSS px (<c>auto</c> already resolved by the
-/// builder), and <see cref="UnderlineOffset"/> is the extra
-/// <c>text-underline-offset</c> in px (0 when <c>auto</c>). The font identity is
-/// carried so the backend resolves the same face the glyphs used.
+/// the backend can resolve vertical positions from font metrics.
+/// A zero <see cref="Thickness"/> selects the font's underline thickness.
 /// </summary>
 public sealed record DrawTextDecoration : DisplayItem
 {
@@ -451,16 +465,29 @@ public sealed record DrawTextDecoration : DisplayItem
 
     public required double UnderlineOffset { get; init; }
 
+    internal bool AutomaticOffset { get; init; }
+
+    internal UnderlinePosition Position { get; init; }
+
+    internal DrawText? Ink { get; init; }
+
+    internal bool SkipIdeographicInk { get; init; }
+
+    internal Rect InkBounds
+    {
+        get
+        {
+            var reach = FontSize + Math.Abs(UnderlineOffset) + 3 * Math.Max(1, Thickness);
+            return new Rect(X, BaselineY - reach, Width, 2 * reach);
+        }
+    }
+
     public required FontSpec Font { get; init; }
 }
 
 /// <summary>
-/// Paints a single <c>text-shadow</c> layer beneath a glyph run (CSS Text
-/// Decoration 3 §5): the same <see cref="Text"/> drawn at
-/// (<see cref="X"/>+OffsetX, <see cref="BaselineY"/>+OffsetY) in
-/// <see cref="Color"/>, blurred by <see cref="Blur"/> px. The builder
-/// emits one of these per layer, back-to-front, before the foreground
-/// <see cref="DrawText"/>.
+/// One layer of <c>text-shadow</c> (CSS Text Decoration 4 §5).
+/// Outer shadows precede text and decorations. Inset shadows follow them.
 /// </summary>
 public sealed record DrawTextShadow : DisplayItem
 {
@@ -479,6 +506,32 @@ public sealed record DrawTextShadow : DisplayItem
     public required double OffsetY { get; init; }
 
     public required double Blur { get; init; }
+
+    public double Spread { get; init; }
+
+    public bool Inset { get; init; }
+
+    internal IReadOnlyList<DrawTextDecoration> Decorations { get; init; } = [];
+
+    internal Rect InkBounds(double width)
+    {
+        double left = X, right = X + width, top = BaselineY - FontSize, bottom = BaselineY + FontSize * .3;
+        foreach (var item in Decorations)
+        {
+            var line = item.InkBounds;
+            left = Math.Min(left, line.X);
+            right = Math.Max(right, line.Right);
+            top = Math.Min(top, line.Y);
+            bottom = Math.Max(bottom, line.Bottom);
+        }
+        if (Inset)
+        {
+            return new Rect(left, top, right - left, bottom - top);
+        }
+        var padding = Spread + Blur;
+        return new Rect(left + OffsetX - padding, top + OffsetY - padding,
+            right - left + 2 * padding, bottom - top + 2 * padding);
+    }
 
     public required FontSpec Font { get; init; }
 

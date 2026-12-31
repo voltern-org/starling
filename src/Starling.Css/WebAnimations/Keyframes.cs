@@ -74,12 +74,6 @@ public sealed class KeyframeProperty
             var longhands = new List<KeyframeLonghand>();
             foreach (var parsed in PropertyRegistry.Parse(declarations[0]))
             {
-                if (parsed.Value is CssKeyword { Name: "inherit" or "revert" or "revert-layer" }
-                    || parsed.Value is CssKeyword { Name: "initial" or "unset" } && !Interpolator.IsSize(parsed.Id))
-                {
-                    continue;
-                }
-
                 longhands.Add(new KeyframeLonghand(parsed.Id, parsed.Value));
             }
 

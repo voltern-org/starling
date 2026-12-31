@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
+using System.Runtime.InteropServices;
 using Starling.Common.Canvas;
+using Starling.Html.Canvas;
 using Starling.Common.Image;
 
 namespace Starling.Paint.Canvas;
@@ -9,7 +12,7 @@ internal abstract class CanvasSampler
 {
     /// <summary>The sampler for <paramref name="paint"/> under
     /// <paramref name="transform"/>, or null when the paint draws nothing.</summary>
-    public static CanvasSampler? Create(CanvasPaint paint, CanvasMatrix transform, CanvasImageFilter filter)
+    public static CanvasSampler? Create(CanvasPaint paint, CanvasMatrix transform, CanvasImageFilter filter, RgbPixelFormat format = default)
     {
         if (paint is CanvasSolidPaint solid)
         {
@@ -27,7 +30,7 @@ internal abstract class CanvasSampler
             CanvasRadialGradientPaint radial => radial.X0 == radial.X1 && radial.Y0 == radial.Y1 && radial.R0 == radial.R1 ? null : new RadialSampler(radial, inverse),
             CanvasConicGradientPaint conic => new ConicSampler(conic, inverse),
             CanvasPatternPaint pattern => transform.Multiply(pattern.Transform).Invert() is { } toTile
-                ? new ImageSampler(pattern.Image.BorrowPixels(), toTile, 0, 0, pattern.Image.Width, pattern.Image.Height, pattern.RepeatX, pattern.RepeatY, filter, transparentOutside: true)
+                ? new ImageSampler(pattern.Image.BorrowPixels(), toTile, 0, 0, pattern.Image.Width, pattern.Image.Height, pattern.RepeatX, pattern.RepeatY, filter, transparentOutside: true, format)
                 : null,
             _ => null,
         };
@@ -40,9 +43,9 @@ internal abstract class CanvasSampler
     private static void Premultiply(CanvasColor c, out float r, out float g, out float b, out float a)
     {
         a = (float)Math.Clamp(c.Alpha, 0, 1);
-        r = c.R / 255f * a;
-        g = c.G / 255f * a;
-        b = c.B / 255f * a;
+        r = c.Red * a;
+        g = c.Green * a;
+        b = c.Blue * a;
     }
 
     private sealed class SolidSampler : CanvasSampler
@@ -97,15 +100,13 @@ internal abstract class CanvasSampler
             var from = stops[last];
             var to = stops[last + 1];
             var f = (t - from.Offset) / (to.Offset - from.Offset);
-            var mixed = new CanvasColor(
-                Mix(from.Color.R, to.Color.R, f),
-                Mix(from.Color.G, to.Color.G, f),
-                Mix(from.Color.B, to.Color.B, f),
-                from.Color.Alpha + (to.Color.Alpha - from.Color.Alpha) * f);
-            Premultiply(mixed, out r, out g, out b, out a);
+            a = (float)(from.Color.Alpha + (to.Color.Alpha - from.Color.Alpha) * f);
+            r = Mix(from.Color.Red, to.Color.Red, f) * a;
+            g = Mix(from.Color.Green, to.Color.Green, f) * a;
+            b = Mix(from.Color.Blue, to.Color.Blue, f) * a;
         }
 
-        private static byte Mix(byte a, byte b, double f) => (byte)Math.Clamp(Math.Round(a + (b - a) * f), 0, 255);
+        private static float Mix(float a, float b, double f) => (float)(a + (b - a) * f);
     }
 
     private sealed class LinearSampler(CanvasLinearGradientPaint paint, CanvasMatrix toUser) : GradientSampler(paint.Stops, toUser)
@@ -202,17 +203,49 @@ internal abstract class CanvasSampler
     /// the others it is transparent when <paramref name="transparentOutside"/>
     /// is set and extends the edge texels otherwise.</summary>
     internal sealed class ImageSampler(DecodedImage.BorrowedPixels image, CanvasMatrix toImage, double sx, double sy, double sw, double sh, bool repeatX, bool repeatY,
-        CanvasImageFilter filter, bool transparentOutside)
+        CanvasImageFilter filter, bool transparentOutside, RgbPixelFormat format = default)
         : CanvasSampler, IDisposable
     {
-        private readonly ReadOnlyMemory<byte> _pixels = image.Pixels;
+        private readonly ReadOnlyMemory<byte> _pixels = format == default ? image.Pixels : image.SourcePixels;
+        private readonly RgbPixelFormat _source = format == default ? default : image.SourceFormat;
+        private byte[]? _converted;
+        private int _evenRow = -1;
+        private int _oddRow = -1;
         private readonly int _width = image.Width;
         private readonly int _left = (int)Math.Floor(sx);
         private readonly int _top = (int)Math.Floor(sy);
         private readonly int _right = Math.Min(image.Width, (int)Math.Ceiling(sx + sw)) - 1;
         private readonly int _bottom = Math.Min(image.Height, (int)Math.Ceiling(sy + sh)) - 1;
 
-        public void Dispose() => image.Dispose();
+        public void Dispose()
+        {
+            if (_converted is { } rows)
+            {
+                _converted = null;
+                ArrayPool<byte>.Shared.Return(rows);
+            }
+
+            image.Dispose();
+        }
+
+        // Bilinear sampling revisits the same two rows for adjacent pixels.
+        // Keep the temporary conversion bounded even for very large images.
+        private ReadOnlySpan<byte> ConvertedRow(int y)
+        {
+            int stride = _width * format.BytesPerPixel;
+            _converted ??= ArrayPool<byte>.Shared.Rent(2 * stride);
+            bool even = (y & 1) == 0;
+            ref int current = ref (even ? ref _evenRow : ref _oddRow);
+            var row = _converted.AsSpan(even ? 0 : stride, stride);
+            if (y != current)
+            {
+                int input = _width * _source.BytesPerPixel;
+                CanvasColors.ConvertPixels(_pixels.Span.Slice(y * input, input), _source, row, format);
+                current = y;
+            }
+
+            return row;
+        }
 
         public override void Sample(double x, double y, out float r, out float g, out float b, out float a)
         {
@@ -225,7 +258,9 @@ internal abstract class CanvasSampler
 
             if (filter == CanvasImageFilter.Nearest)
             {
-                Texel((int)Math.Floor(ix), (int)Math.Floor(iy), out r, out g, out b, out a);
+                // Centers are at n + 0.5. At an exact source boundary,
+                // choose the earlier texel even under a reflected transform.
+                Texel((int)(Math.Ceiling(ix) - 1), (int)(Math.Ceiling(iy) - 1), out r, out g, out b, out a);
                 return;
             }
 
@@ -251,8 +286,19 @@ internal abstract class CanvasSampler
         {
             x = Wrap(x, _left, _right, repeatX);
             y = Wrap(y, _top, _bottom, repeatY);
-            var o = (y * _width + x) * 4;
-            var px = _pixels.Span;
+            bool convert = _source != format;
+            var o = (convert ? x : y * _width + x) * 4;
+            var px = convert ? ConvertedRow(y) : _pixels.Span;
+            if (format.Float16)
+            {
+                var half = MemoryMarshal.Cast<byte, Half>(px);
+                a = Math.Clamp((float)half[o + 3], 0, 1);
+                r = (float)half[o] * a;
+                g = (float)half[o + 1] * a;
+                b = (float)half[o + 2] * a;
+                return;
+            }
+
             a = px[o + 3] / 255f;
             r = px[o] / 255f * a;
             g = px[o + 1] / 255f * a;

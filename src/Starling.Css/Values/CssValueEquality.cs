@@ -25,6 +25,8 @@ internal static class CssValueEquality
         {
             case (CssValueList la, CssValueList lb):
                 return AllDeepEqual(la.Values, lb.Values);
+            case (CssPositionOption pa, CssPositionOption pb):
+                return pa.Name == pb.Name && pa.Tactics.Span.SequenceEqual(pb.Tactics.Span) && DeepEquals(pa.Area, pb.Area);
             case (CssFunctionValue fa, CssFunctionValue fb):
                 return string.Equals(fa.Name, fb.Name, StringComparison.Ordinal)
                     && AllDeepEqual(fa.Arguments, fb.Arguments);

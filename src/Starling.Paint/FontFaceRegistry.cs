@@ -16,7 +16,10 @@ namespace Starling.Paint;
 /// ranges, <c>unicode-range</c> (null covers every code point) and
 /// <c>font-display</c>. An <c>auto</c> range is read from the font data.
 /// </summary>
-public sealed record WebFontFace(string Family, DeclaredFontFaceTraits Traits, UnicodeRangeSet? UnicodeRange, FontDisplay Display);
+public sealed record WebFontFace(string Family, DeclaredFontFaceTraits Traits, UnicodeRangeSet? UnicodeRange, FontDisplay Display)
+{
+    public FontFaceSettings Settings { get; init; }
+}
 
 /// <summary>
 /// Per-document registry of <c>@font-face</c>-declared typefaces. The
@@ -325,7 +328,10 @@ public sealed partial class FontFaceRegistry : IDisposable
                 continue;
             }
 
-            var descriptors = new WebFontFace(family, DeclaredFontFaceTraits.Of(face.Traits), face.UnicodeRange.Length == 0 ? null : face.UnicodeRanges, FontFaceParser.ParseDisplay(face.Display));
+            var descriptors = new WebFontFace(family, DeclaredFontFaceTraits.Of(face.Traits), face.UnicodeRange.Length == 0 ? null : face.UnicodeRanges, FontFaceParser.ParseDisplay(face.Display))
+            {
+                Settings = FontFaceSettings.From(face),
+            };
             wanted[face] = _scriptFaces.TryGetValue(face, out var current)
                 && current.Face.Descriptors == descriptors
                 && current.Face.Data is FetchedFont currentFont
@@ -379,7 +385,7 @@ public sealed partial class FontFaceRegistry : IDisposable
     private sealed record DecodedFont(FontFamily Family, FontFaceTraits Traits)
     {
         public FetchedFont Face(WebFontFace descriptors) => new(this,
-            FontFaceHandle.FromFamily(descriptors.Traits.Resolve(Traits), descriptors.UnicodeRange, Family));
+            FontFaceHandle.FromFamily(descriptors.Traits.Resolve(Traits), descriptors.UnicodeRange, Family, descriptors.Settings));
     }
 
     /// <summary>
@@ -401,7 +407,9 @@ public sealed partial class FontFaceRegistry : IDisposable
             return false;
         }
 
-        Register(family, new RegisteredFace(face, new InstalledFont(path, FontFaceHandle.FromFile(face.Traits.Resolve(OwnTraits(File.ReadAllBytes(path))), face.UnicodeRange, path)), Owner: null));
+        var traits = face.Traits.Resolve(OwnTraits(File.ReadAllBytes(path)));
+        var handle = FontFaceHandle.FromFile(traits, face.UnicodeRange, path, face.Settings);
+        Register(family, new RegisteredFace(face, new InstalledFont(path, handle), Owner: null));
         return true;
     }
 

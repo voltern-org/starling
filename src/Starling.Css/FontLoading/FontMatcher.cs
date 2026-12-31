@@ -7,6 +7,16 @@ namespace Starling.Css.FontLoading;
 /// <summary>Builds a <see cref="FontSelection"/> from computed CSS values.</summary>
 public static class ComputedFontSelection
 {
+    private static readonly CssPercentage s_normalWidth = new(100);
+
+    internal static CssValue ComputeWidth(CssValue value) => value switch
+    {
+        CssKeyword { Name: "normal" } => s_normalWidth,
+        CssKeyword keyword when StretchKeywordPercent(keyword.Name) is { } width => new CssPercentage(width),
+        CssPercentage { Value: < 0 or double.NaN } negative => new CssPercentage(FontAdjustment.ClampSelection(negative.Value, weight: false)),
+        _ => value,
+    };
+
     /// <summary>
     /// The selection the computed <c>font-weight</c>, <c>font-stretch</c> and
     /// <c>font-style</c> values ask for. A missing or unrecognised value
@@ -30,6 +40,13 @@ public static class ComputedFontSelection
             _ => FontStyleRequest.Normal,
         };
         return new FontSelection(w, width, slope);
+    }
+
+    /// <summary>Returns a canonical CSS generic family keyword, or null for a family name.</summary>
+    public static string? GenericFamilyKeyword(string name)
+    {
+        var keyword = AsciiCase.Lowercase(name);
+        return Properties.FontFamilyValueParser.IsGenericFamilyKeyword(keyword) ? keyword : null;
     }
 
     /// <summary>The percentage a <c>font-stretch</c> keyword stands for

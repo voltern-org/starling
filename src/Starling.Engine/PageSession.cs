@@ -1055,7 +1055,7 @@ public sealed partial class PageSession : IAsyncDisposable
             return kept.Title;
         }
 
-        var title = document.DescendantElements().FirstOrDefault(e => e.LocalName == "title")?.TextContent;
+        var title = HtmlDocumentMembers.ReadTitle(document);
         _title = (document, document.MutationVersion, title);
         return title;
     }
@@ -1120,7 +1120,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private void Relayout()
     {
         var old = RequirePage();
-        old.Style.MediaContext = _options.MediaFor(old.Style.MediaContext);
+        old.Style.MediaContext = _options.MediaFor(old.Style.MediaContext).ForDocument(old.Document);
         old.Document.Fonts.Media = old.Style.MediaContext;
         old.Style.InteractionContext = InteractionContext(old.Document, old.Style.InteractionContext?.HoveredElement);
         _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: false);
@@ -1246,10 +1246,20 @@ public sealed partial class PageSession : IAsyncDisposable
     // refused navigation keeps the page and logs a console warning.
     private async Task<bool> FollowPageNavigationsAsync(CancellationToken ct)
     {
-        var followed = false;
+        var followed = _page?.Scripting?.RunFormNavigationTasks() == true;
+        if (followed)
+        {
+            RelayoutIfNeeded();
+        }
         for (var count = 0; _scriptNavigation is { } request; count++)
         {
             _scriptNavigation = null;
+            if (request.IsCanceled)
+            {
+                request.Complete(null);
+                continue;
+            }
+
             followed = true;
             if (count == MaxPageNavigationsPerCall)
             {

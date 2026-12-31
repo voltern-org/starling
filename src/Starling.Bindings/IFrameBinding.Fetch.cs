@@ -89,13 +89,14 @@ public static partial class IFrameBinding
 
     // Built on the event loop: the fetch runs on a worker, which must not read the realm.
     // [Fetch] the request takes a copy of the container's policies when it starts.
-    private static FetchClient? FrameClient(JsRealm parentRealm, ParentEnv parent, Element frame) =>
+    private static FetchClient? FrameClient(JsRealm parentRealm, ParentEnv parent, Element frame, bool initiatedByContainer = true) =>
         ParseUrl(parent.DocumentUrl) is { } documentUrl
             ? new FetchClient(documentUrl, WindowProxies.OriginOf(parentRealm), EnvironmentPolicies.ForElement(parentRealm, frame).Snapshot(),
                 EnvironmentLocalFiles.Of(parentRealm, frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.")),
                 new LiveReferrerPolicy(Js.Hosting.DocumentReferrers.ForElement(frame)))
             {
                 EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(frame.OwnerDocument),
+                Timing = initiatedByContainer ? PerformanceBinding.ResourceTimingsFor(parentRealm, frame.LocalName) : default,
                 ServiceWorker = null,
             }
             : null;
@@ -108,6 +109,9 @@ public static partial class IFrameBinding
             new LiveReferrerPolicy(initiator.ReferrerPolicy))
         {
             EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(frame.OwnerDocument),
+            Timing = initiator.SourceDocument is { } source && source.TryGetTarget(out var document)
+                && ReferenceEquals(document, frame.OwnerDocument)
+                ? PerformanceBinding.ResourceTimingsFor(parentRealm, frame.LocalName) : default,
             ServiceWorker = null,
         };
 
@@ -128,21 +132,33 @@ public static partial class IFrameBinding
         private readonly CancellationTokenRegistration _abort;
         private int _closed;
 
-        public FrameInput(StarlingHttpClient.DocumentTransfer transfer, HtmlStreamDecoder decoder, DecodedHtml first,
+        public FrameInput(StarlingHttpClient.DocumentTransfer transfer, HtmlStreamDecoder decoder, DecodedHtml first, string type,
             CancellationTokenSource deadline, CancellationToken ct)
         {
             _transfer = transfer;
             _decoder = decoder;
-            First = first;
+            First = type == "text/plain" ? new NavigationContent.Text(first, type) : new NavigationContent.Html(first);
+            if (_decoder.Complete)
+            {
+                _transfer.Response.CompleteTiming(_decoder.BytesRead);
+            }
             _deadline = deadline;
             _token = deadline.Token;
             // A removed frame need not receive another event-loop turn.
             _abort = ct.Register(Close);
         }
 
-        public DecodedHtml First { get; }
+        public NavigationContent First { get; }
         public bool Complete => _decoder.Complete;
-        public Task<DecodedHtml> ReadAsync() => _decoder.ReadAsync(_token);
+        public async Task<DecodedHtml> ReadAsync()
+        {
+            var part = await _decoder.ReadAsync(_token).ConfigureAwait(false);
+            if (_decoder.Complete)
+            {
+                _transfer.Response.CompleteTiming(_decoder.BytesRead);
+            }
+            return part;
+        }
 
         public void Close() => _ = DisposeAsync().AsTask();
 
@@ -174,7 +190,8 @@ public static partial class IFrameBinding
 
         var site = parent.State.TopLevel.FrameSite;
         var worker = ServiceWorkerFetch.ForNavigation(parent.State.ServiceWorkers, resultingClientId, replacesClientId);
-        if (parent.Http is not { } http || !(target.IsHttp || target.IsHttps) || destination == Net.Csp.RequestDestination.Object
+        if (parent.Http is not { } http || !(target.IsHttp || target.IsHttps)
+            || destination is Net.Csp.RequestDestination.Object or Net.Csp.RequestDestination.Embed
             || sandbox.Has(SandboxingFlag.Scripts))
         {
             var buffered = await GuardedFetch.FetchDocumentAsync(parent.Http, target, blob, post, client, destination, site, worker, ct).ConfigureAwait(false);
@@ -201,7 +218,7 @@ public static partial class IFrameBinding
         {
             if (body.Status is not (null or 204 or 205) && response.Body is { } stream
                 && !ContentDisposition.IsAttachment(headers.GetFirst("Content-Disposition"))
-                && headers.GetLast("Content-Type") is { } type && MimeTypeRecord.Parse(type)?.Essence == "text/html"
+                && NavigationResponses.StreamedDocumentType(headers) is { } type
                 && !DocumentDirectives.SandboxFlags(body.Policies).Has(SandboxingFlag.Scripts))
             {
                 if (long.TryParse(headers.GetFirst("Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture, out var length)
@@ -212,9 +229,10 @@ public static partial class IFrameBinding
 
                 deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 deadline.CancelAfter(transfer.Timeout);
-                var decoder = new HtmlStreamDecoder(stream, type, GuardedFetch.MaxResponseBytes, parentEncoding);
+                var decoder = HtmlDecoding.OpenStream(stream, headers.GetLast("Content-Type"),
+                    GuardedFetch.MaxResponseBytes, parentEncoding, plainText: type == "text/plain");
                 var first = await decoder.ReadAsync(deadline.Token).ConfigureAwait(false);
-                var input = new FrameInput(transfer, decoder, first, deadline, ct);
+                var input = new FrameInput(transfer, decoder, first, type, deadline, ct);
                 handedOff = true;
                 return Result<FrameResponse, string>.Ok(new(body) { Input = input, ParentEncoding = parentEncoding });
             }
@@ -261,11 +279,15 @@ public static partial class IFrameBinding
         var fallback = Js.Hosting.ScriptSource.ClassicFallback(script);
         var csp = Js.Hosting.DocumentCsp.ForElement(script) ?? EnvironmentPolicies.Of(runtime.Realm, ctx.Document);
         var metadata = new Net.Csp.RequestMetadata(
-            Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.ParserInserted);
+            Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.ParserInserted)
+        {
+            RenderBlocking = HtmlLinkElements.BlocksRendering(script, parserScript: true),
+        };
         var client = new FetchClient(documentUrl, WindowProxies.OriginOf(runtime.Realm), csp.Snapshot(), EnvironmentLocalFiles.Of(runtime.Realm, ctx.Document),
             Js.Hosting.DocumentReferrers.LivePolicyOf(ctx.Document))
         {
             EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(ctx.Document),
+            Timing = PerformanceBinding.ResourceTimingsFor(ctx.Document, "script"),
             ServiceWorker = ServiceWorkerFetch.ForDocument(ctx.Document),
         };
         var fetched = await GuardedFetch.FetchSubresourceAsync(

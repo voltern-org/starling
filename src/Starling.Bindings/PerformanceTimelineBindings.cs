@@ -153,6 +153,46 @@ internal static partial class PerformanceTimelineBindings
         return json;
     }
 
+    private static partial JsValue PerformanceResourceTimingRenderBlockingStatus(JsRealm realm, PerformanceResourceTiming self, JsObject wrapper)
+        => JsValue.String(self.RenderBlockingStatus);
+
+    private static partial JsValue PerformanceResourceTimingToJSON(JsRealm realm, PerformanceResourceTiming self, JsObject wrapper)
+        => JsValue.Object(ResourceJson(realm, self));
+
+    private static JsObject ResourceJson(JsRealm realm, PerformanceResourceTiming self)
+    {
+        var json = EntryJson(realm, self);
+        json.Set("initiatorType", JsValue.String(self.InitiatorType));
+        json.Set("deliveryType", JsValue.String(self.DeliveryType));
+        json.Set("nextHopProtocol", JsValue.String(self.NextHopProtocol));
+        json.Set("workerStart", JsValue.Number(self.WorkerStart));
+        json.Set("redirectStart", JsValue.Number(self.RedirectStart));
+        json.Set("redirectEnd", JsValue.Number(self.RedirectEnd));
+        json.Set("fetchStart", JsValue.Number(self.FetchStart));
+        json.Set("domainLookupStart", JsValue.Number(self.DomainLookupStart));
+        json.Set("domainLookupEnd", JsValue.Number(self.DomainLookupEnd));
+        json.Set("connectStart", JsValue.Number(self.ConnectStart));
+        json.Set("connectEnd", JsValue.Number(self.ConnectEnd));
+        json.Set("secureConnectionStart", JsValue.Number(self.SecureConnectionStart));
+        json.Set("requestStart", JsValue.Number(self.RequestStart));
+        json.Set("finalResponseHeadersStart", JsValue.Number(self.FinalResponseHeadersStart));
+        json.Set("firstInterimResponseStart", JsValue.Number(self.FirstInterimResponseStart));
+        json.Set("responseStart", JsValue.Number(self.ResponseStart));
+        json.Set("responseEnd", JsValue.Number(self.ResponseEnd));
+        json.Set("workerRouterEvaluationStart", JsValue.Number(self.WorkerRouterEvaluationStart));
+        json.Set("workerCacheLookupStart", JsValue.Number(self.WorkerCacheLookupStart));
+        json.Set("workerMatchedRouterSource", JsValue.String(self.WorkerMatchedRouterSource));
+        json.Set("workerFinalRouterSource", JsValue.String(self.WorkerFinalRouterSource));
+        json.Set("transferSize", JsValue.Number(self.TransferSize));
+        json.Set("encodedBodySize", JsValue.Number(self.EncodedBodySize));
+        json.Set("decodedBodySize", JsValue.Number(self.DecodedBodySize));
+        json.Set("responseStatus", JsValue.Number(self.ResponseStatus));
+        json.Set("renderBlockingStatus", JsValue.String(self.RenderBlockingStatus));
+        json.Set("contentType", JsValue.String(self.ContentType));
+        json.Set("contentEncoding", JsValue.String(self.ContentEncoding));
+        return json;
+    }
+
     private static JsValue NavigationType(NavigationTimingType type) => JsValue.String(type switch
     {
         NavigationTimingType.Reload => "reload",
@@ -165,7 +205,7 @@ internal static partial class PerformanceTimelineBindings
 
     private static partial JsValue PerformanceNavigationTimingToJSON(JsRealm realm, PerformanceNavigationTiming self, JsObject wrapper)
     {
-        var json = EntryJson(realm, self);
+        var json = ResourceJson(realm, self);
         json.Set("unloadEventStart", JsValue.Number(self.UnloadEventStart));
         json.Set("unloadEventEnd", JsValue.Number(self.UnloadEventEnd));
         json.Set("domInteractive", JsValue.Number(self.DomInteractive));

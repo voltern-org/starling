@@ -382,12 +382,14 @@ public static class PromiseCtor
 
         if (reaction is PromiseThenReaction direct)
         {
-            realm.Microtasks.Enqueue(() => RunPromiseThenReaction(realm, direct, argument));
+            var handlerRealm = ReactionRealm(realm, direct.Handler);
+            handlerRealm.Microtasks.Enqueue(() => RunPromiseThenReaction(realm, handlerRealm, direct, argument));
             return;
         }
 
         var then = (ThenReaction)reaction;
-        realm.Microtasks.Enqueue(() =>
+        var jobRealm = ReactionRealm(realm, then.Handler);
+        jobRealm.Microtasks.Enqueue(() =>
         {
             var cap = then.Capability;
             var handler = then.Handler;
@@ -405,7 +407,7 @@ public static class PromiseCtor
             {
                 try
                 {
-                    handlerResult = AbstractOperations.Call(realm.ActiveVm, handler,
+                    handlerResult = AbstractOperations.Call(jobRealm.ActiveVm, handler,
                         JsValue.Undefined, new[] { argument });
                     isThrow = false;
                 }
@@ -427,11 +429,35 @@ public static class PromiseCtor
         });
     }
 
+    // NewPromiseReactionJob uses the callback's realm. A parent can still
+    // handle rejection after the frame that made the promise has gone.
+    private static JsRealm ReactionRealm(JsRealm realm, JsValue handler)
+    {
+        if (handler.IsObject)
+        {
+            try
+            {
+                var target = AbstractOperations.GetFunctionRealm(realm, handler.AsObject);
+                if (ReferenceEquals(target.Agent, realm.Agent))
+                {
+                    return target;
+                }
+            }
+            catch (JsThrow)
+            {
+                // A revoked proxy belongs to the current realm for scheduling.
+                // Calling it in the job will reject the promise.
+            }
+        }
+
+        return realm;
+    }
+
     /// <summary>§27.2.2.1 NewPromiseReactionJob for a
     /// <see cref="PromiseThenReaction"/>: the steps of the job, with the
     /// capability's resolving functions replaced by the operations they
     /// perform.</summary>
-    private static void RunPromiseThenReaction(JsRealm realm, PromiseThenReaction reaction, JsValue argument)
+    private static void RunPromiseThenReaction(JsRealm realm, JsRealm jobRealm, PromiseThenReaction reaction, JsValue argument)
     {
         if (reaction.Handler.IsUndefined)
         {
@@ -450,7 +476,7 @@ public static class PromiseCtor
         JsValue result;
         try
         {
-            result = AbstractOperations.Call(realm.ActiveVm, reaction.Handler, JsValue.Undefined, [argument]);
+            result = AbstractOperations.Call(jobRealm.ActiveVm, reaction.Handler, JsValue.Undefined, [argument]);
         }
         catch (JsThrow ex)
         {

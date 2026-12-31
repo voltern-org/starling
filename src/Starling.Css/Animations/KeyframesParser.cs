@@ -78,7 +78,8 @@ public static class KeyframesParser
                     {
                         foreach (var longhand in PropertyRegistry.Parse(decl))
                         {
-                            longhands.Add(new KeyframeDeclaration(PropertyRegistry.Name(longhand.Id), longhand.Value));
+                            var computed = Cascade.ComputedUrls.Resolve(longhand.Value, element: null, decl.BaseUrl);
+                            longhands.Add(new KeyframeDeclaration(PropertyRegistry.Name(longhand.Id), computed));
                         }
                     }
                     catch (FormatException)
@@ -147,7 +148,7 @@ public static class KeyframesParser
         {
             if (component is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } })
             {
-                return ident;
+                return Cssom.AnimationText.Reserved(ident) ? string.Empty : ident;
             }
 
             if (component is CssTokenValue { Token: { Type: CssTokenType.String, Value: var quoted } })

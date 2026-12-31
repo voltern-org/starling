@@ -12,6 +12,7 @@ internal enum CssomRuleContext
     Unknown = 0,
     StyleSheet,
     GroupingRule,
+    Function,
 
     /// <summary>Inside a style rule, directly or through group rules (CSS Nesting 1).</summary>
     StyleRule,
@@ -24,8 +25,7 @@ internal enum CssomRuleContext
 /// <summary>
 /// A live CSSOM rule list (CSSOM §6.3 CSSRuleList) owned by a style sheet or a
 /// rule. It also keeps the at-rules that Starling parses but exposes no CSSOM
-/// interface for, such as <c>@font-feature-values</c>: they stay in the cascade, in source
-/// order, but script does not see them.
+/// interface for. They stay in the cascade in source order.
 /// </summary>
 public sealed class CssomRuleList
 {
@@ -239,6 +239,10 @@ public sealed class CssomRuleList
     // rule lists hold only style rules, nested declarations and group rules.
     private static bool CanInsert(CssomRule rule, List<CssomRule> exposed, int index, CssomRuleContext context)
     {
+        if (context == CssomRuleContext.Function)
+        {
+            return rule is CssomFunctionDeclarations or CssomConditionRule;
+        }
         if (context == CssomRuleContext.PageRule)
         {
             return false;
@@ -252,7 +256,7 @@ public sealed class CssomRuleList
             }
 
             return context != CssomRuleContext.StyleRule || rule is CssomStyleRule or CssomNestedDeclarations
-                or CssomConditionRule or CssomLayerBlockRule or CssomLayerStatementRule or CssomStartingStyleRule;
+                or CssomConditionRule or CssomLayerBlockRule or CssomLayerStatementRule or CssomStartingStyleRule or CssomScopeRule;
         }
 
         var before = exposed.Take(index).ToList();

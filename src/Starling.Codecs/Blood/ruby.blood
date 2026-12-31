@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Ruby 1 §5.3. The larger member of a pair determines its inline
+// extent. Distribute spare advance before the first character and
+// between eligible characters of the narrower member.
+fn ruby_align(mut v: [f64]) -> i32 {
+    if v.len() != 4 || v[2] < 1.0 || std.f64.floor(v[2]) != v[2] { return 0 }
+    let extra = v[0] - v[1]
+    let start = 0.0f64
+    let gap = 0.0f64
+    if v[3] == 1.0 || ((v[3] == 2.0 || v[3] == 3.0) && v[2] == 1.0) {
+        start = extra * 0.5
+    } else if v[3] == 2.0 {
+        gap = extra / (v[2] - 1.0)
+    } else if v[3] == 3.0 {
+        gap = extra / v[2]
+        start = gap * 0.5
+    } else if v[3] != 0.0 {
+        return 0
+    }
+    v[0] = start
+    v[1] = gap
+    1
+}
+
+// An annotation occupies the next band on the chosen side of the
+// baseline. A later level or emphasis mark starts beyond this one.
+fn ruby_band(mut v: [f64]) -> i32 {
+    if v.len() != 5 || (v[4] != 0.0 && v[4] != 1.0) { return 0 }
+    let under = v[4] == 1.0
+    let baseline = if under { v[1] + v[2] } else { -v[0] - v[3] }
+    let above = if under { v[0] } else { -baseline + v[2] }
+    let below = if under { baseline + v[3] } else { v[1] }
+    if !std.f64.is_finite(above) || !std.f64.is_finite(below) { return 0 }
+    v[0] = above
+    v[1] = below
+    v[2] = baseline
+    1
+}
+
+// CSS Text Decoration 4 §3.1. Named emphasis marks use the same
+// annotation geometry as ruby. Strings keep their authored grapheme.
+fn ruby_emphasis(mut v: [f64]) -> i32 {
+    if v.len() != 2 || (v[1] != 0.0 && v[1] != 1.0) { return 0 }
+    let open = v[1] == 1.0
+    if v[0] == 0.0 {
+        v[0] = if open { 9702.0 } else { 8226.0 }
+    } else if v[0] == 1.0 {
+        v[0] = if open { 9675.0 } else { 9679.0 }
+    } else if v[0] == 2.0 {
+        v[0] = if open { 9678.0 } else { 9673.0 }
+    } else if v[0] == 3.0 {
+        v[0] = if open { 9651.0 } else { 9650.0 }
+    } else if v[0] == 4.0 {
+        v[0] = if open { 65094.0 } else { 65093.0 }
+    } else {
+        return 0
+    }
+    1
+}
+
+// CSS Ruby 1 §5.4. The overhang consumes only the part of an
+// annotation that is outside its base. Start alignment places all
+// of that excess at the end of the column.
+fn ruby_overhang(mut v: [f64]) -> i32 {
+    if v.len() != 5 || (v[4] != 0.0 && v[4] != 1.0) { return 0 }
+    let extra = std.f64.max(0.0, v[0] - v[1])
+    let before = if v[4] == 1.0 { 0.0 } else { extra * 0.5 }
+    v[0] = std.f64.min(v[2], before)
+    v[1] = std.f64.min(v[3], extra - before)
+    1
+}
+
+// Keep the height of an annotation band while centering its actual
+// face in that band. Odd leading goes below the baseline.
+fn ruby_fallback(mut v: [f64]) -> i32 {
+    if v.len() != 3 { return 0 }
+    let above = v[1] + std.f64.floor((v[0] - v[1] - v[2]) * 0.5)
+    if !std.f64.is_finite(above) { return 0 }
+    let clamped = std.f64.min(v[0], std.f64.max(0.0, above))
+    v[1] = v[0] - clamped
+    v[0] = clamped
+    1
+}
+
+// CSS Ruby 1 §2. A non-internal inline (0) forms an anonymous
+// base. The internal roles are base (1), annotation (2), base
+// container (3), and annotation container (4).
+fn ruby_space_kind(mut v: [f64]) -> i32 {
+    if v.len() != 2 { return 0 }
+    let left = v[0]
+    let right = v[1]
+    if left > 4.0 || right > 4.0 || left != std.f64.floor(left) || right != std.f64.floor(right) {
+        return 0
+    }
+    if right == 4.0 || (right == 2.0 && left != 2.0) {
+        v[0] = 0.0
+    } else if right == 2.0 {
+        v[0] = 2.0
+    } else if left >= 2.0 || right == 3.0 {
+        v[0] = 3.0
+    } else if left == 0.0 && right == 0.0 {
+        v[0] = 4.0
+    } else {
+        v[0] = 1.0
+    }
+    1
+}
+
+@export("starling_css_ruby_metrics")
+pub fn css_ruby_metrics(mut values: [f64], op: i32) -> i32 {
+    if values.len() > 5 { return 0 }
+    for i in 0u64..values.len() {
+        if !std.f64.is_finite(values[i]) || values[i] < 0.0 { return 0 }
+    }
+    if op == 0 { return ruby_align(mut values) }
+    if op == 1 { return ruby_band(mut values) }
+    if op == 2 { return ruby_emphasis(mut values) }
+    if op == 3 { return ruby_overhang(mut values) }
+    if op == 4 { return ruby_fallback(mut values) }
+    if op == 5 { return ruby_space_kind(mut values) }
+    0
+}

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Starling.Bindings.Observers;
 using Starling.Css.Cssom;
+using Starling.Css.Parser;
 using Starling.Css.Selectors;
 using Starling.Css.Tokenizer;
 using Starling.Dom;
@@ -83,6 +84,7 @@ public static class WindowBinding
 
         RealmToDocument.AddOrUpdate(realm, document);
         ActiveRealms.AddOrUpdate(document, realm);
+        document.WindowDiscarded = false;
         SlotChangeSignals.Attach(document, MutationObservationBindings.NotificationsFor(realm));
         var address = Hosting.DocumentAddress.Attach(document, state.History, state.Creator?.Origin,
             () => Hosting.FrameContext.FrameOf(document) is null ? null : EnvironmentOrigins.Of(realm, document));
@@ -96,10 +98,18 @@ public static class WindowBinding
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
         document.OpenBackgroundLink = state.TopLevel.RequestTab is null ? null :
             (anchor, href) => NavigationBindings.For(document)?.OpenBackgroundLink(anchor, href);
+        document.ConsumePickerActivation = static owner =>
+        {
+            if (ActiveRealm(owner) is { } active && HasTransientActivation(active))
+            {
+                ConsumeActivation(active);
+            }
+        };
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
             NavigationBindings.For(document)?.SubmitForm(form, submitter, userInvolved) ?? false);
         HtmlPopover.SetTaskQueue(document, task => PopoverBindings.QueueTask(realm, task));
         document.UserInteractionTaskQueue = task => QueueUserInteractionTask(realm, task);
+        document.QueueDomMicrotask = realm.Microtasks.Enqueue;
         var initialUrl = address.InitialUrl;
         EnvironmentOrigins.SetSecureContext(realm, EnvironmentOrigins.IsSecureWindow(document, initialUrl));
         if (options.LayoutHost is { } layoutHost)
@@ -109,8 +119,10 @@ public static class WindowBinding
 
         // 1) EventTarget + Event + Node/Element/Document prototypes.
         EventTargetBinding.Install(realm);
+        CloseWatcherBindings.Attach(realm, document);
         DeviceEventsBindings.Install(realm);
         NodeBindings.Install(realm);
+        FullscreenBindings.Attach(realm);
         DomExceptionBinding.Install(realm);
         CoreWebApiBinding.Install(runtime);
         FileApiBinding.Install(runtime, options.HttpClient?.BlobUrls);
@@ -248,7 +260,10 @@ public static class WindowBinding
             new Hosting.CredentialsContainer(state.WebAuthn, canFetch: options.HttpClient is not null));
         var trustedTypes = new Hosting.TrustedTypePolicyFactory(() => EnvironmentPolicies.Of(realm, document), violations => CspReporting.Queue(document, null, violations));
         var originKeyed = state.TopLevel.History.ObtainOriginKeyedAgentCluster(state.Origin, Hosting.DocumentOriginAgentClusters.IsRequested(document));
-        var host = new Hosting.WindowHost(state, navigator, trustedTypes, originKeyed);
+        var host = new Hosting.WindowHost(state, navigator, trustedTypes, originKeyed)
+        {
+            StopNavigable = () => NavigationBindings.For(document)?.StopLoading(),
+        };
         RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport, !state.IsNested));
         DomStringListBindings.Install(realm);
         WindowServicesBindings.Install(realm);
@@ -335,6 +350,10 @@ public static class WindowBinding
         //    installs first so WindowBinding.UrlFor consults its current entry
         //    when other bindings read the document URL during their own setup.
         var traverse = HistoryBinding.Install(runtime, document, state.History);
+        if (state.IsNested)
+        {
+            state.History.EnterDocument(state.Origin, state.ClientId);
+        }
         NavigationBinding.Install(runtime, document, state);
         StorageBinding.Install(runtime, document, state.LocalStorageArea, state.SessionStorageArea);
         BroadcastChannelBinding.Install(runtime, state.BroadcastChannels, state.Origin);
@@ -342,6 +361,7 @@ public static class WindowBinding
         PerformanceBinding.Install(runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds,
             options.MonotonicTimeMs, state.Navigation, state.History.Reload());
+        PerformanceBinding.AttachResourceTimings(realm, document);
 
         // 7) B5-4: MutationObserver / IntersectionObserver / ResizeObserver
         // surfaces. JS-side only — records are not yet produced (see each
@@ -484,37 +504,55 @@ public static class WindowBinding
     // selector, or names a pseudo-element without a computed style here, has
     // no declarations. The legacy one-colon form names the CSS 2
     // pseudo-elements only.
-    internal static ComputedStyleDeclaration ComputedStyle(JsRealm realm, Element element, string pseudoElement)
+    internal static ComputedStyleDeclaration ComputedStyle(JsRealm realm, Element element, string pseudoElement, bool typed = false)
     {
         if (!pseudoElement.StartsWith(':'))
         {
             return new ComputedStyleDeclaration(
                 () => HasComputedStyle(realm, element),
-                name => StyleHost(realm, element)?.GetComputedProperty(element, name) ?? string.Empty,
+                name => (typed ? StyleHost(realm, element)?.GetTypedComputedProperty(element, name)
+                    : StyleHost(realm, element)?.GetComputedProperty(element, name)) ?? string.Empty,
                 () => StyleHost(realm, element)?.GetComputedCustomPropertyNames(element) ?? []);
         }
 
-        // The tokenizer resolves escapes, so `:bef\ore` names ::before.
-        var (name, legacyForm) = CssTokenizer.Tokenize(pseudoElement) switch
-        {
-            [{ Type: CssTokenType.Colon }, { Type: CssTokenType.Colon }, { Type: CssTokenType.Ident, Value: var ident }, { Type: CssTokenType.Eof }] => (ident, false),
-            [{ Type: CssTokenType.Colon }, { Type: CssTokenType.Ident, Value: var ident }, { Type: CssTokenType.Eof }] => (ident, true),
-            _ => (string.Empty, false),
-        };
-        var kind = PseudoElementHelpers.FromName(name);
-        var legacy = kind is PseudoElement.Before or PseudoElement.After or PseudoElement.FirstLine or PseudoElement.FirstLetter;
-        if (kind is not (PseudoElement.Before or PseudoElement.After or PseudoElement.Marker
-                or PseudoElement.Placeholder or PseudoElement.Backdrop or PseudoElement.FileSelectorButton)
-            || (legacyForm && !legacy))
+        if (ParseComputedPseudo(pseudoElement) is not { } pseudo)
         {
             return ComputedStyleDeclaration.Empty();
         }
 
-        var cssName = kind.ToCssName();
+        var argument = (pseudo as NamedPseudoElementSelector)?.Argument;
         return new ComputedStyleDeclaration(
             () => HasComputedStyle(realm, element),
-            property => StyleHost(realm, element)?.GetComputedPseudoProperty(element, cssName, property) ?? string.Empty,
+            property => StyleHost(realm, element)?.GetComputedPseudoProperty(element, pseudo.Name, argument, property) ?? string.Empty,
             () => []);
+    }
+
+    private static PseudoElementSelector? ParseComputedPseudo(string text)
+    {
+        var values = new CssParser(text).ParseComponentValueList();
+        // A selector list admits trailing whitespace. A pseudo-element
+        // query must consist of just the pseudo-element selector.
+        if (values is not [CssTokenValue { Token.Type: CssTokenType.Colon }, CssTokenValue { Token.Type: CssTokenType.Ident }]
+            and not [CssTokenValue { Token.Type: CssTokenType.Colon }, CssTokenValue { Token.Type: CssTokenType.Colon },
+                CssTokenValue { Token.Type: CssTokenType.Ident } or CssFunction])
+        {
+            return null;
+        }
+
+        try
+        {
+            // The selector parser handles legacy colons, escapes, argument
+            // syntax and implicit function closure at the end of the input.
+            var selectors = SelectorParser.ParseSelectorList(values).Selectors;
+            return selectors is [{ Parts: [{ Compound.SimpleSelectors: [PseudoElementSelector pseudo] }] }]
+                && pseudo.Kind is not (PseudoElement.Unknown or PseudoElement.Part or PseudoElement.Slotted)
+                && pseudo is not NamedPseudoElementSelector { Argument: null } and not NamedPseudoElementSelector { Classes.Count: > 0 }
+                    ? pseudo : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
     }
 
     // The layout of the element's own document computes its style, also for a
@@ -692,6 +730,8 @@ public static class WindowBinding
         global.DefineOwnProperty(name, PropertyDescriptor.Accessor(get, set, enumerable: true, configurable: false));
     }
 
+    internal static bool IsWindowRealm(JsRealm realm) => RealmToDocument.TryGetValue(realm, out _);
+
     internal static Document AssociatedDocument(JsRealm realm) =>
         RealmToDocument.TryGetValue(realm, out var document)
             ? document
@@ -708,7 +748,19 @@ public static class WindowBinding
     internal static JsRealm? ActiveRealm(JsRealm realm, Document doc) =>
         ActiveRealms.TryGetValue(doc, out var active) ? active : IFrameBinding.RealmForDocument(realm, doc);
 
-    internal static void DeactivateDocument(Document doc) => ActiveRealms.Remove(doc);
+    internal static void DeactivateDocument(Document doc)
+    {
+        FullscreenBindings.Unload(doc);
+        ActiveRealms.Remove(doc);
+        MarkDocumentDestroyed(doc);
+        NavigationBindings.For(doc)?.CancelFormPlans();
+    }
+
+    internal static void MarkDocumentDestroyed(Document doc)
+    {
+        doc.WindowDiscarded = true;
+        DomParsingBindings.DocumentDestroyed(doc);
+    }
 
     internal static JsRealm? ActiveRealm(Document doc) => ActiveRealms.TryGetValue(doc, out var realm) ? realm : null;
 
@@ -850,6 +902,9 @@ public static class WindowBinding
         ReportMediaQueryChanges(runtime);
     }
 
+    internal static bool HasMediaQueries(JsRuntime runtime)
+        => RealmParts.TryGetValue(runtime.Realm, out var parts) && parts.Viewport.HasMediaQueries;
+
     /// <summary>CSSOM View "evaluate media queries and report changes": fires
     /// <c>change</c> at each MediaQueryList whose result flipped since the last report.</summary>
     public static void ReportMediaQueryChanges(JsRuntime runtime)
@@ -891,9 +946,11 @@ public static class WindowBinding
             return;
         }
 
+        HtmlCloseWatcher.NotifyActivation(AssociatedDocument(realm));
         for (var ancestor = IFrameBinding.ParentWindow(realm); ancestor is not null; ancestor = IFrameBinding.ParentWindow(ancestor))
         {
             NavigatorFor(ancestor)?.UserActivation.Notify(inputEvent);
+            HtmlCloseWatcher.NotifyActivation(AssociatedDocument(ancestor));
         }
 
         foreach (var frame in IFrameBinding.DescendantWindows(realm))
@@ -901,6 +958,7 @@ public static class WindowBinding
             if (WindowProxies.SameOrigin(realm, frame))
             {
                 NavigatorFor(frame)?.UserActivation.Notify(inputEvent);
+                HtmlCloseWatcher.NotifyActivation(AssociatedDocument(frame));
             }
         }
     }
@@ -924,9 +982,12 @@ public static class WindowBinding
         }
     }
 
+    internal static JsRealm? RealmOfWindow(JsObject global) =>
+        WindowRealms.TryGetValue(global, out var realm) ? realm : null;
+
     // [Web IDL] An operation of Window runs on its this value, or on the realm's window when that is undefined
     // or null. Another window is the window object itself or its cross-origin view.
-    private static JsRealm WindowReceiver(JsRealm realm, JsValue thisValue, string operation)
+    internal static JsRealm WindowReceiver(JsRealm realm, JsValue thisValue, string operation)
     {
         if (thisValue.IsNullish)
         {
@@ -940,7 +1001,7 @@ public static class WindowBinding
                 return crossOrigin.Target;
             }
 
-            if (WindowRealms.TryGetValue(thisValue.AsObject, out var target))
+            if (RealmOfWindow(thisValue.AsObject) is { } target)
             {
                 return target;
             }
@@ -983,7 +1044,7 @@ public static class WindowBinding
             return;
         }
         // The event bubbles from the document to the window.
-        doc.DispatchEvent(new Event("DOMContentLoaded", new EventInit(Bubbles: true, Cancelable: false)));
+        doc.DispatchEvent(new Event("DOMContentLoaded", new EventInit(Bubbles: true)) { IsTrusted = true });
         ServiceWorkerBinding.ContainerFor(runtime.Realm)?.StartMessages();
 
         // HTML "process the iframe attributes" for frames that were connected before this window attached its
@@ -992,7 +1053,7 @@ public static class WindowBinding
         {
             foreach (var el in root.DescendantElements().ToList())
             {
-                if (HtmlIFrameElements.CanLoadObjectDocument(el)
+                if (HtmlIFrameElements.CanLoadEmbeddedResource(el)
                     || (IFrameBinding.IsFrameElement(el) && (!string.IsNullOrEmpty(el.GetAttribute("src")) || el.HasAttribute("srcdoc"))))
                 {
                     IFrameBinding.LoadSubframeNow(runtime.Realm, el);
@@ -1009,12 +1070,12 @@ public static class WindowBinding
         var realm = runtime.Realm;
         if (NavigationBindings.For(AssociatedDocument(realm)) is { } navigation)
         {
-            navigation.RunLoadEvent(() => FireWindowEvent(realm, new Event("load")));
+            navigation.RunLoadEvent(() => FireWindowEvent(realm, new Event("load"), legacyTargetOverride: true));
             navigation.StartDeclarativeRefresh(delayMs: null);
         }
         else
         {
-            FireWindowEvent(realm, new Event("load"));
+            FireWindowEvent(realm, new Event("load"), legacyTargetOverride: true);
         }
 
         FirePageTransition(realm, "pageshow");
@@ -1023,7 +1084,21 @@ public static class WindowBinding
     public static void FireBeforeUnload(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        FireWindowEvent(runtime.Realm, new BeforeUnloadEvent("beforeunload", new EventInit(Cancelable: true)));
+        var document = AssociatedDocument(runtime.Realm);
+        if (document.UnloadCounter != 0)
+        {
+            return;
+        }
+
+        document.UnloadCounter++;
+        try
+        {
+            FireWindowEvent(runtime.Realm, new BeforeUnloadEvent("beforeunload", new EventInit(Cancelable: true)), legacyTargetOverride: true);
+        }
+        finally
+        {
+            document.UnloadCounter--;
+        }
     }
 
     /// <summary>HTML "unload a document": <c>pagehide</c>, then the visibility state becomes hidden, which fires
@@ -1031,17 +1106,27 @@ public static class WindowBinding
     public static void FireUnload(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        FirePageTransition(runtime.Realm, "pagehide");
-        AssociatedDocument(runtime.Realm).UpdateVisibilityState(DocumentVisibilityState.Hidden);
-        FireWindowEvent(runtime.Realm, new Event("unload"));
+        var document = AssociatedDocument(runtime.Realm);
+        document.UnloadCounter++;
+        try
+        {
+            FirePageTransition(runtime.Realm, "pagehide");
+            document.UpdateVisibilityState(DocumentVisibilityState.Hidden);
+            FireWindowEvent(runtime.Realm, new Event("unload"), legacyTargetOverride: true);
+        }
+        finally
+        {
+            document.UnloadCounter--;
+        }
     }
 
     // [HTML] "fire a page transition event". Starling keeps no back/forward
     // cache, so a page is never persisted.
     private static void FirePageTransition(JsRealm realm, string type) =>
-        FireWindowEvent(realm, new PageTransitionEvent(type, new EventInit(Bubbles: true, Cancelable: true)) { Persisted = false });
+        FireWindowEvent(realm, new PageTransitionEvent(type, new EventInit(Bubbles: true, Cancelable: true)) { Persisted = false },
+            legacyTargetOverride: true);
 
-    internal static void FireWindowEvent(JsRealm realm, Event ev)
+    internal static void FireWindowEvent(JsRealm realm, Event ev, bool legacyTargetOverride = false)
     {
         if (EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject)) is not { } hostTarget)
         {
@@ -1049,7 +1134,7 @@ public static class WindowBinding
         }
 
         ev.IsTrusted = true;
-        hostTarget.DispatchEvent(ev);
+        EventDispatcher.Dispatch(hostTarget, ev, legacyTargetOverride ? AssociatedDocument(realm) : null);
     }
 
 }

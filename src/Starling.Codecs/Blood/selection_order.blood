@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// A boundary path starts at its offset. Each remaining entry is the
+// child index while walking toward the document. The edge from a host
+// to its shadow root sorts before any of the host's light children.
+fn selection_path_valid(path: [i32]) -> bool {
+    if path.len() == 0 || path[0] < 0 { return false }
+    for i in 1u64..path.len() {
+        if path[i] < -1 { return false }
+    }
+    true
+}
+
+// DOM §5.2 boundary points in shadow-including tree order. Compare
+// without doubling indices, so even the largest offset cannot overflow.
+@export("starling_selection_order_i32")
+pub fn selection_order(left: [i32], right: [i32]) -> i32 {
+    if !selection_path_valid(left) || !selection_path_valid(right) { return 0 }
+    let a = left.len() - 1
+    let b = right.len() - 1
+    while a != 0 && b != 0 && left[a] == right[b] {
+        a -= 1
+        b -= 1
+    }
+    if left[a] < right[b] { return -1 }
+    if left[a] > right[b] { return 1 }
+    // A point at offset N precedes every point in child N.
+    if a == 0 && b == 0 { return 2 }
+    if a == 0 { -1 } else { 1 }
+}

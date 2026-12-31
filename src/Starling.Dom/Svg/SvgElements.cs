@@ -82,7 +82,7 @@ public sealed class SvgSvgElement : SvgGraphicsElement
 
         for (Node? node = FirstChild; node is not null; node = node.NextInSubtree(this))
         {
-            if (node is Element element && element.GetAttribute("id") == elementId)
+            if (node is Element element && element.GetAttributeNS(null, "id") == elementId)
             {
                 return element;
             }

@@ -34,15 +34,20 @@ public sealed partial class StarlingEngine
             return true;
         }
 
-        foreach (var element in document.ElementsByTagName("object"))
-        {
-            if (HtmlIFrameElements.CanLoadObjectDocument(element))
-            {
-                return true;
-            }
-        }
+        return HasEmbeddedDocument(document.ElementsByTagName("object"))
+            || HasEmbeddedDocument(document.ElementsByTagName("embed"));
 
-        return false;
+        static bool HasEmbeddedDocument(IReadOnlyList<Element> elements)
+        {
+            foreach (var element in elements)
+            {
+                if (HtmlIFrameElements.CanLoadEmbeddedResource(element))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     /// <summary>
@@ -66,7 +71,7 @@ public sealed partial class StarlingEngine
         private Document? _document;
 
         // A live collection refreshes only after a DOM mutation, so an unchanged frame does not walk the document.
-        private (Document Document, IReadOnlyList<Element> Iframes, IReadOnlyList<Element> Objects)? _containers;
+        private (Document Document, IReadOnlyList<Element> Iframes, IReadOnlyList<Element> Objects, IReadOnlyList<Element> Embeds)? _containers;
         private bool _disposed;
 
         public LiveFrames(StarlingEngine engine, RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, PixelBudget pixels)
@@ -78,7 +83,7 @@ public sealed partial class StarlingEngine
             _rasterScale = rasterScale;
             _http = http;
             _depth = depth;
-            _host = new FrameSurfaceHost(Paint, ContentVersion);
+            _host = new FrameSurfaceHost(Paint, ContentVersion) { PaintWithColorScheme = Paint };
         }
 
         /// <summary>Paints the frames of <paramref name="document"/> and loads the style
@@ -155,7 +160,8 @@ public sealed partial class StarlingEngine
             return changed;
         }
 
-        public bool HasPendingWork => Any(static frame => frame.Live.HasPendingWork || frame.Links?.HasPendingFetches == true);
+        public bool HasPendingWork => Any(static frame => frame.ViewportMayHaveChanged || frame.Live.HasPendingWork
+            || frame.Links?.HasPendingFetches == true);
 
         /// <summary>True while a frame document's media fetch streams to an element before its
         /// <c>canplaythrough</c>.</summary>
@@ -183,7 +189,7 @@ public sealed partial class StarlingEngine
             return false;
         }
 
-        public bool HasLoadsToStart => Any(static frame => frame.Live.HasLoadsToStart);
+        public bool HasLoadsToStart => Any(static frame => frame.ViewportMayHaveChanged || frame.Live.HasLoadsToStart);
 
         /// <summary>Adds the documents of the frames and their nested frames to <paramref name="documents"/>.
         /// Safe to call from any thread.</summary>
@@ -228,7 +234,7 @@ public sealed partial class StarlingEngine
             {
                 foreach (var (element, frame) in _frames)
                 {
-                    if (!element.IsConnected || (element.LocalName == "object" && !element.ShowsObjectDocument)
+                    if (!element.IsConnected || (element.LocalName is "object" or "embed" && !element.ShowsEmbeddedDocument)
                         || !ReferenceEquals(element.OwnerDocument, _document)
                         || IFrameBinding.TryGetContext(element) is not { } context || !ReferenceEquals(context.Document, frame.Document))
                     {
@@ -346,6 +352,9 @@ public sealed partial class StarlingEngine
         }
 
         private DocumentImage? Paint(Element element, int width, int height, ScrollbarMode scrollbars)
+            => Paint(element, width, height, scrollbars, default);
+
+        private DocumentImage? Paint(Element element, int width, int height, ScrollbarMode scrollbars, FrameColorScheme scheme)
         {
             if (Frame(element) is not { } frame)
             {
@@ -355,7 +364,7 @@ public sealed partial class StarlingEngine
             // A frame that navigated after load paints before its resources arrive.
             // Their arrival changes the frame's version, which repaints it.
             _ = frame.LoadAsync(CancellationToken.None);
-            return frame.Paint(width, height, scrollbars);
+            return frame.Paint(width, height, scrollbars, scheme);
         }
 
         private IEnumerable<Element> Containers(Document document)
@@ -364,12 +373,13 @@ public sealed partial class StarlingEngine
             {
                 if (_containers is not { } cached || !ReferenceEquals(cached.Document, document))
                 {
-                    cached = (document, document.GetElementsByTagName("iframe"), document.GetElementsByTagName("object"));
+                    cached = (document, document.GetElementsByTagName("iframe"), document.GetElementsByTagName("object"),
+                        document.GetElementsByTagName("embed"));
                     _containers = cached;
                 }
 
-                return cached.Objects.Count == 0 ? cached.Iframes
-                    : cached.Iframes.Concat(cached.Objects.Where(static element => element.ShowsObjectDocument));
+                return cached.Objects.Count == 0 && cached.Embeds.Count == 0 ? cached.Iframes
+                    : cached.Iframes.Concat(cached.Objects.Concat(cached.Embeds).Where(static element => element.ShowsEmbeddedDocument));
             }
         }
 
@@ -433,15 +443,19 @@ public sealed partial class StarlingEngine
             private readonly Lock _loadLock = new();
             private readonly Starling.Layout.Scroll.ScrollStateStore _scrollState = new();
             private readonly BoxLayoutHost _layout;
+            private ScriptFetcher? _scripts;
             private Starling.Layout.Incremental.LayoutSession? _layoutSession;
             private Task? _load;
             private Action? _resourcesReady;
             private int _loadedCount;
-            private (int Version, int Width, int Height, ScrollbarMode Scrollbars, DocumentImage Image)? _painted;
+            private (int Version, int Width, int Height, ScrollbarMode Scrollbars, FrameColorScheme Scheme, DocumentImage Image)? _painted;
 
             // The layout of the container document, once the frame has a window.
             private BoxLayoutHost? _container;
             private (int Width, int Height) _viewport;
+            private bool _prefersDark;
+            private int _imageLayoutVersion = -1;
+            private (int Width, int Height, bool Dark) _imageViewport;
 
             // The container's boxes are being painted, so its layout must not run.
             private bool _painting;
@@ -460,6 +474,8 @@ public sealed partial class StarlingEngine
                     Js.Hosting.DocumentReferrers.LivePolicyOf(document))
                 {
                     EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(document),
+                    Timing = Bindings.PerformanceBinding.ResourceTimingsFor(document, "css"),
+                    Preloads = Net.Fetch.ResourcePreloads.ForDocument(document),
                     ServiceWorker = Bindings.ServiceWorkerFetch.ForDocument(document),
                 };
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
@@ -467,19 +483,40 @@ public sealed partial class StarlingEngine
                 _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client, document);
                 Resources = new IFrameBinding.FrameResources(StartSheet, DelayLoad, (session, fetchScript, ct) =>
                 {
-                    Links = new LinkResourceLoader(_stylesheets, fetchScript, owner._http, client, session, owner._options.WorkQueued, ct);
+                    var headerModules = client.Preloads?.TakeLinkHeader() is { } header
+                        ? LinkResourceLoader.StartHeaderPreloads(header, owner._http, _scripts?.Client ?? client,
+                            fetchScript, Media(), owner._options.FontSize, ct)
+                        : null;
+                    Links = new LinkResourceLoader(_stylesheets, fetchScript, owner._http, client, session,
+                        owner._options.WorkQueued, owner._options.FontSize, ct);
+                    Links.QueueHeaderModules(headerModules);
                     document.NodeConnected += Links.OnConnected;
                     document.ResourceAttributeChanged += Links.OnAttributeChanged;
-                });
+                })
+                {
+                    CreateScriptFetcher = (window, ct) =>
+                    {
+                        _scripts ??= new ScriptFetcher(engine._loggerFactory, owner._http,
+                            client with { Origin = window.Origin }, engine._scripting.ForWindow(window), ct)
+                        {
+                            InitialFontSize = owner._options.FontSize,
+                        };
+                        return _scripts.FetchSourceAsync;
+                    },
+                };
                 _webFonts = new FontFaceRegistry();
                 _webFonts.Track(document.Fonts);
                 _fontFaces = new FontFaceFetcher(engine._loggerFactory, owner._http, client);
                 // CSS 2 section 10.3.2: a replaced element without a size is 300px by 150px.
                 _viewport = (AttributeSize(element, "width", 300), AttributeSize(element, "height", 150));
+                _prefersDark = owner._options.PreferredColorScheme == Css.Media.ColorScheme.Dark;
+                _imageViewport = (_viewport.Width, _viewport.Height, _prefersDark);
                 Live = _images.AttachLive(document,
                     new ImageSourceContext(_viewport.Width, owner._options.FontSize, owner._options.DeviceScaleFactor, Media()),
                     () => engine.EnumerateAuthorSheets(document, _stylesheets), honorLazy: false, owner._options.WorkQueued);
                 _layout = new BoxLayoutHost(document, _ => LayOut(), BuildCascade, _scrollState, _images.Frames, LayoutInputs);
+                Live.Layout = _layout;
+                Live.RefreshViewport = RefreshImageViewport;
             }
 
             private static int AttributeSize(Element frame, string attribute, int fallback) =>
@@ -494,13 +531,14 @@ public sealed partial class StarlingEngine
                 return _layout;
             }
 
-            // The frame's content box in its container's layout, rounded up as paint rounds it. A frame
-            // without a box keeps its last size.
+            // Round the fitted viewport as paint rounds it. A frame without
+            // a box keeps its last size.
             private (int Width, int Height) Viewport()
             {
-                if (!_painting && _container is { } container && container.TryGetBoxSizes(Element, out var box))
+                if (!_painting && _container is { } container && container.TryGetFrameViewport(Element, out var box, out var scheme))
                 {
-                    _viewport = ((int)Math.Ceiling(box.ContentWidth), (int)Math.Ceiling(box.ContentHeight));
+                    _viewport = ((int)Math.Ceiling(box.Width), (int)Math.Ceiling(box.Height));
+                    _prefersDark = scheme.PrefersDark;
                 }
 
                 return _viewport;
@@ -519,15 +557,45 @@ public sealed partial class StarlingEngine
                 var (width, height) = Viewport();
                 var (version, time) = Css.Animations.AnimationTimeline.For(Document).Animations.ScriptLayoutInputs;
                 return new HeldLayoutInputs(version, time, _images.Version, _webFonts.Version,
-                    new FrameLayoutInputs(width, height, Document.StyleSheetVersion, Volatile.Read(ref _loadedCount)));
+                    new FrameLayoutInputs(width, height, Document.StyleSheetVersion, Volatile.Read(ref _loadedCount), _prefersDark));
             }
 
             private Starling.Css.Media.MediaContext Media()
             {
                 var (width, height) = Viewport();
-                var media = _owner._options.MediaFor(new LayoutSize(width, height));
+                return Media(width, height);
+            }
+
+            private Starling.Css.Media.MediaContext Media(int width, int height)
+            {
+                var media = _owner._options.MediaFor(new LayoutSize(width, height)) with
+                {
+                    ColorScheme = _prefersDark ? Css.Media.ColorScheme.Dark : Css.Media.ColorScheme.Light,
+                };
                 Document.Fonts.Media = media;
                 return media;
+            }
+
+            // An iframe's content box, including any CSS sizing, determines
+            // the source size and media conditions in its child document.
+            public bool ViewportMayHaveChanged => Live.HasResponsiveImages && _container is not null
+                && (_imageLayoutVersion != Element.OwnerDocument?.LayoutInvalidationVersion
+                    || _imageViewport != (_viewport.Width, _viewport.Height, _prefersDark));
+
+            private void RefreshImageViewport()
+            {
+                if (_painting || !Live.HasResponsiveImages || _container is null)
+                {
+                    return;
+                }
+                var (width, height) = Viewport();
+                _imageLayoutVersion = Element.OwnerDocument?.LayoutInvalidationVersion ?? 0;
+                if (_imageViewport != (width, height, _prefersDark))
+                {
+                    _imageViewport = (width, height, _prefersDark);
+                    Live.EnvironmentChanged(new ImageSourceContext(width, _owner._options.FontSize,
+                        _owner._options.DeviceScaleFactor, Media(width, height)));
+                }
             }
 
             private Starling.Css.Cascade.StyleEngine BuildCascade()
@@ -569,6 +637,7 @@ public sealed partial class StarlingEngine
             public bool Pump(Action<Element, string> fire)
             {
                 var worked = Links?.CompleteFinished() == true;
+                RefreshImageViewport();
                 worked |= Live.Pump(fire, nearViewport: null);
                 if (_resourcesReady is { } resume && !DelaysLoad)
                 {
@@ -587,7 +656,7 @@ public sealed partial class StarlingEngine
                     return null;
                 }
 
-                bool BlocksScripts() => !LinkResourceLoader.HasRelToken(element, "alternate")
+                bool BlocksScripts() => !HtmlLinkElements.HasRelationship(element, HtmlLinkElements.Relationships.Alternate)
                     && (element.GetAttribute("media") is not { Length: > 0 } query || ImageFetcher.LiveImages.MatchesMedia(query, Media()));
 
                 if (element.LocalName == "style")
@@ -598,7 +667,7 @@ public sealed partial class StarlingEngine
                         return null;
                     }
 
-                    var imports = _stylesheets.Imports.LoadAsync(inline.CascadeSheet, baseUrl, ct);
+                    var imports = _stylesheets.Imports.LoadAsync(inline.CascadeSheet, baseUrl, LinkResourceLoader.BlockingMedia(element), ct);
                     return new(imports, () => CssImportLoader.Attach(inline, imports.Result), BlocksScripts());
                 }
 
@@ -689,29 +758,29 @@ public sealed partial class StarlingEngine
             /// <summary>The document laid out with the frame's content box as its viewport, with the
             /// scrollbars of <paramref name="scrollbars"/>. A frame that has not changed since its last
             /// paint in the same mode reuses that paint.</summary>
-            public DocumentImage Paint(int width, int height, ScrollbarMode scrollbars)
+            public DocumentImage Paint(int width, int height, ScrollbarMode scrollbars, FrameColorScheme scheme)
             {
                 var version = ContentVersion;
                 if (_painted is { } painted && painted.Version == version && painted.Width == width && painted.Height == height
-                    && painted.Scrollbars == scrollbars)
+                    && painted.Scrollbars == scrollbars && painted.Scheme == scheme)
                 {
                     return painted.Image;
                 }
 
                 using var span = StarlingTelemetry.Span("engine", "paint_frame");
                 _viewport = (width, height);
+                _prefersDark = scheme.PrefersDark;
                 _painting = true;
                 try
                 {
                     var (root, _) = _layout.MaterializeForPaint();
                     var scroll = _scrollState.Root;
                     var painter = _owner._engine._layout.Renderer;
-                    var plan = painter.PlanViewport(
+                    var image = painter.PlanEmbeddedDocument(
                         root, new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, width, height), _owner._rasterScale,
-                        _images, _webFonts, _scrollState, null, null, null, null, scrollbars, null, null);
-                    var image = new DocumentImage(plan, painter.CreateBitmapDevice());
+                        _images, _webFonts, _scrollState, scrollbars, scheme.UsesDark);
                     _painted?.Image.Dispose();
-                    _painted = (ContentVersion, width, height, scrollbars, image);
+                    _painted = (ContentVersion, width, height, scrollbars, scheme, image);
                     return image;
                 }
                 finally
@@ -733,6 +802,7 @@ public sealed partial class StarlingEngine
                 }
 
                 _painted?.Image.Dispose();
+                _scripts?.Dispose();
                 _images.Dispose();
                 _stylesheets.Dispose();
                 _webFonts.Dispose();

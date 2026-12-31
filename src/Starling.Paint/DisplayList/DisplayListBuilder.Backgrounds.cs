@@ -205,12 +205,12 @@ public sealed partial class DisplayListBuilder
 
     private void EmitBackgroundLayer(Box box, ComputedStyle style, BackgroundLayer layer, BackgroundBoxes boxes, Rect fragment, Rect? canvas, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images)
     {
-        if (ResolveTileImage(layer.Image, images) is not var (image, natural))
+        var area = PositioningArea(box, style, layer, boxes, current);
+        if (ResolveTileImage(layer.Image, images, style.GetColor(PropertyId.Color), area.Width, area.Height, style.ImageRendering) is not var (image, natural))
         {
             return;
         }
 
-        var area = PositioningArea(box, style, layer, boxes, current);
         var tiling = BackgroundGeometry.Tile(layer, area, natural);
         if (tiling is not { } tiles)
         {
@@ -265,7 +265,8 @@ public sealed partial class DisplayListBuilder
     /// style has no border image or its image is not available.</summary>
     private static DrawBorderImage? TryLayoutBorderImage(ComputedStyle style, Rect borderBox, Edges border, IImageResolver? images)
     {
-        if (style.BorderImage is not { } borderImage || ResolveTileImage(borderImage.Source, images) is not var (image, natural))
+        if (style.BorderImage is not { } borderImage || ResolveTileImage(borderImage.Source, images,
+            style.GetColor(PropertyId.Color), borderBox.Width, borderBox.Height, style.ImageRendering) is not var (image, natural))
         {
             return null;
         }
@@ -276,10 +277,16 @@ public sealed partial class DisplayListBuilder
 
     // The tile image and its natural size in CSS px, if it has one; null
     // when the layer has nothing to paint.
-    private static (BackgroundTileImage Image, NaturalSize Natural)? ResolveTileImage(BackgroundImage source, IImageResolver? images)
+    private static (BackgroundTileImage Image, NaturalSize Natural)? ResolveTileImage(
+        BackgroundImage source, IImageResolver? images, CssColor currentColor, double defaultWidth, double defaultHeight,
+        ImageRendering rendering)
     {
         switch (source)
         {
+            case BackgroundImage.Solid solid:
+                return (new BackgroundTileImage.Solid(solid.Color ?? currentColor), default);
+            case BackgroundImage.CrossFade fade:
+                return ResolveCrossFade(fade, images, currentColor, defaultWidth, defaultHeight, rendering);
             case BackgroundImage.Gradient { Value.IsPaintable: true } gradient:
                 return (new BackgroundTileImage.Gradient(gradient.Value), default);
             case BackgroundImage.Url url when images is not null
@@ -289,7 +296,8 @@ public sealed partial class DisplayListBuilder
                     case DecodedImage { Width: > 0, Height: > 0 } decoded:
                         // [Spec] CSS Images 4 §2.2: an image-set() candidate's
                         // resolution divides its natural size.
-                        return (new BackgroundTileImage.Raster(decoded), NaturalSize.Of(decoded.IntrinsicWidth / url.Resolution, decoded.IntrinsicHeight / url.Resolution));
+                        return (new BackgroundTileImage.Raster(decoded) { Rendering = rendering },
+                            NaturalSize.Of(decoded.IntrinsicWidth / url.Resolution, decoded.IntrinsicHeight / url.Resolution));
                     case VectorImage vector:
                         var natural = vector.Natural;
                         return (new BackgroundTileImage.Vector(vector), NaturalSize.Partial(natural.Width / url.Resolution, natural.Height / url.Resolution, natural.Ratio));
@@ -300,7 +308,8 @@ public sealed partial class DisplayListBuilder
                 var chosen = images is null
                     ? CssBackground.SelectImageSetOption(set.Options, deviceScale: 1, isTypeSupported: static _ => true)
                     : images.SelectImageSetOption(set.Options);
-                return chosen is null or BackgroundImage.ImageSet ? null : ResolveTileImage(chosen, images);
+                return chosen is null or BackgroundImage.ImageSet ? null
+                    : ResolveTileImage(chosen, images, currentColor, defaultWidth, defaultHeight, rendering);
             default:
                 return null;
         }

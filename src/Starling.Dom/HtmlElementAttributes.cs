@@ -191,14 +191,10 @@ public static class HtmlElementAttributes
     /// <summary>HTML §6.8.1: true for an editing host or an editable element.</summary>
     public static bool IsContentEditable(Element element) => Editing.EditingHost.IsContentEditable(element);
 
-    private static double ProgressMax(Element progress) =>
-        HtmlInputTypes.ParseFloat(progress.GetAttribute("max")) is { } max && max > 0 ? max : 1;
-
     /// <summary>HTML §4.10.13: the current value, clamped to the maximum.</summary>
-    public static double ProgressValue(Element progress) =>
-        HtmlInputTypes.ParseFloat(progress.GetAttribute("value")) is { } value && value > 0 ? Math.Min(value, ProgressMax(progress)) : 0;
+    public static double ProgressValue(Element progress) => HtmlGauge.Progress(progress).Value;
 
     /// <summary>HTML §4.10.13: value divided by max, or -1 for an indeterminate progress bar.</summary>
     public static double ProgressPosition(Element progress) =>
-        progress.HasAttribute("value") ? ProgressValue(progress) / ProgressMax(progress) : -1;
+        HtmlGauge.Progress(progress).Position;
 }

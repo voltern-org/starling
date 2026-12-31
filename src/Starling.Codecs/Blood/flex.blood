@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Align §9.2–3. Each participant supplies its margin-box size, the
+// distance to its baseline and the edge of its group. Keep signed distances
+// for baselines outside the margin box. Return the required line size in
+// field 0 of the first record and per-item offsets in field 3.
+@export("starling_flex_baselines_f64")
+pub fn flex_baselines(mut items: [f64]) -> i32 {
+    if items.len() == 0 || items.len() % 4 != 0 {
+        return 0
+    }
+    let count = items.len() / 4
+    let first_before = 0.0f64
+    let first_after = 0.0f64
+    let last_before = 0.0f64
+    let last_after = 0.0f64
+    let has_first = false
+    let has_last = false
+    for i in 0u64..count {
+        let p = i * 4
+        let before = items[p + 1]
+        let after = items[p] - before
+        if items[p + 2] != 0.0 {
+            last_before = if has_last { std.f64.max(last_before, before) } else { before }
+            last_after = if has_last { std.f64.max(last_after, after) } else { after }
+            has_last = true
+        } else {
+            first_before = if has_first { std.f64.max(first_before, before) } else { before }
+            first_after = if has_first { std.f64.max(first_after, after) } else { after }
+            has_first = true
+        }
+    }
+    for i in 0u64..count {
+        let p = i * 4
+        let edge = if items[p + 2] != 0.0 { -last_after } else { first_before }
+        items[p + 3] = edge - items[p + 1]
+    }
+    items[0] = std.f64.max(first_before + first_after, last_before + last_after)
+    1
+}
+
+// CSS Flexbox §4.5, §9.2 and §9.3. Resolve the minimum before wrapping.
+// A NaN content value defers a min-content probe until the line shrinks.
+@export("starling_flex_prepare_f64")
+pub fn flex_prepare(mut items: [f64], wrap_limit: f64, gap: f64) -> i32 {
+    let stride = 10u64
+    if items.len() % stride != 0 {
+        return 0
+    }
+    let line_size = 0.0f64
+    for i in 0u64..(items.len() / stride) {
+        let p = i * stride
+        let base = items[p]
+        let minimum = items[p + 1]
+        let padding = items[p + 2]
+        let margin = items[p + 3]
+        let transfer = items[p + 4]
+        let replaced = items[p + 5] != 0.0
+        let cap = items[p + 6]
+        let maximum = items[p + 7]
+        if std.f64.is_nan(minimum) {
+            minimum = 0.0
+        } else {
+            if !std.f64.is_nan(transfer) {
+                minimum = if replaced { std.f64.min(minimum, transfer) } else { std.f64.max(minimum, transfer) }
+            }
+            minimum = std.f64.min(minimum, cap)
+            items[p + 1] = minimum
+        }
+        let size = std.f64.max(minimum, std.f64.min(base, maximum))
+        let outer = size + padding + margin
+        let next = line_size + (gap + outer)
+        let new_line = i > 0 && next > wrap_limit + 0.0000001
+        items[p + 8] = size
+        items[p + 9] = if new_line { 1.0 } else { 0.0 }
+        line_size = if i == 0 || new_line { outer } else { next }
+    }
+    1
+}
+
+// CSS Flexbox §9.7. One interleaved record per item. Fields 0 through 7
+// enter in used CSS pixels or unitless factors. Field 1 receives the target
+// content size. Fields 8 and 9 are scratch for the freeze loop.
+@export("starling_flex_lengths_f64")
+pub fn flex_lengths(mut items: [f64], main_size: f64, gaps: f64) -> i32 {
+    let stride = 10u64
+    let basis = 0u64
+    let size = 1u64
+    let padding = 2u64
+    let margin = 3u64
+    let minimum = 6u64
+    let maximum = 7u64
+    let frozen = 8u64
+    let violation = 9u64
+    if items.len() % stride != 0 {
+        return 0
+    }
+
+    let count = items.len() / stride
+    let hypothetical = gaps
+    for i in 0u64..count {
+        let p = i * stride
+        hypothetical += items[p + size] + items[p + padding] + items[p + margin]
+    }
+    let growing = hypothetical < main_size
+    let factor = if growing { 4u64 } else { 5u64 }
+    let initial = main_size - gaps
+    let active = 0u64
+    for i in 0u64..count {
+        let p = i * stride
+        let base = items[p + basis]
+        let target = items[p + size]
+        let fixed = items[p + factor] <= 0.0 || (growing && base > target) || (!growing && base < target)
+        items[p + frozen] = if fixed { 1.0 } else { 0.0 }
+        items[p + violation] = 0.0
+        let inner = if fixed { target } else { base }
+        initial -= items[p + padding] + items[p + margin] + inner
+        if !fixed {
+            active += 1
+        }
+    }
+
+    // Every round either fixes a target or finishes the line.
+    for _ in 0u64..count {
+        if active == 0 {
+            return 1
+        }
+        let used = gaps
+        let factors = 0.0f64
+        let weights = 0.0f64
+        for i in 0u64..count {
+            let p = i * stride
+            let fixed = items[p + frozen] != 0.0
+            let base = items[p + basis]
+            let inner = if fixed { items[p + size] } else { base }
+            used += items[p + padding] + items[p + margin] + inner
+            if !fixed {
+                let f = items[p + factor]
+                factors += f
+                weights += if growing { f } else { f * base }
+            }
+        }
+
+        // Fractional factors limit the original free space before scaling
+        // shrink weights by each item's inner flex base size.
+        let remaining = main_size - used
+        if factors < 1.0 && std.f64.abs(initial * factors) < std.f64.abs(remaining) {
+            remaining = initial * factors
+        }
+        let distribute = weights > 0.0 && ((growing && remaining > 0.0) || (!growing && remaining < 0.0))
+        let total = 0.0f64
+        for i in 0u64..count {
+            let p = i * stride
+            if items[p + frozen] != 0.0 {
+                continue
+            }
+            let target = items[p + basis]
+            if distribute {
+                let f = items[p + factor]
+                let weight = if growing { f } else { f * target }
+                target += remaining * (weight / weights)
+            }
+            if !std.f64.is_finite(target) {
+                return 0
+            }
+            let limited = std.f64.max(items[p + minimum], std.f64.min(target, items[p + maximum]))
+            let result = std.f64.max(0.0, limited)
+            items[p + size] = result
+            items[p + violation] = result - target
+            total += result - target
+        }
+        if std.f64.abs(total) <= 0.0001 {
+            return 1
+        }
+        for i in 0u64..count {
+            let p = i * stride
+            let v = items[p + violation]
+            if items[p + frozen] == 0.0 && ((total > 0.0 && v > 0.0) || (total < 0.0 && v < 0.0)) {
+                items[p + frozen] = 1.0
+                active -= 1
+            }
+        }
+    }
+    if active == 0 { 1 } else { 0 }
+}

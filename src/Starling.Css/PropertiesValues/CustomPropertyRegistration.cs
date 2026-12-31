@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Parser;
-using Starling.Css.Tokenizer;
 using Starling.Css.Values;
 
 namespace Starling.Css.PropertiesValues;
@@ -34,7 +33,7 @@ internal sealed record CustomPropertyRegistration(
         }
 
         var initial = new CssParser(property.InitialValue).ParseComponentValueList();
-        if (!IsComputationallyIndependent(initial) || !syntax.Matches(initial))
+        if (!CssValueParser.IsComputationallyIndependent(initial) || !syntax.Matches(initial))
         {
             return null;
         }
@@ -42,28 +41,5 @@ internal sealed record CustomPropertyRegistration(
         // §2.3: the initial value is computationally independent, so it
         // computes the same on every element.
         return new CustomPropertyRegistration(syntax, property.Inherits, syntax.Compute(initial, CssResolutionContext.Default, baseUrl: null));
-    }
-
-    // §2.3: the initial value may not depend on font metrics, the viewport or
-    // other custom properties.
-    private static bool IsComputationallyIndependent(IReadOnlyList<CssComponentValue> values)
-    {
-        foreach (var value in values)
-        {
-            switch (value)
-            {
-                case CssTokenValue { Token: { Type: CssTokenType.Dimension } token }
-                    when Enum.TryParse<CssLengthUnit>(token.Unit, ignoreCase: true, out var unit) && !unit.IsAbsolute():
-                    return false;
-                case CssFunction function when CssValueParser.IsSubstitutionFunction(function.Name):
-                    return false;
-                case CssFunction function when !IsComputationallyIndependent(function.Values):
-                    return false;
-                case CssSimpleBlock block when !IsComputationallyIndependent(block.Values):
-                    return false;
-            }
-        }
-
-        return true;
     }
 }

@@ -38,6 +38,22 @@ tools/run-goo-browser.sh --aot
 
 The times are with the engine projects already built. The script rebuilds when the sample, shared browser input, engine source or root build settings change. Otherwise it starts the existing app. A second run waits while another run builds.
 
+## Use the macOS resize fix
+
+Goo 0.34.0 can stretch text while you drag a window edge. The [Metal patch](metal-live-resize.patch) presents the frame and the window size change in the same Core Animation transaction. If the next frame is late, the previous frame stays at its original scale in the top left corner.
+
+To build the patched library once, run these commands from the repository root.
+
+```bash
+git clone --filter=blob:none --no-checkout https://github.com/obselate/goo.git artifacts/goo-metal/source
+git -C artifacts/goo-metal/source checkout --detach e076cf9b5f23ce77bad85f1b6ab968dabdadd81a
+git -C artifacts/goo-metal/source apply "$PWD/samples/GooBrowser/metal-live-resize.patch"
+(cd artifacts/goo-metal/source && dotnet build Goo/Goo.gsproj -c Release -f net11.0)
+tools/run-goo-browser.sh
+```
+
+On macOS, both build modes use the local `Goo.dll` while it exists. The build prints `Using local Goo Metal build` and the path. Move `artifacts/goo-metal/source` out of that directory to use the NuGet package again.
+
 ## Investigate a pause
 
 GooBrowser writes `performance.log` in `~/Library/Logs/Starling/GooBrowser/` on macOS and under `Starling/GooBrowser/` in the local application data directory on Linux. At 4 MiB it keeps one previous file, `performance.log.1`.

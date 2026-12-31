@@ -16,7 +16,8 @@ using StarlingUrl = global::Starling.Url.Url;
 namespace Starling.Bindings;
 
 /// <summary>The network client, navigator and storage of the environment starting the worker.</summary>
-internal sealed record ServiceWorkerStart(StarlingHttpClient Http, WorkerNavigator Navigator, CacheStorageShed Caches, IndexedDbStorage IndexedDb);
+internal sealed record ServiceWorkerStart(StarlingHttpClient Http, WorkerNavigator Navigator, CacheStorageShed Caches,
+    IndexedDbStorage IndexedDb, BroadcastChannelHub BroadcastChannels);
 
 /// <summary>
 /// One environment that holds <c>ServiceWorker</c> and
@@ -428,7 +429,8 @@ internal static class ServiceWorkerBinding
             AncestorOrigins = state.IsNested ? FrameContext.AncestorOrigins(document) : [],
             Policies = () => EnvironmentPolicies.ForRequest(realm, document),
             Start = () => http is not null && WindowBinding.NavigatorFor(realm) is { } navigator
-                ? new ServiceWorkerStart(http, new WorkerNavigator(navigator, navigator.Storage.Shelf), state.Caches, state.IndexedDb)
+                ? new ServiceWorkerStart(http, new WorkerNavigator(navigator, navigator.Storage.Shelf),
+                    state.Caches, state.IndexedDb, state.BroadcastChannels)
                 : null,
         };
         container = new ServiceWorkerContainerHandle(environment,

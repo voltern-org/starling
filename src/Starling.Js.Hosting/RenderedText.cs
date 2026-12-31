@@ -69,7 +69,7 @@ public static class RenderedText
 
     private readonly record struct BoxStyle(string Display, bool Visible, WhiteSpace WhiteSpace, string TextTransform, bool Blockified)
     {
-        public bool IsFlexOrGrid => Display is "flex" or "inline-flex" or "grid" or "inline-grid";
+        public bool IsFlexOrGrid => Display is "flex" or "inline-flex" or "grid" or "inline-grid" or "grid-lanes" or "inline-grid-lanes";
 
         public bool IsTableInternal => Display is "table" or "inline-table" or "table-row-group" or "table-header-group"
             or "table-footer-group" or "table-row" or "table-column" or "table-column-group";
@@ -83,7 +83,6 @@ public static class RenderedText
         private readonly Stack<(bool LineStart, bool PendingSpace)> _contexts = new();
         private bool _lineStart = true;
         private bool _pendingSpace;
-        private char _last;
 
         // The range whose part of the page the walk reads, or null for a whole element.
         public DomRange? Range { get; init; }
@@ -254,7 +253,7 @@ public static class RenderedText
             }
 
             var data = Range is null ? host.GetPseudoTransformedText(text) : null;
-            data ??= Transform(parent, Selected(text), style.TextTransform);
+            data ??= Transform(parent, text, style);
             for (var i = 0; i < data.Length; i++)
             {
                 var c = data[i];
@@ -335,7 +334,7 @@ public static class RenderedText
                 || display is "block" or "list-item" or "flex" or "grid" or "table" or "flow-root" or "table-caption";
             var tablePart = display is "table-cell" or "table-row";
             var atomic = !blockLevel && !tablePart
-                && (display is "inline-block" or "inline-flex" or "inline-grid" or "inline-table" or "inline-flow-root"
+                && (display is "inline-block" or "inline-flex" or "inline-grid" or "inline-grid-lanes" or "inline-table" or "inline-flow-root"
                     || (isHtml && element.LocalName is "img" or "input" or "textarea" or "canvas" or "video" or "audio"
                         or "iframe" or "object" or "embed" or "meter" or "progress" or "select" or "button")
                     || (element.Namespace == SvgNamespace && element.LocalName == "svg"));
@@ -458,45 +457,128 @@ public static class RenderedText
             return null;
         }
 
-        private string Transform(Element parent, string data, string transform)
+        private string Transform(Element parent, Text text, BoxStyle style)
         {
-            switch (transform)
+            var transform = style.TextTransform;
+            var segments = style.WhiteSpace == WhiteSpace.Collapse && text.Data.AsSpan().ContainsAny('\r', '\n');
+            if (transform is "none" or "" && !segments)
             {
-                case "uppercase":
-                    var upper = IsTurkic(parent) ? data.Replace('i', '\u0130') : data;
-                    return upper.Replace('\u0131', 'I').ToUpperInvariant().Replace("\u00DF", "SS", StringComparison.Ordinal);
-                case "lowercase":
-                    return data.ToLowerInvariant();
-                case "capitalize":
-                    var chars = data.ToCharArray();
-                    var previous = _last;
-                    for (var i = 0; i < chars.Length; i++)
-                    {
-                        if (char.IsLetter(chars[i]) && !char.IsLetterOrDigit(previous))
-                        {
-                            chars[i] = char.ToUpperInvariant(chars[i]);
-                        }
-
-                        previous = chars[i];
-                    }
-
-                    return new string(chars);
-                default:
-                    return data;
+                return Selected(text);
             }
-        }
 
-        private static bool IsTurkic(Element element)
-        {
-            for (Element? current = element; current is not null; current = current.ParentElement)
+            var mode = TransformMode.None;
+            foreach (var part in transform.AsSpan().Split(' '))
             {
-                if (current.GetAttribute("lang") is { } lang)
+                mode |= CharacterTransform.Keyword(transform.AsSpan(part));
+            }
+            if (segments)
+            {
+                mode |= TransformMode.SegmentBreaks;
+                if (text.Data[0] is ' ' or '\t' or '\r' or '\n')
                 {
-                    return lang.StartsWith("tr", StringComparison.OrdinalIgnoreCase) || lang.StartsWith("az", StringComparison.OrdinalIgnoreCase);
+                    mode |= AdjacentContext(text, before: true, segment: true);
+                }
+                if (text.Data[^1] is ' ' or '\t' or '\r' or '\n')
+                {
+                    mode |= AdjacentContext(text, before: false, segment: true);
+                }
+            }
+            if ((mode & TransformMode.FullWidth) != 0 && style.WhiteSpace != WhiteSpace.Preserve)
+            {
+                mode |= TransformMode.CollapseSpaces;
+                if (style.WhiteSpace == WhiteSpace.PreserveBreaks)
+                {
+                    mode |= TransformMode.PreserveBreaks;
+                }
+            }
+            if ((mode & TransformMode.Case) != 0)
+            {
+                mode |= CharacterTransform.Language(parent);
+                if ((mode & TransformMode.Case) == TransformMode.Capitalize || text.Data.Contains('Σ') || text.Data.Contains('ή'))
+                {
+                    mode |= AdjacentContext(text, before: true);
+                    if (text.Data.Contains('Σ') || text.Data.Contains('ή'))
+                    {
+                        mode |= AdjacentContext(text, before: false);
+                    }
                 }
             }
 
-            return false;
+            if (Range is not { } range)
+            {
+                return CharacterTransform.Apply(text.Data, mode);
+            }
+
+            var start = ReferenceEquals(range.StartContainer, text) ? range.StartOffset : 0;
+            var end = ReferenceEquals(range.EndContainer, text) ? range.EndOffset : text.Data.Length;
+            if (start >= end)
+            {
+                return string.Empty;
+            }
+            if (start == 0 && end == text.Data.Length)
+            {
+                return CharacterTransform.Apply(text.Data, mode);
+            }
+
+            // Select in source coordinates after transforming the whole node.
+            // A selection of one letter from a longer identifier does not
+            // qualify that identifier for math-auto.
+            var offsets = new List<int>(text.Data.Length);
+            var rendered = CharacterTransform.Apply(text.Data, mode, offsets);
+            var from = 0;
+            while (from < offsets.Count && offsets[from] < start)
+            {
+                from++;
+            }
+            var to = from;
+            while (to < offsets.Count && offsets[to] < end)
+            {
+                to++;
+            }
+            return rendered[from..to];
+        }
+
+        private TransformMode AdjacentContext(Text text, bool before, bool segment = false)
+        {
+            Node? current = text;
+            while (current is not null)
+            {
+                var next = before ? current.PreviousSibling : current.NextSibling;
+                if (next is null)
+                {
+                    if (current.ParentElement is not { } parent || Style(parent).Display is not ("inline" or "contents"))
+                    {
+                        break;
+                    }
+                    current = parent;
+                    continue;
+                }
+                current = next;
+                while (current is Element element)
+                {
+                    var style = Style(element);
+                    if (style.Display == "none" || style.Blockified)
+                    {
+                        break;
+                    }
+                    if (style.Display is not ("inline" or "contents") || element.LocalName == "br")
+                    {
+                        return TransformMode.None;
+                    }
+                    var child = before ? element.LastChild : element.FirstChild;
+                    if (child is null)
+                    {
+                        break;
+                    }
+                    current = child;
+                }
+                if (current is Text { Data.Length: > 0 } adjacent)
+                {
+                    return segment ? CharacterTransform.SegmentContext(adjacent.Data, before)
+                        : CharacterTransform.Context(adjacent.Data, before);
+                }
+            }
+            return TransformMode.None;
         }
 
         private void CollapsibleSpace()
@@ -512,7 +594,6 @@ public static class RenderedText
             FlushSpace();
             _lineStart = false;
             _text.Append(c);
-            _last = c;
         }
 
         private void FlushSpace()
@@ -520,7 +601,6 @@ public static class RenderedText
             if (_pendingSpace)
             {
                 _text.Append(' ');
-                _last = ' ';
                 _pendingSpace = false;
             }
         }
@@ -535,7 +615,6 @@ public static class RenderedText
         private void Append(string literal)
         {
             _text.Append(literal);
-            _last = literal[^1];
         }
 
         // An atomic inline is content on the outer line; its contents start a line of their own.

@@ -3,6 +3,8 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Starling.Dom" />
+    <InternalsVisibleTo Include="Starling.Net" />
     <EmbeddedResource Include="Encoding/indexes.json" LogicalName="Starling.Encoding.Indexes" />
   </ItemGroup>
 </Project>

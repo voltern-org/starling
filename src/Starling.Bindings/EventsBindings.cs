@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
+using Starling.Css.WebAnimations;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Hosting;
@@ -19,11 +20,13 @@ internal static partial class EventsBindings
     {
         var (type, init) = Arguments(realm, args, "AnimationEvent", "AnimationEventInit");
         var eventInit = init.EventInit();
+        var animation = IdlMarshal.ToNullableInterface<CssAnimation>(realm, init.Get("animation"), "CSSAnimation");
         var animationName = init.String("animationName");
         var elapsedTime = init.Double("elapsedTime");
         var pseudoElement = init.String("pseudoElement");
         return () => new AnimationEvent(type, eventInit)
         {
+            Animation = animation,
             AnimationName = animationName,
             ElapsedTime = elapsedTime,
             PseudoElement = pseudoElement,
@@ -34,11 +37,13 @@ internal static partial class EventsBindings
     {
         var (type, init) = Arguments(realm, args, "TransitionEvent", "TransitionEventInit");
         var eventInit = init.EventInit();
+        var animation = IdlMarshal.ToNullableInterface<CssTransition>(realm, init.Get("animation"), "CSSTransition");
         var elapsedTime = init.Double("elapsedTime");
         var propertyName = init.String("propertyName");
         var pseudoElement = init.String("pseudoElement");
         return () => new TransitionEvent(type, eventInit)
         {
+            Animation = animation,
             PropertyName = propertyName,
             ElapsedTime = elapsedTime,
             PseudoElement = pseudoElement,

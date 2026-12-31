@@ -13,9 +13,30 @@ public static class HtmlStyleElements
         public int Version;
         public string? Title;
         public bool Parsing;
+        public Action<Element>? RemoveSheet;
     }
 
     private static readonly ConditionalWeakTable<Element, StyleBlock> Blocks = new();
+
+    // The CSSOM layer owns the actual sheet. Let a tree mutation detach its
+    // owner immediately, even if no script reads the element's sheet again.
+    internal static void OnSheetRemoval(Element owner, Action<Element> remove) =>
+        Blocks.GetOrCreateValue(owner).RemoveSheet = remove;
+
+    internal static void Disconnected(Element owner)
+    {
+        if (Blocks.TryGetValue(owner, out var block))
+        {
+            RemoveSheet(owner, block);
+        }
+    }
+
+    private static void RemoveSheet(Element owner, StyleBlock block)
+    {
+        var remove = block.RemoveSheet;
+        block.RemoveSheet = null;
+        remove?.Invoke(owner);
+    }
 
     // The parser inserts a style element before its text. The update waits until the parser pops the
     // element, so that no step reads a part of the text.
@@ -25,6 +46,10 @@ public static class HtmlStyleElements
     {
         Blocks.GetOrCreateValue(style).Parsing = false;
         Update(style);
+        if (style.IsConnected)
+        {
+            style.OwnerDocument?.NotifyStyleSheetsChanged();
+        }
     }
 
     /// <summary>The steps of "update a style block" that do not need the CSS parser: the new sheet takes the
@@ -37,13 +62,26 @@ public static class HtmlStyleElements
             return;
         }
 
+        RemoveSheet(style, block);
         block.Version++;
         // HTML gives the sheet of an element outside a document tree an empty title.
         block.Title = style.GetAttribute("title") is { Length: > 0 } title && style.GetRootNode(default) is Document ? title : null;
         if (block.Title is not null && style.OwnerDocument is { PreferredStyleSheetSetName.Length: 0 } document && HasCssType(style)
-            && document.InlineStyleCheck?.Invoke(style, InlineStyleKind.StyleElement, style.TextContent ?? string.Empty) != false)
+            && document.InlineStyleCheck?.Invoke(style, InlineStyleKind.StyleElement, style.ChildText) != false)
         {
             document.OfferPreferredStyleSheetSet(block.Title);
+        }
+
+        if (style.IsConnected && style.OwnerDocument is { } owner)
+        {
+            if (owner.StyleBlockUpdated is { } update)
+            {
+                update(style);
+            }
+            else if (owner.InactiveStyleUpdate?.TryGetTarget(out var notify) == true)
+            {
+                notify(style);
+            }
         }
     }
 
@@ -54,6 +92,9 @@ public static class HtmlStyleElements
         ArgumentNullException.ThrowIfNull(style);
         return style.GetAttribute("type") is not { Length: > 0 } type || type.Equals("text/css", StringComparison.OrdinalIgnoreCase);
     }
+
+    internal static bool IsReady(Element style) =>
+        HasCssType(style) && (!Blocks.TryGetValue(style, out var block) || !block.Parsing);
 
     /// <summary>Counts the style block updates of <paramref name="style"/>. A sheet made at an older count is
     /// stale, also when the element's text is the same.</summary>

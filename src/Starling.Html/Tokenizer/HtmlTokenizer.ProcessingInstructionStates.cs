@@ -110,7 +110,8 @@ public sealed partial class HtmlTokenizer
     private void EmitProcessingInstruction()
     {
         _state = TokenizerState.Data;
-        _emitted.Enqueue(new ProcessingInstructionToken(_processingInstructionTarget, _processingInstructionData.ToString()));
+        var data = Dom.HtmlDocumentMembers.NormalizePlainText(_processingInstructionData.ToString());
+        _emitted.Enqueue(new ProcessingInstructionToken(_processingInstructionTarget, data));
         _processingInstructionData.Clear();
     }
 

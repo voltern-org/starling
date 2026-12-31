@@ -880,7 +880,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
                 DrawTextShadow(canvas, shadow, transforms.Peek(), scale, target, pendingImageSources);
                 break;
             case DrawTextDecoration decoration:
-                DrawTextDecoration(new PathTarget(canvas), decoration, _fontSelector);
+                DrawTextDecoration(new PathTarget(canvas), decoration, _fontSelector, scale);
                 break;
             case DrawImage img:
                 DrawImage(canvas, img, scale, transforms.Peek(), target, pendingImageSources);
@@ -957,7 +957,14 @@ internal sealed partial class ImageSharpBackend : IDisposable
                 canvas.Draw(Pens.Solid(ToColor(stroke.Color), (float)stroke.Width), ToRectPath(stroke.Bounds));
                 break;
             case StrokeRoundedRect rounded when rounded.Bounds.Width > 0 && rounded.Bounds.Height > 0 && rounded.Width > 0:
-                canvas.Draw(Pens.Solid(ToColor(rounded.Color), (float)rounded.Width), BuildRoundedRectPath(rounded.Bounds, rounded.Radii));
+                // Square CSS corners stay square even on a thick outline.
+                var pen = rounded.Radii.IsZero
+                    ? new SolidPen(new PenOptions(ToColor(rounded.Color), (float)rounded.Width)
+                    {
+                        StrokeOptions = new StrokeOptions { LineJoin = LineJoin.Miter },
+                    })
+                    : Pens.Solid(ToColor(rounded.Color), (float)rounded.Width);
+                canvas.Draw(pen, BuildRoundedRectPath(rounded.Bounds, rounded.Radii));
                 break;
             case StrokeSegments segments when segments.Width > 0 && segments.Color.A != 0:
                 // Keep both segments in one figure so the pen generates one join.
@@ -1065,7 +1072,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
             return;
         }
 
-        var brush = new BackgroundLayerBrush(item.Image, item.Tiling, BackgroundTiles, Caches.Partition, _resampler);
+        var brush = new BackgroundLayerBrush(item.Image, item.Tiling, BackgroundTiles, Caches.Partition, _resampler, area);
         var path = item.Radii.IsZero ? ToRectPath(area) : BuildRoundedRectPath(area, item.Radii);
         FillTiled(canvas, brush, area, path, current, scale, target, pendingImageSources);
     }
@@ -1247,69 +1254,90 @@ internal sealed partial class ImageSharpBackend : IDisposable
 
     // ---- CSS Text Decoration 3 (wp:M5-css-15) ----
 
-    internal static void DrawTextDecoration(PathTarget canvas, DrawTextDecoration d, FontSelector fonts)
+    internal static void DrawTextDecoration(PathTarget canvas, DrawTextDecoration d, FontSelector fonts, float scale = 1)
     {
-        if (d.Width <= 0 || d.Lines == TextDecorationLines.None)
+        if (d.Width <= 0 || d.Lines == TextDecorationLines.None || d.FontSize <= 0)
         {
             return;
         }
 
-        var size = (float)d.FontSize;
-        var font = fonts.Resolve(d.Font, size);
-        var fm = font.FontMetrics;
-        var unitsScale = fm.UnitsPerEm > 0 ? size / (float)fm.UnitsPerEm : size / 1000f;
-
-        // Real font metrics (design units → CSS px). OpenType underline/strikeout
-        // positions are measured from the baseline, positive = up.
-        var ascender = Math.Abs(fm.HorizontalMetrics.Ascender) * unitsScale;
-        var underlinePosFromBaseline = fm.UnderlinePosition * unitsScale; // typically negative (below)
-        var underlineThickness = fm.UnderlineThickness * unitsScale;
-        var strikeoutPosFromBaseline = fm.StrikeoutPosition * unitsScale; // positive (above baseline)
-
-        // Resolved thickness: 0 sentinel means `auto`/`from-font` — prefer the
-        // font's own underline thickness, falling back to ~1px-at-16px.
-        var thickness = d.Thickness > 0
-            ? d.Thickness
-            : (underlineThickness > 0 ? underlineThickness : Math.Max(1f, size / 16f));
-
-        var baseline = (float)d.BaselineY;
+        var font = fonts.Resolve(d.Font, (float)d.FontSize);
+        var positions = DecorationPositions(d, font, scale);
         var color = ToColor(d.Color);
         var x0 = (float)d.X;
         var x1 = (float)(d.X + d.Width);
-        var offset = (float)d.UnderlineOffset;
-
         if ((d.Lines & TextDecorationLines.Underline) != 0)
         {
-            // Underline sits just below the baseline. Honor text-underline-offset
-            // (positive moves the line further from the text) on top of the
-            // font's underline position.
-            var yPos = underlinePosFromBaseline != 0
-                ? baseline - (float)underlinePosFromBaseline + offset
-                : baseline + Math.Max(1f, (float)thickness) + offset;
-            DrawDecorationLine(canvas, x0, x1, yPos, (float)thickness, color, d.Style);
+            DrawLineAroundInk(canvas, d, x0, x1, positions.Underline, positions.Thickness, color, scale);
         }
 
         if ((d.Lines & TextDecorationLines.Overline) != 0)
         {
-            // Overline rides above the text, at roughly the ascender / cap line.
-            var yPos = baseline - (float)ascender;
-            DrawDecorationLine(canvas, x0, x1, yPos, (float)thickness, color, d.Style);
+            DrawLineAroundInk(canvas, d, x0, x1, positions.Overline, positions.Thickness, color, scale);
         }
 
         if ((d.Lines & TextDecorationLines.LineThrough) != 0)
         {
-            // Line-through crosses near the middle of the x-height. Prefer the
-            // font's strikeout position; fall back to ~1/3 of the ascender.
-            var yPos = strikeoutPosFromBaseline != 0
-                ? baseline - (float)strikeoutPosFromBaseline
-                : baseline - (float)ascender / 3f;
-            DrawDecorationLine(canvas, x0, x1, yPos, (float)thickness, color, d.Style);
+            DrawDecorationLine(canvas, x0, x1, positions.LineThrough, positions.Thickness, color, d.Style);
         }
+    }
+
+    private static (float Thickness, float Underline, float Overline, float LineThrough) DecorationPositions(
+        DrawTextDecoration decoration, Font font, float scale)
+    {
+        var fm = font.FontMetrics;
+        var factor = font.Size / (double)(fm.UnitsPerEm > 0 ? fm.UnitsPerEm : 1000);
+        var (ascent, descent, _) = ImageSharpTextMeasurer.ScaledMetrics(font);
+        var position = -fm.UnderlinePosition * factor;
+        var thickness = fm.UnderlineThickness * factor;
+        var strike = fm.StrikeoutPosition * factor;
+        var baseline = decoration.BaselineY;
+#if STARLING_BLOOD_ENGINE
+        Span<double> metrics = [baseline, font.Size, ascent, descent, position, thickness, strike, decoration.Thickness,
+            decoration.AutomaticOffset ? double.NaN : decoration.UnderlineOffset, (int)decoration.Position, scale];
+        if (Starling.Codecs.BloodNative.TryCssDecorationMetrics(metrics, 2))
+        {
+            return ((float)metrics[0], (float)metrics[1], (float)metrics[2], (float)metrics[3]);
+        }
+#endif
+        // The font supplies a stroke center. Explicit offsets and thickness
+        // grow a stroke from its inside edge instead.
+        var width = decoration.Thickness > 0 ? decoration.Thickness : thickness > 0 ? thickness : font.Size / 16d;
+        var actual = Math.Max(1d / scale, Snap(width));
+        var half = actual / 2;
+        var distance = decoration.Position switch
+        {
+            UnderlinePosition.Under => descent,
+            UnderlinePosition.Over => ascent,
+            UnderlinePosition.FromFont => position,
+            _ when decoration.AutomaticOffset && decoration.Thickness == 0 => (position == 0 ? actual : position) - half,
+            _ when decoration.AutomaticOffset => position == 0 ? actual : position,
+            _ => 0,
+        };
+        var sign = decoration.Position == UnderlinePosition.Over ? -1 : 1;
+        var shift = decoration.AutomaticOffset ? 0 : decoration.UnderlineOffset;
+        var line = Snap(baseline + sign * (distance + shift)) + sign * half;
+        var overline = Snap(baseline + (sign < 0 ? descent : -ascent)) - sign * half;
+        var strikeout = Snap(baseline - (strike == 0 ? ascent / 3 : strike) - half) + half;
+        return ((float)actual, (float)line, (float)overline, (float)strikeout);
+
+        double Snap(double value) => Math.Floor(value * scale + 0.5) / scale;
     }
 
     private static void DrawDecorationLine(PathTarget canvas, float x0, float x1, float y, float thickness, Color color, TextDecorationStyleKind style)
     {
-        var w = Math.Max(0.5f, thickness);
+        if (!float.IsFinite(x1 - x0) || x1 <= x0 || !float.IsFinite(y) || !float.IsFinite(thickness) || thickness <= 0)
+        {
+            return;
+        }
+        var w = thickness;
+        // Negative insets can extend a patterned line arbitrarily far
+        // beyond the glyphs. Bound the number of generated path pieces.
+        if (style is TextDecorationStyleKind.Dotted or TextDecorationStyleKind.Dashed or TextDecorationStyleKind.Wavy
+            && (x1 - x0) / w > 65536)
+        {
+            style = TextDecorationStyleKind.Solid;
+        }
         switch (style)
         {
             case TextDecorationStyleKind.Wavy:
@@ -1354,6 +1382,10 @@ internal sealed partial class ImageSharpBackend : IDisposable
         while (x < x1)
         {
             var next = Math.Min(x1, x + wavelength / 2f);
+            if (next <= x)
+            {
+                break;
+            }
             var dir = up ? -1f : 1f; // screen y grows downward; alternate humps
             var c1 = new PointF(x + (next - x) / 2f, y + dir * amplitude);
             var c2 = new PointF(x + (next - x) / 2f, y + dir * amplitude);
@@ -1362,80 +1394,6 @@ internal sealed partial class ImageSharpBackend : IDisposable
             up = !up;
         }
         return pb.Build();
-    }
-
-    private void DrawTextShadow(DrawingCanvas canvas, DrawTextShadow s, Matrix2D current, float scale, LayoutRect target,
-        DisposableBag pendingImageSources)
-    {
-        if (string.IsNullOrEmpty(s.Text))
-        {
-            return;
-        }
-
-        var size = (float)s.FontSize;
-        var font = ResolveFont(s.Font, size);
-        var color = ToColor(s.Color);
-        var brush = Brushes.Solid(color);
-
-        var originX = (float)(s.X + s.OffsetX);
-        var originY = (float)(s.BaselineY + s.OffsetY);
-        var toDevice = ToCanvasMatrix(current, scale);
-
-        if (s.Blur <= 0)
-        {
-            // Sharp shadow: just an offset copy of the text in the shadow color.
-            DrawTextRun(canvas, s.Text, s.Shaped, s.Font, size, s.X, originY, toDevice, color,
-                GlyphFitX.ForTranslation(current, scale), offsetX: s.OffsetX);
-            return;
-        }
-
-        // Blurred shadow: render the text into an off-screen transparent buffer,
-        // Gaussian-blur it, then composite the result onto the canvas at the
-        // shadow offset. The buffer is sized in CSS px (1:1) with padding for
-        // the blur spread; the canvas transform handles device scaling when the
-        // blurred bitmap is blitted back.
-        var em = font.FontMetrics.UnitsPerEm > 0 ? size / (float)font.FontMetrics.UnitsPerEm : size / 1000f;
-        var ascent = Math.Abs(font.FontMetrics.HorizontalMetrics.Ascender) * em;
-        var descent = Math.Abs(font.FontMetrics.HorizontalMetrics.Descender) * em;
-        var advance = TextMeasurer.MeasureAdvance(s.Text, ImageSharpFontLookup.BaselineTextOptions(font, s.Font.DisableKerning));
-        var pad = MathF.Ceiling((float)s.Blur * 3) + 2;
-        var layerWidth = Math.Ceiling(advance.Width) + 2d * pad;
-        var layerHeight = Math.Ceiling(ascent + descent) + 2d * pad;
-        if (layerWidth <= 0 || layerHeight <= 0 || layerWidth * layerHeight > MaxLayerPixels
-            || !Intersects(TransformedAabb(new LayoutRect(originX - pad, originY - ascent - pad, layerWidth, layerHeight), current), target))
-        {
-            return;
-        }
-
-        // A wide blur low-passes the glyphs so far that drawing them at a
-        // reduced size and scaling the blurred layer back up loses nothing
-        // visible, and both the glyph fill and the blur cost shrink with the
-        // square of the reduction.
-        var reduction = Math.Clamp((int)MathF.Floor((float)s.Blur / ShadowSigmaPerReducedPixel), 1, MaxShadowReduction);
-        var width = ((int)layerWidth + reduction - 1) / reduction;
-        var height = ((int)layerHeight + reduction - 1) / reduction;
-
-        var glyphLayer = new Image<Rgba32>(width, height, new Rgba32(0, 0, 0, 0));
-        // canvas.DrawImage records a command and rasterizes lazily when the
-        // outer Mutate/Paint scope unwinds, so the layer must outlive this call.
-        // Stage it in the bag that is disposed after readback (mirrors DrawImage).
-        pendingImageSources.Add(glyphLayer);
-
-        // The layer's top is the ascent above the baseline, plus the padding.
-        glyphLayer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
-        {
-            var toLayer = Matrix4x4.CreateScale(1f / reduction);
-            c.Save(new DrawingOptions { Transform = toLayer });
-            DrawTextRun(c, s.Text, s.Shaped, s.Font, size, pad, pad + ascent, toLayer, color,
-                GlyphFitX.ForTranslation(current, scale, cssOffset: s.X - pad));
-            c.Restore();
-        }));
-        LayerBlur.Blur(glyphLayer, (float)s.Blur / reduction, BlurEdge.Transparent);
-
-        // Composite at the offset origin minus the padding we added. A reduced
-        // layer holds no detail a bilinear upscale could lose.
-        var destRect = new RectangleF(originX - pad, originY - ascent - pad, width * reduction, height * reduction);
-        canvas.DrawImage(glyphLayer, new Rectangle(0, 0, width, height), destRect, reduction > 1 ? KnownResamplers.Triangle : _resampler);
     }
 
     private void DrawImage(DrawingCanvas canvas, DrawImage item, float scale, Matrix2D current, LayoutRect target,

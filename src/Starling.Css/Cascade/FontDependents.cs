@@ -190,7 +190,10 @@ internal sealed record FontDependents(
 /// The root element's font size and line height for one frame, which
 /// <c>rem</c> and <c>rlh</c> resolve against when the root's font animates.
 /// </summary>
-public readonly record struct RootFontFrame(double FontSizePx, double LineHeightPx);
+public readonly record struct RootFontFrame(double FontSizePx, double LineHeightPx)
+{
+    internal RootFontMetrics? Metrics { get; init; }
+}
 
 /// <summary>
 /// Resolves an element's font-dependent values for one frame, when its own
@@ -209,17 +212,24 @@ internal static class FontFrame
     /// </summary>
     public static ComputedStyle FollowParent(Element element, ComputedStyle style, ComputedStyle? parentFrame, RootFontFrame? root)
     {
+        CssValue? adjustment = null;
         if (parentFrame is not null && style.Inherited is { } inherited)
         {
             var taken = new Dictionary<PropertyId, CssValue>();
             inherited.Follow(style, parentFrame, taken);
+            taken.Remove(PropertyId.FontSizeAdjust, out adjustment);
             if (taken.Count > 0)
             {
-                style = style.WithFrame(taken, style.CustomProperties);
+                style = style.WithFrame(taken, style.CustomProperties, parentFrame);
             }
         }
 
-        if (style.FontDependents is not { } dependents || (parentFrame is null && (root is null || !dependents.UsesRootUnits)))
+        // The parent can animate a fixed length or a number even when
+        // neither cascade has a font-relative declaration to recompute.
+        var followsLineHeight = parentFrame is not null && style.Inherited?.Contains(PropertyId.LineHeight) == true
+            && !style.SameValue(PropertyId.LineHeight, parentFrame);
+        var dependents = style.FontDependents;
+        if (!followsLineHeight && adjustment is null && (dependents is null || (parentFrame is null && (root is null || !dependents.UsesRootUnits))))
         {
             return style;
         }
@@ -229,19 +239,24 @@ internal static class FontFrame
         {
             FontSizePx = parentFontPx,
             LineHeightPx = parentFrame?.LengthContext.LineHeightPx ?? style.FontSizeContext.LineHeightPx,
-            XHeightPx = parentFontPx * 0.5,
-            CapHeightPx = parentFontPx * 0.7,
-            ZeroAdvancePx = parentFontPx * 0.5,
-            IcAdvancePx = parentFontPx,
+            XHeight = parentFrame?.LengthContext.XHeight ?? style.FontSizeContext.XHeight,
+            CapHeight = parentFrame?.LengthContext.CapHeight ?? style.FontSizeContext.CapHeight,
+            ZeroAdvance = parentFrame?.LengthContext.ZeroAdvance ?? style.FontSizeContext.ZeroAdvance,
+            IcAdvance = parentFrame?.LengthContext.IcAdvance ?? style.FontSizeContext.IcAdvance,
             PercentageBasisPx = parentFontPx,
             RootFontSizePx = root?.FontSizePx ?? style.FontSizeContext.RootFontSizePx,
             RootLineHeightPx = root?.LineHeightPx ?? style.FontSizeContext.RootLineHeightPx,
+            RootMetrics = root is { } rootFrame ? rootFrame.Metrics : style.FontSizeContext.RootMetrics,
         };
 
-        var fontPx = dependents.FontSize is { } fontSize
+        var fontPx = dependents?.FontSize is { } fontSize
             ? StyleEngine.ResolveFontSizeValue(fontSize, parentFontPx, fontSizeContext)
             : style.LengthContext.FontSizePx;
         var overrides = new Dictionary<PropertyId, CssValue>();
+        if (adjustment is not null)
+        {
+            overrides[PropertyId.FontSizeAdjust] = adjustment;
+        }
         var customProperties = style.CustomProperties;
         var context = Resolve(element, style, fontPx, fontSizeContext, parentFrame, animatedLineHeight: null, overrides, root, isRoot: false, ref customProperties);
         return overrides.Count == 0 && context.Equals(style.LengthContext) && ReferenceEquals(customProperties, style.CustomProperties)
@@ -275,15 +290,35 @@ internal static class FontFrame
         var dependents = style.FontDependents;
         var context = style.LengthContext;
         var scale = context.FontSizePx > 0 ? fontPx / context.FontSizePx : 1;
+        // The previous frame may have reduced glyphs to zero. Resolve the
+        // new ratio against the original face, never the adjusted glyphs.
+        FontMetrics? source = null;
+        var metricScale = scale;
+        var sizeScale = context.FontSizeScale;
+        var adjustment = overrides.TryGetValue(PropertyId.FontSizeAdjust, out var sample)
+            ? sample : ResolveAdjustment(style, fontSizeContext);
+        if (adjustment is not null)
+        {
+            source = context.FontMetricsForAdjustment;
+            var (value, ratio) = FontAdjustment.Compute(adjustment, context.FontSizeForAdjustment, source);
+            overrides[PropertyId.FontSizeAdjust] = value;
+            sizeScale = fontPx * ratio <= float.MaxValue ? ratio : 1;
+            metricScale = context.FontSizeForAdjustment > 0 ? sizeScale * fontPx / context.FontSizeForAdjustment : 0;
+        }
+
         var scaled = context with
         {
             FontSizePx = fontPx,
-            XHeightPx = context.XHeightPx * scale,
-            CapHeightPx = context.CapHeightPx * scale,
-            ZeroAdvancePx = context.ZeroAdvancePx * scale,
-            IcAdvancePx = context.IcAdvancePx * scale,
+            FontSizeScale = sizeScale,
+            UnadjustedMetrics = source ?? context.UnadjustedMetrics ?? (scale != 1 ? context.XHeight.DeferredMetrics : null),
+            MetricSizePx = scale == 1 ? context.MetricSizePx : context.FontSizeForAdjustment,
+            XHeightPx = (source?.XHeightPx ?? context.XHeightPx) * metricScale,
+            CapHeightPx = (source?.CapHeightPx ?? context.CapHeightPx) * metricScale,
+            ZeroAdvancePx = (source?.ZeroAdvancePx ?? context.ZeroAdvancePx) * metricScale,
+            IcAdvancePx = (source?.IcAdvancePx ?? context.IcAdvancePx) * metricScale,
             RootFontSizePx = root?.FontSizePx ?? context.RootFontSizePx,
             RootLineHeightPx = root?.LineHeightPx ?? context.RootLineHeightPx,
+            RootMetrics = root is { } rootFrame ? rootFrame.Metrics : context.RootMetrics,
         };
 
         if (fontPx != context.FontSizePx)
@@ -292,7 +327,8 @@ internal static class FontFrame
         }
 
         // A normal line height scales with the font's metrics.
-        var normalPx = style.Get(PropertyId.LineHeight) is CssKeyword ? context.LineHeightPx * scale : fontPx * 1.2;
+        var normalPx = source is not null ? source.NormalLineHeightPx * metricScale
+            : style.Get(PropertyId.LineHeight) is CssKeyword ? context.LineHeightPx * scale : fontPx * 1.2;
         CssValue lineHeight;
         if (animatedLineHeight is not null)
         {
@@ -303,7 +339,7 @@ internal static class FontFrame
             lineHeight = CssCalcResolver.Resolve(specified, scaled with { LineHeightPx = fontSizeContext.LineHeightPx, PercentageBasisPx = fontPx });
             overrides[PropertyId.LineHeight] = lineHeight;
         }
-        else if (parentFrame is not null && dependents?.Inherited.Contains(PropertyId.LineHeight) == true)
+        else if (parentFrame is not null && style.Inherited?.Contains(PropertyId.LineHeight) == true)
         {
             lineHeight = parentFrame.Get(PropertyId.LineHeight);
             overrides[PropertyId.LineHeight] = lineHeight;
@@ -316,7 +352,12 @@ internal static class FontFrame
         scaled = scaled with { LineHeightPx = StyleEngine.LineHeightPx(lineHeight, fontPx, normalPx, scaled) };
         if (isRoot)
         {
-            scaled = scaled with { RootFontSizePx = fontPx, RootLineHeightPx = scaled.LineHeightPx };
+            scaled = scaled with
+            {
+                RootFontSizePx = fontPx,
+                RootLineHeightPx = scaled.LineHeightPx,
+                RootMetrics = new RootFontMetrics(scaled),
+            };
         }
         if (dependents is null)
         {
@@ -325,7 +366,11 @@ internal static class FontFrame
 
         foreach (var (property, specified) in dependents.Lengths)
         {
-            overrides[property] = CssCalcResolver.Resolve(specified, scaled);
+            if (property != PropertyId.FontSizeAdjust)
+            {
+                var basis = StyleEngine.PropertyContext(property, scaled, fontSizeContext);
+                overrides[property] = CssCalcResolver.ResolveProperty(property, specified, basis);
+            }
         }
 
         if (parentFrame is not null)
@@ -338,6 +383,25 @@ internal static class FontFrame
 
         ResolveCustom(element, style, dependents, scaled, parentFrame, overrides, ref customProperties);
         return scaled;
+    }
+
+    // Adjustment uses the parent's frame metrics before selecting the
+    // current element's face and applying its requested ratio.
+    private static CssValue? ResolveAdjustment(ComputedStyle style, CssResolutionContext fontSizeContext)
+    {
+        if (style.FontDependents is not { Lengths.Count: > 0 } dependents
+            || style.Get(PropertyId.FontSizeAdjust) is CssKeyword { Name: "none" })
+        {
+            return null;
+        }
+        foreach (var (property, specified) in dependents.Lengths)
+        {
+            if (property == PropertyId.FontSizeAdjust)
+            {
+                return CssCalcResolver.Resolve(specified, StyleEngine.PropertyContext(property, style.LengthContext, fontSizeContext));
+            }
+        }
+        return null;
     }
 
     // Registered custom properties compute against the frame's font, and the

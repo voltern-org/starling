@@ -1,5 +1,14 @@
 namespace Starling.Css.Values;
 
+// A single snapshot is shared by descendants. Keep deferred measurements
+// lazy until a property actually uses one of the root's glyph metrics.
+internal sealed record RootFontMetrics(FontMetricLength XHeight, FontMetricLength ZeroAdvance,
+    FontMetricLength CapHeight, FontMetricLength IcAdvance)
+{
+    internal RootFontMetrics(CssResolutionContext context)
+        : this(context.XHeight, context.ZeroAdvance, context.CapHeight, context.IcAdvance) { }
+}
+
 /// <summary>
 /// Inputs needed to resolve relative units (em/rem/lh/rlh/vh/vw/sv*/lv*/dv*/cq*)
 /// and percentages to absolute pixel lengths per CSS Values 4 §6 and §10.
@@ -29,8 +38,26 @@ public sealed record CssResolutionContext(
 {
     internal double? SizePx { get; init; }
 
+    // A color channel or standalone <percentage> has no layout basis.
+    // A <length-percentage> still needs one, even for two percent bounds.
+    internal bool NumericPercentages { get; init; }
+    internal CssResolutionContext WithNumericPercentages()
+        => NumericPercentages && !HasPercentageBasis ? this
+            : this with { NumericPercentages = true, PercentageBasisPx = double.NaN };
+    internal bool DarkColorScheme { get; init; }
+    internal bool PagePrefersDark { get; init; }
+    internal double FontSizeScale { get; init; } = 1;
+    internal FontMetrics? UnadjustedMetrics { get; init; }
+    internal double MetricSizePx { get; init; }
+    internal double FontSizeForAdjustment => MetricSizePx > 0 ? MetricSizePx : FontSizePx;
+
+    internal FontMetrics FontMetricsForAdjustment => UnadjustedMetrics ?? XHeight.DeferredMetrics
+        ?? new FontMetrics(XHeightPx, CapHeightPx, ZeroAdvancePx, IcAdvancePx, LineHeightPx);
+
     internal FontMetricLength LineHeight { get; init; } = new(LineHeightPx);
     public double LineHeightPx { get => LineHeight.Value; init => LineHeight = new(value); }
+
+    internal RootFontMetrics? RootMetrics { get; init; }
 
     internal FontMetricLength RootLineHeight { get; init; } = new(RootLineHeightPx);
     public double RootLineHeightPx { get => RootLineHeight.Value; init => RootLineHeight = new(value); }
@@ -74,9 +101,14 @@ public sealed record CssResolutionContext(
 
     public bool HasPercentageBasis => !double.IsNaN(PercentageBasisPx);
 
-    public double ViewportInlinePx => WritingMode.IsHorizontal() ? ViewportWidthPx : ViewportHeightPx;
+    // CSS Values 4 §6.1.2. Descendant writing modes can change the axes
+    // for container units, but vi and vb stay tied to the root.
+    internal bool? RootIsHorizontal { get; init; }
+    internal bool HorizontalViewport => RootIsHorizontal ?? WritingMode.IsHorizontal();
 
-    public double ViewportBlockPx => WritingMode.IsHorizontal() ? ViewportHeightPx : ViewportWidthPx;
+    public double ViewportInlinePx => HorizontalViewport ? ViewportWidthPx : ViewportHeightPx;
+
+    public double ViewportBlockPx => HorizontalViewport ? ViewportHeightPx : ViewportWidthPx;
 
     public double ContainerInlinePx => WritingMode.IsHorizontal() ? ContainerWidthPx : ContainerHeightPx;
 
@@ -101,6 +133,7 @@ internal readonly struct FontMetricLength : IEquatable<FontMetricLength>
     }
 
     public double Value => _metrics is null ? _pixels : Read(_metrics.Value, _unit);
+    internal FontMetrics? DeferredMetrics => _metrics?.Value;
 
     private static double Read(FontMetrics metrics, CssLengthUnit unit) => unit switch
     {

@@ -23,6 +23,15 @@ public interface ICanvasRasterizer
     /// sizes are positive; the caller bounds the area.</summary>
     ICanvasSurface CreateSurface(int width, int height, bool opaque);
 
+    /// <summary>Whether the rasterizer supports this backing format.</summary>
+    bool SupportsFormat(RgbPixelFormat format) => format == default;
+
+    /// <summary>Creates a surface in a supported format. ReadPixels and
+    /// WritePixels operate on the native bytes of this format.</summary>
+    ICanvasSurface CreateSurface(int width, int height, bool opaque, RgbPixelFormat format) => format == default
+        ? CreateSurface(width, height, opaque)
+        : throw new NotSupportedException("This rasterizer supports only 8-bit sRGB.");
+
     /// <summary>Resolves relative lengths at assignment time. Returns null for an invalid filter list.</summary>
     CanvasFilter? ParseFilter(string text, CanvasColor currentColor, double fontSizePx, double rootFontSizePx);
 
@@ -40,7 +49,7 @@ public interface ICanvasRasterizer
 
 /// <summary>
 /// A canvas bitmap. Paths arrive in device pixels. Pixels read and written
-/// through this interface are straight-alpha RGBA, four bytes per pixel.
+/// through this interface are straight-alpha RGBA in the backing format.
 /// </summary>
 public interface ICanvasSurface
 {

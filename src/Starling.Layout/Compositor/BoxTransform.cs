@@ -310,7 +310,7 @@ public static class BoxTransform
             return null;
         }
 
-        if (inputs.ScrollOffsets is { } scrollOffsets && parent.Element is { } scroller && BoxCoordinates.ScrollsOverflow(style))
+        if (inputs.ScrollOffsets is { } scrollOffsets && parent.Element is { } scroller && BoxCoordinates.ScrollsContents(parent, style))
         {
             var (scrollX, scrollY) = scrollOffsets(scroller);
             offsetX -= scrollX;

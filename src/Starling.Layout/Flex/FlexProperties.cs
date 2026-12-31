@@ -2,6 +2,14 @@ namespace Starling.Layout.Flex;
 
 internal readonly record struct FlexAxes(bool MainIsHorizontal, bool MainIsReversed, bool CrossIsReversed);
 
+[Flags]
+internal enum FlexLineEdge : byte
+{
+    None = 0,
+    First = 1,
+    Last = 2,
+}
+
 internal enum FlexWrap : byte
 {
     NoWrap,
@@ -28,6 +36,8 @@ internal enum AlignItems : byte
     // Logical start and end keep their sides under wrap-reverse.
     Start,
     End,
+    SelfStart,
+    SelfEnd,
     Baseline,
     LastBaseline,
 }
@@ -66,21 +76,18 @@ internal readonly record struct FlexContainerProps(
     double CrossGap)
 {
     public required int BalanceLines { get; init; }
+    public required bool VerticalWriting { get; init; }
     public bool IsWrap => Wrap is FlexWrap.Wrap or FlexWrap.WrapReverse;
 }
 
 /// <summary>
-/// Per-child flex item properties. <see cref="Basis"/> is the parsed
-/// flex-basis: a non-negative length in px, or <c>null</c> when it resolves
-/// to <c>auto</c>. The layout resolves <c>auto</c> against the child's width/
-/// height property and falls back to its content size when those are also
-/// <c>auto</c>. <see cref="AlignSelf"/> is <c>null</c> for <c>auto</c> (take
+/// Per-child flex item properties. The layout resolves the flex basis in
+/// the item's main axis. <see cref="AlignSelf"/> is <c>null</c> for <c>auto</c> (take
 /// the container's <c>align-items</c>), else the per-item override
 /// (CSS Flexbox §8.3).
 /// </summary>
 internal readonly record struct FlexItemProps(
     double Grow,
     double Shrink,
-    double? Basis,
     int Order,
     FlexAlignment<AlignItems>? AlignSelf);

@@ -16,7 +16,13 @@ public static class ServiceWorkerHosting
     /// the caches of the shed that <paramref name="caches"/> returns at start. A worker that no window
     /// claims stops 30 seconds, on <paramref name="time"/>, after its navigation's fetch ends.</summary>
     public static void UseHost(ServiceWorkerRegistry registry, Func<StarlingHttpClient> http, Func<CacheStorageShed> caches, IndexedDbStorage indexedDb, TimeProvider time)
+        => UseHost(registry, http, caches, indexedDb, time, new BroadcastChannelHub());
+
+    /// <summary>Starts workers with the same broadcast channels as the host's windows.</summary>
+    public static void UseHost(ServiceWorkerRegistry registry, Func<StarlingHttpClient> http, Func<CacheStorageShed> caches,
+        IndexedDbStorage indexedDb, TimeProvider time, BroadcastChannelHub broadcastChannels)
     {
+        ArgumentNullException.ThrowIfNull(broadcastChannels);
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(caches);
@@ -29,7 +35,7 @@ public static class ServiceWorkerHosting
             var shelf = new StorageShelf(registration.StorageKey, shed.ForKey(registration.StorageKey));
             var page = new WindowNavigator(client.Value.UserAgent, client.Value.Languages, new UserActivation(static () => 0),
                 new SessionClipboard(), new LockManager(new LockRegistry(), registration.StorageKey), new StorageManager(shelf), new CredentialsContainer(null, canFetch: false));
-            return new ServiceWorkerStart(client.Value, new WorkerNavigator(page, shelf), shed, indexedDb);
+            return new ServiceWorkerStart(client.Value, new WorkerNavigator(page, shelf), shed, indexedDb, broadcastChannels);
         }, time);
     }
 

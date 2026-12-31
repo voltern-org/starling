@@ -46,6 +46,7 @@ internal static partial class HtmlDomBindings
         InstallHTMLMeterElement(realm);
         InstallHTMLObjectElement(realm);
         InstallHTMLIFrameElement(realm);
+        InstallHTMLEmbedElement(realm);
         InstallHTMLFrameElement(realm);
         InstallHTMLTemplateElement(realm);
         InstallHTMLStyleElement(realm);
@@ -613,6 +614,8 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Accessor(realm, prototype, "innerHTML", thisValue =>
             GetShadowRootInnerHTML(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML"), thisValue.AsObject), (thisValue, value) =>
             SetShadowRootInnerHTML(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML"), thisValue.AsObject, value));
+        IdlInterfaces.Getter(realm, prototype, "customElementRegistry", thisValue =>
+            ShadowRootCustomElementRegistry(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "customElementRegistry"), thisValue.AsObject));
     }
 
     private static void InstallHTMLElement(JsRealm realm)
@@ -1195,6 +1198,11 @@ internal static partial class HtmlDomBindings
             HTMLObjectElementContentDocument(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLObjectElement", "contentDocument"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "contentWindow", thisValue =>
             HTMLObjectElementContentWindow(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLObjectElement", "contentWindow"), thisValue.AsObject));
+        IdlInterfaces.Operation(realm, prototype, "getSVGDocument", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLObjectElement", "getSVGDocument");
+            return HTMLObjectElementGetSVGDocument(realm, self, thisValue.AsObject);
+        });
     }
 
     private static void InstallHTMLIFrameElement(JsRealm realm)
@@ -1204,6 +1212,21 @@ internal static partial class HtmlDomBindings
             HTMLIFrameElementContentDocument(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLIFrameElement", "contentDocument"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "contentWindow", thisValue =>
             HTMLIFrameElementContentWindow(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLIFrameElement", "contentWindow"), thisValue.AsObject));
+        IdlInterfaces.Operation(realm, prototype, "getSVGDocument", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLIFrameElement", "getSVGDocument");
+            return HTMLIFrameElementGetSVGDocument(realm, self, thisValue.AsObject);
+        });
+    }
+
+    private static void InstallHTMLEmbedElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLEmbedElement");
+        IdlInterfaces.Operation(realm, prototype, "getSVGDocument", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLEmbedElement", "getSVGDocument");
+            return HTMLEmbedElementGetSVGDocument(realm, self, thisValue.AsObject);
+        });
     }
 
     private static void InstallHTMLFrameElement(JsRealm realm)
@@ -1421,6 +1444,8 @@ internal static partial class HtmlDomBindings
 
     private static partial void SetShadowRootInnerHTML(JsRealm realm, ShadowRoot self, JsObject wrapper, JsValue value);
 
+    private static partial JsValue ShadowRootCustomElementRegistry(JsRealm realm, ShadowRoot self, JsObject wrapper);
+
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args);
 
     private static partial JsValue GetHTMLElementInnerText(JsRealm realm, Element self, JsObject wrapper);
@@ -1515,9 +1540,15 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue HTMLObjectElementContentWindow(JsRealm realm, Element self, JsObject wrapper);
 
+    private static partial JsValue HTMLObjectElementGetSVGDocument(JsRealm realm, Element self, JsObject wrapper);
+
     private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue HTMLIFrameElementGetSVGDocument(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue HTMLEmbedElementGetSVGDocument(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper);
 

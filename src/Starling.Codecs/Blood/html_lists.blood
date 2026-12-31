@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML rendering §15.3.7. A zero result omits the hint. A counter
+// integer uses the signed 32-bit range biased by 2^31 + 1. Type tags
+// for ol, ul and li follow HtmlListPresentation.Type.
+@export("starling_html_list_hint")
+pub fn html_list_hint(kind: i32, value: [u16], reversed: i32) -> i64 {
+    if kind == 1 || kind == 2 {
+        let number = selector_integer_prefix(value, true)
+        if number < -2147483649i64 {
+            return 0
+        }
+        if kind == 1 {
+            if reversed != 0 {
+                number += 1
+            } else {
+                number -= 1
+            }
+        }
+        if number < -2147483648i64 {
+            number = -2147483648i64
+        }
+        if number > 2147483647i64 {
+            number = 2147483647i64
+        }
+        return number + 2147483649i64
+    }
+    if (kind == 3 || kind == 5) && value.len() == 1 {
+        if value[0] == 49 { return 1 }
+        if value[0] == 97 { return 2 }
+        if value[0] == 65 { return 3 }
+        if value[0] == 105 { return 4 }
+        if value[0] == 73 { return 5 }
+    }
+    if kind == 4 || kind == 5 {
+        if starling_ascii_keyword(value, "none") { return 6 }
+        if starling_ascii_keyword(value, "disc") { return 7 }
+        if starling_ascii_keyword(value, "circle") { return 8 }
+        if starling_ascii_keyword(value, "square") { return 9 }
+    }
+    0
+}

@@ -1,0 +1,10 @@
+{
+  "name": "CloseWatcher",
+  "interfaces": [
+    { "name": "CloseWatcher", "implementation": "HtmlCloseWatcher", "parent": "EventTarget", "allowMissingParent": true }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["CloseWatcher.constructor"],
+  "notImplemented": ["CloseWatcher.oncancel", "CloseWatcher.onclose"]
+}

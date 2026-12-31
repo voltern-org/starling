@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// The input's value is one shaped line in logical coordinates. Map it to
+// the editing viewport, keeping the line centered in the block direction.
+// Bits: vertical, rtl, sideways-lr, then alignment (0 low, 1 center, 2 high).
+@export("starling_html_input_geometry")
+pub fn html_input_geometry(mut v: [f64], flags: i32) -> i32 {
+    if v.len() != 8 || flags < 0 || flags >= 24 { return 0 }
+    let vertical = (flags & 1) != 0
+    let rtl = (flags & 2) != 0
+    let ccw = (flags & 4) != 0
+    if ccw && !vertical { return 0 }
+    for i in 0u64..7u64 {
+        if !std.f64.is_finite(v[i]) { return 0 }
+    }
+    if v[0] < 0.0 || v[1] < 0.0 || v[3] < 0.0 || v[4] < 0.0 { return 0 }
+    let width = v[0]
+    let height = v[1]
+    let line_center = v[2] + v[3] * 0.5
+    let remaining = width - v[4]
+    if vertical { remaining = height - v[4] }
+    let left = v[5]
+    let top = v[6]
+    let shift = 0.0f64
+    let low = 0.0f64
+    let high = 0.0f64
+    if remaining < 0.0 {
+        if rtl { shift = remaining }
+        if rtl != ccw { low = remaining } else { high = -remaining }
+    } else if (flags & 8) != 0 {
+        shift = remaining * 0.5
+    } else if (flags & 16) != 0 {
+        shift = remaining
+    }
+
+    let e = shift
+    let f = 0.0f64
+    if vertical {
+        if ccw {
+            e = width * 0.5 - left - line_center
+            f = height - top - shift
+        } else {
+            e = width * 0.5 - left + line_center
+            f = shift - top
+        }
+    }
+    if !std.f64.is_finite(e) || !std.f64.is_finite(f) { return 0 }
+    if vertical {
+        let sign = 1.0f64
+        if ccw { sign = -1.0 }
+        v[0] = 0.0
+        v[1] = sign
+        v[2] = -sign
+        v[3] = 0.0
+    } else {
+        v[0] = 1.0
+        v[1] = 0.0
+        v[2] = 0.0
+        v[3] = 1.0
+    }
+    v[4] = e
+    v[5] = f
+    v[6] = low
+    v[7] = high
+    1
+}

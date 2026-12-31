@@ -1,50 +1,81 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Text;
+
 namespace Starling.Common.Text;
 
-/// <summary>The strong bidirectional classes of UAX #9 for the Latin, Hebrew and Arabic-script ranges.</summary>
+/// <summary>The strong bidirectional classes L, R and AL of Unicode UAX #9.</summary>
 public static class BidiStrong
 {
-    /// <summary>True for a strong right-to-left character (R or AL), false for a strong left-to-right one, and
-    /// null for a weak or neutral character or one outside the covered ranges.</summary>
-    public static bool? IsRightToLeft(char c)
+    /// <summary>True for R or AL, false for L, and null for all other classes.</summary>
+    public static bool? IsRightToLeft(char c) => char.IsSurrogate(c) ? null : Direction(c);
+
+    // Each change point packs the first scalar in a range above the low
+    // two bits. The generated table and the Blood scanner share this format.
+    private static bool? Direction(int scalar)
     {
-        if (c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z'))
+        if (scalar < 128)
         {
-            return false;
+            return scalar is >= 'A' and <= 'Z' or >= 'a' and <= 'z' ? false : null;
         }
 
-        // Hebrew and its presentation forms; Arabic, Syriac, Thaana, NKo, Samaritan and Mandaic; the Arabic
-        // presentation forms A and B.
-        if (c is (>= '\u0590' and <= '\u05FF') or (>= '\uFB1D' and <= '\uFB4F')
-            or (>= '\u0600' and <= '\u08FF') or (>= '\uFB50' and <= '\uFDFF') or (>= '\uFE70' and <= '\uFEFF'))
+        var changes = BidiStrongData.Changes;
+        var low = 0;
+        var high = changes.Length;
+        while (low + 1 < high)
         {
-            return true;
+            var mid = (low + high) / 2;
+            if ((changes[mid] >> 2) <= scalar)
+            {
+                low = mid;
+            }
+            else
+            {
+                high = mid;
+            }
         }
 
+        return (changes[low] & 3) switch
+        {
+            1 => false,
+            2 => true,
+            _ => null,
+        };
+    }
+
+    internal static bool? FirstStrong(ReadOnlySpan<char> text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (Direction(rune.Value) is { } result)
+            {
+                return result;
+            }
+        }
         return null;
     }
 
-    /// <summary>The direction of the text at <paramref name="offset"/>: that of the nearest strong character
-    /// before it, else of the nearest one after it. Null when <paramref name="text"/> has no strong character.</summary>
+    /// <summary>The direction of the nearest strong character before
+    /// <paramref name="offset"/>, or the first strong character after it.
+    /// Null when the text has no strong character.</summary>
     public static bool? IsRightToLeftAt(ReadOnlySpan<char> text, int offset)
     {
         var at = Math.Clamp(offset, 0, text.Length);
-        for (var i = at - 1; i >= 0; i--)
+        if (at > 0 && at < text.Length && char.IsSurrogatePair(text[at - 1], text[at]))
         {
-            if (IsRightToLeft(text[i]) is { } before)
-            {
-                return before;
-            }
+            at++;
         }
 
-        for (var i = at; i < text.Length; i++)
+        var before = text[..at];
+        while (!before.IsEmpty)
         {
-            if (IsRightToLeft(text[i]) is { } after)
+            Rune.DecodeLastFromUtf16(before, out var rune, out var consumed);
+            if (Direction(rune.Value) is { } result)
             {
-                return after;
+                return result;
             }
+            before = before[..^consumed];
         }
 
-        return null;
+        return FirstStrong(text[at..]);
     }
 }

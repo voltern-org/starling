@@ -74,8 +74,12 @@ public static class HtmlTextEditing
 
         var previous = ControlState.Of(target);
         var caret = change.Result.Focus;
-        HtmlFormControls.ReplaceFromUser(target, change.Result.Text, caret - change.Inserted.Length,
-            previous.Value.Length - change.Result.Text.Length + change.Inserted.Length);
+        if (!HtmlFormControls.TryReplaceFromUser(target, change.Result.Text, caret - change.Inserted.Length,
+            previous.Value.Length - change.Result.Text.Length + change.Inserted.Length,
+            rejectInvalidNumber: change.Inserted.Length != 0))
+        {
+            return;
+        }
         HtmlFormControls.SetSelectionRange(target, caret, caret, "none");
         var input = InputEvent("input", edit, data is null ? null : change.Inserted, target, cancelable: false);
         target.OwnerDocument?.Editor.RecordControlEdit(target, previous, ControlState.Of(target), input.InputType);

@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Values §6. Return one plus the CssLengthUnit ordinal.
+// Zero covers an unsupported spelling or a trapped call.
+@export("starling_css_length_unit")
+pub fn css_length_unit(name: [u16]) -> i32 {
+    if name.len() == 1 {
+        if starling_ascii_keyword(name, "q") { return 7 }
+    }
+    if name.len() == 2 {
+        if starling_ascii_keyword(name, "px") { return 1 }
+        if starling_ascii_keyword(name, "pt") { return 2 }
+        if starling_ascii_keyword(name, "pc") { return 3 }
+        if starling_ascii_keyword(name, "in") { return 4 }
+        if starling_ascii_keyword(name, "cm") { return 5 }
+        if starling_ascii_keyword(name, "mm") { return 6 }
+        if starling_ascii_keyword(name, "em") { return 8 }
+        if starling_ascii_keyword(name, "ch") { return 10 }
+        if starling_ascii_keyword(name, "ex") { return 11 }
+        if starling_ascii_keyword(name, "ic") { return 13 }
+        if starling_ascii_keyword(name, "lh") { return 14 }
+        if starling_ascii_keyword(name, "vh") { return 16 }
+        if starling_ascii_keyword(name, "vw") { return 17 }
+        if starling_ascii_keyword(name, "vi") { return 20 }
+        if starling_ascii_keyword(name, "vb") { return 21 }
+    }
+    if name.len() == 3 {
+        if starling_ascii_keyword(name, "rem") { return 9 }
+        if starling_ascii_keyword(name, "cap") { return 12 }
+        if starling_ascii_keyword(name, "rlh") { return 15 }
+        if starling_ascii_keyword(name, "svh") { return 22 }
+        if starling_ascii_keyword(name, "svw") { return 23 }
+        if starling_ascii_keyword(name, "lvh") { return 26 }
+        if starling_ascii_keyword(name, "lvw") { return 27 }
+        if starling_ascii_keyword(name, "dvh") { return 30 }
+        if starling_ascii_keyword(name, "dvw") { return 31 }
+        if starling_ascii_keyword(name, "cqw") { return 34 }
+        if starling_ascii_keyword(name, "cqh") { return 35 }
+        if starling_ascii_keyword(name, "cqi") { return 36 }
+        if starling_ascii_keyword(name, "cqb") { return 37 }
+        if starling_ascii_keyword(name, "svi") { return 40 }
+        if starling_ascii_keyword(name, "svb") { return 41 }
+        if starling_ascii_keyword(name, "lvi") { return 42 }
+        if starling_ascii_keyword(name, "lvb") { return 43 }
+        if starling_ascii_keyword(name, "dvi") { return 44 }
+        if starling_ascii_keyword(name, "dvb") { return 45 }
+        if starling_ascii_keyword(name, "rex") { return 46 }
+        if starling_ascii_keyword(name, "rch") { return 47 }
+        if starling_ascii_keyword(name, "ric") { return 49 }
+    }
+    if name.len() == 4 {
+        if starling_ascii_keyword(name, "vmin") { return 18 }
+        if starling_ascii_keyword(name, "vmax") { return 19 }
+        if starling_ascii_keyword(name, "rcap") { return 48 }
+    }
+    if name.len() == 5 {
+        if starling_ascii_keyword(name, "svmin") { return 24 }
+        if starling_ascii_keyword(name, "svmax") { return 25 }
+        if starling_ascii_keyword(name, "lvmin") { return 28 }
+        if starling_ascii_keyword(name, "lvmax") { return 29 }
+        if starling_ascii_keyword(name, "dvmin") { return 32 }
+        if starling_ascii_keyword(name, "dvmax") { return 33 }
+        if starling_ascii_keyword(name, "cqmin") { return 38 }
+        if starling_ascii_keyword(name, "cqmax") { return 39 }
+    }
+    0
+}

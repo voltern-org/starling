@@ -31,7 +31,7 @@ public static class FontFaceDescriptorParser
     // name also excludes the generic families (CSS Fonts 4 §4.2).
     private static readonly FrozenSet<string> s_reservedFamilyIdents = new[]
     {
-        "initial", "inherit", "unset", "revert", "revert-layer", "default",
+        "initial", "inherit", "unset", "revert", "revert-layer", "revert-rule", "default",
         "serif", "sans-serif", "cursive", "fantasy", "monospace", "system-ui", "emoji", "math", "fangsong",
         "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
@@ -207,7 +207,7 @@ public static class FontFaceDescriptorParser
     }
 
     internal static bool IsCssWideOrDefault(string ident) =>
-        ident.ToLowerInvariant() is "initial" or "inherit" or "unset" or "revert" or "revert-layer" or "default";
+        Properties.PropertyRegistry.IsCssWideKeyword(ident) || ident.Equals("default", StringComparison.OrdinalIgnoreCase);
 
     // auto | normal | italic | oblique [ <angle [-90deg,90deg]>{1,2} ]?
     private static string? Style(FontValueReader reader)
@@ -437,18 +437,29 @@ public static class FontFaceDescriptorParser
     // normal | <percentage [0,∞]>
     private static string? MetricOverride(FontValueReader reader)
     {
-        if (reader.TryKeyword("normal"))
-        {
-            return reader.AtEnd ? "normal" : null;
-        }
-
-        if (reader.PeekToken() is not { Type: CssTokenType.Percentage, Number: >= 0 } percent)
+        if (!TryMetric(reader, sizeAdjust: false, out var value))
         {
             return null;
         }
 
+        return value is { } percentage ? CssValueSerializer.SerializeNumber(percentage) + "%" : "normal";
+    }
+
+    internal static bool TryMetric(FontValueReader reader, bool sizeAdjust, out double? percentage)
+    {
+        percentage = null;
+        if (!sizeAdjust && reader.TryKeyword("normal"))
+        {
+            return reader.AtEnd;
+        }
+
+        if (reader.PeekToken() is not { Type: CssTokenType.Percentage, Number: >= 0 } percent || !double.IsFinite(percent.Number))
+        {
+            return false;
+        }
         reader.Next();
-        return reader.AtEnd ? CssValueSerializer.SerializeNumber(percent.Number) + "%" : null;
+        percentage = percent.Number;
+        return reader.AtEnd;
     }
 
     private static string? Keyword(FontValueReader reader, FrozenSet<string> keywords)

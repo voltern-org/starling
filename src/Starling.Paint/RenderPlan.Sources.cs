@@ -25,22 +25,62 @@ public sealed partial class RenderPlan
 
         public ReadOnlyDictionary<ImageVersion, ImageSource> Inputs => _inputs.AsReadOnly();
 
-        public ImageVersion? InputFor(DisplayItem item)
+        public ImmutableArray<ImageVersion> ReadsFor(DisplayItem item, ImageVersion previous, ImageVersion? layer)
         {
+            var tile = item switch
+            {
+                DrawBackgroundLayer background => background.Image,
+                DrawBorderImage border => border.Image,
+                PushMask { Source: MaskSource.Tiled tiled } => tiled.Image,
+                _ => null,
+            };
+            if (tile is BackgroundTileImage.CrossFade fade)
+            {
+                var reads = ImmutableArray.CreateBuilder<ImageVersion>(fade.Parts.Count + 2);
+                reads.Add(previous);
+                if (layer is { } version)
+                {
+                    reads.Add(version);
+                }
+                AddTileInputs(fade, reads);
+                return reads.ToImmutable();
+            }
             ImageSource? source = item switch
             {
                 DrawImage image => image.Source,
                 DrawVectorImage vector => vector.Image,
-                DrawBackgroundLayer layer => TileSource(layer.Image),
-                DrawBorderImage border => TileSource(border.Image),
-                PushMask { Source: MaskSource.Tiled tiled } => TileSource(tiled.Image),
-                _ => null,
+                _ => tile is null ? null : TileSource(tile),
             };
-            if (source is null)
+            return (layer, source) switch
             {
-                return null;
-            }
+                ({ } l, { } s) => [previous, l, InputFor(s)],
+                ({ } l, null) => [previous, l],
+                (null, { } s) => [previous, InputFor(s)],
+                _ => [previous],
+            };
+        }
 
+        private void AddTileInputs(BackgroundTileImage image, ImmutableArray<ImageVersion>.Builder reads)
+        {
+            if (image is BackgroundTileImage.CrossFade fade)
+            {
+                foreach (var part in fade.Parts)
+                {
+                    AddTileInputs(part.Image, reads);
+                }
+            }
+            else if (TileSource(image) is { } source)
+            {
+                var version = InputFor(source);
+                if (!reads.Contains(version))
+                {
+                    reads.Add(version);
+                }
+            }
+        }
+
+        private ImageVersion InputFor(ImageSource source)
+        {
             var version = source switch
             {
                 DecodedImage raster => raster.Version,
@@ -72,7 +112,7 @@ public sealed partial class RenderPlan
         {
             BackgroundTileImage.Raster raster => raster.Source,
             BackgroundTileImage.Vector vector => vector.Source,
-            BackgroundTileImage.Gradient => null,
+            BackgroundTileImage.Gradient or BackgroundTileImage.Solid => null,
             _ => throw new NotSupportedException(image.GetType().Name),
         };
 
@@ -142,10 +182,21 @@ public sealed partial class RenderPlan
             DrawBackgroundLayer layer => layer with { Image = FreezeTile(layer.Image) },
             DrawBorderImage border => border with { Regions = border.Regions.ToImmutableArray(), Image = FreezeTile(border.Image) },
             DrawText text => text with { Font = FreezeFont(text.Font) },
-            DrawTextDecoration decoration => decoration with { Font = FreezeFont(decoration.Font) },
-            DrawTextShadow shadow => shadow with { Font = FreezeFont(shadow.Font) },
+            DrawTextDecoration decoration => FreezeDecoration(decoration),
+            DrawTextShadow shadow => shadow with
+            {
+                Font = FreezeFont(shadow.Font),
+                Decorations = shadow.Decorations.Count == 0 ? [] : shadow.Decorations.Select(FreezeDecoration).ToImmutableArray(),
+            },
             _ => item,
         };
+
+        private DrawTextDecoration FreezeDecoration(DrawTextDecoration decoration)
+            => decoration with
+            {
+                Font = FreezeFont(decoration.Font),
+                Ink = decoration.Ink is { } text ? text with { Font = FreezeFont(text.Font) } : null,
+            };
 
         private FontSpec FreezeFont(FontSpec font)
         {
@@ -171,12 +222,23 @@ public sealed partial class RenderPlan
 
         private BackgroundTileImage FreezeTile(BackgroundTileImage image) => image switch
         {
+            BackgroundTileImage.CrossFade fade => new BackgroundTileImage.CrossFade(FreezeParts(fade.Parts)),
             BackgroundTileImage.Gradient gradient => new BackgroundTileImage.Gradient(
                 gradient.Value with { Stops = gradient.Value.Stops.ToImmutableArray() }),
-            BackgroundTileImage.Raster raster => new BackgroundTileImage.Raster(Retain(raster.Source)),
+            BackgroundTileImage.Raster raster => raster with { Source = Retain(raster.Source) },
             BackgroundTileImage.Vector { Source: SvgImage svg } => new BackgroundTileImage.Vector(Retain(svg)),
             _ => image,
         };
+
+        private ImmutableArray<BackgroundTileImage.Part> FreezeParts(IReadOnlyList<BackgroundTileImage.Part> parts)
+        {
+            var frozen = ImmutableArray.CreateBuilder<BackgroundTileImage.Part>(parts.Count);
+            foreach (var part in parts)
+            {
+                frozen.Add(part with { Image = FreezeTile(part.Image) });
+            }
+            return frozen.MoveToImmutable();
+        }
 
         private static ImmutableArray<FilterFunction> FreezeFilters(IReadOnlyList<FilterFunction> filters)
         {

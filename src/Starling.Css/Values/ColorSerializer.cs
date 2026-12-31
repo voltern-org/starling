@@ -19,7 +19,8 @@ public static class ColorSerializer
         ArgumentNullException.ThrowIfNull(color);
         return color.Space switch
         {
-            ColorSpace.Srgb when !color.IsColorFunction => Legacy(color),
+            ColorSpace.Srgb when !color.IsColorFunction && !color.HasWideGamutData => Legacy(color),
+            ColorSpace.Hsl or ColorSpace.Hwb when color.IsColorFunction || HasMissingChannel(color) => Polar(color),
             ColorSpace.Hsl or ColorSpace.Hwb => Legacy(color),
             ColorSpace.Lab => Function("lab", color),
             ColorSpace.Lch => Function("lch", color),
@@ -45,6 +46,26 @@ public static class ColorSerializer
             ? $"rgb({color.R}, {color.G}, {color.B})"
             : $"rgba({color.R}, {color.G}, {color.B}, {SerializeAlphaByte(color.A)})";
 
+    private static bool HasMissingChannel(CssColor color)
+        => double.IsNaN(color.C1) || double.IsNaN(color.C2) || double.IsNaN(color.C3) || double.IsNaN(color.AlphaF);
+
+    private static string Polar(CssColor color)
+    {
+        if (HasMissingChannel(color))
+        {
+            static string Percent(double value) => double.IsNaN(value) ? "none" : Number(value * 100) + "%";
+            var sb = new StringBuilder(SpaceName(color.Space)).Append('(').Append(Channel(color.C1))
+                .Append(' ').Append(Percent(color.C2)).Append(' ').Append(Percent(color.C3));
+            AppendAlpha(sb, color.AlphaF);
+            return sb.Append(')').ToString();
+        }
+
+        var (r, g, b) = color.Space == ColorSpace.Hsl
+            ? ColorConversion.ExtendedHslToSrgb(color.C1, color.C2, color.C3)
+            : ColorConversion.HwbToSrgb(color.C1, color.C2, color.C3);
+        return Predefined(CssColor.FromSrgb(r, g, b, color.AlphaF));
+    }
+
     private static string Function(string name, CssColor color)
     {
         var sb = new StringBuilder(name).Append('(');
@@ -61,19 +82,34 @@ public static class ColorSerializer
 
     private static void AppendChannels(StringBuilder sb, CssColor color)
     {
-        sb.Append(Channel(color.C1)).Append(' ').Append(Channel(color.C2)).Append(' ').Append(Channel(color.C3));
-        if (double.IsNaN(color.AlphaF))
+        var third = color.C3;
+        if (color.Space is ColorSpace.Lch or ColorSpace.Oklch && double.IsFinite(third))
+        {
+            // Keep six significant digits for hue, including converted angles.
+            third = Math.Round(third, third >= 100 ? 3 : third >= 10 ? 4 : third >= 1 ? 5 : 6, MidpointRounding.AwayFromZero);
+            if (third == 360)
+            {
+                third = 0;
+            }
+        }
+        sb.Append(Channel(color.C1)).Append(' ').Append(Channel(color.C2)).Append(' ').Append(Channel(third));
+        AppendAlpha(sb, color.AlphaF);
+    }
+
+    private static void AppendAlpha(StringBuilder sb, double alpha)
+    {
+        if (double.IsNaN(alpha))
         {
             sb.Append(" / none");
         }
-        else if (color.AlphaF < 1)
+        else if (alpha < 1)
         {
-            sb.Append(" / ").Append(Number(Math.Clamp(color.AlphaF, 0, 1)));
+            sb.Append(" / ").Append(Number(Math.Clamp(alpha, 0, 1)));
         }
     }
 
     // CSS Values 4 §10.13: an infinite value serializes as a calculation.
-    private static string Channel(double value) => value switch
+    internal static string Channel(double value) => value switch
     {
         double.NaN => "none",
         double.PositiveInfinity => "calc(infinity)",
@@ -83,17 +119,24 @@ public static class ColorSerializer
 
     // Six decimals keep every 8-bit and 10-bit channel distinct while hiding
     // the noise of a color space conversion.
-    private static string Number(double value)
+    internal static string Number(double value)
     {
         var rounded = Math.Round(value, 6, MidpointRounding.AwayFromZero);
         return rounded == 0 ? "0" : rounded.ToString("0.######", CultureInfo.InvariantCulture);
     }
 
-    private static string SpaceName(ColorSpace space) => space switch
+    internal static string SpaceName(ColorSpace space) => space switch
     {
+        ColorSpace.Hsl => "hsl",
+        ColorSpace.Hwb => "hwb",
+        ColorSpace.Lab => "lab",
+        ColorSpace.Lch => "lch",
+        ColorSpace.Oklab => "oklab",
+        ColorSpace.Oklch => "oklch",
         ColorSpace.Srgb => "srgb",
         ColorSpace.SrgbLinear => "srgb-linear",
         ColorSpace.DisplayP3 => "display-p3",
+        ColorSpace.DisplayP3Linear => "display-p3-linear",
         ColorSpace.A98Rgb => "a98-rgb",
         ColorSpace.Rec2020 => "rec2020",
         ColorSpace.ProphotoRgb => "prophoto-rgb",

@@ -100,6 +100,20 @@ public enum CssLengthUnit
     Cqb,
     Cqmin,
     Cqmax,
+
+    // Logical viewport units. Preserve the ordinals of the public units above.
+    Svi,
+    Svb,
+    Lvi,
+    Lvb,
+    Dvi,
+    Dvb,
+
+    // Root glyph metrics (CSS Values 4 §6.1.1).
+    Rex,
+    Rch,
+    Rcap,
+    Ric,
 }
 
 public sealed record CssDimension(double Value, string Unit) : CssValue;
@@ -224,7 +238,8 @@ public sealed record CssColor(byte R, byte G, byte B, byte A = 255) : CssValue
 
     /// <summary>True for an sRGB color written as <c>color(srgb …)</c> or mixed
     /// in the <c>srgb</c> space, which serializes in the <c>color()</c> form
-    /// rather than the legacy <c>rgb()</c> form. Other spaces ignore it.</summary>
+    /// rather than the legacy <c>rgb()</c> form. It also marks mixed HSL
+    /// and HWB colors for full-precision serialization.</summary>
     public bool IsColorFunction { get; init; }
 
     /// <summary>The computed-value serialization (CSS Color 4 §15, CSSOM
@@ -290,7 +305,7 @@ public sealed record CssColor(byte R, byte G, byte B, byte A = 255) : CssValue
 
     private static (byte, byte, byte, byte) ClampToBytes(double r, double g, double b, double a)
     {
-        static byte Bite(double v) => double.IsNaN(v) ? (byte)0 : (byte)Math.Round(Math.Clamp(v, 0.0, 1.0) * 255.0);
+        static byte Bite(double v) => double.IsNaN(v) ? (byte)0 : (byte)Math.Round(Math.Clamp(v, 0.0, 1.0) * 255.0, MidpointRounding.AwayFromZero);
         return (Bite(r), Bite(g), Bite(b), Bite(a));
     }
 }
@@ -315,6 +330,7 @@ public enum ColorSpace
     Oklch,
     Hsl,
     Hwb,
+    DisplayP3Linear,
 }
 
 public sealed record CssString(string Value) : CssValue;
@@ -326,15 +342,19 @@ public sealed record CssFunctionValue(string Name, IReadOnlyList<CssValue> Argum
 public sealed record CssValueList(IReadOnlyList<CssValue> Values) : CssValue;
 
 /// <summary>
-/// A single <c>text-shadow</c> layer (CSS Text Decoration 3 §5):
-/// <c>&lt;color&gt;? &amp;&amp; [&lt;length&gt;{2,3}]</c> — an X/Y offset, an optional
-/// non-negative blur radius (defaults to 0), and an optional color (defaults to
-/// <c>currentColor</c>, signalled by <see cref="Color"/> being <c>null</c>).
-/// Offsets and blur are stored in CSS px (resolved at parse time when authored
-/// in absolute units; em/percent are left at face value for the painter to
-/// approximate).
+/// One text shadow in CSS pixels. A missing color means currentcolor.
 /// </summary>
-public sealed record CssTextShadowLayer(double OffsetX, double OffsetY, double Blur, CssColor? Color);
+public sealed record CssTextShadowLayer(double OffsetX, double OffsetY, double Blur, CssColor? Color)
+{
+    public double Spread { get; init; }
+
+    public bool Inset { get; init; }
+
+    internal CssColorExpression? Expression { get; init; }
+
+    public CssColor ResolveColor(CssColor currentColor)
+        => Color ?? Expression?.Compute(currentColor: currentColor) as CssColor ?? currentColor;
+}
 
 /// <summary>
 /// A typed <c>text-shadow</c> value — an ordered list of shadow layers painted
@@ -344,13 +364,27 @@ public sealed record CssTextShadowLayer(double OffsetX, double OffsetY, double B
 public sealed record CssTextShadow(IReadOnlyList<CssTextShadowLayer> Layers) : CssValue
 {
     public static CssTextShadow None { get; } = new([]);
+
+    internal CssTextShadow WithCurrentColor(CssColor color)
+    {
+        CssTextShadowLayer[]? layers = null;
+        for (var i = 0; i < Layers.Count; i++)
+        {
+            var layer = Layers[i];
+            if (layer.Color is null)
+            {
+                (layers ??= [.. Layers])[i] = layer with { Color = layer.ResolveColor(color), Expression = null };
+            }
+        }
+        return layers is null ? this : new CssTextShadow(layers);
+    }
 }
 
 public sealed record CssVarReference(string Name, CssValue? Fallback) : CssValue;
 
 /// <summary>
 /// The pending-substitution value of one longhand set by a declaration whose
-/// value contains <c>var()</c>, <c>env()</c> or <c>attr()</c> (CSS Variables 1
+/// value contains an arbitrary substitution function (CSS Variables 1
 /// §3, §3.7). <see cref="Property"/> is the declared property name, lowercase,
 /// and <see cref="Values"/> its unparsed tokens; every longhand of one
 /// declaration shares the same list. The cascade substitutes the tokens at
@@ -359,7 +393,12 @@ public sealed record CssVarReference(string Name, CssValue? Fallback) : CssValue
 public sealed record CssPendingSubstitution(
     string Property,
     IReadOnlyList<Parser.CssComponentValue> Values,
-    Properties.PropertyId Longhand) : CssValue;
+    Properties.PropertyId Longhand) : CssValue
+{
+    internal Starling.Url.Url? BaseUrl { get; init; }
+
+    internal bool UserAgent { get; init; }
+}
 
 /// <summary>
 /// A math function whose arguments contain <c>var()</c>, <c>env()</c> or
@@ -388,6 +427,9 @@ public sealed record CssEnvReference(string Name, CssValue? Fallback, int IndexC
 /// </summary>
 public sealed record CssAttrReference(string AttrName, string? TypeOrUnit, CssValue? Fallback) : CssValue
 {
+    /// <summary>The declared namespace prefix, or null for the null namespace.</summary>
+    public string? Prefix { get; init; }
+
     public CssValue? Resolve(Func<string, string?> lookup) => AttrResolver.Resolve(this, lookup);
 }
 
@@ -399,7 +441,35 @@ public sealed record CssAttrReference(string AttrName, string? TypeOrUnit, CssVa
 /// </summary>
 public sealed record CssCalc(CalcNode Expression) : CssValue
 {
-    public override string ToString() => Expression is CalcBinary or CalcNegate ? "calc" + Expression : "calc(" + Expression + ")";
+    // A mixed sum has the same components in either authored order. Keep
+    // its percentage unresolved until layout supplies the basis.
+    internal bool TryLengthPercentage(out (double Px, double Percent) components)
+    {
+        if (Expression is CalcBinary { Op: CalcOperator.Add or CalcOperator.Subtract } sum)
+        {
+            var sign = sum.Op == CalcOperator.Add ? 1 : -1;
+            if (sum.Left is CalcPercentage a && sum.Right is CalcLength { Unit: CssLengthUnit.Px } b)
+            {
+                components = (sign * b.Value, a.Value);
+                return true;
+            }
+            if (sum.Left is CalcLength { Unit: CssLengthUnit.Px } c && sum.Right is CalcPercentage d)
+            {
+                components = (c.Value, sign * d.Value);
+                return true;
+            }
+        }
+
+        components = default;
+        return false;
+    }
+
+    public override string ToString() => Expression switch
+    {
+        CalcFunction { Name: "calc-mix" or "random" } function => Cssom.CalculationText.Serialize(function),
+        CalcBinary or CalcNegate => "calc" + Expression,
+        _ => "calc(" + Expression + ")",
+    };
 
     public CssValue Resolve(CssResolutionContext ctx) => CssCalcResolver.Resolve(this, ctx);
 }
@@ -481,7 +551,8 @@ public sealed record CalcFunction(string Name, IReadOnlyList<CalcNode> Arguments
 {
     public override NumericType Type => ResultType;
     public override string ToString()
-        => Name + "(" + string.Join(", ", Arguments.Select(a => a.ToString())) + ")";
+        => Name is "calc-mix" or "random" ? Cssom.CalculationText.Serialize(this)
+            : Name + "(" + string.Join(", ", Arguments.Select(a => a.ToString())) + ")";
 }
 
 /// <summary>
@@ -505,6 +576,31 @@ public enum NumericType
 
 public static class CssLengthUnitExtensions
 {
+    internal static bool TryParse(string name, out CssLengthUnit unit)
+    {
+        unit = default;
+        if (name.Length is 0 or > 5)
+        {
+            return false;
+        }
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.CssLengthUnit(name) is { } kind)
+        {
+            unit = (CssLengthUnit)(kind - 1);
+            return true;
+        }
+#endif
+        // Enum.TryParse also accepts numbers, whitespace and comma lists.
+        foreach (var c in name)
+        {
+            if (!char.IsAsciiLetter(c))
+            {
+                return false;
+            }
+        }
+        return Enum.TryParse(name, ignoreCase: true, out unit);
+    }
+
     public static string ToCssText(this CssLengthUnit unit)
         => unit switch
         {
@@ -528,17 +624,27 @@ public static class CssLengthUnitExtensions
             CssLengthUnit.Ic => "ic",
             CssLengthUnit.Lh => "lh",
             CssLengthUnit.Rlh => "rlh",
+            CssLengthUnit.Rex => "rex",
+            CssLengthUnit.Rch => "rch",
+            CssLengthUnit.Rcap => "rcap",
+            CssLengthUnit.Ric => "ric",
             CssLengthUnit.Q => "q",
             CssLengthUnit.Svh => "svh",
             CssLengthUnit.Svw => "svw",
+            CssLengthUnit.Svi => "svi",
+            CssLengthUnit.Svb => "svb",
             CssLengthUnit.Svmin => "svmin",
             CssLengthUnit.Svmax => "svmax",
             CssLengthUnit.Lvh => "lvh",
             CssLengthUnit.Lvw => "lvw",
+            CssLengthUnit.Lvi => "lvi",
+            CssLengthUnit.Lvb => "lvb",
             CssLengthUnit.Lvmin => "lvmin",
             CssLengthUnit.Lvmax => "lvmax",
             CssLengthUnit.Dvh => "dvh",
             CssLengthUnit.Dvw => "dvw",
+            CssLengthUnit.Dvi => "dvi",
+            CssLengthUnit.Dvb => "dvb",
             CssLengthUnit.Dvmin => "dvmin",
             CssLengthUnit.Dvmax => "dvmax",
             CssLengthUnit.Cqw => "cqw",

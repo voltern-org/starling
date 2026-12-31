@@ -34,17 +34,30 @@ public static class CoreWebApiBinding
 
     private static void InstallStructuredClone(JsRealm realm)
     {
-        EventTargetBinding.DefineMethod(realm, realm.GlobalObject, "structuredClone", (_, args) =>
+        EventTargetBinding.DefineMethod(realm, realm.GlobalObject, "structuredClone", (receiver, args) =>
         {
+            // [HTML] Deserialize in the global object's relevant realm. A
+            // method borrowed from another same-origin window still serializes
+            // in the realm where the method was created.
+            var target = realm;
+            if (!receiver.IsNullish && (!receiver.IsObject || !ReferenceEquals(receiver.AsObject, realm.GlobalObject)))
+            {
+                if (!receiver.IsObject || WindowBinding.RealmOfWindow(receiver.AsObject) is not { } window ||
+                    WindowBinding.RealmOfWindow(realm.GlobalObject) is null || !WindowProxies.SameOrigin(realm, window))
+                {
+                    throw new JsThrow(realm.NewTypeError("Illegal invocation of structuredClone."));
+                }
+                target = window;
+            }
             IdlMarshal.RequireArguments(realm, args, 1, "WindowOrWorkerGlobalScope", "structuredClone");
             var transfer = MessagingBinding.ReadTransferOptions(realm, IdlMarshal.Argument(args, 1));
             if (transfer.Count == 0)
             {
-                return StructuredClone.Deserialize(realm, StructuredClone.Serialize(realm, args[0]));
+                return StructuredClone.Deserialize(target, StructuredClone.Serialize(realm, args[0]));
             }
 
             var message = MessagingBinding.Serialize(realm, args[0], transfer, source: null, sameAgentCluster: true);
-            return StructuredClone.Deserialize(realm, message.Data, MessagingBinding.Adopt(realm, message.Ports));
+            return StructuredClone.Deserialize(target, message, MessagingBinding.Adopt(target, message.Ports));
         }, 1);
     }
 

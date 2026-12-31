@@ -3,6 +3,7 @@ using Starling.Css.Properties;
 using Starling.Css.PropertiesValues;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
+using static Starling.Css.Values.CssNumericInterpolation;
 
 namespace Starling.Css.Animations;
 
@@ -10,8 +11,8 @@ namespace Starling.Css.Animations;
 /// Per-property value interpolation. Easing can produce progress outside
 /// [0, 1], so only exact endpoints bypass interpolation.
 /// The interpolator dispatches on value type because the rules differ:
-/// numeric and length values lerp directly, colors lerp in sRGB component
-/// space, and transform lists either lerp pairwise (matching function
+/// numbers and dimensions combine by component, colors interpolate in
+/// premultiplied sRGB or Oklab, and transforms either lerp pairwise (matching function
 /// signatures) or decompose to matrices and lerp those (mismatched lists,
 /// per CSS Transforms 1 §10.2).
 /// </summary>
@@ -70,9 +71,28 @@ public static partial class Interpolator
     /// </summary>
     public static CssValue Interpolate(PropertyId property, CssValue from, CssValue to, double progress)
     {
+        if (property == PropertyId.FontPalette)
+        {
+            return CssFontPalette.Interpolate(from, to, progress);
+        }
+        if (property is PropertyId.LetterSpacing or PropertyId.WordSpacing)
+        {
+            return CombineSpacing(from, to, progress) ?? Discrete(from, to, progress);
+        }
+
         if ((from is CssCalcSize || to is CssCalcSize) && IsSize(property))
         {
             return CombineSizes(from, to, progress) ?? Discrete(from, to, progress);
+        }
+
+        if (property is PropertyId.FontStretch or PropertyId.FontSizeAdjust or PropertyId.FontVariationSettings)
+        {
+            return CombineFontSettings(property, from, to, progress) ?? Discrete(from, to, progress);
+        }
+
+        if (IsBackgroundList(property))
+        {
+            return CombineBackground(property, from, to, progress) ?? Discrete(from, to, progress);
         }
 
         if (property is PropertyId.Filter or PropertyId.BackdropFilter)
@@ -80,10 +100,46 @@ public static partial class Interpolator
             return InterpolateFilters(from, to, progress) ?? Discrete(from, to, progress);
         }
 
-        if (property is PropertyId.MaxHeight or PropertyId.BorderTopLeftRadius or PropertyId.BorderTopRightRadius
-            or PropertyId.BorderBottomRightRadius or PropertyId.BorderBottomLeftRadius)
+        if (IsDimensionPair(property))
         {
-            return InterpolateDimensions(from, to, progress, pair: property != PropertyId.MaxHeight);
+            return CombineDimensions(from, to, progress, pair: true, signed: property == PropertyId.TextDecorationInset)
+                ?? Discrete(from, to, progress);
+        }
+
+        if (IsBorderImageDimension(property))
+        {
+            return CombineBorderImage(property, from, to, progress) ?? Discrete(from, to, progress);
+        }
+
+        if (CssOpacity.AppliesTo(property))
+        {
+            from = CssOpacity.Number(from);
+            to = CssOpacity.Number(to);
+        }
+
+        if (ReferenceEquals(from, to))
+        {
+            return from;
+        }
+
+        if (IsDimension(property))
+        {
+            // At the length endpoint, calc(0% + length) retains the percentage basis.
+            return CombineDimension(from, to, progress, SignedDimension(property)) ?? Discrete(from, to, progress);
+        }
+
+        if (from is CssColor initialColor && to is CssColor finalColor)
+        {
+            return InterpolateColor(initialColor, finalColor, progress);
+        }
+
+        if (property == PropertyId.BoxShadow)
+        {
+            return CombineBoxShadows(from, to, progress) ?? Discrete(from, to, progress);
+        }
+        if (property == PropertyId.TextShadow && from is CssTextShadow startShadow && to is CssTextShadow endShadow)
+        {
+            return CombineTextShadows(startShadow, endShadow, progress) ?? Discrete(from, to, progress);
         }
 
         if (progress == 0)
@@ -96,29 +152,24 @@ public static partial class Interpolator
             return to;
         }
 
-        if (ReferenceEquals(from, to))
+        if (property is PropertyId.Display or PropertyId.ContentVisibility)
         {
-            return from;
+            // CSS Display §2.9 and CSS Contain §4.1 keep the box visible
+            // throughout the open interval when entering or leaving.
+            var hidden = property == PropertyId.Display ? "none" : "hidden";
+            if (from is CssKeyword before && before.Name == hidden)
+            {
+                return progress > 0 ? to : from;
+            }
+            if (to is CssKeyword after && after.Name == hidden)
+            {
+                return progress < 1 ? from : to;
+            }
         }
 
         if (InterpolateTransformProperty(property, from, to, progress, out var transformed))
         {
             return transformed;
-        }
-
-        // Shadow lists and gradient images are stored in the cascade as raw
-        // value trees (CssValueList / CssFunctionValue), so the type switch
-        // below would never pair them up. Dispatch on the property id and
-        // parse to the typed form once per endpoint (cached — the transition
-        // engines hold stable endpoint references and sample per frame).
-        if (property == PropertyId.BoxShadow)
-        {
-            return InterpolateBoxShadowValue(from, to, progress);
-        }
-
-        if (property == PropertyId.TextShadow && from is CssTextShadow fromText && to is CssTextShadow toText)
-        {
-            return InterpolateTextShadow(fromText, toText, progress);
         }
 
         if (property == PropertyId.BackgroundImage)
@@ -138,23 +189,14 @@ public static partial class Interpolator
                 : Discrete(from, to, progress);
         }
 
-        // CSS Backgrounds 3 §6.3, §6.4: slice, width and outset interpolate
-        // per side when both sides hold the same kind of value.
-        var borderImage = property switch
+        if (property is PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows)
         {
-            PropertyId.BorderImageSlice => CssBorderImage.InterpolateSlice(from, to, progress),
-            PropertyId.BorderImageWidth => CssBorderImage.InterpolateWidth(from, to, progress),
-            PropertyId.BorderImageOutset => CssBorderImage.InterpolateOutset(from, to, progress),
-            _ => null,
-        };
-        if (borderImage is not null)
-        {
-            return borderImage;
+            return InterpolateGridTracks(from, to, progress) ?? Discrete(from, to, progress);
         }
 
-        if (property is PropertyId.BorderImageSlice or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset)
+        if (IsIntrinsicSize(property))
         {
-            return Discrete(from, to, progress);
+            return CombineIntrinsicSize(from, to, progress) ?? Discrete(from, to, progress);
         }
 
         if (from.GetType() != to.GetType())
@@ -165,7 +207,7 @@ public static partial class Interpolator
         switch (from)
         {
             case CssNumber f when to is CssNumber t:
-                return new CssNumber(Lerp(f.Value, t.Value, progress));
+                return new CssNumber(InterpolateNumber(property, f.Value, t.Value, progress));
 
             case CssPercentage f when to is CssPercentage t:
                 return new CssPercentage(Lerp(f.Value, t.Value, progress));
@@ -196,9 +238,6 @@ public static partial class Interpolator
                 // canonical unit.
                 return new CssAngle(Lerp(f.InDegrees, t.InDegrees, progress), CssAngleUnit.Degrees);
 
-            case CssColor f when to is CssColor t:
-                return InterpolateColor(f, t, progress);
-
         }
 
         return Discrete(from, to, progress);
@@ -216,10 +255,23 @@ public static partial class Interpolator
         var combined = property switch
         {
             PropertyId.Transform => TransformInterpolation.AddTransform(underlying, value),
+            _ when CssOpacity.AppliesTo(property) => Sum(CssOpacity.Number(underlying), CssOpacity.Number(value)),
+            PropertyId.BoxShadow => AddBoxShadows(underlying, value),
+            _ when IsDimensionPair(property) => CombineDimensions(underlying, value, null, pair: true, signed: property == PropertyId.TextDecorationInset),
+            _ when IsBorderImageDimension(property) => CombineBorderImage(property, underlying, value, null),
+            _ when IsBackgroundList(property) => CombineBackground(property, underlying, value, null),
+            PropertyId.FontStretch or PropertyId.FontSizeAdjust or PropertyId.FontVariationSettings =>
+                CombineFontSettings(property, underlying, value, null),
+            PropertyId.TextShadow when underlying is CssTextShadow a && value is CssTextShadow b =>
+                new CssTextShadow([.. a.Layers, .. b.Layers]),
+            PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows => InterpolateGridTracks(underlying, value, null),
+            PropertyId.LetterSpacing or PropertyId.WordSpacing => CombineSpacing(underlying, value, null),
+            _ when IsIntrinsicSize(property) => CombineIntrinsicSize(underlying, value, null),
             PropertyId.Translate => TransformInterpolation.AddTranslate(underlying, value),
             PropertyId.Scale => TransformInterpolation.CombineScale(underlying, value, accumulate: false),
             PropertyId.Rotate => TransformInterpolation.AddRotate(underlying, value),
             _ when IsSize(property) && (underlying is CssCalcSize || value is CssCalcSize) => CombineSizes(underlying, value, null),
+            _ when IsDimension(property) => CombineDimension(underlying, value, null, SignedDimension(property)),
             _ => Sum(underlying, value),
         };
         return combined ?? value;
@@ -236,10 +288,23 @@ public static partial class Interpolator
         var combined = property switch
         {
             PropertyId.Transform => TransformInterpolation.AccumulateTransform(underlying, value),
+            _ when CssOpacity.AppliesTo(property) => Sum(CssOpacity.Number(underlying), CssOpacity.Number(value)),
+            PropertyId.BoxShadow => CombineBoxShadows(underlying, value, null),
+            _ when IsDimensionPair(property) => CombineDimensions(underlying, value, null, pair: true, signed: property == PropertyId.TextDecorationInset),
+            _ when IsBorderImageDimension(property) => CombineBorderImage(property, underlying, value, null),
+            _ when IsBackgroundList(property) => CombineBackground(property, underlying, value, null),
+            PropertyId.FontStretch or PropertyId.FontSizeAdjust or PropertyId.FontVariationSettings =>
+                CombineFontSettings(property, underlying, value, null),
+            PropertyId.TextShadow when underlying is CssTextShadow a && value is CssTextShadow b =>
+                CombineTextShadows(a, b, null),
+            PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows => InterpolateGridTracks(underlying, value, null),
+            PropertyId.LetterSpacing or PropertyId.WordSpacing => CombineSpacing(underlying, value, null),
+            _ when IsIntrinsicSize(property) => CombineIntrinsicSize(underlying, value, null),
             PropertyId.Translate => TransformInterpolation.AddTranslate(underlying, value),
             PropertyId.Scale => TransformInterpolation.CombineScale(underlying, value, accumulate: true),
             PropertyId.Rotate => TransformInterpolation.AddRotate(underlying, value),
             _ when IsSize(property) && (underlying is CssCalcSize || value is CssCalcSize) => CombineSizes(underlying, value, null),
+            _ when IsDimension(property) => CombineDimension(underlying, value, null, SignedDimension(property)),
             _ => Sum(underlying, value),
         };
         return combined ?? value;
@@ -265,52 +330,41 @@ public static partial class Interpolator
         return false;
     }
 
-    // CSS Sizing 3 and CSS Backgrounds 3: these non-negative dimensions
-    // interpolate as length-percentages, including overshooting easing curves.
-    private static CssValue InterpolateDimensions(CssValue from, CssValue to, double progress, bool pair)
-    {
-        if (progress == 0 || ReferenceEquals(from, to))
-        {
-            return from;
-        }
-        if (progress == 1)
-        {
-            return to;
-        }
+    private static bool IsDimensionPair(PropertyId property) => property is PropertyId.BorderSpacing or PropertyId.TextDecorationInset
+        or PropertyId.BorderTopLeftRadius or PropertyId.BorderTopRightRadius
+        or PropertyId.BorderBottomRightRadius or PropertyId.BorderBottomLeftRadius;
 
+    private static bool IsBorderImageDimension(PropertyId property)
+        => property is PropertyId.BorderImageSlice or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset;
+
+    private static CssValue? CombineBorderImage(PropertyId property, CssValue from, CssValue to, double? progress)
+        => property switch
+        {
+            PropertyId.BorderImageSlice => CssBorderImage.CombineSlice(from, to, progress),
+            PropertyId.BorderImageWidth => CssBorderImage.CombineWidth(from, to, progress),
+            PropertyId.BorderImageOutset => CssBorderImage.CombineOutset(from, to, progress),
+            _ => null,
+        };
+
+    private static CssValue InterpolateDimensions(CssValue from, CssValue to, double progress, bool pair)
+        => CombineDimensions(from, to, progress, pair) ?? Discrete(from, to, progress);
+
+    // A single radius or spacing supplies both axes before addition or interpolation.
+    private static CssValue? CombineDimensions(CssValue from, CssValue to, double? progress, bool pair, bool signed = false)
+    {
         var (fromX, fromY) = Axes(from);
         var (toX, toY) = Axes(to);
-        var x = Blend(fromX, toX, progress);
-        if (x is null)
-        {
-            return Discrete(from, to, progress);
-        }
-        if (!pair || (ReferenceEquals(fromX, fromY) && ReferenceEquals(toX, toY)))
+        var x = CombineDimension(fromX, toX, progress, signed);
+        if (x is null || !pair || (ReferenceEquals(fromX, fromY) && ReferenceEquals(toX, toY)))
         {
             return x;
         }
 
-        var y = Blend(fromY, toY, progress);
-        return y is null ? Discrete(from, to, progress) : x == y ? x : new CssValueList([x, y]);
+        var y = CombineDimension(fromY, toY, progress, signed);
+        return y is null ? null : x == y ? x : new CssValueList([x, y]);
 
         static (CssValue, CssValue) Axes(CssValue value) =>
             value is CssValueList { Values: [var horizontal, var vertical] } ? (horizontal, vertical) : (value, value);
-
-        static CssValue? Blend(CssValue from, CssValue to, double progress)
-        {
-            if (!CssBasicShapeParser.TryParseLengthPercentage(from, out var a)
-                || !CssBasicShapeParser.TryParseLengthPercentage(to, out var b))
-            {
-                return null;
-            }
-
-            var sample = CssBasicShapeInterpolation.Lerp(a, b, progress);
-            if (sample.Length is { } length)
-            {
-                return length.Value < 0 ? CssLength.Zero : length;
-            }
-            return sample.IsPercentage ? new CssPercentage(Math.Max(0, sample.Percentage)) : sample.Calc;
-        }
     }
 
     /// <summary>The per-channel sum of two colors, clamped (CSS Values 4 §5.2).</summary>
@@ -338,27 +392,29 @@ public static partial class Interpolator
     /// </summary>
     public static bool IsAnimatable(PropertyId property) => property switch
     {
+        PropertyId.FlexGrow or PropertyId.FlexShrink or PropertyId.Order or PropertyId.ZIndex => true,
+        PropertyId.ColumnCount or PropertyId.Orphans or PropertyId.Widows => true,
+        PropertyId.FontWeight or PropertyId.TabSize or PropertyId.ShapeImageThreshold => true,
+        PropertyId.FontStretch or PropertyId.FontSizeAdjust or PropertyId.FontVariationSettings or PropertyId.FontPalette => true,
         PropertyId.Opacity => true,
+        PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows => true,
+        _ when IsIntrinsicSize(property) => true,
         PropertyId.Color => true,
         PropertyId.BackgroundColor => true,
         PropertyId.BorderTopColor or PropertyId.BorderRightColor
             or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor => true,
-        PropertyId.Width or PropertyId.Height or PropertyId.MaxHeight or PropertyId.MinHeight
-            or PropertyId.MaxWidth or PropertyId.MinWidth or PropertyId.FlexBasis => true,
-        PropertyId.BorderTopLeftRadius or PropertyId.BorderTopRightRadius
-            or PropertyId.BorderBottomRightRadius or PropertyId.BorderBottomLeftRadius => true,
-        PropertyId.Top or PropertyId.Right or PropertyId.Bottom or PropertyId.Left => true,
-        PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft => true,
-        PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom or PropertyId.PaddingLeft => true,
-        PropertyId.BorderTopWidth or PropertyId.BorderRightWidth
-            or PropertyId.BorderBottomWidth or PropertyId.BorderLeftWidth => true,
-        PropertyId.FontSize or PropertyId.LineHeight or PropertyId.LetterSpacing or PropertyId.WordSpacing => true,
+        _ when IsDimension(property) => true,
+        _ when IsDimensionPair(property) => true,
+        PropertyId.OutlineColor or PropertyId.AccentColor or PropertyId.CaretColor
+            or PropertyId.ColumnRuleColor or PropertyId.TextDecorationColor or PropertyId.TextEmphasisColor => true,
+        PropertyId.LineHeight or PropertyId.LetterSpacing or PropertyId.WordSpacing => true,
         PropertyId.Transform or PropertyId.Translate or PropertyId.Scale or PropertyId.Rotate => true,
         PropertyId.Perspective => true,
         PropertyId.BoxShadow or PropertyId.TextShadow or PropertyId.Filter or PropertyId.BackdropFilter => true,
         PropertyId.BackgroundImage => true,
+        _ when IsBackgroundList(property) => true,
         PropertyId.ClipPath or PropertyId.D => true,
-        PropertyId.BorderImageSlice or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset => true,
+        _ when IsBorderImageDimension(property) => true,
         PropertyId.Fill or PropertyId.Stroke or PropertyId.StopColor or PropertyId.FloodColor => true,
         PropertyId.X or PropertyId.Y or PropertyId.Cx or PropertyId.Cy or PropertyId.R or PropertyId.Rx or PropertyId.Ry => true,
         PropertyId.StrokeWidth or PropertyId.StrokeDashoffset or PropertyId.StrokeMiterlimit => true,
@@ -386,190 +442,21 @@ public static partial class Interpolator
 
     private static double Lerp(double a, double b, double t) => a + (b - a) * t;
 
+    private static double InterpolateNumber(PropertyId property, double from, double to, double progress)
+        => property switch
+        {
+            PropertyId.Order or PropertyId.ZIndex => Blend(from, to, progress, int.MinValue, int.MaxValue, integer: true),
+            PropertyId.ColumnCount or PropertyId.Orphans or PropertyId.Widows => Blend(from, to, progress, 1, int.MaxValue, integer: true),
+            PropertyId.FlexGrow or PropertyId.FlexShrink or PropertyId.TabSize or PropertyId.LineHeight
+                or PropertyId.StrokeWidth => Blend(from, to, progress, 0, double.PositiveInfinity),
+            PropertyId.StrokeMiterlimit => Blend(from, to, progress, 1, double.PositiveInfinity),
+            _ when CssOpacity.AppliesTo(property) => Blend(from, to, progress, 0, 1),
+            PropertyId.FontWeight => Blend(from, to, progress, 1, 1000),
+            _ => Lerp(from, to, progress),
+        };
+
     private static CssValue Discrete(CssValue from, CssValue to, double progress)
         => progress < 0.5 ? from : to;
-
-    internal static CssColor InterpolateColor(CssColor a, CssColor b, double p)
-    {
-        // Spec (CSS Color 4 §12): interpolation happens in the colour space
-        // specified by `color-interpolation-method`, defaulting to sRGB.
-        // Component lerp on premultiplied alpha avoids the bleed-through
-        // artefact when fading to transparent.
-        var aa = a.A / 255.0;
-        var ba = b.A / 255.0;
-        var ar = a.R * aa;
-        var ag = a.G * aa;
-        var ab = a.B * aa;
-        var br = b.R * ba;
-        var bg = b.G * ba;
-        var bb = b.B * ba;
-        var oa = Lerp(aa, ba, p);
-        var or = Lerp(ar, br, p);
-        var og = Lerp(ag, bg, p);
-        var ob = Lerp(ab, bb, p);
-        var outA = (byte)Math.Clamp(Math.Round(oa * 255), 0, 255);
-        var outR = oa < 1e-6 ? (byte)0 : (byte)Math.Clamp(Math.Round(or / oa), 0, 255);
-        var outG = oa < 1e-6 ? (byte)0 : (byte)Math.Clamp(Math.Round(og / oa), 0, 255);
-        var outB = oa < 1e-6 ? (byte)0 : (byte)Math.Clamp(Math.Round(ob / oa), 0, 255);
-        return new CssColor(outR, outG, outB, outA);
-    }
-
-    // ---- box-shadow / text-shadow (CSS Backgrounds 3 §6) -------------------
-
-    // Parse-once cache for raw box-shadow endpoints. Transition/animation
-    // endpoints are stable object references for the life of a transition, so
-    // keying on the instance gives one parse per endpoint instead of one per
-    // sampled frame; entries die with the endpoint values.
-    private static readonly ConditionalWeakTable<CssValue, CssBoxShadow> ShadowCache = new();
-
-    private static CssValue InterpolateBoxShadowValue(CssValue from, CssValue to, double p)
-    {
-        var a = from as CssBoxShadow ?? ShadowCache.GetValue(from, static v => CssBoxShadowParser.Parse(v));
-        var b = to as CssBoxShadow ?? ShadowCache.GetValue(to, static v => CssBoxShadowParser.Parse(v));
-
-        var count = Math.Max(a.Layers.Count, b.Layers.Count);
-        if (count == 0)
-        {
-            return from; // none → none
-        }
-
-        var layers = new CssShadow[count];
-        for (var i = 0; i < count; i++)
-        {
-            var la = i < a.Layers.Count ? a.Layers[i] : null;
-            var lb = i < b.Layers.Count ? b.Layers[i] : null;
-            // Shorter list pads with the neutral shadow: all-zero lengths,
-            // transparent color, inset matching the paired layer (CSS
-            // Backgrounds 3 §6 / web-animations-1 shadow list interpolation).
-            la ??= NeutralShadow(lb!);
-            lb ??= NeutralShadow(la);
-            // A pair that disagrees on inset is not interpolable — the whole
-            // property falls back to discrete.
-            if (la.Inset != lb.Inset)
-            {
-                return Discrete(from, to, p);
-            }
-
-            if (!TryLerpShadow(la, lb, p, out layers[i]!))
-            {
-                return Discrete(from, to, p);
-            }
-        }
-
-        return new CssBoxShadow(layers);
-    }
-
-    private static CssShadow NeutralShadow(CssShadow paired)
-        => new(CssLength.Zero, CssLength.Zero, CssLength.Zero, CssLength.Zero,
-            new CssColor(0, 0, 0, 0), paired.Inset);
-
-    private static bool TryLerpShadow(CssShadow a, CssShadow b, double p, out CssShadow? result)
-    {
-        result = null;
-        if (!TryLerpLength(a.OffsetX, b.OffsetX, p, out var ox))
-        {
-            return false;
-        }
-
-        if (!TryLerpLength(a.OffsetY, b.OffsetY, p, out var oy))
-        {
-            return false;
-        }
-
-        if (!TryLerpLength(a.Blur, b.Blur, p, out var blur))
-        {
-            return false;
-        }
-
-        if (!TryLerpLength(a.Spread, b.Spread, p, out var spread))
-        {
-            return false;
-        }
-        // Blur radius is non-negative per spec; the endpoints already are, but
-        // clamp anyway so an overshooting easing can never paint a negative.
-        if (blur!.Value < 0)
-        {
-            blur = new CssLength(0, blur.Unit);
-        }
-
-        CssColor? color;
-        if (a.Color is null && b.Color is null)
-        {
-            color = null; // currentColor at both ends — keep the sentinel
-        }
-        else if (a.Color is null || b.Color is null)
-        {
-            // currentColor vs a concrete color can't be resolved at compute
-            // time (we don't know the element's `color` here) — discrete.
-            return false;
-        }
-        else
-        {
-            color = InterpolateColor(a.Color, b.Color, p);
-        }
-
-        result = new CssShadow(ox!, oy!, blur, spread!, color, a.Inset);
-        return true;
-    }
-
-    private static bool TryLerpLength(CssLength a, CssLength b, double p, out CssLength? result)
-    {
-        if (a.Unit == b.Unit)
-        {
-            result = new CssLength(Lerp(a.Value, b.Value, p), a.Unit);
-            return true;
-        }
-        if (TryToPx(a, out var apx) && TryToPx(b, out var bpx))
-        {
-            result = new CssLength(Lerp(apx, bpx, p), CssLengthUnit.Px);
-            return true;
-        }
-        result = null;
-        return false;
-    }
-
-    // text-shadow is stored typed (CssTextShadow, px-resolved doubles), so no
-    // parse cache is needed; pad and lerp per layer like box-shadow but with
-    // no inset/spread components.
-    private static readonly CssTextShadowLayer NeutralTextShadowLayer = new(0, 0, 0, new CssColor(0, 0, 0, 0));
-
-    private static CssValue InterpolateTextShadow(CssTextShadow a, CssTextShadow b, double p)
-    {
-        var count = Math.Max(a.Layers.Count, b.Layers.Count);
-        if (count == 0)
-        {
-            return a;
-        }
-
-        var layers = new CssTextShadowLayer[count];
-        for (var i = 0; i < count; i++)
-        {
-            var la = i < a.Layers.Count ? a.Layers[i] : NeutralTextShadowLayer;
-            var lb = i < b.Layers.Count ? b.Layers[i] : NeutralTextShadowLayer;
-
-            CssColor? color;
-            if (la.Color is null && lb.Color is null)
-            {
-                color = null;
-            }
-            else if (la.Color is null || lb.Color is null)
-            {
-                return Discrete(a, b, p);
-            }
-            else
-            {
-                color = InterpolateColor(la.Color, lb.Color, p);
-            }
-
-            layers[i] = new CssTextShadowLayer(
-                Lerp(la.OffsetX, lb.OffsetX, p),
-                Lerp(la.OffsetY, lb.OffsetY, p),
-                Math.Max(0, Lerp(la.Blur, lb.Blur, p)),
-                color);
-        }
-
-        return new CssTextShadow(layers);
-    }
 
     // ---- background-image gradients (CSS Images 3 §3.4.1) ------------------
 
@@ -751,7 +638,10 @@ public static partial class Interpolator
     {
         var from = a.Edge == BackgroundEdge.Start ? a.Offset : a.Offset.FromOppositeEdge();
         var to = b.Edge == BackgroundEdge.Start ? b.Offset : b.Offset.FromOppositeEdge();
-        return new BackgroundPositionAxis(BackgroundEdge.Start, LerpLengthPercentage(from, to, p));
+        return new BackgroundPositionAxis(BackgroundEdge.Start, LerpLengthPercentage(from, to, p))
+        {
+            Calculation = a.Calculation is not null || b.Calculation is not null ? CombinePositionCalculation(a, b, p) : null,
+        };
     }
 
     private static LinearLengthPercentage LerpLengthPercentage(LinearLengthPercentage a, LinearLengthPercentage b, double p)

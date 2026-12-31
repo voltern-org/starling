@@ -1,3 +1,5 @@
+using Starling.Css.FontFace;
+using Starling.Css.FontLoading;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
@@ -15,15 +17,19 @@ public static class SupportsEvaluator
     // CSS.supports(conditionText) accepts the contents of a supports condition
     // with an implied pair of parentheses around a declaration.
     public static bool Supports(string condition) =>
-        EvaluateParens(new CssParser(condition).ParseComponentValueList());
+        EvaluateParens(new CssParser(condition).ParseComponentValueList(), SelectorParseContext.Default);
+
+    // supports() in @import accepts the same implied parentheses.
+    internal static bool EvaluateImport(IReadOnlyList<CssComponentValue> values)
+        => EvaluateParens(values, SelectorParseContext.Default);
 
     public static bool Evaluate(IReadOnlyList<CssComponentValue> prelude)
+        => Evaluate(prelude, SelectorParseContext.Default);
+
+    internal static bool Evaluate(IReadOnlyList<CssComponentValue> prelude, SelectorParseContext selectors)
     {
         ArgumentNullException.ThrowIfNull(prelude);
-        var tokens = StripWhitespace(prelude);
-        var pos = 0;
-        var result = ParseCondition(tokens, ref pos);
-        return result;
+        return EvaluateCondition(StripWhitespace(prelude), selectors);
     }
 
     private static List<CssComponentValue> StripWhitespace(IReadOnlyList<CssComponentValue> values)
@@ -40,87 +46,73 @@ public static class SupportsEvaluator
         return list;
     }
 
-    private static bool ParseCondition(List<CssComponentValue> tokens, ref int pos)
+    private static bool EvaluateParens(IReadOnlyList<CssComponentValue> values, SelectorParseContext selectors)
     {
-        if (pos >= tokens.Count)
+        var tokens = StripWhitespace(values);
+        if (tokens.Count == 0)
         {
             return false;
         }
-        // not <in-parens>
-        if (IsIdent(tokens[pos], "not"))
-        {
-            pos++;
-            return !ParseInParens(tokens, ref pos);
-        }
-        var first = ParseInParens(tokens, ref pos);
 
-        // and / or chain
-        if (pos < tokens.Count && IsIdent(tokens[pos], "and"))
+        return IsIdent(tokens[0], "not") || tokens[0] is CssSimpleBlock { StartToken: CssTokenType.LeftParen } or CssFunction
+            ? EvaluateCondition(tokens, selectors)
+            : EvaluateDeclaration(tokens, selectors);
+    }
+
+    // Each inner condition is a single operand. Even after the result is
+    // known, a trailing or mixed operator can invalidate the whole level.
+    private static bool EvaluateCondition(List<CssComponentValue> tokens, SelectorParseContext selectors)
+    {
+        Span<byte> kinds = tokens.Count <= 128 ? stackalloc byte[tokens.Count] : new byte[tokens.Count];
+        for (var i = 0; i < tokens.Count; i++)
         {
-            var all = first;
-            while (pos < tokens.Count && IsIdent(tokens[pos], "and"))
+            kinds[i] = tokens[i] switch
             {
-                pos++;
-                all = all && ParseInParens(tokens, ref pos);
-            }
-            return all;
+                CssSimpleBlock { StartToken: CssTokenType.LeftParen } block => Operand(EvaluateParens(block.Values, selectors)),
+                CssFunction fn => Operand(EvaluateFunction(fn, selectors)),
+                var ident when IsIdent(ident, "not") => (byte)'!',
+                var ident when IsIdent(ident, "and") => (byte)'&',
+                var ident when IsIdent(ident, "or") => (byte)'|',
+                _ => 0,
+            };
         }
-        if (pos < tokens.Count && IsIdent(tokens[pos], "or"))
+
+        return EvaluateOperators(kinds);
+
+        static byte Operand(bool value) => value ? (byte)'T' : (byte)'F';
+    }
+
+    internal static bool EvaluateOperators(ReadOnlySpan<byte> kinds)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.CssSupportsCondition(kinds) is { } supported)
         {
-            var any = first;
-            while (pos < tokens.Count && IsIdent(tokens[pos], "or"))
+            return supported;
+        }
+#endif
+        const byte Yes = (byte)'T', No = (byte)'F', Not = (byte)'!', And = (byte)'&', Or = (byte)'|';
+        if (kinds is [Not, No] or [Yes])
+        {
+            return true;
+        }
+        if (kinds is not [Yes or No, And or Or, _, ..] || kinds.Length % 2 == 0)
+        {
+            return false;
+        }
+
+        var result = kinds[0] == Yes;
+        for (var i = 1; i < kinds.Length; i += 2)
+        {
+            if (kinds[i] != kinds[1] || kinds[i + 1] is not (Yes or No))
             {
-                pos++;
-                any = any || ParseInParens(tokens, ref pos);
+                return false;
             }
-            return any;
+            result = kinds[i] == And ? result && kinds[i + 1] == Yes : result || kinds[i + 1] == Yes;
         }
-        return first;
+        return result;
     }
 
-    private static bool ParseInParens(List<CssComponentValue> tokens, ref int pos)
-    {
-        if (pos >= tokens.Count)
-        {
-            return false;
-        }
-
-        var node = tokens[pos];
-        if (node is CssSimpleBlock { StartToken: CssTokenType.LeftParen } block)
-        {
-            pos++;
-            return EvaluateParens(block.Values);
-        }
-        if (node is CssFunction fn)
-        {
-            pos++;
-            return EvaluateFunction(fn);
-        }
-        // unrecognized — skip and return false
-        pos++;
-        return false;
-    }
-
-    private static bool EvaluateParens(IReadOnlyList<CssComponentValue> values)
-    {
-        // The interior may be (a) a nested condition starting with `not` / `(` / func, or (b) a declaration.
-        var stripped = StripWhitespace(values);
-        if (stripped.Count == 0)
-        {
-            return false;
-        }
-
-        if (IsIdent(stripped[0], "not") ||
-            stripped[0] is CssSimpleBlock { StartToken: CssTokenType.LeftParen } ||
-            stripped[0] is CssFunction)
-        {
-            var pos = 0;
-            return ParseCondition(stripped, ref pos);
-        }
-        return EvaluateDeclaration(stripped);
-    }
-
-    private static bool EvaluateDeclaration(List<CssComponentValue> tokens)
+    private static bool EvaluateDeclaration(List<CssComponentValue> tokens, SelectorParseContext selectors)
     {
         // Expect ident ':' value+
         if (tokens.Count < 2)
@@ -160,7 +152,8 @@ public static class SupportsEvaluator
             return true;
         }
 
-        return IsSupportedValue(name, valueTokens);
+        return ArbitrarySubstitution.SupportsAttributeNames(valueTokens, selectors.Namespaces)
+            && IsSupportedValue(name, valueTokens);
     }
 
     /// <summary>Whether <paramref name="value"/> is a supported value of the
@@ -202,41 +195,30 @@ public static class SupportsEvaluator
         return PropertyRegistry.IsValidLonghandValue(d.Id, d.Value);
     }
 
-    private static bool EvaluateFunction(CssFunction fn)
+    private static bool EvaluateFunction(CssFunction fn, SelectorParseContext selectors)
     {
-        var name = fn.Name.ToLowerInvariant();
-        switch (name)
+        if (fn.Name.Equals("selector", StringComparison.OrdinalIgnoreCase))
         {
-            case "selector":
-                return EvaluateSelectorTest(fn.Values);
-            case "font-tech":
-                // Recognize syntax; v1 returns false for any tech.
-                return false;
-            case "font-format":
-                return false;
-            default:
-                return false;
+            return SelectorParser.Supports(fn.Values, selectors);
         }
-    }
 
-    private static bool EvaluateSelectorTest(IReadOnlyList<CssComponentValue> values)
-    {
-        // The nesting selector `&` is only valid inside a style rule; in a
-        // standalone `selector()` test it is not a valid selector, so reject it.
-        if (values.Any(v => v is CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '&' } }))
+        if (StripWhitespace(fn.Values) is not [CssTokenValue { Token: var token }])
+        {
+            return false;
+        }
+        if (fn.Name.Equals("at-rule", StringComparison.OrdinalIgnoreCase))
+        {
+            return token.Type == CssTokenType.AtKeyword && AtRuleNames.IsSupported(token.Value);
+        }
+        if (token.Type != CssTokenType.Ident)
         {
             return false;
         }
 
-        try
-        {
-            var list = SelectorParser.ParseSelectorList(values);
-            return list.Selectors.Count > 0;
-        }
-        catch
-        {
-            return false;
-        }
+        return fn.Name.Equals("font-tech", StringComparison.OrdinalIgnoreCase)
+            ? FontSourceKeywords.Technologies.TryGetValue(token.Value, out var tech) && FontSourceSupport.IsSupportedTechnology(tech)
+            : fn.Name.Equals("font-format", StringComparison.OrdinalIgnoreCase)
+                && FontSourceKeywords.Formats.TryGetValue(token.Value, out var format) && FontSourceSupport.IsSupportedFormat(format);
     }
 
     private static bool IsIdent(CssComponentValue value, string name)

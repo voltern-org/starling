@@ -125,7 +125,39 @@ public abstract record ImageUpdate
 public static class HtmlImageElements
 {
     private static readonly ConditionalWeakTable<Element, ImageState> States = [];
-    private static readonly ConditionalWeakTable<Document, Action<Element>> Schedulers = [];
+    private sealed record Scheduler(Action<Element> Schedule, Action<Element>? Removed, Func<string?, string?, bool>? SameReferrerPolicy);
+    private static readonly ConditionalWeakTable<Document, Scheduler> Schedulers = [];
+    private static readonly ConditionalWeakTable<Document, AutoSizeUpdates> AutoSizes = [];
+
+    // A document with ResizeObservers applies automatic source size changes
+    // after broadcasting the page's active observations for that frame.
+    internal sealed class AutoSizeUpdates
+    {
+        internal Action? Pending { get; set; }
+
+        internal bool Run()
+        {
+            var refresh = Pending;
+            Pending = null;
+            refresh?.Invoke();
+            return refresh is not null;
+        }
+    }
+
+    internal static AutoSizeUpdates ObserveAutoSizes(Document document)
+        => AutoSizes.GetValue(document, static _ => new AutoSizeUpdates());
+
+    internal static void RefreshAfterResize(Document document, Action refresh)
+    {
+        if (AutoSizes.TryGetValue(document, out var updates))
+        {
+            updates.Pending = refresh;
+        }
+        else
+        {
+            refresh();
+        }
+    }
 
     private sealed class ImageState(Element element)
     {
@@ -147,15 +179,24 @@ public static class HtmlImageElements
     /// <summary>Installs the host that runs updates for elements of
     /// <paramref name="document"/>, or removes it when <paramref name="scheduler"/> is null.</summary>
     public static void Attach(Document document, Action<Element>? scheduler)
+        => Attach(document, scheduler, null);
+
+    internal static void Attach(Document document, Action<Element>? scheduler, Action<Element>? removed,
+        Func<string?, string?, bool>? sameReferrerPolicy = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         if (scheduler is null)
         {
             Schedulers.Remove(document);
+            if (AutoSizes.TryGetValue(document, out var updates))
+            {
+                updates.Pending = null;
+            }
+            AutoSizes.Remove(document);
         }
         else
         {
-            Schedulers.AddOrUpdate(document, scheduler);
+            Schedulers.AddOrUpdate(document, new Scheduler(scheduler, removed, sameReferrerPolicy));
         }
     }
 
@@ -165,7 +206,13 @@ public static class HtmlImageElements
         return element.LocalName == "img" && element.Namespace == Element.HtmlNamespace;
     }
 
-    private static bool IsLoadableImage(Element element) => element is Svg.SvgImageElement || IsImage(element);
+    internal static bool IsImageButton(Element element) =>
+        element is { LocalName: "input", Namespace: Element.HtmlNamespace } && HtmlInputTypes.TypeOf(element) == "image";
+
+    internal static LiveElementCollection SourcesIn(Document document)
+        => new(document, static element => IsImage(element) || IsImageButton(element));
+
+    private static bool IsLoadableImage(Element element) => element is Svg.SvgImageElement || IsImage(element) || IsImageButton(element);
 
     /// <summary>Marks a relevant mutation of <paramref name="image"/> and asks
     /// its document's host to run the update.</summary>
@@ -178,7 +225,7 @@ public static class HtmlImageElements
         }
 
         States.GetValue(image, static e => new ImageState(e)).Generation++;
-        scheduler(image);
+        scheduler.Schedule(image);
     }
 
     /// <summary>The steps of "update the image data" after its microtask: picks
@@ -187,6 +234,12 @@ public static class HtmlImageElements
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(environment);
+        if (!IsLoadableImage(image))
+        {
+            // The input can leave the Image Button state before its queued update.
+            return new ImageUpdate.None();
+        }
+
         var state = States.GetValue(image, static e => new ImageState(e));
         if (state.RanGeneration == state.Generation && state.Generation != 0)
         {
@@ -330,6 +383,14 @@ public static class HtmlImageElements
         return States.TryGetValue(image, out _);
     }
 
+    // Source selection runs in a microtask. A canvas must not capture
+    // the previous pixels between a mutation and that selection.
+    internal static bool IsSelectingSource(Element image) =>
+        States.TryGetValue(image, out var state) && state.Generation != state.RanGeneration;
+
+    internal static int UpdateGeneration(Element image) =>
+        States.TryGetValue(image, out var state) ? state.Generation : 0;
+
     /// <summary>True when the current request is broken and none is pending.</summary>
     public static bool IsBroken(Element image)
     {
@@ -409,7 +470,7 @@ public static class HtmlImageElements
 
     /// <summary>HTML §4.8.4.3.6: a change to an attribute of an image or of a
     /// <c>source</c> in a <c>picture</c> is a relevant mutation.</summary>
-    internal static void AttributeChanged(Element element, string name)
+    internal static void AttributeChanged(Element element, string name, string? oldValue)
     {
         if (element.Namespace != Element.HtmlNamespace)
         {
@@ -418,26 +479,63 @@ public static class HtmlImageElements
 
         switch (element.LocalName, name)
         {
-            case ("img", "src" or "srcset" or "sizes" or "crossorigin" or "referrerpolicy"):
+            case ("input", "type") when !IsImageButton(element):
+                States.Remove(element);
+                break;
+            case ("input", "src" or "type"):
+            case ("img", "src" or "srcset" or "sizes"):
                 RequestUpdate(element);
                 break;
+            case ("img", "crossorigin"):
+                if (CorsMode(element) != ParseCorsMode(oldValue))
+                {
+                    RequestUpdate(element);
+                }
+                break;
+            case ("img", "referrerpolicy"):
+                if (element.OwnerDocument is { } document && Schedulers.TryGetValue(document, out var scheduler)
+                    && scheduler.SameReferrerPolicy?.Invoke(oldValue, element.GetAttribute(name)) != true)
+                {
+                    RequestUpdate(element);
+                }
+                break;
             case ("source", "srcset" or "sizes" or "media" or "type" or "width" or "height")
-                when element.ParentNode is Element { LocalName: "picture" } picture:
-                UpdatePictureImages(picture);
+                when element.ParentNode is Element { LocalName: "picture", Namespace: Element.HtmlNamespace }:
+                UpdatePictureImages(element.NextSibling);
                 break;
         }
     }
 
-    /// <summary>Inserting or removing a child of a <c>picture</c> is a relevant
-    /// mutation of its images, and of an image that leaves it.</summary>
+    // A request and its environment belong to the document that started it.
+    // The adopting steps also run for images in detached subtrees.
+    internal static void Adopted(Element element)
+    {
+        if (!IsLoadableImage(element))
+        {
+            return;
+        }
+        if (States.Remove(element, out var old))
+        {
+            SettleWaiters(old, decoded: false, beforeGeneration: int.MaxValue);
+        }
+        RequestUpdate(element);
+    }
+
+    /// <summary>HTML insertion and removing steps for images and sources.</summary>
     internal static void ChildrenChanged(Node parent, Node child)
     {
-        if ((parent.OwnerDocument ?? parent as Document) is { } document && Schedulers.TryGetValue(document, out _)
-            && child.ParentNode == parent)
+        if ((parent.OwnerDocument ?? parent as Document) is { } document && Schedulers.TryGetValue(document, out var scheduler))
         {
-            // Markup and clones set their attributes without a mutation, so an
-            // image that arrives with them has not run "update the image data" yet.
-            StartNewImages(child);
+            if (child.ParentNode == parent)
+            {
+                // Markup and clones set their attributes without a mutation, so an
+                // image that arrives with them has not run "update the image data" yet.
+                StartNewImages(child);
+            }
+            else if (child is Element root)
+            {
+                scheduler.Removed?.Invoke(root);
+            }
         }
 
         if (parent is not Element { LocalName: "picture", Namespace: Element.HtmlNamespace } picture)
@@ -445,17 +543,22 @@ public static class HtmlImageElements
             return;
         }
 
-        UpdatePictureImages(picture);
-        if (child is Element removed && IsImage(removed) && removed.ParentNode != picture)
+        if (child is Element { LocalName: "source", Namespace: Element.HtmlNamespace })
         {
-            RequestUpdate(removed);
+            // Inserting or removing a source affects every image, whereas
+            // changing its attributes affects only following images.
+            UpdatePictureImages(picture.FirstChild);
+        }
+        else if (child is Element image && IsImage(image))
+        {
+            RequestUpdate(image);
         }
     }
 
     /// <summary>A cloned image's attributes are set, which is a relevant mutation.</summary>
     internal static void Cloned(Element clone)
     {
-        if (IsImage(clone) && !States.TryGetValue(clone, out _))
+        if ((IsImage(clone) || IsImageButton(clone)) && !States.TryGetValue(clone, out _))
         {
             RequestUpdate(clone);
         }
@@ -482,9 +585,9 @@ public static class HtmlImageElements
         }
     }
 
-    private static void UpdatePictureImages(Element picture)
+    private static void UpdatePictureImages(Node? first)
     {
-        for (var child = picture.FirstChild; child is not null; child = child.NextSibling)
+        for (var child = first; child is not null; child = child.NextSibling)
         {
             if (child is Element element && IsImage(element))
             {
@@ -493,7 +596,7 @@ public static class HtmlImageElements
         }
     }
 
-    private static bool UsesSrcsetOrPicture(Element image) =>
+    internal static bool UsesSrcsetOrPicture(Element image) =>
         image.HasAttribute("srcset") || image.ParentNode is Element { LocalName: "picture", Namespace: Element.HtmlNamespace };
 
     private static void ReplaceCurrent(ImageState state, ImageRequest request)
@@ -524,7 +627,10 @@ public static class HtmlImageElements
 
     /// <summary>The request mode of <paramref name="image"/>'s <c>crossorigin</c> attribute, a CORS settings
     /// attribute (HTML §2.5.4): no attribute is no-cors, and an invalid value is Anonymous.</summary>
-    public static ImageCorsMode CorsMode(Element image) => (image ?? throw new ArgumentNullException(nameof(image))).GetAttribute("crossorigin") switch
+    public static ImageCorsMode CorsMode(Element image) =>
+        ParseCorsMode((image ?? throw new ArgumentNullException(nameof(image))).GetAttribute("crossorigin"));
+
+    private static ImageCorsMode ParseCorsMode(string? raw) => raw switch
     {
         null => ImageCorsMode.NoCors,
         var value when value.Equals("use-credentials", StringComparison.OrdinalIgnoreCase) => ImageCorsMode.UseCredentials,

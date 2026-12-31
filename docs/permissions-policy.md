@@ -2,7 +2,7 @@
 
 Starling decides which frames may use powerful features with the [Permissions Policy Working Draft of 26 October 2026](https://www.w3.org/TR/2026/WD-permissions-policy-1-20261026/). Each document gets a policy when a page session or `StarlingEngine` creates it. A feature API calls one shared check before it acts.
 
-Starling supports seven features. Each has the default allowlist `'self'`:
+The default allowlist is `'self'` for each supported feature.
 
 | Token | Feature |
 |---|---|
@@ -10,6 +10,7 @@ Starling supports seven features. Each has the default allowlist `'self'`:
 | `display-capture` | Screen capture |
 | `encrypted-media` | Encrypted Media Extensions |
 | `focus-without-user-activation` | Script `focus()` without transient activation |
+| `fullscreen` | Fullscreen display in the host viewport |
 | `microphone` | Microphone capture |
 | `publickey-credentials-create` | Web Authentication credential creation |
 | `publickey-credentials-get` | Web Authentication assertions |
@@ -20,7 +21,8 @@ A policy only limits access. User consent and device access stay with each featu
 
 - A top-level document allows each feature for its own origin.
 - A same-origin frame inherits each feature that its parent allows.
-- A cross-origin frame gets a feature only through the iframe's `allow` attribute, such as `allow="camera; microphone"`. A token alone, or `'src'`, names the origin of the frame's `src`. `'self'` names the parent's origin, and `*` names every origin.
+- Use the iframe's `allow` attribute to grant a feature to a cross-origin frame. For example, `allow="camera; microphone"` names two features. A token alone or `'src'` names the origin of the frame's `src`. `'self'` names the parent's origin. `*` names every origin.
+- The `allowfullscreen` attribute is equivalent to `allow="fullscreen *"` unless `allow` has an explicit `fullscreen` directive.
 - A parent cannot delegate a feature that it does not have.
 - A `Permissions-Policy` response header can restrict a document, such as `camera=()` or `camera=(self "https://cdn.example")`. A header cannot enable a feature that the document did not inherit.
 - A sandboxed frame without `allow-same-origin` has an opaque origin. Only `*` delegates a feature to it.
@@ -33,7 +35,7 @@ See §9.7 "Define an inherited policy for feature in container at origin" and §
 `document.permissionsPolicy` and `iframe.permissionsPolicy` return a `PermissionsPolicy` object (§7.2):
 
 - `allowsFeature(feature, origin?)` answers for the default origin or for another origin.
-- `features()` lists the seven supported tokens.
+- `features()` lists the supported tokens.
 - `allowedFeatures()` lists the allowed tokens.
 - `getAllowlistForFeature(feature)` returns `*`, the allowed origins and source expressions, or an empty list.
 
@@ -67,4 +69,3 @@ A host or test that builds a window without a navigation calls `DocumentPermissi
 
 - Starling does not send violation reports. It ignores `report-to` and `Permissions-Policy-Report-Only`.
 - Workers have no policy. The specification leaves worker policies open.
-- `allowfullscreen` has no effect, because Starling does not support the `fullscreen` feature.

@@ -104,6 +104,8 @@ public class MouseEvent : UiEvent
 
     public double ClientX { get => _clientX; init => _clientX = value; }
     public double ClientY { get => _clientY; init => _clientY = value; }
+    // Captured at dispatch time. A canceled click does not commit the coordinates.
+    internal (int X, int Y)? ImageButtonPoint { get; set; }
     public double ScreenX { get => _screenX; init => _screenX = value; }
     public double ScreenY { get => _screenY; init => _screenY = value; }
     public short Button { get => _button; init => _button = value; }

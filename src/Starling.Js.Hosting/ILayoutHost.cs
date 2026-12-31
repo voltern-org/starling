@@ -183,6 +183,17 @@ public interface ILayoutHost
     /// has no computed style.</summary>
     string GetComputedProperty(Element element, string propertyName);
 
+    /// <summary>The scheme used to resolve system colors and light-dark().</summary>
+    bool UsesDarkColorScheme(Element element) => false;
+
+    /// <summary>The CSS pixels in one length unit at this element, or null without a live style.</summary>
+    double? GetLengthUnit(Element element, string unit) => null;
+
+    /// <summary>Computed value for CSS Typed OM, before CSSOM substitutes
+    /// used values such as layout dimensions and current colors.</summary>
+    string GetTypedComputedProperty(Element element, string propertyName)
+        => GetComputedProperty(element, propertyName);
+
     /// <summary>Computed value of <paramref name="propertyName"/> on
     /// <paramref name="element"/> before animations and transitions apply,
     /// formatted as <see cref="GetComputedProperty"/> formats it. Default:
@@ -199,11 +210,19 @@ public interface ILayoutHost
     /// <summary>Sample scroll query containers after animation callbacks and before resize observations.</summary>
     bool SnapshotScrollQueries() => false;
 
+    /// <summary>Record intrinsic sizes after animation callbacks and before resize observations.</summary>
+    void SnapshotIntrinsicSizes() { }
+
     /// <summary>Computed value of <paramref name="propertyName"/> on the
     /// <paramref name="pseudoElement"/> (<c>"before"</c>, <c>"after"</c> or
     /// <c>"marker"</c>) of <paramref name="element"/>, formatted as
     /// <see cref="GetComputedProperty"/> formats it. Default: empty.</summary>
     string GetComputedPseudoProperty(Element element, string pseudoElement, string propertyName) => string.Empty;
+
+    /// <summary>Reads a pseudo-element property with its decoded argument,
+    /// such as the name in <c>::highlight(name)</c>.</summary>
+    string GetComputedPseudoProperty(Element element, string pseudoElement, string? argument, string propertyName)
+        => argument is null ? GetComputedPseudoProperty(element, pseudoElement, propertyName) : string.Empty;
 
     /// <summary>The names of the custom properties with a computed value on
     /// <paramref name="element"/>, in no particular order. Default: empty.</summary>
@@ -228,6 +247,9 @@ public interface ILayoutHost
     /// <c>scrollWidth</c>/<c>scrollHeight</c>. Default: all zeros (a
     /// never-scrolled, never-measured document).</summary>
     ScrollMetrics GetRootScrollMetrics() => default;
+
+    /// <summary>Axes in which scrolling the viewport can move this element.</summary>
+    (bool X, bool Y) RootScrollAxes(Element element) => (true, true);
 
     /// <summary>Write side of the element scroll surface (the
     /// <c>scrollTop</c>/<c>scrollLeft</c> setters, <c>scrollTo</c>,
@@ -283,6 +305,12 @@ public interface ILayoutHost
         return false;
     }
 
+    /// <summary>The embedded document's viewport, in CSS pixels. The
+    /// default is the frame's content box before object fitting.</summary>
+    (int Width, int Height)? GetFrameViewportSize(Element frame)
+        => TryGetBoxSizes(frame, out var box)
+            ? ((int)Math.Round(box.ContentWidth), (int)Math.Round(box.ContentHeight)) : null;
+
     /// <summary>
     /// The element whose box is topmost at a viewport point, or null when no
     /// box is there or the host cannot hit-test.
@@ -301,7 +329,7 @@ public interface ILayoutHost
     Starling.Dom.Editing.ICaretLayout? CaretLayout => null;
 
     /// <summary>The host for script in the window of <paramref name="document"/>, which the frame element
-    /// <paramref name="frame"/> of this host's document shows. Its viewport is the frame's content box.
+    /// <paramref name="frame"/> of this host's document shows. Its viewport follows <see cref="GetFrameViewportSize"/>.
     /// Null when the host lays out no frame documents, or the frame does not show that document.
     /// Default: null.</summary>
     ILayoutHost? ForFrame(Element frame, Document document) => null;

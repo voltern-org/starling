@@ -63,7 +63,7 @@ public sealed class DomParser(Document associatedDocument)
             DomParserSupportedType.ImageSvgXml => "image/svg+xml",
             _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Not a DOMParserSupportedType."),
         };
-        var xml = FrameDocumentParser.ParseXml(markup);
+        var xml = FrameDocumentParser.ParseXml(Common.Text.Utf16.ToWellFormed(markup), disableScripts: true);
         xml.ContentType = contentType;
         return xml;
     }

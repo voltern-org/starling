@@ -49,13 +49,23 @@ public static class SelectorSerializer
 
     private static void Append(StringBuilder sb, SelectorList list)
     {
-        for (var i = 0; i < list.Selectors.Count; i++)
+        var invalid = list.InvalidItems;
+        var count = list.Selectors.Count + (invalid?.Count ?? 0);
+        var skipped = 0;
+        for (var i = 0; i < count; i++)
         {
             if (i != 0)
             {
                 sb.Append(", ");
             }
-            Append(sb, list.Selectors[i]);
+            if (invalid is not null && skipped < invalid.Count && invalid[skipped].Index == i)
+            {
+                sb.Append(invalid[skipped++].Text);
+            }
+            else
+            {
+                Append(sb, list.Selectors[i - skipped]);
+            }
         }
     }
 
@@ -85,7 +95,7 @@ public static class SelectorSerializer
         {
             var simple = selectors[i];
             // A bare universal is omitted only when another selector is present.
-            if (selectors.Count > 1 && simple is UniversalSelector { SerializedPrefix: null })
+            if (selectors.Count > 1 && simple is UniversalSelector { SerializedPrefix: null, KeepStar: false })
             {
                 continue;
             }
@@ -98,6 +108,9 @@ public static class SelectorSerializer
     {
         switch (simple)
         {
+            case NestingSelector:
+                sb.Append('&');
+                break;
             case TypeSelector type:
                 AppendNamespace(sb, type.SerializedPrefix);
                 AppendIdent(sb, type.LocalName);
@@ -111,6 +124,10 @@ public static class SelectorSerializer
                 break;
             case ClassSelector cls:
                 AppendIdent(sb.Append('.'), cls.ClassName);
+                break;
+            case ClassPrefixSelector prefix:
+                AppendIdent(sb.Append('.'), prefix.Prefix);
+                sb.Append('*');
                 break;
             case AttributeSelector attribute:
                 AppendAttribute(sb, attribute);
@@ -132,6 +149,22 @@ public static class SelectorSerializer
                 break;
             case SlottedSelector slotted:
                 Append(sb.Append("::slotted("), slotted.Argument);
+                sb.Append(')');
+                break;
+            case NamedPseudoElementSelector named:
+                sb.Append("::").Append(named.Name).Append('(');
+                if (named.Argument is { } argument)
+                {
+                    AppendIdent(sb, argument);
+                }
+                else if (!named.ImplicitWildcard)
+                {
+                    sb.Append('*');
+                }
+                foreach (var cls in named.Classes)
+                {
+                    AppendIdent(sb.Append('.'), cls);
+                }
                 sb.Append(')');
                 break;
             case PseudoElementSelector element:
@@ -195,7 +228,7 @@ public static class SelectorSerializer
     private static void AppendPseudoClass(StringBuilder sb, PseudoClassSelector pseudo)
     {
         AppendIdent(sb.Append(':'), pseudo.Name);
-        if (pseudo.Argument is not (NthArgument or NthPattern or SelectorList or HeadingArgument or string))
+        if (pseudo.Argument is not (NthArgument or NthPattern or SelectorList or HeadingArgument or string or List<LanguageRange>))
         {
             return;
         }
@@ -225,6 +258,26 @@ public static class SelectorSerializer
                     }
                     sb.Append(CultureInfo.InvariantCulture, $"{headings.Levels[i]}");
                 }
+                break;
+            case List<LanguageRange> ranges:
+                for (var i = 0; i < ranges.Count; i++)
+                {
+                    if (i != 0)
+                    {
+                        sb.Append(", ");
+                    }
+                    if (ranges[i].Quoted)
+                    {
+                        AppendString(sb, ranges[i].Value);
+                    }
+                    else
+                    {
+                        AppendIdent(sb, ranges[i].Value);
+                    }
+                }
+                break;
+            case string ident when pseudo.Name == "lang":
+                AppendIdent(sb, ident);
                 break;
             case string argument:
                 sb.Append(argument);
@@ -272,7 +325,7 @@ public static class SelectorSerializer
         }
         else if (p.B < 0)
         {
-            sb.Append(CultureInfo.InvariantCulture, $"-{-p.B}");
+            sb.Append(CultureInfo.InvariantCulture, $"{p.B}");
         }
     }
 
@@ -297,6 +350,18 @@ public static class SelectorSerializer
             return ident;
         }
 
+#if STARLING_BLOOD_ENGINE
+        // At most four UTF-16 units per character (backslash, two hex
+        // digits and a space). Keep long names on the growing buffer.
+        if (ident.Length <= 128)
+        {
+            Span<char> escaped = stackalloc char[4 * ident.Length];
+            if (Starling.Codecs.BloodNative.SerializeIdent(ident, escaped) is { } length)
+            {
+                return new string(escaped[..length]);
+            }
+        }
+#endif
         var sb = new StringBuilder(ident.Length + 2);
         AppendIdent(sb, ident);
         return sb.ToString();

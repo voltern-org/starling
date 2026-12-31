@@ -34,6 +34,16 @@ public readonly record struct LinearLengthPercentage
 
     public double Percent { get; }
 
+    internal bool IsLength => _kind == Kind.Length;
+
+    internal CssValue ToCssValue() => _kind switch
+    {
+        Kind.Length => new CssLength(Px, CssLengthUnit.Px),
+        Kind.Percentage => new CssPercentage(Percent),
+        _ => new CssCalc(new CalcBinary(Px < 0 ? CalcOperator.Subtract : CalcOperator.Add,
+            new CalcPercentage(Percent), new CalcLength(Math.Abs(Px), CssLengthUnit.Px), NumericType.LengthPercentage)),
+    };
+
     public static LinearLengthPercentage Length(double px) => new(px, 0, Kind.Length);
 
     public static LinearLengthPercentage Percentage(double percent) => new(0, percent, Kind.Percentage);
@@ -126,6 +136,10 @@ public enum BackgroundEdge
 /// </summary>
 public readonly record struct BackgroundPositionAxis(BackgroundEdge Edge, LinearLengthPercentage Offset)
 {
+    // With a step, clamp or comparison, sampling at two bases cannot
+    // predict the value for a different, possibly negative free space.
+    internal CalcNode? Calculation { get; init; }
+
     public static BackgroundPositionAxis Initial { get; } = new(BackgroundEdge.Start, LinearLengthPercentage.Percentage(0));
 
     public static BackgroundPositionAxis Center { get; } = new(BackgroundEdge.Start, LinearLengthPercentage.Percentage(50));
@@ -134,8 +148,34 @@ public readonly record struct BackgroundPositionAxis(BackgroundEdge Edge, Linear
     public double Resolve(double areaSize, double imageSize)
     {
         var free = areaSize - imageSize;
-        var offset = Offset.Resolve(free);
+        var offset = Calculation is { } expression && CssCalcResolver.ResolveNode(expression,
+            CssResolutionContext.Default with { PercentageBasisPx = free }) is CalcLength length
+            ? length.Value : Offset.Resolve(free);
         return Edge == BackgroundEdge.Start ? offset : free - offset;
+    }
+
+    internal CalcNode FromStart()
+    {
+        var node = Calculation ?? (Offset.ToCssValue() switch
+        {
+            CssPercentage p => new CalcPercentage(p.Value),
+            CssLength l => new CalcLength(l.Value, l.Unit),
+            CssCalc c => c.Expression,
+            _ => throw new InvalidOperationException(),
+        });
+        return Edge == BackgroundEdge.Start ? node
+            : new CalcBinary(CalcOperator.Subtract, new CalcPercentage(100), node, NumericType.LengthPercentage);
+    }
+
+    internal string Serialize()
+    {
+        if (Calculation is null)
+        {
+            return (Edge == BackgroundEdge.Start ? Offset : Offset.FromOppositeEdge()).Serialize();
+        }
+        var text = new StringBuilder();
+        Cssom.CalculationText.AppendCalculation(text, FromStart());
+        return text.ToString();
     }
 }
 
@@ -186,6 +226,12 @@ public abstract record BackgroundImage
     /// <summary>A gradient, which has no natural size.</summary>
     public sealed record Gradient(CssGradient Value) : BackgroundImage;
 
+    /// <summary>A solid image with no natural dimensions. A null color follows currentcolor.</summary>
+    public sealed record Solid(CssColor? Color) : BackgroundImage;
+
+    /// <summary>Images mixed in premultiplied sRGB. The weights can sum to less than one.</summary>
+    public sealed record CrossFade(IReadOnlyList<CrossFadePart> Parts) : BackgroundImage;
+
     /// <summary>An <c>image-set()</c>. The option depends on the device, so paint
     /// picks it with <see cref="CssBackground.SelectImageSetOption"/>.</summary>
     public sealed record ImageSet(IReadOnlyList<ImageSetOption> Options) : BackgroundImage;
@@ -196,6 +242,8 @@ public abstract record BackgroundImage
 /// resolution in dppx, and its <c>type()</c> MIME type, if given.
 /// </summary>
 public sealed record ImageSetOption(BackgroundImage Image, double Resolution, string? Type);
+
+public readonly record struct CrossFadePart(BackgroundImage Image, double Weight);
 
 /// <summary>
 /// One painted background layer: the <c>background-*</c> longhands at one
@@ -225,7 +273,7 @@ public sealed record BackgroundLayer
 /// keyword the value parser makes of a top-level comma. A component that is
 /// not valid for the property takes the initial value.
 /// </summary>
-public static class CssBackground
+public static partial class CssBackground
 {
     private static readonly CssKeyword CommaSeparator = new(string.Empty);
 
@@ -315,6 +363,12 @@ public static class CssBackground
         return [.. SplitLayers(value).Select(layer => layer.Count == 1 ? ParseImage(layer[0]) : BackgroundImage.None.Instance)];
     }
 
+    // CSS Color 5 §7 permits two colors or two images, never one of each.
+    // The grammar checks the pair before shorthands choose a longhand.
+    internal static bool IsImageChoice(CssValue value)
+        => value is CssFunctionValue { Name: "light-dark", Arguments: [var first, _] }
+            && !CssColorExpression.IsColor(first);
+
     private static BackgroundImage ParseImage(CssValue value)
     {
         switch (value)
@@ -323,6 +377,10 @@ public static class CssBackground
                 return new BackgroundImage.Url(url.Value, 1);
             case CssGradient gradient when gradient.IsPaintable:
                 return new BackgroundImage.Gradient(gradient);
+            case CssFunctionValue { Name: "image", Arguments: [var color] }:
+                return SolidImage(color) ?? BackgroundImage.None.Instance;
+            case CssFunctionValue { Name: "cross-fade" } fade:
+                return ParseCrossFade(fade);
             case CssFunctionValue { Name: "image-set" or "-webkit-image-set" } set:
                 return ParseImageSet(set);
             case CssFunctionValue function when CssGradientParser.TryParseFunction(function, out var parsed) && parsed.IsPaintable:
@@ -360,12 +418,21 @@ public static class CssBackground
             {
                 switch (parts[i])
                 {
-                    case CssResolution r when r.InDppx > 0:
+                    case CssResolution r:
                         resolution = r.InDppx;
+                        break;
+                    case CssCalc:
+                        // Valid at parse time. The element's context supplies
+                        // the resolution before layout selects a candidate.
+                        resolution = double.NaN;
                         break;
                     case CssFunctionValue { Name: "type", Arguments: [CssString mime] }:
                         type = mime.Value;
                         break;
+                    default:
+                        // A descriptor awaiting substitution cannot select
+                        // a source yet. Never guess a URL during prefetch.
+                        return BackgroundImage.None.Instance;
                 }
             }
 
@@ -388,32 +455,54 @@ public static class CssBackground
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(isTypeSupported);
-        ImageSetOption? above = null;
-        ImageSetOption? highest = null;
-        foreach (var option in options)
+        if (!(deviceScale > 0) || !double.IsFinite(deviceScale) || options.Count == 0)
         {
-            if (option.Type is { } type && !isTypeSupported(type))
+            return null;
+        }
+
+        // Decoder support belongs to the host. Zero marks an unavailable
+        // option because a zero-resolution image cannot paint either.
+        Span<double> densities = options.Count <= 32 ? stackalloc double[options.Count] : new double[options.Count];
+        for (var i = 0; i < options.Count; i++)
+        {
+            var option = options[i];
+            densities[i] = option.Type is { } type && !isTypeSupported(type) ? 0 : option.Resolution;
+        }
+        var selected = CandidateIndex(densities, deviceScale);
+        if (selected < 0)
+        {
+            return null;
+        }
+        var chosen = options[selected];
+        return chosen.Image is BackgroundImage.Url url ? url with { Resolution = chosen.Resolution } : chosen.Image;
+    }
+
+    private static int CandidateIndex(ReadOnlySpan<double> densities, double scale)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.CssImageDensity(densities, scale) is { } index)
+        {
+            return index > 0 && index <= densities.Length ? index - 1 : -1;
+        }
+#endif
+        int above = -1, highest = -1;
+        for (var i = 0; i < densities.Length; i++)
+        {
+            var density = densities[i];
+            if (density <= 0 || !double.IsFinite(density))
             {
                 continue;
             }
-
-            if (option.Resolution >= deviceScale && (above is null || option.Resolution < above.Resolution))
+            if (density >= scale && (above < 0 || density < densities[above]))
             {
-                above = option;
+                above = i;
             }
-
-            if (highest is null || option.Resolution > highest.Resolution)
+            if (highest < 0 || density > densities[highest])
             {
-                highest = option;
+                highest = i;
             }
         }
-
-        return (above ?? highest) switch
-        {
-            null => null,
-            { Image: BackgroundImage.Url url } chosen => url with { Resolution = chosen.Resolution },
-            var chosen => chosen.Image,
-        };
+        return above < 0 ? highest : above;
     }
 
     /// <summary>The layers of <c>background-position-x</c> (CSS Backgrounds 4 §3.4).</summary>
@@ -656,9 +745,11 @@ public static class CssBackground
     public static bool TryParsePositionAxis(IReadOnlyList<CssValue> components, bool horizontal, out BackgroundPositionAxis axis)
     {
         axis = default;
+        var calculation = components.Count is 1 or 2 && components[^1] is CssCalc calc
+            && HasFunction(calc.Expression) ? calc.Expression : null;
         if (components.Count == 1 && TryLength(components[0], out var only))
         {
-            axis = new(BackgroundEdge.Start, only);
+            axis = new(BackgroundEdge.Start, only) { Calculation = calculation };
             return true;
         }
 
@@ -685,17 +776,25 @@ public static class CssBackground
 
         if (name == start || name == logicalStart)
         {
-            axis = new(BackgroundEdge.Start, offset);
+            axis = new(BackgroundEdge.Start, offset) { Calculation = calculation };
             return true;
         }
 
         if (name == end || name == logicalEnd)
         {
-            axis = new(BackgroundEdge.End, offset);
+            axis = new(BackgroundEdge.End, offset) { Calculation = calculation };
             return true;
         }
 
         return false;
+
+        static bool HasFunction(CalcNode node) => node switch
+        {
+            CalcFunction => true,
+            CalcBinary b => HasFunction(b.Left) || HasFunction(b.Right),
+            CalcNegate n => HasFunction(n.Operand),
+            _ => false,
+        };
     }
 
     private static BackgroundSize ParseSize(IReadOnlyList<CssValue> layer)
@@ -731,8 +830,9 @@ public static class CssBackground
                 return true;
             }
 
-            // CSS Backgrounds 3 §3.9: negative sizes are invalid.
-            if (TryLength(value, out var length) && length.Px >= 0 && length.Percent >= 0)
+            // A negative term in calc() can combine with a positive percentage.
+            // Clamp the sum after the positioning area supplies the basis.
+            if (TryLength(value, out var length) && (value is CssCalc || (length.Px >= 0 && length.Percent >= 0)))
             {
                 axis = new(length);
                 return true;
@@ -870,9 +970,7 @@ public static class CssBackground
     /// <summary>The resolved value of <c>background-position-x</c> or <c>-y</c>:
     /// one length-percentage per layer, measured from the start edge.</summary>
     public static string SerializePositionAxes(BackgroundPositionAxis[] axes)
-        => Join(axes, axis => axis.Edge == BackgroundEdge.Start
-            ? axis.Offset.Serialize()
-            : axis.Offset.FromOppositeEdge().Serialize());
+        => Join(axes, static axis => axis.Serialize());
 
     /// <summary>The resolved value of <c>background-size</c>.</summary>
     public static string SerializeSizes(BackgroundSize[] sizes)

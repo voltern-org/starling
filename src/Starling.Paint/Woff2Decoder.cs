@@ -22,7 +22,7 @@ internal static class Woff2Decoder
 
     // A decoded font larger than this is rejected before allocation. Real web
     // fonts are a few megabytes; the declared sizes come from untrusted input.
-    private const int MaxDecodedSize = 128 * 1024 * 1024;
+    internal const int MaxDecodedSize = 128 * 1024 * 1024;
 
     private const uint GlyfTag = 0x676C7966;
     private const uint LocaTag = 0x6C6F6361;
@@ -649,7 +649,7 @@ internal static class Woff2Decoder
 
     // Writes the sfnt table directory and tables, with the checksums WOFF2 §5
     // requires a decoder to recalculate.
-    private static byte[] WriteSfnt(uint flavor, Dictionary<uint, ReadOnlyMemory<byte>> tables)
+    internal static byte[] WriteSfnt(uint flavor, Dictionary<uint, ReadOnlyMemory<byte>> tables)
     {
         var numTables = tables.Count;
         Span<uint> tags = numTables <= 64 ? stackalloc uint[numTables] : new uint[numTables];

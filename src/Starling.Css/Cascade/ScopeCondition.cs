@@ -4,70 +4,98 @@ using Starling.Dom;
 
 namespace Starling.Css.Cascade;
 
-/// <summary>The scoping roots and limits of one <c>@scope</c> rule (CSS
-/// Cascade 6 §2.5).</summary>
-/// <param name="Start">The <c>&lt;scope-start&gt;</c> selectors; null for the
-/// implicit root, the parent of <paramref name="Owner"/>.</param>
-/// <param name="End">The <c>&lt;scope-end&gt;</c> selectors, whose matches
-/// and their descendants are outside the scope; null for no limit.</param>
-/// <param name="Parent">The <c>@scope</c> the rule is nested in, whose scope
-/// holds each of this rule's roots; null at the top level.</param>
-/// <param name="Owner">The element that owns the rule's sheet, or null.</param>
-internal sealed record ScopeCondition(SelectorList? Start, SelectorList? End, ScopeCondition? Parent, Element? Owner)
+/// <summary>CSS Cascade 6. The start and end of a scope, together with
+/// the style sheet owner and any enclosing scope.</summary>
+internal sealed class ScopeCondition(SelectorList? start, SelectorList? end, ScopeCondition? parent, Element? owner)
 {
-    /// <summary>Whether <paramref name="element"/> is a scoping root.</summary>
-    public bool IsRoot(Element element, SelectorMatchContext context)
+    public SelectorList? Start { get; } = start;
+    public SelectorList? End { get; } = end;
+    private ScopeCondition? Parent { get; } = parent;
+
+    // An adopted sheet can have several containing trees. Use the tree
+    // currently being matched, even when the subject is its shadow host.
+    private Node? ImplicitRoot(Element subject, SelectorMatchContext context) => owner?.ParentNode switch
     {
-        if (Start is null)
-        {
-            return ReferenceEquals(element, ImplicitRoot(element));
-        }
+        Element holder => holder,
+        ShadowRoot root => root.Host,
+        _ => (Node?)context.ShadowHost ?? subject.OwnerDocument,
+    };
 
-        if (Parent is null)
-        {
-            return SelectorMatcher.Matches(Start, element, context);
-        }
+    /// <summary>A search over the ancestors of one subject. A scope's
+    /// activation at a candidate depends on its enclosing scopes and limits,
+    /// independently of which inner scope asked for it.</summary>
+    internal readonly struct RootSearch(ScopeCondition scope, Element subject, SelectorMatchContext context)
+    {
+        // Only nested scopes can visit the same outer root more than once.
+        // Without a memo, a long chain tries every possible subset of roots.
+        private readonly Dictionary<(ScopeCondition, Node), bool>? _memo = scope.Parent is null ? null : [];
 
-        for (Element? outer = element; outer is not null; outer = StyleEngine.ScopeParent(outer, context))
+        public Node? ParentOf(Node node) => ReferenceEquals(node, context.ShadowHost) ? null : node.ParentNode switch
         {
-            if (Parent.IsRoot(outer, context) && Parent.InScope(element, outer, context)
-                && SelectorMatcher.Matches(Start, element, context.WithScope(outer)))
+            Element or Document => node.ParentNode,
+            ShadowRoot { Host: var host } when ReferenceEquals(host, context.ShadowHost) => host,
+            _ => null,
+        };
+
+        public bool IsActive(Node root) => Check(scope, root);
+
+        private bool IsOuterActive(ScopeCondition outer, Node root)
+        {
+            if (!_memo!.TryGetValue((outer, root), out var active))
             {
-                return true;
+                active = Check(outer, root);
+                _memo.Add((outer, root), active);
             }
+            return active;
         }
 
-        return false;
-    }
-
-    /// <summary>Whether no scoping limit of <paramref name="root"/> is
-    /// <paramref name="element"/> or one of its ancestors below the root.</summary>
-    public bool InScope(Element element, Element root, SelectorMatchContext context)
-    {
-        if (End is null)
+        private bool Check(ScopeCondition current, Node root)
         {
-            return true;
-        }
-
-        var limitContext = context.WithScope(root);
-        for (Element? current = element; current is not null && !ReferenceEquals(current, root);
-             current = StyleEngine.ScopeParent(current, context))
-        {
-            if (SelectorMatcher.Matches(End, current, limitContext))
+            if (current.Start is null && !ReferenceEquals(root, current.ImplicitRoot(subject, context)))
             {
                 return false;
             }
+
+            if (current.Parent is null)
+            {
+                return (current.Start is null || root is Element element && SelectorMatcher.Matches(current.Start, element, context))
+                    && WithinLimits(current.End, root);
+            }
+
+            for (var outer = root; outer is not null; outer = ParentOf(outer))
+            {
+                if (IsOuterActive(current.Parent, outer)
+                    && (current.Start is null || root is Element candidate
+                        && SelectorMatcher.Matches(current.Start, candidate, context.WithScope(outer))))
+                {
+                    return WithinLimits(current.End, root);
+                }
+            }
+
+            return false;
         }
 
-        return true;
-    }
+        private bool WithinLimits(SelectorList? end, Node root)
+        {
+            if (end is null)
+            {
+                return true;
+            }
 
-    // The owner's parent element, or the host when the owner's parent is a
-    // shadow root; without either, the root element.
-    private Element? ImplicitRoot(Element element) => Owner?.ParentNode switch
-    {
-        Element parent => parent,
-        ShadowRoot root => root.Host,
-        _ => element.OwnerDocument?.DocumentElement,
-    };
+            var limitContext = context.WithScope(root);
+            for (Element? current = subject; current is not null; current = ParentOf(current) as Element)
+            {
+                if (SelectorMatcher.Matches(end, current, limitContext))
+                {
+                    return false;
+                }
+                if (ReferenceEquals(current, root))
+                {
+                    break;
+                }
+            }
+
+            return true;
+        }
+    }
 }

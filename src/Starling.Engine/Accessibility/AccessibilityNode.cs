@@ -35,6 +35,7 @@ public enum AccessibilityRole
     Form,
     Search,
     ComboBox,
+    Switch,
 }
 
 /// <summary>
@@ -61,10 +62,10 @@ public sealed class AccessibilityNode
     /// <summary>True when this node's element is the document's focused element.</summary>
     public bool Focused { get; init; }
 
-    /// <summary>1–6 for a heading, else 0.</summary>
+    /// <summary>Computed heading level (1–9 for HTML headings), else 0.</summary>
     public int HeadingLevel { get; init; }
 
-    /// <summary>Checked state for a checkbox/radio, else false.</summary>
+    /// <summary>Checked state for a checkbox, switch or radio button, else false.</summary>
     public bool Checked { get; init; }
 
     /// <summary>The element this node was built from; null for the document root.</summary>

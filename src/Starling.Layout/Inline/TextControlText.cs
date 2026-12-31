@@ -25,11 +25,11 @@ internal sealed partial class InlineLayout
         PropertyId.FontVariationSettings, PropertyId.FontOpticalSizing, PropertyId.FontSynthesisWeight, PropertyId.FontSynthesisStyle,
         PropertyId.LineHeight, PropertyId.LetterSpacing,
         PropertyId.WordSpacing, PropertyId.TabSize, PropertyId.WhiteSpace, PropertyId.WhiteSpaceCollapse, PropertyId.TextWrapMode, PropertyId.TextWrapStyle,
-        PropertyId.OverflowWrap, PropertyId.WordBreak, PropertyId.LineBreak, PropertyId.TextTransform, PropertyId.TextIndent, PropertyId.TextAlign, PropertyId.TextAlignLast,
+        PropertyId.OverflowWrap, PropertyId.WordBreak, PropertyId.LineBreak, PropertyId.TextTransform, PropertyId.TextIndent,
+        PropertyId.TextAlignAll, PropertyId.TextAlignLast, PropertyId.TextJustify,
         PropertyId.TextOverflow, PropertyId.LineClamp,
     ];
 
-    private static readonly Dictionary<PropertyId, CssValue> NoTextIndent = new() { [PropertyId.TextIndent] = new CssLength(0, CssLengthUnit.Px) };
 
     internal static bool IsTextarea(Element? element) => element is { Namespace: Element.HtmlNamespace, LocalName: "textarea" };
 
@@ -42,26 +42,38 @@ internal sealed partial class InlineLayout
             return ContentSizedTextareaWidth(textarea);
         }
 
-        var cols = ReflectedAttributes.GetUnsignedLong(textarea.Element!, "cols", 20);
-        if (cols <= 0)
+        var cols = (int)ReflectedAttributes.GetPositiveUnsignedLong(textarea.Element!, "cols", 20);
+        return ColumnAdvance(textarea, cols, textarea: true);
+    }
+
+    // HTML §15.5. Input fields reserve one wide character. Textarea widths
+    // are the sum of the average glyph advances, with no final rounding.
+    private double ColumnAdvance(Box.Box box, int columns, bool textarea = false, bool file = false)
+    {
+        var fontSize = ResolveFontSize(box.Style);
+        var spec = ResolveFontSpec(box.Style);
+        var widths = file ? null : _measurer.CharWidths(fontSize, spec);
+        var digit = widths is null ? _measurer.MeasureWidth("0", fontSize, spec) : 0;
+        if (widths is null && digit <= 0)
         {
-            cols = 20;
+            digit = fontSize * 0.5;
+        }
+#if STARLING_BLOOD_ENGINE
+        int mode = file ? 3 : widths is null ? 2 : textarea ? 1 : 0;
+        Span<double> metrics = [widths?.Average ?? 0, widths?.Max ?? 0, digit, mode];
+        if (Starling.Codecs.BloodNative.TryHtmlControlAdvance(metrics, columns))
+        {
+            return metrics[0];
+        }
+#endif
+        if (widths is not { } measured)
+        {
+            return file ? Math.Ceiling(columns * digit) : columns * digit;
         }
 
-        var fontSize = ResolveFontSize(textarea.Style);
-        var spec = ResolveFontSpec(textarea.Style);
-        double average;
-        if (_measurer.CharWidths(fontSize, spec) is { } widths)
-        {
-            average = Math.Max(widths.Average, Math.Round(widths.Average, MidpointRounding.AwayFromZero));
-        }
-        else
-        {
-            var zero = _measurer.MeasureWidth("0", fontSize, spec);
-            average = zero > 0 ? zero : fontSize * 0.5;
-        }
-
-        return cols * average;
+        var average = Math.Max(measured.Average, Math.Round(measured.Average, MidpointRounding.AwayFromZero));
+        return textarea ? columns * average
+            : Math.Ceiling((columns * average) + Math.Round(measured.Max, MidpointRounding.AwayFromZero) - average);
     }
 
     /// <summary>[Spec] HTML §15.5.16: the textarea effective height, <c>rows</c> (default 2) times
@@ -164,7 +176,11 @@ internal sealed partial class InlineLayout
     // A control sized to its text leaves room for the caret after the text, as Chrome does.
     private const double ContentSizedCaretWidth = 1;
 
-    private static readonly Dictionary<PropertyId, CssValue> StartAligned = new() { [PropertyId.TextAlign] = new CssKeyword("start") };
+    private static readonly Dictionary<PropertyId, CssValue> StartAligned = new()
+    {
+        [PropertyId.TextAlignAll] = new CssKeyword("start"),
+        [PropertyId.TextAlignLast] = new CssKeyword("auto"),
+    };
 
     // Wide enough that no paragraph wraps, and finite so start-aligned lines stay at their offsets.
     private const double UnwrappedWidth = 1e7;
@@ -275,10 +291,11 @@ internal sealed partial class InlineLayout
         var fontSize = ResolveFontSize(textStyle);
         var spec = ResolveFontSpec(textStyle);
         var lineHeight = ResolveLineHeight(textStyle, fontSize, spec);
-        var laterStyle = containerStyle?.WithOverrides(NoTextIndent);
-        return new ParagraphContext(element, containerStyle, laterStyle, textStyle, width, WhiteSpaceMode.Resolve(textStyle), lineHeight,
+        var indent = ResolveTextIndent(containerStyle, fontSize, width);
+        return new ParagraphContext(element, containerStyle, textStyle, width, WhiteSpaceMode.Resolve(textStyle), lineHeight,
             _measurer.Baseline(fontSize, spec, lineHeight),
-            EmptyLineX(containerStyle, fontSize, width), EmptyLineX(laterStyle, fontSize, width));
+            EmptyLineX(containerStyle, indent.At(first: true, forced: true), width),
+            EmptyLineX(containerStyle, indent.At(first: false, forced: true), width));
     }
 
     // Lays out every paragraph of text into an empty assembly.
@@ -388,7 +405,7 @@ internal sealed partial class InlineLayout
             var firstParagraph = paragraphStart == 0;
             var laid = paragraphEnd == paragraphStart
                 ? EmptyParagraph(firstParagraph ? context.EmptyLineX : context.LaterEmptyLineX, context.LineHeight, context.Baseline)
-                : LayoutParagraph(text[paragraphStart..paragraphEnd], firstParagraph ? context.ContainerStyle : context.LaterStyle, context);
+                : LayoutParagraph(text[paragraphStart..paragraphEnd], firstParagraph, context);
             slots.Add(new ParagraphSlot(paragraphStart, paragraphEnd - paragraphStart, y, laid.Height, fragments.Count,
                 laid.Fragments.Length, lines.Count, laid.Lines.Length));
             foreach (var fragment in laid.Fragments)
@@ -491,7 +508,7 @@ internal sealed partial class InlineLayout
     {
         var key = new StringBuilder();
         key.Append(context.Width.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
-        key.Append('|').Append(TextTransforms.UsesTurkicCase(context.Element));
+        key.Append('|').Append((int)Starling.Dom.CharacterTransform.Language(context.Element));
         foreach (var style in (ReadOnlySpan<ComputedStyle?>)[context.ContainerStyle, context.TextStyle])
         {
             foreach (var property in ParagraphProperties)
@@ -508,14 +525,22 @@ internal sealed partial class InlineLayout
     }
 
     // The caret of an empty line sits at the start edge, or where text-align puts a line's content.
-    private double EmptyLineX(ComputedStyle? style, double fontSize, double width)
+    private static double EmptyLineX(ComputedStyle? style, double indent, double width)
     {
-        var align = (style?.Get(PropertyId.TextAlign) as CssKeyword)?.Name;
+        var align = (style?.Get(PropertyId.TextAlignLast) as CssKeyword)?.Name;
+        if (align is null or "auto")
+        {
+            align = (style?.Get(PropertyId.TextAlignAll) as CssKeyword)?.Name;
+        }
+        else if (align == "justify")
+        {
+            return width / 2;
+        }
         return align switch
         {
             "center" or "-webkit-center" => width / 2,
             "right" or "end" or "-webkit-right" => width,
-            _ => Math.Max(0, ResolveTextIndent(style, fontSize, width)),
+            _ => Math.Max(0, indent),
         };
     }
 
@@ -526,12 +551,12 @@ internal sealed partial class InlineLayout
             [0],
             [new ParagraphLine(0, 0, 0, lineHeight, [(float)x])]);
 
-    private ParagraphLines LayoutParagraph(string paragraph, ComputedStyle? containerStyle, ParagraphContext context)
+    private ParagraphLines LayoutParagraph(string paragraph, bool firstParagraph, ParagraphContext context)
     {
-        var container = new BlockBox(containerStyle, context.Element);
+        var container = new BlockBox(context.ContainerStyle, context.Element);
         var run = new TextBox(paragraph, context.TextStyle);
         container.AppendChild(run);
-        var height = LayoutLines(container, context.Width, measure: false, floats: null, verticalLines: false, editableValue: true);
+        var height = LayoutLines(container, context.Width, measure: false, floats: null, verticalLines: false, editableValue: true, firstParagraph: firstParagraph);
         _tokens.Remove(run);
 
         var fragments = run.Fragments.ToArray();
@@ -673,9 +698,8 @@ internal sealed partial class InlineLayout
     /// <summary>A paragraph's laid-out fragments, the offsets each covers, and its lines.</summary>
     private sealed record ParagraphLines(double Height, TextFragment[] Fragments, int[] FragmentStarts, int[] FragmentEnds, ParagraphLine[] Lines);
 
-    /// <summary>What a textarea's paragraphs are laid out with: the first paragraph's style,
-    /// which keeps <c>text-indent</c>, the later paragraphs' style, the run's style and the width.</summary>
-    private readonly record struct ParagraphContext(Element Element, ComputedStyle? ContainerStyle, ComputedStyle? LaterStyle, ComputedStyle? TextStyle,
+    /// <summary>Layout inputs shared by the paragraphs of a textarea.</summary>
+    private readonly record struct ParagraphContext(Element Element, ComputedStyle? ContainerStyle, ComputedStyle? TextStyle,
         double Width, WhiteSpaceMode WhiteSpace, double LineHeight, double Baseline, double EmptyLineX, double LaterEmptyLineX);
 
     /// <summary>A paragraph of the value at offset <see cref="Start"/>, <see cref="Length"/> code units

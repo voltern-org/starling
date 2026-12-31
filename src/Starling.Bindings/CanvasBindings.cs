@@ -7,13 +7,14 @@ using Starling.Html.Canvas;
 using Starling.Html.WebGL;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
+using PixelFormat = Starling.Html.Canvas.ImageDataPixelFormat;
 
 namespace Starling.Bindings;
 
 /// <summary>
 /// The script side of HTML §4.12.5 canvas members the generator cannot
 /// convert: overloads, unions, sequences, <c>[EnforceRange]</c> integers and
-/// the <c>Uint8ClampedArray</c> of <c>ImageData</c>.
+/// the typed arrays of <c>ImageData</c>.
 /// </summary>
 internal static partial class CanvasBindings
 {
@@ -64,18 +65,26 @@ internal static partial class CanvasBindings
     internal static CanvasHost WithStyles(CanvasHost host, ILayoutHost layout, Document document) => host with
     {
         StyleOf = element => element.OwnerDocument == document ? ComputedStyle(layout, document, element) : null,
+        LengthUnitOf = (element, unit) => element.OwnerDocument == document ? layout.GetLengthUnit(element, unit) : null,
     };
 
     private static CanvasElementStyle ComputedStyle(ILayoutHost layout, Document document, Element element)
     {
-        var color = CanvasCssSyntax.TryParseColor(layout.GetComputedProperty(element, "color"), static () => CanvasColor.Black, out var parsed)
+        var colorText = layout.GetComputedProperty(element, "color");
+        var color = CanvasCssSyntax.TryParseColor(colorText, static () => CanvasColor.Black, out var parsed)
             ? parsed
             : CanvasColor.Black;
         var fontSize = Pixels(layout.GetComputedProperty(element, "font-size")) ?? CanvasFontBase.Default.FontSizePx;
         var rootFontSize = document.DocumentElement is { } root
             ? Pixels(layout.GetComputedProperty(root, "font-size")) ?? CanvasFontBase.Default.RootFontSizePx
             : CanvasFontBase.Default.RootFontSizePx;
-        return new CanvasElementStyle(color, fontSize, rootFontSize, layout.GetComputedProperty(element, "direction") == "rtl");
+        return new CanvasElementStyle(color, fontSize, rootFontSize, layout.GetComputedProperty(element, "direction") == "rtl")
+        {
+            ColorText = colorText,
+            FontWeight = double.TryParse(layout.GetComputedProperty(element, "font-weight"),
+                System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var weight) ? weight : 400,
+            UsesDarkColorScheme = layout.UsesDarkColorScheme(element),
+        };
     }
 
     private static double? Pixels(string computed) =>
@@ -114,6 +123,21 @@ internal static partial class CanvasBindings
     internal static JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options)
     {
         RequireCanvas(realm, self, "getContext");
+        options = options.IsObject ? options : JsValue.Null;
+        // Option getters may select a different mode or transfer the canvas.
+        var settings = contextId switch
+        {
+            "2d" => ToSettings(realm, options),
+            "bitmaprenderer" => ToBitmapSettings(realm, options),
+            _ => CanvasContextSettings.Default,
+        };
+        var webGL = contextId is "webgl" or "experimental-webgl" or "webgl2"
+            ? WebGLBindings.ToAttributes(realm, options) : WebGLContextAttributes.Default;
+        if (CanvasElements.ContextOf(self) is { IsPlaceholder: true })
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "An OffscreenCanvas controls this canvas.");
+        }
+
         if (HostForRealm(realm) is not { } host)
         {
             return JsValue.Null;
@@ -121,11 +145,20 @@ internal static partial class CanvasBindings
 
         object? context = contextId switch
         {
-            "2d" => CanvasRenderingContext2D.GetOrCreate(self, host, ToSettings(realm, options)),
-            "webgl" or "experimental-webgl" => WebGLBindings.Attach(realm, WebGLRenderingContext.GetOrCreate(self, host, WebGLBindings.ToAttributes(realm, options))),
+            "2d" => CanvasRenderingContext2D.GetOrCreate(self, host, settings),
+            "bitmaprenderer" => ImageBitmapRenderingContext.GetOrCreate(self, host, settings.Alpha),
+            "webgl" or "experimental-webgl" => WebGLBindings.Attach(realm, WebGLRenderingContext.GetOrCreate(self, host, webGL)),
             _ => null,
         };
         return context is null ? JsValue.Null : IdlInterfaces.Wrap(realm, context);
+    }
+
+    internal static JsValue TransferControlToOffscreen(JsRealm realm, Element element)
+    {
+        RequireCanvas(realm, element, "transferControlToOffscreen");
+        var host = HostForRealm(realm) ?? throw DomExceptionBinding.Throw(realm, "NotSupportedError", "This window cannot create canvases.");
+        var surface = Translating(realm, () => PlaceholderCanvas.TransferControl(element, host, action => WindowEventLoop.Post(realm, action)));
+        return IdlInterfaces.Wrap(realm, surface);
     }
 
     internal static JsValue HTMLCanvasElementToDataURL(JsRealm realm, Element self, JsObject wrapper, string type, JsValue quality)
@@ -182,9 +215,12 @@ internal static partial class CanvasBindings
     {
         var result = new JsObject(realm.ObjectPrototype);
         result.Set("alpha", JsValue.Boolean(self.Settings.Alpha));
-        result.Set("colorSpace", JsValue.String("srgb"));
-        result.Set("colorType", JsValue.String("unorm8"));
+        result.Set("colorSpace", JsValue.String(ColorSpaceName(self.Settings.ColorSpace)));
+        result.Set("colorType", JsValue.String(self.Settings.Float16 ? "float16" : "unorm8"));
         result.Set("desynchronized", JsValue.Boolean(self.Settings.Desynchronized));
+        var mapping = new JsObject(realm.ObjectPrototype);
+        mapping.Set("mode", JsValue.String(self.Settings.ExtendedToneMapping ? "extended" : "standard"));
+        result.Set("toneMapping", JsValue.Object(mapping));
         result.Set("willReadFrequently", JsValue.Boolean(self.Settings.WillReadFrequently));
         return JsValue.Object(result);
     }
@@ -360,8 +396,8 @@ internal static partial class CanvasBindings
 
         var sw = EnforceLong(realm, args[0]);
         var sh = EnforceLong(realm, args[1]);
-        var colorSpace = ToImageDataSettings(realm, IdlMarshal.Argument(args, 2));
-        return WrapImageData(realm, Translating(realm, () => self.CreateImageData(sw, sh, colorSpace)));
+        var (colorSpace, pixelFormat) = ToImageDataSettings(realm, IdlMarshal.Argument(args, 2));
+        return WrapImageData(realm, Translating(realm, () => self.CreateImageData(sw, sh, colorSpace, pixelFormat)));
     }
 
     private static JsValue ContextGetImageData(JsRealm realm, CanvasContext2D self, JsValue[] args)
@@ -371,8 +407,8 @@ internal static partial class CanvasBindings
         var sy = EnforceLong(realm, args[1]);
         var sw = EnforceLong(realm, args[2]);
         var sh = EnforceLong(realm, args[3]);
-        ToImageDataSettings(realm, IdlMarshal.Argument(args, 4));
-        return WrapImageData(realm, Translating(realm, () => self.GetImageData(sx, sy, sw, sh)));
+        var (colorSpace, pixelFormat) = ToImageDataSettings(realm, IdlMarshal.Argument(args, 4));
+        return WrapImageData(realm, Translating(realm, () => self.GetImageData(sx, sy, sw, sh, colorSpace, pixelFormat)));
     }
 
     private static JsValue ContextPutImageData(JsRealm realm, CanvasContext2D self, JsValue[] args)
@@ -433,7 +469,8 @@ internal static partial class CanvasBindings
     private static partial JsValue ImageDataData(JsRealm realm, ImageData self, JsObject wrapper) =>
         DataArrays.TryGetValue(self, out var array) ? JsValue.Object(array) : JsValue.Null;
 
-    private static partial JsValue ImageDataPixelFormat(JsRealm realm, ImageData self, JsObject wrapper) => JsValue.String("rgba-unorm8");
+    private static partial JsValue ImageDataPixelFormat(JsRealm realm, ImageData self, JsObject wrapper) =>
+        JsValue.String(self.PixelFormat == PixelFormat.RgbaFloat16 ? "rgba-float16" : "rgba-unorm8");
 
     private static partial JsValue ImageDataColorSpace(JsRealm realm, ImageData self, JsObject wrapper) =>
         JsValue.String(ColorSpaceName(self.ColorSpace));
@@ -441,31 +478,41 @@ internal static partial class CanvasBindings
     private static partial Func<ImageData> ConstructImageData(JsRealm realm, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 2, "ImageData", "constructor");
-        if (args[0].IsObject && args[0].AsObject is JsTypedArray array)
+        // Web IDL §3.6. Other typed arrays can still select the numeric
+        // overload when the number of arguments permits it.
+        if (args[0].IsObject && args[0].AsObject is JsTypedArray { Kind: JsTypedArrayKind.Uint8Clamped or JsTypedArrayKind.Float16 } array)
         {
-            if (array.Kind != JsTypedArrayKind.Uint8Clamped)
+            if (array.Buffer.IsShared || array.Buffer.IsResizable || array.Buffer.IsImmutable)
             {
-                throw array.Kind == JsTypedArrayKind.Float16
-                    ? DomExceptionBinding.Throw(realm, "NotSupportedError", "This engine supports only rgba-unorm8 image data.")
-                    : new JsThrow(realm.NewTypeError("Failed to construct 'ImageData': parameter 1 is not of type 'Uint8ClampedArray'."));
+                throw new JsThrow(realm.NewTypeError("ImageData requires a fixed, writable, non-shared buffer."));
             }
 
             var width = AbstractOperations.ToUint32(realm, args[1]);
             var heightValue = IdlMarshal.Argument(args, 2);
             long? height = heightValue.IsUndefined ? null : AbstractOperations.ToUint32(realm, heightValue);
-            var colorSpace = ToImageDataSettings(realm, IdlMarshal.Argument(args, 3));
+            var (colorSpace, pixelFormat) = ToImageDataSettings(realm, IdlMarshal.Argument(args, 3));
             return () => Translating(realm, () =>
             {
-                var imageData = ImageData.Wrap(new TypedArrayPixels(array), width, height, colorSpace ?? PredefinedColorSpace.Srgb);
+                if ((array.Kind == JsTypedArrayKind.Float16) != (pixelFormat == PixelFormat.RgbaFloat16))
+                {
+                    throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The typed array must match the requested pixel format.");
+                }
+
+                var imageData = ImageData.Wrap(new TypedArrayPixels(array), width, height, colorSpace ?? PredefinedColorSpace.Srgb, pixelFormat);
                 DataArrays.AddOrUpdate(imageData, array);
                 return imageData;
             });
         }
 
+        if (args.Length > 3)
+        {
+            throw new JsThrow(realm.NewTypeError("ImageData requires a Uint8ClampedArray or Float16Array."));
+        }
+
         var sw = AbstractOperations.ToUint32(realm, args[0]);
         var sh = AbstractOperations.ToUint32(realm, args[1]);
-        var space = ToImageDataSettings(realm, IdlMarshal.Argument(args, 2));
-        return () => Translating(realm, () => ShareWithScript(realm, ImageData.Create(sw, sh, space ?? PredefinedColorSpace.Srgb, PixelsForRealm(realm))));
+        var (space, format) = ToImageDataSettings(realm, IdlMarshal.Argument(args, 2));
+        return () => Translating(realm, () => ShareWithScript(realm, ImageData.Create(sw, sh, space ?? PredefinedColorSpace.Srgb, PixelsForRealm(realm), format)));
     }
 
     private static partial Func<Path2D> ConstructPath2D(JsRealm realm, JsValue[] args)
@@ -514,7 +561,7 @@ internal static partial class CanvasBindings
 
     private static JsValue StyleValue(JsRealm realm, CanvasStyle style) => style switch
     {
-        CanvasColorStyle color => JsValue.String(CanvasCssSyntax.SerializeColor(color.Color)),
+        CanvasColorStyle color => JsValue.String(color.Serialized),
         CanvasGradientStyle gradient => IdlInterfaces.Wrap(realm, gradient.Gradient),
         CanvasPatternStyle pattern => IdlInterfaces.Wrap(realm, pattern.Pattern),
         _ => throw new InvalidOperationException("Unknown canvas style."),
@@ -560,15 +607,21 @@ internal static partial class CanvasBindings
     private static partial JsValue CanvasRenderingContext2DRoundRect(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextRoundRect(realm, self, args);
     private static partial JsValue OffscreenCanvasRenderingContext2DRoundRect(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextRoundRect(realm, self, args);
 
+    private static partial JsValue ImageBitmapRenderingContextCanvas(JsRealm realm, ImageBitmapRenderingContext self, JsObject wrapper) =>
+        self.Element is { } element ? IdlMarshal.Wrap<Element>(realm, element) : IdlInterfaces.Wrap(realm, self.Offscreen);
+
     private static partial Func<OffscreenCanvas> ConstructOffscreenCanvas(JsRealm realm, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 2, "OffscreenCanvas", "constructor");
         var width = EnforceUnsignedLongLong(realm, args[0]);
         var height = EnforceUnsignedLongLong(realm, args[1]);
         var host = HostForRealm(realm) ?? throw DomExceptionBinding.Throw(realm, "NotSupportedError", "This window cannot create canvases.");
+        var document = IdlInterfaces.IsWorker(realm) ? null : WindowBinding.AssociatedDocument(realm);
         return () => new OffscreenCanvas(host, width, height)
         {
-            FilterDocument = IdlInterfaces.IsWorker(realm) ? null : WindowBinding.AssociatedDocument(realm),
+            FilterDocument = document,
+            InheritedLanguage = document?.DocumentElement is { } languageSource ? HtmlLanguage.Resolve(languageSource) : "",
+            InheritedRightToLeft = document?.DocumentElement is { } root && HtmlDirectionality.IsRightToLeft(root),
         };
     }
 
@@ -593,8 +646,20 @@ internal static partial class CanvasBindings
             "webgl2" => OffscreenRenderingContextId.Webgl2,
             _ => OffscreenRenderingContextId.Webgpu,
         };
-        var settings = contextId == OffscreenRenderingContextId.TwoD ? ToSettings(realm, IdlMarshal.Argument(args, 1)) : CanvasContextSettings.Default;
-        var attributes = contextId == OffscreenRenderingContextId.Webgl ? WebGLBindings.ToAttributes(realm, IdlMarshal.Argument(args, 1)) : WebGLContextAttributes.Default;
+        var options = IdlMarshal.Argument(args, 1);
+        if (!options.IsObject)
+        {
+            options = JsValue.Null;
+        }
+
+        var settings = contextId switch
+        {
+            OffscreenRenderingContextId.TwoD => ToSettings(realm, options),
+            OffscreenRenderingContextId.Bitmaprenderer => ToBitmapSettings(realm, options),
+            _ => CanvasContextSettings.Default,
+        };
+        var attributes = contextId is OffscreenRenderingContextId.Webgl or OffscreenRenderingContextId.Webgl2
+            ? WebGLBindings.ToAttributes(realm, options) : WebGLContextAttributes.Default;
         var context = self.GetContext(contextId, settings, attributes);
         if (context is WebGLRenderingContext webgl)
         {
@@ -645,7 +710,8 @@ internal static partial class CanvasBindings
 
     internal static CanvasSource ToImageSource(JsRealm realm, JsValue value)
     {
-        if (DomWrappers.UnwrapAs<Element>(value) is { Namespace: Element.HtmlNamespace, LocalName: "img" or "canvas" or "video" } element)
+        if (DomWrappers.UnwrapAs<Element>(value) is { } element &&
+            element is { Namespace: Element.HtmlNamespace, LocalName: "img" or "canvas" or "video" } or Dom.Svg.SvgImageElement)
         {
             return new CanvasSource.ElementSource(element);
         }
@@ -660,25 +726,12 @@ internal static partial class CanvasBindings
             return new CanvasSource.OffscreenSource(offscreen);
         }
 
-        throw new JsThrow(realm.NewTypeError("The provided value is not of type '(HTMLImageElement or HTMLCanvasElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas)'."));
+        throw new JsThrow(realm.NewTypeError("The provided value is not of type '(HTMLImageElement or SVGImageElement or HTMLCanvasElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas)'."));
     }
 
-    // HTML §8.10 createImageBitmap. The work happens now, and the promise
-    // settles with its outcome. Every failure rejects the promise.
-    internal static JsValue WindowCreateImageBitmap(JsRealm realm, JsValue[] args)
-    {
-        try
-        {
-            var bitmap = CreateImageBitmap(realm, args);
-            return FetchBinding.ResolvedPromise(realm, IdlInterfaces.Wrap(realm, bitmap));
-        }
-        catch (JsThrow thrown)
-        {
-            return FetchBinding.RejectedPromise(realm, thrown.Value);
-        }
-    }
-
-    private static ImageBitmap CreateImageBitmap(JsRealm realm, JsValue[] args)
+    // HTML §8.11.2. Both globals reject conversion and usability errors
+    // immediately. Successful images and Blob decode failures settle in a task.
+    internal static JsValue CreateImageBitmap(JsRealm realm, JsValue[] args)
     {
         var count = args.Length;
         if (count is 3 or 4)
@@ -709,8 +762,38 @@ internal static partial class CanvasBindings
             throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The resize size is zero.");
         }
 
-        var host = HostForRealm(realm) ?? throw DomExceptionBinding.Throw(realm, "InvalidStateError", "This window cannot create bitmaps.");
-        return Translating(realm, () => ImageBitmap.Create(ToBitmapSource(realm, host, source), crop, options, host));
+        var host = HostForRealm(realm) ?? throw DomExceptionBinding.Throw(realm, "InvalidStateError", "This realm cannot create bitmaps.");
+        var promise = new JsPromise(realm.PromisePrototype);
+        // Mutable sources must be captured before control returns to script.
+        // A Blob is immutable, so its decode can run in the queued task.
+        var blob = IdlInterfaces.Unwrap<Net.WebBlob>(source);
+        var captured = blob is null
+            ? Translating(realm, () => ImageBitmap.Create(ToBitmapSource(realm, host, source), crop, options, host))
+            : null;
+        void Complete()
+        {
+            try
+            {
+                var image = captured ?? Translating(realm, () =>
+                {
+                    var decoded = host.DecodeImage?.Invoke(blob!.Bytes)
+                        ?? throw DomException.Create("InvalidStateError", "The Blob is not a decodable image.");
+                    return ImageBitmap.Create(new CanvasImage(decoded, OriginClean: true), crop, options, host);
+                });
+                PromiseCtor.Resolve(realm, promise, IdlInterfaces.Wrap(realm, image));
+            }
+            catch (JsThrow thrown)
+            {
+                PromiseCtor.Reject(realm, promise, thrown.Value);
+            }
+        }
+
+        if (!MessagingBinding.TryQueueTask(realm, Complete))
+        {
+            WindowEventLoop.Post(realm, Complete);
+        }
+
+        return JsValue.Object(promise);
     }
 
     private static CanvasImage ToBitmapSource(JsRealm realm, CanvasHost host, JsValue value)
@@ -718,13 +801,6 @@ internal static partial class CanvasBindings
         if (IdlInterfaces.Unwrap<ImageData>(value) is { } data)
         {
             return ImageBitmap.FromImageData(data);
-        }
-
-        if (IdlInterfaces.Unwrap<Net.WebBlob>(value) is { } blob)
-        {
-            return host.DecodeImage?.Invoke(blob.Bytes) is { } decoded
-                ? new CanvasImage(decoded, OriginClean: true)
-                : throw DomException.Create("InvalidStateError", "The Blob is not a decodable image.");
         }
 
         return CanvasSources.Resolve(ToImageSource(realm, value), host)
@@ -804,52 +880,63 @@ internal static partial class CanvasBindings
         return (long)number;
     }
 
+    private static CanvasContextSettings ToBitmapSettings(JsRealm realm, JsValue options)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, options, "ImageBitmapRenderingContextSettings");
+        var alpha = IdlMarshal.DictionaryMember(realm, dictionary, "alpha");
+        return alpha.IsUndefined || JsValue.ToBoolean(alpha)
+            ? CanvasContextSettings.Default : CanvasContextSettings.Default with { Alpha = false };
+    }
+
     private static CanvasContextSettings ToSettings(JsRealm realm, JsValue options)
     {
         var dictionary = IdlMarshal.ToDictionary(realm, options, "CanvasRenderingContext2DSettings");
         var alpha = IdlMarshal.DictionaryMember(realm, dictionary, "alpha");
         var colorSpace = IdlMarshal.DictionaryMember(realm, dictionary, "colorSpace");
-        if (!colorSpace.IsUndefined)
-        {
-            ToColorSpace(realm, colorSpace);
-        }
+        var space = colorSpace.IsUndefined ? PredefinedColorSpace.Srgb : ToColorSpace(realm, colorSpace);
 
         var colorType = IdlMarshal.DictionaryMember(realm, dictionary, "colorType");
-        if (!colorType.IsUndefined && IdlMarshal.ToDomString(realm, colorType) is not ("unorm8" or "float16"))
+        var type = colorType.IsUndefined ? "unorm8" : IdlMarshal.ToDomString(realm, colorType);
+        if (type is not ("unorm8" or "float16"))
         {
             throw new JsThrow(realm.NewTypeError("The provided value is not a valid enum value of type CanvasColorType."));
         }
 
         var desynchronized = IdlMarshal.DictionaryMember(realm, dictionary, "desynchronized");
+        var mapping = IdlMarshal.ToDictionary(realm, IdlMarshal.DictionaryMember(realm, dictionary, "toneMapping"), "CanvasToneMapping");
+        var mode = IdlMarshal.DictionaryMember(realm, mapping, "mode");
+        string tone = mode.IsUndefined ? "standard" : IdlMarshal.ToDomString(realm, mode);
+        if (tone is not ("standard" or "extended"))
+        {
+            throw new JsThrow(realm.NewTypeError("The provided value is not a valid enum value of type CanvasToneMappingMode."));
+        }
+
         var willReadFrequently = IdlMarshal.DictionaryMember(realm, dictionary, "willReadFrequently");
         return new CanvasContextSettings(
             Alpha: alpha.IsUndefined || JsValue.ToBoolean(alpha),
             Desynchronized: !desynchronized.IsUndefined && JsValue.ToBoolean(desynchronized),
-            WillReadFrequently: !willReadFrequently.IsUndefined && JsValue.ToBoolean(willReadFrequently));
+            WillReadFrequently: !willReadFrequently.IsUndefined && JsValue.ToBoolean(willReadFrequently))
+        {
+            ColorSpace = space,
+            Float16 = type == "float16",
+            ExtendedToneMapping = tone == "extended",
+        };
     }
 
-    // ImageDataSettings: the color space, or null when absent. Only the
-    // rgba-unorm8 pixel format is supported.
-    private static PredefinedColorSpace? ToImageDataSettings(JsRealm realm, JsValue value)
+    private static (PredefinedColorSpace? Space, PixelFormat Format) ToImageDataSettings(JsRealm realm, JsValue value)
     {
         var dictionary = IdlMarshal.ToDictionary(realm, value, "ImageDataSettings");
         var colorSpace = IdlMarshal.DictionaryMember(realm, dictionary, "colorSpace");
         PredefinedColorSpace? space = colorSpace.IsUndefined ? null : ToColorSpace(realm, colorSpace);
         var format = IdlMarshal.DictionaryMember(realm, dictionary, "pixelFormat");
-        if (!format.IsUndefined)
+        var pixelFormat = format.IsUndefined ? PixelFormat.RgbaUnorm8 : IdlMarshal.ToDomString(realm, format) switch
         {
-            switch (IdlMarshal.ToDomString(realm, format))
-            {
-                case "rgba-unorm8":
-                    break;
-                case "rgba-float16":
-                    throw DomExceptionBinding.Throw(realm, "NotSupportedError", "This engine supports only rgba-unorm8 image data.");
-                default:
-                    throw new JsThrow(realm.NewTypeError("The provided value is not a valid enum value of type ImageDataPixelFormat."));
-            }
-        }
+            "rgba-unorm8" => PixelFormat.RgbaUnorm8,
+            "rgba-float16" => PixelFormat.RgbaFloat16,
+            _ => throw new JsThrow(realm.NewTypeError("The provided value is not a valid enum value of type ImageDataPixelFormat.")),
+        };
 
-        return space;
+        return (space, pixelFormat);
     }
 
     private static PredefinedColorSpace ToColorSpace(JsRealm realm, JsValue value) => IdlMarshal.ToDomString(realm, value) switch
@@ -870,15 +957,16 @@ internal static partial class CanvasBindings
     };
 
     // HTML §4.12.5.1.17: the pixels of a new ImageData live in the script's
-    // Uint8ClampedArray. Leased pixels become its buffer as they are.
+    // typed array. Leased pixels become its buffer as they are.
     private static JsValue WrapImageData(JsRealm realm, ImageData native) => IdlInterfaces.Wrap(realm, ShareWithScript(realm, native));
 
     private static ImageData ShareWithScript(JsRealm realm, ImageData native)
     {
         var leased = native.Data as LeasedImageDataPixels
             ?? throw new InvalidOperationException("Image data made by the engine is leased.");
-        var array = TypedArrayCtors.Create(realm, JsTypedArrayKind.Uint8Clamped, new LeasedStorage(leased.Lease));
-        var shared = ImageData.Wrap(new TypedArrayPixels(array), native.Width, native.Height, native.ColorSpace);
+        var kind = native.PixelFormat == PixelFormat.RgbaFloat16 ? JsTypedArrayKind.Float16 : JsTypedArrayKind.Uint8Clamped;
+        var array = TypedArrayCtors.Create(realm, kind, new LeasedStorage(leased.Lease));
+        var shared = ImageData.Wrap(new TypedArrayPixels(array), native.Width, native.Height, native.ColorSpace, native.PixelFormat);
         DataArrays.AddOrUpdate(shared, array);
         return shared;
     }
@@ -992,7 +1080,7 @@ internal static partial class CanvasBindings
         public void Dispose() => lease.Release();
     }
 
-    // The bytes of a script Uint8ClampedArray. A detached buffer has none.
+    // The bytes of a script pixel array. A detached buffer has none.
     private sealed class TypedArrayPixels(JsTypedArray array) : ImageDataPixels
     {
         public override Span<byte> Span => array.Buffer.IsDetached ? [] : array.Buffer.GetSpan(array.ByteOffset, array.ByteLength);
@@ -1005,6 +1093,9 @@ internal static partial class CanvasElementBindings
     private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options) =>
         CanvasBindings.HTMLCanvasElementGetContext(realm, self, wrapper, contextId, options);
 
+    private static partial JsValue HTMLCanvasElementTransferControlToOffscreen(JsRealm realm, Element self, JsObject wrapper) =>
+        CanvasBindings.TransferControlToOffscreen(realm, self);
+
     private static partial JsValue HTMLCanvasElementToDataURL(JsRealm realm, Element self, JsObject wrapper, string type, JsValue quality) =>
         CanvasBindings.HTMLCanvasElementToDataURL(realm, self, wrapper, type, quality);
 
@@ -1012,5 +1103,11 @@ internal static partial class CanvasElementBindings
         CanvasBindings.HTMLCanvasElementToBlob(realm, self, args);
 
     private static partial JsValue WindowCreateImageBitmap(JsRealm realm, JsValue[] args) =>
-        CanvasBindings.WindowCreateImageBitmap(realm, args);
+        CanvasBindings.CreateImageBitmap(realm, args);
+}
+
+internal static partial class WorkerScopeBindings
+{
+    private static partial JsValue WorkerGlobalScopeCreateImageBitmap(JsRealm realm, JsValue[] args) =>
+        CanvasBindings.CreateImageBitmap(realm, args);
 }

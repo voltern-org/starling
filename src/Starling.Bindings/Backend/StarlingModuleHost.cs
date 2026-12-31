@@ -32,7 +32,7 @@ internal sealed class StarlingModuleHost : IModuleHost
 
     private readonly Dictionary<string, string> _inlineSources = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StarlingUrl> _inlineBases = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Task<string?>> _primed = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Url, ModuleType Type), Task<string?>> _primed = [];
     private readonly ImportMap _importMap = new();
     private int _inlineCounter;
 
@@ -60,12 +60,13 @@ internal sealed class StarlingModuleHost : IModuleHost
 
     /// <summary>Prime an already-fetched module body so the loader reuses it
     /// instead of re-fetching the entry URL.</summary>
-    public void PrimeSource(string resolvedUrl, string source) => _primed[resolvedUrl] = Task.FromResult<string?>(source);
+    public void PrimeSource(string resolvedUrl, string source, ModuleType type = ModuleType.JavaScript) =>
+        _primed[(resolvedUrl, type)] = Task.FromResult<string?>(source);
 
     /// <summary>Prime the entry fetch of a module script that is still on the
     /// network, so the loader waits for it instead of fetching the URL again. A
     /// null result means the fetch failed.</summary>
-    public void PrimeSource(string resolvedUrl, Task<string?> source) => _primed[resolvedUrl] = source;
+    public void PrimeSource(string resolvedUrl, Task<string?> source) => _primed[(resolvedUrl, ModuleType.JavaScript)] = source;
 
     /// <summary>Merge the JSON of one <c>&lt;script type="importmap"&gt;</c>
     /// into the document's import map. Throws a <see cref="JsThrow"/> for an
@@ -104,12 +105,12 @@ internal sealed class StarlingModuleHost : IModuleHost
 
     public Task<string?> FetchSourceAsync(string resolvedUrl, ModuleType type, CancellationToken cancellationToken)
     {
-        if (_inlineSources.TryGetValue(resolvedUrl, out var inline))
+        if (type == ModuleType.JavaScript && _inlineSources.TryGetValue(resolvedUrl, out var inline))
         {
             return Task.FromResult<string?>(inline);
         }
 
-        if (_primed.TryGetValue(resolvedUrl, out var primed))
+        if (_primed.TryGetValue((resolvedUrl, type), out var primed))
         {
             return primed;
         }

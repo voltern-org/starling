@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §4.10.19.7.1. ReflectedAttributes.AutofillToken supplies the field
+// categories. A credential may stand alone or follow a full field group.
+@export("starling_html_autocomplete")
+pub fn html_autocomplete(tokens: [u8], anchor: i32) -> i32 {
+    let n = tokens.len()
+    if n == 0 || anchor < 0 || anchor > 1 { return 0 }
+    if n > 5 { return -1 }
+    if n == 1 && tokens[0] == 7 { return if anchor == 0 { 1 } else { -1 } }
+
+    let i = n - 1
+    if tokens[i] == 3 {
+        if i == 0 { return 1 }
+        i = i - 1
+    }
+    let contact = tokens[i] == 2
+    if !contact && tokens[i] != 1 { return -1 }
+    if contact && i > 0 && tokens[i - 1] == 6 { i = i - 1 }
+    if i > 0 && tokens[i - 1] == 5 { i = i - 1 }
+    if i > 0 && tokens[i - 1] == 4 { i = i - 1 }
+    if i == 0 { 1 } else { -1 }
+}

@@ -1,0 +1,544 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// UAX #9. One scalar per slot. Bit 21 marks the last scalar on a line.
+// Bit 22 keeps a CSS break-spaces space in its resolved run on a soft wrap.
+// The workspace contains the resolved class, original properties, and
+// scratch links in three consecutive regions of equal length.
+fn bidi_property(scalar: i32) -> i32 {
+    let lo = 0u64
+    let hi = BIDI_PROPERTIES.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if BIDI_PROPERTIES[mid] / 4096 <= scalar.to_i64() {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    (BIDI_PROPERTIES[lo] % 4096).to_i32()
+}
+
+fn bidi_initiator(kind: i32) -> bool {
+    kind >= BIDI_LRI && kind <= BIDI_FSI
+}
+
+// BD9. Link each initiator to its PDI. While inside an isolate the
+// same slot holds the previous open initiator, even on depth overflow.
+fn bidi_prepare(scalars: [i32], mut work: [i32]) -> bool {
+    let n = scalars.len()
+    let links = 2 * n
+    let top = -1i32
+    for i in 0u64..n {
+        let input = scalars[i]
+        let cp = input % 2097152
+        if input < 0 || input >= 8388608 || cp > 1114111 || (cp >= 55296 && cp <= 57343)
+            || (input >= 4194304 && cp != 32) {
+            return false
+        }
+        let data = bidi_property(cp)
+        let kind = data % 32
+        work[i] = kind
+        work[n + i] = data + (input / 2097152) * 4096
+        work[links + i] = -1
+        if bidi_initiator(kind) {
+            work[links + i] = top
+            top = i.to_i32()
+        } else if kind == BIDI_PDI && top >= 0 {
+            let at = links + top.to_u64()
+            top = work[at]
+            work[at] = i.to_i32()
+        }
+    }
+    while top >= 0 {
+        let at = links + top.to_u64()
+        top = work[at]
+        work[at] = n.to_i32()
+    }
+    true
+}
+
+// P2, P3 and X5c. Skip nested isolates, including unmatched ones.
+fn bidi_direction(work: [i32], n: u64, start: u64, end: u64) -> i32 {
+    let i = start
+    while i < end {
+        let kind = work[n + i] % 32
+        if kind <= BIDI_AL {
+            return if kind == BIDI_L { 0 } else { 1 }
+        }
+        if bidi_initiator(kind) {
+            i = work[2 * n + i].to_u64()
+        }
+        i += 1
+    }
+    0
+}
+
+// X1-X9. A status holds the level, an optional directional override,
+// and whether the entry was created by an isolate.
+fn bidi_explicit(mut work: [i32], mut levels: [i32], base: i32) {
+    let n = levels.len()
+    let depth = 0u64
+    let stack: [i32; 126] = [0i32; 126]
+    stack[0] = base * 8
+    let isolates = 0i32
+    let excess_isolates = 0i32
+    let excess_embeddings = 0i32
+    for i in 0u64..n {
+        let kind = work[i]
+        levels[i] = -1
+        if kind == BIDI_BN {
+            continue
+        }
+        if kind == BIDI_B {
+            levels[i] = base
+            continue
+        }
+        if kind == BIDI_PDF {
+            if excess_isolates == 0 {
+                if excess_embeddings > 0 {
+                    excess_embeddings -= 1
+                } else if depth > 0 && stack[depth] % 2 == 0 {
+                    depth -= 1
+                }
+            }
+            continue
+        }
+        if kind == BIDI_PDI {
+            if excess_isolates > 0 {
+                excess_isolates -= 1
+            } else if isolates > 0 {
+                excess_embeddings = 0
+                while depth > 0 && stack[depth] % 2 == 0 {
+                    depth -= 1
+                }
+                depth -= 1
+                isolates -= 1
+            }
+        }
+        let level = stack[depth] / 8
+        let override_code = stack[depth] / 2 % 4
+        let isolate = bidi_initiator(kind)
+        if kind < BIDI_LRE {
+            levels[i] = level
+            if override_code != 0 {
+                work[i] = override_code - 1
+            }
+            if !isolate {
+                continue
+            }
+        }
+        let odd = kind == BIDI_RLE || kind == BIDI_RLO || kind == BIDI_RLI
+        if kind == BIDI_FSI {
+            odd = bidi_direction(work, n, i + 1, work[2 * n + i].to_u64()) == 1
+        }
+        let next = if odd { level + 1 + level % 2 } else { level + 2 - level % 2 }
+        if next <= 125 && excess_isolates == 0 && excess_embeddings == 0 {
+            depth += 1
+            stack[depth] = next * 8
+            if isolate {
+                stack[depth] += 1
+                isolates += 1
+            } else if kind == BIDI_LRO {
+                stack[depth] += 2
+            } else if kind == BIDI_RLO {
+                stack[depth] += 4
+            }
+        } else if isolate {
+            excess_isolates += 1
+        } else if excess_isolates == 0 {
+            excess_embeddings += 1
+        }
+    }
+}
+
+fn bidi_weak(mut work: [i32], run: [i32], sos: i32) {
+    let n = run.len()
+    let previous = sos
+    let strong = sos
+    // W1-W3. Keep AL as context for all following European numbers.
+    for k in 0u64..n {
+        let i = run[k].to_u64()
+        let kind = work[i]
+        if kind == BIDI_NSM {
+            kind = if previous >= BIDI_LRI { BIDI_ON } else { previous }
+        }
+        previous = kind
+        if kind <= BIDI_AL {
+            strong = kind
+        }
+        if kind == BIDI_EN && strong == BIDI_AL {
+            kind = BIDI_AN
+        }
+        work[i] = if kind == BIDI_AL { BIDI_R } else { kind }
+    }
+    // W4. A separator must have two numeric neighbours.
+    let k = 1u64
+    while k + 1 < n {
+        let i = run[k].to_u64()
+        let kind = work[i]
+        if kind == BIDI_ES || kind == BIDI_CS {
+            let number = work[run[k - 1].to_u64()]
+            if (number == BIDI_EN || (kind == BIDI_CS && number == BIDI_AN))
+                && work[run[k + 1].to_u64()] == number {
+                work[i] = number
+            }
+        }
+        k += 1
+    }
+    // W5-W6. A whole sequence of terminators can attach to a number.
+    k = 0
+    while k < n {
+        let i = run[k].to_u64()
+        if work[i] == BIDI_ET {
+            let start = k
+            while k < n && work[run[k].to_u64()] == BIDI_ET {
+                k += 1
+            }
+            let adjacent = (start > 0 && work[run[start - 1].to_u64()] == BIDI_EN)
+                || (k < n && work[run[k].to_u64()] == BIDI_EN)
+            for j in start..k {
+                work[run[j].to_u64()] = if adjacent { BIDI_EN } else { BIDI_ON }
+            }
+        } else {
+            if work[i] == BIDI_ES || work[i] == BIDI_CS {
+                work[i] = BIDI_ON
+            }
+            k += 1
+        }
+    }
+    // W7.
+    strong = sos
+    for j in 0u64..n {
+        let i = run[j].to_u64()
+        if work[i] == BIDI_L || work[i] == BIDI_R {
+            strong = work[i]
+        } else if work[i] == BIDI_EN && strong == BIDI_L {
+            work[i] = BIDI_L
+        }
+    }
+}
+
+// Both European and Arabic numbers count as R for N0-N2.
+fn bidi_context(kind: i32) -> i32 {
+    if kind == BIDI_L { BIDI_L } else if kind <= BIDI_AN { BIDI_R } else { BIDI_ON }
+}
+
+// BD16. A pair stores the closing position in the opening character's
+// spent isolate link. Negative links below -1 mark processed characters.
+fn bidi_pairs(mut work: [i32], run: [i32], n: u64) -> bool {
+    let stack: [u64; 63] = [0u64; 63]
+    let count = 0u64
+    let found = false
+    for k in 0u64..run.len() {
+        let i = run[k].to_u64()
+        if work[i] != BIDI_ON {
+            continue
+        }
+        let key = work[n + i] % 4096 / 32
+        if key == 0 {
+            continue
+        }
+        if key % 2 == 0 {
+            if count == 63 {
+                return false
+            }
+            stack[count] = k
+            count += 1
+        } else {
+            let pos = count
+            while pos > 0 {
+                pos -= 1
+                let at = run[stack[pos]].to_u64()
+                if work[n + at] % 4096 / 32 + 1 == key {
+                    work[2 * n + at] = -3 - k.to_i32()
+                    count = pos
+                    found = true
+                    break
+                }
+            }
+        }
+    }
+    found
+}
+
+fn bidi_set_bracket(mut work: [i32], run: [i32], n: u64, k: u64, side: i32) {
+    work[run[k].to_u64()] = side
+    let j = k + 1
+    while j < run.len() && work[n + run[j].to_u64()] % 32 == BIDI_NSM {
+        work[run[j].to_u64()] = side
+        j += 1
+    }
+}
+
+// N0. Process pairs by opening position. An enclosing pair can supply
+// the preceding strong type for a nested pair.
+fn bidi_brackets(mut work: [i32], run: [i32], n: u64, sos: i32, embedding: i32) {
+    if !bidi_pairs(mut work, run, n) {
+        return
+    }
+    let before = sos
+    for k in 0u64..run.len() {
+        let i = run[k].to_u64()
+        let pair = work[2 * n + i]
+        if pair < -2 {
+            let close = (-3 - pair).to_u64()
+            let side = BIDI_ON
+            let j = k + 1
+            while j < close {
+                let context = bidi_context(work[run[j].to_u64()])
+                if context == embedding {
+                    side = embedding
+                    break
+                }
+                if context != BIDI_ON {
+                    side = before
+                }
+                j += 1
+            }
+            if side != BIDI_ON {
+                bidi_set_bracket(mut work, run, n, k, side)
+                bidi_set_bracket(mut work, run, n, close, side)
+            }
+        }
+        let current = bidi_context(work[i])
+        if current != BIDI_ON {
+            before = current
+        }
+    }
+}
+
+fn bidi_neutrals(mut work: [i32], run: [i32], sos: i32, eos: i32, embedding: i32) {
+    let before = sos
+    let k = 0u64
+    while k < run.len() {
+        let start = k
+        while k < run.len() && bidi_context(work[run[k].to_u64()]) == BIDI_ON {
+            k += 1
+        }
+        let after = if k == run.len() { eos } else { bidi_context(work[run[k].to_u64()]) }
+        let side = if before == after { before } else { embedding }
+        for j in start..k {
+            work[run[j].to_u64()] = side
+        }
+        before = after
+        k += 1
+    }
+}
+
+// X10. Keep explicit levels intact until all sequences have read
+// their neighbours. Each non-removed character enters one sequence.
+fn bidi_sequences(mut work: [i32], levels: [i32], mut run: [i32], base: i32) {
+    let n = levels.len()
+    let links = 2 * n
+    let previous = base
+    for start in 0u64..n {
+        let level = levels[start]
+        if level < 0 {
+            continue
+        }
+        let sos = if previous > level { previous % 2 } else { level % 2 }
+        previous = level
+        if work[links + start] < -1 {
+            continue
+        }
+        let count = 0u64
+        let i = start
+        let following = base
+        while i < n {
+            let next = work[links + i]
+            work[links + i] = -2
+            run[count] = i.to_i32()
+            count += 1
+            let kind = work[n + i] % 32
+            i += 1
+            while i < n && levels[i] < 0 {
+                i += 1
+            }
+            if i == n || levels[i] == level {
+                continue
+            }
+            if bidi_initiator(kind) {
+                i = next.to_u64()
+            } else {
+                following = levels[i]
+                break
+            }
+        }
+        let eos = if following > level { following % 2 } else { level % 2 }
+        let sequence = run[0..count]
+        bidi_weak(mut work, sequence, sos)
+        bidi_brackets(mut work, sequence, n, sos, level % 2)
+        bidi_neutrals(mut work, sequence, sos, eos, level % 2)
+    }
+}
+
+// I1, I2 and L1. Reset trailing whitespace in a backwards pass so
+// removed controls and soft breaks do not affect the whitespace test.
+fn bidi_implicit(work: [i32], mut levels: [i32], base: i32) {
+    let n = levels.len()
+    let trim = true
+    let i = n
+    while i > 0 {
+        i -= 1
+        let original = work[n + i]
+        if original % 8192 >= 4096 {
+            trim = true
+        }
+        let level = levels[i]
+        if level < 0 {
+            continue
+        }
+        let kind = original % 32
+        if kind == BIDI_B || kind == BIDI_S {
+            trim = true
+            levels[i] = base
+        } else if trim && original < 8192 && (kind == BIDI_WS || (kind >= BIDI_LRI && kind <= BIDI_PDI)) {
+            levels[i] = base
+        } else {
+            trim = false
+            if level % 2 == 0 {
+                if work[i] == BIDI_R {
+                    levels[i] += 1
+                } else if work[i] != BIDI_L {
+                    levels[i] += 2
+                }
+            } else if work[i] != BIDI_R {
+                levels[i] += 1
+            }
+        }
+    }
+}
+
+// L2. Reverse from the highest level down to the lowest odd level.
+fn bidi_reorder(work: [i32], levels: [i32], mut order: [i32]) {
+    let n = levels.len()
+    let start = 0u64
+    let end = 0u64
+    let low = 127i32
+    let high = 0i32
+    for i in 0u64..n {
+        let level = levels[i]
+        if level >= 0 {
+            order[end] = i.to_i32()
+            end += 1
+            if level % 2 == 1 && level < low {
+                low = level
+            }
+            if level > high {
+                high = level
+            }
+        }
+        if i + 1 < n && work[n + i] % 8192 < 4096 {
+            continue
+        }
+        while high >= low {
+            let at = start
+            while at < end {
+                let left = at
+                while at < end && levels[order[at].to_u64()] >= high {
+                    at += 1
+                }
+                let right = at
+                while left + 1 < right {
+                    right -= 1
+                    let tmp = order[left]
+                    order[left] = order[right]
+                    order[right] = tmp
+                    left += 1
+                }
+                at += 1
+            }
+            high -= 1
+        }
+        start = end
+        low = 127
+        high = 0
+    }
+    for j in end..n {
+        order[j] = -1
+    }
+}
+
+@export("starling_bidi_levels")
+pub fn bidi_levels(scalars: [i32], mut levels: [i32], mut order: [i32], mut work: [i32], direction: i32) -> i32 {
+    let n = scalars.len()
+    if n == 0 || n > 715827882 || levels.len() != n || order.len() != n || work.len() != 3 * n
+        || direction < 0 || direction > 2 {
+        return 0
+    }
+    if !bidi_prepare(scalars, mut work) {
+        return 0
+    }
+    let base = if direction == 2 { bidi_direction(work, n, 0, n) } else { direction }
+    bidi_explicit(mut work, mut levels, base)
+    bidi_sequences(mut work, levels, mut order, base)
+    bidi_implicit(work, mut levels, base)
+    bidi_reorder(work, levels, mut order)
+    base + 1
+}
+
+// Map scalar order to visual text runs and atomic objects. Controls
+// without ink have owner -1. One glyph cluster can span many scalars.
+@export("starling_bidi_fragments")
+pub fn bidi_fragments(owners: [i32], order: [i32], mut visual: [i32], mut ranks: [i32]) -> i32 {
+    if owners.len() != order.len() || visual.len() != ranks.len() || visual.len() >= 2147483647 {
+        return 0
+    }
+    for i in 0u64..visual.len() {
+        ranks[i] = -1
+        visual[i] = -1
+    }
+    let count = 0u64
+    for i in 0u64..order.len() {
+        let position = order[i]
+        if position == -1 {
+            break
+        }
+        if position < 0 || position.to_u64() >= owners.len() {
+            return 0
+        }
+        let id = owners[position.to_u64()]
+        if id == -1 {
+            continue
+        }
+        if id < 0 || id.to_u64() >= ranks.len() {
+            return 0
+        }
+        let at = id.to_u64()
+        if ranks[at] == -1 {
+            ranks[at] = count.to_i32()
+            visual[count] = id
+            count += 1
+        }
+    }
+    count.to_i32() + 1
+}
+
+// An override reverses the Latin run before pair kerning. Leave combining
+// sequences, mirrored punctuation and cursive scripts with the font shaper.
+@export("starling_bidi_latin_run")
+pub fn bidi_latin_run(text: [u16], mut indices: [i32]) -> i32 {
+    if text.len() > 2147483647 || indices.len() < text.len() {
+        return 0
+    }
+    let count = 0u64
+    let i = text.len()
+    while i > 0 {
+        i -= 1
+        let c = text[i].to_i32()
+        if c == 1564 || c == 8206 || c == 8207 || (c >= 8234 && c <= 8238) || (c >= 8294 && c <= 8297) {
+            continue
+        }
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) {
+            indices[count] = i.to_i32()
+            count += 1
+        } else {
+            return -1
+        }
+    }
+    if count == 0 {
+        return -1
+    }
+    count.to_i32()
+}

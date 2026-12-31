@@ -19,6 +19,10 @@ public sealed record FetchClient(StarlingUrl Url, Origin Origin, CspList Csp, Lo
 {
     public EmbedderPolicy EmbedderPolicy { get; init; }
 
+    public ResourceTimingTarget Timing { get; init; }
+
+    internal ResourcePreloads? Preloads { get; init; }
+
     /// <summary>The service worker that answers the document's subresource requests, or
     /// null when none can. It decides at each request whether a worker controls the document.</summary>
     public required ServiceWorkerFetchHandler? ServiceWorker { get; init; }
@@ -84,16 +88,21 @@ public static class GuardedFetch
         ArgumentNullException.ThrowIfNull(client);
         // [Fetch] main fetch checks CSP before it answers a data: or file: URL too.
         // The network path checks every hop itself.
-        if ((url.IsData || url.IsFile) && client.Csp.BlocksRequest(metadata, "", url, url, 0))
+        var integrity = metadata.IntegrityMetadata ?? "";
+        if ((url.IsData || url.IsFile) && client.Csp.BlocksRequest(metadata, integrity, url, url, 0))
         {
             return Result<SubresourceBody, string>.Err(CspList.BlockedMessage);
         }
 
         if (url.IsData)
         {
-            return DataUrl.TryDecode(url, out var payload) && payload.Bytes.Length <= MaxResponseBytes
-                ? Result<SubresourceBody, string>.Ok(new SubresourceBody(payload.Bytes, payload.MediaType, true, url))
-                : Result<SubresourceBody, string>.Err("The data: URL is malformed or too large.");
+            if (!DataUrl.TryDecode(url, out var payload) || payload.Bytes.Length > MaxResponseBytes)
+            {
+                return Result<SubresourceBody, string>.Err("The data: URL is malformed or too large.");
+            }
+            return integrity.Length > 0 && !Integrity.Matches(payload.Bytes, integrity)
+                ? Result<SubresourceBody, string>.Err("The data does not match the request's integrity metadata.")
+                : Result<SubresourceBody, string>.Ok(new SubresourceBody(payload.Bytes, payload.MediaType, true, url));
         }
 
         if (url.IsFile)
@@ -105,8 +114,12 @@ public static class GuardedFetch
             var file = cors
                 ? await client.LocalFiles.ReadAsync(url, MaxResponseBytes, ct).ConfigureAwait(false)
                 : await client.LocalFiles.EmbedAsync(url, MaxResponseBytes, ct).ConfigureAwait(false);
-            return file.IsErr
-                ? Result<SubresourceBody, string>.Err(file.Error)
+            if (file.IsErr)
+            {
+                return Result<SubresourceBody, string>.Err(file.Error);
+            }
+            return integrity.Length > 0 && (!cors || !Integrity.Matches(file.Value, integrity))
+                ? Result<SubresourceBody, string>.Err("The file failed the request's integrity check.")
                 : Result<SubresourceBody, string>.Ok(new SubresourceBody(file.Value, null, cors, url));
         }
 
@@ -285,6 +298,12 @@ public static class GuardedFetch
             Headers = headers,
             Body = null,
             Origin = client.Origin,
+            Preloads = client.Preloads,
+            Timing = client.Timing with
+            {
+                InitiatorType = metadata.InitiatorType ?? client.Timing.InitiatorType,
+                RenderBlocking = metadata.RenderBlocking || client.Timing.RenderBlocking,
+            },
             Referrer = client.Url is { IsHttp: true } or { IsHttps: true } ? client.Url : null,
             ReferrerPolicy = client.ReferrerPolicy.Value,
             EmbedderPolicy = client.EmbedderPolicy,
@@ -293,7 +312,7 @@ public static class GuardedFetch
             Credentials = credentials,
             Redirect = RequestRedirect.Follow,
             Cache = cache,
-            Integrity = "",
+            Integrity = metadata.IntegrityMetadata ?? "",
             UnsafeRequest = false,
             HttpsOnly = false,
             Keepalive = false,

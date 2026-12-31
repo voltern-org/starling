@@ -132,7 +132,7 @@ internal sealed class EditingPaintResolver
         else if (start == end && caretVisible)
         {
             var rect = lines.CaretRect(start, HtmlFormControls.SelectionAffinity(element));
-            caret = new CaretPaint(run, new PaintRect(rect.X - run.Frame.X, rect.Y - run.Frame.Y, CaretWidth, rect.Height),
+            caret = new CaretPaint(run, new PaintRect(control.CaretLeft(rect.X, CaretWidth) - run.Frame.X, rect.Y - run.Frame.Y, CaretWidth, rect.Height),
                 CaretColor(control.Box.Style));
         }
 

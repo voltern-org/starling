@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
@@ -12,6 +13,11 @@ public interface IStyleSheetImportFetcher
     /// <paramref name="referrer"/> as the referrer. Null on a network error
     /// or a response that is not a style sheet.</summary>
     Task<ImportedStyleSheet?> FetchAsync(StarlingUrl url, StarlingUrl referrer, CancellationToken ct);
+
+    /// <summary>Reports render blocking when both the parent and the
+    /// import's media query require this resource for the first paint.</summary>
+    Task<ImportedStyleSheet?> FetchAsync(StarlingUrl url, StarlingUrl referrer, bool renderBlocking, CancellationToken ct)
+        => FetchAsync(url, referrer, ct);
 }
 
 /// <summary>A fetched imported sheet. <see cref="CorsSameOrigin"/> and the parent sheet set its
@@ -69,22 +75,28 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
     /// Completes when all have settled. Off the owner's thread is fine: it
     /// touches no CSSOM object.</summary>
     public Task<LoadedImports> LoadAsync(StyleSheet sheet, StarlingUrl sheetUrl, CancellationToken ct)
+        => LoadAsync(sheet, sheetUrl, blockingMedia: null, ct);
+
+    public Task<LoadedImports> LoadAsync(StyleSheet sheet, StarlingUrl sheetUrl, MediaContext? blockingMedia, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(sheet);
         ArgumentNullException.ThrowIfNull(sheetUrl);
-        return LoadAsync(sheet, sheetUrl, [sheetUrl.ToString()], depth: 1, ct);
+        return LoadAsync(sheet, sheetUrl, [sheetUrl.ToString()], depth: 1, blockingMedia, ct);
     }
 
     /// <summary>Loads one import <paramref name="rule"/> of a sheet whose URL
     /// and those of its ancestor sheets are <paramref name="chain"/>, the
     /// sheet's own URL last.</summary>
-    public async Task<LoadedImports> LoadRuleAsync(CssomImportRule rule, IReadOnlyList<StarlingUrl> chain, CancellationToken ct)
+    public Task<LoadedImports> LoadRuleAsync(CssomImportRule rule, IReadOnlyList<StarlingUrl> chain, CancellationToken ct)
+        => LoadRuleAsync(rule, chain, blockingMedia: null, ct);
+
+    public async Task<LoadedImports> LoadRuleAsync(CssomImportRule rule, IReadOnlyList<StarlingUrl> chain, MediaContext? blockingMedia, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(rule);
         ArgumentNullException.ThrowIfNull(chain);
         ArgumentOutOfRangeException.ThrowIfZero(chain.Count);
         var source = rule.Source;
-        var loaded = await LoadOneAsync(source, chain[^1], [.. chain.Select(static u => u.ToString())], chain.Count, ct).ConfigureAwait(false);
+        var loaded = await LoadOneAsync(source, chain[^1], [.. chain.Select(static u => u.ToString())], chain.Count, blockingMedia, ct).ConfigureAwait(false);
         return loaded is null
             ? LoadedImports.None
             : new LoadedImports(new Dictionary<AtRule, ImportResult>(ReferenceEqualityComparer.Instance) { [source] = loaded });
@@ -189,7 +201,8 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
         }
     }
 
-    private async Task<LoadedImports> LoadAsync(StyleSheet sheet, StarlingUrl sheetUrl, IReadOnlyList<string> ancestors, int depth, CancellationToken ct)
+    private async Task<LoadedImports> LoadAsync(StyleSheet sheet, StarlingUrl sheetUrl, IReadOnlyList<string> ancestors, int depth,
+        MediaContext? blockingMedia, CancellationToken ct)
     {
         var rules = LeadingImports(sheet).ToList();
         if (rules.Count == 0)
@@ -197,7 +210,7 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
             return LoadedImports.None;
         }
 
-        var loads = rules.Select(rule => LoadOneAsync(rule, sheetUrl, ancestors, depth, ct)).ToList();
+        var loads = rules.Select(rule => LoadOneAsync(rule, sheetUrl, ancestors, depth, blockingMedia, ct)).ToList();
         await Task.WhenAll(loads).ConfigureAwait(false);
         var byRule = new Dictionary<AtRule, ImportResult>(ReferenceEqualityComparer.Instance);
         for (var i = 0; i < rules.Count; i++)
@@ -212,9 +225,13 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
     }
 
     // Null when the import is ignored.
-    private async Task<ImportResult?> LoadOneAsync(AtRule rule, StarlingUrl sheetUrl, IReadOnlyList<string> ancestors, int depth, CancellationToken ct)
+    private async Task<ImportResult?> LoadOneAsync(AtRule rule, StarlingUrl sheetUrl, IReadOnlyList<string> ancestors, int depth,
+        MediaContext? blockingMedia, CancellationToken ct)
     {
-        if (depth > MaxDepth || !ImportRuleParser.TryParse(rule, out var import))
+        // CSS Cascade 6 §2.1. An unsupported import must not fetch the
+        // resource, even when another link already loaded the same URL.
+        if (depth > MaxDepth || !ImportRuleParser.TryParse(rule, out var import)
+            || import.SupportsCondition is { } condition && !Cascade.SupportsEvaluator.EvaluateImport(condition))
         {
             return null;
         }
@@ -232,13 +249,17 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
             return null;
         }
 
-        var fetched = await fetcher.FetchAsync(url, sheetUrl, ct).ConfigureAwait(false);
+        if (blockingMedia is not null && !MediaQueryEvaluator.Evaluate(import.MediaQueryList, blockingMedia))
+        {
+            blockingMedia = null;
+        }
+        var fetched = await fetcher.FetchAsync(url, sheetUrl, blockingMedia is not null, ct).ConfigureAwait(false);
         if (fetched is null)
         {
             return ImportResult.Failed.Instance;
         }
 
-        var imports = await LoadAsync(fetched.Sheet, fetched.Url, [.. ancestors, key, fetched.Url.ToString()], depth + 1, ct).ConfigureAwait(false);
+        var imports = await LoadAsync(fetched.Sheet, fetched.Url, [.. ancestors, key, fetched.Url.ToString()], depth + 1, blockingMedia, ct).ConfigureAwait(false);
         return new ImportResult.Loaded(fetched, imports);
     }
 }

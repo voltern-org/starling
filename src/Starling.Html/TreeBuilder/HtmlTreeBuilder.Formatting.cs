@@ -180,7 +180,7 @@ public sealed partial class HtmlTreeBuilder
                     continue;
                 }
 
-                var clone = CreateElementForToken(_activeFormatting.TokenAt(afeIndex), HtmlNs);
+                var clone = CreateElementForToken(_activeFormatting.TokenAt(afeIndex), HtmlNs, commonAncestor);
                 _activeFormatting.ReplaceAt(afeIndex, clone);
                 var stackIdx = _openElements.IndexOf(node);
                 _openElements.ReplaceAt(stackIdx, clone);
@@ -227,27 +227,9 @@ public sealed partial class HtmlTreeBuilder
             // Step: place lastNode into the common ancestor (foster-parented when
             // the common ancestor is a table-context element).
             var (parent, before) = AppropriatePlaceForInserting(commonAncestor, forceFoster: true);
-            if (_adjusted is null)
-            {
-                parent.InsertBefore(lastNode!, before);
-            }
-            else
-            {
-                PlaceLastNodeOfAdoptionAgency(lastNode, parent, before, pendingRedirects);
-            }
+            PlaceLastNodeOfAdoptionAgency(lastNode, parent, before, pendingRedirects);
 
-            // Create a new element for the formatting element, move furthestBlock's
-            // children into it, then append it to furthestBlock.
-            var newElement = CreateElementForToken(formattingToken, HtmlNs);
-            if (_adjusted is null)
-            {
-                MoveChildren(furthestBlock, newElement);
-                furthestBlock.AppendChild(newElement);
-            }
-            else
-            {
-                PlaceNewElementOfAdoptionAgency(newElement, furthestBlock);
-            }
+            var newElement = CreateElementForToken(formattingToken, HtmlNs, furthestBlock);
 
             // Update the AFE list: remove the old FE entry, insert the new one at bookmark.
             var oldAfe = _activeFormatting.IndexOf(formattingElement);
@@ -275,6 +257,8 @@ public sealed partial class HtmlTreeBuilder
             _openElements.Remove(formattingElement);
             var fbIdx = _openElements.IndexOf(furthestBlock);
             _openElements.InsertAt(fbIdx + 1, newElement);
+
+            PlaceNewElementOfAdoptionAgency(newElement, furthestBlock);
 
             // Replaced elements below furthestBlock now have newElement above them.
             if (_adjusted is { } fragment)

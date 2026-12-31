@@ -66,6 +66,9 @@ public sealed class WindowViewport
 
     internal ILayoutHost? LayoutHost => _layoutHost();
 
+    /// <summary>True when the window has media queries to reevaluate.</summary>
+    public bool HasMediaQueries => _queries.Count != 0;
+
     public MediaQueryList MatchMedia(string query)
     {
         var list = new MediaQueryList(query, () => _layoutHost()?.MatchMedia(query) ?? false, UpdateRetention);
@@ -83,7 +86,7 @@ public sealed class WindowViewport
     /// result changed since the last report, in creation order, with its change event.</summary>
     public IReadOnlyList<(MediaQueryList Target, MediaQueryListEvent Change)> ReportMediaQueryChanges()
     {
-        var changes = new List<(MediaQueryList, MediaQueryListEvent)>();
+        List<(MediaQueryList, MediaQueryListEvent)>? changes = null;
         _queries.RemoveAll(r => !r.TryGetTarget(out _));
         _pruneAt = Math.Max(MinPruneAt, _queries.Count * 2);
         foreach (var reference in _queries)
@@ -97,11 +100,11 @@ public sealed class WindowViewport
             UpdateRetention(list);
             if (list.Reevaluate() is { } change)
             {
-                changes.Add((list, change));
+                (changes ??= []).Add((list, change));
             }
         }
 
-        return changes;
+        return changes is null ? Array.Empty<(MediaQueryList, MediaQueryListEvent)>() : changes;
     }
 
     private void UpdateRetention(MediaQueryList list)

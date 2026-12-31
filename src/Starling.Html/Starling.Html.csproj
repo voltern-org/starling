@@ -7,4 +7,5 @@
     <ProjectReference Include="..\Starling.Css\Starling.Css.csproj" />
     <ProjectReference Include="..\Starling.Dom\Starling.Dom.csproj" />
   </ItemGroup>
+  <Import Project="../Starling.Codecs/Blood/Engine.props" Condition="'$(StarlingBloodEngine)' == 'true'" />
 </Project>

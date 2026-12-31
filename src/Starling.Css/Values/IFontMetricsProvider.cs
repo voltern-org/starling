@@ -13,7 +13,11 @@ public sealed record FontMetrics(
     double CapHeightPx,
     double ZeroAdvancePx,
     double IcAdvancePx,
-    double NormalLineHeightPx);
+    double NormalLineHeightPx)
+{
+    /// <summary>The vertical advance of U+6C34 for font-size-adjust: ic-height.</summary>
+    public double IcHeightPx { get; init; } = IcAdvancePx;
+}
 
 /// <summary>
 /// Provides glyph metrics for the cascaded font specification. It takes only
@@ -33,6 +37,16 @@ public interface IDeferredFontMetricsProvider : IFontMetricsProvider
 {
     /// <summary>The metrics must still describe this font selection if the active font set later changes.</summary>
     Lazy<FontMetrics> ResolveDeferred(string fontFamily, double fontSizePx, FontSelection selection, double? opticalSizePx);
+}
+
+/// <summary>Measures the first available face from the CSS family list.
+/// Providers that accept one family continue to receive the first name.</summary>
+public interface IFontStackMetricsProvider : IDeferredFontMetricsProvider
+{
+    /// <summary>Use the supplied font-family and font-variation-settings values.
+    /// Automatic optical sizing applies only in the absence of an explicit axis.</summary>
+    Lazy<FontMetrics> ResolveDeferred(CssValue fontFamily, double fontSizePx, FontSelection selection,
+        bool opticalSizing, CssValue variationSettings);
 }
 
 /// <summary>

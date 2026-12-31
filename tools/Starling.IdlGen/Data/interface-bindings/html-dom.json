@@ -11,7 +11,7 @@
     { "interface": "Document", "members": ["getBoxQuads", "convertQuadFromNode", "convertRectFromNode", "convertPointFromNode", "implementation", "createElement", "createElementNS", "createAttribute", "createAttributeNS", "createCDATASection", "createEvent", "adoptNode", "importNode", "head", "body", "activeElement", "title", "URL", "documentURI", "domain", "referrer", "lastModified", "dir", "location", "defaultView", "characterSet", "charset", "inputEncoding", "readyState", "compatMode", "hidden", "visibilityState", "hasFocus", "styleSheets", "getAnimations", "images", "forms", "scripts", "embeds", "plugins", "links", "anchors", "getElementsByName", "scrollingElement", "elementFromPoint", "elementsFromPoint", "applets", "all", "clear", "captureEvents", "releaseEvents", "designMode", "execCommand", "queryCommandEnabled", "queryCommandIndeterm", "queryCommandState", "queryCommandSupported", "queryCommandValue"] },
     { "interface": "Element", "members": ["innerHTML", "outerHTML", "insertAdjacentHTML", "insertAdjacentElement", "insertAdjacentText", "getAttributeNode", "getAttributeNodeNS", "setAttributeNode", "setAttributeNodeNS", "removeAttributeNode", "getBoundingClientRect", "getClientRects", "getBoxQuads", "convertQuadFromNode", "convertRectFromNode", "convertPointFromNode", "checkVisibility", "clientTop", "clientLeft", "clientWidth", "clientHeight", "scrollWidth", "scrollHeight", "scrollTop", "scrollLeft", "scroll", "scrollTo", "scrollBy", "scrollIntoView", "computedStyleMap", "animate", "getAnimations"] },
     { "interface": "Text", "members": ["getBoxQuads", "convertQuadFromNode", "convertRectFromNode", "convertPointFromNode"] },
-    { "interface": "ShadowRoot", "members": ["mode", "delegatesFocus", "slotAssignment", "clonable", "serializable", "host", "innerHTML"] },
+    { "interface": "ShadowRoot", "members": ["mode", "delegatesFocus", "slotAssignment", "clonable", "serializable", "host", "innerHTML", "customElementRegistry"] },
     { "interface": "HTMLElement", "members": ["click", "focus", "blur", "translate", "draggable", "spellcheck", "autocorrect", "writingSuggestions", "autocapitalize", "innerText", "outerText", "style", "attributeStyleMap", "dataset", "offsetParent", "offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "contentEditable", "isContentEditable", "accessKeyLabel"] },
     { "interface": "SVGElement", "members": ["focus", "blur", "style", "attributeStyleMap", "dataset"] },
     { "interface": "MathMLElement", "members": ["focus", "blur", "style", "attributeStyleMap", "dataset"] },
@@ -28,8 +28,9 @@
     { "interface": "HTMLDataListElement", "members": ["options"] },
     { "interface": "HTMLProgressElement", "members": ["value", "position", "labels"] },
     { "interface": "HTMLMeterElement", "members": ["labels"] },
-    { "interface": "HTMLObjectElement", "members": ["form", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity", "contentDocument", "contentWindow"] },
-    { "interface": "HTMLIFrameElement", "members": ["contentDocument", "contentWindow"] },
+    { "interface": "HTMLObjectElement", "members": ["form", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity", "contentDocument", "contentWindow", "getSVGDocument"] },
+    { "interface": "HTMLIFrameElement", "members": ["contentDocument", "contentWindow", "getSVGDocument"] },
+    { "interface": "HTMLEmbedElement", "members": ["getSVGDocument"] },
     { "interface": "HTMLFrameElement", "members": ["contentDocument", "contentWindow"] },
     { "interface": "HTMLTemplateElement", "members": ["content"] },
     { "interface": "HTMLStyleElement", "members": ["sheet", "disabled"] },
@@ -42,7 +43,7 @@
   "escapeHatches": [
     "Document.body",
     "Node.baseURI", "Document.createElement", "Document.createElementNS", "Document.createAttributeNS", "Document.importNode", "Document.createEvent", "Document.URL", "Document.documentURI", "Document.domain", "Document.referrer", "Document.location", "Document.defaultView", "Document.styleSheets", "Document.getAnimations", "Document.getElementsByName", "Document.scrollingElement", "Document.elementFromPoint", "Document.elementsFromPoint", "Document.all", "Document.clear", "Document.captureEvents", "Document.releaseEvents", "Document.execCommand", "Document.queryCommandEnabled", "Document.queryCommandIndeterm", "Document.queryCommandState", "Document.queryCommandSupported", "Document.queryCommandValue", "Element.checkVisibility",
-    "Element.setAttributeNode", "Element.setAttributeNodeNS", "Element.innerHTML", "Element.outerHTML", "Element.insertAdjacentHTML", "ShadowRoot.innerHTML",
+    "Element.setAttributeNode", "Element.setAttributeNodeNS", "Element.innerHTML", "Element.outerHTML", "Element.insertAdjacentHTML", "ShadowRoot.innerHTML", "ShadowRoot.customElementRegistry",
     "Text.getBoxQuads", "Text.convertQuadFromNode", "Text.convertRectFromNode", "Text.convertPointFromNode",
     "Document.getBoxQuads", "Document.convertQuadFromNode", "Document.convertRectFromNode", "Document.convertPointFromNode",
     "Element.getBoundingClientRect", "Element.getClientRects", "Element.getBoxQuads", "Element.convertQuadFromNode", "Element.convertRectFromNode", "Element.convertPointFromNode", "Element.clientHeight", "Element.clientTop", "Element.clientLeft", "Element.clientWidth", "Element.scrollWidth", "Element.scrollHeight", "Element.scrollTop", "Element.scrollLeft", "Element.scroll", "Element.scrollBy", "Element.scrollTo", "Element.scrollIntoView", "Element.computedStyleMap", "Element.animate", "Element.getAnimations",
@@ -52,7 +53,8 @@
     "HTMLButtonElement.labels", "HTMLSelectElement.options", "HTMLSelectElement.add", "HTMLSelectElement.remove", "HTMLSelectElement.selectedOptions", "HTMLSelectElement.labels",
     "HTMLTextAreaElement.labels", "HTMLTextAreaElement.setRangeText", "HTMLOutputElement.labels", "HTMLFormElement.elements", "HTMLFormElement.requestSubmit", "HTMLFieldSetElement.elements",
     "HTMLDataListElement.options", "HTMLProgressElement.labels", "HTMLMeterElement.labels", "SubmitEvent.constructor",
-    "HTMLStyleElement.sheet", "HTMLStyleElement.disabled", "HTMLElement.accessKeyLabel", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument", "HTMLFrameElement.contentWindow", "HTMLFrameElement.contentDocument", "HTMLObjectElement.contentWindow", "HTMLObjectElement.contentDocument", "HTMLImageElement.decode"
+    "HTMLStyleElement.sheet", "HTMLStyleElement.disabled", "HTMLElement.accessKeyLabel", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument", "HTMLFrameElement.contentWindow", "HTMLFrameElement.contentDocument", "HTMLObjectElement.contentWindow", "HTMLObjectElement.contentDocument", "HTMLImageElement.decode",
+    "HTMLObjectElement.getSVGDocument", "HTMLIFrameElement.getSVGDocument", "HTMLEmbedElement.getSVGDocument"
   ],
   "rawArguments": ["Document.execCommand", "Element.insertAdjacentHTML"],
   "implementedAs": {

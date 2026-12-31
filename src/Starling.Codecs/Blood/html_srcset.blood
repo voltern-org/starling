@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML responsive image selection. The header carries source dimensions,
+// fit (ordinary width = 0, contain = 1, cover = 2), the attribute ratio
+// and the target density. A candidate carries w, h and x. Zero w means
+// a density descriptor. On success, replace the first field with the
+// selected density and return the one-based index. Ties keep source order.
+@export("starling_image_source_set_f64")
+pub fn image_source_set(mut values: [f64]) -> i32 {
+    if values.len() < 8 || (values.len() - 5) % 3 != 0 { return 0 }
+    let count = (values.len() - 5) / 3
+    if count > 2147483647 { return 0 }
+    let width = values[0]
+    let height = values[1]
+    let fit = values[2]
+    let ratio = values[3]
+    let target = values[4]
+    if !std.f64.is_finite(width) || width < 0.0 || !std.f64.is_finite(height) || height < 0.0
+        || (fit != 0.0 && fit != 1.0 && fit != 2.0) || !std.f64.is_finite(ratio) || ratio < 0.0
+        || !std.f64.is_finite(target) || target <= 0.0 {
+        return 0
+    }
+    let selected = 0i32
+    let best = 0.0f64
+    for i in 0u64..count {
+        let j = 5 + i * 3
+        let w = values[j]
+        let h = values[j + 1]
+        let density = values[j + 2]
+        if !std.f64.is_finite(w) || w < 0.0 || !std.f64.is_finite(h) || h < 0.0
+            || (h > 0.0 && w == 0.0) || !std.f64.is_finite(density) || density < 0.0 {
+            return 0
+        }
+        if w > 0.0 {
+            let size = width
+            if fit != 0.0 {
+                let aspect = if h > 0.0 { w / h } else { ratio }
+                if aspect > 0.0 {
+                    let from_height = height * aspect
+                    size = if fit == 1.0 { std.f64.min(size, from_height) } else { std.f64.max(size, from_height) }
+                }
+            }
+            density = if size == 0.0 { std.f64.INFINITY } else { w / size }
+        }
+        if selected == 0 || (best < target && density > best) || (density >= target && density < best) {
+            best = density
+            selected = (i + 1).to_i32()
+        }
+    }
+    values[0] = best
+    return selected
+}

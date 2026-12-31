@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// Every read is relative to the enclosing JPEG marker or PNG/WebP chunk.
+// Only IFD0 is relevant. A thumbnail can have its own orientation.
+fn exif_short(data: [u8], at: u64, little: bool) -> u64 {
+    if little {
+        return data[at].to_u64() + data[at + 1].to_u64() * 256
+    }
+    return data[at].to_u64() * 256 + data[at + 1].to_u64()
+}
+
+fn exif_long(data: [u8], at: u64, little: bool) -> u64 {
+    let first = exif_short(data, at, little)
+    let second = exif_short(data, at + 2, little)
+    if little {
+        return first + second * 65536
+    }
+    return first * 65536 + second
+}
+
+fn exif_prefix(data: [u8], start: u64, size: u64) -> bool {
+    return size >= 6 && data[start] == 69 && data[start + 1] == 120 &&
+        data[start + 2] == 105 && data[start + 3] == 102 &&
+        data[start + 4] == 0 && data[start + 5] == 0
+}
+
+fn exif_tiff(data: [u8], start: u64, size: u64) -> i32 {
+    if size < 10 || data[start] != data[start + 1] || (data[start] != 73 && data[start] != 77) {
+        return 1
+    }
+    let little = data[start] == 73
+    if exif_short(data, start + 2, little) != 42 {
+        return 1
+    }
+    let directory = exif_long(data, start + 4, little)
+    if directory < 8 || directory > size - 2 {
+        return 1
+    }
+    let count = exif_short(data, start + directory, little)
+    if count > (size - directory - 2) / 12 {
+        return 1
+    }
+    let at = start + directory + 2
+    for i in 0u64..count {
+        if exif_short(data, at, little) == 274 && exif_short(data, at + 2, little) == 3 &&
+                exif_long(data, at + 4, little) == 1 {
+            let value = exif_short(data, at + 8, little)
+            if value >= 1 && value <= 8 {
+                return value.to_i32()
+            }
+        }
+        at += 12
+    }
+    return 1
+}
+
+fn exif_jpeg(data: [u8]) -> i32 {
+    if data.len() < 2 || data[0] != 255 || data[1] != 216 {
+        return 1
+    }
+    let at = 2u64
+    while at < data.len() && data[at] == 255 {
+        while at < data.len() && data[at] == 255 {
+            at += 1
+        }
+        if at == data.len() {
+            break
+        }
+        let marker = data[at]
+        at += 1
+        if marker == 0 || marker == 217 || marker == 218 {
+            break
+        }
+        if marker == 1 || (marker >= 208 && marker <= 216) {
+            continue
+        }
+        if data.len() - at < 2 {
+            break
+        }
+        let size = exif_short(data, at, false)
+        if size < 2 || size > data.len() - at {
+            break
+        }
+        if marker == 225 && exif_prefix(data, at + 2, size - 2) {
+            return exif_tiff(data, at + 8, size - 8)
+        }
+        at += size
+    }
+    return 1
+}
+
+fn exif_png(data: [u8]) -> i32 {
+    if data.len() < 8 || data[0] != 137 || data[1] != 80 || data[2] != 78 || data[3] != 71 ||
+        data[4] != 13 || data[5] != 10 || data[6] != 26 || data[7] != 10 {
+        return 1
+    }
+    let at = 8u64
+    while data.len() - at >= 12 {
+        let size = exif_long(data, at, false)
+        if size > data.len() - at - 12 {
+            break
+        }
+        if data[at + 4] == 101 && data[at + 5] == 88 && data[at + 6] == 73 && data[at + 7] == 102 {
+            return exif_tiff(data, at + 8, size)
+        }
+        if data[at + 4] == 73 && data[at + 5] == 69 && data[at + 6] == 78 && data[at + 7] == 68 {
+            break
+        }
+        at += size + 12
+    }
+    return 1
+}
+
+fn exif_webp(data: [u8]) -> i32 {
+    if data.len() < 12 || data[0] != 82 || data[1] != 73 || data[2] != 70 || data[3] != 70 ||
+        data[8] != 87 || data[9] != 69 || data[10] != 66 || data[11] != 80 {
+        return 1
+    }
+    let end = exif_long(data, 4, true) + 8
+    if end > data.len() {
+        return 1
+    }
+    let at = 12u64
+    while at + 8 <= end {
+        let size = exif_long(data, at + 4, true)
+        if size > end - at - 8 {
+            break
+        }
+        if data[at] == 69 && data[at + 1] == 88 && data[at + 2] == 73 && data[at + 3] == 70 {
+            if exif_prefix(data, at + 8, size) {
+                return exif_tiff(data, at + 14, size - 6)
+            }
+            return exif_tiff(data, at + 8, size)
+        }
+        at += size + 8 + size % 2
+    }
+    return 1
+}
+
+@export("starling_image_orientation_u8")
+pub fn image_orientation(data: [u8], encoding: i32) -> i32 {
+    if encoding == 1 {
+        return exif_jpeg(data)
+    }
+    if encoding == 2 {
+        return exif_png(data)
+    }
+    if encoding == 3 {
+        return exif_webp(data)
+    }
+    return 0
+}
+
+// Orient the RGBA8 presentation plane and the original color plane with
+// the same permutation, without interpreting premultiplication or depth.
+@export("starling_orient_image_u8")
+pub fn orient_image(input: [u8], mut output: [u8], width: i32, height: i32, stride: i32, orientation: i32) -> i32 {
+    if width <= 0 || height <= 0 || (stride != 4 && stride != 8) ||
+        orientation < 1 || orientation > 8 || input.len() != output.len() {
+        return 0
+    }
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let step = stride.to_u64()
+    if input.len() % step != 0 || input.len() / step != w * h {
+        return 0
+    }
+    let mirror_x = orientation == 2 || orientation == 3 || orientation == 7 || orientation == 8
+    let mirror_y = orientation == 3 || orientation == 4 || orientation == 6 || orientation == 7
+    let source = 0u64
+    for y in 0u64..h {
+        let v = y
+        if mirror_y {
+            v = h - 1 - y
+        }
+        for x in 0u64..w {
+            let u = x
+            if mirror_x {
+                u = w - 1 - x
+            }
+            let target = (v * w + u) * step
+            if orientation >= 5 {
+                target = (u * h + v) * step
+            }
+            for channel in 0u64..step {
+                output[target + channel] = input[source + channel]
+            }
+            source += step
+        }
+    }
+    return 1
+}

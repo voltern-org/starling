@@ -38,6 +38,16 @@
     <NoWarn>$(NoWarn);RCS1163;RCS1124;RCS1118;RCS1158;RCS1192;RCS1238</NoWarn>
   </PropertyGroup>
 
+  <!-- All modules must agree on the interop assembly before restore evaluates
+       project references. A supplied target library also works for cross builds. -->
+  <PropertyGroup Condition="'$(StarlingBloodEngine)' != 'false'">
+    <_StarlingBloodHost Condition="$([MSBuild]::IsOSPlatform('OSX')) or $([MSBuild]::IsOSPlatform('Linux'))">true</_StarlingBloodHost>
+    <StarlingBloodCompiler Condition="'$(StarlingBloodCompiler)' == '' and Exists('$(HOME)/.blood/toolchains/v0.0.28/blood')">$(HOME)/.blood/toolchains/v0.0.28/blood</StarlingBloodCompiler>
+    <StarlingBloodEngine Condition="'$(StarlingBloodEngine)' == '' and ('$(StarlingBloodEngineLibrary)' != '' or
+        ('$(StarlingBloodCompiler)' != '' and '$(_StarlingBloodHost)' == 'true' and
+         ('$(RuntimeIdentifier)' == '' or '$(RuntimeIdentifier)' == '$(NETCoreSdkRuntimeIdentifier)')))">true</StarlingBloodEngine>
+  </PropertyGroup>
+
   <!-- Keep Debug assertions and Debug-only tests in the optimized suite. -->
   <PropertyGroup Condition="'$(Configuration)' == 'FastTests'">
     <DefineConstants>$(DefineConstants);DEBUG</DefineConstants>

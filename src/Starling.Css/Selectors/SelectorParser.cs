@@ -18,24 +18,40 @@ public sealed class SelectorParser
         "any-link", "link", "visited", "local-link", "valid", "invalid", "user-valid", "user-invalid",
         "in-range", "out-of-range", "blank", "autofill", "fullscreen", "modal", "picture-in-picture",
         "playing", "paused", "muted", "volume-locked", "current", "past", "future", "heading", "popover-open",
-        "open",
+        "open", "has-slotted",
     ], StringComparer.Ordinal);
 
     private static readonly FrozenSet<string> KnownFunctionalPseudoClasses = FrozenSet.ToFrozenSet(
     [
         "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type", "is", "where", "matches",
-        "not", "has", "lang", "dir", "heading", "host", "host-context", "current", "state",
+        "not", "has", "has-slotted", "lang", "dir", "heading", "host", "host-context", "current", "state",
     ], StringComparer.Ordinal);
+
+    private static readonly FrozenSet<string> ReservedIdentifiers = FrozenSet.ToFrozenSet(
+        ["initial", "inherit", "unset", "revert", "revert-layer", "revert-rule", "default"], StringComparer.OrdinalIgnoreCase);
+
+    [Flags]
+    private enum Restrictions
+    {
+        None = 0,
+        Real = 1,
+        Compound = 2,
+        InsideHas = 4,
+        AfterPart = 8,
+        Supports = 16,
+        AfterSlotted = 32,
+        SiblingsOnly = 64,
+        LogicalArgument = 128,
+    }
 
     private readonly IReadOnlyList<CssComponentValue> _values;
     private readonly bool _relative;
     private readonly SelectorParseContext _context;
+    private readonly Restrictions _restrictions;
     private int _position;
 
     // Whether a nesting selector `&` was read, here or in a nested argument.
     private bool _sawNesting;
-
-    private bool _afterUnknownPseudoElement;
 
     /// <summary>A parser for a selector list in a context that declares no
     /// namespace prefix.</summary>
@@ -46,23 +62,45 @@ public sealed class SelectorParser
 
     // The parser throws FormatException wherever Selectors 4 makes the
     // selector invalid, which invalidates the whole list (Selectors 4 §3.9).
-    private SelectorParser(IReadOnlyList<CssComponentValue> values, bool relative, SelectorParseContext context)
+    private SelectorParser(IReadOnlyList<CssComponentValue> values, bool relative, SelectorParseContext context,
+        Restrictions restrictions = Restrictions.None)
     {
         ArgumentNullException.ThrowIfNull(values);
         _values = values;
         _relative = relative;
         _context = context;
+        _restrictions = restrictions;
     }
 
-    private SelectorParser Child(IReadOnlyList<CssComponentValue> values, bool relative)
-        => new(values, relative, _context);
-
-    private SelectorList ParseChild(IReadOnlyList<CssComponentValue> values, bool relative)
+    // A functional pseudo-class takes real selectors. The bans on nested
+    // :has() and on forgiving invalid selectors in selector() apply at any depth.
+    private SelectorList ParseChild(IReadOnlyList<CssComponentValue> values,
+        Restrictions restrictions = Restrictions.None, bool relative = false)
     {
-        var child = Child(values, relative);
+        var inherited = _restrictions & (Restrictions.InsideHas | Restrictions.Supports);
+        if ((restrictions & Restrictions.AfterSlotted) != 0)
+        {
+            throw new FormatException("No selector can directly follow '::slotted()'.");
+        }
+        var child = new SelectorParser(values, relative, _context, restrictions | inherited | Restrictions.Real);
         var list = child.ParseSelectorList();
         _sawNesting |= child._sawNesting;
         return list;
+    }
+
+    // CSS Conditional 4 §3: selector() accepts a single complex selector
+    // and tests every part of it, including the arguments of :is() and :where().
+    internal static bool Supports(IReadOnlyList<CssComponentValue> values, SelectorParseContext context)
+    {
+        try
+        {
+            var parser = new SelectorParser(values, relative: false, context, Restrictions.Supports);
+            return parser.ParseSelectorList().Selectors.Count == 1;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Selectors 4 "parse a selector" for DOM queries such as
@@ -104,23 +142,41 @@ public sealed class SelectorParser
         IReadOnlyList<CssComponentValue> values,
         SelectorParseContext context,
         SimpleSelector anchor)
+        => ParseRelativeSelectorList(values, context, anchor, Restrictions.None);
+
+    // Scope boundaries are unforgiving lists of real selectors. The CSSOM
+    // exposes relative syntax, while the cascade inserts the implied anchor.
+    internal static SelectorList ParseScopeBoundary(IReadOnlyList<CssComponentValue> values,
+        SelectorParseContext context, bool forCssom)
+        => context.Nesting is { } anchor && !forCssom
+            ? ParseRelativeSelectorList(values, context, anchor, Restrictions.Real)
+            : new SelectorParser(values, context.Nesting is not null, context, Restrictions.Real).ParseSelectorList();
+
+    internal static SelectorList ParseScopedStyleRule(IReadOnlyList<CssComponentValue> values, SelectorParseContext context)
+        => new SelectorParser(values, relative: true, context).ParseSelectorList();
+
+    private static SelectorList ParseRelativeSelectorList(
+        IReadOnlyList<CssComponentValue> values,
+        SelectorParseContext context,
+        SimpleSelector anchor,
+        Restrictions restrictions)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(anchor);
         var selectors = new List<ComplexSelector>();
         foreach (var piece in SplitTopLevelCommas(values))
         {
-            var parser = new SelectorParser(piece, relative: true, context);
+            var parser = new SelectorParser(piece, relative: true, context, restrictions);
             var list = parser.ParseSelectorList();
             foreach (var complex in list.Selectors)
             {
-                if (parser._sawNesting)
+                var first = complex.Parts[0];
+                if (parser._sawNesting && first.CombinatorFromPrevious == SelectorCombinator.None)
                 {
                     selectors.Add(complex);
                     continue;
                 }
 
-                var first = complex.Parts[0];
                 var combinator = first.CombinatorFromPrevious == SelectorCombinator.None
                     ? SelectorCombinator.Descendant
                     : first.CombinatorFromPrevious;
@@ -187,28 +243,62 @@ public sealed class SelectorParser
         }
     }
 
-    // Selectors 4 §18.1: a forgiving list drops each argument that does not
-    // parse, or that names a pseudo-element, and keeps the rest.
-    private SelectorList ParseForgiving(IReadOnlyList<CssComponentValue> values)
+    // Selectors 4 §18.1: invalid items do not participate in matching or
+    // specificity. Their source text still contributes to selectorText.
+    private SelectorList ParseForgiving(IReadOnlyList<CssComponentValue> values, Restrictions restrictions)
     {
+        if ((_restrictions & Restrictions.Supports) != 0)
+        {
+            return ParseChild(values, restrictions);
+        }
+
         var selectors = new List<ComplexSelector>();
+        List<(int Index, string Text)>? invalid = null;
+        var index = 0;
         foreach (var piece in SplitTopLevelCommas(values))
         {
-            var child = Child(piece, relative: false);
             try
             {
-                if (child.ParseSelectorList().Selectors is [{ TargetPseudoElement: null } selector])
-                {
-                    selectors.Add(selector);
-                    _sawNesting |= child._sawNesting;
-                }
+                selectors.Add(ParseChild(piece, restrictions).Selectors[0]);
             }
             catch (FormatException)
             {
+                _sawNesting |= RequireAnyValue(piece);
+                var text = values is CssParser.SelectorArguments arguments
+                    ? arguments.ItemText(index)
+                    : Cssom.CssomText.Verbatim(piece);
+                (invalid ??= []).Add((index, text));
             }
+            index++;
         }
 
-        return new SelectorList(selectors);
+        return new SelectorList(selectors) { InvalidItems = invalid };
+    }
+
+    // CSS Syntax 3 §8.2: even an ignored item must be an <any-value>.
+    // Its delimiter tokens still decide whether the selector contains &.
+    private static bool RequireAnyValue(IReadOnlyList<CssComponentValue> values)
+    {
+        var sawNesting = false;
+        foreach (var value in values)
+        {
+            switch (value)
+            {
+                case CssTokenValue { Token.Type: CssTokenType.BadString or CssTokenType.BadUrl
+                    or CssTokenType.RightParen or CssTokenType.RightSquare or CssTokenType.RightBrace }:
+                    throw new FormatException("A forgiving selector list contains an invalid token.");
+                case CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '&' } }:
+                    sawNesting = true;
+                    break;
+                case CssFunction function:
+                    sawNesting |= RequireAnyValue(function.Values);
+                    break;
+                case CssSimpleBlock block:
+                    sawNesting |= RequireAnyValue(block.Values);
+                    break;
+            }
+        }
+        return sawNesting;
     }
 
     private ComplexSelector ParseComplexSelector()
@@ -216,6 +306,7 @@ public sealed class SelectorParser
         var parts = new List<ComplexSelectorPart>();
         var pendingCombinator = SelectorCombinator.None;
         var sawExplicitLeadingCombinator = false;
+        var sawPseudoElement = false;
 
         while (!IsEnd && !IsToken(CssTokenType.Comma))
         {
@@ -242,7 +333,13 @@ public sealed class SelectorParser
                 continue;
             }
 
-            var compound = ParseCompoundSelector();
+            if (!IsEnd && !IsToken(CssTokenType.Comma)
+                && (sawPseudoElement || (parts.Count > 0 && (_restrictions & Restrictions.Compound) != 0)))
+            {
+                throw new FormatException("A combinator cannot follow this compound selector.");
+            }
+
+            var compound = ParseCompoundSelector(out sawPseudoElement);
             if (compound.SimpleSelectors.Count == 0)
             {
                 break;
@@ -254,8 +351,11 @@ public sealed class SelectorParser
             {
                 throw new FormatException("A combinator must sit between two compound selectors.");
             }
-
-            EnforcePseudoElementPosition(compound);
+            if (parts.Count > 0 && (_restrictions & Restrictions.SiblingsOnly) != 0
+                && pendingCombinator is not (SelectorCombinator.NextSibling or SelectorCombinator.SubsequentSibling))
+            {
+                throw new FormatException("Only sibling combinators can join filters in ':has-slotted()'.");
+            }
 
             // Preserve an explicit leading combinator (e.g. `> a` inside `:has()`) on the first part.
             var combinator = parts.Count == 0
@@ -280,9 +380,10 @@ public sealed class SelectorParser
             ? _relative && !sawLeading
             : pending is SelectorCombinator.None or SelectorCombinator.Descendant;
 
-    private CompoundSelector ParseCompoundSelector()
+    private CompoundSelector ParseCompoundSelector(out bool sawPseudoElement)
     {
         var simples = new List<SimpleSelector>();
+        PseudoElementSelector? previous = null;
         if (TryParseTypeSelector(out var typeSelector))
         {
             simples.Add(typeSelector);
@@ -307,24 +408,27 @@ public sealed class SelectorParser
 
             if (TryConsumeClassSelector(out var className))
             {
-                simples.Add(new ClassSelector(className));
+                simples.Add(className.EndsWith('-') && TryConsumeDelimiter('*')
+                    ? new ClassPrefixSelector(className)
+                    : new ClassSelector(className));
                 continue;
             }
 
-            // A pseudo-class after an unknown ::-webkit- pseudo-element, as in
-            // ::-webkit-scrollbar-thumb:window-inactive, belongs to a selector
-            // that matches nothing, so any name keeps it valid.
-            _afterUnknownPseudoElement = simples.Any(static simple => simple is PseudoElementSelector { Kind: PseudoElement.Unknown });
-            if (TryConsumePseudoSelector(out var pseudo))
+            if (TryConsumePseudoSelector(previous, out var pseudo))
             {
+                if (pseudo is PseudoElementSelector element)
+                {
+                    previous = element;
+                }
+
                 simples.Add(pseudo);
                 _sawNesting |= _context.ScopeAnchors && pseudo is PseudoClassSelector { Name: "scope" };
                 continue;
             }
 
-            if (_context.Nesting is { } nesting && TryConsumeDelimiter('&'))
+            if (TryConsumeDelimiter('&'))
             {
-                simples.Add(nesting);
+                simples.Add(_context.Nesting ?? NestingSelector.Instance);
                 _sawNesting = true;
                 continue;
             }
@@ -332,10 +436,53 @@ public sealed class SelectorParser
             break;
         }
 
-        return new CompoundSelector(simples);
+        sawPseudoElement = previous is not null;
+        if (simples.Count != 0 && _context.Namespaces.TryGetValue(string.Empty, out var defaultNamespace))
+        {
+            ApplyDefaultNamespace(simples, defaultNamespace);
+        }
+        var compound = new CompoundSelector(simples);
+        if (sawPseudoElement || (_restrictions & Restrictions.AfterPart) != 0)
+        {
+            EnforcePseudoElementPosition(compound);
+        }
+        return compound;
     }
 
-    private static void EnforcePseudoElementPosition(CompoundSelector compound)
+    private void ApplyDefaultNamespace(List<SimpleSelector> simples, string uri)
+    {
+        // Selectors 4 §§4.2–4.4. Only the subject in a logical argument
+        // escapes the default namespace, and only without a type selector.
+        if ((_restrictions & Restrictions.LogicalArgument) != 0)
+        {
+            var i = 0;
+            while (IsToken(CssTokenType.Whitespace, i))
+            {
+                i++;
+            }
+            if (_position + i == _values.Count || IsToken(CssTokenType.Comma, i))
+            {
+                if (simples[0] is UniversalSelector { SerializedPrefix: null } star)
+                {
+                    simples[0] = star with { KeepStar = true };
+                }
+                return;
+            }
+        }
+
+        // Browsers exempt host pseudo-classes, but not logical combinations
+        // of them, from the implicit universal. See csswg-drafts#14504.
+        if (simples[0] is TypeSelector or UniversalSelector ||
+            (simples[0] is PseudoClassSelector { Name: "host" or "host-context" }
+            && simples.TrueForAll(static simple => simple is PseudoClassSelector { Name: "host" or "host-context" }
+                or PseudoElementSelector)))
+        {
+            return;
+        }
+        simples.Insert(0, new UniversalSelector { NamespaceUri = uri });
+    }
+
+    private void EnforcePseudoElementPosition(CompoundSelector compound)
     {
         // Selectors 4 §3.6 / CSS Pseudo-Elements 4 §3: once a pseudo-element appears, only further
         // pseudo-classes (e.g. ::-webkit-scrollbar-thumb:window-inactive, ::before:hover) or chained
@@ -343,34 +490,56 @@ public sealed class SelectorParser
         PseudoElementSelector? seenPseudoElement = null;
         foreach (var simple in compound.SimpleSelectors)
         {
-            // ::part() and ::slotted() style an element of their own, which the
-            // cascade cannot hand on to a further pseudo-element.
             if (simple is PseudoElementSelector element)
             {
-                if (seenPseudoElement is PartSelector or SlottedSelector)
+                if (seenPseudoElement is not null && !AllowedSubPseudoElement(seenPseudoElement.Kind, element.Kind))
                 {
-                    throw new FormatException($"'::{element.Name}' after '::{seenPseudoElement.Name}()' is not supported.");
+                    throw new FormatException($"'::{element.Name}' cannot follow '::{seenPseudoElement.Name}'.");
                 }
 
                 seenPseudoElement = element;
                 continue;
             }
 
-            if (seenPseudoElement is not null && simple is not PseudoClassSelector)
+            var afterPart = seenPseudoElement is PartSelector || (_restrictions & Restrictions.AfterPart) != 0;
+            if ((seenPseudoElement is not null || afterPart) && simple is not PseudoClassSelector)
             {
                 throw new FormatException(
                     "Only pseudo-classes or further pseudo-elements may follow a pseudo-element in a compound selector.");
             }
 
-            // CSS Shadow 1 §5.4: only non-structural pseudo-classes may follow
-            // ::part(), and none may follow ::slotted().
-            if (seenPseudoElement is SlottedSelector
-                || (seenPseudoElement is PartSelector && simple is PseudoClassSelector pseudo && IsStructuralPseudoClass(pseudo.Name)))
+            if (simple is PseudoClassSelector pseudo && ((afterPart && IsStructuralPseudoClass(pseudo.Name))
+                || (seenPseudoElement is not null && !AllowedPseudoClass(seenPseudoElement.Kind, pseudo))))
             {
-                throw new FormatException($"':{((PseudoClassSelector)simple).Name}' cannot follow '::{seenPseudoElement.Name}()'.");
+                throw new FormatException($"':{pseudo.Name}' cannot follow this pseudo-element.");
             }
         }
     }
+
+    private static bool AllowedSubPseudoElement(PseudoElement parent, PseudoElement child) => parent switch
+    {
+        PseudoElement.Part => child is not (PseudoElement.Part or PseudoElement.Slotted),
+        PseudoElement.Before or PseudoElement.After => child == PseudoElement.Marker,
+        PseudoElement.Slotted or PseudoElement.DetailsContent or PseudoElement.Picker =>
+            child is PseudoElement.Before or PseudoElement.After or PseudoElement.Marker or PseudoElement.Placeholder
+                or PseudoElement.FileSelectorButton or PseudoElement.DetailsContent or PseudoElement.Picker
+                or PseudoElement.PickerIcon or PseudoElement.Checkmark,
+        _ => false,
+    };
+
+    private static bool AllowedPseudoClass(PseudoElement parent, PseudoClassSelector pseudo) => parent switch
+    {
+        PseudoElement.Part or PseudoElement.Unknown => true,
+        PseudoElement.Slotted => pseudo.Name is "is" or "where",
+        PseudoElement.SearchText => pseudo is { Name: "current", Argument: null }
+            or { Name: "not", Argument: SelectorList { Selectors: [{ Parts: [{ Compound.SimpleSelectors:
+                [PseudoClassSelector { Name: "current", Argument: null }] }] }] } },
+        PseudoElement.Highlight or PseudoElement.SpellingError or PseudoElement.GrammarError or PseudoElement.TargetText
+            or PseudoElement.ViewTransition => false,
+        PseudoElement.Selection => pseudo.Name == "focus",
+        _ when parent.IsNamedViewTransition() => pseudo.Name == "only-child",
+        _ => pseudo.Name is not ("state" or "host" or "host-context" or "has"),
+    };
 
     private static bool IsStructuralPseudoClass(string name)
         => name is "root" or "empty" or "first-child" or "last-child" or "only-child" or "first-of-type" or "last-of-type"
@@ -480,7 +649,7 @@ public sealed class SelectorParser
         return true;
     }
 
-    private bool TryConsumePseudoSelector(out SimpleSelector selector)
+    private bool TryConsumePseudoSelector(PseudoElementSelector? previous, out SimpleSelector selector)
     {
         selector = null!;
         if (!ConsumeToken(CssTokenType.Colon))
@@ -495,10 +664,15 @@ public sealed class SelectorParser
             var name = function.Name.ToLowerInvariant();
             if (pseudoElement)
             {
-                selector = name switch
+                var kind = PseudoElementHelpers.FromName(name);
+                selector = kind switch
                 {
-                    "part" => new PartSelector(PartNames(function.Values)),
-                    "slotted" => new SlottedSelector(SlottedArgument(function.Values)),
+                    PseudoElement.Part => new PartSelector(PartNames(function.Values)),
+                    PseudoElement.Slotted => new SlottedSelector(SlottedArgument(function.Values)),
+                    PseudoElement.Picker or PseudoElement.Highlight or PseudoElement.ViewTransitionGroup
+                        or PseudoElement.ViewTransitionGroupChildren or PseudoElement.ViewTransitionImagePair
+                        or PseudoElement.ViewTransitionOld or PseudoElement.ViewTransitionNew =>
+                        ParseNamedPseudoElement(kind, function.Values),
                     _ => new PseudoElementSelector(name),
                 };
                 RequireKnownPseudoElement((PseudoElementSelector)selector, functional: true);
@@ -510,7 +684,13 @@ public sealed class SelectorParser
                     throw new FormatException($"':{name}()' is not a supported pseudo-class.");
                 }
 
-                selector = new PseudoClassSelector(name, ParsePseudoArgument(name, function.Values));
+                var restrictions = previous switch
+                {
+                    PartSelector => _restrictions | Restrictions.AfterPart | Restrictions.Compound,
+                    SlottedSelector => _restrictions | Restrictions.AfterSlotted,
+                    _ => _restrictions,
+                };
+                selector = new PseudoClassSelector(name, ParsePseudoArgument(name, function.Values, restrictions));
             }
             return true;
         }
@@ -527,7 +707,9 @@ public sealed class SelectorParser
             }
             else
             {
-                if (!KnownPseudoClasses.Contains(name) && !_afterUnknownPseudoElement)
+                // A pseudo-class after an unknown ::-webkit- pseudo-element
+                // belongs to a selector that matches nothing.
+                if (!KnownPseudoClasses.Contains(name) && previous?.Kind != PseudoElement.Unknown)
                 {
                     throw new FormatException($"':{name}' is not a supported pseudo-class.");
                 }
@@ -538,6 +720,77 @@ public sealed class SelectorParser
         }
 
         throw new FormatException("A pseudo-class or pseudo-element name must follow the colon.");
+    }
+
+    private static NamedPseudoElementSelector ParseNamedPseudoElement(PseudoElement kind, IReadOnlyList<CssComponentValue> values)
+    {
+        if (kind == PseudoElement.Picker)
+        {
+            return SingleIdent(values)?.Equals("select", StringComparison.OrdinalIgnoreCase) == true
+                ? new NamedPseudoElementSelector(kind, "select")
+                : throw new FormatException("'::picker()' takes the identifier select.");
+        }
+
+        // CSS View Transitions 2 §10: a name and the class selectors
+        // after it must be adjacent. Only outer whitespace is ignored.
+        var start = 0;
+        var end = values.Count;
+        while (start < end && values[start] is CssTokenValue { Token.Type: CssTokenType.Whitespace })
+        {
+            start++;
+        }
+        while (end > start && values[end - 1] is CssTokenValue { Token.Type: CssTokenType.Whitespace })
+        {
+            end--;
+        }
+
+        Span<byte> kinds = end - start <= 64 ? stackalloc byte[end - start] : new byte[end - start];
+        for (var i = start; i < end; i++)
+        {
+            kinds[i - start] = values[i] switch
+            {
+                CssTokenValue { Token: { Type: CssTokenType.Ident } token } when !ReservedIdentifiers.Contains(token.Value) => 1,
+                CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '*' } } => 2,
+                CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '.' } } => 3,
+                _ => 0,
+            };
+        }
+        if (!ValidNamedPseudo(kinds, kind.IsNamedViewTransition()))
+        {
+            throw new FormatException("Invalid name or class list for a named pseudo-element.");
+        }
+
+        var implicitWildcard = kinds[0] == 3;
+        var name = kinds[0] == 1 ? ((CssTokenValue)values[start]).Token.Value : null;
+        var firstClass = implicitWildcard ? start : start + 1;
+        string[] classes = firstClass == end ? [] : new string[(end - firstClass) / 2];
+        for (var i = 0; i < classes.Length; i++)
+        {
+            classes[i] = ((CssTokenValue)values[firstClass + i * 2 + 1]).Token.Value;
+        }
+        return new NamedPseudoElementSelector(kind, name) { Classes = classes, ImplicitWildcard = implicitWildcard };
+    }
+
+    private static bool ValidNamedPseudo(ReadOnlySpan<byte> tokens, bool allowClasses)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.NamedPseudo(tokens, allowClasses) is { } valid)
+        {
+            return valid;
+        }
+#endif
+        if (tokens.IsEmpty)
+        {
+            return false;
+        }
+        for (var i = tokens[0] is 1 or 2 ? 1 : 0; i < tokens.Length; i += 2)
+        {
+            if (!allowClasses || tokens[i] != 3 || i + 1 == tokens.Length || tokens[i + 1] != 1)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     // CSS Shadow 1 §5.4: ::part( <ident>+ ).
@@ -563,22 +816,24 @@ public sealed class SelectorParser
 
     // CSS Shadow 1 §3.2.4: ::slotted( <compound-selector> ).
     private CompoundSelector SlottedArgument(IReadOnlyList<CssComponentValue> values)
-    {
-        var list = ParseChild(values, relative: false);
-        return list.Selectors is [{ Parts: [{ CombinatorFromPrevious: SelectorCombinator.None } only] } complex]
-            && complex.TargetPseudoElement is null
-            ? only.Compound
-            : throw new FormatException("'::slotted()' takes one compound selector.");
-    }
+        => ParseCompoundArgument(values, "::slotted").Selectors[0].RightmostCompound;
 
-    private static void RequireKnownPseudoElement(PseudoElementSelector selector, bool functional)
+    private void RequireKnownPseudoElement(PseudoElementSelector selector, bool functional)
     {
+        if ((_restrictions & Restrictions.Real) != 0)
+        {
+            throw new FormatException("A pseudo-element is not a real selector.");
+        }
+
         var valid = selector.Kind switch
         {
             // Compatibility §4: an unknown ::-webkit- pseudo-element is valid
             // and matches nothing.
-            PseudoElement.Unknown => !functional && selector.Name.StartsWith("-webkit-", StringComparison.Ordinal),
-            PseudoElement.Part or PseudoElement.Slotted => functional,
+            PseudoElement.Unknown => !functional && (_restrictions & Restrictions.Supports) == 0
+                && selector.Name.StartsWith("-webkit-", StringComparison.Ordinal),
+            PseudoElement.Part or PseudoElement.Slotted or PseudoElement.Picker or PseudoElement.Highlight
+                or PseudoElement.ViewTransitionGroup or PseudoElement.ViewTransitionGroupChildren
+                or PseudoElement.ViewTransitionImagePair or PseudoElement.ViewTransitionOld or PseudoElement.ViewTransitionNew => functional,
             PseudoElement.Cue => true,
             _ => !functional,
         };
@@ -591,24 +846,29 @@ public sealed class SelectorParser
     private static bool IsLegacyPseudoElementName(string name)
         => name is "before" or "after" or "first-line" or "first-letter";
 
-    private object? ParsePseudoArgument(string name, IReadOnlyList<CssComponentValue> values)
+    private object? ParsePseudoArgument(string name, IReadOnlyList<CssComponentValue> values, Restrictions restrictions)
     {
         switch (name)
         {
             // :is() and :where() take a forgiving selector list.
             case "is" or "where" or "matches":
-                return ParseForgiving(values);
+                return ParseForgiving(values, restrictions | Restrictions.LogicalArgument);
             case "not":
-                return ParseChild(values, relative: false);
+                return ParseChild(values, restrictions | Restrictions.LogicalArgument);
             case "has":
-                return ParseChild(values, relative: true);
+                if ((_restrictions & Restrictions.InsideHas) != 0)
+                {
+                    throw new FormatException("':has()' cannot be nested.");
+                }
+                return ParseChild(values, Restrictions.InsideHas, relative: true);
+            case "has-slotted":
+                return ParseChild(values, Restrictions.SiblingsOnly);
             case "host" or "host-context":
-                return ParseCompoundArgument(values) ?? throw new FormatException($"':{name}()' takes one compound selector.");
+                return ParseCompoundArgument(values, ":" + name);
             case "dir":
                 return SingleIdent(values)?.ToLowerInvariant() ?? throw new FormatException("':dir()' takes one identifier.");
             case "lang":
-                return FirstValueText(values)?.ToLowerInvariant()
-                    ?? throw new FormatException($"':{name}()' needs an argument.");
+                return ParseLanguageRanges(values);
             case "nth-child" or "nth-last-child":
                 return RequireValidNth(name, ParseNthArgument(values), allowOf: true);
             case "nth-of-type" or "nth-last-of-type":
@@ -624,24 +884,14 @@ public sealed class SelectorParser
         }
     }
 
-    // CSS Shadow 1 §3.2.3: the argument of :host() and :host-context() is one
-    // compound selector. Null when it is anything else, which matches nothing.
-    private SelectorList? ParseCompoundArgument(IReadOnlyList<CssComponentValue> values)
+    // CSS Shadow 1 §3.2.3–4: :host(), :host-context() and ::slotted()
+    // take one compound selector each.
+    private SelectorList ParseCompoundArgument(IReadOnlyList<CssComponentValue> values, string pseudo)
     {
-        SelectorList list;
-        try
-        {
-            list = ParseChild(values, relative: false);
-        }
-        catch (FormatException)
-        {
-            return null;
-        }
-
-        return list.Selectors is [{ Parts: [{ CombinatorFromPrevious: SelectorCombinator.None }] } complex]
-            && complex.TargetPseudoElement is null
+        var list = ParseChild(values, Restrictions.Compound);
+        return list.Selectors.Count == 1
             ? list
-            : null;
+            : throw new FormatException($"'{pseudo}()' takes one compound selector.");
     }
 
     // CSS Custom State §2: the argument of :state() is one <ident>, compared case-sensitively.
@@ -813,108 +1063,72 @@ public sealed class SelectorParser
     private bool TryParseAttributeSelector(CssSimpleBlock block, out AttributeSelector selector)
     {
         selector = null!;
-        var tokens = new List<CssToken>(block.Values.Count);
-        foreach (var value in block.Values)
+        // The longest form is prefix|name ~= value i. Keep whitespace
+        // boundaries for the grammar and indices into the original tokens.
+        Span<int> positions = stackalloc int[7];
+        Span<byte> kinds = stackalloc byte[15];
+        int count = 0, length = 0;
+        for (var i = 0; i < block.Values.Count; i++)
         {
-            if (value is CssTokenValue { Token: var token })
+            if (block.Values[i] is not CssTokenValue { Token: var token })
             {
-                if (token.Type != CssTokenType.Whitespace)
+                return false;
+            }
+            if (token.Type == CssTokenType.Whitespace)
+            {
+                if (length == 0 || kinds[length - 1] != ' ')
                 {
-                    tokens.Add(token);
+                    kinds[length++] = (byte)' ';
                 }
+                continue;
+            }
+            if (count == positions.Length)
+            {
+                return false;
+            }
+            positions[count++] = i;
+            kinds[length++] = token.Type switch
+            {
+                CssTokenType.Ident => (byte)'i',
+                CssTokenType.String => (byte)'q',
+                CssTokenType.Delim when token.Delimiter is '*' or '|' or '~' or '^' or '$' or '=' => (byte)token.Delimiter,
+                _ => (byte)'?',
+            };
+        }
+
+        var form = AttributeForm(kinds[..length]);
+        if (form < 1)
+        {
+            return false;
+        }
+        var nameSize = form & 3;
+        var op = (AttributeOperator)((form >> 2) & 7);
+        var flag = (form & 32) != 0;
+        string? namespaceUri = string.Empty;
+        string? prefix = nameSize == 2 ? string.Empty : null;
+        if (nameSize == 3)
+        {
+            var first = ((CssTokenValue)block.Values[positions[0]]).Token;
+            if (first.Type == CssTokenType.Delim)
+            {
+                prefix = "*";
+                namespaceUri = null;
             }
             else
             {
-                return false;
+                prefix = first.Value;
+                if (!_context.Namespaces.TryGetValue(prefix, out namespaceUri))
+                {
+                    return false;
+                }
             }
         }
 
-        // CSS Namespaces 3 §6.4: `*|name` matches the name in any namespace,
-        // `|name` and a bare name match only attributes in no namespace, and an
-        // undeclared prefix makes the selector invalid.
-        var index = 0;
-        string? namespaceUri = string.Empty;
-        string? prefix = null;
-        if (IsAttributeToken(tokens, 0, '*') && IsAttributeToken(tokens, 1, '|') && IsIdentAt(tokens, 2))
-        {
-            namespaceUri = null;
-            prefix = "*";
-            index = 2;
-        }
-        else if (IsAttributeToken(tokens, 0, '|') && IsIdentAt(tokens, 1))
-        {
-            prefix = string.Empty;
-            index = 1;
-        }
-        else if (IsIdentAt(tokens, 0) && IsAttributeToken(tokens, 1, '|') && IsIdentAt(tokens, 2))
-        {
-            prefix = tokens[0].Value;
-            if (!_context.Namespaces.TryGetValue(prefix, out namespaceUri))
-            {
-                return false;
-            }
-
-            index = 2;
-        }
-
-        if (!IsIdentAt(tokens, index))
-        {
-            return false;
-        }
-
-        var writtenName = tokens[index].Value;
-        var name = Starling.Common.Text.AsciiCase.Lowercase(writtenName);
-        index++;
-        if (index == tokens.Count)
-        {
-            selector = new AttributeSelector(name, AttributeOperator.Exists, null, AttributeValueCase.DocumentDefault)
-            {
-                WrittenName = writtenName,
-                NamespaceUri = namespaceUri,
-                Prefix = prefix,
-            };
-            return true;
-        }
-
-        var op = AttributeOperator.Equals;
-        if (tokens[index].Type == CssTokenType.Delim && tokens[index].Delimiter != '=')
-        {
-            AttributeOperator? parsed = tokens[index].Delimiter switch
-            {
-                '~' => AttributeOperator.Includes,
-                '|' => AttributeOperator.DashMatch,
-                '^' => AttributeOperator.Prefix,
-                '$' => AttributeOperator.Suffix,
-                '*' => AttributeOperator.Substring,
-                _ => null,
-            };
-            if (parsed is not { } known)
-            {
-                return false;
-            }
-
-            op = known;
-            index++;
-        }
-
-        if (!IsAttributeToken(tokens, index, '='))
-        {
-            return false;
-        }
-
-        index++;
-        if (index >= tokens.Count || tokens[index].Type is not (CssTokenType.Ident or CssTokenType.String))
-        {
-            return false;
-        }
-
-        var attributeValue = tokens[index].Value;
-        index++;
         var valueCase = AttributeValueCase.DocumentDefault;
-        if (IsIdentAt(tokens, index))
+        if (flag)
         {
-            var modifier = tokens[index].Value;
-            // Selectors 4 §6.3: the flag is ASCII case-insensitive, so U+0131 is not `i`.
+            // Selectors 4 §6.3 uses ASCII case-insensitive flags.
+            var modifier = ((CssTokenValue)block.Values[positions[--count]]).Token.Value;
             if (modifier is "i" or "I")
             {
                 valueCase = AttributeValueCase.Insensitive;
@@ -927,16 +1141,11 @@ public sealed class SelectorParser
             {
                 return false;
             }
-
-            index++;
         }
 
-        if (index != tokens.Count)
-        {
-            return false;
-        }
-
-        selector = new AttributeSelector(name, op, attributeValue, valueCase)
+        var writtenName = ((CssTokenValue)block.Values[positions[nameSize - 1]]).Token.Value;
+        var value = op == AttributeOperator.Exists ? null : ((CssTokenValue)block.Values[positions[count - 1]]).Token.Value;
+        selector = new AttributeSelector(Starling.Common.Text.AsciiCase.Lowercase(writtenName), op, value, valueCase)
         {
             WrittenName = writtenName,
             NamespaceUri = namespaceUri,
@@ -945,11 +1154,56 @@ public sealed class SelectorParser
         return true;
     }
 
-    private static bool IsIdentAt(List<CssToken> tokens, int index)
-        => index < tokens.Count && tokens[index].Type == CssTokenType.Ident;
+    // Bits 0..1 count name tokens, bits 2..4 encode AttributeOperator
+    // and bit 5 marks the optional modifier identifier.
+    private static int AttributeForm(ReadOnlySpan<byte> kinds)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.CssAttributeSelector(kinds) is { } result)
+        {
+            return result;
+        }
+#endif
+        kinds = kinds.Trim((byte)' ');
+        var nameSize = kinds.StartsWith("i|i"u8) || kinds.StartsWith("*|i"u8) ? 3
+            : kinds.StartsWith("|i"u8) ? 2 : kinds.StartsWith("i"u8) ? 1 : 0;
+        if (nameSize == 0)
+        {
+            return -1;
+        }
 
-    private static bool IsAttributeToken(List<CssToken> tokens, int index, char delimiter)
-        => index < tokens.Count && tokens[index].Type == CssTokenType.Delim && tokens[index].Delimiter == delimiter;
+        var tail = kinds[nameSize..].TrimStart((byte)' ');
+        if (tail.IsEmpty)
+        {
+            return nameSize;
+        }
+
+        var op = tail[0] switch
+        {
+            (byte)'=' => AttributeOperator.Equals,
+            (byte)'~' => AttributeOperator.Includes,
+            (byte)'|' => AttributeOperator.DashMatch,
+            (byte)'^' => AttributeOperator.Prefix,
+            (byte)'$' => AttributeOperator.Suffix,
+            (byte)'*' => AttributeOperator.Substring,
+            _ => AttributeOperator.Exists,
+        };
+        var width = op == AttributeOperator.Equals ? 1 : 2;
+        if (op == AttributeOperator.Exists || tail.Length < width || tail[width - 1] != '=')
+        {
+            return -1;
+        }
+
+        var value = tail[width..].TrimStart((byte)' ');
+        if (value.IsEmpty || value[0] is not ((byte)'i' or (byte)'q'))
+        {
+            return -1;
+        }
+
+        var form = nameSize + ((int)op << 2);
+        var modifier = value[1..].TrimStart((byte)' ');
+        return modifier.IsEmpty ? form : modifier.SequenceEqual("i"u8) ? form + 32 : -1;
+    }
 
     private bool TryConsumeCombinator(out SelectorCombinator combinator)
     {
@@ -1058,10 +1312,36 @@ public sealed class SelectorParser
 
     private bool IsEnd => _position >= _values.Count;
 
-    private static string? FirstValueText(IReadOnlyList<CssComponentValue> values)
-        => values.OfType<CssTokenValue>()
-            .FirstOrDefault(v => v.Token.Type != CssTokenType.Whitespace)
-            ?.Token.Value;
+    private static object ParseLanguageRanges(IReadOnlyList<CssComponentValue> values)
+    {
+        // Keep the common single identifier in the same form as :dir().
+        if (values is [CssTokenValue { Token: { Type: CssTokenType.Ident } ident }])
+        {
+            return ident.Value;
+        }
+
+        var ranges = new List<LanguageRange>();
+        var expectRange = true;
+        foreach (var value in values)
+        {
+            switch (value)
+            {
+                case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
+                    break;
+                case CssTokenValue { Token.Type: CssTokenType.Comma } when !expectRange:
+                    expectRange = true;
+                    break;
+                case CssTokenValue { Token: { Type: CssTokenType.Ident or CssTokenType.String } token } when expectRange:
+                    ranges.Add(new LanguageRange(token.Value, token.Type == CssTokenType.String));
+                    expectRange = false;
+                    break;
+                default:
+                    throw new FormatException("':lang()' takes a comma-separated list of identifiers or strings.");
+            }
+        }
+
+        return !expectRange ? ranges : throw new FormatException("':lang()' needs a language range.");
+    }
 
     private static string ComponentValuesText(IReadOnlyList<CssComponentValue> values)
         => string.Concat(values.Select(ComponentValueText));

@@ -77,6 +77,8 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     // The last frame time a frame window ran its animation frame callbacks at.
     private long _lastFrameMs = -1;
+    private bool _renderedFrame;
+    private (int Sheets, int HostLayout) _reportedMediaInputs;
 
     // Live-phase clock tracking on a stepped clock. The host drives PumpFrame with a
     // cumulative "ms since it began driving" stopwatch; the loop's clock moves by the
@@ -197,9 +199,22 @@ internal sealed class StarlingScriptSession : IScriptSession
         // WebEventLoop clock; PumpOnce and PumpFrame advance it.
         TimersBinding.Install(_runtime, _loop, "Window");
         AnimationFrameBinding.Install(_runtime, _loop);
+        _loop.EvaluateMediaQueries = EvaluateMediaQueries;
         _animationClock = WebAnimationsBinding.AttachFrameClock(_runtime, _document, _loop);
-        _loop.Paint = now => Html.MediaCapture.MediaStreamTrack.PaintFrames(_document, now);
+        _loop.Paint = now =>
+        {
+            _renderedFrame = true;
+            // HTML focus fixup runs after the frame callbacks, including
+            // during load. PageSession also checks box visibility after layout.
+            HtmlFocus.FixUp(_document, focusedElementIsRendered: true, EventDispatch.Direct);
+            _options.LayoutHost?.SnapshotIntrinsicSizes();
+            Html.MediaCapture.MediaStreamTrack.PaintFrames(_document, now);
+        };
         MessagingBinding.Install(_runtime);
+        if (parent is not null)
+        {
+            BroadcastChannelBinding.SetLoopOwner(_runtime.Realm, parent.Root._runtime.Realm);
+        }
         WorkerBinding.Install(_runtime, options.Http, _document, options.WindowState.IndexedDb, owner: null);
         ServiceWorkerBinding.Install(_runtime, _document, options.WindowState, options.Http);
         // Frame windows have no storage partition of their own yet, so they get no indexedDB.
@@ -241,6 +256,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             _lifetime.Token);
         _scriptSrcSet = PrepareInsertedScript;
         HtmlScriptElements.AttachSrcSteps(_document, _scriptSrcSet);
+        _document.ScriptChildrenInserted = _scriptSrcSet;
 
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
@@ -317,24 +333,27 @@ internal sealed class StarlingScriptSession : IScriptSession
     private JsRuntime CreateFrameWindow(IFrameBinding.BrowsingContext context)
     {
         var url = global::Starling.Url.UrlParser.Parse(context.DocumentUrl) is { IsOk: true } parsed ? parsed.Value : _baseUrl;
-        // A frame's viewport is its content box. A window without a layout to measure it in
-        // falls back to the width and height attributes.
-        var (width, height) = _options.LayoutHost is { } layout && layout.TryGetBoxSizes(context.Frame, out var box)
-            ? ((int)Math.Round(box.ContentWidth), (int)Math.Round(box.ContentHeight))
-            : (FrameSize(context.Frame, "width", 300), FrameSize(context.Frame, "height", 150));
+        // The initial window and the embedded document share the fitted viewport.
+        var (width, height) = _options.LayoutHost?.GetFrameViewportSize(context.Frame)
+            ?? (FrameSize(context.Frame, "width", 300), FrameSize(context.Frame, "height", 150));
+        // ForFrame registers this document's resource host on the context.
+        var layoutHost = _options.LayoutHost?.ForFrame(context.Frame, context.Document);
+        var window = _options.WindowState.ForFrame(context.Context, IFrameBinding.NavigatorFor(context), IFrameBinding.TakeClientId(context));
+        var fetcher = context.Resources?.CreateScriptFetcher?.Invoke(window, Lifetime) ?? _options.Fetcher;
         var frame = new StarlingScriptSession(_options with
         {
             Document = context.Document,
             BaseUrl = url,
-            LayoutHost = _options.LayoutHost?.ForFrame(context.Frame, context.Document),
-            WindowState = _options.WindowState.ForFrame(context.Context, IFrameBinding.NavigatorFor(context), IFrameBinding.TakeClientId(context)),
+            LayoutHost = layoutHost,
+            WindowState = window,
+            Fetcher = fetcher,
             ViewportWidth = width,
             ViewportHeight = height,
             CanvasHost = _options.CanvasHost is { } canvasHost ? canvasHost with { Pixels = canvasHost.Pixels.CreateChild() } : null,
         }, _runtime.SourceCache, this, context.Frame);
         _frames.Add(frame);
         context.Document.ResourceAttributeChanged = DocumentReferrers.MetaAttributeChanged;
-        context.Resources?.AttachLinks(frame, _options.Fetcher);
+        context.Resources?.AttachLinks(frame, fetcher);
         return frame._runtime;
     }
 
@@ -489,7 +508,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             try
             {
                 CustomElementsBinding.RunIsolated(_runtime.Realm,
-                    () => RunClassicScript(script.TextContent, "<written inline>", script));
+                    () => RunClassicScript(script.ChildText, "<written inline>", script));
             }
             catch (ScriptThrow ex)
             {
@@ -550,6 +569,9 @@ internal sealed class StarlingScriptSession : IScriptSession
             }
         },
         // A document without a navigation context is not fully active.
+        ValidateOpenOrigin = () => NavigationBindings.For(_document)?.ValidateOpenOrigin(),
+        StopPendingNavigation = () => NavigationBindings.For(_document)?.StopForOpen(),
+        DiscardNavigationInput = () => IFrameBinding.StopLoading(_document),
         UpdateUrlAndHistory = () => NavigationBindings.For(_document)?.UpdateUrlAndHistoryForOpen(),
         ScriptCreatedParserFinished = () =>
         {
@@ -920,15 +942,17 @@ internal sealed class StarlingScriptSession : IScriptSession
             return null;
         }
 
-        var fits = type switch
+        return FitsModuleType(fetched, type) ? fetched.ModuleText : null;
+    }
+
+    private static bool FitsModuleType(ScriptSource fetched, ModuleType type) =>
+        type switch
         {
             ModuleType.Json => fetched.MimeType is { } json && Net.MimeTypeRecord.Parse(json) is { } record && Net.MimeSniffing.IsJson(record),
             ModuleType.Css => fetched.MimeType == "text/css",
             ModuleType.JavaScript => fetched.HasJavaScriptMimeType,
             _ => true,
         };
-        return fits ? fetched.ModuleText : null;
-    }
 
     /// <summary>The fetch options a module script element gives its graph.</summary>
     private sealed record ModuleFetchOptions(string Nonce, Net.Fetch.ReferrerPolicy ReferrerPolicy);
@@ -937,6 +961,31 @@ internal sealed class StarlingScriptSession : IScriptSession
     {
         ArgumentNullException.ThrowIfNull(writer);
         return _dynamicRunner.RunWrittenDeferredAsync(writer, ct);
+    }
+
+    public bool PreloadModule(StarlingUrl url, ScriptSource source, Net.Csp.RequestDestination destination)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        ArgumentNullException.ThrowIfNull(source);
+        var type = destination switch
+        {
+            Net.Csp.RequestDestination.Script => ModuleType.JavaScript,
+            Net.Csp.RequestDestination.Json => ModuleType.Json,
+            Net.Csp.RequestDestination.Style => ModuleType.Css,
+            Net.Csp.RequestDestination.Text => ModuleType.Text,
+            _ => (ModuleType?)null,
+        };
+        if (_disposed || type is not { } moduleType || !FitsModuleType(source, moduleType))
+        {
+            return false;
+        }
+
+        // HTML reports a successful module fetch even for a parse error.
+        // The later import reuses the primed source and sees that error.
+        var key = url.ToString();
+        _moduleHost.PrimeSource(key, source.ModuleText, moduleType);
+        _runtime.WithActiveVm(() => _moduleLoader.Preload(key, moduleType));
+        return true;
     }
 
     public bool PreloadModule(StarlingUrl url, string source)
@@ -1131,7 +1180,10 @@ internal sealed class StarlingScriptSession : IScriptSession
             && (unreported || (_loop.PendingTimerCount == 0 && _loop.PendingAnimationFrameCount == 0
                 && _loop.PendingIdleCallbackCount == 0));
         _options.LayoutHost?.SnapshotScrollQueries();
-        if (Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling))
+        // A pending first animation frame runs before the initial resize
+        // notifications in the same rendering step.
+        if ((_renderedFrame || _clock != LoopClock.Stepped || _loop.PendingAnimationFrameCount == 0)
+            && Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling))
         {
             return true;
         }
@@ -1265,9 +1317,26 @@ internal sealed class StarlingScriptSession : IScriptSession
         || Observers.ResizeObserverBinding.HasUnreported(_runtime)
         || _frames.Exists(static frame => frame.HasOtherWork);
 
+    // Page metadata and the frame element's size or color scheme change
+    // media queries without a window resize. A listener can itself edit
+    // metadata, so record these inputs before dispatching its event.
+    private (int Sheets, int HostLayout) MediaInputs
+        => (_document.StyleSheetVersion, _parent?._document.LayoutInvalidationVersion ?? 0);
+
+    private bool MediaQueriesPending => _reportedMediaInputs != MediaInputs && WindowBinding.HasMediaQueries(_runtime);
+
+    private void EvaluateMediaQueries()
+    {
+        if (MediaQueriesPending)
+        {
+            _reportedMediaInputs = MediaInputs;
+            _runtime.WithActiveVm(() => WindowBinding.ReportMediaQueryChanges(_runtime));
+        }
+    }
+
     // A pending idle callback is clock work: a frame runs it.
     private bool HasClockWork =>
-        _loop.PendingTimerCount > 0 || _loop.PendingAnimationFrameCount > 0 || _loop.PendingIdleCallbackCount > 0
+        _loop.PendingTimerCount > 0 || _loop.PendingAnimationFrameCount > 0 || _loop.PendingIdleCallbackCount > 0 || MediaQueriesPending
         || _frames.Exists(static frame => frame.HasClockWork);
 
     public long ClockMilliseconds => _loop.NowMilliseconds;
@@ -1336,7 +1405,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         switch (_clock)
         {
             case LoopClock.Stepped:
-                var frameDue = now > _lastFrameMs && (_loop.PendingAnimationFrameCount > 0 || _loop.PendingIdleCallbackCount > 0);
+                var frameDue = now > _lastFrameMs && (_loop.PendingAnimationFrameCount > 0 || _loop.PendingIdleCallbackCount > 0 || MediaQueriesPending);
                 if (timerDue || frameDue)
                 {
                     RunFrameAt(now);
@@ -1469,7 +1538,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     }
 
     /// <summary>HTML §4.12.1.1 "prepare the script element" for a script that is
-    /// not parser-inserted, when it becomes connected or gets a <c>src</c>.</summary>
+    /// not parser-inserted, on connection, source assignment or child insertion.</summary>
     private void PrepareInsertedScript(Element script)
     {
         // Step 1: a started script (parser batch, fragment parser, or an earlier
@@ -1481,7 +1550,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         var external = ScriptElementType.SourceAttribute(script) is not null;
-        if (!external && script.TextContent.Length == 0)
+        var inline = external ? null : script.ChildText;
+        if (inline is { Length: 0 })
         {
             return;
         }
@@ -1515,7 +1585,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         try
         {
             // Its own DOM calls run their custom element reactions when they return.
-            CustomElementsBinding.RunIsolated(_runtime.Realm, () => RunClassicScript(script.TextContent, label, script));
+            CustomElementsBinding.RunIsolated(_runtime.Realm, () => RunClassicScript(inline!, label, script));
         }
         catch (ScriptThrow ex)
         {
@@ -1536,7 +1606,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     private void PrepareImportMap(Element script)
     {
         var hasSrc = ScriptElementType.SourceAttribute(script) is not null;
-        var text = script.TextContent;
+        var text = script.ChildText;
         if (!hasSrc && text.Length == 0)
         {
             return;
@@ -1925,7 +1995,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         _frames.Clear();
         _runtime.Realm.Microtasks.Enqueued = null;
         FetchBinding.SignalOnRelease(_runtime, null);
-        _runtime.LeaveEventLoop();
+        _runtime.LeaveEventLoop(keepMicrotaskQueue: _parent is not null);
 
         // HTML "unloading document cleanup steps": a discarded document's
         // timers, frame callbacks and idle callbacks never run.
@@ -1942,8 +2012,17 @@ internal sealed class StarlingScriptSession : IScriptSession
         FileApiBinding.Shutdown(_runtime);
         _animationClock.Dispose();
         HtmlScriptElements.DetachSrcSteps(_document, _scriptSrcSet);
+        if (ReferenceEquals(_document.ScriptChildrenInserted, _scriptSrcSet))
+        {
+            _document.ScriptChildrenInserted = null;
+        }
         _indexedDb?.Discard();
-        _document.CustomElementHost = null;
+        // A live ancestor can still hold a discarded frame's document.
+        // Its registry belongs to that document, including after removal.
+        if (_parent is null or { _disposed: true })
+        {
+            _document.CustomElementHost = null;
+        }
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = null;
     }
 

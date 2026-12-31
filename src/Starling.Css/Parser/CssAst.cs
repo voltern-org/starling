@@ -13,10 +13,8 @@ public sealed record StyleSheet(
     /// The cascade evaluates it against the current media context.</summary>
     public string? Media { get; init; }
 
-    /// <summary>The URL the sheet was fetched from, which relative URLs in a
-    /// registered <c>&lt;url&gt;</c> or <c>&lt;image&gt;</c> custom property
-    /// resolve against; null for a sheet in the document, whose URLs resolve
-    /// against the document base URL.</summary>
+    /// <summary>The base for relative URLs in this sheet. A null value
+    /// uses the document base URL.</summary>
     public Starling.Url.Url? BaseUrl { get; init; }
 
     /// <summary>The element that owns the sheet, such as its
@@ -60,7 +58,16 @@ public sealed record AtRule(
 public sealed record CssDeclaration(
     string Name,
     IReadOnlyList<CssComponentValue> Value,
-    bool Important = false);
+    bool Important = false)
+{
+    /// <summary>After a CSSOM edit removes one pending longhand, the
+    /// remaining longhands still parse their shared shorthand at computation.</summary>
+    internal string? PendingShorthand { get; init; }
+
+    /// <summary>The base for URLs when the declaration was parsed. An
+    /// edited inline style can have declarations with different bases.</summary>
+    internal Starling.Url.Url? BaseUrl { get; init; }
+}
 
 /// <summary>
 /// A declaration value whose serialization is its source text (CSS Variables 1
@@ -123,7 +130,12 @@ public sealed class SourcedComponentValues : IReadOnlyList<CssComponentValue>
     System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
-public abstract record CssComponentValue;
+public abstract record CssComponentValue
+{
+    // CSS Values 5 §8.7.2. The marker follows substituted tokens into
+    // custom properties until the receiving declaration can check its URLs.
+    internal bool AttributeTainted { get; init; }
+}
 
 public sealed record CssTokenValue(CssToken Token) : CssComponentValue;
 
@@ -133,4 +145,14 @@ public sealed record CssSimpleBlock(
 
 public sealed record CssFunction(
     string Name,
-    IReadOnlyList<CssComponentValue> Values) : CssComponentValue;
+    IReadOnlyList<CssComponentValue> Values) : CssComponentValue
+{
+    // Tree of a projected --function() relative to the element's tree.
+    internal int CallScopeRank { get; init; }
+
+    // An attr() name may come from a variable at computed-value time.
+    internal IReadOnlyDictionary<string, string>? AttributeNamespaces { get; init; }
+
+    // The exporting host for an attr() written in a ::part() rule.
+    internal Starling.Dom.Element? AttributeOrigin { get; init; }
+}

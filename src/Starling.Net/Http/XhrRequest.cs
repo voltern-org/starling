@@ -38,7 +38,7 @@ public sealed class XhrRequest : XhrEventTarget
     private HttpHeaders _requestHeaders = new() { Guard = HeadersGuard.Request };
     private HttpHeaders _responseHeaders = new();
 
-    /// <summary>The normalized method <see cref="Open"/> received.</summary>
+    /// <summary>The normalized method <see cref="Open(string, StarlingUrl, bool)"/> received.</summary>
     public string Method { get; private set; } = "GET";
 
     public StarlingUrl? Url { get; private set; }
@@ -50,6 +50,8 @@ public sealed class XhrRequest : XhrEventTarget
     public bool IsOpened => _state == State.Opened;
 
     public bool IsDone => _state == State.Done;
+
+    public bool Synchronous { get; private set; }
 
     /// <summary>The state is LOADING or DONE, when the text response exists.</summary>
     public bool HasResponseText => _state is State.Loading or State.Done;
@@ -146,9 +148,12 @@ public sealed class XhrRequest : XhrEventTarget
     public HttpHeaders RequestHeaders => _requestHeaders;
 
     /// <summary>The <c>open()</c> steps after the method and URL are valid.</summary>
-    public void Open(string normalizedMethod, StarlingUrl url)
+    public void Open(string normalizedMethod, StarlingUrl url) => Open(normalizedMethod, url, synchronous: false);
+
+    public void Open(string normalizedMethod, StarlingUrl url, bool synchronous)
     {
         Url = url;
+        Synchronous = synchronous;
         Method = normalizedMethod;
         _requestHeaders = new() { Guard = HeadersGuard.Request };
         _responseHeaders = new();
@@ -249,6 +254,7 @@ public sealed class XhrRequest : XhrEventTarget
     {
         Status = 0;
         StatusText = "";
+        ResponseURL = "";
         _responseText = null;
         Failed = true;
         ResponseBytes = default;
@@ -259,7 +265,8 @@ public sealed class XhrRequest : XhrEventTarget
     }
 
     /// <summary>Takes the whole response. Calls <paramref name="stateChanged"/>
-    /// after the headers-received and loading states, and
+    /// after each state change. Only asynchronous requests enter the
+    /// headers-received and loading states. Calls
     /// <paramref name="beforeDone"/> before the done state, where the final
     /// progress event fires.</summary>
     public void Receive(NetworkResponse response, ReadOnlyMemory<byte> body, Action stateChanged, Action beforeDone)
@@ -270,10 +277,14 @@ public sealed class XhrRequest : XhrEventTarget
         _responseHeaders = response.Headers;
         ResponseBytes = body;
         _responseText = null;
-        _state = State.HeadersReceived;
-        stateChanged();
-        _state = State.Loading;
-        stateChanged();
+        if (!Synchronous)
+        {
+            _state = State.HeadersReceived;
+            stateChanged();
+            _state = State.Loading;
+            stateChanged();
+        }
+
         beforeDone();
         _state = State.Done;
         Sending = false;
@@ -297,7 +308,7 @@ public sealed class XhrRequest : XhrEventTarget
     /// order mark and a <c>&lt;meta&gt;</c> prescan, else UTF-8.</summary>
     public DecodedHtml DecodeHtmlDocument() => FinalEncoding is { } name
         ? HtmlEncodingSniffer.DecodeWith(name, ResponseBytes.Span)
-        : HtmlEncodingSniffer.Decode(null, ResponseBytes.Span, parentEncoding: null);
+        : HtmlDecoding.Decode(null, ResponseBytes.Span, parentEncoding: WhatwgEncodingLabels.Canonical.Utf8);
 
     /// <summary>Decodes an XML <c>document</c> response by the XML encoding rules, where the
     /// final MIME type's charset counts as the transport charset.</summary>

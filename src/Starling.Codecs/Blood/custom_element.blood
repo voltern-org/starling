@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §4.13.3. An ASCII lowercase initial selects the DOM local-name
+// branch that permits any following code unit except whitespace, NUL, /, >.
+@export("starling_html_custom_name")
+pub fn html_custom_name(name: [u16]) -> i32 {
+    if name.len() < 2 || name[0] < 97 || name[0] > 122 {
+        return 2
+    }
+
+    let hyphen = false
+    for i in 1u64..name.len() {
+        let c = name[i]
+        if c == 45 {
+            hyphen = true
+        }
+        if (c >= 65 && c <= 90) || c == 0 || c == 47 || c == 62 || html_resource_space(c) {
+            return 2
+        }
+    }
+    if !hyphen {
+        return 2
+    }
+
+    if name.len() >= 9 && name.len() <= 16 && (
+        css_name_is(name, "annotation-xml") || css_name_is(name, "color-profile")
+        || css_name_is(name, "font-face") || css_name_is(name, "font-face-src")
+        || css_name_is(name, "font-face-uri") || css_name_is(name, "font-face-format")
+        || css_name_is(name, "font-face-name") || css_name_is(name, "missing-glyph")) {
+        return 2
+    }
+    1
+}

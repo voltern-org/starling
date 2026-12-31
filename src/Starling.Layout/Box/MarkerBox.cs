@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common.Image;
 using Starling.Css.Cascade;
+using Starling.Css.Properties;
 using Starling.Css.Values;
 
 namespace Starling.Layout.Box;
@@ -34,8 +35,14 @@ public abstract record MarkerContent
 
     public sealed record Text(string Value) : MarkerContent;
 
+    /// <summary>Text and image symbols from a counter or explicit marker content, in logical order.</summary>
+    public sealed record Sequence(IReadOnlyList<MarkerContent> Parts) : MarkerContent;
+
     /// <summary>A <c>list-style-image</c> drawn at <paramref name="Width"/> by <paramref name="Height"/> CSS px.</summary>
     public sealed record Image(ImageSource Source, double Width, double Height) : MarkerContent;
+
+    /// <summary>A color or cross-fade image, sized against the marker's em square.</summary>
+    public sealed record Generated(BackgroundImage Value, double Width, double Height) : MarkerContent;
 
     /// <summary>A gradient <c>list-style-image</c>, which has no natural size, drawn as a <paramref name="Size"/> CSS px square.</summary>
     public sealed record Gradient(CssGradient Value, double Size) : MarkerContent;
@@ -59,6 +66,16 @@ public sealed class MarkerBox : InlineBox
         {
             AppendChild(new TextBox(text.Value, style));
         }
+        else if (content is MarkerContent.Sequence sequence)
+        {
+            var imageStyle = style.WithOverrides(new Dictionary<PropertyId, CssValue> { [PropertyId.Display] = new CssKeyword("inline-block") });
+            foreach (var part in sequence.Parts)
+            {
+                AppendChild(part is MarkerContent.Text run
+                    ? new TextBox(run.Value, style)
+                    : new MarkerBox(imageStyle, MarkerPosition.Inside, part));
+            }
+        }
     }
 
     public MarkerPosition Position { get; }
@@ -67,7 +84,7 @@ public sealed class MarkerBox : InlineBox
     public MarkerContent Content { get; private set; }
 
     /// <summary>The text of a text marker.</summary>
-    public TextBox? Label => Children.Count > 0 ? Children[0] as TextBox : null;
+    public TextBox? Label => Content is MarkerContent.Text ? (TextBox)Children[0] : null;
 
     /// <summary>Replaces a text marker's text. Returns false when it is unchanged.</summary>
     internal bool UpdateText(string text)

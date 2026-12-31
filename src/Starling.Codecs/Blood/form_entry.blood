@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §4.10.22.4. EntryKind values come from HtmlFormControls.Entries.
+// A direction entry immediately follows the associated value in tree order.
+@export("starling_html_form_entry")
+pub fn html_form_entry(kind: i32, flags: i32) -> i32 {
+    if kind < 0 || kind > 11 || flags < 0 || flags > 63 {
+        return 0
+    }
+    let skip = 1i32
+    let value = 2i32
+    let checkable = 3i32
+    let files = 4i32
+    let coordinates = 5i32
+    let options = 6i32
+    let encoding = 7i32
+    let custom = 8i32
+    let direction = 16i32
+
+    if kind == 0 || (flags & 1) != 0 {
+        return skip
+    }
+    let submitter = (flags & 4) != 0
+    if !submitter && (kind == 4 || kind == 7 || kind == 11) {
+        return skip
+    }
+    // Image coordinates and custom entry lists can be anonymous.
+    if kind == 7 {
+        return coordinates
+    }
+    if kind == 10 {
+        return custom
+    }
+    if (flags & 2) == 0 {
+        return skip
+    }
+    if kind == 5 {
+        if (flags & 8) == 0 {
+            return skip
+        }
+        return checkable
+    }
+    if kind == 6 {
+        return files
+    }
+    if kind == 9 {
+        return options
+    }
+    let result = value
+    if kind == 3 && (flags & 16) != 0 {
+        result = encoding
+    }
+    if (flags & 32) != 0 && (kind == 2 || kind == 3 || kind == 4 || kind == 8) {
+        return result | direction
+    }
+    result
+}
+
+// HTML §4.10.22.3, action URL and method. Scheme-specific submission
+// modes are query mutation (1), an entity body (2), or GET of the URL (3).
+@export("starling_html_form_action")
+pub fn html_form_action(scheme: [u16], flags: i32) -> i32 {
+    if scheme.len() == 0 || flags < 0 || flags > 3 { return 0 }
+    let post = (flags & 1) != 0
+    if starling_ascii_keyword(scheme, "http") || starling_ascii_keyword(scheme, "https") {
+        return if post { 2 } else { 1 }
+    }
+    if starling_ascii_keyword(scheme, "data")
+        || ((flags & 2) != 0 && starling_ascii_keyword(scheme, "about")) {
+        return if post { 3 } else { 1 }
+    }
+    if starling_ascii_keyword(scheme, "javascript") { return 3 }
+    if !post && starling_ascii_keyword(scheme, "file") { return 1 }
+    -1
+}

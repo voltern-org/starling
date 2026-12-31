@@ -19,6 +19,7 @@ using Starling.Layout.Compositor;
 using Starling.Layout.Incremental;
 using Starling.Layout.Position;
 using Starling.Layout.Scroll;
+using Starling.Layout.Tree;
 using Starling.Paint;
 using Starling.Paint.Svg;
 
@@ -151,7 +152,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
         if (document is not null)
         {
             HtmlFocus.SetRevealer(document, RevealFocused);
+            document.IsLabelFocusRendered = IsLabelFocusRendered;
             document.SvgLengthContext = SvgLengthContext;
+            document.ReverseSliderArrow = ReverseSliderArrow;
+            document.ResetInputScroll = ResetInputScroll;
         }
     }
 
@@ -189,7 +193,26 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _laidOutVersion = document.LayoutInvalidationVersion;
         _laidOut = false;
         HtmlFocus.SetRevealer(document, RevealFocused);
+        document.IsLabelFocusRendered = IsLabelFocusRendered;
         document.SvgLengthContext = SvgLengthContext;
+        document.ReverseSliderArrow = ReverseSliderArrow;
+        document.ResetInputScroll = ResetInputScroll;
+    }
+
+    private void ResetInputScroll(Element input) => _scrollState?.Write(input, 0, 0);
+
+    private bool ReverseSliderArrow(Element input, bool horizontal)
+    {
+        EnsureFresh("range-key");
+        if (FirstBox(input)?.Style is not { } style)
+        {
+            return horizontal && HtmlDirectionality.IsRightToLeft(input);
+        }
+
+        var axis = ControlAxis.For(style);
+        return horizontal
+            ? (axis.Vertical ? style.Get(PropertyId.WritingMode) is CssKeyword { Name: "sideways-lr" } : axis.Reversed)
+            : axis.Vertical && !axis.Reversed;
     }
 
     public ILayoutHost? ForFrame(Element frame, Document document)
@@ -225,6 +248,11 @@ internal sealed class BoxLayoutHost : ILayoutHost
         if (!inView)
         {
             ElementScrolling.IntoView(this, element, ScrollAlign.Center, ScrollAlign.Center);
+        }
+
+        if (element.SelectionStart == element.SelectionEnd && FirstBox(element) is { ScrollsInput: true } control)
+        {
+            TextControlGeometry.ForBox(control, _scrollState)?.RevealCaret();
         }
     }
 
@@ -291,7 +319,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // Snapshot paint reads the boxes themselves, without the script host's style lookup.
     internal (BlockBox Root, StyleEngine Style) MaterializeForPaint()
     {
-        if (_relayout is not null && (!_laidOut || _document?.LayoutInvalidationVersion != _laidOutVersion
+        if (_relayout is not null && (!_laidOut || _root?.NeedsAnchorLayout(_scrollState) == true || _document?.LayoutInvalidationVersion != _laidOutVersion
             || (_heldInputs is not null && _heldInputs() != _laidOutInputs)))
         {
             Relayout("paint");
@@ -390,6 +418,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             return;
         }
         if (_relayoutValues is not null && _root is not null && _document is not null && _laidOut
+            && !_root.NeedsAnchorLayout(_scrollState)
             && _document.LayoutVersionOutsideControlValues == _laidOutOutsideValues
             && (_heldInputs is null || _heldInputs() == _laidOutInputs)
             && _relayoutValues(_root))
@@ -428,6 +457,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
             _laidOutInputs = _heldInputs();
             _cascadeFrameInputs = _laidOutInputs.Frame;
         }
+        if (_intrinsicSizes?.HasSizes == true)
+        {
+            _intrinsicSizes.Prune(BoxByElement, rendering: false);
+        }
     }
 
     /// <summary>Ensure a <see cref="StyleEngine"/> is current for the document's
@@ -456,6 +489,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
         if (_cascadeOnlyBuilder is not null)
         {
             _style = _cascadeOnlyBuilder();
+            // A cq* unit can enter any property through var() or a math
+            // function. Track actual reads, including reads by ancestors.
+            _style.ContainerSizeReads ??= new(concurrencyLevel: 1, capacity: 1);
             _cascadeCache = new CascadeCache();
             _cascadeReadyVersion = current;
             _cascadeFrameInputs = frameInputs;
@@ -474,6 +510,17 @@ internal sealed class BoxLayoutHost : ILayoutHost
         {
             EnsureFresh(trigger);
         }
+    }
+
+    private bool MeasureContainerUnits(string trigger)
+    {
+        if (_style?.ContainerSizeReads is not { IsEmpty: false } || IsLayoutCurrent)
+        {
+            return false;
+        }
+
+        EnsureFresh(trigger);
+        return true;
     }
 
     // A frame that only repaints adopts the same tree again, so the index is built at the first read.
@@ -528,16 +575,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _indexedGenerated.Clear();
         if (_root is not null)
         {
-            Index(_root, owner: null);
+            Index(_root);
         }
 
         _indexed = true;
     }
 
-    // owner is the element of the nearest ancestor box that has one. A
-    // generated box is a child of its element's box or of an anonymous box
-    // inside it.
-    private void Index(Box box, Element? owner)
+    private void Index(Box box)
     {
         if (box.Element is { } e && !_indexedElements.TryAdd(e, box))
         {
@@ -550,9 +594,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
             pieces.Add(box);
         }
 
-        if (box.GeneratedFor is { } pseudo && owner is not null)
+        if (box.Generated is { } pseudo)
         {
-            _indexedGenerated.TryAdd((owner, pseudo), box);
+            _indexedGenerated.TryAdd((pseudo.Origin, pseudo.Kind), box);
+        }
+        else if (box.BackdropOf is { } origin)
+        {
+            _indexedGenerated.TryAdd((origin, PseudoElement.Backdrop), box);
         }
 
         if (box is TextBox { TextNode: { } text } textBox)
@@ -562,7 +610,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         foreach (var child in box.Children)
         {
-            Index(child, box.Element ?? owner);
+            Index(child);
         }
     }
 
@@ -584,6 +632,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
     private static ViewportRect Union(List<ViewportRect> rects)
     {
+        // Preserve the size of a single fragment. Subtracting its
+        // translated edges can lose precision at larger offsets.
+        if (rects.Count == 1)
+        {
+            return rects[0];
+        }
+
         double left = double.PositiveInfinity, top = double.PositiveInfinity;
         double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
         foreach (var r in rects)
@@ -887,6 +942,20 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return new Rect(border.X + left, border.Y + top, Math.Max(0, border.Width - left - right), Math.Max(0, border.Height - top - bottom));
     }
 
+    public (bool X, bool Y) RootScrollAxes(Element element)
+    {
+        EnsureFresh("scrollIntoView");
+        for (var box = BoxByElement.GetValueOrDefault(element); box is not null; box = box.ContainingBlockBox)
+        {
+            if (box.FixedToViewport)
+            {
+                return box.AnchorLayout is { Anchor: { FixedToViewport: false } } anchor
+                    ? (anchor.FollowsX, anchor.FollowsY) : (false, false);
+            }
+        }
+        return (true, true);
+    }
+
     public bool TryGetBoundsInAncestor(Element element, Element ancestor, out ViewportRect bounds)
     {
         EnsureFresh("scrollIntoView");
@@ -1042,10 +1111,12 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         var scrollX = ControlScroll is { } scroll && ReferenceEquals(control, scroll.Control) ? scroll.ScrollX : 0;
         var map = _geometry.ToViewport(layout.Text);
+        InputTextGeometry? input = box.ScrollsInput ? InputTextGeometry.For(box, layout) : null;
         if (start == end)
         {
             var caret = layout.Lines.CaretRect(start, Starling.Dom.Editing.CaretAffinity.Downstream);
-            rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(new Rect(caret.X - scrollX, caret.Y, 0, caret.Height))));
+            var local = new Rect(caret.X - scrollX, caret.Y, 0, caret.Height);
+            rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(input?.ToPhysical(local) ?? local)));
             return;
         }
 
@@ -1063,7 +1134,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             var left = start <= first ? fragment.X : line.XOf(start);
             var right = end >= last ? fragment.X + fragment.Width : line.SelectionEndX(end);
             var local = ContentArea(layout.Text, fragment, Math.Min(left, right) - fragment.X - scrollX, Math.Abs(right - left));
-            rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(local)));
+            rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(input?.ToPhysical(local) ?? local)));
         }
     }
 
@@ -1095,10 +1166,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
         // Fragments hold the text after text-transform and white-space processing. Each fragment is
         // matched to the transformed text as caret geometry matches it, then each of its characters to
         // the source character it came from, since a full case mapping renders one source character as more.
-        var data = Starling.Layout.Inline.TextTransforms.Apply(text.Data, box.Style, _sourceIndexScratch);
+        var data = Starling.Layout.Inline.TextTransforms.ApplyToRun(text.Data, box.Style, box, false, _sourceIndexScratch);
         var cursor = 0;
         var fragments = box.Fragments;
-        var lineY = double.NaN;
+        var linePosition = double.NaN;
         var lineIndex = -1;
         var map = _geometry.ToViewport(box);
         for (var i = 0; i < fragments.Count; i++)
@@ -1119,24 +1190,26 @@ internal sealed class BoxLayoutHost : ILayoutHost
             }
 
             // CSS Text 3 §4.1.2: a space that ends a line is removed.
-            var wrapsAfter = i + 1 < fragments.Count && fragments[i + 1].Y != fragment.Y;
+            var position = fragment.Sideways ? fragment.X : fragment.Y;
+            var wrapsAfter = i + 1 < fragments.Count && (fragment.Sideways ? fragments[i + 1].X : fragments[i + 1].Y) != position;
             if (first < 0 || (wrapsAfter && string.IsNullOrWhiteSpace(fragment.Text)))
             {
                 continue;
             }
 
-            var placed = new BoxHitTester.PlacedFragment(fragment.X, fragment.Y, fragment.Width, fragment.Height, fragment.Text, fragment.Shaped);
+            var placed = LogicalFragment(fragment);
             var (left, right) = SelectionModel.SubFragmentBounds(placed, first, last);
             var rect = BoxGeometry.ToViewportRect(map.MapBounds(ContentArea(box, fragment, left, right - left)));
-            if (lineIndex >= 0 && lineY.Equals(fragment.Y))
+            if (lineIndex >= 0 && linePosition.Equals(position))
             {
                 var line = rects[lineIndex];
                 var l = Math.Min(line.Left, rect.Left);
-                rects[lineIndex] = new ViewportRect(l, line.Y, Math.Max(line.Right, rect.Right) - l, Math.Max(line.Height, rect.Height));
+                var t = Math.Min(line.Top, rect.Top);
+                rects[lineIndex] = new ViewportRect(l, t, Math.Max(line.Right, rect.Right) - l, Math.Max(line.Bottom, rect.Bottom) - t);
                 continue;
             }
 
-            lineY = fragment.Y;
+            linePosition = position;
             lineIndex = rects.Count;
             rects.Add(rect);
         }
@@ -1149,7 +1222,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // character the rect sits at its trailing edge.
     private void AddCaretRect(Text text, TextBox box, int offset, List<ViewportRect> rects)
     {
-        var data = Starling.Layout.Inline.TextTransforms.Apply(text.Data, box.Style, _sourceIndexScratch);
+        var data = Starling.Layout.Inline.TextTransforms.ApplyToRun(text.Data, box.Style, box, false, _sourceIndexScratch);
         var cursor = 0;
         var fragments = box.Fragments;
         var lastFragment = -1;
@@ -1182,16 +1255,29 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // A zero-width rect at the boundary before the fragment's code unit charOffset.
     private ViewportRect CaretRect(TextBox box, TextFragment fragment, int charOffset)
     {
-        var placed = new BoxHitTester.PlacedFragment(fragment.X, fragment.Y, fragment.Width, fragment.Height, fragment.Text, fragment.Shaped);
+        var placed = LogicalFragment(fragment);
         var local = ContentArea(box, fragment, SelectionModel.XAt(placed, charOffset), 0);
         return BoxGeometry.ToViewportRect(_geometry.ToViewport(box).MapBounds(local));
     }
 
-    // The font's content area around the fragment's baseline, or the fragment when the box has none.
-    private static Rect ContentArea(TextBox box, TextFragment fragment, double x, double width) =>
-        box.ContentAreaHeight > 0
-            ? new Rect(fragment.X + x, fragment.Y + fragment.Baseline - box.ContentAreaAscent, width, box.ContentAreaHeight)
-            : new Rect(fragment.X + x, fragment.Y, width, fragment.Height);
+    private static BoxHitTester.PlacedFragment LogicalFragment(TextFragment fragment) => fragment.Sideways
+        ? new(fragment.Y, fragment.X, fragment.Height, fragment.Width, fragment.Text, fragment.Shaped)
+        : new(fragment.X, fragment.Y, fragment.Width, fragment.Height, fragment.Text, fragment.Shaped);
+
+    // Pen coordinates stay in the shaping axis. Project the selected
+    // interval and font content area using the same rotation as the glyphs.
+    private static Rect ContentArea(TextBox box, TextFragment fragment, double x, double width)
+    {
+        var offset = box.ContentAreaHeight > 0 ? fragment.Baseline - box.ContentAreaAscent : 0;
+        var height = box.ContentAreaHeight > 0 ? box.ContentAreaHeight : fragment.Sideways ? fragment.Width : fragment.Height;
+        if (fragment.Counterclockwise)
+        {
+            return new Rect(fragment.X + offset, fragment.Y + fragment.Height - x - width, height, width);
+        }
+        return fragment.Sideways
+            ? new Rect(fragment.X + fragment.Width - offset - height, fragment.Y + x, height, width)
+            : new Rect(fragment.X + x, fragment.Y + offset, width, height);
+    }
 
     // A stale layout counts as moved geometry until a read lays it out again.
     public GeometryVersion GeometryVersion
@@ -1354,6 +1440,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public bool IsLayoutCurrent =>
         _relayout is null
         || (_laidOut
+            && _root?.NeedsAnchorLayout(_scrollState) != true
             && (_document is null || _document.LayoutInvalidationVersion == _laidOutVersion)
             && (_heldInputs is null || TryReuseLayout(_heldInputs())));
 
@@ -1439,19 +1526,50 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return true;
     }
 
+    private bool IsLabelFocusRendered(Element element)
+    {
+        EnsureFresh("label-focus");
+        return BoxByElement.TryGetValue(element, out var box)
+            && box.Style?.Get(PropertyId.Visibility) is not CssKeyword { Name: "hidden" or "collapse" };
+    }
+
     public bool TryGetBoxSizes(Element element, out BoxSizes sizes)
+        => TryGetBoxSizes(element, out sizes, out _);
+
+    public (int Width, int Height)? GetFrameViewportSize(Element frame)
+        => TryGetFrameViewport(frame, out var rect, out _)
+            ? ((int)Math.Ceiling(rect.Width), (int)Math.Ceiling(rect.Height)) : null;
+
+    internal bool TryGetFrameViewport(Element element, out Rect viewport, out FrameColorScheme scheme)
+    {
+        if (!TryGetBoxSizes(element, out var sizes, out scheme))
+        {
+            viewport = default;
+            return false;
+        }
+        viewport = new Rect(0, 0, sizes.ContentWidth, sizes.ContentHeight);
+        if (element.LocalName is "object" or "embed" && BoxByElement.TryGetValue(element, out var box) && box is ImageBox image)
+        {
+            viewport = ReplacedContent.Fit(image, viewport, image.Style);
+        }
+        return viewport.Width <= int.MaxValue && viewport.Height <= int.MaxValue;
+    }
+
+    private bool TryGetBoxSizes(Element element, out BoxSizes sizes, out FrameColorScheme scheme)
     {
         EnsureFresh("resize-observer");
         if (!BoxByElement.TryGetValue(element, out var box))
         {
             sizes = default;
+            scheme = default;
             return false;
         }
 
+        scheme = box.Style?.EmbeddedColorScheme ?? default;
         // Resize Observer 1 §3.3.1: a non-replaced inline box has an empty content
         // rect. Atomic inlines share the box kind and have a size.
         if (box.Kind == BoxKind.Inline
-            && box.Style?.Get(PropertyId.Display) is not CssKeyword { Name: "inline-block" or "inline-flex" or "inline-grid" })
+            && box.Style?.Get(PropertyId.Display) is not CssKeyword { Name: "inline-block" or "inline-flex" or "inline-grid" or "inline-grid-lanes" })
         {
             sizes = default;
             return true;
@@ -1634,6 +1752,17 @@ internal sealed class BoxLayoutHost : ILayoutHost
             {
                 clientLeft = box.Border.Left;
                 clientTop = box.Border.Top;
+                if (box.ScrollsInput)
+                {
+                    if (box.VerticalInput)
+                    {
+                        clientTop += box.Padding.Top;
+                    }
+                    else
+                    {
+                        clientLeft += box.Padding.Left;
+                    }
+                }
             }
             metrics = new ScrollMetrics(
                 ScrollLeft: s.OffsetX,
@@ -1780,12 +1909,81 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public string GetComputedProperty(Element element, string propertyName)
         => ComputedProperty(element, propertyName, includeAnimations: true);
 
+    public bool UsesDarkColorScheme(Element element)
+    {
+        EnsureComputedStyleFresh("canvas:color-scheme");
+        return _style?.Compute(element, context: null, _cascadeCache)?.UsesDarkColorScheme == true;
+    }
+
+    public double? GetLengthUnit(Element element, string unit)
+    {
+        if (!CssLengthUnitExtensions.TryParse(unit, out var parsed))
+        {
+            return null;
+        }
+        const string trigger = "canvas:length";
+        EnsureComputedStyleFresh(trigger);
+        if (_style?.Compute(element, context: null, _cascadeCache) is not { } computed)
+        {
+            return null;
+        }
+        if (MeasureContainerUnits(trigger))
+        {
+            computed = _style.Compute(element, context: null, _cascadeCache) ?? computed;
+        }
+        BoxByElement.TryGetValue(element, out var box);
+        computed = FrameStyle(element, computed, box);
+        return CssCalcResolver.ResolveToPx(new CssLength(1, parsed), computed.LengthContext);
+    }
+
+    public string GetTypedComputedProperty(Element element, string propertyName)
+        => ComputedProperty(element, propertyName, includeAnimations: true, typed: true);
+
     public string GetBaseComputedProperty(Element element, string propertyName)
         => ComputedProperty(element, propertyName, includeAnimations: false);
 
     // The relayout's box-tree build composes every element's style, which is
     // where CSS animations and transitions observe style changes.
     public void FlushStyle() => EnsureFresh("flushStyle");
+
+    private Layout.Block.IntrinsicSizeObserver? _intrinsicSizes;
+    private Layout.Position.PositionFallbackObserver? _positionFallbacks;
+    private int _intrinsicLayout = -1;
+
+    public void SnapshotIntrinsicSizes()
+    {
+        if (_document is null)
+        {
+            return;
+        }
+
+        if (_scrollSheetVersion != _document.StyleSheetVersion)
+        {
+            EnsureCascadeFresh("intrinsic-size");
+        }
+        var trackPositions = _style?.HasPositionFallbacks == true || _positionFallbacks?.HasChoices == true;
+        var trackSizes = _style?.HasIntrinsicSizeObservation == true || _intrinsicSizes?.HasSizes == true;
+        if (!trackPositions && !trackSizes)
+        {
+            return;
+        }
+
+        EnsureFresh("intrinsic-size");
+        if (_intrinsicLayout == _layoutGeneration)
+        {
+            return;
+        }
+
+        _intrinsicLayout = _layoutGeneration;
+        if (trackPositions)
+        {
+            (_positionFallbacks ??= new()).Snapshot(_style, BoxByElement, GeneratedBoxes);
+        }
+        if (trackSizes)
+        {
+            (_intrinsicSizes ??= new()).Snapshot(BoxByElement);
+        }
+    }
 
     private int _scrollSheetVersion = -1;
     private (int Layout, int Offset)? _sampledScrollInputs;
@@ -1862,7 +2060,24 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return true;
     }
 
-    private string ComputedProperty(Element element, string propertyName, bool includeAnimations)
+    private ComputedStyle FrameStyle(Element element, ComputedStyle computed, Box? box)
+    {
+        if (element.OwnerDocument is not { } document)
+        {
+            return computed;
+        }
+
+        // A cascade-only read after a selector or stylesheet change
+        // can still have boxes from a previous layout.
+        var frameBase = box?.Style is { } laidOut && StyleEngine.FontDiffers(laidOut, computed)
+            && (_document is null || (_laidOutVersion == document.LayoutInvalidationVersion && _laidOutInputs.Frame == _cascadeFrameInputs))
+            ? laidOut : computed;
+        var compositor = AnimationTimeline.For(document).Compositor;
+        var inheritance = compositor.ObserveStyle(element, computed, _cascadeCache);
+        return compositor.SampleWithParent(element, frameBase, inheritance);
+    }
+
+    private string ComputedProperty(Element element, string propertyName, bool includeAnimations, bool typed = false)
     {
         if (string.IsNullOrEmpty(propertyName))
         {
@@ -1893,6 +2108,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
             // ancestor cascades. Without the cache, getComputedStyle in a
             // hot JS loop re-walks the chain per call.
             var computed = _style.Compute(element, context: null, _cascadeCache);
+            if (MeasureContainerUnits(trigger))
+            {
+                computed = _style.Compute(element, context: null, _cascadeCache);
+            }
             if (computed is null)
             {
                 return string.Empty;
@@ -1904,17 +2123,25 @@ internal sealed class BoxLayoutHost : ILayoutHost
             // element's font-relative values; its laid-out style holds them
             // for the frame.
             var hasBox = BoxByElement.TryGetValue(element, out var box);
-            if (includeAnimations && element.OwnerDocument is { } document)
+            if (includeAnimations)
             {
-                var frameBase = hasBox && box!.Style is { } laidOut && StyleEngine.FontDiffers(laidOut, computed) ? laidOut : computed;
-                var compositor = AnimationTimeline.For(document).Compositor;
-                compositor.ObserveStyle(element, computed);
-                computed = compositor.Sample(element, frameBase);
+                computed = FrameStyle(element, computed, box);
+            }
+
+            if (includeAnimations && hasBox && box!.AnchorLayout is { } anchor && anchor.AppliesTo(propertyName))
+            {
+                computed = anchor.Style;
+            }
+
+            if (typed)
+            {
+                return UsedLineHeight(computed, propertyName, typed: true) ?? computed.GetPropertyValue(propertyName);
             }
 
             if (includeAnimations && hasBox && (UsedSize(box!, computed, propertyName)
                 ?? UsedInset(box!, computed, propertyName)
-                ?? UsedMargin(box!, computed, propertyName)) is { } used)
+                ?? UsedMargin(box!, computed, propertyName)
+                ?? box!.GridPositioningTracks?.ResolvedTrackList(computed, propertyName)) is { } used)
             {
                 return used;
             }
@@ -1985,7 +2212,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // apply to the box. They do not apply to a non-replaced inline box.
     private static string? UsedSize(Box box, ComputedStyle style, string propertyName)
     {
-        if (box.Kind is BoxKind.Inline or BoxKind.Text || !PropertyRegistry.TryGetPropertyId(propertyName, out var property)
+        if (((box.Kind == BoxKind.Text || BoxTreeBuilder.IsNonAtomicInline(box)) && box.GridPositioningTracks is null
+                && box is not MarkerBox { Position: MarkerPosition.Outside })
+            || !PropertyRegistry.TryGetPropertyId(propertyName, out var property)
             || property is not (PropertyId.Width or PropertyId.Height or PropertyId.InlineSize or PropertyId.BlockSize))
         {
             return null;
@@ -2006,7 +2235,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // does not apply to a table part other than a caption.
     private static string? UsedMargin(Box box, ComputedStyle style, string propertyName)
     {
-        if (box.Kind is BoxKind.Inline or BoxKind.Text || !PropertyRegistry.TryGetPropertyId(propertyName, out var side))
+        if (box.Kind == BoxKind.Text || BoxTreeBuilder.IsNonAtomicInline(box) || !PropertyRegistry.TryGetPropertyId(propertyName, out var side))
         {
             return null;
         }
@@ -2054,7 +2283,15 @@ internal sealed class BoxLayoutHost : ILayoutHost
         var parent = box.ContainingBlockBox;
         var horizontal = side is PropertyId.Left or PropertyId.Right;
         var extent = horizontal ? viewport.Width : viewport.Height;
-        if (style.PositionScheme == PositionScheme.Sticky)
+        if (positioned && box.AnchorLayout is { } anchor)
+        {
+            if ((horizontal ? anchor.ZeroX : anchor.ZeroY) && style.Get(side) is CssKeyword { Name: "auto" })
+            {
+                return "0px";
+            }
+            extent = horizontal ? anchor.ContainingBlock.Width : anchor.ContainingBlock.Height;
+        }
+        else if (style.PositionScheme == PositionScheme.Sticky)
         {
             var basis = Layout.Position.StickyLayout.PercentageBasis(Layout.Position.StickyLayout.ScrollContainerOf(box), viewport);
             extent = horizontal ? basis.Width : basis.Height;
@@ -2112,7 +2349,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
     // [Spec] CSSOM 9: line-height resolves to normal or to its used value. A
     // number or a percentage scales the font size.
-    private static string? UsedLineHeight(ComputedStyle style, string propertyName)
+    private static string? UsedLineHeight(ComputedStyle style, string propertyName, bool typed = false)
     {
         if (!propertyName.Equals("line-height", StringComparison.OrdinalIgnoreCase))
         {
@@ -2121,7 +2358,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         double? factor = style.Get(PropertyId.LineHeight) switch
         {
-            CssNumber number => number.Value,
+            // Percentages compute to a length. A unitless multiplier
+            // remains a number until the used value is requested.
+            CssNumber number when !typed => number.Value,
             CssPercentage percentage => percentage.Value / 100,
             _ => null,
         };
@@ -2166,6 +2405,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
     // The cascade supplies the pseudo-element style. Size queries may first need layout.
     public string GetComputedPseudoProperty(Element element, string pseudoElement, string propertyName)
+        => GetComputedPseudoProperty(element, pseudoElement, argument: null, propertyName);
+
+    public string GetComputedPseudoProperty(Element element, string pseudoElement, string? argument, string propertyName)
     {
         if (string.IsNullOrEmpty(propertyName))
         {
@@ -2174,9 +2416,17 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         var trigger = "getComputedStyle::" + pseudoElement + ":" + propertyName;
         var kind = PseudoElementHelpers.FromName(pseudoElement);
-        // The used size of a generated box needs its layout.
-        var sized = kind is PseudoElement.Before or PseudoElement.After
-            && (propertyName.Equals("width", StringComparison.OrdinalIgnoreCase) || propertyName.Equals("height", StringComparison.OrdinalIgnoreCase));
+        // Generated boxes can also be anchored or select a position fallback.
+        var sized = kind is PseudoElement.Before or PseudoElement.After or PseudoElement.Marker or PseudoElement.Backdrop
+            && PropertyRegistry.TryGetPropertyId(propertyName, out var id)
+            && id is PropertyId.Width or PropertyId.Height or PropertyId.InlineSize or PropertyId.BlockSize
+                or PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MaxWidth or PropertyId.MaxHeight
+                or PropertyId.Left or PropertyId.Right or PropertyId.Top or PropertyId.Bottom
+                or PropertyId.InsetInlineStart or PropertyId.InsetInlineEnd or PropertyId.InsetBlockStart or PropertyId.InsetBlockEnd
+                or PropertyId.MarginTop or PropertyId.MarginBottom or PropertyId.MarginLeft or PropertyId.MarginRight
+                or PropertyId.MarginInlineStart or PropertyId.MarginInlineEnd or PropertyId.MarginBlockStart or PropertyId.MarginBlockEnd
+                or PropertyId.PositionArea or PropertyId.PositionAnchor or PropertyId.AlignSelf or PropertyId.JustifySelf
+                or PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows;
         if (sized)
         {
             EnsureFresh(trigger);
@@ -2194,10 +2444,15 @@ internal sealed class BoxLayoutHost : ILayoutHost
         try
         {
             var elementStyle = _style.Compute(element, context: null, _cascadeCache);
-            var pseudo = _style.ComputePseudoElement(element, kind, elementStyle);
+            var pseudo = _style.ComputePseudoElement(element, kind, elementStyle, baseContext: null, argument);
+            if (MeasureContainerUnits(trigger))
+            {
+                elementStyle = _style.Compute(element, context: null, _cascadeCache);
+                pseudo = _style.ComputePseudoElement(element, kind, elementStyle, baseContext: null, argument);
+            }
             if (pseudo is not null && element.OwnerDocument is { } document)
             {
-                pseudo = AnimationTimeline.For(document).Compositor.SamplePseudoElement(element, kind, pseudo);
+                pseudo = AnimationTimeline.For(document).Compositor.SamplePseudoElement(element, kind, pseudo, elementStyle);
             }
 
             if (pseudo is null)
@@ -2206,14 +2461,27 @@ internal sealed class BoxLayoutHost : ILayoutHost
             }
 
             // [Spec] CSSOM 9: a pseudo-element with display: none or contents has no used size.
-            if (sized && pseudo.Get(PropertyId.Display) is not CssKeyword { Name: "none" or "contents" }
-                && GeneratedBoxes.TryGetValue((element, kind), out var box) && UsedSize(box, pseudo, propertyName) is { } size)
+            if (sized && pseudo.Get(PropertyId.Display) is not CssKeyword { Name: "none" or "contents" })
             {
-                return size;
+                var box = kind == PseudoElement.Marker && BoxByElement.TryGetValue(element, out var item)
+                    ? BoxTreeBuilder.ExistingMarker(item) : GeneratedBoxes.GetValueOrDefault((element, kind));
+                if (box?.AnchorLayout is { } layout && layout.AppliesTo(propertyName))
+                {
+                    pseudo = layout.Style;
+                }
+                if (box is not null && (UsedSize(box, pseudo, propertyName)
+                    ?? UsedInset(box, pseudo, propertyName)
+                    ?? UsedMargin(box, pseudo, propertyName)
+                    ?? box.GridPositioningTracks?.ResolvedTrackList(pseudo, propertyName)) is { } size)
+                {
+                    return size;
+                }
             }
 
+            var parentBox = elementStyle.Get(PropertyId.Display) is CssKeyword { Name: "contents" }
+                ? ParentBoxStyle(element) : elementStyle;
             return UsedLineHeight(pseudo, propertyName)
-                ?? pseudo.GetResolvedPropertyValue(propertyName, elementStyle, transformBox: null, generatesBox: elementStyle is not null && !IsInDisplayNoneSubtree(element, elementStyle));
+                ?? pseudo.GetResolvedPropertyValue(propertyName, parentBox, transformBox: null, generatesBox: !IsInDisplayNoneSubtree(element, elementStyle));
         }
         catch
         {

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
 using System.Collections.Frozen;
+using System.Runtime.InteropServices;
 using Starling.Common.Canvas;
 using Starling.Common.Image;
 using Starling.Css.Geometry;
+using Starling.Css.Values;
 using Starling.Dom;
 
 namespace Starling.Html.Canvas;
@@ -47,6 +50,30 @@ public enum CanvasFontKerning
     None,
 }
 
+public enum CanvasFontStretch
+{
+    Normal,
+    UltraCondensed,
+    ExtraCondensed,
+    Condensed,
+    SemiCondensed,
+    SemiExpanded,
+    Expanded,
+    ExtraExpanded,
+    UltraExpanded,
+}
+
+public enum CanvasFontVariantCaps
+{
+    Normal,
+    SmallCaps,
+    AllSmallCaps,
+    PetiteCaps,
+    AllPetiteCaps,
+    Unicase,
+    TitlingCaps,
+}
+
 public enum CanvasTextRendering
 {
     Auto,
@@ -58,6 +85,14 @@ public enum CanvasTextRendering
 /// <summary>HTML §4.12.5.1.1 <c>CanvasRenderingContext2DSettings</c>.</summary>
 public sealed record CanvasContextSettings(bool Alpha, bool Desynchronized, bool WillReadFrequently)
 {
+    public PredefinedColorSpace ColorSpace { get; init; }
+
+    public bool Float16 { get; init; }
+
+    public bool ExtendedToneMapping { get; init; }
+
+    internal RgbPixelFormat Format => CanvasColors.Format(ColorSpace, Float16);
+
     public static CanvasContextSettings Default { get; } = new(Alpha: true, Desynchronized: false, WillReadFrequently: false);
 }
 
@@ -71,6 +106,7 @@ public abstract class CanvasContext2D
 {
     private static readonly FrozenDictionary<string, CanvasCompositeOperation> CompositeOperations = new Dictionary<string, CanvasCompositeOperation>(StringComparer.Ordinal)
     {
+        ["clear"] = CanvasCompositeOperation.Clear,
         ["source-over"] = CanvasCompositeOperation.SourceOver,
         ["source-in"] = CanvasCompositeOperation.SourceIn,
         ["source-out"] = CanvasCompositeOperation.SourceOut,
@@ -109,7 +145,7 @@ public abstract class CanvasContext2D
     private protected CanvasContext2D(CanvasHost host, CanvasContextSettings settings, int width, int height)
     {
         Host = host;
-        Settings = settings;
+        Settings = host.Rasterizer.SupportsFormat(settings.Format) ? settings : settings with { ColorSpace = PredefinedColorSpace.Srgb, Float16 = false };
         (BitmapWidth, BitmapHeight) = (width, height);
     }
 
@@ -129,7 +165,7 @@ public abstract class CanvasContext2D
     private protected CanvasHost Host { get; }
 
     /// <summary>The bitmap's pixels, or null while it is transparent black.</summary>
-    public DecodedImage? Snapshot() => _bitmap?.Pixels?.Snapshot();
+    public DecodedImage? Snapshot() => (Settings.Alpha ? _bitmap?.Pixels : Surface)?.Snapshot();
 
     /// <summary>Encodes <paramref name="image"/> as <c>toBlob</c> and
     /// <c>convertToBlob</c> do: as JPEG or WebP when <paramref name="type"/>
@@ -280,9 +316,9 @@ public abstract class CanvasContext2D
     /// <summary>Sets the stroke style from a CSS color; a value that does not parse is ignored.</summary>
     public void SetStrokeStyle(string color)
     {
-        if (CanvasCssSyntax.TryParseColor(color, CurrentColor, out var parsed))
+        if (CanvasCssSyntax.TryParsePaintColor(color, PaintStyle, out var parsed))
         {
-            _state = _state with { StrokeStyle = new CanvasColorStyle(parsed) };
+            _state = _state with { StrokeStyle = new CanvasColorStyle(parsed, Settings.Format) };
         }
     }
 
@@ -297,9 +333,9 @@ public abstract class CanvasContext2D
     /// <summary>Sets the fill style from a CSS color; a value that does not parse is ignored.</summary>
     public void SetFillStyle(string color)
     {
-        if (CanvasCssSyntax.TryParseColor(color, CurrentColor, out var parsed))
+        if (CanvasCssSyntax.TryParsePaintColor(color, PaintStyle, out var parsed))
         {
-            _state = _state with { FillStyle = new CanvasColorStyle(parsed) };
+            _state = _state with { FillStyle = new CanvasColorStyle(parsed, Settings.Format) };
         }
     }
 
@@ -385,12 +421,12 @@ public abstract class CanvasContext2D
 
     public string ShadowColor
     {
-        get => CanvasCssSyntax.SerializeColor(_state.ShadowColor);
+        get => _state.ShadowColor.Serialized;
         set
         {
-            if (CanvasCssSyntax.TryParseColor(value, CurrentColor, out var parsed))
+            if (CanvasCssSyntax.TryParsePaintColor(value, PaintStyle, out var parsed))
             {
-                _state = _state with { ShadowColor = parsed };
+                _state = _state with { ShadowColor = new CanvasColorStyle(parsed, Settings.Format) };
             }
         }
     }
@@ -449,6 +485,7 @@ public abstract class CanvasContext2D
         {
             builder.MoveTo(x, y, _state.Transform);
             builder.LineTo(x + w, y + h, _state.Transform);
+            builder.ClosePath();
         }
         else
         {
@@ -566,13 +603,14 @@ public abstract class CanvasContext2D
     }
 
     /// <summary>New transparent pixels of |sw| by |sh|.</summary>
-    public ImageData CreateImageData(long sw, long sh, PredefinedColorSpace? colorSpace) =>
-        ImageData.Create(Math.Abs(sw), Math.Abs(sh), colorSpace ?? PredefinedColorSpace.Srgb, Host.Pixels);
+    public ImageData CreateImageData(long sw, long sh, PredefinedColorSpace? colorSpace,
+        ImageDataPixelFormat pixelFormat = ImageDataPixelFormat.RgbaUnorm8) =>
+        ImageData.Create(Math.Abs(sw), Math.Abs(sh), colorSpace ?? Settings.ColorSpace, Host.Pixels, pixelFormat);
 
     public ImageData CreateImageData(ImageData imageData)
     {
         ArgumentNullException.ThrowIfNull(imageData);
-        return ImageData.Create(imageData.Width, imageData.Height, imageData.ColorSpace, Host.Pixels);
+        return ImageData.Create(imageData.Width, imageData.Height, imageData.ColorSpace, Host.Pixels, imageData.PixelFormat);
     }
 
     /// <summary>
@@ -580,7 +618,8 @@ public abstract class CanvasContext2D
     /// transparent black. Throws <c>IndexSizeError</c> for a zero side and
     /// <c>SecurityError</c> once content from another origin was drawn.
     /// </summary>
-    public ImageData GetImageData(long sx, long sy, long sw, long sh)
+    public ImageData GetImageData(long sx, long sy, long sw, long sh, PredefinedColorSpace? colorSpace = null,
+        ImageDataPixelFormat pixelFormat = ImageDataPixelFormat.RgbaUnorm8)
     {
         if (sw == 0 || sh == 0)
         {
@@ -604,10 +643,61 @@ public abstract class CanvasContext2D
             sh = -sh;
         }
 
-        var result = ImageData.Create(sw, sh, PredefinedColorSpace.Srgb, Host.Pixels);
-        if (_bitmap?.Pixels is { } surface && sx < BitmapWidth && sy < BitmapHeight && sx + sw > 0 && sy + sh > 0)
+        var result = ImageData.Create(sw, sh, colorSpace ?? Settings.ColorSpace, Host.Pixels, pixelFormat);
+        if (sx < BitmapWidth && sy < BitmapHeight && sx + sw > 0 && sy + sh > 0)
         {
-            surface.ReadPixels((int)sx, (int)sy, (int)sw, (int)sh, result.Pixels);
+            var data = result.Pixels;
+            int left = (int)Math.Max(0, -sx);
+            int count = (int)Math.Min(sw, BitmapWidth - sx) - left;
+            int top = (int)Math.Max(0, -sy);
+            int bottom = (int)Math.Min(sh, BitmapHeight - sy);
+            if (_bitmap?.Pixels is { } surface)
+            {
+                if (Settings.Format == result.Format)
+                {
+                    surface.ReadPixels((int)sx, (int)sy, (int)sw, (int)sh, data);
+                }
+                else
+                {
+                    int input = count * Settings.Format.BytesPerPixel;
+                    int output = result.Format.BytesPerPixel;
+                    var row = ArrayPool<byte>.Shared.Rent(input);
+                    try
+                    {
+                        for (int y = top; y < bottom; y++)
+                        {
+                            surface.ReadPixels((int)sx + left, (int)sy + y, count, 1, row);
+                            int offset = (y * (int)sw + left) * output;
+                            CanvasColors.ConvertPixels(row.AsSpan(0, input), Settings.Format, data[offset..], result.Format);
+                        }
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(row);
+                    }
+                }
+            }
+            else if (!Settings.Alpha)
+            {
+                // Before the first draw, an opaque canvas is black. Pixels
+                // outside its bounds are transparent even on opaque canvases.
+                for (int y = top; y < bottom; y++)
+                {
+                    int row = (int)(y * sw + left) * 4;
+                    for (int x = 0; x < count; x++)
+                    {
+                        int alpha = row + x * 4 + 3;
+                        if (result.Format.Float16)
+                        {
+                            MemoryMarshal.Cast<byte, Half>(data)[alpha] = (Half)1;
+                        }
+                        else
+                        {
+                            data[alpha] = byte.MaxValue;
+                        }
+                    }
+                }
+            }
         }
 
         return result;
@@ -623,7 +713,8 @@ public abstract class CanvasContext2D
     {
         ArgumentNullException.ThrowIfNull(imageData);
         var pixels = imageData.Pixels;
-        if (pixels.Length < imageData.Width * imageData.Height * 4)
+        int pixelSize = imageData.Format.BytesPerPixel;
+        if (pixels.Length < imageData.Width * imageData.Height * pixelSize)
         {
             throw DomException.Create("InvalidStateError", "The image data's buffer is detached.");
         }
@@ -667,9 +758,31 @@ public abstract class CanvasContext2D
 
         var sourceX = left - dx;
         var sourceY = top - dy;
-        var stride = imageData.Width * 4;
-        surface.WritePixels((int)left, (int)top, (int)(right - left), (int)(bottom - top),
-            pixels[(int)((sourceY * imageData.Width + sourceX) * 4)..], stride);
+        var stride = imageData.Width * pixelSize;
+        int width = (int)(right - left);
+        var start = pixels[(int)((sourceY * imageData.Width + sourceX) * pixelSize)..];
+        if (imageData.Format == Settings.Format)
+        {
+            surface.WritePixels((int)left, (int)top, width, (int)(bottom - top), start, stride);
+        }
+        else
+        {
+            int output = width * Settings.Format.BytesPerPixel;
+            var row = ArrayPool<byte>.Shared.Rent(output);
+            try
+            {
+                for (int y = 0; y < bottom - top; y++)
+                {
+                    CanvasColors.ConvertPixels(start.Slice(y * stride, width * pixelSize), imageData.Format, row, Settings.Format);
+                    surface.WritePixels((int)left, (int)top + y, width, 1, row, output);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(row);
+            }
+        }
+
         Changed();
     }
 
@@ -770,6 +883,36 @@ public abstract class CanvasContext2D
         set => _state = _state with { Direction = value };
     }
 
+    public string Lang
+    {
+        get => _state.Lang;
+        set => _state = _state with { Lang = value };
+    }
+
+    public CanvasFontStretch FontStretch
+    {
+        get => _state.Font.Stretch;
+        set => _state = _state with { Font = _state.Font.WithStyles(value, FontVariantCaps) };
+    }
+
+    public CanvasFontVariantCaps FontVariantCaps
+    {
+        get => _state.Font.Variant;
+        set => _state = _state with { Font = _state.Font.WithStyles(FontStretch, value) };
+    }
+
+    public string WordSpacing
+    {
+        get => _state.WordSpacing.Serialized;
+        set
+        {
+            if (CanvasCssSyntax.ParseSpacing(value, _state.Font.Font.SizePx) is { } spacing)
+            {
+                _state = _state with { WordSpacing = spacing };
+            }
+        }
+    }
+
     public string LetterSpacing
     {
         get => _state.LetterSpacing.Serialized;
@@ -829,7 +972,7 @@ public abstract class CanvasContext2D
         {
             if (_bitmap is null && CanvasSources.IsDrawableSize(BitmapWidth, BitmapHeight))
             {
-                _bitmap = Host.Pixels.TryLease(SurfaceBytes, () => Host.Rasterizer.CreateSurface(BitmapWidth, BitmapHeight, opaque: !Settings.Alpha));
+                _bitmap = Host.Pixels.TryLease(SurfaceBytes, () => Host.Rasterizer.CreateSurface(BitmapWidth, BitmapHeight, opaque: !Settings.Alpha, Settings.Format));
             }
 
             return _bitmap?.Pixels;
@@ -837,7 +980,7 @@ public abstract class CanvasContext2D
     }
 
     // A surface holds its pixels and one snapshot of them.
-    private long SurfaceBytes => 2L * BitmapWidth * BitmapHeight * 4;
+    private long SurfaceBytes => (long)BitmapWidth * BitmapHeight * (Settings.Format.BytesPerPixel + 4);
 
     // HTML §4.12.5.4: a new bitmap starts origin-clean. The drawing state may
     // outlive the bitmap, so Paint taints again when a kept pattern is used.
@@ -857,7 +1000,7 @@ public abstract class CanvasContext2D
             Taint(pattern.OriginClean);
         }
 
-        return style.ToPaint();
+        return style.ToPaint(Settings.Format);
     }
 
     private void ResetState()
@@ -919,7 +1062,7 @@ public abstract class CanvasContext2D
     private CanvasDrawState DrawState() => new(_state.Transform, _state.GlobalAlpha, _state.Composite)
     {
         Filter = ResolveFilter(),
-        Shadow = new CanvasShadow(_state.ShadowColor, _state.ShadowOffsetX, _state.ShadowOffsetY, _state.ShadowBlur),
+        Shadow = new CanvasShadow(_state.ShadowColor.Color, _state.ShadowOffsetX, _state.ShadowOffsetY, _state.ShadowBlur),
         Clip = _state.Clip,
         ImageFilter = _state.ImageSmoothingEnabled ? CanvasImageFilter.Smooth : CanvasImageFilter.Nearest,
     };
@@ -941,17 +1084,24 @@ public abstract class CanvasContext2D
     // a canvas without a computed style.
     private protected virtual CanvasElementStyle? ElementStyle() => null;
 
-    private CanvasColor CurrentColor() => ElementStyle()?.Color ?? CanvasColor.Black;
+    private (CssColor Current, bool Dark, CssResolutionContext? Lengths) PaintStyle()
+        => CanvasCssSyntax.ColorContext(ElementStyle());
+
+    private protected virtual double? LengthUnit(string unit) => null;
 
     private CanvasFontBase FontBase() => ElementStyle() is { } style
-        ? new CanvasFontBase(style.FontSizePx, style.RootFontSizePx)
+        ? new CanvasFontBase(style.FontSizePx, style.RootFontSizePx) { Weight = style.FontWeight, UnitSize = LengthUnit }
         : CanvasFontBase.Default;
+
+    private protected abstract string InheritedLanguage { get; }
+
+    private protected virtual bool InheritedRightToLeft => ElementStyle()?.RightToLeft ?? false;
 
     private bool RightToLeft() => _state.Direction switch
     {
         CanvasDirection.Rtl => true,
         CanvasDirection.Ltr => false,
-        _ => ElementStyle()?.RightToLeft ?? false,
+        _ => InheritedRightToLeft,
     };
 
     private CanvasImage? ResolveImage(CanvasSource image) => CanvasSources.Resolve(image, Host);
@@ -966,7 +1116,7 @@ public abstract class CanvasContext2D
         var image = source.Image switch
         {
             VectorImage vector => RasterizeFor(vector, ref from, to),
-            var raster => (DecodedImage)raster,
+            var raster => raster.PixelsAtConcreteSize(BitmapWidth, BitmapHeight),
         };
         if (CanvasSources.Clip(image, from, to) is not var (clippedFrom, clippedTo))
         {
@@ -1013,19 +1163,40 @@ public abstract class CanvasContext2D
     // HTML §4.12.5.1.10 "text preparation": ASCII whitespace becomes spaces.
     private PreparedText PrepareText(string text)
     {
-        var chars = text.ToCharArray();
-        for (var i = 0; i < chars.Length; i++)
+        if (text.AsSpan().ContainsAny("\t\n\f\r"))
         {
-            if (chars[i] is '\t' or '\n' or '\f' or '\r')
+            text = string.Create(text.Length, text, static (dst, src) =>
             {
-                chars[i] = ' ';
-            }
+                for (var i = 0; i < src.Length; i++)
+                {
+                    dst[i] = src[i] is '\t' or '\n' or '\f' or '\r' ? ' ' : src[i];
+                }
+            });
         }
 
-        var rightToLeft = RightToLeft();
-        var options = new CanvasTextOptions(rightToLeft, _state.LetterSpacing.Pixels, WordSpacing: 0,
-            Kerning: _state.FontKerning != CanvasFontKerning.None);
-        return new PreparedText(new string(chars), _state.Font.Font, options);
+        var font = _state.Font;
+        var letterSpacing = Spacing(_state.LetterSpacing, font.Font.SizePx);
+        var wordSpacing = Spacing(_state.WordSpacing, font.Font.SizePx);
+        var options = new CanvasTextOptions(RightToLeft(), letterSpacing, wordSpacing, _state.FontKerning != CanvasFontKerning.None)
+        {
+            VariantCaps = font.VariantKeyword,
+            Language = _state.Lang == "inherit" ? InheritedLanguage : _state.Lang,
+        };
+        return new PreparedText(text, font.Font, options);
+    }
+
+    private double Spacing(CanvasSpacingValue spacing, double fontSize)
+    {
+        if (spacing.Relative is not { } length)
+        {
+            return spacing.Pixels;
+        }
+        if (length.Unit is not (CssLengthUnit.Em or CssLengthUnit.Ex or CssLengthUnit.Ch or CssLengthUnit.Cap
+            or CssLengthUnit.Ic or CssLengthUnit.Lh) && LengthUnit(length.Unit.ToCssText()) is { } size)
+        {
+            return length.Value * size;
+        }
+        return spacing.Resolve(fontSize);
     }
 
     private CanvasTextMeasure Measure(PreparedText text) => text.Font.SizePx > 0
@@ -1146,7 +1317,7 @@ public abstract class CanvasContext2D
 
         public double ShadowBlur { get; init; }
 
-        public CanvasColor ShadowColor { get; init; } = CanvasColor.TransparentBlack;
+        public CanvasColorStyle ShadowColor { get; init; } = new(CanvasColor.TransparentBlack);
 
         public CanvasFilter? Filter { get; init; }
 
@@ -1157,6 +1328,10 @@ public abstract class CanvasContext2D
         public CanvasTextBaseline TextBaseline { get; init; } = CanvasTextBaseline.Alphabetic;
 
         public CanvasDirection Direction { get; init; } = CanvasDirection.Inherit;
+
+        public string Lang { get; init; } = "inherit";
+
+        public CanvasSpacingValue WordSpacing { get; init; } = CanvasSpacingValue.Zero;
 
         public CanvasSpacingValue LetterSpacing { get; init; } = CanvasSpacingValue.Zero;
 

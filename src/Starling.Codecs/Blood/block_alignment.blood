@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Box Alignment 3 §§4, 5.1.1. A block container has a single
+// alignment subject. Distributed values use their positional fallback.
+// Overflow is safe by default. The flags follow BlockAlignment.Options.
+@export("starling_block_alignment")
+pub fn block_alignment(position: [u16], flags: i32, mut sizes: [f64]) -> i32 {
+    if position.len() == 0 || sizes.len() < 2 || flags < 0 || flags > 15 || (flags & 3) == 3 {
+        return 2
+    }
+    let free = sizes[0] - sizes[1]
+    if !std.f64.is_finite(free) {
+        return 2
+    }
+    let offset = 0.0
+    let unsafe_position = false
+    if starling_ascii_keyword(position, "center") {
+        offset = free / 2.0
+        unsafe_position = (flags & 2) != 0
+    } else if starling_ascii_keyword(position, "end") || starling_ascii_keyword(position, "flow-end") || starling_ascii_keyword(position, "flex-end") {
+        offset = free
+        unsafe_position = (flags & 2) != 0
+    } else if starling_ascii_keyword(position, "space-around") || starling_ascii_keyword(position, "space-evenly") {
+        offset = free / 2.0
+    } else if starling_ascii_keyword(position, "baseline") {
+        if (flags & 4) != 0 {
+            offset = free
+        }
+    } else if starling_ascii_keyword(position, "normal") {
+        if (flags & 8) != 0 {
+            offset = free / 2.0
+        }
+    } else if !starling_ascii_keyword(position, "start") && !starling_ascii_keyword(position, "flow-start") && !starling_ascii_keyword(position, "flex-start") && !starling_ascii_keyword(position, "space-between") && !starling_ascii_keyword(position, "stretch") {
+        return 2
+    }
+    if offset < 0.0 && !unsafe_position {
+        offset = 0.0
+    }
+    sizes[0] = offset
+    1
+}
+
+// CSS Position 3 §4.1. Each two-bit field is specified (0), fit content
+// (1), normal stretch (2) or explicit stretch (3). Bit 4 is vertical.
+// Input: preferred sizes, stretch sizes, ratio and the two edge sums.
+// The edge sums apply to a preferred ratio on the border box.
+@export("starling_absolute_size")
+pub fn absolute_size(flags: i32, mut sizes: [f64]) -> i32 {
+    if flags < 0 || flags > 31 || sizes.len() < 7 {
+        return 2
+    }
+    let i: u64 = 0
+    while i < 7 {
+        if !std.f64.is_finite(sizes[i]) || sizes[i] < 0.0 {
+            return 2
+        }
+        i = i + 1
+    }
+    let ratio = sizes[4]
+    if ratio == 0.0 {
+        return 2
+    }
+    let x = flags & 3
+    let y = (flags & 12) / 4
+    let width = sizes[0]
+    let height = sizes[1]
+    if x >= 2 {
+        width = sizes[2]
+    }
+    if y >= 2 {
+        height = sizes[3]
+    }
+    let x_fixed = x == 0 || x == 3
+    let y_fixed = y == 0 || y == 3
+    if !x_fixed || !y_fixed {
+        if x_fixed || (!y_fixed && (x > y || (x == y && (flags & 16) == 0))) {
+            height = std.f64.max(0.0, (width + sizes[5]) / ratio - sizes[6])
+        } else {
+            width = std.f64.max(0.0, (height + sizes[6]) * ratio - sizes[5])
+        }
+    }
+    if !std.f64.is_finite(width) || !std.f64.is_finite(height) {
+        return 2
+    }
+    sizes[0] = width
+    sizes[1] = height
+    1
+}
+
+// Position relative to the low physical edge. A negative fraction
+// indicates an unsupported keyword. Self-relative alignment uses the
+// item's parallel axis even when the writing modes are orthogonal.
+fn box_alignment_fraction(position: [u16], flags: i32, absolute: bool) -> f64 {
+    let parent_end = (flags & 1) != 0
+    let self_end = (flags & 2) != 0
+    let line_left = (flags & 16) != 0
+    let high = false
+    if starling_ascii_keyword(position, "center") {
+        return 0.5
+    } else if starling_ascii_keyword(position, "start") || starling_ascii_keyword(position, "flow-start") || starling_ascii_keyword(position, "flex-start") {
+        high = parent_end
+    } else if starling_ascii_keyword(position, "end") || starling_ascii_keyword(position, "flow-end") || starling_ascii_keyword(position, "flex-end") {
+        high = !parent_end
+    } else if starling_ascii_keyword(position, "self-start") {
+        high = self_end
+    } else if starling_ascii_keyword(position, "self-end") {
+        high = !self_end
+    } else if starling_ascii_keyword(position, "left") {
+        high = line_left
+    } else if starling_ascii_keyword(position, "right") {
+        high = !line_left
+    } else if starling_ascii_keyword(position, "stretch") || starling_ascii_keyword(position, "baseline") {
+        high = self_end
+        if absolute {
+            high = parent_end
+        }
+        if (flags & 8) != 0 && starling_ascii_keyword(position, "baseline") {
+            high = !high
+        }
+    } else {
+        return -1.0
+    }
+    if high {
+        return 1.0
+    }
+    0.0
+}
+
+// CSS Align 3 §6.1.1. sizes holds available space and margin-box size.
+@export("starling_block_justification")
+pub fn block_justification(position: [u16], flags: i32, mut sizes: [f64]) -> i32 {
+    if position.len() == 0 || sizes.len() < 2 || flags < 0 || flags > 31 {
+        return 2
+    }
+    let free = sizes[0] - sizes[1]
+    let fraction = box_alignment_fraction(position, flags, false)
+    if !std.f64.is_finite(free) || fraction < 0.0 {
+        return 2
+    }
+    if free < 0.0 && ((flags & 4) != 0 || starling_ascii_keyword(position, "stretch") || starling_ascii_keyword(position, "baseline")) {
+        fraction = 0.0
+        if (flags & 1) != 0 {
+            fraction = 1.0
+        }
+    }
+    sizes[0] = fraction * free
+    1
+}
+
+// CSS Position 3 §§3.5.1–3.5.3. Both insets are automatic.
+// Input: static rectangle start and extent, containing start and extent.
+// Output: aligned edge, alignment fraction, available size before margins.
+@export("starling_static_alignment")
+pub fn static_alignment(position: [u16], flags: i32, mut sizes: [f64]) -> i32 {
+    if position.len() == 0 || sizes.len() < 4 || flags < 0 || flags > 31 || sizes[1] < 0.0 || sizes[3] < 0.0 {
+        return 2
+    }
+    let fraction = box_alignment_fraction(position, flags, true)
+    if fraction < 0.0 {
+        return 2
+    }
+    let anchor = sizes[0] + fraction * sizes[1]
+    let start = anchor - sizes[2]
+    let end = sizes[3] - start
+    if !std.f64.is_finite(anchor) || !std.f64.is_finite(start) || !std.f64.is_finite(end) {
+        return 2
+    }
+    let available = end
+    if fraction == 1.0 {
+        available = start
+    } else if fraction == 0.5 {
+        available = 2.0 * std.f64.abs(std.f64.min(start, end))
+    }
+    if !std.f64.is_finite(available) {
+        return 2
+    }
+    sizes[0] = anchor
+    sizes[1] = fraction
+    sizes[2] = std.f64.max(0.0, available)
+    1
+}
+
+// CSS Position 3 §§3.5, 4.3 and CSS Align 3 §4.4.1.2.
+// Input: padding-box extent, low and high insets, margin-box size.
+// Output: the margin-box coordinate in the padding box, in slot zero.
+@export("starling_absolute_alignment")
+pub fn absolute_alignment(position: [u16], flags: i32, mut sizes: [f64]) -> i32 {
+    if position.len() == 0 || sizes.len() < 4 || flags < 0 || flags > 127 {
+        return 2
+    }
+    let fraction = box_alignment_fraction(position, flags, true)
+    let extent = sizes[0]
+    let low = sizes[1]
+    let high = extent - sizes[2]
+    let used = sizes[3]
+    if fraction < 0.0 || extent < 0.0 || !std.f64.is_finite(extent) || !std.f64.is_finite(low) || !std.f64.is_finite(high) || !std.f64.is_finite(used) {
+        return 2
+    }
+
+    let reversed = (flags & 1) != 0
+    if high < low {
+        if reversed {
+            low = high
+        } else {
+            high = low
+        }
+    }
+    let free = high - low - used
+    let offset = low + fraction * free
+    // When an anchor is available, keep the margin box as close as
+    // possible to its center within the inset-modified bounds.
+    if (flags & 64) != 0 {
+        if sizes.len() < 5 || !std.f64.is_finite(sizes[4]) { return 2 }
+        let far = high - used
+        offset = std.f64.clamp(sizes[4] - used / 2.0, std.f64.min(low, far), std.f64.max(low, far))
+    }
+    if !std.f64.is_finite(offset) {
+        return 2
+    }
+    // The overflow limit includes the original box. In a scroll
+    // container only the unreachable side of the range is bounded.
+    if free < 0.0 && (flags & 4) == 0 {
+        let first = std.f64.min(0.0, low)
+        let last = std.f64.max(extent, high) - used
+        if (flags & 32) != 0 {
+            if reversed {
+                offset = std.f64.min(offset, last)
+            } else {
+                offset = std.f64.max(offset, first)
+            }
+        } else if last >= first {
+            offset = std.f64.clamp(offset, first, last)
+        } else if reversed {
+            offset = last
+        } else {
+            offset = first
+        }
+    }
+    if !std.f64.is_finite(offset) {
+        return 2
+    }
+    sizes[0] = offset
+    1
+}

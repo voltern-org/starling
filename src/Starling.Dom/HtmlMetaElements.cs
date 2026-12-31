@@ -5,6 +5,19 @@ namespace Starling.Dom;
 /// which the host that navigates the document handles, and the document's "will declaratively refresh" flag.</summary>
 public static class HtmlMetaElements
 {
+    // HTML §4.2.5.1. A shadow tree does not contribute page metadata.
+    internal static bool IsColorScheme(Node node)
+        => node is Element { Namespace: Element.HtmlNamespace, LocalName: "meta" } meta
+            && string.Equals(meta.GetAttribute("name"), "color-scheme", StringComparison.OrdinalIgnoreCase)
+            && meta.GetRootNode(default) is Document;
+
+    internal static bool ChangesColorScheme(Element meta, string attribute, string? previous)
+        => meta is { Namespace: Element.HtmlNamespace, LocalName: "meta", IsConnected: true }
+            && attribute is "name" or "content"
+            && (IsColorScheme(meta) || attribute == "name"
+                && string.Equals(previous, "color-scheme", StringComparison.OrdinalIgnoreCase)
+                && meta.GetRootNode(default) is Document);
+
     /// <summary>Runs <paramref name="refreshInserted"/> when a refresh meta element with a non-empty <c>content</c>
     /// becomes connected to <paramref name="document"/>, replacing any earlier handler. Null stops it.</summary>
     public static void AttachRefreshSteps(Document document, Action<Element>? refreshInserted)

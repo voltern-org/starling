@@ -65,7 +65,22 @@ internal static class HostParser
             return Result.Ok(OpaqueHostString(input));
         }
 
-        var domain = Percent.Decode(input);
+        var result = DomainToAscii(Percent.Decode(input));
+        if (result.Host is not { } decoded)
+        {
+            return result;
+        }
+
+        // URL §3.5 step 9. Only the host parser interprets numeric domain endings as IPv4.
+        if (TryParseIPv4(decoded, out var ipv4))
+        {
+            return Result.Ok(ipv4);
+        }
+        return EndsInANumber(decoded) ? Result.Fail(Error.IPv4NumberInvalid) : result;
+    }
+
+    internal static Result DomainToAscii(string domain)
+    {
         // URL §3.3 tests the entire domain before mapping. Only an originally
         // ASCII domain bypasses Punycode validation in non-strict parsing.
         var ascii = Ascii.IsValid(domain);
@@ -100,17 +115,7 @@ internal static class HostParser
             }
         }
 
-        // Attempt IPv4 numeric parse — spec is in §4.6 IPv4 parser. If the
-        // input matches the IPv4 grammar, the result is canonicalized
-        // (e.g. "0x7F.1" → "127.0.0.1"). For inputs that don't match, the
-        // domain string is returned as-is.
-        if (TryParseIPv4(decoded, out var ipv4))
-        {
-            return Result.Ok(ipv4);
-        }
-
-        // §4.5 step 9: a domain that ends in a number must be an IPv4 address.
-        return EndsInANumber(decoded) ? Result.Fail(Error.IPv4NumberInvalid) : Result.Ok(decoded);
+        return Result.Ok(decoded);
     }
 
     // URL §3.5 IPv6 parser.

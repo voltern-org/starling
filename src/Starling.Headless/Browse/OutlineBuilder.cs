@@ -75,7 +75,7 @@ internal static class OutlineBuilder
         AccessibilityRole.Heading => new RowKind.Heading(Math.Clamp(node.HeadingLevel, 1, 6)),
         AccessibilityRole.Link => RowKind.Link.Instance,
         AccessibilityRole.Button => RowKind.Button.Instance,
-        AccessibilityRole.CheckBox or AccessibilityRole.RadioButton => new RowKind.Toggle(node.Checked),
+        AccessibilityRole.CheckBox or AccessibilityRole.Switch or AccessibilityRole.RadioButton => new RowKind.Toggle(node.Checked),
         // Only real text controls hold a value the driver can set; a <select> or an
         // ARIA textbox on a <div> has no text to replace.
         AccessibilityRole.TextField or AccessibilityRole.ComboBox

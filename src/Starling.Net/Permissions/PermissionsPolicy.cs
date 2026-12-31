@@ -76,6 +76,11 @@ public sealed class PolicyDirective
     /// <param name="containerOrigin">The origin <c>'self'</c> names: the origin of the frame's node document.</param>
     /// <param name="targetOrigin">The origin <c>'src'</c> and an empty allowlist name: the frame's declared origin.</param>
     public static PolicyDirective Parse(string value, Origin containerOrigin, Origin targetOrigin)
+        => Parse(value, containerOrigin, targetOrigin, allowFullscreen: false);
+
+    /// <summary>Permissions Policy §9.4. The legacy allowfullscreen attribute delegates
+    /// to all origins only in the absence of an explicit fullscreen directive.</summary>
+    public static PolicyDirective Parse(string value, Origin containerOrigin, Origin targetOrigin, bool allowFullscreen)
     {
         ArgumentNullException.ThrowIfNull(value);
         ArgumentNullException.ThrowIfNull(containerOrigin);
@@ -98,6 +103,10 @@ public sealed class PolicyDirective
             declarations.Add(new(feature, ParseTargets(tokens.AsSpan(1), containerOrigin, targetOrigin)));
         }
 
+        if (allowFullscreen && Find(declarations, PolicyControlledFeature.Fullscreen) is null)
+        {
+            declarations.Add(new(PolicyControlledFeature.Fullscreen, PermissionsAllowlist.All.Instance));
+        }
         return new(declarations.ToImmutable());
     }
 
@@ -306,13 +315,14 @@ public sealed class PermissionsPolicy
             return false;
         }
 
-        return _declared.AllowlistFor(feature) is { } allowlist ? allowlist.Matches(origin) : origin == Origin;
+        return _declared.AllowlistFor(feature) is { } allowlist
+            ? allowlist.Matches(origin)
+            : PolicyControlledFeatures.DefaultsToAll(feature) || origin == Origin;
     }
 
     /// <summary>§7.2 <c>getAllowlistForFeature()</c> for <see cref="Origin"/>: empty when the
     /// feature is not allowed, <c>*</c>, or the origins and source expressions of the
-    /// allowlist. Without a declared allowlist, the default allowlist <c>'self'</c> gives
-    /// <see cref="Origin"/>.</summary>
+    /// allowlist. Without a declaration, the feature's default allowlist applies.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="feature"/> is not supported.</exception>
     public ImmutableArray<string> AllowlistFor(PolicyControlledFeature feature)
     {
@@ -324,7 +334,7 @@ public sealed class PermissionsPolicy
         switch (_declared.AllowlistFor(feature))
         {
             case null:
-                return [Origin.Serialize()];
+                return [PolicyControlledFeatures.DefaultsToAll(feature) ? "*" : Origin.Serialize()];
             case PermissionsAllowlist.Listed listed:
                 var result = ImmutableArray.CreateBuilder<string>();
                 if (listed.SelfOrigin is { } self)
@@ -370,12 +380,11 @@ public sealed class PermissionsPolicy
             return allowlist.Matches(origin);
         }
 
-        // Every supported feature has the default allowlist 'self'.
-        return origin == parent.Origin;
+        return PolicyControlledFeatures.DefaultsToAll(feature) || origin == parent.Origin;
     }
 
     private static uint Bit(PolicyControlledFeature feature) =>
-        feature is > PolicyControlledFeature.Unknown and <= PolicyControlledFeature.FocusWithoutUserActivation
+        feature is > PolicyControlledFeature.Unknown and <= PolicyControlledFeature.Fullscreen
             ? 1u << (int)feature
             : throw new ArgumentOutOfRangeException(nameof(feature), feature, "The feature is not supported.");
 }

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §4.10.7. Multiple selects keep cloned options until the list changes.
+// An option's post-connection steps flush queued work only in single selects.
+@export("starling_html_select_update")
+pub fn html_select_update(operation: i32, flags: i32) -> i32 {
+    if operation < 0 || operation > 4 || flags < 0 || flags > 15 {
+        return -1
+    }
+    let targets = (flags & 1) != 0
+    let multiple = (flags & 2) != 0
+    let parsing = (flags & 4) != 0
+    let pending = (flags & 8) != 0
+    let skip = 0i32
+    let schedule = 1i32
+    let replace_single = 2i32
+    let clone_options = 3i32
+    let sync_selection = 4i32
+    let cancel = 5i32
+
+    if operation == 0 {
+        if !targets || pending || (multiple && parsing) {
+            return skip
+        }
+        return schedule
+    }
+    if operation == 1 || operation == 2 {
+        if !pending || (operation == 2 && multiple) {
+            return skip
+        }
+        if !targets || (multiple && parsing) {
+            return cancel
+        }
+    }
+    if operation == 3 && multiple {
+        if !targets {
+            return skip
+        }
+        return sync_selection
+    }
+    if multiple && parsing {
+        return skip
+    }
+    if !targets {
+        return cancel
+    }
+    if multiple {
+        return clone_options
+    }
+    replace_single
+}

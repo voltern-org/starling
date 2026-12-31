@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Bindings;
 using Starling.Codecs;
 using Starling.Common.Image;
 using Starling.Css.Media;
@@ -56,9 +57,11 @@ internal sealed partial class ImageFetcher
         Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> sheets, bool honorLazy, Action? workQueued)
     {
         _live = new LiveImages(this, document, context, sheets, honorLazy, workQueued);
-        HtmlImageElements.Attach(document, _live.Schedule);
+        HtmlImageElements.Attach(document, _live.Schedule, _live.ResetAutoSizes,
+            static (before, after) => ReferrerState(before) == ReferrerState(after));
+        HtmlEmbeddedImages.Attach(document, DecodeEmbeddedImage);
         _live.Media = new LiveMedia(this, document, workQueued);
-        foreach (var image in document.ElementsByTagName("img"))
+        foreach (var image in HtmlImageElements.SourcesIn(document))
         {
             HtmlImageElements.RequestUpdate(image);
         }
@@ -71,12 +74,15 @@ internal sealed partial class ImageFetcher
         return _live;
     }
 
+    private static Net.Fetch.ReferrerPolicy ReferrerState(string? raw) =>
+        Net.Fetch.FetchKeywords.TryParsePolicyHeader(raw, out var value) ? value : Net.Fetch.ReferrerPolicy.Unset;
+
     /// <summary>
     /// The image loads of one document: schedules updates from relevant
     /// mutations, starts fetches, and completes them on the thread that runs
     /// script. DOM hooks only queue work; <see cref="Pump"/> does it.
     /// </summary>
-    internal sealed class LiveImages
+    internal sealed partial class LiveImages
     {
         private const double LazyMarginPx = 1250;
 
@@ -89,6 +95,10 @@ internal sealed partial class ImageFetcher
         private readonly Action? _workQueued;
         private readonly List<(string Raw, Task<FetchedImage?> Fetch)> _cssInFlight = [];
         private readonly ImageEnvironment _environment;
+        internal ILayoutHost? Layout { private get; set; }
+        internal bool HasResponsiveImages { get; private set; }
+        internal Action? RefreshViewport { private get; set; }
+        private Queue<(Element Image, int Generation)>? _selectionErrors;
         private readonly Queue<Element> _scheduled = new();
         private readonly HashSet<Element> _scheduledSet = new(ReferenceEqualityComparer.Instance);
         private readonly List<(ImageRequest Request, Task<FetchedImage?> Fetch, double Density)> _inFlight = [];
@@ -115,13 +125,15 @@ internal sealed partial class ImageFetcher
             _environment = new ImageEnvironment(SelectSource, ResolveUrl);
         }
 
-        public bool ImagesDelayLoad => _scheduled.Count > 0
+        private bool HasSelections => _scheduledSet.Count > 0 || _selectionErrors is { Count: > 0 };
+
+        public bool ImagesDelayLoad => HasSelections
             || _inFlight.Exists(static load => HtmlImageElements.IsActive(load.Request) && !IsLazy(load.Request.Element));
 
         /// <summary>True while an update waits to run or a fetch that holds the
         /// load event is in flight. Deferred lazy images do not count.</summary>
         public bool HasPendingWork => !_detached
-            && (_scheduled.Count > 0 || _inFlight.Count > 0 || _cssInFlight.Count > 0 || !_owner._missedCssUrls.IsEmpty
+            && (HasSelections || HasAutoSizeChanges || _inFlight.Count > 0 || _cssInFlight.Count > 0 || !_owner._missedCssUrls.IsEmpty
                 || Media is { HasPendingWork: true } || _owner._frames is { HasPendingWork: true });
 
         /// <summary>True while a media fetch of the document or a frame's document still streams to an element
@@ -132,15 +144,49 @@ internal sealed partial class ImageFetcher
 
         /// <summary>True when the next <see cref="Pump"/> would start a load: an update waits to run, or a paint
         /// found a CSS image it has not fetched.</summary>
-        public bool HasLoadsToStart => !_detached && (_scheduled.Count > 0 || !_owner._missedCssUrls.IsEmpty || Media is { HasWorkToStart: true }
+        public bool HasLoadsToStart => !_detached && (HasSelections || HasAutoSizeChanges || !_owner._missedCssUrls.IsEmpty || Media is { HasWorkToStart: true }
             || _owner._frames is { HasLoadsToStart: true });
 
         public void Schedule(Element image)
         {
-            if (!_detached && _scheduledSet.Add(image))
+            if (_detached)
+            {
+                return;
+            }
+            HasResponsiveImages |= HtmlImageElements.UsesSrcsetOrPicture(image);
+            if (_scheduledSet.Add(image))
             {
                 _scheduled.Enqueue(image);
             }
+            if (_document.QueueDomMicrotask is { } queue)
+            {
+                ScheduleAtStableState(image, queue);
+            }
+        }
+
+        // Each relevant mutation waits for a stable state. An intervening
+        // mutation supersedes it, even between two queued script callbacks.
+        private void ScheduleAtStableState(Element image, Action<Action> queue)
+        {
+            var generation = HtmlImageElements.UpdateGeneration(image);
+            queue(() =>
+            {
+                if (_detached || generation != HtmlImageElements.UpdateGeneration(image)
+                    || !_scheduledSet.Remove(image))
+                {
+                    return;
+                }
+                if (_scheduledSet.Count == 0)
+                {
+                    _scheduled.Clear();
+                }
+                else if (_scheduled.TryPeek(out var first) && ReferenceEquals(first, image))
+                {
+                    _scheduled.Dequeue();
+                }
+                RefreshViewport?.Invoke();
+                SelectSourceForUpdate(image, fire: null);
+            });
         }
 
         /// <summary>
@@ -180,6 +226,8 @@ internal sealed partial class ImageFetcher
 
                 if (HtmlImageElements.Finish(request, loaded) is { } type)
                 {
+                    // The layout can change while this image is fetching.
+                    _autoSizeVersion = -1;
                     // No box shows an image outside the document. Inserting it later builds its box from its
                     // current state.
                     if (request.Element.IsConnected)
@@ -195,14 +243,23 @@ internal sealed partial class ImageFetcher
                 changed |= RunScheduled(fire);
             }
 
+            // Reselection belongs to a rendering update. Even a cached result
+            // must give resize observers a turn before it can fire load.
+            if (!changed && HasAutoSizeChanges)
+            {
+                _awaitingResize = true;
+                HtmlImageElements.RefreshAfterResize(_document, _refreshAutoSizes ??= RefreshAutoSizes);
+            }
             return changed;
         }
 
-        /// <summary>The viewport, device scale or media changed: each image whose
-        /// <c>srcset</c> or <c>&lt;picture&gt;</c> now selects another source fetches it.</summary>
         /// <summary>Device pixels per CSS px of the page's display.</summary>
         public double DeviceScale => _context.DeviceScale;
 
+        public double InitialFontSize => _context.FontSize;
+
+        /// <summary>The viewport, device scale or media changed: each image whose
+        /// <c>srcset</c> or <c>&lt;picture&gt;</c> now selects another source fetches it.</summary>
         public void EnvironmentChanged(ImageSourceContext context)
         {
             if (_detached)
@@ -221,9 +278,10 @@ internal sealed partial class ImageFetcher
                 }
             }
 
-            foreach (var image in _document.ElementsByTagName("img"))
+            foreach (var node in _document.ShadowIncludingDescendants())
             {
-                if (HtmlImageElements.ReactToEnvironmentChange(image, _environment) is ImageUpdate.Fetch fetch)
+                if (node is Element image && HtmlImageElements.IsImage(image) && !_scheduledSet.Contains(image)
+                    && HtmlImageElements.ReactToEnvironmentChange(image, _environment) is ImageUpdate.Fetch fetch)
                 {
                     Start(fetch);
                 }
@@ -239,6 +297,7 @@ internal sealed partial class ImageFetcher
             _owner._frames?.CancelInFlight();
             _scheduled.Clear();
             _scheduledSet.Clear();
+            _selectionErrors?.Clear();
             _inFlight.Clear();
             _cssInFlight.Clear();
         }
@@ -253,13 +312,48 @@ internal sealed partial class ImageFetcher
         public void Detach()
         {
             _detached = true;
+            Layout = null;
+            RefreshViewport = null;
+            _selectionErrors?.Clear();
             HtmlImageElements.Attach(_document, null);
+            HtmlEmbeddedImages.Attach(_document, null);
             Media?.Detach();
             _scheduled.Clear();
             _scheduledSet.Clear();
             _inFlight.Clear();
             _lazy.Clear();
+            _autoSizes = null;
             _cssInFlight.Clear();
+        }
+
+        // A snapshot has no paint between parsing and load. Start its network
+        // images here so the event and the performance timeline see them.
+        public void StartSnapshotBackgrounds()
+        {
+            foreach (var (raw, baseUrl) in BackgroundUrls(_document, _sheets(), _context.DeviceScale))
+            {
+                var absolute = ResolveAbsolute(raw, baseUrl);
+                if (absolute is not ({ IsHttp: true } or { IsHttps: true }))
+                {
+                    continue;
+                }
+
+                lock (_owner._cacheLock)
+                {
+                    if (_owner._byUrl.ContainsKey(raw) || !_owner._requestedCssUrls.Add(raw))
+                    {
+                        continue;
+                    }
+                }
+                StartCssImage(raw, absolute);
+            }
+        }
+
+        private void StartCssImage(string raw, StarlingUrl absolute)
+        {
+            var fetch = _owner.FetchCssImageAsync(absolute, _owner._liveScope.Token);
+            PageLoop.SignalWhenDone(_workQueued, fetch);
+            _cssInFlight.Add((raw, fetch));
         }
 
         // Starts the CSS images layout asked for and stores the ones that arrived
@@ -275,9 +369,7 @@ internal sealed partial class ImageFetcher
                     var baseUrl = bases.TryGetValue(raw, out var sheetBase) ? sheetBase ?? _document.BaseUrl : _document.BaseUrl;
                     if (ResolveAbsolute(raw, baseUrl) is { } absolute)
                     {
-                        var fetch = _owner.FetchCssImageAsync(absolute, _owner._liveScope.Token);
-                        PageLoop.SignalWhenDone(_workQueued, fetch);
-                        _cssInFlight.Add((raw, fetch));
+                        StartCssImage(raw, absolute);
                     }
                 }
             }
@@ -332,41 +424,67 @@ internal sealed partial class ImageFetcher
             }
         }
 
-        private bool RunScheduled(Action<Element, string> fire)
+        // A parser can create images before its document has a realm. The
+        // script following them observes selected URLs, but no load events.
+        public void SelectPendingSources() => RunScheduled(fire: null);
+
+        private bool RunScheduled(Action<Element, string>? fire)
         {
             var changed = false;
-            while (_scheduled.TryDequeue(out var image))
+            if (fire is not null && _selectionErrors is { } errors)
             {
-                _scheduledSet.Remove(image);
-                // An image adopted into an inert document, such as template contents, does not load.
-                if (!ReferenceEquals(image.OwnerDocument, _document))
+                while (errors.TryDequeue(out var error))
                 {
-                    continue;
-                }
-
-                switch (HtmlImageElements.RunUpdate(image, _environment))
-                {
-                    case ImageUpdate.FireError:
-                        if (image.IsConnected)
-                        {
-                            Interlocked.Increment(ref _owner._version);
-                        }
-
+                    if (ReferenceEquals(error.Image.OwnerDocument, _document)
+                        && HtmlImageElements.UpdateGeneration(error.Image) == error.Generation)
+                    {
+                        fire(error.Image, "error");
                         changed = true;
-                        fire(image, "error");
-                        break;
-                    case ImageUpdate.Fetch fetch when _honorLazy && IsLazy(image):
-                        _lazy.AddOrUpdate(image, fetch);
-                        changed = true;
-                        break;
-                    case ImageUpdate.Fetch fetch:
-                        Start(fetch);
-                        changed = true;
-                        break;
+                    }
                 }
             }
-
+            while (_scheduled.TryDequeue(out var image))
+            {
+                if (_scheduledSet.Remove(image))
+                {
+                    changed |= SelectSourceForUpdate(image, fire);
+                }
+            }
             return changed;
+        }
+
+        private bool SelectSourceForUpdate(Element image, Action<Element, string>? fire)
+        {
+            // An image adopted into an inert document does not load.
+            if (!ReferenceEquals(image.OwnerDocument, _document))
+            {
+                return false;
+            }
+            switch (HtmlImageElements.RunUpdate(image, _environment))
+            {
+                case ImageUpdate.FireError:
+                    if (image.IsConnected)
+                    {
+                        Interlocked.Increment(ref _owner._version);
+                    }
+                    if (fire is null)
+                    {
+                        (_selectionErrors ??= []).Enqueue((image, HtmlImageElements.UpdateGeneration(image)));
+                    }
+                    else
+                    {
+                        fire(image, "error");
+                    }
+                    return true;
+                case ImageUpdate.Fetch fetch when _honorLazy && IsLazy(image):
+                    _lazy.AddOrUpdate(image, fetch);
+                    return true;
+                case ImageUpdate.Fetch fetch:
+                    Start(fetch);
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         internal bool ResumeLazy(Func<Element, bool>? nearViewport)
@@ -437,18 +555,26 @@ internal sealed partial class ImageFetcher
 
         // HTML §2.5.7 "will lazy load element steps": scripting is enabled here.
         private static bool IsLazy(Element image) =>
-            image.GetAttribute("loading") is { } loading && loading.Equals("lazy", StringComparison.OrdinalIgnoreCase);
+            !HtmlImageElements.IsImageButton(image) && image.GetAttribute("loading") is { } loading
+            && loading.Equals("lazy", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>Whether a box at <paramref name="top"/>..<paramref name="bottom"/>
         /// (document CSS pixels) is within the lazy-load margin of a viewport.</summary>
         public static bool IsNear(double top, double bottom, double viewportTop, double viewportHeight) =>
             bottom >= viewportTop - LazyMarginPx && top <= viewportTop + viewportHeight + LazyMarginPx;
 
-        private StarlingUrl? ResolveUrl(string value) => _document.ResolveUrl(value.Trim());
+        private StarlingUrl? ResolveUrl(string value) => _document.ResolveUrl(value);
 
         // HTML §4.8.4.3.5 "select an image source".
         private ImageSourceSelection? SelectSource(Element image)
         {
+            if (HtmlImageElements.IsImageButton(image))
+            {
+                return image.GetAttributeNS(null, "src") is { Length: > 0 } url
+                    ? new ImageSourceSelection(url, 1)
+                    : null;
+            }
+
             if (image is Dom.Svg.SvgImageElement svg)
             {
                 var href = svg.Href.BaseVal;
@@ -456,6 +582,8 @@ internal sealed partial class ImageFetcher
             }
 
             var context = _context;
+            var sizes = image.GetAttribute("sizes");
+            var autoSize = AutoSize(image, sizes);
             if (image.ParentNode is Element { LocalName: "picture", Namespace: Element.HtmlNamespace } picture)
             {
                 for (var child = picture.FirstChild; child is not null && child != image; child = child.NextSibling)
@@ -468,8 +596,9 @@ internal sealed partial class ImageFetcher
                         continue;
                     }
 
-                    var (url, density) = Srcset.Select(sourceSet, source.GetAttribute("sizes"), null,
-                        context.ViewportWidth, context.FontSize, context.DeviceScale);
+                    var (url, density) = Srcset.Select(sourceSet, source.GetAttribute("sizes") ?? sizes, null,
+                        context.ViewportWidth, context.FontSize, context.DeviceScale, context.Media, autoSize,
+                        source.HasAttribute("width") || source.HasAttribute("height") ? source : image);
                     if (url.Length > 0)
                     {
                         return new ImageSourceSelection(url, density);
@@ -484,10 +613,15 @@ internal sealed partial class ImageFetcher
                 return null;
             }
 
-            var (selected, selectedDensity) = Srcset.Select(srcset, image.GetAttribute("sizes"), src,
-                context.ViewportWidth, context.FontSize, context.DeviceScale);
+            var (selected, selectedDensity) = Srcset.Select(srcset, sizes, src,
+                context.ViewportWidth, context.FontSize, context.DeviceScale, context.Media, autoSize, image);
             return selected.Length == 0 ? null : new ImageSourceSelection(selected, selectedDensity);
         }
+
+        // The literal attribute value determines eligibility, before CSS parsing.
+        private static bool AllowsAutoSizes(Element image, string? sizes) =>
+            sizes is not null && IsLazy(image) && (sizes.Equals("auto", StringComparison.OrdinalIgnoreCase)
+                || sizes.StartsWith("auto,", StringComparison.OrdinalIgnoreCase));
 
         internal static bool MatchesMedia(string query, MediaContext? media)
         {

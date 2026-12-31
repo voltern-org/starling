@@ -42,16 +42,7 @@ public sealed class UserActivation(Func<double> nowMs)
     public bool Notify(Event inputEvent)
     {
         ArgumentNullException.ThrowIfNull(inputEvent);
-        bool triggering = inputEvent switch
-        {
-            KeyboardEvent { Type: "keydown" } key => key.Key != "Escape",
-            // A host can activate an outline row directly, without a preceding key or pointer event.
-            PointerEvent { Type: "click", IsTrusted: true, PointerId: PointerEvent.NonPointerId } => true,
-            PointerEvent { Type: "pointerdown", PointerType: "mouse" } => true,
-            PointerEvent { Type: "pointerup" } pointer => pointer.PointerType != "mouse",
-            { Type: "mousedown" or "touchend" } => true,
-            _ => false,
-        };
+        var triggering = Dom.HtmlActivation.TriggersActivation(inputEvent);
         if (triggering)
         {
             _lastActivation = nowMs();

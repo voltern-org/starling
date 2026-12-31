@@ -11,9 +11,10 @@ internal static class RenderingAttributes
     private static readonly FrozenSet<string> s_readByEngine = FrozenSet.ToFrozenSet(
     [
         // Selector matching and the cascade.
-        "class", "id", "style", "lang", "dir", "hidden", "open", "contenteditable",
+        "class", "id", "style", "lang", "xml:lang", "dir", "hidden", "open", "contenteditable",
+        "headingoffset", "headingreset",
         "href", "type", "value", "checked", "selected", "disabled", "readonly", "required",
-        "placeholder", "indeterminate", "multiple", "name", "pattern", "minlength", "step", "form",
+        "placeholder", "indeterminate", "switch", "multiple", "name", "pattern", "minlength", "step", "form",
 
         // Intrinsic size and painted content of replaced elements, controls and list items.
         "src", "srcset", "sizes", "width", "height", "alt", "title", "aria-label", "size", "start",

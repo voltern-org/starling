@@ -67,7 +67,8 @@ internal sealed class InheritedProperties
                 }
 
                 var value = parentFrame.Get(property);
-                if (!ReferenceEquals(value, style.Get(property)))
+                if (!ReferenceEquals(value, style.Get(property))
+                    || !ReferenceEquals(style.NameScopes?.For(property), parentFrame.NameScopes?.For(property)))
                 {
                     overrides[property] = value;
                 }

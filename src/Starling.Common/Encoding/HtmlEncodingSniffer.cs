@@ -11,7 +11,8 @@ public sealed record DecodedHtml(string Text, string EncodingName);
 /// <summary>
 /// HTML "determining the character encoding" for a fetched document:
 /// byte order mark, then the transport <c>Content-Type</c> charset, then a
-/// <c>&lt;meta&gt;</c> prescan of the first bytes, then a same-origin parent's encoding, else UTF-8.
+/// prescan of the first bytes, then a same-origin parent's encoding. The
+/// fallback is UTF-8 unless the initial bytes rule it out.
 /// See <see href="https://html.spec.whatwg.org/multipage/parsing.html#determining-the-character-encoding"/>.
 /// </summary>
 public static partial class HtmlEncodingSniffer
@@ -27,20 +28,23 @@ public static partial class HtmlEncodingSniffer
     /// algorithm selects. <paramref name="contentType"/> may be null when the
     /// transport carries no type, as for a local file. <paramref name="parentEncoding"/> is the
     /// encoding a nested document inherits, or null; see <see cref="InheritedEncoding"/>.</summary>
-    public static DecodedHtml Decode(string? contentType, ReadOnlySpan<byte> body, string? parentEncoding)
+    public static DecodedHtml Decode(string? contentType, ReadOnlySpan<byte> body, string? parentEncoding) =>
+        Decode(contentType, body, parentEncoding, scan: null);
+
+    internal static DecodedHtml Decode(string? contentType, ReadOnlySpan<byte> body, string? parentEncoding, Prescan? scan)
     {
         if (SniffBom(body) is { } bom)
         {
             return new DecodedHtml(DecoderFor(bom.Name).GetString(body[bom.Length..]), bom.Name);
         }
 
-        var name = DetermineEncodingName(contentType, body, parentEncoding);
+        var name = DetermineEncodingName(contentType, body, parentEncoding, scan);
 
         return DecodeBody(body, name);
     }
 
     /// <summary>Decodes a text or XML document: byte order mark, then the
-    /// transport charset, else UTF-8. Unlike <see cref="Decode"/>, the body's
+    /// transport charset, else UTF-8. For this method, the body's
     /// markup does not choose the encoding.</summary>
     public static DecodedHtml DecodeText(string? contentType, ReadOnlySpan<byte> body)
     {
@@ -123,7 +127,10 @@ public static partial class HtmlEncodingSniffer
     }
 
     /// <summary>Returns the Encoding Standard name the sniffing algorithm selects.</summary>
-    public static string DetermineEncodingName(string? contentType, ReadOnlySpan<byte> body, string? parentEncoding)
+    public static string DetermineEncodingName(string? contentType, ReadOnlySpan<byte> body, string? parentEncoding) =>
+        DetermineEncodingName(contentType, body, parentEncoding, scan: null);
+
+    internal static string DetermineEncodingName(string? contentType, ReadOnlySpan<byte> body, string? parentEncoding, Prescan? scan)
     {
         if (SniffBom(body) is { } bom)
         {
@@ -135,12 +142,31 @@ public static partial class HtmlEncodingSniffer
             return transport;
         }
 
-        if (PrescanMeta(body) is { } declared)
+        if (PrescanMeta(body, scan) is { } declared)
         {
             return declared;
         }
 
-        return parentEncoding ?? WhatwgEncodingLabels.Canonical.Utf8;
+        return parentEncoding ?? DefaultEncoding(body[..Math.Min(body.Length, PrescanLength)]);
+    }
+
+    private static string DefaultEncoding(ReadOnlySpan<byte> bytes)
+    {
+        if (!System.Text.Unicode.Utf8.IsValid(bytes))
+        {
+            // An incomplete trailing code point may straddle two network reads.
+            int start = bytes.Length - 1;
+            while (start > 0 && (bytes[start] & 0xC0) == 0x80)
+            {
+                start--;
+            }
+            if (System.Text.Rune.DecodeFromUtf8(bytes[start..], out _, out _) != System.Buffers.OperationStatus.NeedMoreData ||
+                !System.Text.Unicode.Utf8.IsValid(bytes[..start]))
+            {
+                return WhatwgEncodingLabels.Canonical.Windows1252;
+            }
+        }
+        return WhatwgEncodingLabels.Canonical.Utf8;
     }
 
     /// <summary>HTML "determining the character encoding" step 8: the encoding a document in a
@@ -197,61 +223,6 @@ public static partial class HtmlEncodingSniffer
         return null;
     }
 
-    /// <summary>Returns the encoding declared in the initial HTML bytes, or null if none was found.</summary>
-    public static string? PrescanMeta(ReadOnlySpan<byte> body)
-    {
-        var bytes = body[..Math.Min(body.Length, PrescanLength)];
-        while (true)
-        {
-            int start = bytes.IndexOf((byte)'<');
-            if (start < 0 || bytes.Length - start < 5)
-            {
-                return null;
-            }
-
-            bytes = bytes[start..];
-            if (System.Text.Ascii.EqualsIgnoreCase(bytes[..5], "<meta"u8))
-            {
-                break;
-            }
-
-            bytes = bytes[1..];
-        }
-
-        var prefix = System.Text.Encoding.Latin1.GetString(bytes);
-        var name = MetaLabel(MetaCharsetRegex().Match(prefix)) ?? MetaLabel(MetaPragmaRegex().Match(prefix));
-
-        // HTML prescan: a UTF-16 declaration cannot be true of bytes that were
-        // readable as ASCII, so it means UTF-8.
-        return name is WhatwgEncodingLabels.Canonical.Utf16Le or WhatwgEncodingLabels.Canonical.Utf16Be
-            ? WhatwgEncodingLabels.Canonical.Utf8
-            : name;
-    }
-
-    private static string? MetaLabel(Match match)
-    {
-        if (!match.Success)
-        {
-            return null;
-        }
-
-        var label = match.Groups["label"].ValueSpan.Trim("\t\n\f\r ");
-
-        // HTML prescan maps x-user-defined, which has no .NET decoder, to windows-1252.
-        if (label.Equals("x-user-defined", StringComparison.OrdinalIgnoreCase))
-        {
-            return WhatwgEncodingLabels.Canonical.Windows1252;
-        }
-
-        return WhatwgEncodingLabels.TryGetCanonicalName(label);
-    }
-
     [GeneratedRegex("""^<\?xml\s+version\s*=\s*(?:"[^"]*"|'[^']*')\s+encoding\s*=\s*(?:"(?<label>[A-Za-z][A-Za-z0-9._-]*)"|'(?<label>[A-Za-z][A-Za-z0-9._-]*)')""", RegexOptions.CultureInvariant)]
     private static partial Regex XmlEncodingDeclRegex();
-
-    [GeneratedRegex("""<meta\s[^>]*?charset\s*=\s*(?:"(?<label>[^"]*)"|'(?<label>[^']*)'|(?<label>[^\s"'>;/]+))""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex MetaCharsetRegex();
-
-    [GeneratedRegex("""<meta\s[^>]*http-equiv\s*=\s*["']?\s*content-type[^>]*content\s*=\s*["'][^"']*charset\s*=\s*["']?(?<label>[^\s"';]+)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex MetaPragmaRegex();
 }

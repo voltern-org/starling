@@ -23,14 +23,6 @@ internal enum UserInvolvement
     BrowserUI,
 }
 
-/// <summary>HTML NavigationHistoryBehavior.</summary>
-internal enum NavigationHistoryBehavior
-{
-    Auto = 0,
-    Push,
-    Replace,
-}
-
 /// <summary>What a navigation request left for the host to do.</summary>
 internal enum NavigationOutcome
 {
@@ -536,11 +528,13 @@ internal sealed class NavigationApiMethodTracker(string? key, JsValue info, Seri
 
 /// <summary>The navigation API algorithms of one Window, with the promises, events and script values
 /// that belong to its realm.</summary>
-internal sealed class NavigationContext(JsRealm realm, Document document, WindowNavigation navigation, WindowState state)
+internal sealed partial class NavigationContext(JsRealm realm, Document document, WindowNavigation navigation, WindowState state)
 {
     private readonly Dictionary<string, NavigationApiMethodTracker> _upcomingTraversals = new(StringComparer.Ordinal);
     private readonly bool topLevel = !state.IsNested;
     private NavigationApiMethodTracker? _ongoingTracker;
+    private DocumentNavigationRequest? _requestedDocument;
+    private object? _pendingScriptUrl;
     private Element? _focusAtStart;
     private bool _loadEventRunning;
 
@@ -600,7 +594,8 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return EarlyError("NotSupportedError", "navigate() does not run javascript: URLs.");
         }
 
-        if (history == NavigationHistoryBehavior.Push && MustBeReplace(target))
+        if (history == NavigationHistoryBehavior.Push
+            && HtmlNavigation.Plan(History.Reload(), target, history, Document.IsInitialAboutBlank).MustReplace)
         {
             return EarlyError("NotSupportedError", "This navigation must replace the current entry.");
         }
@@ -615,9 +610,9 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return EarlyError(ex.Value);
         }
 
-        if (!Navigation.IsFullyActive)
+        if (!Navigation.IsFullyActive || Document.UnloadCounter != 0)
         {
-            return EarlyError("InvalidStateError", "The document is not fully active.");
+            return EarlyError("InvalidStateError", "The document is inactive or unloading.");
         }
 
         var tracker = NavigateReloadTracker(info, serialized);
@@ -645,9 +640,9 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             serialized = current.SessionEntry.NavigationState;
         }
 
-        if (!Navigation.IsFullyActive)
+        if (!Navigation.IsFullyActive || Document.UnloadCounter != 0)
         {
-            return EarlyError("InvalidStateError", "The document is not fully active.");
+            return EarlyError("InvalidStateError", "The document is inactive or unloading.");
         }
 
         var tracker = NavigateReloadTracker(info, serialized);
@@ -658,9 +653,9 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     /// <summary>HTML "perform a navigation API traversal". The traversal runs in a later task.</summary>
     public JsValue Traverse(string key, JsValue info)
     {
-        if (!Navigation.IsFullyActive)
+        if (!Navigation.IsFullyActive || Document.UnloadCounter != 0)
         {
-            return EarlyError("InvalidStateError", "The document is not fully active.");
+            return EarlyError("InvalidStateError", "The document is inactive or unloading.");
         }
 
         var current = Navigation.CurrentEntry!;
@@ -682,7 +677,8 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             var target = ClosestEntryWithKey(key);
             if (target is null || target.Id == History.CurrentEntry.Id)
             {
-                RejectFinished(tracker, DomExceptionBinding.Make(Realm, "InvalidStateError", "The entry is no longer in the history."));
+                RejectFinished(tracker, DomExceptionBinding.Make(Realm, target is null ? "AbortError" : "InvalidStateError",
+                    "The entry is no longer a traversal destination."));
                 return;
             }
 
@@ -705,27 +701,21 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         Element? sourceElement, FormPostBody? post, SerializedValue? navigationState,
         NavigationApiMethodTracker? tracker)
     {
+        _plannedForm?.Cancel();
         var postEntries = post?.Entries;
         var current = History.Reload();
-        var handling = history switch
-        {
-            NavigationHistoryBehavior.Push => NavigationType.Push,
-            NavigationHistoryBehavior.Replace => NavigationType.Replace,
-            _ => url == current ? NavigationType.Replace : NavigationType.Push,
-        };
-        if (MustBeReplace(url))
-        {
-            handling = NavigationType.Replace;
-        }
+        var plan = HtmlNavigation.Plan(current, url, history, Document.IsInitialAboutBlank,
+            replaceSameUrl: involvement == UserInvolvement.BrowserUI || initiator.Origin == OwnOrigin, post: postEntries is not null);
+        var handling = plan.Replace ? NavigationType.Replace : NavigationType.Push;
 
-        if (postEntries is null && NavigationTargets.IsFragmentNavigation(url, current))
+        if (plan.IsFragment)
         {
             NavigateToFragment(url, handling, involvement, sourceElement, navigationState, tracker);
             initiator.NavigationCompleted?.Invoke(Document);
             return NavigationOutcome.Handled;
         }
 
-        if (url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
+        if (plan.IsJavaScript)
         {
             NavigateToJavaScriptUrl(url, initiator.Origin);
             return NavigationOutcome.Handled;
@@ -747,7 +737,13 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
         // [URL] Parsing a blob: URL resolves its entry now, so revoking the URL afterwards does not stop the load.
         var blob = UrlParser.Parse(url) is { IsOk: true, Value.IsBlob: true } blobUrl ? FileApiBinding.Resolve(Realm, blobUrl.Value) : null;
-        return RequestDocument(new DocumentNavigationRequest.Load(url, handling == NavigationType.Replace) { Post = post, Initiator = initiator, Blob = blob });
+        return RequestDocument(new DocumentNavigationRequest.Load(url, plan.Replace)
+        {
+            Post = post,
+            Initiator = initiator,
+            Blob = blob,
+            NavigationState = navigationState,
+        });
     }
 
     /// <summary>HTML "reload" for a reload the page starts. It fires <c>navigate</c>, then asks the host to load
@@ -756,7 +752,9 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     {
         var proceed = FirePushReplaceReload(NavigationType.Reload, History.Reload(), false, involvement, null, null,
             navigationState ?? History.CurrentEntry.NavigationState, null, tracker);
-        return proceed ? RequestDocument(new DocumentNavigationRequest.Reload(involvement is UserInvolvement.Activation)) : NavigationOutcome.Handled;
+        return proceed
+            ? RequestDocument(new DocumentNavigationRequest.Reload(involvement is UserInvolvement.Activation) { NavigationState = navigationState })
+            : NavigationOutcome.Handled;
     }
 
     /// <summary>Following a hyperlink. Returns false when the host should load another document.</summary>
@@ -786,9 +784,14 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         return outcome == NavigationOutcome.Handled;
     }
 
-    /// <summary>The navigation of a form submission. Returns false when the host should load another document.</summary>
+    /// <summary>Plans the navigation of a submitted form after submit and formdata.</summary>
     public bool SubmitForm(Element form, Element submitter, bool userInvolved)
     {
+        if (!Navigation.IsFullyActive)
+        {
+            return true;
+        }
+
         var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
         var chosen = ChooseNavigable(NavigationTargets.OfSubmission(form, submitter));
         if (chosen is NavigableChoice.None)
@@ -808,22 +811,17 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
         if (chosen is NavigableChoice.Tab tab)
         {
-            RequestTab(tab, form, target.Url, involvement, target.Post);
+            PlanFormNavigation(form, null, () => RequestTab(tab, form, target.Url, involvement, target.Post));
             return true;
         }
 
-        if (chosen is NavigableChoice.Other other)
-        {
-            other.Target.Run(() => other.Target.Navigate(
-                target.Url, Initiator(form, involvement), NavigationHistoryBehavior.Auto, involvement, null, target.Post, null, null));
-            return true;
-        }
-
-        // HTML "plan to navigate": a submission before the document completely loads replaces its entry.
-        var history = CompletelyLoaded ? NavigationHistoryBehavior.Auto : NavigationHistoryBehavior.Replace;
-        var outcome = NavigationOutcome.Handled;
-        Run(() => outcome = Navigate(target.Url, Initiator(form, involvement), history, involvement, submitter, target.Post, null, null));
-        return outcome == NavigationOutcome.Handled;
+        var destination = chosen is NavigableChoice.Other other ? other.Target : this;
+        var current = ReferenceEquals(destination, this);
+        var history = current && !CompletelyLoaded ? NavigationHistoryBehavior.Replace : NavigationHistoryBehavior.Auto;
+        var initiator = Initiator(form, involvement);
+        PlanFormNavigation(form, destination, () => destination.Run(() => destination.Navigate(
+            target.Url, initiator, history, involvement, current ? submitter : null, target.Post, null, null)));
+        return true;
     }
 
     /// <summary>HTML "shared declarative refresh steps" for the first <c>&lt;meta http-equiv=refresh&gt;</c> of a
@@ -911,6 +909,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         var policy = element is null ? DocumentReferrers.PolicyOf(source) : DocumentReferrers.ForHyperlink(element);
         return new NavigationInitiator(origin, referrer, policy, involvement is UserInvolvement.Activation or UserInvolvement.BrowserUI)
         {
+            SourceDocument = new WeakReference<Document>(source),
             Creator = CreatorOf(origin, source, sourceUrl),
         };
     }
@@ -934,10 +933,29 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         UrlAndHistoryUpdate(url, classicState, type);
     }
 
-    /// <summary>HTML document open steps, step 13. The entry document is this
-    /// document, as the runtime keeps no entry realm, so the new URL is the
-    /// current URL with its fragment.</summary>
-    public void UpdateUrlAndHistoryForOpen() => UrlAndHistoryUpdate(History.Reload(), null, NavigationType.Replace);
+    public void ValidateOpenOrigin()
+    {
+        if (JsVm.EntryRealm is { } entry && !ReferenceEquals(Realm, entry)
+            && (!WindowBinding.IsWindowRealm(entry) || WindowProxies.OriginOf(entry) != OwnOrigin))
+        {
+            throw DomException.Create("SecurityError", "The entry document has a different origin.");
+        }
+    }
+
+    // HTML document open steps, step 13. A synchronous call into a frame
+    // retains the outer script's entry settings. Each task starts afresh.
+    public void UpdateUrlAndHistoryForOpen()
+    {
+        if (!Navigation.IsFullyActive)
+        {
+            return;
+        }
+
+        var entry = JsVm.EntryRealm is { } realm && WindowBinding.IsWindowRealm(realm)
+            ? WindowBinding.AssociatedDocument(realm) : Document;
+        var url = ReferenceEquals(entry, Document) ? History.Reload() : (entry.Url with { Fragment = null }).ToString();
+        UrlAndHistoryUpdate(url, null, NavigationType.Replace);
+    }
 
     /// <summary>Traverse the history by <paramref name="delta"/>. Returns false when the target entry
     /// belongs to another document, which only the host can load.</summary>
@@ -1020,12 +1038,12 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         var canIntercept = History.CanRewriteUrl(destination.Url) && (destination.SameDocument || type != NavigationType.Traverse);
         var traverseCanBeCanceled = topLevel && destination.SameDocument && involvement != UserInvolvement.BrowserUI;
         var currentUrl = History.Reload();
-        var hashChange = classicState is null && destination.SameDocument && NavigationTargets.SameExceptFragment(destination.Url, currentUrl)
-            && Fragment(destination.Url) != Fragment(currentUrl);
+        var hashChange = classicState is null && destination.SameDocument
+            && HtmlNavigation.Plan(currentUrl, destination.Url).HashChanged;
         WebFormData? formData = null;
         if (postEntries is not null)
         {
-            formData = new WebFormData();
+            formData = new WebFormData(Realm.TimeProvider);
             foreach (var entry in postEntries)
             {
                 formData.Append(entry.Name, entry.Value);
@@ -1100,7 +1118,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         switch (navigateEvent.NavigationType)
         {
             case NavigationType.Push or NavigationType.Replace:
-                UrlAndHistoryUpdate(navigateEvent.Destination.Url, navigateEvent.ClassicHistoryState, navigateEvent.NavigationType);
+                UrlAndHistoryUpdate(navigateEvent.Destination.Url, navigateEvent.ClassicHistoryState ?? new SerializedValue.Null(), navigateEvent.NavigationType);
                 break;
             case NavigationType.Reload:
                 UpdateEntriesForSameDocument(Navigation.CurrentEntry, NavigationType.Reload);
@@ -1217,6 +1235,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
                 return;
             }
 
+            var transition = Navigation.Transition;
             Navigation.OngoingNavigateEvent = null;
             Finish(navigateEvent, true);
             if (tracker is not null)
@@ -1225,12 +1244,11 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             }
 
             Fire(Navigation, new Event("navigatesuccess"));
-            if (Navigation.Transition is { } transition)
+            if (transition is not null)
             {
                 Resolve(NavigationBindings.Promises(transition).Finished, JsValue.Undefined);
+                ClearTransition(transition);
             }
-
-            Navigation.Transition = null;
         }, reason => ProcessHandlerFailure(navigateEvent, reason));
     }
 
@@ -1257,6 +1275,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     // aborts run no script, so a listener that always navigates again cannot keep the loop going.
     private void AbortOngoingNavigations()
     {
+        CancelDocumentRequest();
         for (var round = 0; Navigation.OngoingNavigateEvent is not null; round++)
         {
             AbortOngoingNavigation(runScript: round < MaxScriptedAbortRounds);
@@ -1265,14 +1284,78 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
     private const int MaxScriptedAbortRounds = 32;
 
+    internal void StopForOpen()
+    {
+        if (_requestedDocument is not null || _pendingScriptUrl is not null || IFrameBinding.HasPendingNavigation(Document))
+        {
+            StopLoading();
+        }
+    }
+
+    // HTML "stop loading a navigable". An abort listener can remove the frame.
+    internal void StopLoading()
+    {
+        if (!Navigation.IsFullyActive || Document.UnloadCounter != 0)
+        {
+            return;
+        }
+
+        Run(AbortOngoingNavigations);
+        if (!Navigation.IsFullyActive)
+        {
+            return;
+        }
+
+        IFrameBinding.StopLoading(Document);
+        Html.DynamicMarkupInsertion.For(Document).AbortActiveParser();
+        if (state.StopLoading is { } stop)
+        {
+            stop();
+        }
+        else
+        {
+            Backend.StarlingScriptSession.ForRealm(Realm)?.AbortDocumentFetches();
+        }
+    }
+
+    private void CancelDocumentRequest()
+    {
+        _pendingScriptUrl = null;
+        if (_requestedDocument is not { } request)
+        {
+            return;
+        }
+
+        _requestedDocument = null;
+        request.Cancel();
+        if (IFrameBinding.HasPendingNavigation(Document))
+        {
+            IFrameBinding.StopLoading(Document);
+        }
+    }
+
     /// <summary>Abort the ongoing navigation after the host could not load its document.</summary>
     public void AbortNavigationThatLoadedNothing() => Run(AbortOngoingNavigations);
+
+    // HTML "inform the navigation API about child navigable destruction".
+    internal void ChildNavigableDestroyed() => Run(() =>
+    {
+        AbortOngoingNavigations();
+        if (_upcomingTraversals.Count != 0)
+        {
+            foreach (var tracker in _upcomingTraversals.Values.ToArray())
+            {
+                RejectFinished(tracker, DomExceptionBinding.Make(Realm, "AbortError", "The frame was removed."));
+            }
+        }
+    });
 
     private void AbortOngoingNavigation() => AbortOngoingNavigation(runScript: true);
 
     // HTML "abort the ongoing navigation".
     private void AbortOngoingNavigation(bool runScript)
     {
+        CancelDocumentRequest();
         var navigateEvent = Navigation.OngoingNavigateEvent!;
         _focusAtStart = null;
         if (navigateEvent.IsBeingDispatched)
@@ -1289,33 +1372,51 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     // do not fire. Promise reactions still run later as microtasks.
     private void AbortNavigateEvent(NavigateEvent navigateEvent, JsValue reason, bool runScript)
     {
+        // The abort signal and navigateerror can install a new tracker and transition.
+        var tracker = _ongoingTracker;
+        var transition = Navigation.Transition;
+        _ongoingTracker = null;
         Navigation.OngoingNavigateEvent = null;
         if (runScript)
         {
             NavigationBindings.Script(navigateEvent).Signal.SignalAbort(Realm, reason);
         }
 
-        if (_ongoingTracker is { } tracker)
+        if (tracker is not null)
         {
             RejectFinished(tracker, reason);
         }
 
         if (runScript)
         {
-            var error = new ErrorEventHost("navigateerror", default) { Message = ErrorMessage(reason), Error = reason };
+            var (source, line, column) = JsVm.CurrentLocation ?? ("", 0, 0);
+            var error = new ErrorEventHost("navigateerror", default)
+            {
+                Message = ErrorMessage(reason),
+                Error = reason,
+                Filename = source.StartsWith('<') ? DocumentAddress.For(Document)?.InitialUrl ?? "" : source,
+                Lineno = (uint)Math.Max(0, line),
+                Colno = (uint)Math.Max(0, column),
+            };
             ErrorReporting.TrackErrorEvent(Realm, error);
             Fire(Navigation, error);
         }
 
-        if (Navigation.Transition is not { } transition)
+        if (transition is not null)
         {
-            return;
+            var promises = NavigationBindings.Promises(transition);
+            Reject(promises.Committed, reason);
+            Reject(promises.Finished, reason);
+            ClearTransition(transition);
         }
+    }
 
-        var promises = NavigationBindings.Promises(transition);
-        Reject(promises.Committed, reason);
-        Reject(promises.Finished, reason);
-        Navigation.Transition = null;
+    private void ClearTransition(NavigationTransition transition)
+    {
+        if (ReferenceEquals(Navigation.Transition, transition))
+        {
+            Navigation.Transition = null;
+        }
     }
 
     // The message of an ErrorEvent is implementation-defined. A getter or conversion that throws gives "".
@@ -1433,7 +1534,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         {
             _ongoingTracker = null;
         }
-        else if (tracker.Key is { } key)
+        else if (tracker.Key is { } key && _upcomingTraversals.TryGetValue(key, out var pending) && ReferenceEquals(tracker, pending))
         {
             _upcomingTraversals.Remove(key);
         }
@@ -1492,7 +1593,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     // HTML "update document for history step application": hashchange fires from a queued task.
     private void FireHashChangeIfNeeded(string oldUrl, string newUrl)
     {
-        if (Fragment(oldUrl) != Fragment(newUrl))
+        if (HtmlNavigation.Plan(oldUrl, newUrl).HashChanged)
         {
             QueueTask(() =>
             {
@@ -1512,6 +1613,13 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return NavigationOutcome.CrossDocument;
         }
 
+        CancelDocumentRequest();
+        if (IFrameBinding.HasPendingNavigation(Document))
+        {
+            IFrameBinding.StopLoading(Document);
+        }
+
+        _requestedDocument = request;
         host(request);
         return NavigationOutcome.Handled;
     }
@@ -1537,8 +1645,15 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         url = checkedUrl;
 
         var source = Uri.UnescapeDataString(url["javascript:".Length..]);
+        var pending = _pendingScriptUrl = new object();
         QueueTask(() =>
         {
+            if (!ReferenceEquals(_pendingScriptUrl, pending))
+            {
+                return;
+            }
+
+            _pendingScriptUrl = null;
             if (!Navigation.IsFullyActive || Realm.OwnerRuntime is not { } runtime)
             {
                 return;
@@ -1551,7 +1666,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
                 var result = new JsVm(runtime).Run(chunk);
 
                 // HTML "evaluate a javascript: URL": only a string result replaces the document, at its own URL.
-                if (result.IsString && Navigation.IsFullyActive)
+                if (result.IsString && Navigation.IsFullyActive && _plannedForm is null)
                 {
                     var current = History.Reload();
                     RequestDocument(new DocumentNavigationRequest.JavaScriptResult(result.AsString, CreatorOf(OwnOrigin, Document, current)));
@@ -1825,10 +1940,4 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
         return closest;
     }
-
-    // HTML "navigation must be a replace".
-    private bool MustBeReplace(string url) =>
-        url.StartsWith("about:blank", StringComparison.Ordinal) || History.Reload() == "about:blank";
-
-    private static string? Fragment(string url) => UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value.Fragment : null;
 }

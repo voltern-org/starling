@@ -22,6 +22,20 @@ public delegate bool FormSubmissionHandler(Element form, Element submitter, bool
 /// </summary>
 public static class HtmlActivation
 {
+    // HTML §6.4.2. The host also dispatches activation-triggering input on
+    // pages without a script realm. Their close watchers follow the same rules.
+    internal static bool TriggersActivation(Event inputEvent)
+        => inputEvent switch
+        {
+            KeyboardEvent { Type: "keydown" } key => key.Key != "Escape",
+            // A host can activate an outline row directly, without a preceding key or pointer event.
+            PointerEvent { Type: "click", IsTrusted: true, PointerId: PointerEvent.NonPointerId } => true,
+            PointerEvent { Type: "pointerdown", PointerType: "mouse" } => true,
+            PointerEvent { Type: "pointerup" } pointer => pointer.PointerType != "mouse",
+            { Type: "mousedown" or "touchend" } => true,
+            _ => false,
+        };
+
     private static readonly ConditionalWeakTable<Document, HyperlinkHandler> HyperlinkHandlers = [];
     private static readonly ConditionalWeakTable<Document, FormSubmissionHandler> FormSubmissionHandlers = [];
     private static readonly ConditionalWeakTable<Element, object> ClicksInProgress = [];
@@ -68,8 +82,10 @@ public static class HtmlActivation
     /// a click already in progress at <paramref name="element"/> left it unfired.</summary>
     internal static PointerEvent? ClickFromUser(Element element, Action<EventTarget, Event> dispatch) => FireSyntheticClick(element, trusted: true, dispatch);
 
-    // [HTML] "fire a synthetic pointer event" named click: no pointing device caused this click.
-    private static PointerEvent? FireSyntheticClick(Element element, bool trusted, Action<EventTarget, Event> dispatch)
+    // A label forwards the initiating click. Keyboard and script activation
+    // have no pointing device, and use the non-pointer sentinel.
+    private static PointerEvent? FireSyntheticClick(Element element, bool trusted, Action<EventTarget, Event> dispatch,
+        MouseEvent? source = null)
     {
         if (HtmlFormControls.IsFormControl(element) && HtmlFormControls.IsActuallyDisabled(element))
         {
@@ -84,9 +100,19 @@ public static class HtmlActivation
         ClicksInProgress.Add(element, element);
         try
         {
+            var pointer = source as PointerEvent;
             var click = new PointerEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true))
             {
-                PointerId = PointerEvent.NonPointerId,
+                PointerId = pointer?.PointerId ?? PointerEvent.NonPointerId,
+                PointerType = pointer?.PointerType ?? string.Empty,
+                IsPrimary = pointer?.IsPrimary == true,
+                Detail = pointer?.Detail ?? 0,
+                ClientX = source?.ClientX ?? 0,
+                ClientY = source?.ClientY ?? 0,
+                ScreenX = source?.ScreenX ?? 0,
+                ScreenY = source?.ScreenY ?? 0,
+                Modifiers = source?.Modifiers ?? default,
+                Buttons = source?.Buttons ?? 0,
                 View = element.OwnerDocument?.WindowTarget,
                 IsTrusted = trusted,
             };
@@ -104,7 +130,8 @@ public static class HtmlActivation
 
     internal static bool HasActivationBehavior(Element element) => element.LocalName switch
     {
-        "input" or "button" or "label" or "summary" => true,
+        "input" => HtmlFormControls.InputType(element) != "hidden",
+        "button" or "label" or "summary" => true,
         "a" or "area" => element.HasAttribute("href"),
         _ => false,
     };
@@ -121,8 +148,10 @@ public static class HtmlActivation
             case "checkbox":
                 {
                     var wasChecked = HtmlFormControls.Checked(element);
+                    var wasIndeterminate = HtmlFormControls.Indeterminate(element);
                     HtmlFormControls.SetChecked(element, !wasChecked);
-                    return new PreActivation.CheckboxToggled(wasChecked);
+                    HtmlFormControls.SetIndeterminate(element, false);
+                    return new PreActivation.CheckboxToggled(wasChecked, wasIndeterminate);
                 }
             case "radio":
                 {
@@ -151,6 +180,7 @@ public static class HtmlActivation
         {
             case PreActivation.CheckboxToggled toggled:
                 HtmlFormControls.SetChecked(element, toggled.WasChecked);
+                HtmlFormControls.SetIndeterminate(element, toggled.WasIndeterminate);
                 break;
             case PreActivation.RadioChecked { WasChecked: false } radio:
                 // A listener may have changed the type, so restore both radios explicitly rather than rely on
@@ -171,7 +201,7 @@ public static class HtmlActivation
         switch (element.LocalName)
         {
             case "input":
-                ActivateInput(element, pre, @event.IsTrusted);
+                ActivateInput(element, pre, @event);
                 HtmlPopover.TargetActivation(element, @event.Target);
                 break;
             case "button":
@@ -194,7 +224,7 @@ public static class HtmlActivation
         }
     }
 
-    private static void ActivateInput(Element input, PreActivation pre, bool userInvolved)
+    private static void ActivateInput(Element input, PreActivation pre, Event activation)
     {
         var type = HtmlFormControls.InputType(input);
         if (type is not ("checkbox" or "radio") && HtmlFormControls.IsActuallyDisabled(input))
@@ -211,10 +241,26 @@ public static class HtmlActivation
                 FireInputAndChange(input, EventDispatch.Direct);
                 break;
             case "submit" or "image":
-                SubmitFormOwner(input, userInvolved);
+                if (HtmlFormControls.FormOwner(input) is { } form)
+                {
+                    if (type == "image" && activation is MouseEvent { ImageButtonPoint: { } point })
+                    {
+                        input.FormState.ImageCoordinates = point;
+                    }
+
+                    Submit(form, input, submittedFromSubmitMethod: false, activation.IsTrusted);
+                }
+
                 break;
             case "reset":
                 ResetFormOwner(input);
+                break;
+            default:
+                if (HtmlInputTypes.ShowsPickerOnClick(type) && input.OwnerDocument is { } document)
+                {
+                    document.ConsumePickerActivation?.Invoke(document);
+                }
+
                 break;
         }
     }
@@ -242,9 +288,11 @@ public static class HtmlActivation
     internal static void FireInputAndChange(Element input, Action<EventTarget, Event> dispatch)
     {
         HtmlFormControls.SetUserValidityOf(input, value: true);
-        dispatch(input, new Event("input", new EventInit(Bubbles: true, Composed: true)) { IsTrusted = true });
+        dispatch(input, InputEvent());
         dispatch(input, ChangeEvent());
     }
+
+    internal static Event InputEvent() => new("input", new EventInit(Bubbles: true, Composed: true)) { IsTrusted = true };
 
     /// <summary>[HTML] <c>change</c>, which bubbles but is not composed.</summary>
     internal static Event ChangeEvent() => new("change", new EventInit(Bubbles: true)) { IsTrusted = true };
@@ -258,7 +306,7 @@ public static class HtmlActivation
     }
 
     /// <summary>
-    /// [HTML] §4.10.21.3 form submission. <paramref name="submitter"/> is a submit button or the form itself.
+    /// [HTML] §4.10.22.3 form submission. <paramref name="submitter"/> is a submit button or the form itself.
     /// Unless <paramref name="submittedFromSubmitMethod"/> is set, controls are validated and a cancelable
     /// SubmitEvent fires first. A form that is not connected cannot navigate. <paramref name="userInvolved"/> is
     /// true when a trusted event caused the submission.
@@ -267,7 +315,7 @@ public static class HtmlActivation
     {
         ArgumentNullException.ThrowIfNull(form);
         ArgumentNullException.ThrowIfNull(submitter);
-        if (!form.IsConnected || SubmissionsInProgress.TryGetValue(form, out _))
+        if (!CanSubmit(form) || form.FormStateIfAny?.ConstructingEntryList == true)
         {
             return;
         }
@@ -280,7 +328,13 @@ public static class HtmlActivation
 
         if (!submittedFromSubmitMethod)
         {
-            SubmissionsInProgress.Add(form, form);
+            // submit() bypasses this guard. A nested requestSubmit() does not.
+            if (form.FormState.FiringSubmissionEvents)
+            {
+                return;
+            }
+
+            form.FormState.FiringSubmissionEvents = true;
             try
             {
                 HtmlFormControls.SetUserValidity(form, value: true);
@@ -295,18 +349,21 @@ public static class HtmlActivation
                     Submitter = ReferenceEquals(submitter, form) ? null : submitter,
                     IsTrusted = true,
                 };
-                if (!form.DispatchEvent(submit))
+                if (!form.DispatchEvent(submit) || !CanSubmit(form))
                 {
                     return;
                 }
             }
             finally
             {
-                SubmissionsInProgress.Remove(form);
+                form.FormState.FiringSubmissionEvents = false;
             }
         }
 
-        if (HtmlDialog.SubmitToDialog(form, submitter))
+        // formdata listeners may change the destination or the method, or
+        // disconnect the form before the navigation is planned.
+        var data = HtmlFormControls.PrepareSubmission(form, submitter, submittedFromSubmitMethod);
+        if (data is null || !CanSubmit(form) || HtmlDialog.SubmitToDialog(form, submitter))
         {
             return;
         }
@@ -314,17 +371,26 @@ public static class HtmlActivation
         HtmlFormControls.RecordAutocompleteSubmission(form);
         if (form.OwnerDocument is { } document && FormSubmissionHandlers.TryGetValue(document, out var handler))
         {
-            handler(form, submitter, userInvolved);
+            var previous = form.FormState.Submission;
+            form.FormState.Submission = data;
+            try
+            {
+                handler(form, submitter, userInvolved);
+            }
+            finally
+            {
+                form.FormState.Submission = previous;
+            }
         }
     }
 
-    private static readonly ConditionalWeakTable<Element, object> SubmissionsInProgress = [];
+    private static bool CanSubmit(Element form) => form.IsConnected && form.OwnerDocument is { WindowDiscarded: false };
 
     private static void ResetFormOwner(Element control)
     {
         if (HtmlFormControls.FormOwner(control) is { IsConnected: true } form)
         {
-            Reset(form);
+            ResetCore(form);
         }
     }
 
@@ -332,9 +398,17 @@ public static class HtmlActivation
     public static void Reset(Element form)
     {
         ArgumentNullException.ThrowIfNull(form);
+        // The reset() IDL method has CEReactions. Button activation leaves
+        // custom element callbacks on the agent's backup queue.
+        using var reactions = new CustomElementReactionScope(form);
+        ResetCore(form);
+    }
+
+    private static void ResetCore(Element form)
+    {
         if (form.DispatchEvent(new Event("reset", new EventInit(Bubbles: true, Cancelable: true)) { IsTrusted = true }))
         {
-            HtmlFormControls.ResetControls(form);
+            HtmlFormControls.ResetControlValues(form);
         }
     }
 
@@ -395,7 +469,7 @@ public static class HtmlActivation
             HtmlFocus.FocusFromUser(control, FocusTrigger.Pointer, EventDispatch.Direct);
         }
 
-        FireSyntheticClick(control, @event.IsTrusted, EventDispatch.Direct);
+        FireSyntheticClick(control, @event.IsTrusted, EventDispatch.Direct, @event as MouseEvent);
     }
 
     private static Element? LabeledControl(Element label) => HtmlFormControls.LabeledControl(label);
@@ -447,7 +521,7 @@ internal abstract record PreActivation
         public static readonly None Instance = new();
     }
 
-    internal sealed record CheckboxToggled(bool WasChecked) : PreActivation;
+    internal sealed record CheckboxToggled(bool WasChecked, bool WasIndeterminate) : PreActivation;
 
     internal sealed record RadioChecked(bool WasChecked, Element? PreviouslyChecked) : PreActivation;
 }

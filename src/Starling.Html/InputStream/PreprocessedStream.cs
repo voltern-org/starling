@@ -242,6 +242,21 @@ public sealed class PreprocessedStream
                 Grow(chars.Length);
             }
 
+#if STARLING_BLOOD_ENGINE
+            if (chars.Contains('\r'))
+            {
+                var written = Codecs.BloodNative.HtmlNewlines(chars, mode: 0, _items.AsSpan(_gapStart, chars.Length));
+                if (written > 1)
+                {
+                    _gapStart += written - 1;
+                    if (chars[^1] == '\r')
+                    {
+                        _items[_gapStart - 1] = '\r';
+                    }
+                    return written - 1;
+                }
+            }
+#endif
             // The unmodified input bounds the space needed after CRLF collapse.
             int cr;
             while ((cr = chars.IndexOf('\r')) >= 0)

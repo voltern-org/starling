@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// XML 1.0 (Fifth Edition) NameStartChar without the optional colon.
+fn xml_name_start(c: i32) -> bool {
+    if c < 192 {
+        return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+    }
+    return c <= 214 || (c >= 216 && c <= 246) || (c >= 248 && c <= 767)
+        || (c >= 880 && c <= 893) || (c >= 895 && c <= 8191)
+        || (c >= 8204 && c <= 8205) || (c >= 8304 && c <= 8591)
+        || (c >= 11264 && c <= 12271) || (c >= 12289 && c <= 55295)
+        || (c >= 63744 && c <= 64975) || (c >= 65008 && c <= 65533)
+        || (c >= 65536 && c <= 983039)
+}
+
+fn xml_name_extra(c: i32) -> bool {
+    return c == 45 || c == 46 || (c >= 48 && c <= 57) || c == 183
+        || (c >= 768 && c <= 879) || (c >= 8255 && c <= 8256)
+}
+
+// Return the length of the valid prefix plus one, in UTF-16 units.
+// 0 characters, 1 NCName, 2 Name, 3 comment, 4 PI data, 5 CDATA section.
+@export("starling_xml_token_utf16")
+pub fn xml_token(input: [u16], kind: i32) -> i32 {
+    if input.len() >= 2147483647 || kind < 0 || kind > 5 { return 0 }
+    let i = 0u64
+    while i < input.len() {
+        let c = utf16_scalar_at(input, i)
+        if kind == 1 || kind == 2 {
+            if !xml_name_start(c) && !(kind == 2 && c == 58) && !(i > 0 && xml_name_extra(c)) { break }
+        } else {
+            if c < 32 && c != 9 && c != 10 && c != 13 { break }
+            if (c >= 55296 && c <= 57343) || c == 65534 || c == 65535 { break }
+            if kind == 3 && c == 45 && (i + 1 == input.len() || input[i + 1] == 45) { break }
+            if kind == 4 && c == 63 && i + 1 < input.len() && input[i + 1] == 62 { break }
+            if kind == 5 && c == 62 && i >= 2 && input[i - 1] == 93 && input[i - 2] == 93 { break }
+        }
+        i += if c > 65535 { 2u64 } else { 1u64 }
+    }
+    i.to_i32() + 1
+}

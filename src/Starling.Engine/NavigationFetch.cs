@@ -35,7 +35,7 @@ public sealed partial class StarlingEngine
             return Result<NavigationResponse, RenderError>.Err(new RenderError($"Cannot post to '{url.Scheme}' URLs."));
         }
 
-        if (MatchesAboutBlank(url))
+        if (HtmlNavigation.MatchesAboutBlank(url))
         {
             return Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(AboutBlankDocument(url, request)));
         }
@@ -95,7 +95,7 @@ public sealed partial class StarlingEngine
         }
 
         return Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(
-            new FetchedDocument(Html.NavigatedDocuments.ParseScriptedHtml(HtmlEncodingSniffer.Decode(contentType: null, file.Value, parentEncoding: null), isIframeSrcdoc: false), url)
+            new FetchedDocument(Html.NavigatedDocuments.ParseScriptedHtml(HtmlDecoding.Decode(contentType: null, file.Value, parentEncoding: null), isIframeSrcdoc: false), url)
             {
                 Status = null,
                 Security = null,
@@ -122,12 +122,6 @@ public sealed partial class StarlingEngine
                     : null,
             },
         };
-
-    /// <summary>HTML "matches about:blank": the about scheme, the path <c>blank</c> and no authority. A query or
-    /// fragment may follow.</summary>
-    private static bool MatchesAboutBlank(StarlingUrl url) =>
-        url.Scheme.Equals("about", StringComparison.OrdinalIgnoreCase) && url.Path == "blank" && url.Host is null
-        && string.IsNullOrEmpty(url.Username) && string.IsNullOrEmpty(url.Password);
 
     /// <summary>HTML "create navigation params from a srcdoc resource" for about:blank: an empty HTML document. A
     /// page's navigation gives it the initiator's origin and base URL; the host's gives it an opaque origin.</summary>
@@ -245,8 +239,10 @@ public sealed partial class StarlingEngine
         var disposition = headers.GetFirst("Content-Disposition");
         var embedderPolicy = finalUrl.IsPotentiallyTrustworthy ? EmbedderPolicies.FromResponse(headers) : EmbedderPolicy.UnsafeNone;
 
-        Result<NavigationResponse, RenderError> Loaded(Document doc, HtmlDocumentInput? input, NavigationContent? resource) =>
-            Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(new FetchedDocument(doc, finalUrl)
+        Result<NavigationResponse, RenderError> Loaded(Document doc, HtmlDocumentInput? input, NavigationContent? resource)
+        {
+            ResourcePreloads.SetLinkHeader(doc, headers.Get("Link"));
+            return Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(new FetchedDocument(doc, finalUrl)
             {
                 Input = input,
                 Resource = resource,
@@ -264,13 +260,12 @@ public sealed partial class StarlingEngine
                 Creator = null,
                 ClientId = clientId,
             }));
+        }
 
-        // A supplied HTML type cannot be overridden by byte sniffing. Other types
-        // still need the shared navigation classifier, including downloads.
         if (isHttp && status is not (204 or 205) && response.Body is not null && !ContentDisposition.IsAttachment(disposition)
-            && headers.GetLast("Content-Type") is { } type && MimeTypeRecord.Parse(type)?.Essence == "text/html")
+            && NavigationResponses.StreamedDocumentType(headers) is { } type)
         {
-            var input = new HtmlDocumentInput(transfer, steps);
+            var input = new HtmlDocumentInput(transfer, steps, type);
             var handedOff = false;
             try
             {

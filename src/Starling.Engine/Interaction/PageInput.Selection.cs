@@ -23,7 +23,11 @@ public sealed partial class PageInput
 
         public sealed record InControl(Element Control, int Start, int End, SelectionUnit Unit) : DragSelection;
 
-        public sealed record InDocument(Element Root, DomPoint Start, DomPoint End, SelectionUnit Unit) : DragSelection;
+        public sealed record InDocument(Element Root, DomPoint Start, DomPoint End, SelectionUnit Unit) : DragSelection
+        {
+            public Element? Focus { get; } = Root.OwnerDocument?.FocusedElement;
+            public int SelectionVersion { get; set; } = Root.OwnerDocument!.Selection.Version;
+        }
 
         /// <summary>A press in a list box. <see cref="Before"/> holds each option's selectedness before the press.
         /// The options from <see cref="Anchor"/> to the one under the pointer take <see cref="AnchorState"/>; an
@@ -33,6 +37,17 @@ public sealed partial class PageInput
 
         /// <summary>A press on the timeline of media controls: each move seeks along it.</summary>
         public sealed record Scrub(Element Media) : DragSelection;
+
+        public sealed record Slider(Element Control, double Initial) : DragSelection
+        {
+            public bool Changed { get; set; }
+        }
+
+        public sealed record Switch(Element Control, Layout.SwitchControlLayout Layout, double Start, bool On) : DragSelection
+        {
+            public bool Crossed { get; set; }
+            public Layout.SwitchClick Click { get; set; }
+        }
     }
 
     // A primary press: focuses the editing host it lands in, then selects at the point by the click count, or
@@ -172,8 +187,20 @@ public sealed partial class PageInput
             case DragSelection.Scrub scrub:
                 ExtendScrub(scrub, x, y);
                 break;
+            case DragSelection.Switch thumb:
+                ExtendSwitchDrag(thumb, x, y);
+                break;
+            case DragSelection.Slider slider:
+                ExtendSliderDrag(slider, x, y);
+                break;
             case DragSelection.InControl control:
-                if (control.Control.IsConnectedToDocument && ControlOffsetAt(control.Control, x, y) is { } offset)
+                if (!ReferenceEquals(_page().Document.FocusedElement, control.Control) || !control.Control.IsConnectedToDocument)
+                {
+                    _drag = null;
+                    break;
+                }
+
+                if (ControlOffsetAt(control.Control, x, y) is { } offset)
                 {
                     var value = HtmlFormControls.EditText(control.Control);
                     var (start, end) = TextEditing.UnitAround(value, offset, control.Unit);
@@ -182,8 +209,10 @@ public sealed partial class PageInput
 
                 break;
             case DragSelection.InDocument drag:
-                // A drag whose pressed unit left the document ends.
-                if (!drag.Root.IsConnectedToDocument || !drag.Root.Contains(drag.Start.Node) || !drag.Root.Contains(drag.End.Node))
+                // Script may have moved focus or replaced the selection during pointermove.
+                var document = _page().Document;
+                if (!ReferenceEquals(document.FocusedElement, drag.Focus) || document.Selection.Version != drag.SelectionVersion
+                    || !drag.Root.IsConnectedToDocument || !drag.Root.Contains(drag.Start.Node) || !drag.Root.Contains(drag.End.Node))
                 {
                     _drag = null;
                     break;
@@ -202,7 +231,8 @@ public sealed partial class PageInput
                 var (baseStop, focusStop) = Before(from, anchorStart) ? (anchorEnd, from) : (anchorStart, Before(anchorEnd, to) ? to : anchorEnd);
                 var basePoint = map.Point(baseStop);
                 var focusPoint = map.Point(focusStop);
-                _page().Document.Selection.SetBaseAndExtent(basePoint.Node, basePoint.Offset, focusPoint.Node, focusPoint.Offset);
+                document.Selection.SetBaseAndExtent(basePoint.Node, basePoint.Offset, focusPoint.Node, focusPoint.Offset);
+                drag.SelectionVersion = document.Selection.Version;
                 break;
         }
     }

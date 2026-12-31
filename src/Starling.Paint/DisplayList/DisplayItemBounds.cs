@@ -49,8 +49,7 @@ public static class DisplayItemBounds
                 bounds = new Rect(t.X, t.BaselineY - t.FontSize, EstimateTextWidth(t), t.FontSize * 1.3);
                 return true;
             case DrawTextDecoration d:
-                // Decoration lines span the full glyph box.
-                bounds = new Rect(d.X, d.BaselineY - d.FontSize, d.Width, d.FontSize * 1.3);
+                bounds = d.InkBounds;
                 return true;
             case StrokeSegments seg:
                 // Polyline AABB, inflated by half the pen width (round caps).
@@ -61,12 +60,7 @@ public static class DisplayItemBounds
                 bounds = InflateByPen(new Rect(sminX, sminY, smaxX - sminX, smaxY - sminY), seg.Width);
                 return true;
             case DrawTextShadow s:
-                // Offset + blurred copy of the glyph run.
-                bounds = new Rect(
-                    s.X + s.OffsetX - s.Blur,
-                    s.BaselineY - s.FontSize + s.OffsetY - s.Blur,
-                    EstimateShadowWidth(s) + 2 * s.Blur,
-                    s.FontSize * 1.3 + 2 * s.Blur);
+                bounds = s.InkBounds(EstimateShadowWidth(s));
                 return true;
             case PushFilter pf:
                 // The filtered group can spill past the border box: the

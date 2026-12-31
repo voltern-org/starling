@@ -8,6 +8,8 @@ internal abstract class FormFileList
     public abstract IEnumerable<FormFile> Files { get; }
 }
 
+internal sealed record SubmissionData(Element Submitter, bool FromSubmitMethod, string Encoding, IReadOnlyList<FormDataEntry> Entries);
+
 /// <summary>
 /// HTML form control state that lives outside content attributes. A null checkedness or
 /// selectedness means the control still follows its content attribute.
@@ -18,11 +20,16 @@ internal sealed class FormControlState
 
     public FormFileList? SelectedFiles { get; set; }
 
+    public (int X, int Y) ImageCoordinates { get; set; }
+
     /// <summary>The checkedness of an input once script or the user changed it. Setting it
     /// sets the dirty checkedness flag.</summary>
     public bool? Checkedness { get; set; }
 
     public bool Indeterminate { get; set; }
+
+    // A transient drag position is neither a value nor part of the input's cloning steps.
+    public double? SwitchPosition { get; set; }
 
     /// <summary>The selectedness of an option once script, the user or the select's
     /// selectedness algorithm changed it.</summary>
@@ -35,6 +42,8 @@ internal sealed class FormControlState
     /// apply only then.</summary>
     public bool UserEditedValue { get; set; }
 
+    public bool BadEmailInput { get; set; }
+
     /// <summary>A text control's value before the first user edit since the user last committed it, or null when
     /// no user edit is uncommitted. A commit fires <c>change</c> only when the value now differs.</summary>
     public string? UncommittedEditBaseline { get; set; }
@@ -44,6 +53,8 @@ internal sealed class FormControlState
     /// resets it to downstream.</summary>
     public Editing.CaretAffinity CaretAffinity { get; set; }
 
+    public int SelectionApiVersion { get; set; }
+
     /// <summary>The user validity flag: true once the user committed a value or
     /// tried to submit the form, false again after a reset.</summary>
     public bool UserValidity { get; set; }
@@ -51,6 +62,11 @@ internal sealed class FormControlState
     /// <summary>A form's constructing entry list flag, set while its formdata
     /// event dispatches.</summary>
     public bool ConstructingEntryList { get; set; }
+
+    public bool FiringSubmissionEvents { get; set; }
+
+    // Available to the navigation handler only during the corresponding submission.
+    public SubmissionData? Submission { get; set; }
 
     /// <summary>The output element's default value override, set once script assigned its value.</summary>
     public string? OutputDefaultOverride { get; set; }
@@ -67,6 +83,11 @@ internal sealed class FormControlState
     /// <summary>A form's elements collection.</summary>
     public HtmlFormControlsCollection? ControlsCollection { get; set; }
 
+    // A malformed document can leave a parser-associated control outside
+    // its form. Cloning carries neither end of this association.
+    public Element? ParserFormOwner { get; set; }
+    public HashSet<Element>? ParserControls { get; set; }
+
     /// <summary>A form's past names map (HTML §4.10.3): the element each name last
     /// resolved to through the form's named getter.</summary>
     public Dictionary<string, Element>? PastNames { get; set; }
@@ -74,6 +95,12 @@ internal sealed class FormControlState
     /// <summary>The option a select's last selectedness setting algorithm left selected, or null for none, and the
     /// <see cref="SelectednessEpoch"/> after it ran.</summary>
     public SelectReset? LastReset { get; set; }
+
+    public SelectedContentState? SelectedContent { get; set; }
+
+    // These links are local to the select and are never copied by cloneNode().
+    public Element? SelectedContentOwner { get; set; }
+    public Element? SourceOption { get; set; }
 
     // Advances whenever any option's selectedness or disabledness may change, so a select's last reset result is
     // current only while it has not moved.

@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Text Decoration 4 §2. The first four values give the canonical
+// order within text-decoration-line. The others classify singletons.
+@export("starling_css_text_decoration")
+pub fn css_text_decoration(name: [u16]) -> i32 {
+    if css_name_is(name, "underline") {
+        return 1
+    }
+    if css_name_is(name, "overline") {
+        return 2
+    }
+    if css_name_is(name, "line-through") {
+        return 3
+    }
+    if css_name_is(name, "blink") {
+        return 4
+    }
+    if css_name_is(name, "none") {
+        return 5
+    }
+    if css_name_is(name, "spelling-error") {
+        return 6
+    }
+    if css_name_is(name, "grammar-error") {
+        return 7
+    }
+    if css_name_is(name, "solid") || css_name_is(name, "double") || css_name_is(name, "dotted")
+        || css_name_is(name, "dashed") || css_name_is(name, "wavy") {
+        return 8
+    }
+    if css_name_is(name, "auto") || css_name_is(name, "from-font") || css_name_is(name, "thin")
+        || css_name_is(name, "medium") || css_name_is(name, "thick") {
+        return 9
+    }
+    // Each mutually exclusive group has a stable position in its grammar.
+    if css_name_is(name, "over") || css_name_is(name, "under") {
+        return 10
+    }
+    if css_name_is(name, "left") {
+        return 11
+    }
+    if css_name_is(name, "right") {
+        return 12
+    }
+    if css_name_is(name, "start") {
+        return 13
+    }
+    if css_name_is(name, "end") {
+        return 14
+    }
+    if css_name_is(name, "skip-underline") {
+        return 15
+    }
+    if css_name_is(name, "skip-overline") {
+        return 16
+    }
+    if css_name_is(name, "skip-line-through") {
+        return 17
+    }
+    if css_name_is(name, "spaces") {
+        return 18
+    }
+    if css_name_is(name, "punctuation") {
+        return 19
+    }
+    if css_name_is(name, "symbols") {
+        return 20
+    }
+    if css_name_is(name, "narrow") {
+        return 21
+    }
+    if css_name_is(name, "filled") {
+        return 22
+    }
+    if css_name_is(name, "open") {
+        return 23
+    }
+    if css_name_is(name, "dot") {
+        return 24
+    }
+    if css_name_is(name, "circle") {
+        return 25
+    }
+    if css_name_is(name, "double-circle") {
+        return 26
+    }
+    if css_name_is(name, "triangle") {
+        return 27
+    }
+    if css_name_is(name, "sesame") {
+        return 28
+    }
+    -1
+}
+
+fn snap_decoration_edge(value: f64, scale: f64) -> f64 {
+    std.f64.floor(value * scale + 0.5) / scale
+}
+
+// CSS Text Decoration 4 §§2.4, 2.8. An explicit stroke grows outward
+// from its snapped inside edge. Convert the OpenType underline center
+// to an inside edge when the font supplies all geometry.
+fn decoration_positions(mut values: [f64]) -> i32 {
+    if values.len() != 11 {
+        return 0
+    }
+    for i in 0u64..11u64 {
+        if !std.f64.is_finite(values[i]) && !(i == 8 && std.f64.is_nan(values[i])) {
+            return 0
+        }
+    }
+    let baseline = values[0]
+    let size = values[1]
+    let ascent = values[2]
+    let descent = values[3]
+    let position = values[4]
+    let thickness = values[5]
+    let strike = values[6]
+    let requested = values[7]
+    let offset = values[8]
+    let side = values[9]
+    let scale = values[10]
+    if scale <= 0.0 || size < 0.0 || side < 0.0 || side > 3.0 || side != std.f64.floor(side) {
+        return 0
+    }
+    let width = if requested > 0.0 { requested } else if thickness > 0.0 { thickness } else { size / 16.0 }
+    let actual = std.f64.max(1.0 / scale, snap_decoration_edge(width, scale))
+    let half = actual * 0.5
+    let shift = if std.f64.is_nan(offset) { 0.0 } else { offset }
+    let distance = if side == 2.0 { descent } else if side == 3.0 { ascent }
+        else if side == 1.0 { position }
+        else if std.f64.is_nan(offset) {
+            let center = if position == 0.0 { actual } else { position }
+            if requested == 0.0 { center - half } else { center }
+        }
+        else { 0.0 }
+    let sign = if side == 3.0 { -1.0 } else { 1.0 }
+    let line = snap_decoration_edge(baseline + sign * (distance + shift), scale) + sign * half
+    let opposite = if side == 3.0 { descent } else { -ascent }
+    let overline = snap_decoration_edge(baseline + opposite, scale) - sign * half
+    let middle = if strike == 0.0 { ascent / 3.0 } else { strike }
+    let strikeout = snap_decoration_edge(baseline - middle - half, scale) + half
+    if !std.f64.is_finite(actual) || !std.f64.is_finite(line) || !std.f64.is_finite(overline) || !std.f64.is_finite(strikeout) {
+        return 0
+    }
+    values[0] = actual
+    values[1] = line
+    values[2] = overline
+    values[3] = strikeout
+    1
+}
+
+// CSS Text Decoration 4 §2.10.4. Project the contour's edges onto the
+// stroke band. An inverted interval is a successful, empty intersection.
+fn decoration_ink(mut values: [f64]) -> i32 {
+    if values.len() < 8 || values.len() % 2 != 0 {
+        return 0
+    }
+    let top = values[0]
+    let bottom = values[1]
+    if !std.f64.is_finite(top) || !std.f64.is_finite(bottom) || bottom < top {
+        return 0
+    }
+    let previous_x = values[values.len() - 2]
+    let previous_y = values[values.len() - 1]
+    let low = 1.0
+    let high = 0.0
+    let i = 2u64
+    while i < values.len() {
+        let x = values[i]
+        let y = values[i + 1]
+        if !std.f64.is_finite(x) || !std.f64.is_finite(y) {
+            return 0
+        }
+        if std.f64.max(previous_y, y) >= top && std.f64.min(previous_y, y) <= bottom {
+            let left = previous_x
+            let right = x
+            if y != previous_y {
+                let slope = (x - previous_x) / (y - previous_y)
+                left += (std.f64.max(top, std.f64.min(bottom, previous_y)) - previous_y) * slope
+                right += (std.f64.max(top, std.f64.min(bottom, y)) - y) * slope
+            }
+            if !std.f64.is_finite(left) || !std.f64.is_finite(right) {
+                return 0
+            }
+            if low > high {
+                low = left
+                high = left
+            }
+            low = std.f64.min(low, std.f64.min(left, right))
+            high = std.f64.max(high, std.f64.max(left, right))
+        }
+        previous_x = x
+        previous_y = y
+        i += 2
+    }
+    values[0] = low
+    values[1] = high
+    1
+}
+
+// CSS Text Decoration 4 §2.10.3. The low bits select the physical
+// edges whose spacers are skipped. Trim adjacent positive tracking
+// only after intersecting the fragment with the line's ink extent.
+fn decoration_spaces(mut values: [f64], edges: i32) -> i32 {
+    if values.len() != 5 { return 0 }
+    for i in 0u64..5u64 {
+        if !std.f64.is_finite(values[i]) { return 0 }
+    }
+    if values[0] > values[1] || values[2] > values[3] { return 0 }
+    let low = if edges % 2 == 1 { std.f64.max(values[0], values[2]) } else { values[0] }
+    let high = if edges >= 2 { std.f64.min(values[1], values[3]) } else { values[1] }
+    let clipped = high - std.f64.max(0.0, values[4])
+    if !std.f64.is_finite(clipped) { return 0 }
+    values[0] = low
+    values[1] = clipped
+    1
+}
+
+// CSS Text Decoration 4 §2.9.1. A sliced decoration consumes part of
+// its inset in earlier (or later) fragments. Only the two outer edges
+// can extend beyond the decorating box. Mode 1 reverses the inline axis.
+@export("starling_css_decoration_metrics")
+pub fn css_decoration_metrics(mut values: [f64], mode: i32) -> i32 {
+    if mode == 2 {
+        return decoration_positions(mut values)
+    }
+    if mode == 3 {
+        return decoration_ink(mut values)
+    }
+    if mode >= 4 && mode <= 7 {
+        return decoration_spaces(mut values, mode - 4)
+    }
+    if values.len() != 6 || mode < 0 || mode > 1 {
+        return 0
+    }
+    for i in 0u64..6u64 {
+        if !std.f64.is_finite(values[i]) {
+            return 0
+        }
+    }
+    let before = values[2]
+    let after = values[3]
+    if values[0] > values[1] || before < 0.0 || after < 0.0 {
+        return 0
+    }
+    let start = if before == 0.0 { values[4] } else { std.f64.max(0.0, values[4] - before) }
+    let end = if after == 0.0 { values[5] } else { std.f64.max(0.0, values[5] - after) }
+    let low = values[0] + if mode == 1 { end } else { start }
+    let high = values[1] - if mode == 1 { start } else { end }
+    if !std.f64.is_finite(low) || !std.f64.is_finite(high) {
+        return 0
+    }
+    values[0] = low
+    values[1] = high
+    1
+}

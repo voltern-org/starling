@@ -111,7 +111,7 @@ public sealed class IdbTransaction : EventTarget
 
     public DomStringList ObjectStoreNames => IdbObjectStore.Names(Scope);
 
-    protected override EventTarget? GetTheParent() => Db;
+    protected internal override EventTarget? GetTheParent() => Db;
 
     internal bool Overlaps(IdbTransaction other)
     {

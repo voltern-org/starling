@@ -98,7 +98,7 @@ public sealed partial class JsRuntime
     partial void InstallLaneTE();
 
     public JsRuntime()
-        : this(new Dictionary<string, JsSymbol>(StringComparer.Ordinal))
+        : this(new JsAgent())
     {
     }
 
@@ -108,7 +108,7 @@ public sealed partial class JsRuntime
     /// <c>$262.createRealm()</c>. The new runtime also takes this one's
     /// <see cref="SourceCache"/> and <see cref="RegexCache"/>. A runtime made
     /// with <c>new JsRuntime()</c> shares no registry and no regex cache.</summary>
-    public JsRuntime CreateRuntimeInSameAgent() => new(Realm.SymbolRegistry) { SourceCache = SourceCache, RegexCache = RegexCache };
+    public JsRuntime CreateRuntimeInSameAgent() => new(Realm.Agent) { SourceCache = SourceCache, RegexCache = RegexCache };
 
     /// <summary>For host-validated expressions that cannot observe built-ins, prototypes or globals
     /// other than those supplied by the host. Never use for unrestricted script.</summary>
@@ -120,7 +120,7 @@ public sealed partial class JsRuntime
         realm.OwnerRuntime = this;
     }
 
-    private JsRuntime(Dictionary<string, JsSymbol> symbolRegistry) : this(new JsRealm(symbolRegistry))
+    private JsRuntime(JsAgent agent) : this(new JsRealm(agent))
     {
         // Realm + intrinsic install is the heavyweight part of JS startup —
         // every realm constructed (per page, per worker) walks the same

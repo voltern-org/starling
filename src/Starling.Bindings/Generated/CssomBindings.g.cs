@@ -35,6 +35,7 @@ internal static partial class CssomBindings
         InstallCSSContainerRule(realm);
         InstallCSSLayerBlockRule(realm);
         InstallCSSLayerStatementRule(realm);
+        InstallCSSScopeRule(realm);
         InstallCSSStartingStyleRule(realm);
         InstallCSSImportRule(realm);
         InstallCSSNamespaceRule(realm);
@@ -42,12 +43,20 @@ internal static partial class CssomBindings
         InstallCSSKeyframesRule(realm);
         InstallCSSKeyframeRule(realm);
         InstallCSSFontFaceRule(realm);
+        InstallCSSFontFeatureValuesRule(realm);
+        InstallCSSFontPaletteValuesRule(realm);
+        InstallCSSFontFeatureValuesMap(realm);
+        InstallCSSFunctionRule(realm);
+        InstallCSSFunctionDeclarations(realm);
         InstallCSSCounterStyleRule(realm);
+        InstallCSSPositionTryRule(realm);
         InstallCSSPropertyRule(realm);
         InstallCSSNestedDeclarations(realm);
         InstallCSSStyleDeclaration(realm);
         InstallCSSStyleProperties(realm);
         InstallCSSFontFaceDescriptors(realm);
+        InstallCSSFunctionDescriptors(realm);
+        InstallCSSPositionTryDescriptors(realm);
         InstallCSSPageDescriptors(realm);
         InstallDocument(realm);
         InstallShadowRoot(realm);
@@ -298,6 +307,15 @@ internal static partial class CssomBindings
             CSSLayerStatementRuleNameList(realm, IdlMarshal.Receiver<CssomLayerStatementRule>(realm, thisValue, "CSSLayerStatementRule", "nameList"), thisValue.AsObject));
     }
 
+    private static void InstallCSSScopeRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomScopeRule>(realm, "CSSScopeRule", "CSSGroupingRule");
+        IdlInterfaces.Getter(realm, prototype, "start", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomScopeRule>(realm, thisValue, "CSSScopeRule", "start").Start));
+        IdlInterfaces.Getter(realm, prototype, "end", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomScopeRule>(realm, thisValue, "CSSScopeRule", "end").End));
+    }
+
     private static void InstallCSSStartingStyleRule(JsRealm realm)
     {
         IdlInterfaces.Define<CssomStartingStyleRule>(realm, "CSSStartingStyleRule", "CSSGroupingRule");
@@ -387,6 +405,71 @@ internal static partial class CssomBindings
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFaceRule>(realm, thisValue, "CSSFontFaceRule", "style").Style)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFaceRule>(realm, thisValue, "CSSFontFaceRule", "style").Style), "cssText", value));
     }
 
+    private static void InstallCSSFontFeatureValuesRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFontFeatureValuesRule>(realm, "CSSFontFeatureValuesRule", "CSSRule");
+        IdlInterfaces.Accessor(realm, prototype, "fontFamily", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "fontFamily").FontFamily), (thisValue, value) => IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "fontFamily").FontFamily = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Getter(realm, prototype, "annotation", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "annotation").Annotation));
+        IdlInterfaces.Getter(realm, prototype, "ornaments", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "ornaments").Ornaments));
+        IdlInterfaces.Getter(realm, prototype, "stylistic", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "stylistic").Stylistic));
+        IdlInterfaces.Getter(realm, prototype, "swash", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "swash").Swash));
+        IdlInterfaces.Getter(realm, prototype, "characterVariant", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "characterVariant").CharacterVariant));
+        IdlInterfaces.Getter(realm, prototype, "styleset", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "styleset").Styleset));
+    }
+
+    private static void InstallCSSFontPaletteValuesRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFontPaletteValuesRule>(realm, "CSSFontPaletteValuesRule", "CSSRule");
+        IdlInterfaces.Getter(realm, prototype, "name", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontPaletteValuesRule>(realm, thisValue, "CSSFontPaletteValuesRule", "name").Name));
+        IdlInterfaces.Getter(realm, prototype, "fontFamily", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontPaletteValuesRule>(realm, thisValue, "CSSFontPaletteValuesRule", "fontFamily").FontFamily));
+        IdlInterfaces.Getter(realm, prototype, "basePalette", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontPaletteValuesRule>(realm, thisValue, "CSSFontPaletteValuesRule", "basePalette").BasePalette));
+        IdlInterfaces.Getter(realm, prototype, "overrideColors", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontPaletteValuesRule>(realm, thisValue, "CSSFontPaletteValuesRule", "overrideColors").OverrideColors));
+    }
+
+    private static void InstallCSSFontFeatureValuesMap(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFontFeatureValuesMap>(realm, "CSSFontFeatureValuesMap", null);
+        InstallCSSFontFeatureValuesMapMaplike(realm, prototype);
+        IdlInterfaces.Operation(realm, prototype, "set", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomFontFeatureValuesMap>(realm, thisValue, "CSSFontFeatureValuesMap", "set");
+            IdlMarshal.RequireArguments(realm, args, 2, "CSSFontFeatureValuesMap", "set");
+            return CSSFontFeatureValuesMapSet(realm, self, args);
+        });
+    }
+
+    private static void InstallCSSFunctionRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFunctionRule>(realm, "CSSFunctionRule", "CSSGroupingRule");
+        IdlInterfaces.Getter(realm, prototype, "name", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFunctionRule>(realm, thisValue, "CSSFunctionRule", "name").Name));
+        IdlInterfaces.Operation(realm, prototype, "getParameters", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomFunctionRule>(realm, thisValue, "CSSFunctionRule", "getParameters");
+            return CSSFunctionRuleGetParameters(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Getter(realm, prototype, "returnType", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFunctionRule>(realm, thisValue, "CSSFunctionRule", "returnType").ReturnType));
+    }
+
+    private static void InstallCSSFunctionDeclarations(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFunctionDeclarations>(realm, "CSSFunctionDeclarations", "CSSRule");
+        IdlInterfaces.Accessor(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFunctionDeclarations>(realm, thisValue, "CSSFunctionDeclarations", "style").Style)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFunctionDeclarations>(realm, thisValue, "CSSFunctionDeclarations", "style").Style), "cssText", value));
+    }
+
     private static void InstallCSSCounterStyleRule(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<CssomCounterStyleRule>(realm, "CSSCounterStyleRule", "CSSRule");
@@ -412,6 +495,15 @@ internal static partial class CssomBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "speakAs").SpeakAs), (thisValue, value) => IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "speakAs").SpeakAs = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "fallback", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "fallback").Fallback), (thisValue, value) => IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "fallback").Fallback = IdlMarshal.ToDomString(realm, value));
+    }
+
+    private static void InstallCSSPositionTryRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomPositionTryRule>(realm, "CSSPositionTryRule", "CSSRule");
+        IdlInterfaces.Getter(realm, prototype, "name", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryRule>(realm, thisValue, "CSSPositionTryRule", "name").Name));
+        IdlInterfaces.Accessor(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomPositionTryRule>(realm, thisValue, "CSSPositionTryRule", "style").Style)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomPositionTryRule>(realm, thisValue, "CSSPositionTryRule", "style").Style), "cssText", value));
     }
 
     private static void InstallCSSPropertyRule(JsRealm realm)
@@ -579,6 +671,158 @@ internal static partial class CssomBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "subscript-size-override").SubscriptSizeOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "subscript-size-override").SubscriptSizeOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
     }
 
+    private static void InstallCSSFunctionDescriptors(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFunctionDescriptors>(realm, "CSSFunctionDescriptors", "CSSStyleDeclaration");
+        IdlInterfaces.Accessor(realm, prototype, "result", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFunctionDescriptors>(realm, thisValue, "CSSFunctionDescriptors", "result").Result), (thisValue, value) => IdlMarshal.Receiver<CssomFunctionDescriptors>(realm, thisValue, "CSSFunctionDescriptors", "result").Result = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+    }
+
+    private static void InstallCSSPositionTryDescriptors(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomPositionTryDescriptors>(realm, "CSSPositionTryDescriptors", "CSSStyleDeclaration");
+        IdlInterfaces.Accessor(realm, prototype, "margin", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin").Margin), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin").Margin = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "marginTop", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginTop").MarginTop), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginTop").MarginTop = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "marginRight", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginRight").MarginRight), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginRight").MarginRight = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "marginBottom", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginBottom").MarginBottom), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginBottom").MarginBottom = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "marginLeft", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginLeft").MarginLeft), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginLeft").MarginLeft = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "marginBlock", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginBlock").MarginBlock), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginBlock").MarginBlock = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "marginBlockStart", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginBlockStart").MarginBlockStart), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginBlockStart").MarginBlockStart = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "marginBlockEnd", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginBlockEnd").MarginBlockEnd), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginBlockEnd").MarginBlockEnd = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "marginInline", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginInline").MarginInline), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginInline").MarginInline = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "marginInlineStart", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginInlineStart").MarginInlineStart), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginInlineStart").MarginInlineStart = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "marginInlineEnd", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginInlineEnd").MarginInlineEnd), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "marginInlineEnd").MarginInlineEnd = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "margin-top", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-top").MarginTop), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-top").MarginTop = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "margin-right", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-right").MarginRight), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-right").MarginRight = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "margin-bottom", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-bottom").MarginBottom), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-bottom").MarginBottom = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "margin-left", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-left").MarginLeft), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-left").MarginLeft = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "margin-block", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-block").MarginBlock), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-block").MarginBlock = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "margin-block-start", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-block-start").MarginBlockStart), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-block-start").MarginBlockStart = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "margin-block-end", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-block-end").MarginBlockEnd), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-block-end").MarginBlockEnd = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "margin-inline", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-inline").MarginInline), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-inline").MarginInline = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "margin-inline-start", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-inline-start").MarginInlineStart), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-inline-start").MarginInlineStart = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "margin-inline-end", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-inline-end").MarginInlineEnd), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "margin-inline-end").MarginInlineEnd = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "inset", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset").Inset), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset").Inset = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "insetBlock", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "insetBlock").InsetBlock), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "insetBlock").InsetBlock = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "insetBlockStart", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "insetBlockStart").InsetBlockStart), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "insetBlockStart").InsetBlockStart = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "insetBlockEnd", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "insetBlockEnd").InsetBlockEnd), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "insetBlockEnd").InsetBlockEnd = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "insetInline", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "insetInline").InsetInline), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "insetInline").InsetInline = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "insetInlineStart", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "insetInlineStart").InsetInlineStart), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "insetInlineStart").InsetInlineStart = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "insetInlineEnd", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "insetInlineEnd").InsetInlineEnd), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "insetInlineEnd").InsetInlineEnd = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "top", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "top").Top), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "top").Top = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "left", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "left").Left), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "left").Left = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "right", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "right").Right), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "right").Right = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "bottom", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "bottom").Bottom), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "bottom").Bottom = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "inset-block", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset-block").InsetBlock), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset-block").InsetBlock = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "inset-block-start", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset-block-start").InsetBlockStart), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset-block-start").InsetBlockStart = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "inset-block-end", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset-block-end").InsetBlockEnd), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset-block-end").InsetBlockEnd = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "inset-inline", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset-inline").InsetInline), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset-inline").InsetInline = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "inset-inline-start", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset-inline-start").InsetInlineStart), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset-inline-start").InsetInlineStart = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "inset-inline-end", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset-inline-end").InsetInlineEnd), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inset-inline-end").InsetInlineEnd = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "width", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "width").Width), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "width").Width = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "minWidth", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "minWidth").MinWidth), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "minWidth").MinWidth = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "maxWidth", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "maxWidth").MaxWidth), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "maxWidth").MaxWidth = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "height", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "height").Height), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "height").Height = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "minHeight", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "minHeight").MinHeight), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "minHeight").MinHeight = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "maxHeight", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "maxHeight").MaxHeight), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "maxHeight").MaxHeight = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "blockSize", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "blockSize").BlockSize), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "blockSize").BlockSize = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "minBlockSize", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "minBlockSize").MinBlockSize), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "minBlockSize").MinBlockSize = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "maxBlockSize", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "maxBlockSize").MaxBlockSize), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "maxBlockSize").MaxBlockSize = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "inlineSize", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inlineSize").InlineSize), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inlineSize").InlineSize = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "minInlineSize", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "minInlineSize").MinInlineSize), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "minInlineSize").MinInlineSize = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "maxInlineSize", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "maxInlineSize").MaxInlineSize), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "maxInlineSize").MaxInlineSize = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "min-width", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "min-width").MinWidth), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "min-width").MinWidth = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "max-width", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "max-width").MaxWidth), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "max-width").MaxWidth = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "min-height", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "min-height").MinHeight), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "min-height").MinHeight = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "max-height", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "max-height").MaxHeight), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "max-height").MaxHeight = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "block-size", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "block-size").BlockSize), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "block-size").BlockSize = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "min-block-size", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "min-block-size").MinBlockSize), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "min-block-size").MinBlockSize = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "max-block-size", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "max-block-size").MaxBlockSize), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "max-block-size").MaxBlockSize = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "inline-size", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inline-size").InlineSize), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "inline-size").InlineSize = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "min-inline-size", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "min-inline-size").MinInlineSize), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "min-inline-size").MinInlineSize = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "max-inline-size", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "max-inline-size").MaxInlineSize), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "max-inline-size").MaxInlineSize = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "placeSelf", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "placeSelf").PlaceSelf), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "placeSelf").PlaceSelf = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "alignSelf", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "alignSelf").AlignSelf), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "alignSelf").AlignSelf = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "justifySelf", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "justifySelf").JustifySelf), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "justifySelf").JustifySelf = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "place-self", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "place-self").PlaceSelf), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "place-self").PlaceSelf = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "align-self", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "align-self").AlignSelf), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "align-self").AlignSelf = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "justify-self", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "justify-self").JustifySelf), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "justify-self").JustifySelf = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "positionAnchor", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "positionAnchor").PositionAnchor), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "positionAnchor").PositionAnchor = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "position-anchor", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "position-anchor").PositionAnchor), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "position-anchor").PositionAnchor = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "positionArea", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "positionArea").PositionArea), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "positionArea").PositionArea = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "position-area", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "position-area").PositionArea), (thisValue, value) => IdlMarshal.Receiver<CssomPositionTryDescriptors>(realm, thisValue, "CSSPositionTryDescriptors", "position-area").PositionArea = IdlMarshal.ToDomString(realm, value));
+    }
+
     private static void InstallCSSPageDescriptors(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<CssomPageDescriptors>(realm, "CSSPageDescriptors", "CSSStyleDeclaration");
@@ -654,6 +898,12 @@ internal static partial class CssomBindings
     private static partial JsValue CSSMediaRuleMatches(JsRealm realm, CssomMediaRule self, JsObject wrapper);
 
     private static partial JsValue CSSLayerStatementRuleNameList(JsRealm realm, CssomLayerStatementRule self, JsObject wrapper);
+
+    private static partial void InstallCSSFontFeatureValuesMapMaplike(JsRealm realm, JsObject prototype);
+
+    private static partial JsValue CSSFontFeatureValuesMapSet(JsRealm realm, CssomFontFeatureValuesMap self, JsValue[] args);
+
+    private static partial JsValue CSSFunctionRuleGetParameters(JsRealm realm, CssomFunctionRule self, JsObject wrapper);
 
     private static partial JsValue GetDocumentAdoptedStyleSheets(JsRealm realm, Document self, JsObject wrapper);
 

@@ -1,0 +1,39 @@
+<Project>
+  <PropertyGroup>
+    <_BloodOutputDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)$(Configuration)', '$(TargetFramework)', '$(NETCoreSdkRuntimeIdentifier)', 'blood'))</_BloodOutputDirectory>
+    <_BloodLibraryExtension Condition="$([MSBuild]::IsOSPlatform('OSX'))">dylib</_BloodLibraryExtension>
+    <_BloodLibraryExtension Condition="$([MSBuild]::IsOSPlatform('Linux'))">so</_BloodLibraryExtension>
+    <StarlingBloodEngineLibrary>$(_BloodOutputDirectory)libstarling_engine.$(_BloodLibraryExtension)</StarlingBloodEngineLibrary>
+    <_BloodManifest>$(_BloodOutputDirectory)inputs.txt</_BloodManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <_BloodSource Include="$(MSBuildThisFileDirectory)**/*.blood" />
+  </ItemGroup>
+
+  <!-- A removed source or an older file added to the package changes the list
+       even when no remaining source is newer than the library. -->
+  <Target Name="_RecordStarlingBloodInputs">
+    <Error Condition="'$(_StarlingBloodHost)' != 'true' or ('$(RuntimeIdentifier)' != '' and '$(RuntimeIdentifier)' != '$(NETCoreSdkRuntimeIdentifier)')"
+           Text="Set StarlingBloodEngineLibrary to a Blood library built for the target platform." />
+    <Error Condition="!Exists('$(StarlingBloodCompiler)')"
+           Text="Set StarlingBloodCompiler to the path of the Blood 0.0.28 compiler." />
+    <Error Condition="!Exists('$(MSBuildThisFileDirectory)package.blood')"
+           Text="The Starling engine requires Blood/package.blood." />
+    <MakeDir Directories="$(_BloodOutputDirectory)" />
+    <WriteLinesToFile File="$(_BloodManifest)" Lines="$(StarlingBloodCompiler);@(_BloodSource)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(_BloodManifest);$(StarlingBloodEngineLibrary)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="BuildStarlingBloodEngine" BeforeTargets="PrepareForBuild;GetCopyToOutputDirectoryItems;GetCopyToPublishDirectoryItems"
+          Condition="'$(DesignTimeBuild)' != 'true'" DependsOnTargets="_RecordStarlingBloodInputs"
+          Inputs="$(MSBuildThisFileFullPath);$(StarlingBloodCompiler);$(_BloodManifest);@(_BloodSource)"
+          Outputs="$(StarlingBloodEngineLibrary)">
+    <Exec WorkingDirectory="$(MSBuildThisFileDirectory)" EnvironmentVariables="BLOOD_CPU=generic"
+          Command="&quot;$(StarlingBloodCompiler)&quot; build starling --release --emit cdylib -o &quot;$(StarlingBloodEngineLibrary)&quot;" />
+    <!-- Blood can keep the previous timestamp for byte-identical output. -->
+    <Touch Files="$(StarlingBloodEngineLibrary)" />
+  </Target>
+</Project>

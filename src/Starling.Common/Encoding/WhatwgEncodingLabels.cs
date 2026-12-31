@@ -111,6 +111,18 @@ public static class WhatwgEncodingLabels
     /// </summary>
     public static string? TryGetCanonicalName(string? label) => TryGetCanonicalName(label.AsSpan());
 
+    internal static string? FromAscii(ReadOnlySpan<byte> label)
+    {
+        if (label.IsEmpty || label.Length > MaxLabelLength)
+        {
+            return null;
+        }
+        Span<char> chars = stackalloc char[label.Length];
+        return System.Text.Ascii.ToUtf16(label, chars, out _) == System.Buffers.OperationStatus.Done
+            ? TryGetCanonicalName(chars)
+            : null;
+    }
+
     internal static string? TryGetCanonicalName(ReadOnlySpan<char> label)
     {
         label = label.Trim(AsciiWhitespace);

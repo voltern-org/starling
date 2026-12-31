@@ -360,6 +360,7 @@ internal static class FetchBodies
         private async Task ReadFromNetworkAsync(CancellationToken token)
         {
             var end = NetworkEnd.Failed;
+            long decoded = 0;
             using var owner = MemoryPool<byte>.Shared.Rent(ReadSize);
             var readBuffer = owner.Memory[..ReadSize];
             try
@@ -374,6 +375,7 @@ internal static class FetchBodies
                         break;
                     }
 
+                    decoded += read;
                     Append(readBuffer.Span[..read]);
                 }
             }
@@ -381,6 +383,7 @@ internal static class FetchBodies
             {
             }
 
+            _response.CompleteTiming(decoded);
             Action? pull;
             lock (_lock)
             {

@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Writing Modes 4 §7.3. A block container in an orthogonal flow
+// shrink-fits its inline dimension. The viewport caps the available
+// space, but does not cap the minimum unbreakable contribution.
+@export("starling_writing_metrics_f64")
+pub fn writing_metrics(mut values: [f64], operation: i32) -> i32 {
+    if operation == 0 && values.len() == 5 {
+        let minimum = values[0]
+        let maximum = values[1]
+        let available = values[2]
+        let viewport = values[3]
+        let edges = values[4]
+        if !(minimum >= 0.0 && maximum >= minimum && available >= 0.0 && viewport >= 0.0) {
+            return 0
+        }
+        let constraint = std.f64.min(available, viewport) - edges
+        values[0] = std.f64.min(maximum, std.f64.max(minimum, constraint))
+        return 1
+    }
+    // Place the horizontal composition at the center of the vertical
+    // cell. The outer transform turns the line clockwise by 90 degrees.
+    if operation == 1 && values.len() == 6 {
+        let natural = values[0]
+        let em = values[1]
+        let column = values[2]
+        let advance = values[3]
+        let baseline = values[4]
+        if !(natural >= 0.0 && em > 0.0 && column >= 0.0 && advance >= 0.0) {
+            return 0
+        }
+        let scale = if values[5] == 1.0 && natural > em { em / natural } else { 1.0 }
+        values[0] = scale
+        values[1] = (advance - em) * 0.5
+        values[2] = (column + natural * scale) * 0.5
+        values[3] = baseline - (column - em) * 0.5
+        return 1
+    }
+    // CSS Text 4 §7.6. The smallest remainder pads every line before
+    // text-align. Only start and end depend on the container direction.
+    if operation == 2 && values.len() >= 2 {
+        let mode = values[0]
+        let rtl = mode >= 8.0
+        let side = if rtl { mode - 8.0 } else { mode }
+        if !(side >= 1.0 && side <= 5.0 && side == std.f64.floor(side)) {
+            return 0
+        }
+        let padding = values[1]
+        let i = 1u64
+        while i < values.len() {
+            if !std.f64.is_finite(values[i]) { return 0 }
+            padding = std.f64.min(padding, values[i])
+            i += 1
+        }
+        padding = std.f64.max(0.0, padding)
+        let right = side == 2.0 || (side == 4.0 && rtl) || (side == 5.0 && !rtl)
+        values[0] = padding
+        values[1] = if right { padding } else { if side == 3.0 { padding * 0.5 } else { 0.0 } }
+        return 1
+    }
+    // CSS Sizing 3 §2. Size the inline axis before distributing any
+    // remaining space to auto margins (CSS 2 §10.3.3).
+    if operation == 3 && values.len() == 4 {
+        let mode = values[0]
+        let minimum = values[1]
+        let maximum = values[2]
+        let available = values[3]
+        if !(minimum >= 0.0 && maximum >= minimum && available >= 0.0) {
+            return 0
+        }
+        if mode == 1.0 {
+            values[0] = minimum
+        } else if mode == 2.0 {
+            values[0] = maximum
+        } else if mode == 3.0 {
+            values[0] = std.f64.min(maximum, std.f64.max(minimum, available))
+        } else {
+            return 0
+        }
+        return 1
+    }
+    if operation == 4 && values.len() == 2 {
+        let sides = values[0]
+        let free = values[1]
+        if !(free >= 0.0 && (sides == 1.0 || sides == 2.0 || sides == 3.0)) {
+            return 0
+        }
+        let share = if sides == 3.0 { free * 0.5 } else { free }
+        values[0] = if sides == 2.0 { 0.0 } else { share }
+        values[1] = if sides == 1.0 { 0.0 } else { share }
+        return 1
+    }
+    0
+}
+
+// CSS Writing Modes 4 §9.1. A digit run is maximal. A run that crosses
+// an inline boundary (bits 5/6) cannot combine on either side of it.
+// Mark the first UTF-16 unit: 0 sideways, 1 upright, 2 whole sequence,
+// 3..6 a run of 1..4 digits. Layout keeps grapheme clusters intact.
+@export("starling_vertical_forms_utf16")
+pub fn vertical_forms(text: [u16], mode: i32, changes: [i32], mut forms: [u8]) -> i32 {
+    let n = text.len()
+    let orientation = mode % 4
+    let limit = mode / 4 % 8
+    if mode < 0 || mode > 127 || orientation > 2 || limit > 4 || n == 0
+        || forms.len() < n || changes.len() == 0 || changes[0] != 0 {
+        return 0
+    }
+    let head = mode / 32 % 2 == 1
+    let tail = mode >= 64
+    let i = 0u64
+    while i < n {
+        let code = text[i].to_i32()
+        forms[i] = 0
+        if limit == 1 && !head && !tail {
+            if i == 0 { forms[i] = 2 }
+            i += 1
+            continue
+        }
+        if limit >= 2 && vertical_digit(code) {
+            let start = i
+            while i < n && vertical_digit(text[i].to_i32()) {
+                forms[i] = if orientation == 1 { 1u8 } else { 0u8 }
+                i += 1
+            }
+            if i - start <= limit.to_u64() && !(head && start == 0) && !(tail && i == n) {
+                forms[start] = (i - start + 2).to_u8()
+            }
+            continue
+        }
+        let start = i
+        i += 1
+        if code >= 55296 && code < 56320 && i < n && text[i] >= 56320 && text[i] < 57344 {
+            code = 65536 + (code - 55296) * 1024 + text[i].to_i32() - 56320
+            forms[i] = 0
+            i += 1
+        }
+        // Mongolian and Phags Pa have an intrinsic clockwise turn in
+        // vertical lines, even when the requested orientation is upright.
+        if vertical_turn(code) || (code == 32 && start > 0 && i < n
+            && vertical_turn(text[start - 1].to_i32()) && vertical_turn(text[i].to_i32())) {
+            continue
+        }
+        if orientation == 1 || (orientation == 2 && spacing_bits(changes, code) >= 128) {
+            forms[start] = 1
+        }
+    }
+    1
+}
+
+fn vertical_digit(code: i32) -> bool {
+    (code >= 48 && code <= 57) || (code >= 65296 && code <= 65305)
+}
+
+fn vertical_turn(code: i32) -> bool {
+    (code >= 6144 && code <= 6314) || (code >= 43072 && code <= 43127)
+        || (code >= 71264 && code <= 71276)
+}

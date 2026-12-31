@@ -7,6 +7,7 @@ using Starling.Css.FontLoading;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
 using Starling.Css.Values;
+using Starling.Dom;
 
 namespace Starling.Html.Canvas;
 
@@ -18,18 +19,87 @@ public readonly record struct CanvasFontBase(double FontSizePx, double RootFontS
     /// <summary>HTML §4.12.5.1.10: the bases of a canvas without a computed
     /// style, whose default font is 10px.</summary>
     public static CanvasFontBase Default { get; } = new(10, 16);
+
+    internal double Weight { get; init; } = FontWeightValue.Normal;
+    internal Func<string, double?>? UnitSize { get; init; }
 }
 
 /// <summary>A parsed canvas <c>font</c> value and its serialization.</summary>
 public sealed record CanvasFontValue(CanvasFont Font, string Serialized)
 {
     public static CanvasFontValue Default { get; } = new(new CanvasFont(["sans-serif"], 10, FontSelection.Default), "10px sans-serif");
+
+    internal string? StyleKeyword { get; init; }
+    internal string? WeightKeyword { get; init; }
+    internal string SizeAndFamily { get; init; } = Serialized;
+    internal CanvasFontStretch Stretch { get; init; }
+    internal CanvasFontVariantCaps Variant { get; init; }
+
+    internal string? VariantKeyword => Variant switch
+    {
+        CanvasFontVariantCaps.SmallCaps => "small-caps",
+        CanvasFontVariantCaps.AllSmallCaps => "all-small-caps",
+        CanvasFontVariantCaps.PetiteCaps => "petite-caps",
+        CanvasFontVariantCaps.AllPetiteCaps => "all-petite-caps",
+        CanvasFontVariantCaps.Unicase => "unicase",
+        CanvasFontVariantCaps.TitlingCaps => "titling-caps",
+        _ => null,
+    };
+
+    // Index by the CanvasFontStretch enum. The CSS font matcher owns the percentages.
+    private static readonly string[] StretchKeywords =
+    [
+        "normal", "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
+        "semi-expanded", "expanded", "extra-expanded", "ultra-expanded",
+    ];
+
+    internal static CanvasFontStretch? ParseStretch(string keyword)
+    {
+        var index = Array.IndexOf(StretchKeywords, keyword);
+        return index < 0 ? null : (CanvasFontStretch)index;
+    }
+
+    internal CanvasFontValue WithStyles(CanvasFontStretch stretch, CanvasFontVariantCaps variant)
+    {
+        var width = StretchKeywords[(int)stretch];
+        var percent = ComputedFontSelection.StretchKeywordPercent(width) ?? 100f;
+        var serialized = new StringBuilder();
+        if (StyleKeyword is not null)
+        {
+            serialized.Append(StyleKeyword).Append(' ');
+        }
+        if (variant == CanvasFontVariantCaps.SmallCaps)
+        {
+            serialized.Append("small-caps ");
+        }
+        if (WeightKeyword is not null)
+        {
+            serialized.Append(WeightKeyword).Append(' ');
+        }
+        if (stretch != CanvasFontStretch.Normal)
+        {
+            serialized.Append(width).Append(' ');
+        }
+        return this with
+        {
+            Font = Font.Selection.Width == percent ? Font : Font with { Selection = Font.Selection with { Width = percent } },
+            Serialized = serialized.Append(SizeAndFamily).ToString(),
+            Stretch = stretch,
+            Variant = variant,
+        };
+    }
 }
 
-/// <summary>A parsed <c>letterSpacing</c> value: its length in pixels and its serialization.</summary>
+/// <summary>A CSS spacing length and its serialization.</summary>
 public sealed record CanvasSpacingValue(double Pixels, string Serialized)
 {
     public static CanvasSpacingValue Zero { get; } = new(0, "0px");
+
+    // The specified length survives changes to the font, including size zero.
+    internal CssLength? Relative { get; init; }
+
+    internal double Resolve(double fontSize) =>
+        Relative is null ? Pixels : CanvasCssSyntax.LengthInPixels(Relative, CanvasFontBase.Default with { FontSizePx = fontSize });
 }
 
 /// <summary>
@@ -40,35 +110,45 @@ public sealed record CanvasSpacingValue(double Pixels, string Serialized)
 /// </summary>
 public static class CanvasCssSyntax
 {
-    /// <summary>Parses a CSS color. <c>currentcolor</c> takes the value
-    /// <paramref name="currentColor"/> gives, which runs only for that keyword.</summary>
+    /// <summary>Parses a CSS color, resolving currentcolor on demand.</summary>
     public static bool TryParseColor(string text, Func<CanvasColor> currentColor, out CanvasColor color)
     {
-        ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(currentColor);
-        color = CanvasColor.Black;
-        var values = Significant(new CssParser(text).ParseComponentValueList());
-        if (values.Count != 1)
-        {
-            return false;
-        }
-
-        if (values[0] is CssTokenValue { Token.Type: CssTokenType.Ident } ident
-            && string.Equals(ident.Token.Value, "currentcolor", StringComparison.OrdinalIgnoreCase))
-        {
-            color = currentColor();
-            return true;
-        }
-
-        if (CssValueParser.Parse(values) is not CssColor parsed)
-        {
-            return false;
-        }
-
-        var srgb = parsed.HasWideGamutData ? parsed.ToSrgb() : parsed;
-        color = new CanvasColor(srgb.R, srgb.G, srgb.B, srgb.A / 255.0);
-        return true;
+        bool valid = TryParsePaintColor(text, () => (ToCssColor(currentColor()), false, null), out var parsed);
+        color = CanvasColors.Paint(parsed, default);
+        return valid;
     }
+
+    internal static bool TryParsePaintColor(string text,
+        Func<(CssColor Current, bool Dark, CssResolutionContext? Lengths)>? getStyle, out CssColor color)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var values = Significant(new CssParser(text).ParseComponentValueList());
+        var resolved = values.Count == 1 ? ColorParser.ResolveColor(values, getStyle) : null;
+        color = resolved ?? CssColor.Black;
+        return resolved is not null;
+    }
+
+    internal static (CssColor Current, bool Dark, CssResolutionContext? Lengths) ColorContext(CanvasElementStyle? style)
+    {
+        if (style is null)
+        {
+            return (CssColor.Black, false, null);
+        }
+
+        CssColor current = style.ColorText is { Length: > 0 } computed
+            && CssValueParser.Parse(new CssParser(computed).ParseComponentValueList()) is CssColor full
+                ? full : ToCssColor(style.Color);
+        var lengths = CssResolutionContext.Default with
+        {
+            FontSizePx = style.FontSizePx,
+            RootFontSizePx = style.RootFontSizePx,
+        };
+        return (current, style.UsesDarkColorScheme, lengths);
+    }
+
+    private static CssColor ToCssColor(CanvasColor color)
+        => new(color.R, color.G, color.B, (byte)Math.Round(color.Alpha * 255));
 
     /// <summary>HTML §4.12.5.1.4: <c>#rrggbb</c> for an opaque color,
     /// otherwise <c>rgba(r, g, b, a)</c>.</summary>
@@ -92,7 +172,8 @@ public static class CanvasCssSyntax
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(fontBase);
         var values = Significant(new CssParser(text).ParseComponentValueList());
-        string? style = null, variant = null, weightText = null, stretch = null;
+        string? style = null, variant = null, weightText = null;
+        CanvasFontStretch? stretch = null;
         var weight = 400f;
         var slope = FontStyleRequest.Normal;
         var index = 0;
@@ -136,12 +217,13 @@ public static class CanvasCssSyntax
                     }
                     else if (keyword is "bold" or "bolder" or "lighter" && weightText is null)
                     {
-                        weight = keyword == "lighter" ? 100f : 700f;
-                        weightText = keyword == "bold" ? "bold" : FormatNumber(weight);
+                        weight = keyword == "bold" ? (float)FontWeightValue.Bold
+                            : (float)(FontWeightValue.Compute(new CssKeyword(keyword), fontBase().Weight) ?? FontWeightValue.Normal);
+                        weightText = keyword == "bold" ? "bold" : weight == FontWeightValue.Normal ? null : FormatNumber(weight);
                     }
-                    else if (IsStretch(keyword) && stretch is null)
+                    else if (stretch is null && CanvasFontValue.ParseStretch(keyword) is { } width)
                     {
-                        stretch = keyword;
+                        stretch = width;
                     }
                     else
                     {
@@ -181,24 +263,15 @@ public static class CanvasCssSyntax
             return null;
         }
 
-        var serialized = new StringBuilder();
-        foreach (var part in new[] { style, variant, weightText, stretch })
-        {
-            if (part is not null)
-            {
-                serialized.Append(part).Append(' ');
-            }
-        }
-
-        serialized.Append(FormatNumber(size)).Append("px ");
-        serialized.AppendJoin(", ", families.Select(f => f.Serialized));
-        return new CanvasFontValue(
-            new CanvasFont([.. families.Select(f => f.Name)], size, new FontSelection(weight, StretchPercent(stretch), slope)),
-            serialized.ToString());
+        var sizeAndFamily = new StringBuilder().Append(FormatNumber(size)).Append("px ")
+            .AppendJoin(", ", families.Select(f => f.Serialized)).ToString();
+        var font = new CanvasFont([.. families.Select(f => f.Name)], size, new FontSelection(weight, 100f, slope));
+        var parsed = new CanvasFontValue(font, sizeAndFamily) { StyleKeyword = style, WeightKeyword = weightText };
+        return parsed.WithStyles(stretch ?? CanvasFontStretch.Normal,
+            variant is null ? CanvasFontVariantCaps.Normal : CanvasFontVariantCaps.SmallCaps);
     }
 
-    /// <summary>Parses a CSS length for <c>letterSpacing</c>. Font-relative
-    /// units resolve against <paramref name="fontSize"/>.</summary>
+    /// <summary>Parses a CSS length for canvas letter or word spacing.</summary>
     public static CanvasSpacingValue? ParseSpacing(string text, double fontSize)
     {
         ArgumentNullException.ThrowIfNull(text);
@@ -213,12 +286,38 @@ public static class CanvasCssSyntax
             return CanvasSpacingValue.Zero;
         }
 
-        if (token.Token.Type != CssTokenType.Dimension || Length(token.Token.Number, token.Token.Unit, CanvasFontBase.Default with { FontSizePx = fontSize }) is not { } pixels)
+        if (token.Token.Type != CssTokenType.Dimension || CssValueParser.Parse(values) is not CssLength length)
         {
             return null;
         }
 
-        return new CanvasSpacingValue(pixels, FormatNumber(token.Token.Number) + token.Token.Unit.ToLowerInvariant());
+        var pixels = LengthInPixels(length, CanvasFontBase.Default with { FontSizePx = fontSize });
+        return double.IsFinite(pixels)
+            ? new CanvasSpacingValue(pixels, length.ToString()) { Relative = length.Unit.IsAbsolute() ? null : length }
+            : null;
+    }
+
+    internal static double LengthInPixels(CssLength length, CanvasFontBase fontBase)
+    {
+        if (length.Unit.IsAbsolute())
+        {
+            return length.Unit.AbsoluteToPx(length.Value);
+        }
+        if (fontBase.UnitSize?.Invoke(length.Unit.ToCssText()) is { } unitSize)
+        {
+            return length.Value * unitSize;
+        }
+        return CssCalcResolver.ResolveToPx(length, CssResolutionContext.Default with
+        {
+            FontSizePx = fontBase.FontSizePx,
+            RootFontSizePx = fontBase.RootFontSizePx,
+            XHeightPx = fontBase.FontSizePx * .5,
+            ZeroAdvancePx = fontBase.FontSizePx * .5,
+            CapHeightPx = fontBase.FontSizePx * .7,
+            IcAdvancePx = fontBase.FontSizePx,
+            LineHeightPx = fontBase.FontSizePx * 1.2,
+            RootLineHeightPx = fontBase.RootFontSizePx * 1.2,
+        });
     }
 
     private static List<CssComponentValue> Significant(IReadOnlyList<CssComponentValue> values)
@@ -245,9 +344,12 @@ public static class CanvasCssSyntax
 
         switch (token.Token.Type)
         {
-            case CssTokenType.Dimension when Length(token.Token.Number, token.Token.Unit, IsRelative(token.Token.Unit) ? fontBase() : CanvasFontBase.Default) is { } pixels && pixels >= 0:
-                size = pixels;
+            case CssTokenType.Number when token.Token.Number == 0:
+                size = 0;
                 return true;
+            case CssTokenType.Dimension when CssValueParser.Parse([token]) is CssLength length:
+                size = LengthInPixels(length, length.Unit.IsAbsolute() ? CanvasFontBase.Default : fontBase());
+                return size >= 0 && double.IsFinite(size);
             case CssTokenType.Percentage when token.Token.Number >= 0:
                 size = fontBase().FontSizePx * token.Token.Number / 100;
                 return true;
@@ -257,7 +359,7 @@ public static class CanvasCssSyntax
                     "xx-small" => 9,
                     "x-small" => 10,
                     "small" => 13,
-                    "medium" => 16,
+                    "medium" or "math" => 16,
                     "large" => 18,
                     "x-large" => 24,
                     "xx-large" => 32,
@@ -272,37 +374,13 @@ public static class CanvasCssSyntax
         }
     }
 
-    private static bool IsRelative(string unit) => unit.ToLowerInvariant() is "em" or "rem" or "ex" or "ch";
-
-    // CSS Values 4 §6: absolute units, and font-relative units against the
-    // canvas element's font sizes.
-    private static double? Length(double number, string unit, CanvasFontBase fontBase) => unit.ToLowerInvariant() switch
-    {
-        "px" => number,
-        "pt" => number * 96 / 72,
-        "pc" => number * 16,
-        "in" => number * 96,
-        "cm" => number * 96 / 2.54,
-        "mm" => number * 96 / 25.4,
-        "q" => number * 96 / 101.6,
-        "em" => number * fontBase.FontSizePx,
-        "rem" => number * fontBase.RootFontSizePx,
-        "ex" or "ch" => number * fontBase.FontSizePx / 2,
-        _ => null,
-    };
-
     private static bool IsLineHeight(CssComponentValue value) => value is CssTokenValue token && token.Token.Type switch
     {
         CssTokenType.Number or CssTokenType.Percentage => token.Token.Number >= 0,
-        CssTokenType.Dimension => Length(token.Token.Number, token.Token.Unit, CanvasFontBase.Default) is >= 0,
+        CssTokenType.Dimension => token.Token.Number >= 0 && CssValueParser.Parse([token]) is CssLength,
         CssTokenType.Ident => string.Equals(token.Token.Value, "normal", StringComparison.OrdinalIgnoreCase),
         _ => false,
     };
-
-    private static bool IsStretch(string keyword) => keyword != "normal" && ComputedFontSelection.StretchKeywordPercent(keyword) is not null;
-
-    private static float StretchPercent(string? keyword) =>
-        keyword is null ? 100f : ComputedFontSelection.StretchKeywordPercent(keyword) ?? 100f;
 
     // An <angle> from -90deg to 90deg, as font-style: oblique accepts.
     private static (float Degrees, string Serialized)? ObliqueAngle(CssComponentValue value)
@@ -337,11 +415,15 @@ public static class CanvasCssSyntax
                 }
 
                 var name = string.Join(' ', words);
-                if (words.Count == 1 && name.ToLowerInvariant() is "inherit" or "initial" or "unset" or "default" or "revert" or "revert-layer")
+                if (words.Count == 1 && name.ToLowerInvariant() is "inherit" or "initial" or "unset" or "default" or "revert" or "revert-layer" or "revert-rule")
                 {
                     return null;
                 }
 
+                if (words.Count == 1)
+                {
+                    name = ComputedFontSelection.GenericFamilyKeyword(name) ?? name;
+                }
                 families.Add((name, name));
                 words.Clear();
                 continue;

@@ -3,6 +3,9 @@ namespace Starling.Css.Selectors;
 public sealed record SelectorList(IReadOnlyList<ComplexSelector> Selectors)
 {
     public static SelectorList Empty { get; } = new([]);
+
+    // Forgiven items have no selector. Only the CSSOM serializer needs them.
+    internal IReadOnlyList<(int Index, string Text)>? InvalidItems { get; init; }
 }
 
 public sealed record ComplexSelector(IReadOnlyList<ComplexSelectorPart> Parts)
@@ -11,8 +14,8 @@ public sealed record ComplexSelector(IReadOnlyList<ComplexSelectorPart> Parts)
 
     public Specificity Specificity => SpecificityCalculator.Calculate(this);
 
-    /// <summary>If the rightmost compound contains a pseudo-element, the kind; otherwise null.
-    /// Trailing pseudo-classes are permitted after the pseudo-element (e.g. <c>::before:hover</c>).</summary>
+    /// <summary>The first pseudo-element in the rightmost compound. The
+    /// selector index uses it to find the originating slot or host.</summary>
     public PseudoElement? TargetPseudoElement
     {
         get
@@ -29,6 +32,28 @@ public sealed record ComplexSelector(IReadOnlyList<ComplexSelectorPart> Parts)
                 if (simples[i] is PseudoElementSelector pe)
                 {
                     return pe.Kind;
+                }
+            }
+            return null;
+        }
+    }
+
+    /// <summary>The last pseudo-element, which takes the declarations. For
+    /// example, a slot originates <c>::slotted(em)::before</c>, but the
+    /// declarations style the assigned element's <c>::before</c>.</summary>
+    internal PseudoElement? FinalPseudoElement
+    {
+        get
+        {
+            if (Parts.Count > 0)
+            {
+                var simples = RightmostCompound.SimpleSelectors;
+                for (var i = simples.Count - 1; i >= 0; i--)
+                {
+                    if (simples[i] is PseudoElementSelector pe)
+                    {
+                        return pe.Kind;
+                    }
                 }
             }
             return null;
@@ -54,6 +79,13 @@ public enum SelectorCombinator
 
 public abstract record SimpleSelector;
 
+/// <summary>The nesting selector <c>&amp;</c> before a parent rule is substituted.
+/// In the absence of a parent style rule it matches as <c>:where(:scope)</c>.</summary>
+public sealed record NestingSelector : SimpleSelector
+{
+    internal static NestingSelector Instance { get; } = new();
+}
+
 /// <summary>A type selector. <c>Namespace</c> is the prefix as written: null
 /// for none, <c>*</c> for any, empty for <c>|</c>.</summary>
 public sealed record TypeSelector(string LocalName, string? Namespace = null) : SimpleSelector
@@ -71,11 +103,18 @@ public sealed record UniversalSelector(string? Namespace = null) : SimpleSelecto
     /// <summary>The namespace an element must be in: null for any, empty for none.</summary>
     public string? NamespaceUri { get; init; }
     internal string? SerializedPrefix { get; init; } = Namespace;
+
+    // Omitting this star would remove a namespace constraint inside :is(), :where() or :not().
+    internal bool KeepStar { get; init; }
 }
 
 public sealed record IdSelector(string Id) : SimpleSelector;
 
 public sealed record ClassSelector(string ClassName) : SimpleSelector;
+
+/// <summary>Selectors 5 §2.1. The prefix includes the trailing hyphens
+/// and excludes the asterisk.</summary>
+public sealed record ClassPrefixSelector(string Prefix) : SimpleSelector;
 
 public sealed record AttributeSelector(
     string Name,
@@ -129,6 +168,17 @@ public record PseudoElementSelector(PseudoElement Kind, string Name) : SimpleSel
         : this(PseudoElementHelpers.FromName(name), name.ToLowerInvariant()) { }
 }
 
+/// <summary>A functional pseudo-element selected by name. A null argument
+/// denotes the universal argument, distinct from an escaped asterisk.</summary>
+public sealed record NamedPseudoElementSelector(PseudoElement Kind, string? Argument)
+    : PseudoElementSelector(Kind, Kind.ToCssName())
+{
+    /// <summary>The transition classes required by this selector.</summary>
+    public IReadOnlyList<string> Classes { get; init; } = [];
+
+    internal bool ImplicitWildcard { get; init; }
+}
+
 /// <summary>CSS Shadow 1 §5.4 <c>::part()</c>: the elements of the
 /// originating host's shadow tree that carry every one of
 /// <paramref name="Names"/> in their part element map.</summary>
@@ -156,6 +206,20 @@ public enum PseudoElement
     Part,
     Slotted,
     Unknown,
+    Highlight,
+    GrammarError,
+    SpellingError,
+    TargetText,
+    SearchText,
+    Picker,
+    PickerIcon,
+    Checkmark,
+    ViewTransition,
+    ViewTransitionGroup,
+    ViewTransitionGroupChildren,
+    ViewTransitionImagePair,
+    ViewTransitionOld,
+    ViewTransitionNew,
 }
 
 public static class PseudoElementHelpers
@@ -175,6 +239,20 @@ public static class PseudoElementHelpers
         "cue" => PseudoElement.Cue,
         "part" => PseudoElement.Part,
         "slotted" => PseudoElement.Slotted,
+        "highlight" => PseudoElement.Highlight,
+        "grammar-error" => PseudoElement.GrammarError,
+        "spelling-error" => PseudoElement.SpellingError,
+        "target-text" => PseudoElement.TargetText,
+        "search-text" => PseudoElement.SearchText,
+        "picker" => PseudoElement.Picker,
+        "picker-icon" => PseudoElement.PickerIcon,
+        "checkmark" => PseudoElement.Checkmark,
+        "view-transition" => PseudoElement.ViewTransition,
+        "view-transition-group" => PseudoElement.ViewTransitionGroup,
+        "view-transition-group-children" => PseudoElement.ViewTransitionGroupChildren,
+        "view-transition-image-pair" => PseudoElement.ViewTransitionImagePair,
+        "view-transition-old" => PseudoElement.ViewTransitionOld,
+        "view-transition-new" => PseudoElement.ViewTransitionNew,
         _ => PseudoElement.Unknown,
     };
 
@@ -193,8 +271,26 @@ public static class PseudoElementHelpers
         PseudoElement.Cue => "cue",
         PseudoElement.Part => "part",
         PseudoElement.Slotted => "slotted",
+        PseudoElement.Highlight => "highlight",
+        PseudoElement.GrammarError => "grammar-error",
+        PseudoElement.SpellingError => "spelling-error",
+        PseudoElement.TargetText => "target-text",
+        PseudoElement.SearchText => "search-text",
+        PseudoElement.Picker => "picker",
+        PseudoElement.PickerIcon => "picker-icon",
+        PseudoElement.Checkmark => "checkmark",
+        PseudoElement.ViewTransition => "view-transition",
+        PseudoElement.ViewTransitionGroup => "view-transition-group",
+        PseudoElement.ViewTransitionGroupChildren => "view-transition-group-children",
+        PseudoElement.ViewTransitionImagePair => "view-transition-image-pair",
+        PseudoElement.ViewTransitionOld => "view-transition-old",
+        PseudoElement.ViewTransitionNew => "view-transition-new",
         _ => "unknown",
     };
+
+    internal static bool IsNamedViewTransition(this PseudoElement kind)
+        => kind is PseudoElement.ViewTransitionGroup or PseudoElement.ViewTransitionGroupChildren
+            or PseudoElement.ViewTransitionImagePair or PseudoElement.ViewTransitionOld or PseudoElement.ViewTransitionNew;
 }
 
 /// <summary>Argument for nth-style pseudos with optional "of S" filter (Selectors 4 §15.3).
@@ -243,7 +339,8 @@ public sealed record NthPattern(int A, int B)
             return oneBasedIndex == B;
         }
 
-        var difference = oneBasedIndex - B;
+        // A negative offset can make this difference larger than int.MaxValue.
+        var difference = (long)oneBasedIndex - B;
         if (difference % A != 0)
         {
             return false;

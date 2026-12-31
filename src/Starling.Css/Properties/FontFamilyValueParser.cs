@@ -24,10 +24,22 @@ internal static class FontFamilyValueParser
         var current = new List<CssToken>();
         foreach (var component in values)
         {
+            if (component is CssFunction function && function.Name.Equals("generic", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var part in function.Values)
+                {
+                    if (part is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var name } })
+                    {
+                        result.Add(new CssKeyword($"generic({name.ToLowerInvariant()})"));
+                        break;
+                    }
+                }
+
+                continue;
+            }
+
             if (component is not CssTokenValue token)
             {
-                // Non-token components (functions, blocks) are not valid in
-                // font-family; skip them.
                 continue;
             }
 
@@ -111,13 +123,14 @@ internal static class FontFamilyValueParser
 
     /// <summary>The specified value of <c>font-family</c> in
     /// <paramref name="text"/> with each family name in its serialized form,
-    /// or null when the text holds a function or no family name.</summary>
+    /// or null for a substitution function or no family name.</summary>
     public static string? SerializeSpecified(string text)
     {
         var components = new CssParser(text).ParseComponentValueList();
         foreach (var component in components)
         {
-            if (component is not CssTokenValue)
+            if (component is not CssTokenValue
+                && !(component is CssFunction function && function.Name.Equals("generic", StringComparison.OrdinalIgnoreCase)))
             {
                 return null;
             }
@@ -167,7 +180,7 @@ internal static class FontFamilyValueParser
             || lower is "initial" or "inherit" or "unset" or "revert" or "revert-layer" or "revert-rule" or "default";
     }
 
-    private static bool IsGenericFamilyKeyword(string name) => name switch
+    internal static bool IsGenericFamilyKeyword(string name) => name switch
     {
         "serif" or "sans-serif" or "monospace" or "cursive" or "fantasy"
             or "system-ui" or "ui-sans-serif" or "ui-serif" or "ui-monospace"

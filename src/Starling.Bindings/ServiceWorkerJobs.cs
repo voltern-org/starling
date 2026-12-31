@@ -108,7 +108,7 @@ internal sealed class ServiceWorkerJobs
     public ServiceWorkerRegistry Registry { get; }
 
     /// <summary>How a worker starts while no window of the host is open; null sends such a
-    /// navigation to the network. <see cref="ServiceWorkerHosting.UseHost"/> sets it.</summary>
+    /// navigation to the network. <see cref="ServiceWorkerHosting"/> sets it.</summary>
     internal ServiceWorkerHost? Host { get; set; }
 
     // A worker that a navigation started with host resources stops this long after the

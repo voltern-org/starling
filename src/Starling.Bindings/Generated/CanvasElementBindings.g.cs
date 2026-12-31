@@ -51,6 +51,11 @@ internal static partial class CanvasElementBindings
             IdlMarshal.RequireArguments(realm, args, 1, "HTMLCanvasElement", "toBlob");
             return HTMLCanvasElementToBlob(realm, self, args);
         });
+        IdlInterfaces.Operation(realm, prototype, "transferControlToOffscreen", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLCanvasElement", "transferControlToOffscreen");
+            return HTMLCanvasElementTransferControlToOffscreen(realm, self, thisValue.AsObject);
+        });
     }
 
     private static void InstallWindow(JsRealm realm)
@@ -68,6 +73,8 @@ internal static partial class CanvasElementBindings
     private static partial JsValue HTMLCanvasElementToDataURL(JsRealm realm, Element self, JsObject wrapper, string @type, JsValue @quality);
 
     private static partial JsValue HTMLCanvasElementToBlob(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue HTMLCanvasElementTransferControlToOffscreen(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue WindowCreateImageBitmap(JsRealm realm, JsValue[] args);
 }

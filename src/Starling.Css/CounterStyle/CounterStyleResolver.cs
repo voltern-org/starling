@@ -1,5 +1,8 @@
 using System.Globalization;
 using System.Text;
+using Starling.Css.Cascade;
+using Starling.Css.Properties;
+using Starling.Css.Values;
 
 namespace Starling.Css.CounterStyle;
 
@@ -14,13 +17,20 @@ namespace Starling.Css.CounterStyle;
 /// </summary>
 public sealed partial class CounterStyleResolver
 {
-    private const int MaxRepeatedCounterSymbols = 4096;
+    private const int MaxRepresentationLength = 16384;
     private static readonly string[] DecimalSymbols = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
     private readonly Dictionary<string, CounterStyleRule> _userStyles;
+    private readonly CounterStyleResolver? _parent;
+
+    internal CounterStyleResolver(IEnumerable<CounterStyleRule> styles, CounterStyleResolver parent)
+        : this(styles)
+    {
+        _parent = parent;
+    }
 
     public CounterStyleResolver(IEnumerable<CounterStyleRule>? userStyles = null)
     {
-        _userStyles = new Dictionary<string, CounterStyleRule>(StringComparer.OrdinalIgnoreCase);
+        _userStyles = new Dictionary<string, CounterStyleRule>(StringComparer.Ordinal);
         if (userStyles is null)
         {
             return;
@@ -28,7 +38,7 @@ public sealed partial class CounterStyleResolver
         // Last definition of a given name wins, matching the cascade.
         foreach (var style in userStyles)
         {
-            _userStyles[style.Name] = style;
+            _userStyles[CounterStyleSyntax.NormalizeName(style.Name)] = style;
         }
 
         ResolveExtensionCycles();
@@ -82,56 +92,73 @@ public sealed partial class CounterStyleResolver
     /// <summary>A resolver holding only the predefined styles (§7).</summary>
     public static CounterStyleResolver Default { get; } = new();
 
+    private bool TryLookup(string name, out CounterStyleRule rule, out CounterStyleResolver owner)
+    {
+        name = CounterStyleSyntax.NormalizeName(name);
+        owner = this;
+        while (!owner._userStyles.TryGetValue(name, out rule!))
+        {
+            if (owner._parent is null)
+            {
+                return false;
+            }
+            owner = owner._parent;
+        }
+        return true;
+    }
+
     /// <summary>
     /// The full marker text for <paramref name="styleName"/> at
     /// <paramref name="value"/>, including prefix/suffix/negative sign per
     /// §6 "Generating Counter Representations".
     /// </summary>
     public string Render(string styleName, int value)
-        => Render(styleName, value, depth: 0);
+        => Render(styleName, value, null);
 
     /// <summary>
     /// The counter representation only (no prefix/suffix/negative wrapping) —
     /// the body that §6 wraps. Out-of-range or unrepresentable values fall back.
     /// </summary>
     public string RenderCore(string styleName, int value)
-        => RenderCore(styleName, value, depth: 0);
+        => RenderCore(styleName, value, depth: 0).Label();
 
     /// <summary>Renders the counter value for <c>counter()</c> and <c>counters()</c>.
     /// Includes the sign determined by the effective style and its fallback.</summary>
     public string RenderRepresentation(string styleName, int value)
-        => RenderCore(styleName, value, depth: 0, signed: true);
+        => RenderCore(styleName, value, depth: 0, signed: true).Label();
 
-    private string Render(string styleName, int value, int depth)
-    {
-        var (prefix, suffix, _, _) = Affixes(styleName);
-        return prefix + RenderCore(styleName, value, depth, signed: true) + suffix;
-    }
+    /// <summary>Renders generated content in the writing mode of the generating box.</summary>
+    public string RenderRepresentation(string styleName, int value, ComputedStyle style)
+        => RenderCore(styleName, value, depth: 0, signed: true, style).Label();
 
-    private (string Prefix, string Suffix, string NegPre, string NegPost) Affixes(string styleName, int depth = 0)
+    /// <summary>Renders a marker in its own writing mode and direction.</summary>
+    public string Render(string styleName, int value, ComputedStyle? style)
+        => RenderNamed(styleName, value, style, marker: true).Label();
+
+    private (Representation Prefix, Representation Suffix, Representation NegPre, Representation NegPost) Affixes(string styleName, int depth = 0)
     {
         if (depth > 32)
         {
             return ("", ". ", "-", "");
         }
 
-        if (_userStyles.TryGetValue(styleName, out var rule))
+        if (TryLookup(styleName, out var rule, out var owner))
         {
-            // extends inherits its base's affixes unless overridden. We resolve
-            // by walking the chain and taking the first explicitly-set value;
-            // for simplicity the parsed rule already carries defaults, and
-            // extends rules copy descriptors at parse time only for system —
-            // so fall through to the base for affixes when this is an extends.
+            var prefix = Representation.Symbol(rule.Prefix, rule.Image("prefix"));
+            var suffix = Representation.Symbol(rule.Suffix, rule.Image("suffix"));
+            var before = Representation.Symbol(rule.NegativePrefix, rule.Image("negative"));
+            var after = Representation.Symbol(rule.NegativeSuffix, rule.Image("negative", 1));
+            // An explicitly empty descriptor overrides an inherited affix.
             if (rule.System == CounterSystem.Extends && rule.ExtendsName is { } baseName)
             {
-                var baseAffix = Affixes(baseName, depth + 1);
+                var baseAffix = owner.Affixes(baseName, depth + 1);
                 return (
-                    rule.Prefix.Length > 0 ? rule.Prefix : baseAffix.Prefix,
-                    rule.Suffix != ". " ? rule.Suffix : baseAffix.Suffix,
-                    rule.NegativePrefix != "-" ? rule.NegativePrefix : baseAffix.NegPre,
-                    rule.NegativeSuffix.Length > 0 ? rule.NegativeSuffix : baseAffix.NegPost);
+                    rule.HasPrefix ? prefix : baseAffix.Prefix,
+                    rule.HasSuffix ? suffix : baseAffix.Suffix,
+                    rule.HasNegative ? before : baseAffix.NegPre,
+                    rule.HasNegative ? after : baseAffix.NegPost);
             }
-            return (rule.Prefix, rule.Suffix, rule.NegativePrefix, rule.NegativeSuffix);
+            return (prefix, suffix, before, after);
         }
 
         // Predefined: glyph bullets have an empty suffix; numeric/alphabetic
@@ -141,7 +168,7 @@ public sealed partial class CounterStyleResolver
             : ("", PredefinedSuffix(styleName), EastAsianNumberingFor(styleName.Trim().ToLowerInvariant())?.Negative ?? "-", "");
     }
 
-    private string RenderCore(string styleName, int value, int depth, bool signed = false)
+    private Representation RenderCore(string styleName, int value, int depth, bool signed = false, ComputedStyle? style = null)
     {
         // Guard against extends/fallback cycles.
         if (depth > 32)
@@ -149,59 +176,67 @@ public sealed partial class CounterStyleResolver
             return value.ToString(CultureInfo.InvariantCulture);
         }
 
-        if (_userStyles.TryGetValue(styleName, out var rule))
+        if (TryLookup(styleName, out var rule, out var owner))
         {
-            return RenderUserStyle(rule, value, depth, signed);
+            return owner.RenderUserStyle(rule, value, depth, signed, style);
         }
 
-        return RenderPredefined(styleName, value, depth, signed);
+        return RenderPredefined(styleName, value, depth, signed, style);
     }
 
-    private string RenderUserStyle(CounterStyleRule rule, int value, int depth, bool signed)
+    private Representation RenderUserStyle(CounterStyleRule rule, int value, int depth, bool signed, ComputedStyle? style)
     {
         // Resolve extends to its base system + descriptors (§3.1 extends).
         if (rule.System == CounterSystem.Extends && rule.ExtendsName is { } baseName)
         {
-            var effective = MergeExtends(rule, baseName, depth);
-            return RenderUserStyleResolved(effective, value, depth, signed);
+            var effective = MergeExtends(rule, baseName, depth, out var fallbackOwner);
+            return RenderUserStyleResolved(effective, value, depth, signed, fallbackOwner, style);
         }
-        return RenderUserStyleResolved(rule, value, depth, signed);
+        return RenderUserStyleResolved(rule, value, depth, signed, this, style);
     }
 
-    private CounterStyleRule MergeExtends(CounterStyleRule rule, string baseName, int depth)
+    private CounterStyleRule MergeExtends(CounterStyleRule rule, string baseName, int depth, out CounterStyleResolver fallbackOwner)
     {
+        fallbackOwner = this;
         // An extends rule takes its base's algorithm + any descriptors it does
         // not itself specify. If the base is itself a user style, recurse.
-        if (!_userStyles.TryGetValue(baseName, out var baseRule))
+        if (!TryLookup(baseName, out var baseRule, out var baseOwner))
         {
-            baseRule = PredefinedAdditiveStyleFor(baseName.Trim().ToLowerInvariant());
+            baseRule = PredefinedSystemFor(baseName.Trim().ToLowerInvariant());
         }
 
         if (baseRule is not null)
         {
+            var baseFallback = baseOwner;
             if (baseRule.System == CounterSystem.Extends && baseRule.ExtendsName is { } grand && depth < 32)
             {
-                baseRule = MergeExtends(baseRule, grand, depth + 1);
+                baseRule = baseOwner.MergeExtends(baseRule, grand, depth + 1, out baseFallback);
             }
 
+            var hasRange = rule.HasRangeDescriptor || rule.HasExplicitRange;
             var effective = rule with
             {
                 System = baseRule.System,
+                Numbering = baseRule.Numbering,
                 ExtendsName = baseRule.ExtendsName,
                 FixedFirstValue = baseRule.FixedFirstValue,
                 Symbols = rule.Symbols.Count > 0 ? rule.Symbols : baseRule.Symbols,
                 AdditiveSymbols = rule.AdditiveSymbols.Count > 0 ? rule.AdditiveSymbols : baseRule.AdditiveSymbols,
-                RangeLow = rule.HasExplicitRange ? rule.RangeLow : baseRule.RangeLow,
-                RangeHigh = rule.HasExplicitRange ? rule.RangeHigh : baseRule.RangeHigh,
-                RangeSegments = rule.HasExplicitRange ? rule.RangeSegments : baseRule.RangeSegments,
-                HasExplicitRange = rule.HasExplicitRange || baseRule.HasExplicitRange,
-                PadLength = rule.PadLength > 0 ? rule.PadLength : baseRule.PadLength,
-                PadSymbol = rule.PadLength > 0 ? rule.PadSymbol : baseRule.PadSymbol,
+                RangeLow = hasRange ? rule.RangeLow : baseRule.RangeLow,
+                RangeHigh = hasRange ? rule.RangeHigh : baseRule.RangeHigh,
+                RangeSegments = hasRange ? rule.RangeSegments : baseRule.RangeSegments,
+                HasExplicitRange = hasRange ? rule.HasExplicitRange : baseRule.HasExplicitRange,
+                PadLength = rule.HasPad ? rule.PadLength : baseRule.PadLength,
+                PadSymbol = rule.HasPad ? rule.PadSymbol : baseRule.PadSymbol,
+                Images = InheritedImages(rule, baseRule),
             };
 
-            return !rule.HasExplicitFallback && baseRule.HasExplicitFallback
-                ? effective with { Fallback = baseRule.Fallback }
-                : effective;
+            if (!rule.HasExplicitFallback && baseRule.HasExplicitFallback)
+            {
+                fallbackOwner = baseFallback;
+                return effective with { Fallback = baseRule.Fallback };
+            }
+            return effective;
         }
         // Extends a predefined style: render directly via the predefined path,
         // but the extends rule may override affixes/range. We synthesize an
@@ -211,37 +246,25 @@ public sealed partial class CounterStyleResolver
         return rule;
     }
 
-    private string RenderUserStyleResolved(CounterStyleRule rule, int value, int depth, bool signed)
+    private Representation RenderUserStyleResolved(CounterStyleRule rule, int value, int depth, bool signed, CounterStyleResolver fallbackOwner, ComputedStyle? style)
     {
         if (rule.System == CounterSystem.Extends && rule.ExtendsName is { } baseName)
         {
-            return RenderPredefinedExtension(rule, baseName, value, depth, signed);
+            return RenderPredefinedExtension(rule, baseName, value, depth, signed, fallbackOwner, style);
         }
 
         if (OutOfRange(rule, value))
         {
-            return RenderCore(rule.Fallback, value, depth + 1, signed);
+            return fallbackOwner.RenderCore(rule.Fallback, value, depth + 1, signed, style);
         }
 
         var negative = value < 0 && UsesNegativeSign(rule.System);
-        var magnitude = negative ? -(long)value : value;
-        var core = rule.System switch
-        {
-            CounterSystem.Cyclic => Cyclic(rule.Symbols, value),
-            CounterSystem.Fixed => Fixed(rule, value),
-            CounterSystem.Symbolic => Symbolic(rule.Symbols, magnitude),
-            CounterSystem.Alphabetic => Alphabetic(rule.Symbols, magnitude),
-            CounterSystem.Numeric => Numeric(rule.Symbols, magnitude),
-            CounterSystem.Additive => Additive(rule, magnitude),
-            _ => null,
-        };
-
-        return core is null
-            ? RenderCore(rule.Fallback, value, depth + 1, signed)
-            : Decorate(rule, core, negative, signed);
+        var core = RenderSymbols(rule, value);
+        var representation = core is null ? null : Decorate(rule, core.Value, negative, signed);
+        return representation ?? fallbackOwner.RenderCore(rule.Fallback, value, depth + 1, signed, style);
     }
 
-    private string RenderPredefinedExtension(CounterStyleRule rule, string baseName, int value, int depth, bool signed)
+    private Representation RenderPredefinedExtension(CounterStyleRule rule, string baseName, int value, int depth, bool signed, CounterStyleResolver fallbackOwner, ComputedStyle? style)
     {
         var name = baseName.Trim().ToLowerInvariant();
         var ordinal = CjkOrdinalSymbols(name);
@@ -253,19 +276,19 @@ public sealed partial class CounterStyleResolver
         {
             var fallback = !rule.HasExplicitFallback && (ordinal is not null || eastAsian is not null)
                 ? "cjk-decimal" : rule.Fallback;
-            return RenderCore(fallback, value, depth + 1, signed);
+            return fallbackOwner.RenderCore(fallback, value, depth + 1, signed, style);
         }
 
-        var negative = value < 0 && !IsGlyph(name);
+        var negative = value < 0 && !IsGlyph(name) && name is not ("disclosure-open" or "disclosure-closed");
         var core = name == "cjk-decimal" && negative
             ? LocalizedDecimal(value, default, "〇一二三四五六七八九")
-            : RenderPredefined(name, negative && rule.HasExplicitRange && value != int.MinValue ? -value : value, depth + 1);
+            : RenderPredefined(name, negative && rule.HasExplicitRange && value != int.MinValue ? -value : value, depth + 1, style: style);
         if (negative && core.StartsWith('-'))
         {
             core = core[1..];
         }
 
-        return Decorate(rule, core, negative, signed);
+        return Decorate(rule, core, negative, signed) ?? fallbackOwner.RenderCore(rule.Fallback, value, depth + 1, signed, style);
     }
 
     private static bool IsNonnegativePredefined(string name) => name is
@@ -273,7 +296,7 @@ public sealed partial class CounterStyleResolver
         "lower-alpha" or "lower-latin" or "upper-alpha" or "upper-latin" or "lower-greek" or
         "lower-roman" or "upper-roman" or "hiragana" or "hiragana-iroha" or "katakana" or "katakana-iroha";
 
-    private string Decorate(CounterStyleRule rule, string core, bool negative, bool signed)
+    private Representation? Decorate(CounterStyleRule rule, Representation core, bool negative, bool signed)
     {
         if (!negative)
         {
@@ -281,8 +304,9 @@ public sealed partial class CounterStyleResolver
         }
 
         var (_, _, before, after) = Affixes(rule.Name);
-        var padded = Pad(rule, core, before.Length + after.Length);
-        return signed ? before + padded + after : padded;
+        var signLength = rule.PadLength > 0 ? before.GraphemeCount() + after.GraphemeCount() : 0;
+        var padded = Pad(rule, core, signLength);
+        return signed && padded is not null ? Representation.Wrap(before, padded.Value, after) : padded;
     }
 
     private static bool UsesNegativeSign(CounterSystem system)
@@ -331,189 +355,112 @@ public sealed partial class CounterStyleResolver
         };
     }
 
-    private static string Pad(CounterStyleRule rule, string core, int signLength)
+    private static int Graphemes(ReadOnlySpan<char> text)
     {
-        if (rule.PadLength <= 0)
+        var count = 0;
+        while (!text.IsEmpty)
+        {
+            text = text[StringInfo.GetNextTextElementLength(text)..];
+            count++;
+        }
+        return count;
+    }
+
+    private static Representation? Pad(CounterStyleRule rule, Representation core, int signLength)
+    {
+        if (rule.PadLength <= 0 || rule.PadSymbol.Length == 0)
         {
             return core;
         }
-        // §3.5: pad counts the negative sign toward the length.
-        var deficit = rule.PadLength - (core.Length + signLength);
+        var deficit = rule.PadLength - core.GraphemeCount() - signLength;
         if (deficit <= 0)
         {
             return core;
         }
 
-        var pad = rule.PadSymbol.Length == 0 ? "" : string.Concat(Enumerable.Repeat(rule.PadSymbol, deficit));
-        return pad + core;
-    }
-
-    // --- System algorithms (§2) ---
-
-    private static string Cyclic(IReadOnlyList<string> symbols, int value)
-    {
-        // §2.1: repeatedly cycle through the symbols. Index is (value-1) mod n.
-        if (symbols.Count == 0)
-        {
-            return value.ToString(CultureInfo.InvariantCulture);
-        }
-
-        var i = (int)((((long)value - 1) % symbols.Count + symbols.Count) % symbols.Count);
-        return symbols[i];
-    }
-
-    private static string? Fixed(CounterStyleRule rule, int value)
-    {
-        // §2.2: the first symbol represents FixedFirstValue, the next +1, etc.
-        // Values outside the symbol run fall back.
-        var index = (long)value - rule.FixedFirstValue;
-        if (index < 0 || index >= rule.Symbols.Count)
+        // CSS Counter Styles 3 §2.2 permits a fallback for long counters.
+        if (deficit > CounterSymbolRuns.MaxRepetitions || (long)deficit * rule.PadSymbol.Length + core.Text.Length + (core.Images?.Count ?? 0) > MaxRepresentationLength)
         {
             return null;
         }
-
-        return rule.Symbols[(int)index];
+        if (rule.Image("pad") is { } padImage)
+        {
+            var images = new CounterImage[deficit];
+            Array.Fill(images, new CounterImage(0, padImage));
+            return Representation.Wrap(new Representation("", images), core, "");
+        }
+        var builder = new StringBuilder(deficit * rule.PadSymbol.Length);
+        Append(builder, rule.PadSymbol, deficit);
+        return Representation.Wrap(builder.ToString(), core, "");
     }
 
-    private static string? Symbolic(IReadOnlyList<string> symbols, long magnitude)
+    private static Representation? RenderSymbols(CounterStyleRule rule, int value)
     {
-        // §2.3: symbol = symbols[(value-1) mod n], repeated ceil(value/n) times.
-        if (symbols.Count == 0 || magnitude is < 1 or > int.MaxValue)
+        var additive = rule.System == CounterSystem.Additive;
+        var count = additive ? rule.AdditiveSymbols.Count : rule.Symbols.Count;
+        Span<int> slots = additive && count > CounterSymbolRuns.DigitSlots
+            ? new int[count]
+            : stackalloc int[CounterSymbolRuns.DigitSlots];
+        if (additive)
         {
-            return null;
-        }
-
-        var n = symbols.Count;
-        var reps = (int)((magnitude - 1) / n + 1);
-        if (reps > MaxRepeatedCounterSymbols)
-        {
-            return null;
-        }
-
-        var symbol = symbols[(int)((magnitude - 1) % n)];
-        return string.Concat(Enumerable.Repeat(symbol, reps));
-    }
-
-    private static string? Alphabetic(IReadOnlyList<string> symbols, long magnitude)
-    {
-        // §2.4: bijective base-N over the symbol set.
-        if (symbols.Count < 2 || magnitude < 1)
-        {
-            return null;
-        }
-
-        var n = symbols.Count;
-        var parts = new List<string>();
-        var v = magnitude;
-        while (v > 0)
-        {
-            v--;
-            parts.Add(symbols[(int)(v % n)]);
-            v /= n;
-        }
-        parts.Reverse();
-        return string.Concat(parts);
-    }
-
-    private static string? Numeric(IReadOnlyList<string> symbols, long magnitude)
-    {
-        // §2.5: positional base-N. symbols[0] is the digit for zero.
-        if (symbols.Count < 2)
-        {
-            return null;
-        }
-
-        var n = symbols.Count;
-        var v = magnitude;
-        if (v == 0)
-        {
-            return symbols[0];
-        }
-
-        var parts = new List<string>();
-        while (v > 0)
-        {
-            parts.Add(symbols[(int)(v % n)]);
-            v /= n;
-        }
-        parts.Reverse();
-        return string.Concat(parts);
-    }
-
-    private static string? Additive(CounterStyleRule rule, long magnitude)
-    {
-        // §2.6: greedily subtract the largest weights, emitting their symbols.
-        if (rule.AdditiveSymbols.Count == 0)
-        {
-            return null;
-        }
-
-        var v = magnitude;
-        if (v == 0)
-        {
-            // Zero is representable only if a weight-0 symbol exists.
-            foreach (var a in rule.AdditiveSymbols)
+            for (var i = 0; i < count; i++)
             {
-                if (a.Weight == 0)
-                {
-                    return a.Symbol;
-                }
+                slots[i] = rule.AdditiveSymbols[i].Weight;
             }
+        }
 
+        var used = CounterSymbolRuns.Write(slots, rule.System, value, count, rule.FixedFirstValue, rule.Numbering);
+        if (used < 0)
+        {
             return null;
         }
-        var sb = new StringBuilder();
-        long repeated = 0;
-        foreach (var a in rule.AdditiveSymbols)
+        if (!additive && used == 2 && slots[1] == 1)
         {
-            if (a.Weight <= 0)
-            {
-                continue;
-            }
+            return Representation.Symbol(rule.Symbols[slots[0]], rule.Image("symbols", slots[0]));
+        }
 
-            if (v <= 0)
-            {
-                break;
-            }
-
-            var count = v / a.Weight;
-            if (count == 0)
-            {
-                continue;
-            }
-
-            repeated += count;
-            if (repeated > MaxRepeatedCounterSymbols)
+        var builder = new StringBuilder();
+        List<CounterImage>? images = null;
+        for (var i = 0; i < used; i += additive ? 1 : 2)
+        {
+            var symbol = additive ? rule.AdditiveSymbols[i].Symbol : rule.Symbols[slots[i]];
+            var copies = additive ? slots[i] : slots[i + 1];
+            if ((long)copies * symbol.Length + builder.Length + (images?.Count ?? 0) > MaxRepresentationLength)
             {
                 return null;
             }
-
-            for (var i = 0; i < count; i++)
+            if (copies > 0 && rule.Image(additive ? "additive-symbols" : "symbols", additive ? i : slots[i]) is { } image)
             {
-                sb.Append(a.Symbol);
+                images ??= [];
+                for (var j = 0; j < copies; j++)
+                {
+                    images.Add(new CounterImage(builder.Length, image));
+                }
+                continue;
             }
-
-            v -= count * a.Weight;
+            Append(builder, symbol, copies);
         }
-        // If we couldn't represent the value exactly, fall back.
-        if (v != 0)
+        return new Representation(builder.ToString(), images);
+    }
+
+    private static void Append(StringBuilder builder, string symbol, int copies)
+    {
+        for (var i = 0; i < copies; i++)
         {
-            return null;
+            builder.Append(symbol);
         }
-
-        return sb.ToString();
     }
 
     // --- Predefined styles (§7) ---
 
-    private string RenderPredefined(string styleName, int value, int depth, bool signed = false)
+    private string RenderPredefined(string styleName, int value, int depth, bool signed = false, ComputedStyle? style = null)
     {
         var name = styleName.Trim().ToLowerInvariant();
         if (EastAsianNumberingFor(name) is { } eastAsian)
         {
             if (!InEastAsianRange(eastAsian, value))
             {
-                return RenderCore("cjk-decimal", value, depth + 1, signed);
+                return RenderCore("cjk-decimal", value, depth + 1, signed, style).Label();
             }
 
             var core = RenderEastAsian(eastAsian, Math.Abs((long)value));
@@ -552,9 +499,9 @@ public sealed partial class CounterStyleResolver
             return FixedOrdinal(value, ordinal, depth);
         }
 
-        if (PredefinedAdditiveStyleFor(name) is { } additive)
+        if (PredefinedSystemFor(name) is { } predefined)
         {
-            return RenderUserStyleResolved(additive, value, depth, signed);
+            return RenderUserStyleResolved(predefined, value, depth, signed, this, style).Label();
         }
 
         switch (name)
@@ -565,31 +512,17 @@ public sealed partial class CounterStyleResolver
                 return Circle;
             case "square":
                 return Square;
+            case "disclosure-open":
+            case "disclosure-closed":
+                return Disclosure(name == "disclosure-open", style);
             case "decimal":
                 return value.ToString(CultureInfo.InvariantCulture);
             case "cjk-decimal":
-                return value < 0 ? RenderCore("decimal", value, depth + 1)
+                return value < 0 ? RenderCore("decimal", value, depth + 1).Label()
                     : LocalizedDecimal(value, default, "〇一二三四五六七八九");
             case "decimal-leading-zero":
                 return DecimalLeadingZero(value);
-            case "lower-roman":
-                return Roman(value, upper: false, depth);
-            case "upper-roman":
-                return Roman(value, upper: true, depth);
-            case "lower-alpha" or "lower-latin":
-                return AlphabeticLetters(value, "abcdefghijklmnopqrstuvwxyz", depth);
-            case "upper-alpha" or "upper-latin":
-                return AlphabeticLetters(value, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", depth);
-            case "lower-greek":
-                return AlphabeticLetters(value, "αβγδεζηθικλμνξοπρστυφχψω", depth);
-            case "hiragana":
-                return AlphabeticLetters(value, "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわゐゑをん", depth);
-            case "katakana":
-                return AlphabeticLetters(value, "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヰヱヲン", depth);
-            case "hiragana-iroha":
-                return AlphabeticLetters(value, "いろはにほへとちりぬるをわかよたれそつねならむうゐのおくやまけふこえてあさきゆめみしゑひもせす", depth);
-            case "katakana-iroha":
-                return AlphabeticLetters(value, "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセス", depth);
+
             default:
                 // Unknown predefined name: fall back to decimal (§6).
                 return value.ToString(CultureInfo.InvariantCulture);
@@ -598,10 +531,36 @@ public sealed partial class CounterStyleResolver
 
     private static bool IsGlyph(string styleName) => styleName.Trim().ToLowerInvariant() is "disc" or "circle" or "square";
 
+    // CSS Counter Styles 3 §6.3. A closed disclosure points inline-end,
+    // an open disclosure points block-end.
+    private static string Disclosure(bool open, ComputedStyle? style)
+    {
+        var mode = (style?.Get(PropertyId.WritingMode) as CssKeyword)?.Name;
+        var rtl = style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
+        if (open)
+        {
+            return mode switch
+            {
+                "vertical-rl" or "sideways-rl" => "◂",
+                "vertical-lr" or "sideways-lr" => "▸",
+                _ => "▾",
+            };
+        }
+        return mode switch
+        {
+            "vertical-rl" or "vertical-lr" or "sideways-rl" => rtl ? "▴" : "▾",
+            "sideways-lr" => rtl ? "▾" : "▴",
+            _ => rtl ? "◂" : "▸",
+        };
+    }
+
     private static string PredefinedSuffix(string styleName) => styleName.Trim().ToLowerInvariant() switch
     {
         "hiragana" or "katakana" or "hiragana-iroha" or "katakana-iroha"
             or "cjk-decimal" or "cjk-heavenly-stem" or "cjk-earthly-branch" => "、",
+        "ethiopic-numeric" => "/ ",
+        "nko-ordinal" => " - ",
+        "disclosure-open" or "disclosure-closed" => " ",
         var name => EastAsianNumberingFor(name)?.Suffix ?? ". ",
     };
 
@@ -639,8 +598,19 @@ public sealed partial class CounterStyleResolver
         _ => null,
     };
 
-    private static CounterStyleRule? PredefinedAdditiveStyleFor(string name) => name switch
+    private static CounterStyleRule? PredefinedSystemFor(string name) => name switch
     {
+        "upper-roman" => Predefined.UpperRoman,
+        "lower-roman" => Predefined.LowerRoman,
+        "lower-alpha" or "lower-latin" => Predefined.LowerAlpha,
+        "upper-alpha" or "upper-latin" => Predefined.UpperAlpha,
+        "lower-greek" => Predefined.LowerGreek,
+        "hiragana" => Predefined.Hiragana,
+        "katakana" => Predefined.Katakana,
+        "hiragana-iroha" => Predefined.HiraganaIroha,
+        "katakana-iroha" => Predefined.KatakanaIroha,
+        "ethiopic-numeric" => Predefined.Ethiopic,
+        "nko-ordinal" => Predefined.NkoOrdinal,
         "armenian" or "upper-armenian" => PredefinedAdditiveCounterStyles.Armenian,
         "lower-armenian" => PredefinedAdditiveCounterStyles.LowerArmenian,
         "georgian" => PredefinedAdditiveCounterStyles.Georgian,
@@ -651,7 +621,7 @@ public sealed partial class CounterStyleResolver
     private string FixedOrdinal(int value, string symbols, int depth)
         => value >= 1 && value <= symbols.Length
             ? symbols[value - 1].ToString()
-            : RenderCore("cjk-decimal", value, depth + 1);
+            : RenderCore("cjk-decimal", value, depth + 1).Label();
 
     private static string DecimalLeadingZero(int n)
     {
@@ -682,41 +652,54 @@ public sealed partial class CounterStyleResolver
         (1, "I", "i"),
     ];
 
-    private string Roman(int n, bool upper, int depth)
+    // Keep the algorithm and range separate. A style extending Roman
+    // numbering can widen its range beyond the predefined 1–3999.
+    private static class Predefined
     {
-        // §7.2: roman covers 1..3999; outside that range fall back to decimal.
-        if (n is < 1 or > 3999)
-        {
-            return RenderCore("decimal", n, depth + 1);
-        }
+        internal static readonly CounterStyleRule UpperRoman = Roman("upper-roman", true);
+        internal static readonly CounterStyleRule LowerRoman = Roman("lower-roman", false);
+        internal static readonly CounterStyleRule LowerAlpha = Alphabetic("lower-alpha", "abcdefghijklmnopqrstuvwxyz");
+        internal static readonly CounterStyleRule UpperAlpha = Alphabetic("upper-alpha", "ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+        internal static readonly CounterStyleRule LowerGreek = Alphabetic("lower-greek", "αβγδεζηθικλμνξοπρστυφχψω");
+        internal static readonly CounterStyleRule Hiragana = Alphabetic("hiragana", "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわゐゑをん");
+        internal static readonly CounterStyleRule Katakana = Alphabetic("katakana", "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヰヱヲン");
+        internal static readonly CounterStyleRule HiraganaIroha = Alphabetic("hiragana-iroha", "いろはにほへとちりぬるをわかよたれそつねならむうゐのおくやまけふこえてあさきゆめみしゑひもせす");
+        internal static readonly CounterStyleRule KatakanaIroha = Alphabetic("katakana-iroha", "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセス");
 
-        var sb = new StringBuilder();
-        foreach (var (value, up, low) in RomanTable)
+        internal static readonly CounterStyleRule Ethiopic = new()
         {
-            while (n >= value)
-            {
-                sb.Append(upper ? up : low);
-                n -= value;
-            }
-        }
-        return sb.ToString();
-    }
+            Name = "ethiopic-numeric",
+            System = CounterSystem.Numeric,
+            Numbering = CounterNumbering.Ethiopic,
+            Symbols = Symbols("፩፪፫፬፭፮፯፰፱፲፳፴፵፶፷፸፹፺፻፼"),
+            RangeLow = 1,
+            HasExplicitRange = true,
+        };
+        internal static readonly CounterStyleRule NkoOrdinal = new()
+        {
+            Name = "nko-ordinal",
+            System = CounterSystem.Numeric,
+            Numbering = CounterNumbering.NkoOrdinal,
+            Symbols = Symbols("߀߁߂߃߄߅߆߇߈߉\u0307\u0323"),
+        };
 
-    private string AlphabeticLetters(int n, string symbols, int depth)
-    {
-        if (n < 1)
+        private static CounterStyleRule Roman(string name, bool upper) => new()
         {
-            return RenderCore("decimal", n, depth + 1);
-        }
+            Name = name,
+            System = CounterSystem.Additive,
+            AdditiveSymbols = [.. RomanTable.Select(t => new AdditiveSymbol(t.Value, upper ? t.Upper : t.Lower))],
+            RangeLow = 1,
+            RangeHigh = 3999,
+            HasExplicitRange = true,
+        };
 
-        var sb = new StringBuilder();
-        var count = symbols.Length;
-        while (n > 0)
+        private static CounterStyleRule Alphabetic(string name, string symbols) => new()
         {
-            n--;
-            sb.Insert(0, symbols[n % count]);
-            n /= count;
-        }
-        return sb.ToString();
+            Name = name,
+            System = CounterSystem.Alphabetic,
+            Symbols = Symbols(symbols),
+        };
+
+        private static string[] Symbols(string symbols) => [.. symbols.Select(static c => c.ToString())];
     }
 }

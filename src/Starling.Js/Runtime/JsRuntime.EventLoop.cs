@@ -13,21 +13,55 @@ public sealed partial class JsRuntime
     public void JoinEventLoop(JsRuntime owner)
     {
         ArgumentNullException.ThrowIfNull(owner);
+        if (ReferenceEquals(this, owner) || (_eventLoop is not null && ReferenceEquals(_eventLoop, owner._eventLoop)))
+        {
+            return;
+        }
+
         LeaveEventLoop();
         var loop = owner._eventLoop ??= new SharedEventLoop(owner);
         loop.Add(this);
         _eventLoop = loop;
         _scriptThread = owner._scriptThread;
+        Realm.Microtasks.ShareWith(loop.Owner.Realm.Microtasks, this);
     }
 
     /// <summary>Stops sharing an event loop, such as when a frame's window ends.</summary>
-    public void LeaveEventLoop()
+    public void LeaveEventLoop() => LeaveEventLoop(keepMicrotaskQueue: false);
+
+    /// <summary>A discarded window can still be the realm of a promise reaction.
+    /// Keep its queue on the page until the last reference to that window is gone.</summary>
+    public void LeaveEventLoop(bool keepMicrotaskQueue)
     {
+        if (!keepMicrotaskQueue)
+        {
+            Realm.Microtasks.ShareWith(null, this);
+        }
+
         if (_eventLoop is { } loop)
         {
             loop.Remove(this);
             _eventLoop = null;
             _scriptThread = new ScriptThread();
+        }
+    }
+
+    // A shared job is part of its caller's checkpoint. It does not start
+    // another task or reset the time budget of the task in progress.
+    internal void RunMicrotask(Action job)
+    {
+        var thread = _scriptThread;
+        thread.Enter();
+        var previous = Realm.ActiveVm;
+        Realm.ActiveVm = previous ?? GetOrCreatePrimaryVm();
+        try
+        {
+            job();
+        }
+        finally
+        {
+            Realm.ActiveVm = previous;
+            thread.Exit();
         }
     }
 
@@ -52,7 +86,13 @@ public sealed partial class JsRuntime
         private readonly List<JsRuntime> _runtimes = [];
         private bool _draining;
 
-        public SharedEventLoop(JsRuntime owner) => _runtimes.Add(owner);
+        public SharedEventLoop(JsRuntime owner)
+        {
+            Owner = owner;
+            _runtimes.Add(owner);
+        }
+
+        public JsRuntime Owner { get; }
 
         public void Add(JsRuntime runtime)
         {
@@ -76,29 +116,26 @@ public sealed partial class JsRuntime
             _draining = true;
             try
             {
-                // The caller's own end steps, such as rejection reports, run even with no jobs queued.
-                caller.RunOwnCheckpoint();
-                bool ran;
-                do
+                // Every window queues new jobs on the same FIFO. A second
+                // drain of that queue would double the job limit.
+                Owner.RunOwnCheckpoint();
+                if (Owner.Realm.Microtasks.PendingCount != 0)
                 {
-                    ran = false;
-                    foreach (var runtime in _runtimes.ToArray())
-                    {
-                        if (runtime.Realm.Microtasks.PendingCount > 0)
-                        {
-                            ran = true;
-                            runtime.RunOwnCheckpoint();
+                    return;
+                }
 
-                            // Jobs left after a drain hit the realm's job limit. They run
-                            // at the next checkpoint, so the host gets control back.
-                            if (runtime.Realm.Microtasks.PendingCount > 0)
-                            {
-                                return;
-                            }
-                        }
+                // A frame can own jobs queued before it joined, or have
+                // end-of-checkpoint work even when it queued no jobs itself.
+                foreach (var runtime in _runtimes.ToArray())
+                {
+                    if (!ReferenceEquals(runtime, Owner) &&
+                        (ReferenceEquals(runtime, caller) || runtime._pendingUnhandledRejections.Count > 0 ||
+                        runtime.Realm.KeptAlive.Count > 0 || runtime.Realm.FinalizationRegistries.Count > 0 ||
+                        runtime.Realm.Microtasks.PendingCount > 0))
+                    {
+                        runtime.RunOwnCheckpoint();
                     }
                 }
-                while (ran);
             }
             finally
             {

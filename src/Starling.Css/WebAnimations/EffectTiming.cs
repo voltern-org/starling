@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using Starling.Css.Animations;
 
 namespace Starling.Css.WebAnimations;
 
@@ -171,9 +170,7 @@ public sealed record EffectTiming
             var forwards = IsForwards(currentIteration.Value);
             var directed = forwards ? simpleProgress : 1 - simpleProgress;
             var before = phase == (forwards ? AnimationEffectPhase.Before : AnimationEffectPhase.After);
-            progress = Easing.Function is StepsTimingFunction steps
-                ? steps.Evaluate(directed, before)
-                : Easing.Evaluate(directed);
+            progress = Easing.Function.Evaluate(directed, before);
         }
 
         return new ComputedEffectTiming(this, localTime, phase, activeTime, overall, simple, currentIteration, progress);

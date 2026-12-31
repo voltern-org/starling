@@ -991,7 +991,7 @@ public sealed partial class JsVm
         t_activeOnThread = this;
         var prevCurrent = t_current;
         var prevFrameDepth = t_frameDepth;
-        t_barrierDepth++;
+        var previousEntry = EnterBarrier();
         try
         {
             var frame = CreateFrame(chunk, args, thisValue, upvalues, currentFunction,
@@ -1024,6 +1024,8 @@ public sealed partial class JsVm
             // the outermost entry.
             if (drainMicrotasks && t_barrierDepth == 1)
             {
+                // The script has returned. Each microtask enters a new callback.
+                t_entryRealm = null;
                 _runtime.DrainMicrotasks();
             }
 
@@ -1036,7 +1038,7 @@ public sealed partial class JsVm
         }
         finally
         {
-            t_barrierDepth--;
+            ExitBarrier(previousEntry);
             t_frameDepth = prevFrameDepth;
             t_current = prevCurrent;
             t_activeOnThread = prevActiveOnThread;
@@ -1061,7 +1063,7 @@ public sealed partial class JsVm
         t_activeOnThread = this;
         var prevCurrent = t_current;
         var prevFrameDepth = t_frameDepth;
-        t_barrierDepth++;
+        var previousEntry = EnterBarrier();
         try
         {
             frame.Caller = prevCurrent;
@@ -1079,7 +1081,7 @@ public sealed partial class JsVm
         }
         finally
         {
-            t_barrierDepth--;
+            ExitBarrier(previousEntry);
             t_frameDepth = prevFrameDepth;
             t_current = prevCurrent;
             t_activeOnThread = prevActiveOnThread;

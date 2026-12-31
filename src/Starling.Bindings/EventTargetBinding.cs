@@ -554,6 +554,16 @@ public static class EventTargetBinding
                 "The event has not been initialized (call initEvent first).");
         }
 
+        if (ev is MouseEvent { Type: "click" } mouse)
+        {
+            mouse.ImageButtonPoint = host is Element { OwnerDocument: { } document } input
+                && (mouse.ClientX != 0 || mouse.ClientY != 0) && HtmlImageElements.IsImageButton(input)
+                && HtmlImageElements.CurrentImage(input) is not null
+                && WindowBinding.LayoutHostForDocument(document) is { } layout
+                && layout.TryConvertPoint(document, QuadBox.Border, input, QuadBox.Content, mouse.ClientX, mouse.ClientY, out var point)
+                ? ((int)Math.Floor(point.X), (int)Math.Floor(point.Y)) : null;
+        }
+
         try
         {
             return JsValue.Boolean(host.DispatchEvent(ev));
@@ -614,10 +624,18 @@ public static class EventTargetBinding
         }
         finally
         {
-            slot.Value = prevEvent;
-            if (JsVm.IsExecutionContextStackEmpty)
+            // DOM §2.9 restores the current event after the callback has
+            // returned, including the Web IDL callback's microtask checkpoint.
+            try
             {
-                CleanUpAfterRunningCallback(realm);
+                if (JsVm.IsExecutionContextStackEmpty)
+                {
+                    CleanUpAfterRunningCallback(realm);
+                }
+            }
+            finally
+            {
+                slot.Value = prevEvent;
             }
         }
 
@@ -797,6 +815,15 @@ public static class EventTargetBinding
     }
 
     // ---- HTML §8.1.8 — IDL event handler attributes (onload, onerror, …)
+
+    internal static void DefineEventHandlerAccessor<T>(JsRealm realm, JsObject prototype, string name, string type)
+        where T : EventTarget
+    {
+        var attribute = "on" + type;
+        IdlInterfaces.Accessor(realm, prototype, attribute,
+            receiver => EventHandlers.Get(IdlMarshal.Receiver<T>(realm, receiver, name, attribute), type),
+            (receiver, value) => EventHandlers.Set(realm, IdlMarshal.Receiver<T>(realm, receiver, name, attribute), type, value, false));
+    }
 
     /// <summary>Define an <c>on&lt;type&gt;</c> event-handler accessor pair on a
     /// wrapper prototype (HTML §8.1.8.2). The value lives in

@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// ICC.1 §8. Three independent transfer curves precede an RGB matrix.
+// The host adapts the profile connection space to D65 once per image.
+// The result is extended linear sRGB for a later conversion to any canvas.
+@export("starling_canvas_profile_f64")
+pub fn canvas_profile(mut colors: [f64], transform: [f64]) -> i32 {
+    if colors.len() == 0 || colors.len() % 4 != 0 || transform.len() != 12 {
+        return 0
+    }
+    let i = 0u64
+    while i < 12 {
+        if !std.f64.is_finite(transform[i]) || (i < 3 && transform[i] < 0.0) {
+            return 0
+        }
+        i += 1
+    }
+    i = 0
+    while i < colors.len() {
+        if !gamut_unit(colors[i]) {
+            return 0
+        }
+        i += 1
+    }
+
+    i = 0
+    while i < colors.len() {
+        let r = profile_transfer(colors[i], transform[0])
+        let g = profile_transfer(colors[i + 1], transform[1])
+        let b = profile_transfer(colors[i + 2], transform[2])
+        colors[i] = transform[3] * r + transform[4] * g + transform[5] * b
+        colors[i + 1] = transform[6] * r + transform[7] * g + transform[8] * b
+        colors[i + 2] = transform[9] * r + transform[10] * g + transform[11] * b
+        i += 4
+    }
+    return 1
+}
+
+// Zero denotes the piecewise transfer curve shared by sRGB and Display P3.
+fn profile_transfer(value: f64, gamma: f64) -> f64 {
+    if gamma == 0.0 {
+        return contrast_linear(value)
+    }
+    if gamma == 1.0 {
+        return value
+    }
+    return std.f64.pow(value, gamma)
+}

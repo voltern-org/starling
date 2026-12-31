@@ -65,6 +65,7 @@ public sealed class LayoutSession
     // the live tree. Both are reused across frames — no per-frame allocation.
     private readonly List<Box.Box> _relaidScrollers = [];
     private readonly List<Element> _scrollEntryScratch = [];
+    private readonly List<Element> _builtScrollers = [];
 
     // True while the per-box scroll-extent caches mirror the retained tree:
     // set after any pass that measured with a store attached, cleared by a
@@ -378,6 +379,7 @@ public sealed class LayoutSession
             {
                 if (changes.Count == 0 && ruleChangeRoots.Count == 0
                     && (scroll is null || cachesWereCoherent)
+                    && _root?.NeedsAnchorLayout(scroll) != true
                     && TryUpdateScriptAnimations(built.Styles, nowMs, abort))
                 {
                     if (VerifyAgainstFullRebuild)
@@ -505,6 +507,10 @@ public sealed class LayoutSession
                 if (restyledOnly)
                 {
                     _treeImages = _images.Version;
+                    if (_root!.NeedsAnchorLayout(scroll))
+                    {
+                        _framePaintOnly = null;
+                    }
                     // A restyle that changed paint alone leaves every frame where the last layout put it.
                     if (_framePaintOnly is not null && !_root!.SubtreeDirty)
                     {
@@ -785,7 +791,10 @@ public sealed class LayoutSession
             // An element that matched again with an equal style changes boxes
             // only through its pseudo-elements.
             var rematchedOnly = change == PropertyChange.BoxTree && styles.TryGet(element, out var now) && ReferenceEquals(before, now);
-            if (change == PropertyChange.BoxTree && (!rematchedOnly || MayGenerate(element)))
+            // A display: contents box is absent from the map, even if it
+            // generated pseudo-elements that no longer match a rule.
+            if (change == PropertyChange.BoxTree && (!rematchedOnly
+                || before.Get(PropertyId.Display) is CssKeyword { Name: "contents" } || MayGenerate(element)))
             {
                 roots.Add(element);
             }
@@ -875,6 +884,10 @@ public sealed class LayoutSession
     // image resolver returns now. Other boxes read no image.
     private bool ImageChanged(Element element, Box.Box box)
     {
+        if (HoldsContentImage(box))
+        {
+            return true;
+        }
         if (BoxTreeBuilder.ReplacedTag(element) is "img" or "object" or "iframe" or "video")
         {
             var held = (box as ImageBox)?.Source;
@@ -894,11 +907,29 @@ public sealed class LayoutSession
             && display.ToString().Contains("list-item", StringComparison.Ordinal);
     }
 
+    // A generated image has no DOM element. Invalidate its originating
+    // element when the image resolver changes, even through anonymous boxes.
+    private static bool HoldsContentImage(Box.Box box)
+    {
+        if (box is ImageBox { ContentImage: not null })
+        {
+            return true;
+        }
+        foreach (var child in box.Children)
+        {
+            if (child.Element is null && HoldsContentImage(child))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // A box built from a rule no element style shows: generated content, a marker, a first letter, a form
     // control's label or placeholder, or a top-layer element and its backdrop.
     private static bool HoldsRuleDerivedBoxes(Element element, Box.Box box)
     {
-        if (box.FirstLetterRule is not null || box.InTopLayer || element.LocalName == "input" || BoxTreeBuilder.ShowsControlLabel(element))
+        if (box.FirstTextRules is not null || box.InTopLayer || element.LocalName == "input" || BoxTreeBuilder.ReplacesControlChildren(element))
         {
             return true;
         }
@@ -1074,6 +1105,12 @@ public sealed class LayoutSession
     // animate, so they must be built again.
     private bool TrySwapStyle(Element element, ComputedStyle before, ComputedStyle after, PropertyChange change, double? nowMs)
     {
+        if (Scroll.ViewportOverflowPropagation.CanChangeSource(element)
+            && (!before.SameValue(PropertyId.WritingMode, after) || !before.SameValue(PropertyId.Direction, after)))
+        {
+            return false;
+        }
+
         // A change below BoxTree keeps overflow, display and containment, so it keeps what
         // reaches the viewport, and the source keeps its used style.
         var holds = UsedStyle(element, before);
@@ -1187,7 +1224,7 @@ public sealed class LayoutSession
     {
         if (_elementMap.TryGetValue(element, out var box))
         {
-            if (box.FirstLetterRule is not null)
+            if (box.FirstTextRules is not null)
             {
                 return true;
             }
@@ -1220,15 +1257,14 @@ public sealed class LayoutSession
     // or null when it changes the marker more than the item's change allows.
     private ComputedStyle? MarkerStyleAfter(Element element, MarkerBox marker, ComputedStyle after, PropertyChange change)
     {
-        if (marker.Style is not { } before
+        if (marker.Style is not { } before || marker.Content is MarkerContent.Sequence
             || (marker.Position == MarkerPosition.Inside && marker.Content is not MarkerContent.Text))
         {
             return null;
         }
 
-        var markerStyle = StyleEngine.LimitToMarkerProperties(
-            _style.Compositor.SamplePseudoElement(element, Css.Selectors.PseudoElement.Marker, _style.ComputeMarkerPseudoElement(element, after)),
-            after);
+        var markerStyle = _style.Compositor.SamplePseudoElement(
+            element, Css.Selectors.PseudoElement.Marker, _style.ComputeMarkerPseudoElement(element, after));
         foreach (var property in PropertyRegistry.All)
         {
             if (!Equals(before.Get(property), markerStyle.Get(property)) && PropertyRegistry.ChangeOf(property) > change)
@@ -1536,7 +1572,8 @@ public sealed class LayoutSession
 
     // The node whose boxes hold the node's boxes: a top-layer element's box is a child of the root's.
     private static Node? Up(Node node)
-        => node is Element element && BoxTreeBuilder.IsInTopLayer(element)
+        => node is Element element && !ReferenceEquals(element, element.OwnerDocument?.DocumentElement)
+            && BoxTreeBuilder.IsInTopLayer(element)
             ? element.OwnerDocument!.DocumentElement
             : node.ParentNode ?? (node as ShadowRoot)?.Host;
 
@@ -1596,7 +1633,7 @@ public sealed class LayoutSession
 
             if (!_elementMap.TryGetValue(element, out var box) || box.Element != element || box.IsInlineSplitPiece
                 || !IsAttached(box) || box.Style is not { } before || !styles.TryGet(element, out var cascade)
-                || box.FirstLetterRule is not null || box is TextBox)
+                || box.FirstTextRules is not null || box is TextBox)
             {
                 return false;
             }
@@ -1714,6 +1751,15 @@ public sealed class LayoutSession
         // seams cannot see (inline-formatting content re-lays without
         // stamping). Entry counts are small — the page's scroller count.
         scroll.CollectEntryElements(_scrollEntryScratch);
+        // A newly inserted inline scroller has neither a block stamp nor an old store entry.
+        foreach (var candidate in _builtScrollers)
+        {
+            if (!scroll.TryGet(candidate, out _))
+            {
+                _scrollEntryScratch.Add(candidate);
+            }
+        }
+        _builtScrollers.Clear();
         foreach (var el in _scrollEntryScratch)
         {
             if (!_elementMap.TryGetValue(el, out var box)
@@ -1791,6 +1837,7 @@ public sealed class LayoutSession
     /// queued forever (which would silently skip its future re-measures).</summary>
     private void ResetScrollQueue()
     {
+        _builtScrollers.Clear();
         foreach (var b in _relaidScrollers)
         {
             b.ScrollMeasureQueued = false;
@@ -1810,13 +1857,13 @@ public sealed class LayoutSession
     {
         using var _ = StarlingTelemetry.Span("layout", "incremental.verify");
         var reference = new BoxTreeBuilder(_style, _images, nowMs).Build(document, new CascadeCache());
-        var block = new BlockLayout(measurer, viewport, _style.HasFirstLetterRules, abort, incremental: false);
+        var block = new BlockLayout(measurer, viewport, _style.HasFirstLetterRules || _style.HasFirstLineRules, abort, incremental: false);
         block.Layout(reference);
         // Same sticky mode as the produced tree: with a store attached, sticky
         // frames stay natural on both sides (the reference pass re-records
         // identical constraints, a harmless overwrite); without one, both
         // sides apply the clamped-relative fallback.
-        new PositionLayout(block, viewport, ScrollState).LayoutPositioned(reference);
+        new PositionLayout(block, viewport, ScrollState, _style).LayoutPositioned(reference);
 
         var divergence = Verification.LayoutVerifier.FindFirstDivergence(_root!, reference);
         if (divergence is { } d)
@@ -1860,9 +1907,9 @@ public sealed class LayoutSession
     {
         GeometryVersion++;
         var root = _root!;
-        var block = new BlockLayout(measurer, viewport, _style.HasFirstLetterRules, abort, incremental) { RelaidScrollerSink = scrollSink };
+        var block = new BlockLayout(measurer, viewport, _style.HasFirstLetterRules || _style.HasFirstLineRules, abort, incremental) { RelaidScrollerSink = scrollSink };
         block.Layout(root);
-        var positioning = new PositionLayout(block, viewport, ScrollState);
+        var positioning = new PositionLayout(block, viewport, ScrollState, _style);
         positioning.LayoutPositioned(root);
     }
 
@@ -2093,6 +2140,12 @@ public sealed class LayoutSession
         _needsRecount |= usedBefore || builder.CountersUsed;
     }
 
+    private BoxTreeBuilder IncrementalBuilder(double? nowMs)
+        => new(_style, _images, nowMs, _elementMap, _textMap, _counterUsers)
+        {
+            ScrollCandidates = ScrollState is null ? null : _builtScrollers,
+        };
+
     private bool SpliceChildren(Element parent, double? nowMs, CascadeCache styles)
     {
         // A child of the root can be the body whose overflow the viewport takes.
@@ -2102,7 +2155,7 @@ public sealed class LayoutSession
         }
 
         var usedCounters = _counterUsers.Contains(parent);
-        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap, _counterUsers);
+        var builder = IncrementalBuilder(nowMs);
         if (!builder.SpliceChildren(parent, parentBox, styles))
         {
             return false;
@@ -2202,14 +2255,15 @@ public sealed class LayoutSession
         // The parent's and the root's boxes hold their styles for this frame:
         // an element whose animation changes what it passes on builds its subtree again.
         var frame = _style.Compositor.Compose(element, staticStyle, nowMs, parentStyle, StyleEngine.RootFontOf(rootStyle));
-        if (_root is { OverflowPropagation: var propagation } && ReferenceEquals(propagation.Source, element))
+        if (_root is { OverflowPropagation: var propagation })
         {
-            if (Scroll.ViewportOverflowPropagation.OverflowOf(frame) != propagation.Overflow)
+            if (ReferenceEquals(propagation.Source, element)
+                && Scroll.ViewportOverflowPropagation.OverflowOf(frame) != propagation.Overflow)
             {
                 return false;
             }
 
-            frame = Scroll.ViewportOverflowPropagation.UsedStyleOfSource(frame);
+            frame = propagation.UsedStyle(element, frame);
         }
 
         if (!ReferenceEquals(frame.CustomProperties, old.CustomProperties)
@@ -2329,7 +2383,7 @@ public sealed class LayoutSession
         }
 
         var usedCounters = _counterUsers.Contains(element);
-        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap, _counterUsers);
+        var builder = IncrementalBuilder(nowMs);
         var splice = oldBox.InTopLayer
             ? BuildTopLayerElement(element, oldBox, builder, styles)
             : BuildInFlowElement(element, oldBox, slot, builder, styles);

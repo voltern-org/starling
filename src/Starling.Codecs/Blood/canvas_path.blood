@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+fn canvas_edge_ratio(edge: f64, r1: f64, r2: f64) -> f64 {
+    let sum = r1 + r2
+    if sum <= edge {
+        return 1.0
+    }
+    if std.f64.is_finite(sum) {
+        return edge / sum
+    }
+    // Two finite radii can overflow before scaling. Halve both sides.
+    return (edge * 0.5) / (r1 * 0.5 + r2 * 0.5)
+}
+
+// One line and one cubic for the quarter ellipse. Tangents meet at the
+// sharp corner (x,y). k = 4 tan(pi/8) / 3 puts the midpoint on the ellipse.
+fn canvas_corner(mut points: [f64], at: u64, x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) {
+    let k: f64 = 0.5522847498307936
+    points[at] = ax
+    points[at + 1] = ay
+    points[at + 2] = ax + (x - ax) * k
+    points[at + 3] = ay + (y - ay) * k
+    points[at + 4] = bx + (x - bx) * k
+    points[at + 5] = by + (y - by) * k
+    points[at + 6] = bx
+    points[at + 7] = by
+}
+
+// HTML §4.12.5.1.6. Radii follow the path's vertices even when negative
+// extents reverse the winding. Reflect the local axes only once.
+@export("starling_canvas_round_rect_f64")
+pub fn canvas_round_rect(values: [f64], mut points: [f64]) -> i32 {
+    if values.len() != 12 || points.len() != 34 {
+        return 0
+    }
+    for i in 0u64..12u64 {
+        if !std.f64.is_finite(values[i]) || (i >= 4 && values[i] < 0.0) {
+            return 0
+        }
+    }
+    let x = values[0]
+    let y = values[1]
+    let right = x + values[2]
+    let bottom = y + values[3]
+    if !std.f64.is_finite(right) || !std.f64.is_finite(bottom) {
+        return 0
+    }
+
+    let w = std.f64.abs(values[2])
+    let h = std.f64.abs(values[3])
+    let horizontal = std.f64.min(canvas_edge_ratio(w, values[4], values[6]), canvas_edge_ratio(w, values[8], values[10]))
+    let vertical = std.f64.min(canvas_edge_ratio(h, values[5], values[11]), canvas_edge_ratio(h, values[7], values[9]))
+    let scale = std.f64.min(horizontal, vertical)
+    let sx = if values[2] < 0.0 { -scale } else { scale }
+    let sy = if values[3] < 0.0 { -scale } else { scale }
+
+    points[0] = x + sx * values[4]
+    points[1] = y
+    canvas_corner(mut points, 2, right, y, right - sx * values[6], y, right, y + sy * values[7])
+    canvas_corner(mut points, 10, right, bottom, right, bottom - sy * values[9], right - sx * values[8], bottom)
+    canvas_corner(mut points, 18, x, bottom, x + sx * values[10], bottom, x, bottom - sy * values[11])
+    canvas_corner(mut points, 26, x, y, x, y + sy * values[5], x + sx * values[4], y)
+    return 1
+}
+
+// Arc coordinates are in user space. The caller applies the context's
+// matrix to each control point exactly once.
+fn canvas_arc_point(mut points: [f64], at: u64, values: [f64], c: f64, s: f64, u: f64, v: f64) {
+    let px = values[2] * u
+    let py = values[3] * v
+    points[at] = values[0] + px * c - py * s
+    points[at + 1] = values[1] + px * s + py * c
+}
+
+// HTML §4.12.5.1.6. Input is centre, radii, rotation, two endpoint angles
+// and direction. Return one plus the number of cubic segments, so a zero
+// sweep still supplies a point to connect to the current subpath.
+@export("starling_canvas_arc_f64")
+pub fn canvas_arc(values: [f64], mut points: [f64]) -> i32 {
+    if values.len() != 8 || points.len() != 26 {
+        return 0
+    }
+    for i in 0u64..8u64 {
+        if !std.f64.is_finite(values[i]) {
+            return 0
+        }
+    }
+    if values[2] < 0.0 || values[3] < 0.0 || (values[7] != 0.0 && values[7] != 1.0) {
+        return 0
+    }
+    let tau: f64 = 6.283185307179586
+    let start = values[5]
+    let end = values[6]
+    let c = std.f64.cos(values[4])
+    let s = std.f64.sin(values[4])
+    let u = std.f64.cos(start)
+    let v = std.f64.sin(start)
+    canvas_arc_point(mut points, 0, values, c, s, u, v)
+    if start == end || (values[2] == 0.0 && values[3] == 0.0) {
+        return 1
+    }
+
+    let backwards = values[7] == 1.0
+    let sweep = if backwards { start - end } else { end - start }
+    if sweep >= tau {
+        sweep = tau
+    } else if sweep < 0.0 {
+        if sweep < -tau {
+            let a = std.f64.cos(end)
+            let b = std.f64.sin(end)
+            let cross = u * b - v * a
+            let dot = u * a + v * b
+            sweep = if backwards { std.f64.atan2(-cross, dot) } else { std.f64.atan2(cross, dot) }
+        } else if sweep == -tau {
+            sweep = tau
+        }
+        if sweep <= 0.0 {
+            sweep += tau
+        }
+    }
+
+    let count = std.f64.max(1.0, std.f64.ceil(sweep / (tau * 0.25))).to_u64()
+    if count < 1 || count > 4 {
+        return 0
+    }
+    let direction: f64 = if backwards { -1.0 } else { 1.0 }
+    let step = direction * sweep / count.to_i32().to_f64()
+    let k = (4.0 / 3.0) * std.f64.tan(step * 0.25)
+    // A large finite start angle can swallow a quarter turn if added
+    // directly. Rotate the unit vector instead.
+    let dc = std.f64.cos(step)
+    let ds = std.f64.sin(step)
+    let at = 2u64
+    for i in 0u64..count {
+        let x = u * dc - v * ds
+        let y = u * ds + v * dc
+        if i + 1 == count {
+            let last = if sweep == tau { start } else { end }
+            x = std.f64.cos(last)
+            y = std.f64.sin(last)
+        }
+        canvas_arc_point(mut points, at, values, c, s, u - k * v, v + k * u)
+        canvas_arc_point(mut points, at + 2, values, c, s, x + k * y, y - k * x)
+        canvas_arc_point(mut points, at + 4, values, c, s, x, y)
+        u = x
+        v = y
+        at += 6
+    }
+    return count.to_i32() + 1
+}

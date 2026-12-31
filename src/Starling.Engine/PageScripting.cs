@@ -263,6 +263,10 @@ public sealed class PageScripting : IDisposable
         }
 
         var before = _document.MutationVersion;
+        if (HtmlActivation.TriggersActivation(evt))
+        {
+            HtmlCloseWatcher.NotifyActivation(_document);
+        }
         target.DispatchEvent(evt);
         return _document.MutationVersion != before;
     }
@@ -330,6 +334,26 @@ public sealed class PageScripting : IDisposable
 
     /// <summary>The longest a frame task step runs tasks and timers after their first.</summary>
     private static readonly TimeSpan FrameTaskBudget = TimeSpan.FromMilliseconds(8);
+
+    // Host input calls wait for the document requested by a click. Keep the
+    // script checkpoint and any already queued tasks ahead of form navigation.
+    internal bool RunFormNavigationTasks()
+    {
+        if (_document.PlannedFormNavigations == 0 || Session is not { HasRunnableTasks: true } session)
+        {
+            return false;
+        }
+
+        var started = Stopwatch.GetTimestamp();
+        do
+        {
+            // An expired deadline runs one ready task without advancing timers.
+            session.RunTasks(0);
+        }
+        while (_document.PlannedFormNavigations != 0 && session.HasRunnableTasks
+            && Stopwatch.GetElapsedTime(started) < FrameTaskBudget);
+        return true;
+    }
 
     /// <summary>
     /// HTML event loop processing model between rendering opportunities: completes the image, font and link
@@ -650,7 +674,7 @@ public sealed class PageScripting : IDisposable
         };
         _document.ResourceAttributeChanged = (element, name) =>
         {
-            if (element.IsConnected && name is "type" or "data" && HtmlIFrameElements.CanLoadObjectDocument(element))
+            if (element.IsConnected && name is "type" or "data" or "src" && HtmlIFrameElements.CanLoadEmbeddedResource(element))
             {
                 Start();
                 HtmlIFrameElements.AttributeChanged(element, name);
@@ -687,7 +711,7 @@ public sealed class PageScripting : IDisposable
 
     private static bool NeedsRealm(Node node) => node is Element element
         && ((element.LocalName == "script" && element.Namespace is Element.HtmlNamespace or Starling.Dom.Svg.SvgElement.SvgNamespace)
-            || HtmlIFrameElements.CanLoadObjectDocument(element)
+            || HtmlIFrameElements.CanLoadEmbeddedResource(element)
             || (element.Namespace == Element.HtmlNamespace && element.LocalName is "iframe" or "frame" or "link"));
 
     private void StopWatchingForScript()

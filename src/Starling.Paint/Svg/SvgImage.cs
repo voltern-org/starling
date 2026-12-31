@@ -22,16 +22,18 @@ public sealed class SvgImage : VectorImage
     private readonly PixelBudget? _pageBudget;
     private readonly Lock _drawLock = new();
     private readonly bool _embedded;
+    private readonly bool _retained;
     private SvgImage? _imageElementView;
     private SvgImage? _snapshot;
     private int _pins;
 
-    private SvgImage(SvgNode.OuterSvg root, ISvgReferences refs, CssColor? currentColor, PixelBudget? budget)
+    private SvgImage(SvgNode.OuterSvg root, ISvgReferences refs, CssColor? currentColor, PixelBudget? budget, bool retained = false)
         : base(budget)
     {
         Root = root;
         Refs = refs;
         _pageBudget = budget;
+        _retained = retained;
         Measure(currentColor);
     }
 
@@ -81,7 +83,7 @@ public sealed class SvgImage : VectorImage
         {
             var (root, references) = DrawReferences.Capture(Root, Refs);
             // The scene holds one pin while this revision is current.
-            _snapshot = new SvgImage(root, references, CurrentColor, _pageBudget) { Version = Version, _pins = 1 };
+            _snapshot = new SvgImage(root, references, CurrentColor, _pageBudget, _retained) { Version = Version, _pins = 1 };
         }
 
         return _snapshot;
@@ -191,7 +193,7 @@ public sealed class SvgImage : VectorImage
 
     /// <summary>An image over a retained tree that <see cref="InlineSvgScene"/> updates.</summary>
     internal static SvgImage FromTree(SvgNode.OuterSvg root, ISvgReferences refs, CssColor? currentColor, PixelBudget? budget, int sceneVersion)
-        => new(root, refs, currentColor, budget) { SceneVersion = sceneVersion };
+        => new(root, refs, currentColor, budget, retained: true) { SceneVersion = sceneVersion };
 
     /// <summary>
     /// Takes in a change to the retained tree: the image measures itself
@@ -288,13 +290,15 @@ public sealed class SvgImage : VectorImage
     /// <summary>
     /// The map from the root's user space to a <paramref name="width"/> x
     /// <paramref name="height"/> viewport, and the size percentages resolve
-    /// against: the view box, or one made from the natural size, through
-    /// <c>preserveAspectRatio</c>. Without either, a user unit is
+    /// against: the view box, or for image resources one made from the
+    /// natural size, through <c>preserveAspectRatio</c>. Without either, a user unit is
     /// <paramref name="scale"/> viewport units.
     /// </summary>
     internal (Matrix3x2 Transform, Vector2 Viewport) ViewportOf(float width, float height, float scale)
     {
-        var box = ViewBox ?? (_natural.Width is { } nw && _natural.Height is { } nh ? (0d, 0d, nw, nh) : null);
+        // SVG 2 §8.4. Resizing a live SVG viewport without a viewBox
+        // preserves one CSS pixel per user unit and changes percentages.
+        var box = ViewBox ?? (!_retained && _natural.Width is { } nw && _natural.Height is { } nh ? (0d, 0d, nw, nh) : null);
         if (box is { } b)
         {
             var (sx, sy, tx, ty) = SvgViewport.ViewBoxTransform(b, _embedded ? "none" : Root.PreserveAspectRatio, width, height);
@@ -307,7 +311,7 @@ public sealed class SvgImage : VectorImage
     /// <summary>The root's user space size when it does not depend on the raster size, or null.</summary>
     internal Vector2? FixedViewport
         => ViewBox is { } box ? new Vector2((float)box.Width, (float)box.Height)
-            : _natural.Width is { } nw && _natural.Height is { } nh ? new Vector2((float)nw, (float)nh)
+            : !_retained && _natural.Width is { } nw && _natural.Height is { } nh ? new Vector2((float)nw, (float)nh)
             : null;
 
     /// <summary>Resolves paths and compositing operations in image device pixels, without a bitmap.</summary>

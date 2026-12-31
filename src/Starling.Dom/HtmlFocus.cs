@@ -81,11 +81,26 @@ public static class HtmlFocus
     public static void FocusFromScript(Element element, FocusOptions options)
     {
         ArgumentNullException.ThrowIfNull(element);
+        // HTML §4.10.4. A label without its own focusable area delegates
+        // to its control. A hidden label may still name a visible control.
+        if (element is { Namespace: Element.HtmlNamespace, LocalName: "label" }
+            && (!IsFocusable(element) || !LabelFocusRendered(element)))
+        {
+            if (!element.IsConnectedToDocument || HtmlDialog.IsInert(element)
+                || HtmlFormControls.LabeledControl(element) is not { } control || !LabelFocusRendered(control))
+            {
+                return;
+            }
+            element = control;
+        }
         if (FocusableArea(element) is { } area)
         {
             RunFocusingSteps(area, FocusTrigger.Script, options, CaretPlacement.Keep, EventDispatch.Direct);
         }
     }
+
+    private static bool LabelFocusRendered(Element element)
+        => element.OwnerDocument?.IsLabelFocusRendered?.Invoke(element) ?? !element.HasAttribute("hidden");
 
     /// <summary>The element the focusing steps give focus to for <paramref name="target"/>: the target when it is
     /// focusable, else for a host that delegates focus the focused element inside it or its focus delegate, else
@@ -102,7 +117,7 @@ public static class HtmlFocus
             return null;
         }
 
-        if (target.OwnerDocument?.FocusedElement is { } focused && ShadowIncluding.IsInclusiveAncestor(target, focused))
+        if (target.OwnerDocument?.FocusedElement is { } focused && ShadowIncluding.IsInclusiveAncestor(target.ShadowRoot!, focused))
         {
             return focused;
         }
@@ -188,8 +203,16 @@ public static class HtmlFocus
     public static void Unfocus(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
-        if (element.OwnerDocument is { } document && ReferenceEquals(document.FocusedElement, element)
-            && !HtmlDialog.IsInert(element))
+        if (element.OwnerDocument is not { FocusedElement: { } focused } document)
+        {
+            return;
+        }
+
+        // HTML §6.6.4. A delegating shadow host unfocuses its shadow
+        // descendant. A light child assigned to a slot is outside the root.
+        if ((ReferenceEquals(focused, element)
+            || (element.ShadowRoot is { DelegatesFocus: true } root && ShadowIncluding.IsInclusiveAncestor(root, focused)))
+            && !HtmlDialog.IsInert(focused))
         {
             FocusViewport(document, EventDispatch.Direct);
         }
@@ -348,6 +371,13 @@ public static class HtmlFocus
         document.FocusVisible = false;
         dispatch(old, FocusEvent("blur", bubbles: false, related, document));
         dispatch(old, FocusEvent("focusout", bubbles: true, related, document));
+        // Blur listeners still see the editing position. Once focus has
+        // moved, a single-line field shows its value from the beginning.
+        if (old.LocalName == "input" && HtmlFormControls.IsTextControl(old)
+            && !ReferenceEquals(document.FocusedElement, old))
+        {
+            document.ResetInputScroll?.Invoke(old);
+        }
     }
 
     // [Selectors 4] §6.4 leaves :focus-visible to heuristics. Chrome and Firefox both match keyboard focus and
@@ -594,7 +624,7 @@ public static class HtmlFocus
 
     /// <summary>[HTML] sequential focus navigation for Tab and Shift+Tab. Positive <c>tabindex</c> values come
     /// first in ascending order, then <c>tabindex</c> 0 and focusable-by-default elements in tree order. A radio
-    /// group is one stop: its checked button, or the first button reached when none is checked. A text
+    /// group is one stop in either direction, its checked tab stop or the first eligible member. A text
     /// input reached this way has its text selected. The ends wrap because there is no browser chrome to move to.
     /// <paramref name="dispatch"/> fires the focus events.</summary>
     public static void NavigateSequentially(Document document, bool backward, Action<EventTarget, Event> dispatch)
@@ -613,6 +643,7 @@ public static class HtmlFocus
         var current = focused is null ? -1 : sorted.IndexOf(focused);
         var step = backward ? sorted.Count - 1 : 1;
         var position = current < 0 ? (backward ? 0 : sorted.Count - 1) : current;
+        Dictionary<RadioGroup, Element>? radioStops = null;
         for (var visited = 0; visited < sorted.Count; visited++)
         {
             position = (position + step) % sorted.Count;
@@ -622,7 +653,8 @@ public static class HtmlFocus
                 return;
             }
 
-            if (IsSkippedRadio(candidate, focused))
+            if (GroupOf(candidate) is { } group
+                && !ReferenceEquals((radioStops ??= RadioStops(sorted))[group], candidate))
             {
                 continue;
             }
@@ -632,26 +664,42 @@ public static class HtmlFocus
         }
     }
 
-    // A radio in the focused radio's group, or an unchecked radio whose group has a checked member.
-    private static bool IsSkippedRadio(Element candidate, Element? focused)
+    private readonly record struct RadioGroup(Node Root, Element? Form, string Name);
+
+    private static RadioGroup? GroupOf(Element element)
     {
-        if (candidate.LocalName != "input" || HtmlFormControls.InputType(candidate) != "radio")
+        if (element is not { Namespace: Element.HtmlNamespace, LocalName: "input" }
+            || element.GetAttribute("name") is not { Length: > 0 } name || HtmlFormControls.InputType(element) != "radio")
         {
-            return false;
+            return null;
         }
 
-        var groupHasChecked = false;
-        foreach (var other in HtmlFormControls.OtherRadioGroupMembers(candidate))
+        return new(HtmlFormControls.TreeRoot(element), HtmlFormControls.FormOwner(element), name);
+    }
+
+    // Only members in the navigation order can stand for their group. The
+    // focused radio can differ from the stop after a script changes checkedness.
+    private static Dictionary<RadioGroup, Element> RadioStops(List<Element> sorted)
+    {
+        var stops = new Dictionary<RadioGroup, Element>();
+        foreach (var member in sorted)
         {
-            if (ReferenceEquals(other, focused))
+            if (GroupOf(member) is not { } group)
             {
-                return true;
+                continue;
             }
 
-            groupHasChecked |= HtmlFormControls.Checked(other);
+            if (HtmlFormControls.Checked(member))
+            {
+                stops[group] = member;
+            }
+            else
+            {
+                stops.TryAdd(group, member);
+            }
         }
 
-        return groupHasChecked && !HtmlFormControls.Checked(candidate);
+        return stops;
     }
 
     // The element's place in the sequential focus order, or -1 when it is not in it.

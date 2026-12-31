@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §4.10.5.1.17. The switch moves along the logical inline axis.
+// A drag that reaches the opposite end and returns suppresses the click.
+@export("starling_html_switch")
+pub fn html_switch(mut v: [f64], operation: i32) -> i32 {
+    if v.len() != 5 { return 0 }
+    for i in 0u64..5u64 {
+        if !std.f64.is_finite(v[i]) { return 0 }
+    }
+    if v[1] <= 0.0 || (v[2] != 0.0 && v[2] != 1.0) || (v[3] != 0.0 && v[3] != 1.0) { return 0 }
+
+    if operation == 0 {
+        if v[0] <= 0.0 || v[4] < 0.0 || v[4] > 1.0 { return 0 }
+        let extent = v[0]
+        let cross = v[1]
+        let vertical = v[2] == 1.0
+        if vertical {
+            extent = v[1]
+            cross = v[0]
+        }
+        let size = cross
+        if extent < size { size = extent }
+        let position = v[4]
+        if v[3] == 1.0 { position = 1.0 - position }
+        let start = (extent - size) * position + size * 0.125
+        let side = (cross - size * 0.75) * 0.5
+        v[0] = start
+        v[1] = side
+        if vertical {
+            v[0] = side
+            v[1] = start
+        }
+        v[2] = size * 0.75
+        return 1
+    }
+    if operation == 1 {
+        if v[4] != 0.0 && v[4] != 1.0 { return 0 }
+        let fraction = v[0] / v[1]
+        if v[2] == 1.0 { fraction = 1.0 - fraction }
+        let position = fraction * 2.0 - 0.5
+        if position < 0.0 { position = 0.0 }
+        if position > 1.0 { position = 1.0 }
+        let crossed = v[4]
+        let action = 0.0f64
+        if (v[3] == 0.0 && position == 1.0) || (v[3] == 1.0 && position == 0.0) {
+            crossed = 1.0
+            action = 1.0
+        } else if crossed == 1.0 {
+            if (v[3] == 0.0 && position > 0.5) || (v[3] == 1.0 && position < 0.5) {
+                action = 1.0
+            } else {
+                action = -1.0
+            }
+        }
+        v[0] = position
+        v[1] = crossed
+        v[2] = action
+        return 1
+    }
+    0
+}

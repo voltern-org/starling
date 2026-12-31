@@ -134,11 +134,11 @@ public static class DocumentPermissionsPolicies
         return documentOrigin;
     }
 
-    // Permissions Policy §9.4 "process permissions policy attributes". allowfullscreen
-    // adds only the fullscreen feature, which Starling does not support.
+    // Permissions Policy §9.4 "process permissions policy attributes".
     private static PolicyDirective ContainerPolicyOf(Element container, Origin declaredOrigin) =>
         IsIFrame(container) && container.OwnerDocument is { } document
-            ? PolicyDirective.Parse(container.GetAttribute("allow") ?? "", PolicyOf(document).Origin, declaredOrigin)
+            ? PolicyDirective.Parse(container.GetAttribute("allow") ?? "", PolicyOf(document).Origin, declaredOrigin,
+                container.HasAttribute("allowfullscreen"))
             : PolicyDirective.Empty;
 
     private static bool IsIFrame(Element element) => element is { Namespace: Element.HtmlNamespace, LocalName: "iframe" };

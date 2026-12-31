@@ -7,11 +7,8 @@ namespace Starling.Dom;
 /// <see cref="Content"/> fragment.
 /// </summary>
 /// <remarks>
-/// Per spec the content fragment belongs to a distinct "template contents owner"
-/// document with no browsing context and scripting disabled. We model that with
-/// a fresh inert <see cref="Document"/>: it has no <c>NodeConnected</c> host
-/// hook, so appending a <c>&lt;script&gt;</c> into template content never runs
-/// it, and template content never participates in layout.
+/// The content fragment belongs to the node document's inert template
+/// document. It has no browsing context and does not run scripts.
 /// </remarks>
 public sealed class HtmlTemplateElement : Element
 {
@@ -22,9 +19,19 @@ public sealed class HtmlTemplateElement : Element
     {
     }
 
+    internal HtmlTemplateElement(string qualifiedName, string localName, string? prefix)
+        : base(qualifiedName, localName, prefix, HtmlNamespace)
+    {
+    }
+
+    internal TemplateContents? ExistingContents => _content as TemplateContents;
+
     /// <summary>The template's content fragment, created on first access and
     /// owned by a dedicated inert document.</summary>
-    public DocumentFragment Content => _content ??= new TemplateContents(this) { OwnerDocument = new Document { TemplateHost = this } };
+    public DocumentFragment Content => _content ??= new TemplateContents(this)
+    {
+        OwnerDocument = (OwnerDocument ?? new Document()).TemplateDocument,
+    };
 
     internal sealed class TemplateContents(HtmlTemplateElement host) : DocumentFragment
     {

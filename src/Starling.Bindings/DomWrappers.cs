@@ -8,8 +8,8 @@ namespace Starling.Bindings;
 // AttrNode wrapping is handled through the Node cache since AttrNode extends Node.
 
 /// <summary>
-/// B5-1 — Lazy DOM-node ↔ JS-wrapper map. Each host node gets at most one JS
-/// wrapper per realm, returned by every <see cref="Wrap"/> call. The wrapper's
+/// Each host node gets one JS wrapper per agent. Same-origin frames
+/// share its identity, including after adoption. The wrapper's
 /// prototype chain is wired so JS methods on Element/Document/Node/EventTarget
 /// resolve via ordinary prototype walk.
 /// </summary>
@@ -22,9 +22,7 @@ namespace Starling.Bindings;
 /// </remarks>
 public static class DomWrappers
 {
-    // Per-realm wrapper caches. Two realms (rare) get independent caches so a
-    // wrapper from realm A isn't reused as the identity in realm B.
-    private static readonly ConditionalWeakTable<JsRealm, ConditionalWeakTable<Node, JsObject>> NodeCachesPerRealm = new();
+    private static readonly ConditionalWeakTable<JsAgent, ConditionalWeakTable<Node, JsObject>> NodeCaches = new();
 
     /// <summary>Return the JS wrapper for <paramref name="target"/> on the
     /// supplied realm. Allocates a new wrapper the first time a node is
@@ -59,10 +57,19 @@ public static class DomWrappers
 
     private static JsObject WrapNode(JsRealm realm, Node node)
     {
-        var cache = NodeCachesPerRealm.GetValue(realm, _ => new ConditionalWeakTable<Node, JsObject>());
+        var cache = NodeCaches.GetValue(realm.Agent, static _ => new());
         if (cache.TryGetValue(node, out var existing))
         {
             return existing;
+        }
+
+        // The first observer of a node can live in another window. Obtain
+        // its prototype from its document without creating a frame runtime.
+        if ((node as Document ?? node.OwnerDocument) is { } document
+            && WindowBinding.ActiveRealm(document.OutsideTemplates()) is { } owner
+            && ReferenceEquals(owner.Agent, realm.Agent))
+        {
+            realm = owner;
         }
 
         // CharacterData subtypes (Text, Comment, CData, PI) get their own
@@ -156,7 +163,7 @@ public static class DomWrappers
         ArgumentNullException.ThrowIfNull(realm);
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(proto);
-        var cache = NodeCachesPerRealm.GetValue(realm, _ => new ConditionalWeakTable<Node, JsObject>());
+        var cache = NodeCaches.GetValue(realm.Agent, static _ => new());
         if (cache.TryGetValue(node, out var existing))
         {
             return existing;
@@ -230,6 +237,8 @@ internal sealed class JsDocumentWrapper : JsObject
     public JsDocumentWrapper(JsObject proto, Document doc, JsRealm realm) : base(proto)
     {
         _doc = doc;
+        doc.SerializeInputColor = Html.HtmlColorWell.Serialize;
+        SlotChangeSignals.AttachIfMissing(doc, MutationObservationBindings.NotificationsFor(realm));
         _realm = realm;
 
         // A named element never hides an expando or a prototype property.
@@ -239,15 +248,15 @@ internal sealed class JsDocumentWrapper : JsObject
     private static bool NameAccessible(Element e) =>
         e.Namespace == Element.HtmlNamespace
         && (e.LocalName is "form" or "iframe" or "img" || (e.LocalName is "embed" or "object" && IsExposed(e)))
-        && !string.IsNullOrEmpty(e.GetAttribute("name"));
+        && !string.IsNullOrEmpty(e.GetAttributeNS(null, "name"));
 
     // id grants a named property for exposed object elements, and for img
     // elements that also carry a name attribute.
     private static bool IdAccessible(Element e) =>
         e.Namespace == Element.HtmlNamespace
-        && !string.IsNullOrEmpty(e.GetAttribute("id"))
+        && !string.IsNullOrEmpty(e.GetAttributeNS(null, "id"))
         && ((e.LocalName == "object" && IsExposed(e))
-            || (e.LocalName == "img" && !string.IsNullOrEmpty(e.GetAttribute("name"))));
+            || (e.LocalName == "img" && !string.IsNullOrEmpty(e.GetAttributeNS(null, "name"))));
 
     // HTML §3.1.5: an exposed object ancestor hides nested object and embed names.
     private static bool IsExposed(Element e)
@@ -264,8 +273,8 @@ internal sealed class JsDocumentWrapper : JsObject
     }
 
     private static bool Matches(Element e, string name) =>
-        (NameAccessible(e) && e.GetAttribute("name") == name)
-        || (IdAccessible(e) && e.GetAttribute("id") == name);
+        (NameAccessible(e) && e.GetAttributeNS(null, "name") == name)
+        || (IdAccessible(e) && e.GetAttributeNS(null, "id") == name);
 
     // A name no indexed element carries matches nothing; one indexed element
     // needs no tree walk. Several walk the tree for tree order.
@@ -392,13 +401,13 @@ internal sealed class JsDocumentWrapper : JsObject
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var e in _doc.DescendantElements())
         {
-            if (NameAccessible(e) && e.GetAttribute("name") is { Length: > 0 } n
+            if (NameAccessible(e) && e.GetAttributeNS(null, "name") is { Length: > 0 } n
                 && !base.HasOwn(n) && !ShadowedByPrototype(n) && seen.Add(n))
             {
                 yield return n;
             }
 
-            if (IdAccessible(e) && e.GetAttribute("id") is { Length: > 0 } id
+            if (IdAccessible(e) && e.GetAttributeNS(null, "id") is { Length: > 0 } id
                 && !base.HasOwn(id) && !ShadowedByPrototype(id) && seen.Add(id))
             {
                 yield return id;

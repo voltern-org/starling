@@ -1,4 +1,5 @@
 using Starling.Css.FontLoading;
+using Starling.Css.Values;
 
 namespace Starling.Css.FontFace;
 
@@ -27,6 +28,54 @@ public sealed record FontFaceRule(
 
     /// <summary>The <c>font-display</c> descriptor.</summary>
     public FontDisplay Display { get; init; }
+
+    public FontFaceSettings Settings { get; init; }
+}
+
+/// <summary>Font-face metric overrides in multiples of the effective font size.
+/// A null line metric preserves the corresponding value in the font.</summary>
+public sealed record FontFaceMetrics(double? Ascent, double? Descent, double? LineGap, double SizeAdjust)
+{
+    internal static FontFaceMetrics? Create(double? ascent, double? descent, double? gap, double? adjust)
+        => ascent is null && descent is null && gap is null && adjust is null or 100
+            ? null : new(ascent / 100, descent / 100, gap / 100, (adjust ?? 100) / 100);
+}
+
+/// <summary>OpenType and metric defaults for a single selected font face.</summary>
+public readonly record struct FontFaceSettings
+{
+    // Preserve canonical strings for cheap value equality when the font
+    // set changes. Only the selected face needs typed settings.
+    private readonly string? _features;
+    private readonly string? _variations;
+
+    internal FontFaceSettings(string? features, string? variations, string? languageOverride, FontFaceMetrics? metrics)
+    {
+        _features = features is null or "normal" or "" ? null : features;
+        _variations = variations is null or "normal" or "" ? null : variations;
+        LanguageOverride = languageOverride;
+        Metrics = metrics;
+    }
+
+    public CssValue? Features => Parse(_features);
+    public CssValue? Variations => Parse(_variations);
+    public string? LanguageOverride { get; }
+    public FontFaceMetrics? Metrics { get; }
+
+    public static FontFaceSettings From(FontLoading.FontFace face)
+    {
+        ArgumentNullException.ThrowIfNull(face);
+        return new FontFaceSettings(face.FeatureSettings, face.VariationSettings, null, FontFaceMetrics.Create(
+            Read(face.AscentOverride), Read(face.DescentOverride), Read(face.LineGapOverride),
+            Read(face.ConnectedRule?.Style.SizeAdjust)));
+
+        static double? Read(string? text) => text is not (null or "" or "normal")
+            && FontValueReader.Create(text) is { } reader
+            && FontFaceDescriptorParser.TryMetric(reader, sizeAdjust: false, out var value) ? value : null;
+    }
+
+    private static CssValue? Parse(string? value) =>
+        value is not null && FontValueReader.Parse(value) is { } items ? CssValueParser.Parse(items) : null;
 }
 
 /// <summary>The <c>font-display</c> descriptor (CSS Fonts 4 §4.9).</summary>

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
-using Starling.Html.Tokenizer;
 
 namespace Starling.Html.TreeBuilder;
 
@@ -16,42 +15,11 @@ public sealed partial class HtmlTreeBuilder
     private static string ParserNamespace(Element element)
         => element is HtmlTemplateElement { ContentPatch: { } patch } ? patch.ContentNamespace : element.Namespace;
 
-    /// <summary>
-    /// The <c>for</c> branch of the "in head" template start tag steps.
-    /// Returns false when the ordinary template steps apply. Otherwise the
-    /// template is on the stack of open elements and is not in the tree.
-    /// </summary>
-    private bool TryStartContentPatch(StartTagToken start)
-    {
-        // A valid shadowrootmode supersedes for, also where the parser
-        // inserts that template as an ordinary element.
-        if (ShadowRootModeOf(start) is not null || !HasAttribute(start, "for"))
-        {
-            return false;
-        }
-
-        var template = (HtmlTemplateElement)CreateElementForToken(start, HtmlNs);
-        var (scope, referenceChild) = AppropriatePlaceForInserting();
-        if (referenceChild is not null && !ReferenceEquals(referenceChild.ParentNode, scope))
-        {
-            _openElements.Push(template);
-            return true;
-        }
-
-        if (!PrepareContentPatching(ContentPatchScope(scope), template))
-        {
-            return false;
-        }
-
-        _openElements.Push(template);
-        SwitchTemplateMode(ParserNamespace(template) == HtmlNs ? InsertionMode.InTemplate : InsertionMode.InBody);
-        return true;
-    }
-
     // A template in body can patch head. A fragment parser whose context or
     // target is body does not have body on its stack.
     private Node ContentPatchScope(Node scope) =>
-        scope is Element element && ReferenceEquals(element.OwnerDocument?.Body, element)
+        scope is Element { OwnerDocument: { IsFragmentParserDocument: false } owner } element
+            && ReferenceEquals(owner.Body, element)
             && _openElements.Contains(element) && element.ParentNode is { } bodyParent
             ? bodyParent
             : scope;
@@ -68,7 +36,7 @@ public sealed partial class HtmlTreeBuilder
         // Fragment parser nodes are in a temporary document, so the
         // definition comes from the document of the context element.
         var registryDocument = _fragmentContext?.OwnerDocument ?? _document;
-        if (registryDocument.CustomElementHost?.HasDefinitionFor(template) == true)
+        if (template.RegistryMode.Resolve(registryDocument)?.HasDefinitionFor(template) == true)
         {
             return false;
         }
@@ -144,52 +112,106 @@ public sealed partial class HtmlTreeBuilder
     /// <c>name</c> attribute is <paramref name="name"/>. A <c>marker</c> is
     /// its own end. A <c>start</c> without a matching <c>end</c> sibling has a
     /// null end.</summary>
-    private static (ProcessingInstruction Start, ProcessingInstruction? End)? FindMarkers(Node scope, string name)
+    private (ProcessingInstruction Start, ProcessingInstruction? End)? FindMarkers(Node scope, string name)
     {
-        foreach (var descendant in scope.Descendants())
+        var document = scope.OwnerDocument;
+        if (_patchIndex is null || document is null || !_patchIndex.IsCurrent(scope, document))
         {
-            if (descendant is not ProcessingInstruction instruction || instruction.GetAttribute("name") != name)
-            {
-                continue;
-            }
+            _patchIndex = new PatchIndex(scope, document);
+        }
+        var instruction = _patchIndex.First(name);
+        if (instruction is null)
+        {
+            return null;
+        }
+        if (instruction.Target == "marker")
+        {
+            return (instruction, instruction);
+        }
 
-            if (instruction.Target == "marker")
+        var depth = 0;
+        for (var sibling = instruction.NextSibling; sibling is not null; sibling = sibling.NextSibling)
+        {
+            if (sibling is ProcessingInstruction other)
             {
-                return (instruction, instruction);
+                var next = PatchMarker(other.Target, depth);
+                if (next == 1)
+                {
+                    return (instruction, other);
+                }
+                depth = next - 2;
             }
+        }
+        return (instruction, null);
+    }
 
-            if (instruction.Target != "start")
-            {
-                continue;
-            }
+    // Patches often arrive in reverse order, after all placeholders.
+    // Keep only the latest scope and discard consumed entries on lookup.
+    private PatchIndex? _patchIndex;
 
-            var nestingLevel = 0;
-            for (var sibling = instruction.NextSibling; sibling is not null; sibling = sibling.NextSibling)
+    private sealed class PatchIndex
+    {
+        private readonly Node _scope;
+        private readonly Document? _document;
+        private readonly int _version;
+        private readonly Dictionary<string, Queue<ProcessingInstruction>> _byName = new(StringComparer.Ordinal);
+
+        internal PatchIndex(Node scope, Document? document)
+        {
+            _scope = scope;
+            _document = document;
+            _version = document?.ProcessingInstructionVersion ?? 0;
+            foreach (var node in scope.Descendants())
             {
-                if (sibling is not ProcessingInstruction other)
+                if (node is not ProcessingInstruction instruction || instruction.GetAttribute("name") is not { Length: > 0 } name
+                    || PatchMarker(instruction.Target, -1) == 1)
                 {
                     continue;
                 }
-
-                if (other.Target == "start")
+                if (!_byName.TryGetValue(name, out var matches))
                 {
-                    nestingLevel++;
+                    matches = new Queue<ProcessingInstruction>(1);
+                    _byName.Add(name, matches);
                 }
-                else if (other.Target == "end")
-                {
-                    if (nestingLevel == 0)
-                    {
-                        return (instruction, other);
-                    }
-
-                    nestingLevel--;
-                }
+                matches.Enqueue(instruction);
             }
-
-            return (instruction, null);
         }
 
-        return null;
+        internal bool IsCurrent(Node scope, Document document)
+            => scope == _scope && document == _document && document.ProcessingInstructionVersion == _version;
+
+        internal ProcessingInstruction? First(string name)
+        {
+            if (_byName.TryGetValue(name, out var matches))
+            {
+                while (matches.TryPeek(out var instruction))
+                {
+                    if (_scope.Contains(instruction))
+                    {
+                        return instruction;
+                    }
+                    matches.Dequeue();
+                }
+            }
+            return null;
+        }
+    }
+
+    // A negative depth looks for a starting instruction. Once inside a
+    // range, 1 stops the scan and higher results carry the depth plus two.
+    private static int PatchMarker(string target, int depth)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.HtmlPatchMarker(target, depth) is > 0 and var result)
+        {
+            return result;
+        }
+#endif
+        if (depth < 0)
+        {
+            return target switch { "marker" => 3, "start" => 2, _ => 1 };
+        }
+        return depth + (target switch { "start" => 3, "end" => 1, _ => 2 });
     }
 
     /// <summary>§13.2.4.2 "resolve a parser context namespace" for an element

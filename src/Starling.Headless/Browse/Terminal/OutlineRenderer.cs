@@ -113,6 +113,7 @@ internal static class OutlineRenderer
         {
             AccessibilityRole.Heading when row.Kind is RowKind.Heading heading => new string('#', heading.Level) + " " + name,
             AccessibilityRole.CheckBox => (isChecked ? "[x] " : "[ ] ") + name,
+            AccessibilityRole.Switch => (isChecked ? "[on] " : "[off] ") + name,
             AccessibilityRole.RadioButton => (isChecked ? "(*) " : "( ) ") + name,
             AccessibilityRole.TextField => "[field] " + name + ": " + value,
             AccessibilityRole.ComboBox => "[combo] " + name + ": " + value,

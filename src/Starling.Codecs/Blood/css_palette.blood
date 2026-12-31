@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Fonts 4 §9.1 and CSS Color 5 §3.2. The computed declaration
+// retains explicit percentages, even when their sum differs from 100.
+// A finite progress samples a two-palette transition instead.
+@export("starling_css_palette_f64")
+pub fn css_palette(mut percentages: [f64], progress: f64) -> i32 {
+    if percentages.len() == 0 {
+        return 0
+    }
+    if !std.f64.is_nan(progress) {
+        if percentages.len() != 2 || !std.f64.is_finite(progress) {
+            return 0
+        }
+        let to = std.f64.max(0.0, std.f64.min(progress, 1.0)) * 100.0
+        percentages[0] = 100.0 - to
+        percentages[1] = to
+        return 1
+    }
+
+    let total = 0.0f64
+    let unspecified = 0.0f64
+    let i = 0u64
+    while i < percentages.len() {
+        let item = percentages[i]
+        if std.f64.is_nan(item) {
+            unspecified += 1.0
+        } else if item < 0.0 || item > 100.0 {
+            return 0
+        } else {
+            total += item
+        }
+        i += 1
+    }
+    if unspecified > 0.0 {
+        let part = std.f64.max(100.0 - total, 0.0) / unspecified
+        i = 0
+        while i < percentages.len() {
+            if std.f64.is_nan(percentages[i]) {
+                percentages[i] = part
+            }
+            i += 1
+        }
+    }
+    return 1
+}

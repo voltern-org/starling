@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Display 3 §2. The outside, inside and marker fields are independent.
+// Tags follow CssDisplay.Component. The result preserves the three fields
+// in bits 0..1, 2..5 and 6. A negative result rejects the declaration.
+@export("starling_css_display")
+pub fn css_display(parts: [u8]) -> i32 {
+    if parts.len() == 0 || parts.len() > 3 {
+        return -1
+    }
+    let outside = 0i32
+    let inside = 0i32
+    let marker = 0i32
+    let i = 0u64
+    while i < parts.len() {
+        let part = parts[i].to_i32()
+        if part >= 1 && part <= 3 && outside == 0 {
+            outside = part
+        } else if part >= 4 && part <= 10 && inside == 0 {
+            inside = part
+        } else if part == 11 && marker == 0 {
+            marker = 64
+        } else {
+            return -1
+        }
+        i += 1
+    }
+    if marker != 0 && inside > 5 {
+        return -1
+    }
+    if inside == 0 {
+        inside = 4
+    }
+    if outside == 0 {
+        outside = 1
+        if inside == 10 {
+            outside = 2
+        }
+    }
+    return marker + inside * 4 + outside
+}

@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);STARLING_BLOOD_ENGINE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../Starling.Codecs.csproj" />
+  </ItemGroup>
+</Project>

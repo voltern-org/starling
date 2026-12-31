@@ -29,9 +29,24 @@ public sealed class LayerOrder
         // A new child follows its siblings but precedes its parent's direct
         // declarations. This keeps each subtree contiguous across sheets.
         var position = _orderedPaths.Count;
-        foreach (var segment in dottedPath.AsSpan().Split('.'))
+        for (var i = 0; i <= dottedPath.Length; i++)
         {
-            var path = dottedPath[..segment.End];
+            // A serialized identifier can contain an escaped period.
+            if (i < dottedPath.Length)
+            {
+                if (dottedPath[i] == '\\' && i + 1 < dottedPath.Length)
+                {
+                    i++;
+                    continue;
+                }
+
+                if (dottedPath[i] != '.')
+                {
+                    continue;
+                }
+            }
+
+            var path = dottedPath[..i];
             if (_paths.TryGetValue(path, out var parent))
             {
                 position = parent;

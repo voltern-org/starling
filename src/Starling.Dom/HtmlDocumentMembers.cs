@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
+using Starling.Common.Text;
 
 namespace Starling.Dom;
 
@@ -112,19 +113,40 @@ public static class HtmlDocumentMembers
 
         public string Title
         {
-            get => FirstTitleElement(document) is { } title ? StripAndCollapseAsciiWhitespace(title.TextContent) : "";
+            get => ReadTitle(document) ?? "";
             set
             {
-                if (FirstTitleElement(document) is { } title)
+                var root = document.DocumentElement;
+                Element? element;
+                if (root is { LocalName: "svg", Namespace: Svg.SvgElement.SvgNamespace })
                 {
-                    title.TextContent = value;
+                    element = FirstTitleElement(document);
+                    if (element is null)
+                    {
+                        element = document.CreateElementNS(Svg.SvgElement.SvgNamespace, "title");
+                        root.InsertBefore(element, root.FirstChild);
+                    }
                 }
-                else if (document.DocumentElement is { LocalName: "html", Namespace: Element.HtmlNamespace } && document.Head is { } head)
+                else if (root is { Namespace: Element.HtmlNamespace })
                 {
-                    var child = document.CreateElement("title");
-                    child.TextContent = value;
-                    head.AppendChild(child);
+                    element = FirstTitleElement(document);
+                    if (element is null)
+                    {
+                        if (document.Head is not { } head)
+                        {
+                            return;
+                        }
+
+                        element = document.CreateElementNS(Element.HtmlNamespace, "title");
+                        head.AppendChild(element);
+                    }
                 }
+                else
+                {
+                    return;
+                }
+
+                element.ChildText = value;
             }
         }
 
@@ -144,9 +166,14 @@ public static class HtmlDocumentMembers
 
         private IEnumerable<Element> HtmlElements() => document.DescendantElements().Where(e => e.Namespace == Element.HtmlNamespace);
     }
+
+    // The host distinguishes a missing title from an empty one.
+    internal static string? ReadTitle(Document document)
+        => FirstTitleElement(document) is { } title ? StripAndCollapseAsciiWhitespace(title.ChildText) : null;
+
     private static Element? FirstTitleElement(Document d)
     {
-        const string svgNs = "http://www.w3.org/2000/svg";
+        const string svgNs = Svg.SvgElement.SvgNamespace;
         if (d.DocumentElement is { LocalName: "svg", Namespace: svgNs } svgRoot)
         {
             for (var c = svgRoot.FirstChild; c is not null; c = c.NextSibling)
@@ -161,7 +188,7 @@ public static class HtmlDocumentMembers
         }
         foreach (var n in d.Descendants())
         {
-            if (n is Element { LocalName: "title" } t)
+            if (n is Element { LocalName: "title", Namespace: Element.HtmlNamespace } t)
             {
                 return t;
             }
@@ -170,33 +197,56 @@ public static class HtmlDocumentMembers
         return null;
     }
 
+    internal static string NormalizePlainText(string value)
+        => NormalizeLineEndings(value, HtmlLineEnding.PlainText);
+
+    internal static string NormalizeLineEndings(string value, HtmlLineEnding mode)
+#if STARLING_BLOOD_ENGINE
+        => HtmlLineEndings.Apply(value, mode, Codecs.BloodNative.HtmlNewlines);
+#else
+        => HtmlLineEndings.Apply(value, mode, null);
+#endif
+
     /// <summary>Infra "strip and collapse ASCII whitespace": remove leading and
     /// trailing ASCII whitespace and replace any internal run of ASCII whitespace
     /// (tab/LF/FF/CR/space only — U+000B and other Unicode spaces are kept) with a
     /// single U+0020.</summary>
-    private static string StripAndCollapseAsciiWhitespace(string s)
+    internal static string StripAndCollapseAsciiWhitespace(string s)
     {
-        static bool IsAsciiWs(char c) => c is '\t' or '\n' or '\f' or '\r' or ' ';
+        if (s.Length == 0)
+        {
+            return s;
+        }
+
+#if STARLING_BLOOD_ENGINE
+        Span<char> output = s.Length <= 256 ? stackalloc char[s.Length] : new char[s.Length];
+        var size = Codecs.BloodNative.HtmlCollapsedText(s, output);
+        if (size > 0 && size - 1 <= output.Length)
+        {
+            var result = output[..(size - 1)];
+            return result.SequenceEqual(s) ? s : result.ToString();
+        }
+#endif
         var sb = new System.Text.StringBuilder(s.Length);
-        var pendingSpace = false;
-        var started = false;
+        var pending = false;
         foreach (var c in s)
         {
-            if (IsAsciiWs(c))
+            if (c is '\t' or '\n' or '\f' or '\r' or ' ')
             {
-                pendingSpace = started;
-                continue;
+                pending = sb.Length != 0;
             }
-
-            if (pendingSpace)
+            else
             {
-                sb.Append(' ');
-                pendingSpace = false;
-            }
+                if (pending)
+                {
+                    sb.Append(' ');
+                    pending = false;
+                }
 
-            sb.Append(c);
-            started = true;
+                sb.Append(c);
+            }
         }
+
         return sb.ToString();
     }
 }

@@ -22,12 +22,17 @@ public static class SlotChangeSignals
     }
 
     internal static void Attach(Document document, MutationNotifications notifications) =>
-        States.AddOrUpdate(document, notifications);
+        States.AddOrUpdate(document.OutsideTemplates(), notifications);
+
+    // A script can also manipulate slots in documents without a Window.
+    // Template contents share their source document's notification queue.
+    internal static void AttachIfMissing(Document document, MutationNotifications notifications) =>
+        States.TryAdd(document.OutsideTemplates(), notifications);
 
     // DOM §4.2.3 insert and §4.2.4 remove: the steps that assign slottables.
     internal static void ChildrenChanged(Node parent, IReadOnlyList<Node>? added, IReadOnlyList<Node>? removed)
     {
-        if ((parent.OwnerDocument ?? parent as Document) is not { } document || !States.TryGetValue(document, out var state))
+        if ((parent.OwnerDocument ?? parent as Document) is not { } document || !States.TryGetValue(document.OutsideTemplates(), out var state))
         {
             return;
         }
@@ -55,7 +60,7 @@ public static class SlotChangeSignals
     {
         if (attributeNamespace is not null
             || element.OwnerDocument is not { } document
-            || !States.TryGetValue(document, out var state))
+            || !States.TryGetValue(document.OutsideTemplates(), out var state))
         {
             return;
         }
@@ -73,7 +78,7 @@ public static class SlotChangeSignals
     // HTML assign(): the manual assignment changed.
     internal static void ManualAssignmentChanged(ShadowRoot root)
     {
-        if (root.OwnerDocument is { } document && States.TryGetValue(document, out var state))
+        if (root.OwnerDocument is { } document && States.TryGetValue(document.OutsideTemplates(), out var state))
         {
             Reassign(state, root);
         }

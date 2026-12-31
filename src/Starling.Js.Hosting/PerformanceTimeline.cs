@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
 using Starling.Dom;
+using Starling.Net.Http;
 
 namespace Starling.Js.Hosting;
 
@@ -78,6 +79,9 @@ public sealed class PerformanceObserver
     /// <c>entryTypes</c> and <c>type</c>.</exception>
     public bool Observe(PerformanceTimeline timeline, IReadOnlyList<string>? entryTypes, string? type, bool buffered)
     {
+        // Completed requests precede this registration, even if the event
+        // loop has not reached their notification task yet.
+        timeline.CollectResourceTimings?.Invoke();
         if (_type == ObserverType.Undefined)
         {
             _type = entryTypes is not null ? ObserverType.Multiple : ObserverType.Single;
@@ -131,7 +135,7 @@ public sealed class PerformanceObserver
 public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> queueTask)
 {
     /// <summary>The entry types the engine produces, in alphabetical order.</summary>
-    public static IReadOnlyList<string> SupportedEntryTypes { get; } = ["mark", "measure", "navigation"];
+    public static IReadOnlyList<string> SupportedEntryTypes { get; } = ["mark", "measure", "navigation", "resource"];
 
     internal static readonly FrozenSet<string> SupportedEntryTypeSet = SupportedEntryTypes.ToFrozenSet(StringComparer.Ordinal);
 
@@ -141,11 +145,21 @@ public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> 
     private readonly List<PerformanceEntry> _entries = [];
     private readonly List<PerformanceObserver> _observers = [];
     private bool _taskQueued;
+    private uint _resourceLimit = 250;
+    private uint _resourceCount;
+    private int _droppedResources;
+    private Queue<PerformanceResourceTiming>? _pendingResources;
 
     internal IReadOnlyList<PerformanceEntry> Entries => _entries;
 
+    /// <summary>Collects completed network requests on this global's thread.</summary>
+    public Action? CollectResourceTimings { get; set; }
+
     /// <summary>True while an observer task is queued and not yet run.</summary>
-    public bool HasPendingDelivery => _taskQueued;
+    public bool HasPendingDelivery => _taskQueued || _pendingResources is not null;
+
+    /// <summary>Dispatches a resourcetimingbufferfull event at the Performance object.</summary>
+    public Action? ResourceTimingBufferFull { get; set; }
 
     /// <summary>Called once per observer with entries in the observer task:
     /// the observer, its records and the dropped-entries count (null after the
@@ -251,18 +265,89 @@ public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> 
 
     public void ClearMeasures(string? name) => _entries.RemoveAll(e => e is PerformanceMeasure && (name is null || e.Name == name));
 
-    public IReadOnlyList<PerformanceEntry> GetEntries() => Filter(_entries, null, null);
-    public IReadOnlyList<PerformanceEntry> GetEntriesByType(string type) => Filter(_entries, null, type);
-    public IReadOnlyList<PerformanceEntry> GetEntriesByName(string name, string? type) => Filter(_entries, name, type);
+    public IReadOnlyList<PerformanceEntry> GetEntries() => CurrentEntries(null, null);
+    public IReadOnlyList<PerformanceEntry> GetEntriesByType(string type) => CurrentEntries(null, type);
+    public IReadOnlyList<PerformanceEntry> GetEntriesByName(string name, string? type) => CurrentEntries(name, type);
+
+    private IReadOnlyList<PerformanceEntry> CurrentEntries(string? name, string? type)
+    {
+        CollectResourceTimings?.Invoke();
+        return Filter(_entries, name, type);
+    }
 
     /// <summary>Navigation Timing 2 §3.1 "queue the navigation timing entry",
     /// once the load event finished.</summary>
     public void QueueNavigationEntry()
     {
+        CollectResourceTimings?.Invoke();
         if (!_entries.Contains(clock.NavigationEntry))
         {
             Queue(clock.NavigationEntry);
         }
+    }
+
+    /// <summary>Resource Timing §3.5. Observers see every entry, even when
+    /// the performance entry buffer cannot retain it.</summary>
+    public void QueueResourceTiming(ResourceTimingInfo info)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        var entry = new PerformanceResourceTiming(clock.NavigationEntry.Navigation, info.Name, NavigationId, info);
+        NotifyObservers(entry);
+        if (_pendingResources is null)
+        {
+            if (_resourceCount < _resourceLimit)
+            {
+                _entries.Add(entry);
+                _resourceCount++;
+                return;
+            }
+
+            _pendingResources = new Queue<PerformanceResourceTiming>();
+            _pendingResources.Enqueue(entry);
+            queueTask(HandleFullBuffer);
+            return;
+        }
+        _pendingResources.Enqueue(entry);
+    }
+
+    internal void ClearResourceTimings()
+    {
+        CollectResourceTimings?.Invoke();
+        _entries.RemoveAll(static entry => entry.EntryType == "resource");
+        _resourceCount = 0;
+    }
+
+    internal void SetResourceTimingBufferSize(uint limit)
+    {
+        CollectResourceTimings?.Invoke();
+        _resourceLimit = limit;
+    }
+
+    private void HandleFullBuffer()
+    {
+        var pending = _pendingResources!;
+        while (pending.Count != 0)
+        {
+            var before = pending.Count;
+            if (_resourceCount >= _resourceLimit)
+            {
+                ResourceTimingBufferFull?.Invoke();
+            }
+            while (_resourceCount < _resourceLimit && pending.TryDequeue(out var entry))
+            {
+                _entries.Add(entry);
+                _resourceCount++;
+            }
+
+            // A handler may enqueue another request synchronously. Only
+            // fire again when the previous dispatch reduced the backlog.
+            if (pending.Count >= before)
+            {
+                _droppedResources += pending.Count;
+                break;
+            }
+        }
+        _pendingResources = null;
     }
 
     public void Disconnect(PerformanceObserver observer)
@@ -282,6 +367,12 @@ public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> 
     // Performance Timeline 2 §5.1. User Timing buffers are unbounded.
     private void Queue(PerformanceEntry entry)
     {
+        _entries.Add(entry);
+        NotifyObservers(entry);
+    }
+
+    private void NotifyObservers(PerformanceEntry entry)
+    {
         foreach (var observer in _observers)
         {
             if (observer.Types.Contains(entry.EntryType))
@@ -290,7 +381,6 @@ public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> 
             }
         }
 
-        _entries.Add(entry);
         QueueObserverTask();
     }
 
@@ -316,7 +406,9 @@ public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> 
                     continue;
                 }
 
-                int? dropped = observer.RequiresDroppedEntries ? 0 : null;
+                int? dropped = observer.RequiresDroppedEntries
+                    ? observer.Types.Contains("resource") ? _droppedResources : 0
+                    : null;
                 observer.RequiresDroppedEntries = false;
                 Deliver?.Invoke(observer, new PerformanceObserverEntryList(entries), dropped);
             }

@@ -46,6 +46,24 @@ internal static class IntrinsicSizes
     internal static bool TryGetPreferredRatio(ComputedStyle? style, out double ratio)
         => TryGetAspectRatio(style, out ratio, out _);
 
+    // A bare ratio overrides the natural ratio. With auto it is only
+    // used if no natural ratio remains after size containment.
+    internal static bool TryGetReplacedRatio(ImageBox image, bool contained, out double ratio, out bool fromStyle)
+    {
+        var natural = !contained && image.Natural != NaturalDimensions.None;
+        var hasDimensions = image.IntrinsicWidth > 0 && image.IntrinsicHeight > 0;
+        fromStyle = TryGetAspectRatio(image.Style, out ratio, out var auto)
+            && (!auto || !natural || !hasDimensions);
+        if (fromStyle)
+        {
+            return true;
+        }
+
+        ratio = contained ? 1 : (image.IntrinsicWidth > 0 ? image.IntrinsicWidth : 1)
+            / (image.IntrinsicHeight > 0 ? image.IntrinsicHeight : 1);
+        return natural;
+    }
+
     /// <summary>
     /// The content height that <paramref name="ratio"/> transfers from
     /// <paramref name="contentWidth"/>. The ratio relates the box-sizing box
@@ -151,7 +169,8 @@ internal static class IntrinsicSizes
         }
 
         var display = style.Get(PropertyId.Display) is CssKeyword k ? k.Name : null;
-        if (box.Kind == BoxKind.Inline && display is not ("inline-block" or "inline-flex" or "inline-grid"))
+        if (box.Kind == BoxKind.Inline && display is not ("inline-block" or "inline-flex" or "inline-grid" or "inline-grid-lanes")
+            && !CssDisplay.IsInlineListRoot(display))
         {
             return false;
         }
@@ -164,38 +183,38 @@ internal static class IntrinsicSizes
     /// The content-box width <paramref name="box"/> takes as if it had no
     /// content when it has size or inline-size containment
     /// (css-contain-2 §3.1, §3.2): its <c>contain-intrinsic-width</c>, or 0.
-    /// Null when the inline axis is not contained. Only horizontal writing
-    /// modes map the inline axis to the width here.
+    /// Null when the physical width is not contained.
     /// </summary>
     internal static double? ContainedWidth(Box.Box box)
-        => Contained(box, inlineOnly: true)
-           && box.Style!.Get(PropertyId.WritingMode) is null or CssKeyword { Name: "horizontal-tb" }
-            ? IntrinsicSizeOverride(box.Style.Get(PropertyId.ContainIntrinsicWidth))
+        => Contained(box, inlineOnly: !VerticalInlineAxis(box))
+            ? IntrinsicSizeOverride(box, PropertyId.ContainIntrinsicWidth) ?? 0
             : null;
+
+    internal static bool VerticalInlineAxis(Box.Box box)
+        => box.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-lr" or "vertical-rl" or "sideways-lr" or "sideways-rl" };
 
     /// <summary>
     /// The content-box height an auto-height <paramref name="box"/> takes as if
-    /// it had no content when it has size containment in both axes
+    /// it had no content when it has size containment in the physical height
     /// (css-contain-2 §3.1): its <c>contain-intrinsic-height</c>, or 0. Null
     /// when the block axis is not contained, and for a grid container without
     /// <c>contain-intrinsic-height</c>, whose explicit tracks size it as if
-    /// empty (see <see cref="SizedAsEmpty"/>). A list box <c>select</c> is as
-    /// tall as its rows, whatever its options.
+    /// empty (see <see cref="SizedAsEmpty"/>). Without an override, a list
+    /// box <c>select</c> is as tall as its rows.
     /// </summary>
     internal static double? ContainedHeight(Box.Box box)
     {
-        if (ListBoxHeight(box) is { } rows)
+        if (!Contained(box, inlineOnly: VerticalInlineAxis(box)))
         {
-            return rows;
+            return ListBoxHeight(box);
         }
 
-        if (!SizedAsEmpty(box))
+        if (IntrinsicSizeOverride(box, PropertyId.ContainIntrinsicHeight) is { } height)
         {
-            return null;
+            return height;
         }
 
-        var value = box.Style!.Get(PropertyId.ContainIntrinsicHeight);
-        return value is CssKeyword { Name: "none" } && BlockLayout.IsGridContainer(box.Style) ? null : IntrinsicSizeOverride(value);
+        return ListBoxHeight(box) ?? (box is not ImageBox && BlockLayout.IsGridContainer(box.Style) ? null : 0d);
     }
 
     /// <summary>[Spec] HTML §15.5.15: a list box is as tall as its display size in rows. As in Chrome, a row
@@ -269,15 +288,25 @@ internal static class IntrinsicSizes
     /// axes, so its block size is computed as if it had no content.</summary>
     internal static bool SizedAsEmpty(Box.Box box) => Contained(box, inlineOnly: false);
 
-    // css-sizing-4 §4.1: `none` keeps the empty size (0); `<length>` and
-    // `auto <length>` set it. Remembered sizes are not kept, so `auto` uses
-    // its length.
-    private static double IntrinsicSizeOverride(CssValue? value) => value switch
+    private static double? IntrinsicSizeOverride(Box.Box box, PropertyId property)
     {
-        CssLength length => Math.Max(0, BlockLayout.ToPx(length)),
-        CssValueList { Values: [CssKeyword { Name: "auto" }, CssLength length] } => Math.Max(0, BlockLayout.ToPx(length)),
-        _ => 0,
-    };
+        var value = box.Style!.Get(property);
+        if (value is CssValueList { Values: [CssKeyword { Name: "auto" }, var fallback] })
+        {
+            if (IntrinsicSizeObserver.Read(box, horizontal: property == PropertyId.ContainIntrinsicWidth) is { } remembered)
+            {
+                return remembered;
+            }
+            value = fallback;
+        }
+
+        return value switch
+        {
+            CssLength length => Math.Max(0, BlockLayout.ToPx(length)),
+            CssNumber { Value: 0 } => 0,
+            _ => null,
+        };
+    }
 
     // container-type: size and contain: size|strict contain both axes;
     // container-type: inline-size and contain: inline-size only the inline
@@ -369,14 +398,18 @@ internal static class IntrinsicSizes
                             continue;
                         }
 
-                        max = Math.Max(max, frag.X + frag.Width);
+                        var edge = frag.X + TextAdvance(frag.Width - frag.HangingEnd);
+                        // A split run also accumulates the preceding glyph advances.
+                        max = Math.Max(max, tb.Fragments.Count == 1 ? edge : TextAdvance(edge));
                     }
                     break;
                 case ImageBox img:
                     max = Math.Max(max, img.Frame.X + img.Frame.Width + img.Margin.Right);
                     break;
                 case InlineBox ib when
-                    ib.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline-block" or "inline-flex" or "inline-grid" }:
+                    ib.Style?.Get(PropertyId.Display) is CssKeyword atomicDisplay
+                    && (atomicDisplay.Name is "inline-block" or "inline-flex" or "inline-grid" or "inline-grid-lanes"
+                        || CssDisplay.IsInlineListRoot(atomicDisplay.Name)):
                     max = Math.Max(max, ib.Frame.X + ib.Frame.Width + ib.Margin.Right);
                     break;
                 case BlockBox bb when BlockLayout.IsFloat(bb.Style):
@@ -434,6 +467,27 @@ internal static class IntrinsicSizes
             }
         }
         return max;
+    }
+
+    // A shaped advance can land one single-precision step away from
+    // an integral length. Keep authored offsets and double-precision
+    // measurements intact, and never adjust more than 1/1024 CSS px.
+    private static double TextAdvance(double width)
+    {
+        var single = (float)width;
+        if (single != width || float.IsInteger(single))
+        {
+            return width;
+        }
+
+        var whole = MathF.Round(single);
+        if (whole == 0 || MathF.Abs(whole - single) > 1f / 1024)
+        {
+            return width;
+        }
+
+        var neighbor = single < whole ? MathF.BitDecrement(whole) : MathF.BitIncrement(whole);
+        return single == neighbor ? whole : width;
     }
 
     private static bool IsHangingSpace(string text)

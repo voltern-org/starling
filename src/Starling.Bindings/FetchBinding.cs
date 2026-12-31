@@ -156,6 +156,8 @@ public static class FetchBinding
             Headers = request.Headers.Clone(),
             Body = requestBody?.Source,
             Origin = EnvironmentOrigins.Of(realm, document),
+            Preloads = ResourcePreloads.Find(document),
+            Timing = PerformanceBinding.ResourceTimingsFor(realm, "fetch"),
             Referrer = request.ReferrerValue switch
             {
                 RequestReferrer.Url url => url.Value,

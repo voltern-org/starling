@@ -37,7 +37,7 @@ public static class MimeSniffing
         }
 
         // §7.1 step 3: servers that label every file text/plain send exactly these values.
-        if (contentType is "text/plain" or "text/plain; charset=ISO-8859-1" or "text/plain; charset=iso-8859-1" or "text/plain; charset=UTF-8")
+        if (NeedsBinaryCheck(contentType))
         {
             return HasTextBom(header) || !IsBinary(header) ? supplied : Parse("application/octet-stream");
         }
@@ -54,6 +54,9 @@ public static class MimeSniffing
 
         return supplied;
     }
+
+    internal static bool NeedsBinaryCheck(string? contentType) =>
+        contentType is "text/plain" or "text/plain; charset=ISO-8859-1" or "text/plain; charset=iso-8859-1" or "text/plain; charset=UTF-8";
 
     /// <summary>The audio and video types a navigation shows as a media document: the containers that
     /// Chrome and Firefox both play. Other audio and video types download.</summary>
@@ -78,6 +81,34 @@ public static class MimeSniffing
     /// <summary>§4.6 "JSON MIME type": a <c>+json</c> subtype, <c>application/json</c> or <c>text/json</c>.</summary>
     public static bool IsJson(MimeTypeRecord type) =>
         type.Subtype.EndsWith("+json", StringComparison.Ordinal) || type.Essence is "application/json" or "text/json";
+
+    /// <summary>MIME Sniffing §4.6, minimize a supported MIME type.</summary>
+    public static string Minimize(MimeTypeRecord type)
+    {
+        var essence = type.Essence;
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.HtmlResourceType(essence, mode: 1) is { } group)
+        {
+            return group switch
+            {
+                1 => "text/javascript",
+                2 => "application/json",
+                3 or 5 => essence,
+                4 => "application/xml",
+                6 when essence != "image/avif" || Starling.Codecs.ImageDecodeSupport.CanDecode(essence) => essence,
+                _ => string.Empty,
+            };
+        }
+#endif
+        return IsJavaScript(type) ? "text/javascript"
+            : IsJson(type) ? "application/json"
+            : essence == "image/svg+xml" ? essence
+            : IsXml(type) ? "application/xml"
+            : IsSupportedMedia(type) || Starling.Codecs.ImageDecodeSupport.CanDecode(essence)
+                || essence is "text/html" or "text/plain" or "text/css" or "text/vtt"
+                or "font/woff" or "font/woff2" or "font/otf"
+                or "font/ttf" or "application/wasm" ? essence : string.Empty;
+    }
 
     // §7.1 "rules for identifying an unknown MIME type".
     private static MimeTypeRecord IdentifyUnknown(ReadOnlySpan<byte> header, bool sniffScriptable)

@@ -22,6 +22,10 @@ public static class HtmlPopover
     private static readonly ConditionalWeakTable<Element, PopoverData> Popovers = [];
     private static readonly ConditionalWeakTable<Document, DocumentPopovers> Documents = [];
 
+    /// <summary>The implicit CSS anchor supplied when the popover was shown.</summary>
+    public static Element? ImplicitAnchor(Element element)
+        => Popovers.TryGetValue(element, out var data) ? data.Source : null;
+
     /// <summary>Sets how <paramref name="document"/> queues an element task.
     /// Toggle events wait for one, and are not fired without it.</summary>
     public static void SetTaskQueue(Document document, Action<Action> queueTask)
@@ -295,12 +299,11 @@ public static class HtmlPopover
         }
 
         if (!ignoreDomState
-            && (!element.IsConnectedToDocument || HtmlDialog.IsModal(element)
+            && (!element.IsConnectedToDocument || HtmlDialog.IsModal(element) || HtmlFullscreen.IsFlagged(element)
                 || (expectedDocument is not null && !ReferenceEquals(element.OwnerDocument, expectedDocument))))
         {
             return throwExceptions
-                ? throw DomException.Create("InvalidStateError", "The popover is not connected to its document, or is a modal dialog.")
-
+                ? throw DomException.Create("InvalidStateError", "A popover must be connected, non-modal and outside fullscreen mode.")
                 : false;
         }
 
@@ -368,8 +371,14 @@ public static class HtmlPopover
 
                 restoreFocus = popovers.Topmost() is null;
                 (effectiveState == PopoverState.Auto ? popovers.AutoStack : popovers.HintStack).Add(element);
+                data.Watcher = new HtmlCloseWatcher(document)
+                {
+                    CancelAction = static (_, _) => true,
+                    CloseAction = dispatch => Hide(element, dispatch, throwExceptions: false, ignoreDomState: false, focusPrevious: true),
+                };
             }
 
+            data.Source = invoker;
             SetOpenedAs(element, data, popovers, effectiveState);
             if (effectiveState == PopoverState.Hint && ancestor is not null && OpenedAs(ancestor) == PopoverState.Auto)
             {
@@ -453,6 +462,8 @@ public static class HtmlPopover
 
             popovers.AutoStack.Remove(element);
             popovers.HintStack.Remove(element);
+            data.Watcher?.Destroy();
+            data.Watcher = null;
             SetOpenedAs(element, data, popovers, PopoverState.None);
             if (ReferenceEquals(element, popovers.HintStackParent) || popovers.HintStack.Count == 0)
             {
@@ -669,6 +680,7 @@ public static class HtmlPopover
         data.OpenedAs = state;
         if (state == PopoverState.None)
         {
+            data.Source = null;
             popovers.Showing.Remove(element);
             element.OwnerDocument?.RemoveFromTopLayer(element);
         }
@@ -692,6 +704,8 @@ public static class HtmlPopover
         /// <summary>None while hidden; the attribute state it was shown in
         /// while showing.</summary>
         public PopoverState OpenedAs { get; set; }
+        public Element? Source { get; set; }
+        public HtmlCloseWatcher? Watcher { get; set; }
 
         public bool ShowingOrHiding { get; set; }
 

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §7.4.2. Callers supply URL Standard serializations, so only a
+// literal '#' starts a fragment. An empty fragment differs from no fragment.
+fn navigation_fragment(url: [u16]) -> u64 {
+    for i in 0u64..url.len() {
+        if url[i] == 35 { return i }
+    }
+    url.len()
+}
+
+fn navigation_equal(a: [u16], b: [u16]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+// Options: auto/push/replace, initial document, replace same URL, POST.
+// Result: push/replace, mandatory replacement, fragment navigation,
+// hash change, javascript URL. A zero result requests the portable path.
+@export("starling_html_navigation")
+pub fn html_navigation(current: [u16], target: [u16], options: i32) -> i32 {
+    if options < 0 || options > 31 || options % 4 == 3 { return 0 }
+    let script = target.len() >= 11 && starling_ascii_keyword(target[0..11], "javascript:")
+    let forced = script || options / 4 % 2 == 1
+    let a = navigation_fragment(current)
+    let b = navigation_fragment(target)
+    let same_base = a == b && navigation_equal(current[0..a], target[0..b])
+    let same_url = same_base && navigation_equal(current[a..current.len()], target[b..target.len()])
+    let replace = forced || options % 4 == 2 || (options % 4 == 0 && options / 8 % 2 == 1 && same_url)
+    let plan = if replace { 2 } else { 1 }
+    if forced { plan = plan + 4 }
+    if same_base && b < target.len() && options < 16 { plan = plan + 8 }
+    if same_base && !same_url { plan = plan + 16 }
+    if script { plan = plan + 32 }
+    plan
+}
+
+// HTML §8.4 dynamic markup insertion. Operations: open, write, close.
+// Flags: XML, throwing, nested, unloading, aborted, insertion point,
+// ignore destructive writes, script-created parser. Exception checks
+// precede all of the early returns, including calls made during unload.
+@export("starling_html_markup_action")
+pub fn html_markup_action(operation: i32, flags: i32) -> i32 {
+    if operation < 0 || operation > 2 || flags < 0 || flags > 255 { return 0 }
+    if flags % 2 != 0 { return 4 }
+    if flags / 2 % 2 != 0 { return 5 }
+    if operation == 2 { return if flags >= 128 { 1 } else { 2 } }
+    if flags / 16 % 2 != 0 { return 2 }
+    if operation == 1 && flags / 32 % 2 != 0 { return 1 }
+    if flags / 4 % 4 != 0 { return 2 }
+    if operation == 0 { return 1 }
+    if flags / 64 % 2 != 0 { 2 } else { 3 }
+}

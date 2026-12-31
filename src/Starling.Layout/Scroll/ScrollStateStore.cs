@@ -500,11 +500,9 @@ public sealed class ScrollStateStore
 
     /// <summary>Record the document scroller's geometry (scrollport = viewport,
     /// overflow = page extent) and the viewport's overflow.</summary>
-    internal void RecordRootGeometry(double scrollportWidth, double scrollportHeight, double overflowWidth, double overflowHeight,
+    internal void RecordRootGeometry(double scrollportWidth, double scrollportHeight, ScrollRange rangeX, ScrollRange rangeY,
         ViewportOverflow overflow)
     {
-        var rangeX = ScrollRange.Of(0, overflowWidth - scrollportWidth);
-        var rangeY = ScrollRange.Of(0, overflowHeight - scrollportHeight);
         if (_root.PortW != scrollportWidth || _root.PortH != scrollportHeight || _root.RangeX != rangeX || _root.RangeY != rangeY
             || _viewportOverflow != overflow)
         {

@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+fn html_resource_space(c: u16) -> bool {
+    c == 9 || c == 10 || c == 12 || c == 13 || c == 32
+}
+
+fn starling_ascii_keyword(token: [u16], spelling: str) -> bool {
+    if token.len() != spelling.len() {
+        return false
+    }
+    for i in 0u64..token.len() {
+        let c = token[i]
+        let lower = if c >= 65 && c <= 90 { c + 32 } else { c }
+        if lower != spelling.byte(i).to_u16() {
+            return false
+        }
+    }
+    true
+}
+
+// HTML link types. The flags agree with HtmlLinkElements.Relationships.
+fn html_link_token(token: [u16]) -> i32 {
+    if starling_ascii_keyword(token, "stylesheet") { return 1 }
+    if starling_ascii_keyword(token, "alternate") { return 2 }
+    if starling_ascii_keyword(token, "preload") { return 4 }
+    if starling_ascii_keyword(token, "modulepreload") { return 8 }
+    if starling_ascii_keyword(token, "prefetch") { return 16 }
+    if starling_ascii_keyword(token, "preconnect") { return 32 }
+    if starling_ascii_keyword(token, "dns-prefetch") { return 64 }
+    if starling_ascii_keyword(token, "icon") { return 128 }
+    0
+}
+
+fn html_link_rel(input: [u16]) -> i32 {
+    let start = 0u64
+    let flags = 0i32
+    for i in 0u64..input.len() {
+        if html_resource_space(input[i]) {
+            if start < i {
+                flags = flags | html_link_token(input[start..i])
+            }
+            start = i + 1
+        }
+    }
+    if start < input.len() {
+        flags = flags | html_link_token(input[start..input.len()])
+    }
+    flags
+}
+
+fn html_mime_suffix(essence: [u16], suffix: str) -> bool {
+    essence.len() >= suffix.len()
+        && css_name_is(essence[essence.len() - suffix.len()..essence.len()], suffix)
+}
+
+fn html_raster_type(name: [u16]) -> bool {
+    starling_ascii_keyword(name, "image/png") || starling_ascii_keyword(name, "image/jpeg")
+        || starling_ascii_keyword(name, "image/jpg") || starling_ascii_keyword(name, "image/pjpeg")
+        || starling_ascii_keyword(name, "image/x-ms-bmp") || starling_ascii_keyword(name, "image/bmp")
+        || starling_ascii_keyword(name, "image/webp") || starling_ascii_keyword(name, "image/gif")
+        || starling_ascii_keyword(name, "image/avif") || starling_ascii_keyword(name, "image/x-icon")
+        || starling_ascii_keyword(name, "image/vnd.microsoft.icon")
+}
+
+// HTML §4.8.7. The type attribute is a hint. SVG selects a document,
+// and an actual image response still needs a successful decode.
+fn html_embedded_type(name: [u16]) -> i32 {
+    if starling_ascii_keyword(name, "text/html") || starling_ascii_keyword(name, "application/xhtml+xml")
+        || starling_ascii_keyword(name, "text/xml") || starling_ascii_keyword(name, "application/xml")
+        || starling_ascii_keyword(name, "image/svg+xml") || starling_ascii_keyword(name, "text/plain")
+        || starling_ascii_keyword(name, "text/css") || starling_ascii_keyword(name, "application/json")
+        || starling_ascii_keyword(name, "text/javascript") || starling_ascii_keyword(name, "application/javascript") {
+        return 1
+    }
+    if html_raster_type(name) { return 2 }
+    0
+}
+
+// MIME Sniffing §4.6. Only text/ accepts legacy and versioned subtypes.
+fn html_javascript_subtype(token: [u16], text: bool) -> bool {
+    if starling_ascii_keyword(token, "javascript") || starling_ascii_keyword(token, "ecmascript")
+        || starling_ascii_keyword(token, "x-javascript") || starling_ascii_keyword(token, "x-ecmascript") {
+        return true
+    }
+    text && (starling_ascii_keyword(token, "jscript") || starling_ascii_keyword(token, "livescript")
+        || token.len() == 13 && starling_ascii_keyword(token[0..12], "javascript1.")
+            && token[12] >= 48 && token[12] <= 53)
+}
+
+fn html_javascript_essence(name: [u16]) -> bool {
+    if name.len() > 5 && starling_ascii_keyword(name[0..5], "text/") {
+        return html_javascript_subtype(name[5..name.len()], true)
+    }
+    name.len() > 12 && starling_ascii_keyword(name[0..12], "application/")
+        && html_javascript_subtype(name[12..name.len()], false)
+}
+
+// HTML §4.12.1.1. An empty type defaults to classic before trimming.
+// The result is the ScriptElementKind used by the script host.
+fn html_script_kind(input: [u16], language: bool) -> i32 {
+    if input.len() == 0 { return 1 }
+    if language {
+        if html_javascript_subtype(input, true) { return 1 }
+        return 0
+    }
+    let first = 0u64
+    let last = input.len()
+    while first < last && html_resource_space(input[first]) { first += 1 }
+    while first < last && html_resource_space(input[last - 1]) { last -= 1 }
+    let name = input[first..last]
+    if html_javascript_essence(name) { return 1 }
+    if starling_ascii_keyword(name, "module") { return 2 }
+    if starling_ascii_keyword(name, "importmap") { return 3 }
+    0
+}
+
+// The MIME parser supplies a lowercase essence without parameters.
+fn html_mime_type(name: [u16]) -> i32 {
+    if html_javascript_essence(name) {
+        return 1
+    }
+    if css_name_is(name, "application/json") || css_name_is(name, "text/json") || html_mime_suffix(name, "+json") {
+        return 2
+    }
+    if css_name_is(name, "image/svg+xml") {
+        return 3
+    }
+    if css_name_is(name, "text/xml") || css_name_is(name, "application/xml") || html_mime_suffix(name, "+xml") {
+        return 4
+    }
+    if css_name_is(name, "audio/aac") || css_name_is(name, "audio/flac") || css_name_is(name, "audio/mp3")
+        || css_name_is(name, "audio/mp4") || css_name_is(name, "audio/mpeg") || css_name_is(name, "audio/ogg")
+        || css_name_is(name, "audio/wav") || css_name_is(name, "audio/wave") || css_name_is(name, "audio/webm")
+        || css_name_is(name, "audio/x-wav") || css_name_is(name, "video/mp4") || css_name_is(name, "video/ogg")
+        || css_name_is(name, "video/webm") || css_name_is(name, "application/ogg") {
+        return 5
+    }
+    if css_name_is(name, "text/html") || css_name_is(name, "text/plain") || css_name_is(name, "text/css")
+        || css_name_is(name, "text/vtt") || html_raster_type(name) || css_name_is(name, "font/woff")
+        || css_name_is(name, "font/woff2") || css_name_is(name, "font/otf") || css_name_is(name, "font/ttf")
+        || css_name_is(name, "application/wasm") {
+        return 6
+    }
+    0
+}
+
+// HTML link type preload. Both operations return the destination numbers
+// in LinkResourceLoader.Preload. The MIME parser supplies a lowercase essence.
+fn html_preload_destination(name: [u16]) -> i32 {
+    if starling_ascii_keyword(name, "fetch") { return 1 }
+    if starling_ascii_keyword(name, "font") { return 2 }
+    if starling_ascii_keyword(name, "image") { return 3 }
+    if starling_ascii_keyword(name, "script") { return 4 }
+    if starling_ascii_keyword(name, "style") { return 5 }
+    if starling_ascii_keyword(name, "track") { return 6 }
+    0
+}
+
+// Module preloads distinguish unsupported destinations (0) from an
+// unrecognized keyword, which has the same default as script (1).
+fn html_module_destination(name: [u16]) -> i32 {
+    if starling_ascii_keyword(name, "json") { return 2 }
+    if starling_ascii_keyword(name, "style") { return 3 }
+    if starling_ascii_keyword(name, "text") { return 4 }
+    if starling_ascii_keyword(name, "audio") || starling_ascii_keyword(name, "document")
+        || starling_ascii_keyword(name, "embed") || starling_ascii_keyword(name, "fetch")
+        || starling_ascii_keyword(name, "font") || starling_ascii_keyword(name, "frame")
+        || starling_ascii_keyword(name, "iframe") || starling_ascii_keyword(name, "image")
+        || starling_ascii_keyword(name, "manifest") || starling_ascii_keyword(name, "object")
+        || starling_ascii_keyword(name, "report") || starling_ascii_keyword(name, "track")
+        || starling_ascii_keyword(name, "video") || starling_ascii_keyword(name, "webidentity")
+        || starling_ascii_keyword(name, "xslt") {
+        return 0
+    }
+    1
+}
+
+fn html_preload_type(name: [u16]) -> i32 {
+    if css_name_is(name, "font/woff") || css_name_is(name, "font/woff2")
+        || css_name_is(name, "font/ttf") || css_name_is(name, "font/otf") {
+        return 2
+    }
+    if css_name_is(name, "image/svg+xml") || html_raster_type(name) { return 3 }
+    if css_name_is(name, "text/css") { return 5 }
+    if css_name_is(name, "text/vtt") { return 6 }
+    if html_mime_type(name) == 1 { return 4 }
+    0
+}
+
+// HTML §2.3.4.3 valid floating-point number. The host converts a valid
+// decimal to binary64 and excludes out-of-range results.
+fn html_number_syntax(input: [u16]) -> i32 {
+    if html_number_shape(input) == 2 { 1 } else { 0 }
+}
+
+@export("starling_html_resource_type")
+pub fn html_resource_type(input: [u16], mode: i32) -> i32 {
+    if mode == 0 { return html_link_rel(input) }
+    if mode == 1 { return html_mime_type(input) }
+    if mode == 2 { return html_embedded_type(input) }
+    if mode == 3 { return html_preload_destination(input) }
+    if mode == 4 { return html_preload_type(input) }
+    if mode == 5 { return html_number_syntax(input) }
+    if mode == 6 || mode == 7 { return html_script_kind(input, mode == 7) }
+    if mode == 8 { return html_module_destination(input) }
+    -1
+}

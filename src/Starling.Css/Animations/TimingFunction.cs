@@ -3,14 +3,14 @@ using Starling.Css.Values;
 namespace Starling.Css.Animations;
 
 /// <summary>
-/// CSS Easing 1 timing functions. <see cref="Evaluate"/> maps a linear
-/// progress value <c>t ∈ [0, 1]</c> to an eased progress, which the
+/// CSS Easing timing functions. <see cref="Evaluate(double)"/> maps a linear
+/// progress value to an eased progress, which the
 /// transition / animation engine then feeds back into per-property
 /// interpolation. The five named curves (`ease`, `linear`,
 /// `ease-in`/`out`/`in-out`) plus `cubic-bezier(x1, y1, x2, y2)` and
 /// `steps(n, jumpterm)` are supported.
 /// </summary>
-public abstract record TimingFunction
+public abstract partial record TimingFunction
 {
     public static TimingFunction Linear { get; } = new LinearTimingFunction();
 
@@ -20,8 +20,10 @@ public abstract record TimingFunction
     public static TimingFunction EaseOut { get; } = new CubicBezierTimingFunction(0.0, 0.0, 0.58, 1.0);
     public static TimingFunction EaseInOut { get; } = new CubicBezierTimingFunction(0.42, 0.0, 0.58, 1.0);
 
-    /// <summary>Evaluate eased progress for linear input <paramref name="t"/> in [0, 1].</summary>
+    /// <summary>Evaluate eased progress. A preceding easing can extrapolate beyond [0, 1].</summary>
     public abstract double Evaluate(double t);
+
+    internal virtual double Evaluate(double t, bool before) => Evaluate(t);
 
     /// <summary>
     /// Parse a <see cref="CssValue"/> in the position of
@@ -54,9 +56,7 @@ public abstract record TimingFunction
                     && TryAsNumber(f.Arguments[2], out var x2)
                     && TryAsNumber(f.Arguments[3], out var y2))
                 {
-                    // Spec §2.1: x1 and x2 must be in [0, 1] (else the curve
-                    // is not a function); clamp rather than fail-hard so a
-                    // typo in a stylesheet still animates.
+                    // Computed math values clamp to the control-point range.
                     x1 = Math.Clamp(x1, 0.0, 1.0);
                     x2 = Math.Clamp(x2, 0.0, 1.0);
                     return new CubicBezierTimingFunction(x1, y1, x2, y2);
@@ -66,7 +66,6 @@ public abstract record TimingFunction
             case CssFunctionValue f when string.Equals(f.Name, "steps", StringComparison.OrdinalIgnoreCase):
                 if (f.Arguments.Count >= 1 && TryAsNumber(f.Arguments[0], out var n))
                 {
-                    var count = Math.Max(1, (int)n);
                     var pos = StepPosition.JumpEnd;
                     if (f.Arguments.Count >= 2 && f.Arguments[1] is CssKeyword posKw)
                     {
@@ -79,6 +78,8 @@ public abstract record TimingFunction
                             _ => StepPosition.JumpEnd,
                         };
                     }
+                    var minimum = pos == StepPosition.JumpNone ? 2 : 1;
+                    var count = (int)Math.Clamp(Math.Floor(n + 0.5), minimum, int.MaxValue);
                     return new StepsTimingFunction(count, pos);
                 }
                 return Ease;
@@ -92,97 +93,90 @@ public abstract record TimingFunction
         return Ease;
     }
 
-    // CSS Easing 1 §4: parse `linear()` stops into (input, output) control
-    // points. Each argument is an output number, optionally followed by one or
-    // two input-position percentages. Missing first/last inputs default to
-    // 0/1; missing interior inputs are evenly distributed; inputs are made
-    // monotonically non-decreasing.
+    // CSS Easing §2.2.1. Each stop has one output and up to two input
+    // positions. The percentages form a group on either side of the output.
     private static List<(double Input, double Output)>? ParseLinearStops(IReadOnlyList<CssValue> args)
     {
-        var outputs = new List<double>();
-        var inputs = new List<double?>();
-        foreach (var arg in args)
-        {
-            switch (arg)
-            {
-                case CssNumber num:
-                    outputs.Add(num.Value);
-                    inputs.Add(null);
-                    break;
-                case CssValueList list when list.Values.Count >= 1 && list.Values[0] is CssNumber outNum:
-                    // A stop with two input positions expands to two control points.
-                    var positions = list.Values.Skip(1).OfType<CssPercentage>().Select(p => p.Value / 100.0).ToList();
-                    if (positions.Count == 0)
-                    {
-                        outputs.Add(outNum.Value);
-                        inputs.Add(null);
-                    }
-                    else
-                    {
-                        foreach (var pos in positions)
-                        {
-                            outputs.Add(outNum.Value);
-                            inputs.Add(pos);
-                        }
-                    }
-                    break;
-                default:
-                    return null; // malformed stop
-            }
-        }
-
-        var n = outputs.Count;
-        if (n == 0)
+        if (args.Count < 2)
         {
             return null;
         }
 
-        if (inputs[0] is null)
+        var points = new List<(double Input, double Output)>(args.Count);
+        for (var i = 0; i < args.Count; i++)
         {
-            inputs[0] = 0.0;
-        }
-
-        if (inputs[n - 1] is null)
-        {
-            inputs[n - 1] = 1.0;
-        }
-
-        // Evenly distribute runs of missing interior inputs between defined anchors.
-        var i = 0;
-        while (i < n)
-        {
-            if (inputs[i] is not null) { i++; continue; }
-            var j = i;
-            while (j < n && inputs[j] is null)
+            switch (args[i])
             {
-                j++;
-            }
-
-            var lo = inputs[i - 1]!.Value;
-            var hi = inputs[j]!.Value;
-            for (var k = i; k < j; k++)
-            {
-                inputs[k] = lo + (hi - lo) * (k - (i - 1)) / (j - (i - 1));
-            }
-
-            i = j;
-        }
-        // Monotonic non-decreasing (§4 step 3).
-        for (var k = 1; k < n; k++)
-        {
-            if (inputs[k]!.Value < inputs[k - 1]!.Value)
-            {
-                inputs[k] = inputs[k - 1];
+                case CssNumber output:
+                    points.Add((double.NaN, NumberOrZero(output)));
+                    break;
+                case CssValueList { Values: [CssNumber output, CssPercentage input] }:
+                    points.Add((input.Value / 100, NumberOrZero(output)));
+                    break;
+                case CssValueList { Values: [CssPercentage input, CssNumber output] }:
+                    points.Add((input.Value / 100, NumberOrZero(output)));
+                    break;
+                case CssValueList { Values: [CssNumber output, CssPercentage first, CssPercentage second] }:
+                    points.Add((first.Value / 100, NumberOrZero(output)));
+                    points.Add((second.Value / 100, NumberOrZero(output)));
+                    break;
+                case CssValueList { Values: [CssPercentage first, CssPercentage second, CssNumber output] }:
+                    points.Add((first.Value / 100, NumberOrZero(output)));
+                    points.Add((second.Value / 100, NumberOrZero(output)));
+                    break;
+                default:
+                    return null;
             }
         }
 
-        var points = new List<(double Input, double Output)>(n);
-        for (var k = 0; k < n; k++)
+        Span<double> positions = points.Count <= 64 ? stackalloc double[points.Count] : new double[points.Count];
+        for (var i = 0; i < points.Count; i++)
         {
-            points.Add((inputs[k]!.Value, outputs[k]));
+            positions[i] = points[i].Input;
         }
-
+        DistributePositions(positions);
+        for (var i = 0; i < points.Count; i++)
+        {
+            points[i] = (positions[i], points[i].Output);
+        }
         return points;
+
+        static double NumberOrZero(CssNumber number) => double.IsNaN(number.Value) ? 0 : number.Value;
+    }
+
+    private static void DistributePositions(Span<double> positions)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.TryAnimationSample(positions, 5))
+        {
+            return;
+        }
+#endif
+        if (double.IsNaN(positions[0]))
+        {
+            positions[0] = 0;
+        }
+        if (double.IsNaN(positions[^1]))
+        {
+            positions[^1] = 1;
+        }
+
+        var left = 0;
+        for (var right = 1; right < positions.Length; right++)
+        {
+            if (double.IsNaN(positions[right]))
+            {
+                continue;
+            }
+            var lo = positions[left];
+            var hi = Math.Max(lo, positions[right]);
+            positions[right] = hi;
+            for (var i = left + 1; i < right; i++)
+            {
+                positions[i] = lo + (hi - lo) * (i - left) / (right - left);
+            }
+            left = right;
+        }
     }
 
     private static bool TryAsNumber(CssValue v, out double n)
@@ -202,8 +196,8 @@ internal sealed record LinearTimingFunction : TimingFunction
 }
 
 /// <summary>
-/// CSS Easing 1 §4 <c>linear()</c> — a piecewise-linear easing defined by
-/// (input, output) control points. <see cref="Evaluate"/> finds the segment
+/// CSS Easing 2 §2.2 <c>linear()</c> — a piecewise-linear easing defined by
+/// (input, output) control points. <see cref="Evaluate(double)"/> finds the segment
 /// bracketing the input progress and linearly interpolates the output (a
 /// zero-width input segment is a discontinuity that jumps to the later output).
 /// </summary>
@@ -216,47 +210,43 @@ public sealed record LinearEasingFunction : TimingFunction
     /// <summary>The control points, with every input position resolved.</summary>
     public IReadOnlyList<(double Input, double Output)> Points => _points;
 
-    public override double Evaluate(double t)
+    public override double Evaluate(double t) => Evaluate(t, before: false);
+
+    internal override double Evaluate(double t, bool before)
     {
         var count = _points.Count;
         if (count == 0)
         {
             return t;
         }
-
-        if (count == 1)
+        if (count == 1 || (before && t == _points[0].Input))
         {
             return _points[0].Output;
         }
 
-        if (t <= _points[0].Input)
+        // CSS Easing 2 §2.2. At a discontinuity use the last matching
+        // control point. Beyond the stops, extend the nearest segment.
+        var right = 0;
+        while (right < count && _points[right].Input <= t)
         {
-            return _points[0].Output;
+            right++;
         }
 
-        if (t >= _points[count - 1].Input)
+        if (right > 0 && _points[right - 1].Input == t)
         {
-            return _points[count - 1].Output;
+            return _points[right - 1].Output;
         }
 
-        for (var k = 0; k < count - 1; k++)
+        right = Math.Clamp(right, 1, count - 1);
+        var a = _points[right - 1];
+        var b = _points[right];
+        if (a.Input == b.Input)
         {
-            var (inK, outK) = _points[k];
-            var (inNext, outNext) = _points[k + 1];
-            if (t > inNext)
-            {
-                continue;
-            }
-
-            if (inNext <= inK)
-            {
-                return outNext; // zero-width segment → jump
-            }
-
-            var frac = (t - inK) / (inNext - inK);
-            return outK + frac * (outNext - outK);
+            return t < a.Input ? a.Output : b.Output;
         }
-        return _points[count - 1].Output;
+
+        var fraction = (t - a.Input) / (b.Input - a.Input);
+        return a.Output + fraction * (b.Output - a.Output);
     }
 
     // Records compare by value; compare the control points element-wise.
@@ -284,61 +274,49 @@ public sealed record LinearEasingFunction : TimingFunction
 /// </summary>
 public sealed record CubicBezierTimingFunction(double X1, double Y1, double X2, double Y2) : TimingFunction
 {
-    private const double NewtonEpsilon = 1e-6;
-    private const int NewtonIterations = 8;
-
     public override double Evaluate(double t)
     {
-        if (t <= 0)
+        if (t is 0 or 1)
         {
-            return 0;
+            return t;
         }
 
-        if (t >= 1)
+#if STARLING_BLOOD_ENGINE
+        Span<double> sample = stackalloc double[] { t, X1, Y1, X2, Y2 };
+        if (Starling.Codecs.BloodNative.TryAnimationSample(sample, 1))
         {
-            return 1;
+            return sample[0];
+        }
+#endif
+        // A coincident control point has no slope, so try the next one.
+        // True vertical tangents hold the endpoint for out-of-range input.
+        if (t < 0)
+        {
+            return X1 > 0 ? t * Y1 / X1 : Y1 == 0 && X2 > 0 ? t * Y2 / X2 : 0;
+        }
+        if (t > 1)
+        {
+            return X2 < 1 ? 1 + (t - 1) * (1 - Y2) / (1 - X2)
+                : Y2 == 1 && X1 < 1 ? 1 + (t - 1) * (1 - Y1) / (1 - X1) : 1;
         }
 
-        var s = SolveCurveX(t);
-        return SampleCurveY(s);
+        return SampleCurveY(SolveCurveX(t));
     }
 
     private double SolveCurveX(double x)
     {
-        // Newton-Raphson — converges in 2-4 iterations for typical bezier
-        // shapes used by `ease-*`. We allow up to 8; if it diverges (zero
-        // derivative or numerical noise) we fall through to bisection.
+        // Keep the root bracketed. On a flat part of the curve a small
+        // x error alone does not bound the error in the result.
+        double lo = 0, hi = 1;
         var s = x;
-        for (var i = 0; i < NewtonIterations; i++)
+        for (var i = 0; i < 56; i++)
         {
-            var fx = SampleCurveX(s) - x;
-            if (Math.Abs(fx) < NewtonEpsilon)
-            {
-                return s;
-            }
-
-            var dx = SampleCurveDerivativeX(s);
-            if (Math.Abs(dx) < NewtonEpsilon)
+            var error = SampleCurveX(s) - x;
+            if (error == 0 || hi - lo < 1e-13)
             {
                 break;
             }
-
-            s -= fx / dx;
-        }
-
-        // Fallback: bisect over [0, 1]. Guaranteed to converge since x(s)
-        // is monotonically increasing on [0, 1] for valid bezier curves.
-        double lo = 0, hi = 1;
-        s = x;
-        while (lo < hi)
-        {
-            var fx = SampleCurveX(s);
-            if (Math.Abs(fx - x) < NewtonEpsilon)
-            {
-                return s;
-            }
-
-            if (x > fx)
+            if (error < 0)
             {
                 lo = s;
             }
@@ -347,11 +325,24 @@ public sealed record CubicBezierTimingFunction(double X1, double Y1, double X2, 
                 hi = s;
             }
 
-            s = (lo + hi) * 0.5;
-            if (hi - lo < NewtonEpsilon)
+            var slope = SampleCurveDerivativeX(s);
+            if (i < 8 && slope > 1e-12)
             {
-                break;
+                var delta = error / slope;
+                if (Math.Abs(delta) < 1e-13)
+                {
+                    break;
+                }
+
+                var next = s - delta;
+                if (next > lo && next < hi)
+                {
+                    s = next;
+                    continue;
+                }
             }
+
+            s = (lo + hi) * 0.5;
         }
         return s;
     }
@@ -402,8 +393,15 @@ public sealed record StepsTimingFunction(int StepCount, StepPosition Position) :
 {
     public override double Evaluate(double t) => Evaluate(t, before: false);
 
-    internal double Evaluate(double t, bool before)
+    internal override double Evaluate(double t, bool before)
     {
+#if STARLING_BLOOD_ENGINE
+        Span<double> sample = stackalloc double[] { t, StepCount, (int)Position, before ? 1 : 0 };
+        if (Starling.Codecs.BloodNative.TryAnimationSample(sample, 2))
+        {
+            return sample[0];
+        }
+#endif
         var n = Math.Max(1, StepCount);
         var scaled = t * n;
         var step = Math.Floor(scaled);

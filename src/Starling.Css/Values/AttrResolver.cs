@@ -14,7 +14,7 @@ public static class AttrResolver
     /// that returns the raw attribute string, or null if the attribute is absent.</summary>
     public static CssValue? Resolve(CssAttrReference attr, Func<string, string?> lookup)
     {
-        var raw = lookup(attr.AttrName);
+        var raw = attr.Prefix is null ? lookup(attr.AttrName) : null;
         if (raw is null)
         {
             return attr.Fallback;

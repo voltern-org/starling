@@ -1,3 +1,4 @@
+using Starling.Css.Cascade;
 using Starling.Css.CounterStyle;
 using Starling.Layout.Box;
 
@@ -16,7 +17,7 @@ internal static class ListMarker
     /// through <paramref name="styles"/> with its prefix and suffix, and an
     /// undefined name renders as <c>decimal</c> (css-counter-styles-3 §1).
     /// </summary>
-    public static MarkerContent? Render(string listStyleType, int ordinal, CounterStyleResolver styles)
+    public static MarkerContent? Render(string listStyleType, int ordinal, CounterStyleResolver styles, ComputedStyle? style = null)
     {
         var type = listStyleType.Trim().ToLowerInvariant();
         switch (type)
@@ -32,6 +33,6 @@ internal static class ListMarker
         }
 
         // Author counter style names are case-sensitive.
-        return new MarkerContent.Text(styles.Render(listStyleType.Trim(), ordinal));
+        return new MarkerContent.Text(styles.Render(listStyleType, ordinal, style));
     }
 }

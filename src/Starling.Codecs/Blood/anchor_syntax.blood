@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Anchor Positioning 1 §§3.2, 5.1. The grammar of a nested query
+// depends on the property, including inside a calculation or fallback.
+// 1 neither function, 2 anchor-size() only, 3 both.
+fn anchor_property(p: [u16]) -> i32 {
+    if css_name_is(p, "top") || css_name_is(p, "left") || css_name_is(p, "bottom")
+        || css_name_is(p, "right") || css_name_is(p, "inset")
+        || css_name_is(p, "inset-inline") || css_name_is(p, "inset-block")
+        || css_name_is(p, "inset-block-start") || css_name_is(p, "inset-block-end")
+        || css_name_is(p, "inset-inline-start") || css_name_is(p, "inset-inline-end") { return 3 }
+    if css_name_is(p, "margin") || css_name_is(p, "margin-left") || css_name_is(p, "margin-right")
+        || css_name_is(p, "margin-top") || css_name_is(p, "margin-bottom")
+        || css_name_is(p, "margin-inline") || css_name_is(p, "margin-block")
+        || css_name_is(p, "margin-block-start") || css_name_is(p, "margin-block-end")
+        || css_name_is(p, "margin-inline-start") || css_name_is(p, "margin-inline-end")
+        || css_name_is(p, "width") || css_name_is(p, "height")
+        || css_name_is(p, "min-width") || css_name_is(p, "min-height")
+        || css_name_is(p, "max-width") || css_name_is(p, "max-height")
+        || css_name_is(p, "inline-size") || css_name_is(p, "block-size")
+        || css_name_is(p, "min-inline-size") || css_name_is(p, "min-block-size")
+        || css_name_is(p, "max-inline-size") || css_name_is(p, "max-block-size") { return 2 }
+    1
+}
+
+// Token kinds: 1 invalid, 2 name, 3 side, 4 dimension, 5 percentage,
+// 6 other length-percentage, 7 comma. A single zero means no arguments.
+fn anchor_ident(name: [u16]) -> i32 {
+    if css_name_prefix(name, "--") { return 2 }
+    if css_name_is(name, "top") || css_name_is(name, "left") || css_name_is(name, "bottom")
+        || css_name_is(name, "right") || css_name_is(name, "center")
+        || css_name_is(name, "inside") || css_name_is(name, "outside")
+        || css_name_is(name, "start") || css_name_is(name, "end")
+        || css_name_is(name, "self-start") || css_name_is(name, "self-end") { return 3 }
+    if css_name_is(name, "width") || css_name_is(name, "height")
+        || css_name_is(name, "block") || css_name_is(name, "inline")
+        || css_name_is(name, "self-block") || css_name_is(name, "self-inline") { return 4 }
+    1
+}
+
+fn anchor_term(kind: u16, size: bool) -> bool {
+    if size { kind == 4 } else { kind == 3 || kind == 5 }
+}
+
+// Result identifies the order of the optional name, query and fallback.
+fn anchor_arguments(tokens: [u16], size: bool) -> i32 {
+    let n = tokens.len()
+    if n > 4 { return 1 }
+    if n == 1 && size {
+        if tokens[0] == 0 { return 6 }
+        if tokens[0] == 5 || tokens[0] == 6 { return 7 }
+    }
+    if n >= 3 && tokens[n - 2] == 7 && (tokens[n - 1] == 5 || tokens[n - 1] == 6) { n -= 2 }
+    if n == 1 {
+        if anchor_term(tokens[0], size) { return 2 }
+        if size && tokens[0] == 2 { return 5 }
+    }
+    if n == 2 {
+        if tokens[0] == 2 && anchor_term(tokens[1], size) { return 3 }
+        if tokens[1] == 2 && anchor_term(tokens[0], size) { return 4 }
+    }
+    1
+}
+
+@export("starling_anchor_syntax")
+pub fn anchor_syntax(input: [u16], mode: i32) -> i32 {
+    if input.len() == 0 { return 0 }
+    if mode == 0 { return anchor_property(input) }
+    if mode == 1 { return anchor_ident(input) }
+    if mode == 2 || mode == 3 { return anchor_arguments(input, mode == 3) }
+    0
+}

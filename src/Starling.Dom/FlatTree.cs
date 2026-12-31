@@ -49,12 +49,16 @@ public static class FlatTree
     public static bool Contains(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
-        if (!element.IsConnected)
+        return ContainsNode(element);
+    }
+
+    internal static bool ContainsNode(Node node)
+    {
+        if (!node.IsConnected)
         {
             return false;
         }
 
-        Node node = element;
         while (node.ParentNode is { } parent)
         {
             switch (parent)

@@ -22,7 +22,7 @@ namespace Starling.Engine;
 internal sealed class ScriptFetcher : IDisposable
 {
     // A server can vary the response by Accept or Sec-Fetch-Dest for the same URL.
-    private readonly record struct FetchKey(string Url, CorsSettings Cors, RequestDestination Destination);
+    private readonly record struct FetchKey(string Url, CorsSettings Cors, RequestDestination Destination, string Integrity);
 
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
@@ -32,7 +32,7 @@ internal sealed class ScriptFetcher : IDisposable
     private readonly ConcurrentDictionary<FetchKey, (ScriptSource Source, StarlingUrl ResponseUrl)> _byUrl = new();
     // A second request for a URL joins the fetch in flight, so the server
     // sees one request. Lazy: GetOrAdd can build a value it then discards.
-    private readonly ConcurrentDictionary<FetchKey, Lazy<Task<(ScriptSource? Source, bool PolicyBlocked)>>> _inFlight = new();
+    private readonly ConcurrentDictionary<FetchKey, SubresourceFetch.Pending<ScriptSource>> _inFlight = new();
     private readonly List<ParserScript> _scripts = new();
     private readonly HashSet<Element> _preparedElements = new(ReferenceEqualityComparer.Instance);
     private StarlingHttpClient? _sharedHttp;
@@ -85,7 +85,11 @@ internal sealed class ScriptFetcher : IDisposable
     /// <summary>The prepared scripts in document order.</summary>
     public IReadOnlyList<ParserScript> Scripts => _scripts;
 
-    internal Dictionary<Element, Task<ScriptSource?>>? ParserModules { get; set; }
+    internal Dictionary<Element, LinkResourceLoader.ParserPreload>? ParserPreloads { get; set; }
+    internal List<LinkResourceLoader.HeaderModule>? HeaderModules { get; set; }
+    internal double InitialFontSize { get; init; } = RenderOptions.DefaultFontSize;
+
+    internal StarlingHttpClient Http => _sharedHttp ??= _httpFactory();
 
     /// <summary>The document the scripts are fetched for.</summary>
     public FetchClient Client => _client;
@@ -118,6 +122,10 @@ internal sealed class ScriptFetcher : IDisposable
             {
                 PrepareScript(script, ct);
             }
+            else if (node is Element { LocalName: "link" } link)
+            {
+                LinkResourceLoader.StartParserPreload(link, this, ct);
+            }
         }
     }
 
@@ -145,7 +153,7 @@ internal sealed class ScriptFetcher : IDisposable
         }
 
         // An empty script is not started, so setting its src later runs it.
-        if (ScriptElementType.SourceAttribute(script) is null && script.TextContent.Length == 0)
+        if (ScriptElementType.SourceAttribute(script) is null && script.ChildText.Length == 0)
         {
             return;
         }
@@ -160,7 +168,7 @@ internal sealed class ScriptFetcher : IDisposable
         if (kind == ScriptElementKind.ImportMap)
         {
             var importMap = new LoadedScript(
-                script, script.TextContent, baseUrl, IsInline: ScriptElementType.SourceAttribute(script) is null, ScriptDisposition.None)
+                script, script.ChildText, baseUrl, IsInline: ScriptElementType.SourceAttribute(script) is null, ScriptDisposition.None)
             {
                 Kind = LoadedScriptKind.ImportMap,
             };
@@ -229,7 +237,7 @@ internal sealed class ScriptFetcher : IDisposable
         var src = ScriptElementType.SourceAttribute(script);
         if (src is null)
         {
-            var inline = script.TextContent;
+            var inline = script.ChildText;
             if (inline.Length == 0)
             {
                 return null;
@@ -255,7 +263,7 @@ internal sealed class ScriptFetcher : IDisposable
         var source = fetched?.ForClassic(fallback);
         if (source is null)
         {
-            return Failed(script, disposition);
+            return Failed(script, disposition, absolute);
         }
 
         ScriptFetcherLog.ExternalScriptLoaded(_log, disposition.ToString(), source.Text.Length);
@@ -298,7 +306,7 @@ internal sealed class ScriptFetcher : IDisposable
         var src = ScriptElementType.SourceAttribute(script);
         if (src is null)
         {
-            var inline = script.TextContent;
+            var inline = script.ChildText;
             if (inline.Length == 0)
             {
                 return null;
@@ -337,12 +345,16 @@ internal sealed class ScriptFetcher : IDisposable
     /// <summary>HTML §4.12.1.1: a script whose <c>src</c> does not parse or
     /// whose fetch fails keeps its place in the run order, where the element
     /// gets an <c>error</c> event instead of running.</summary>
-    private static LoadedScript Failed(Element script, ScriptDisposition disposition)
-        => new(script, string.Empty, null, IsInline: false, disposition) { Kind = LoadedScriptKind.Failed };
+    private static LoadedScript Failed(Element script, ScriptDisposition disposition, StarlingUrl? fetchedUrl = null)
+        => new(script, string.Empty, fetchedUrl, IsInline: false, disposition) { Kind = LoadedScriptKind.Failed };
 
     // HTML "prepare the script element": the parser's request carries the element's nonce and parser metadata.
     private static RequestMetadata ParserInserted(Element script) =>
-        new(RequestDestination.Script, ReflectedAttributes.GetNonce(script), ParserMetadata.ParserInserted);
+        new(RequestDestination.Script, ReflectedAttributes.GetNonce(script), ParserMetadata.ParserInserted)
+        {
+            IntegrityMetadata = script.GetAttribute("integrity"),
+            RenderBlocking = HtmlLinkElements.BlocksRendering(script, parserScript: true),
+        };
 
     private CspList CspFor(Element script) => DocumentCsp.ForElement(script) ?? _client.Csp;
 
@@ -371,6 +383,7 @@ internal sealed class ScriptFetcher : IDisposable
         var client = _client with
         {
             Csp = csp,
+            Timing = _client.Timing with { InitiatorType = "script" },
             LocalFiles = localFiles,
             ReferrerPolicy = referrerPolicy == _client.ReferrerPolicy.Value ? _client.ReferrerPolicy : new LiveReferrerPolicy(referrerPolicy),
         };
@@ -379,7 +392,7 @@ internal sealed class ScriptFetcher : IDisposable
             return (await FetchUncachedAsync(url, key: null, cors, metadata, client, ct).ConfigureAwait(false)).Source;
         }
 
-        var key = new FetchKey(url.ToString(), cors, metadata.Destination);
+        var key = new FetchKey(url.ToString(), cors, metadata.Destination, metadata.IntegrityMetadata ?? "");
         while (true)
         {
             if (_byUrl.TryGetValue(key, out var cached))
@@ -387,11 +400,11 @@ internal sealed class ScriptFetcher : IDisposable
                 return SubresourceFetch.BlockedForCachedResponse(_client with { Csp = csp }, metadata, url, cached.ResponseUrl) ? null : cached.Source;
             }
 
-            var started = new Lazy<Task<(ScriptSource? Source, bool PolicyBlocked)>>(() => FetchOnceAsync(url, key, cors, metadata, client, ct));
+            var started = new SubresourceFetch.Pending<ScriptSource>(client, owner => FetchOnceAsync(url, key, cors, metadata, owner, ct));
             var fetch = _inFlight.GetOrAdd(key, started);
             try
             {
-                var (source, policyBlocked) = await fetch.Value.WaitAsync(ct).ConfigureAwait(false);
+                var (source, policyBlocked) = await fetch.JoinAsync(metadata.RenderBlocking, ct).ConfigureAwait(false);
                 if (ReferenceEquals(fetch, started))
                 {
                     return source;
@@ -443,7 +456,7 @@ internal sealed class ScriptFetcher : IDisposable
         Activity.Current?.SetTag("url", key?.Url ?? url.ToString());
 
         var fetched = await GuardedFetch.FetchSubresourceAsync(
-            () => _sharedHttp ??= _httpFactory(), url, client, cors, GuardedFetch.ScriptAccept(metadata.Destination),
+            () => Http, url, client, cors, GuardedFetch.ScriptAccept(metadata.Destination),
             metadata, RequestCache.Default, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {

@@ -3,7 +3,6 @@ using System.Collections.Frozen;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
-using System.Text.RegularExpressions;
 using Starling.Common.Text;
 
 namespace Starling.Dom;
@@ -28,34 +27,53 @@ public static partial class HtmlInputTypes
     private const double MsPerDay = 86_400_000;
     private const double MsPerMinute = 60_000;
 
-    private static readonly FrozenSet<string> Keywords = new[]
-    {
+    internal enum EnterAction { None, Field, DefaultButton, Activate = 4 }
+
+    // The low five bits of starling_html_input_state index these keywords from one.
+    private static readonly string[] StateKeywords =
+    [
         "hidden", "text", "search", "tel", "url", "email", "password", "date", "month", "week", "time",
         "datetime-local", "number", "range", "color", "checkbox", "radio", "file", "submit", "image", "reset", "button",
-    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    ];
+
+    private static readonly FrozenSet<string> Keywords = StateKeywords.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The type state keyword. A missing or unknown type attribute is the Text state.</summary>
-    public static string TypeOf(Element input) => TypeKeyword(input.GetAttribute("type"));
+    public static string TypeOf(Element input) => TypeKeyword(input.GetAttributeNS(null, "type"));
 
     /// <summary>The type state keyword of a type attribute value.</summary>
-    public static string TypeKeyword(string? raw)
+    public static string TypeKeyword(string? raw) => State(raw).Keyword;
+
+    internal static EnterAction OnEnter(Element input) => State(input.GetAttributeNS(null, "type")).Action;
+
+    // HTML §4.10.5. Only these historical states show a picker on synthetic activation.
+    internal static bool ShowsPickerOnClick(string type) => type is "file" or "color";
+
+    private static (string Keyword, EnterAction Action) State(string? raw)
     {
-        if (raw is null || raw.Length > "datetime-local".Length)
+        if (string.IsNullOrEmpty(raw) || raw.Length > "datetime-local".Length)
         {
-            return "text";
+            return ("text", EnterAction.Field);
         }
 
-        if (Ascii.IsValid(raw))
+#if STARLING_BLOOD_ENGINE
+        var state = Starling.Codecs.BloodNative.HtmlInputState(raw);
+        var index = (state & 31) - 1;
+        if ((uint)index < (uint)StateKeywords.Length)
         {
-            return Keywords.TryGetValue(raw, out var keyword) ? keyword : "text";
+            return (StateKeywords[index], (EnterAction)(state >> 5));
         }
+#endif
 
-        // Invariant lowercasing can map a non-ASCII character to ASCII.
-        Span<char> lower = stackalloc char["datetime-local".Length];
-        var length = raw.AsSpan().ToLowerInvariant(lower);
-        return length >= 0 && Keywords.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(lower[..length], out var match)
-            ? match
-            : "text";
+        var keyword = Ascii.IsValid(raw) && Keywords.TryGetValue(raw, out var known) ? known : "text";
+        var action = keyword switch
+        {
+            "text" or "search" or "tel" or "url" or "email" or "password" or "number" => EnterAction.Field,
+            "date" or "month" or "week" or "time" or "datetime-local" or "range" or "checkbox" or "radio" => EnterAction.DefaultButton,
+            "submit" or "image" or "reset" or "button" => EnterAction.Activate,
+            _ => EnterAction.None,
+        };
+        return (keyword, action);
     }
 
     public static InputValueMode ValueMode(string type) => type switch
@@ -113,6 +131,12 @@ public static partial class HtmlInputTypes
             case "range":
                 return SanitizeRange(input, value);
             case "color":
+                if (input.OwnerDocument?.OutsideTemplates().SerializeInputColor is { } serialize)
+                {
+                    return serialize(value, input.HasAttribute("alpha"),
+                        Ascii.EqualsIgnoreCase(input.GetAttribute("colorspace").AsSpan(), "display-p3"));
+                }
+
                 return IsSimpleColor(value) ? value.ToLowerInvariant() : "#000000";
             case "date":
                 return ParseDate(value) is not null ? value : "";
@@ -132,17 +156,99 @@ public static partial class HtmlInputTypes
     internal static readonly char[] AsciiWhitespace = [' ', '\t', '\n', '\f', '\r'];
 
     internal static string StripNewlines(string value) =>
-        value.AsSpan().IndexOfAny('\r', '\n') < 0 ? value : value.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal);
+        HtmlDocumentMembers.NormalizeLineEndings(value, HtmlLineEnding.Strip);
 
     private static bool IsSimpleColor(string value) =>
         value.Length == 7 && value[0] == '#' && value.AsSpan(1).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0;
 
-    [GeneratedRegex(@"^-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$", RegexOptions.CultureInvariant)]
-    private static partial Regex ValidFloatPattern();
+    private enum NumberForm { Rejected = -1, Incomplete = 1, Valid = 2, EmptyFraction = 3 }
 
     /// <summary>HTML §2.3.4.3: a valid floating-point number.</summary>
-    public static bool IsValidFloat(string value) =>
-        ValidFloatPattern().IsMatch(value) && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && double.IsFinite(d);
+    public static bool IsValidFloat(string value) => TryValidFloat(value, out _);
+
+    internal static bool TryValidFloat(ReadOnlySpan<char> value, out double number)
+    {
+        number = 0;
+#if STARLING_BLOOD_ENGINE
+        var valid = Starling.Codecs.BloodNative.HtmlResourceType(value, mode: 5) is { } parsed
+            ? parsed == 1 : ManagedNumberForm(value) == NumberForm.Valid;
+#else
+        var valid = ManagedNumberForm(value) == NumberForm.Valid;
+#endif
+        return valid && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out number)
+            && double.IsFinite(number);
+    }
+
+    // HTML §4.10.5.1.13. Preserve the editing buffer while it differs from the value.
+    // An empty fraction after digits can be converted even before its first digit arrives.
+    internal static bool TryNumberEdit(string text, out string value)
+    {
+#if STARLING_BLOOD_ENGINE
+        var parsed = Starling.Codecs.BloodNative.HtmlNumberEdit(text);
+        var form = parsed == 0 ? ManagedNumberForm(text) : (NumberForm)parsed;
+#else
+        var form = ManagedNumberForm(text);
+#endif
+        value = "";
+        if (form is NumberForm.Rejected or NumberForm.Incomplete)
+        {
+            return form == NumberForm.Incomplete;
+        }
+        if (form == NumberForm.EmptyFraction)
+        {
+            text = text.Remove(text.IndexOf('.'), 1);
+        }
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            && double.IsFinite(number))
+        {
+            value = text;
+        }
+        return true;
+    }
+
+    private static NumberForm ManagedNumberForm(ReadOnlySpan<char> text)
+    {
+        var i = text is ['-', ..] ? 1 : 0;
+        var start = i;
+        while (i < text.Length && char.IsAsciiDigit(text[i]))
+        {
+            i++;
+        }
+        var digits = i > start;
+        var emptyFraction = false;
+        if (i < text.Length && text[i] == '.')
+        {
+            start = ++i;
+            while (i < text.Length && char.IsAsciiDigit(text[i]))
+            {
+                i++;
+            }
+            emptyFraction = start == i;
+            digits |= !emptyFraction;
+        }
+        if (!digits)
+        {
+            return i == text.Length ? NumberForm.Incomplete : NumberForm.Rejected;
+        }
+        if (i < text.Length && text[i] is 'e' or 'E')
+        {
+            i++;
+            if (i < text.Length && text[i] is '+' or '-')
+            {
+                i++;
+            }
+            if (i == text.Length)
+            {
+                return NumberForm.Incomplete;
+            }
+            while (i < text.Length && char.IsAsciiDigit(text[i]))
+            {
+                i++;
+            }
+        }
+        return i != text.Length ? NumberForm.Rejected
+            : emptyFraction ? NumberForm.EmptyFraction : NumberForm.Valid;
+    }
 
     /// <summary>HTML §2.3.4.3: the rules for parsing floating-point number values. Leading
     /// whitespace and trailing garbage are allowed.</summary>
@@ -683,6 +789,12 @@ public static partial class HtmlInputTypes
         }
     }
 
+    internal static double Midpoint(double min, double max)
+    {
+        var sum = min + max;
+        return double.IsFinite(sum) ? sum / 2 : min / 2 + max / 2;
+    }
+
     private static string SanitizeRange(Element input, string value)
     {
         var min = Minimum(input, "range") ?? 0;
@@ -693,7 +805,7 @@ public static partial class HtmlInputTypes
         }
 
         var valid = IsValidFloat(value);
-        var original = valid ? double.Parse(value, NumberStyles.Float, CultureInfo.InvariantCulture) : min + ((max - min) / 2);
+        var original = valid ? double.Parse(value, NumberStyles.Float, CultureInfo.InvariantCulture) : Midpoint(min, max);
         var number = Math.Clamp(original, min, max);
         if (AllowedStep(input, "range") is { } step)
         {

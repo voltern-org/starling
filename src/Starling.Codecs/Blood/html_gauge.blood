@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+fn gauge_default(input: f64, fallback: f64) -> f64 {
+    if std.f64.is_nan(input) { fallback } else { input }
+}
+
+fn gauge_clamp(input: f64, minimum: f64, maximum: f64) -> f64 {
+    if input <= minimum { minimum }
+    else if input >= maximum { maximum }
+    else { input }
+}
+
+// The distance between two finite endpoints can exceed the largest double.
+fn html_range_fraction(sample: f64, minimum: f64, maximum: f64) -> f64 {
+    if sample <= minimum { return 0.0 }
+    if sample >= maximum { return 1.0 }
+    let span = maximum - minimum
+    if std.f64.is_finite(span) { return (sample - minimum) / span }
+    (sample * 0.5 - minimum * 0.5) / (maximum * 0.5 - minimum * 0.5)
+}
+
+// HTML §4.10.13–14. The first six values are parsed attributes (NaN when
+// absent or invalid). Return their used values plus position and region.
+@export("starling_html_gauge")
+pub fn html_gauge(mut v: [f64], mode: i32) -> i32 {
+    if v.len() != 8 || mode < 0 || mode > 2 { return 0 }
+    for i in 0u64..6u64 {
+        if !std.f64.is_finite(v[i]) && !std.f64.is_nan(v[i]) { return 0 }
+    }
+
+    let minimum = if mode == 0 { gauge_default(v[0], 0.0) } else { 0.0 }
+    let maximum = gauge_default(v[1], 1.0)
+    if mode != 0 && maximum <= 0.0 { maximum = 1.0 }
+    if maximum < minimum { maximum = minimum }
+    let sample = gauge_clamp(gauge_default(v[2], 0.0), minimum, maximum)
+    let low = gauge_clamp(gauge_default(v[3], minimum), minimum, maximum)
+    let high = gauge_clamp(gauge_default(v[4], maximum), low, maximum)
+    let sum = minimum + maximum
+    let midpoint = if std.f64.is_finite(sum) { sum * 0.5 } else { minimum * 0.5 + maximum * 0.5 }
+    let optimum = gauge_clamp(gauge_default(v[5], midpoint), minimum, maximum)
+    let quality = 0.0f64
+    if mode == 0 {
+        if optimum < low {
+            if sample > high { quality = 2.0 }
+            else if sample > low { quality = 1.0 }
+        } else if optimum > high {
+            if sample < low { quality = 2.0 }
+            else if sample < high { quality = 1.0 }
+        } else if sample < low || sample > high {
+            quality = 1.0
+        }
+    }
+    v[0] = minimum
+    v[1] = maximum
+    v[2] = sample
+    v[3] = low
+    v[4] = high
+    v[5] = optimum
+    // mode 1 is determinate progress, mode 2 has no value attribute.
+    v[6] = if mode == 2 { -1.0 } else { html_range_fraction(sample, minimum, maximum) }
+    v[7] = quality
+    1
+}

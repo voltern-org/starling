@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text;
 using Starling.Common.Diagnostics;
 using Starling.Dom;
+using Starling.Html.Sanitization;
 using Starling.Html.Tokenizer;
 
 namespace Starling.Html.TreeBuilder;
@@ -82,6 +83,7 @@ public sealed partial class HtmlTreeBuilder
         ArgumentNullException.ThrowIfNull(tokenizer);
         _tokenizer = tokenizer;
         _document = document;
+        document.SerializeInputColor = HtmlColorWell.Serialize;
         _errorCounter = errorCounter;
         _scriptingEnabled = scriptingEnabled;
     }
@@ -218,6 +220,11 @@ public sealed partial class HtmlTreeBuilder
     /// </summary>
     public static DocumentFragment ParseFragment(string markup, Element contextElement,
         Document ownerDocument, bool scriptingEnabled, bool allowDeclarativeShadowRoots, bool allowContentPatching)
+        => ParseFragment(markup, contextElement, ownerDocument, scriptingEnabled, allowDeclarativeShadowRoots,
+            allowContentPatching, contextElement);
+
+    internal static DocumentFragment ParseFragment(string markup, Element contextElement,
+        Document ownerDocument, bool scriptingEnabled, bool allowDeclarativeShadowRoots, bool allowContentPatching, Node registryContext)
     {
         ArgumentNullException.ThrowIfNull(markup);
         ArgumentNullException.ThrowIfNull(contextElement);
@@ -247,16 +254,17 @@ public sealed partial class HtmlTreeBuilder
             _contentPatchingAllowed = allowContentPatching,
         };
         tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
-        return builder.RunFragment(ownerDocument);
+        return builder.RunFragment(ownerDocument, registryContext);
     }
 
-    private DocumentFragment RunFragment(Document ownerDocument)
+    private DocumentFragment RunFragment(Document ownerDocument, Node registryContext)
     {
         using var _ = StarlingTelemetry.Span("html", "parse-fragment");
 
         // §13.4 steps 5-9: synthetic <html> root, push it, set up template mode
         // stack if the context is a template, then reset the insertion mode.
         var root = _document.CreateElement("html");
+        root.RegistryMode = CustomElementRegistries.ForParser(registryContext);
         _document.AppendChild(root);
         _openElements.Push(root);
         if (_fragmentContext is { Namespace: HtmlNs, LocalName: "template" })
@@ -286,6 +294,7 @@ public sealed partial class HtmlTreeBuilder
             fragment.AppendChild(child);
             child = next;
         }
+        CustomElementRegistries.QueueFragmentUpgrades(fragment);
         return fragment;
     }
 
@@ -432,29 +441,47 @@ public sealed partial class HtmlTreeBuilder
 
     // ------------------------------------------------- element construction
 
-    private Element CreateElementForToken(StartTagToken token, string @namespace)
+    private Element CreateElementForToken(StartTagToken token, string @namespace, Node? intendedParent = null, Node? before = null)
     {
-        Element element = @namespace == HtmlNs
-            ? _document.CreateElement(token.Name)
-            : _document.CreateElementNS(@namespace, token.Name);
-        foreach (var attr in token.Attributes)
+        var document = intendedParent as Document ?? intendedParent?.OwnerDocument ?? _document;
+        var dropped = intendedParent is not null && IsDroppedLocation(intendedParent, before);
+        var action = _adjusted?.Sanitizer?.ActionFor(token.Name, @namespace) ?? SanitizerAction.Keep;
+        if (dropped || action != SanitizerAction.Keep)
         {
-            if (_adjusted?.Sanitizer is { } sanitizer
-                && !sanitizer.AllowsAttribute(attr.Name, attributeNamespace: null, attr.Value, token.Name, @namespace))
-            {
-                continue;
-            }
+            document = document.TemplateDocument;
+        }
+        var element = @namespace == HtmlNs
+            ? document.CreateElement(token.Name)
+            : document.CreateElementNS(@namespace, token.Name);
+        if (intendedParent is not null)
+        {
+            element.RegistryMode = dropped || action == SanitizerAction.Remove
+                ? CustomElementRegistryMode.Null : RegistryForParent(intendedParent);
+        }
 
-            if (attr.Name == "is" && element.IsValue is null)
-            {
-                element.SetIsValue(attr.Value);
-            }
+        if (@namespace == HtmlNs && _fragmentContext is null && _dynamic is not null
+            && element.RegistryMode.Resolve(document) is { HasDefinitions: true } host
+            && (element.CustomElementState == CustomElementState.Undefined || HasAttribute(token, "is"))
+            && !HasAttribute(token, "customelementregistry"))
+        {
+            element = ConstructParserElement(token, element, document, host);
+        }
+        else
+        {
+            AppendTokenAttributes(token, element);
+        }
 
-            element.SetAttribute(attr.Name, attr.Value);
+        if (@namespace == HtmlNs && element.HasAttribute("customelementregistry"))
+        {
+            element.RegistryMode = CustomElementRegistryMode.KeepNull;
         }
 
         if (@namespace == HtmlNs && token.Name is "style" or "link")
         {
+            if (_fragmentContext is null)
+            {
+                HtmlLinkElements.MarkParserStyle(element, _document, token.Name == "style" && _dynamic?.WritesAfterParserStyle == true);
+            }
             _dynamic?.NoteParserStyle(element);
         }
 
@@ -481,6 +508,74 @@ public sealed partial class HtmlTreeBuilder
         }
 
         return element;
+    }
+
+    private CustomElementRegistryMode RegistryForParent(Node parent)
+    {
+        var source = parent is DocumentFragment and not ShadowRoot and not HtmlTemplateElement.TemplateContents
+            && _fragmentContext is not null ? (Node?)_adjusted?.RegistryShadow ?? _fragmentContext : parent;
+        return CustomElementRegistries.ForParser(source);
+    }
+
+    private void AppendTokenAttributes(StartTagToken token, Element element)
+    {
+        foreach (var attr in token.Attributes)
+        {
+            if (_adjusted?.Sanitizer is { } sanitizer
+                && !sanitizer.AllowsAttribute(attr.Name, attributeNamespace: null, attr.Value, token.Name, element.Namespace))
+            {
+                continue;
+            }
+
+            if (attr.Name == "is" && element.IsValue is null)
+            {
+                element.SetIsValue(attr.Value);
+            }
+
+            element.SetAttribute(attr.Name, attr.Value);
+        }
+    }
+
+    private Element ConstructParserElement(StartTagToken token, Element element, Document document, ICustomElementHost host)
+    {
+        // The definition uses the is value, but constructors see no attributes.
+        if (AttributeValue(token, "is") is { } isValue)
+        {
+            element.SetIsValue(isValue);
+        }
+
+        var parser = _dynamic!;
+        var target = ReferenceEquals(document, _document) ? null : DynamicMarkupInsertion.For(document);
+        parser.ThrowOnDynamicMarkupInsertionCounter++;
+        if (target is not null)
+        {
+            target.ThrowOnDynamicMarkupInsertionCounter++;
+        }
+
+        try
+        {
+            if (host.HasDefinitionFor(element))
+            {
+                (target ?? parser).ScriptHost?.PerformMicrotaskCheckpoint();
+            }
+
+            host.RunIsolated(() =>
+            {
+                using var reactions = new CustomElementReactionScope(document);
+                element = host.TryConstructParserElement(element) ?? element;
+                AppendTokenAttributes(token, element);
+            });
+            return element;
+        }
+        finally
+        {
+            if (target is not null)
+            {
+                target.ThrowOnDynamicMarkupInsertionCounter--;
+            }
+
+            parser.ThrowOnDynamicMarkupInsertionCounter--;
+        }
     }
 
     /// <summary>§13.2.6.1 "appropriate place for inserting a node", including
@@ -538,6 +633,7 @@ public sealed partial class HtmlTreeBuilder
             }
 
             parent = tmpl.Content;
+            before = null;
         }
 
         if (before is null && _resumeAnchors is not null
@@ -555,57 +651,81 @@ public sealed partial class HtmlTreeBuilder
 
     private Element InsertHtmlElement(StartTagToken token)
     {
-        var element = CreateElementForToken(token, HtmlNs);
-        InsertElementAtAppropriatePlace(element);
+        // A character token can imply an element, such as the body after the head.
+        FlushText();
+        var (parent, before) = AppropriatePlaceForInserting();
+        var element = CreateElementForToken(token, HtmlNs, parent, before);
+        if (element.CustomElementState is CustomElementState.Custom or CustomElementState.Failed)
+        {
+            // The constructor or its attribute callbacks can move a foster parent.
+            (parent, before) = AppropriatePlaceForInserting();
+        }
+
+        if (_formElement is { } form && !ReferenceEquals(form, parent) && UsesParserForm(element, form))
+        {
+            HtmlFormControls.AssignParserFormOwner(element, form, parent);
+        }
+
+        InsertParserElement(element, parent, before);
         _openElements.Push(element);
         return element;
     }
 
+    private bool UsesParserForm(Element element, Element form)
+    {
+        bool hasForm = element.HasAttribute("form");
+        bool fragment = _fragmentContext is not null;
+        bool inTemplate = IsParsingTemplateContents;
+        bool redirected = _adjusted?.Redirects.ContainsKey(form) == true;
+#if STARLING_BLOOD_ENGINE
+        int flags = (hasForm ? 1 : 0) | (fragment ? 2 : 0) | (inTemplate ? 4 : 0) | (redirected ? 8 : 0);
+        if (Starling.Codecs.BloodNative.HtmlParserForm(element.LocalName, flags) is >= 1 and <= 2 and var result)
+        {
+            return result == 2;
+        }
+#endif
+        return !fragment && !inTemplate && !redirected && (element.LocalName == "img"
+            || (!hasForm && !element.IsFormAssociatedCustomElement && HtmlFormControls.IsFormControl(element)));
+    }
+
     private void InsertElementAtAppropriatePlace(Element element)
     {
+        FlushText();
         var (parent, before) = AppropriatePlaceForInserting();
+        if (element.RegistryMode != CustomElementRegistryMode.KeepNull)
+        {
+            element.RegistryMode = RegistryForParent(parent);
+        }
+
+        InsertParserElement(element, parent, before);
+    }
+
+    private void InsertParserElement(Element element, Node parent, Node? before)
+    {
         if (_adjusted is not null)
         {
             InsertSanitizedElement(element, parent, before, alreadySanitized: false);
             return;
         }
 
-        // A script can move a table directly under the document. Fostered
-        // elements still go on the stack, but cannot become a second root.
-        if (parent is Document { DocumentElement: not null })
+        if (!CanInsertParserElement(element, parent) || IsDroppedLocation(parent, before))
         {
             return;
         }
 
-        if (_dynamic is null || !MayRunCustomElementConstructor(element))
+        if (_dynamic is not null && element.CustomElementState == CustomElementState.Custom
+            && element.OwnerDocument?.CustomElementReactionHost is { } host)
+        {
+            InsertWithReactions(host, element, parent, before);
+        }
+        else
         {
             parent.InsertBefore(element, before);
-            return;
-        }
-
-        // HTML §13.2.6.1 "create an element for the token": script that a
-        // custom element constructor runs synchronously here must not insert
-        // markup into this parser.
-        _dynamic.ThrowOnDynamicMarkupInsertionCounter++;
-        try
-        {
-            if (_document.CustomElementHost is { } host)
-            {
-                host.RunIsolated(() => parent.InsertBefore(element, before));
-            }
-            else
-            {
-                parent.InsertBefore(element, before);
-            }
-        }
-        finally
-        {
-            _dynamic.ThrowOnDynamicMarkupInsertionCounter--;
         }
     }
 
-    private static bool MayRunCustomElementConstructor(Element element)
-        => element.LocalName.Contains('-') || element.HasAttribute("is");
+    private static void InsertWithReactions(ICustomElementHost host, Element element, Node parent, Node? before)
+        => host.RunIsolated(() => parent.InsertBefore(element, before));
 
     private void InsertCharacter(int codePoint)
     {
@@ -839,90 +959,110 @@ public sealed partial class HtmlTreeBuilder
     /// <summary>§13.2.6.2 — quirks / limited-quirks / no-quirks from a DOCTYPE.</summary>
     private static QuirksMode DetermineQuirksMode(DoctypeToken d)
     {
-        var name = d.Name ?? "";
-        var pub = d.PublicId;
-        var sys = d.SystemId;
-
-        bool PubIs(string v) => pub is not null && pub.Equals(v, StringComparison.OrdinalIgnoreCase);
-        bool PubStarts(string v) => pub is not null && pub.StartsWith(v, StringComparison.OrdinalIgnoreCase);
-
-        if (d.ForceQuirks
-            || !name.Equals("html", StringComparison.Ordinal)
-            || PubIs("-//W3O//DTD W3 HTML Strict 3.0//EN//")
-            || PubIs("-/W3C/DTD HTML 4.0 Transitional/EN")
-            || PubIs("HTML")
-            || (sys is not null && sys.Equals("http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd", StringComparison.OrdinalIgnoreCase))
-            || PubStarts("+//Silmaril//dtd html Pro v0r11 19970101//")
-            || PubStarts("-//AS//DTD HTML 3.0 asWedit + extensions//")
-            || PubStarts("-//AdvaSoft Ltd//DTD HTML 3.0 asWedit + extensions//")
-            || PubStarts("-//IETF//DTD HTML 2.0 Level 1//")
-            || PubStarts("-//IETF//DTD HTML 2.0 Level 2//")
-            || PubStarts("-//IETF//DTD HTML 2.0 Strict Level 1//")
-            || PubStarts("-//IETF//DTD HTML 2.0 Strict Level 2//")
-            || PubStarts("-//IETF//DTD HTML 2.0 Strict//")
-            || PubStarts("-//IETF//DTD HTML 2.0//")
-            || PubStarts("-//IETF//DTD HTML 2.1E//")
-            || PubStarts("-//IETF//DTD HTML 3.0//")
-            || PubStarts("-//IETF//DTD HTML 3.2 Final//")
-            || PubStarts("-//IETF//DTD HTML 3.2//")
-            || PubStarts("-//IETF//DTD HTML 3//")
-            || PubStarts("-//IETF//DTD HTML Level 0//")
-            || PubStarts("-//IETF//DTD HTML Level 1//")
-            || PubStarts("-//IETF//DTD HTML Level 2//")
-            || PubStarts("-//IETF//DTD HTML Level 3//")
-            || PubStarts("-//IETF//DTD HTML Strict Level 0//")
-            || PubStarts("-//IETF//DTD HTML Strict Level 1//")
-            || PubStarts("-//IETF//DTD HTML Strict Level 2//")
-            || PubStarts("-//IETF//DTD HTML Strict Level 3//")
-            || PubStarts("-//IETF//DTD HTML Strict//")
-            || PubStarts("-//IETF//DTD HTML//")
-            || PubStarts("-//Metrius//DTD Metrius Presentational//")
-            || PubStarts("-//Microsoft//DTD Internet Explorer 2.0 HTML Strict//")
-            || PubStarts("-//Microsoft//DTD Internet Explorer 2.0 HTML//")
-            || PubStarts("-//Microsoft//DTD Internet Explorer 2.0 Tables//")
-            || PubStarts("-//Microsoft//DTD Internet Explorer 3.0 HTML Strict//")
-            || PubStarts("-//Microsoft//DTD Internet Explorer 3.0 HTML//")
-            || PubStarts("-//Microsoft//DTD Internet Explorer 3.0 Tables//")
-            || PubStarts("-//Netscape Comm. Corp.//DTD HTML//")
-            || PubStarts("-//Netscape Comm. Corp.//DTD Strict HTML//")
-            || PubStarts("-//O'Reilly and Associates//DTD HTML 2.0//")
-            || PubStarts("-//O'Reilly and Associates//DTD HTML Extended 1.0//")
-            || PubStarts("-//O'Reilly and Associates//DTD HTML Extended Relaxed 1.0//")
-            || PubStarts("-//SQ//DTD HTML 2.0 HoTMetaL + extensions//")
-            || PubStarts("-//SoftQuad Software//DTD HoTMetaL PRO 6.0::19990601::extensions to HTML 4.0//")
-            || PubStarts("-//SoftQuad//DTD HoTMetaL PRO 4.0::19971010::extensions to HTML 4.0//")
-            || PubStarts("-//Spyglass//DTD HTML 2.0 Extended//")
-            || PubStarts("-//Sun Microsystems Corp.//DTD HotJava HTML//")
-            || PubStarts("-//Sun Microsystems Corp.//DTD HotJava Strict HTML//")
-            || PubStarts("-//W3C//DTD HTML 3 1995-03-24//")
-            || PubStarts("-//W3C//DTD HTML 3.2 Draft//")
-            || PubStarts("-//W3C//DTD HTML 3.2 Final//")
-            || PubStarts("-//W3C//DTD HTML 3.2//")
-            || PubStarts("-//W3C//DTD HTML 3.2S Draft//")
-            || PubStarts("-//W3C//DTD HTML 4.0 Frameset//")
-            || PubStarts("-//W3C//DTD HTML 4.0 Transitional//")
-            || PubStarts("-//W3C//DTD HTML Experimental 19960712//")
-            || PubStarts("-//W3C//DTD HTML Experimental 970421//")
-            || PubStarts("-//W3C//DTD W3 HTML//")
-            || PubStarts("-//W3O//DTD W3 HTML 3.0//")
-            || PubStarts("-//WebTechs//DTD Mozilla HTML 2.0//")
-            || PubStarts("-//WebTechs//DTD Mozilla HTML//")
-            || (sys is null && PubStarts("-//W3C//DTD HTML 4.01 Frameset//"))
-            || (sys is null && PubStarts("-//W3C//DTD HTML 4.01 Transitional//")))
+        bool force = d.ForceQuirks || d.Name != "html";
+        var pub = d.PublicId ?? string.Empty;
+        var sys = d.SystemId ?? string.Empty;
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.HtmlDoctype(pub, sys, QuirksPrefixes, force) is >= 1 and <= 3 and var result)
+        {
+            return (QuirksMode)(result - 1);
+        }
+#endif
+        if (force || Ascii.EqualsIgnoreCase(pub, "HTML")
+            || Ascii.EqualsIgnoreCase(pub, "-//W3O//DTD W3 HTML Strict 3.0//EN//")
+            || Ascii.EqualsIgnoreCase(pub, "-/W3C/DTD HTML 4.0 Transitional/EN")
+            || Ascii.EqualsIgnoreCase(sys, "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd"))
         {
             return QuirksMode.Quirks;
         }
 
-        if (PubStarts("-//W3C//DTD XHTML 1.0 Frameset//")
-            || PubStarts("-//W3C//DTD XHTML 1.0 Transitional//")
-            || (sys is not null && PubStarts("-//W3C//DTD HTML 4.01 Frameset//"))
-            || (sys is not null && PubStarts("-//W3C//DTD HTML 4.01 Transitional//")))
+        if (pub.Length == 0 || pub[0] is not ('+' or '-'))
+        {
+            return QuirksMode.NoQuirks;
+        }
+
+        bool StartsWith(string prefix) => pub.Length >= prefix.Length && Ascii.EqualsIgnoreCase(pub.AsSpan(0, prefix.Length), prefix);
+        if (StartsWith("-//W3C//DTD HTML 4.01 Frameset//") || StartsWith("-//W3C//DTD HTML 4.01 Transitional//"))
+        {
+            return sys.Length == 0 ? QuirksMode.Quirks : QuirksMode.LimitedQuirks;
+        }
+
+        if (StartsWith("-//W3C//DTD XHTML 1.0 Frameset//") || StartsWith("-//W3C//DTD XHTML 1.0 Transitional//"))
         {
             return QuirksMode.LimitedQuirks;
         }
 
+        var prefixes = QuirksPrefixes;
+        foreach (var range in prefixes.Split((byte)'\n'))
+        {
+            var prefix = prefixes[range].TrimEnd((byte)'\r');
+            if (prefix.Length <= pub.Length && Ascii.EqualsIgnoreCase(prefix, pub.AsSpan(0, prefix.Length)))
+            {
+                return QuirksMode.Quirks;
+            }
+        }
+
         return QuirksMode.NoQuirks;
     }
+
+    // HTML §13.2.6.4.1. One lowercase ASCII prefix per line.
+    private static ReadOnlySpan<byte> QuirksPrefixes => """
+        +//silmaril//dtd html pro v0r11 19970101//
+        -//as//dtd html 3.0 aswedit + extensions//
+        -//advasoft ltd//dtd html 3.0 aswedit + extensions//
+        -//ietf//dtd html 2.0 level 1//
+        -//ietf//dtd html 2.0 level 2//
+        -//ietf//dtd html 2.0 strict level 1//
+        -//ietf//dtd html 2.0 strict level 2//
+        -//ietf//dtd html 2.0 strict//
+        -//ietf//dtd html 2.0//
+        -//ietf//dtd html 2.1e//
+        -//ietf//dtd html 3.0//
+        -//ietf//dtd html 3.2 final//
+        -//ietf//dtd html 3.2//
+        -//ietf//dtd html 3//
+        -//ietf//dtd html level 0//
+        -//ietf//dtd html level 1//
+        -//ietf//dtd html level 2//
+        -//ietf//dtd html level 3//
+        -//ietf//dtd html strict level 0//
+        -//ietf//dtd html strict level 1//
+        -//ietf//dtd html strict level 2//
+        -//ietf//dtd html strict level 3//
+        -//ietf//dtd html strict//
+        -//ietf//dtd html//
+        -//metrius//dtd metrius presentational//
+        -//microsoft//dtd internet explorer 2.0 html strict//
+        -//microsoft//dtd internet explorer 2.0 html//
+        -//microsoft//dtd internet explorer 2.0 tables//
+        -//microsoft//dtd internet explorer 3.0 html strict//
+        -//microsoft//dtd internet explorer 3.0 html//
+        -//microsoft//dtd internet explorer 3.0 tables//
+        -//netscape comm. corp.//dtd html//
+        -//netscape comm. corp.//dtd strict html//
+        -//o'reilly and associates//dtd html 2.0//
+        -//o'reilly and associates//dtd html extended 1.0//
+        -//o'reilly and associates//dtd html extended relaxed 1.0//
+        -//sq//dtd html 2.0 hotmetal + extensions//
+        -//softquad software//dtd hotmetal pro 6.0::19990601::extensions to html 4.0//
+        -//softquad//dtd hotmetal pro 4.0::19971010::extensions to html 4.0//
+        -//spyglass//dtd html 2.0 extended//
+        -//sun microsystems corp.//dtd hotjava html//
+        -//sun microsystems corp.//dtd hotjava strict html//
+        -//w3c//dtd html 3 1995-03-24//
+        -//w3c//dtd html 3.2 draft//
+        -//w3c//dtd html 3.2 final//
+        -//w3c//dtd html 3.2//
+        -//w3c//dtd html 3.2s draft//
+        -//w3c//dtd html 4.0 frameset//
+        -//w3c//dtd html 4.0 transitional//
+        -//w3c//dtd html experimental 19960712//
+        -//w3c//dtd html experimental 970421//
+        -//w3c//dtd w3 html//
+        -//w3o//dtd w3 html 3.0//
+        -//webtechs//dtd mozilla html 2.0//
+        -//webtechs//dtd mozilla html//
+        """u8;
 
     private void MergeAttributesInto(Element? target, StartTagToken start)
     {

@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
 using Starling.Css.Parser;
-using Starling.Css.Tokenizer;
 
 namespace Starling.Css.Selectors;
 
 /// <summary>What the rules around a selector declare that its parse needs.</summary>
 public sealed record SelectorParseContext
 {
-    /// <summary>A context that declares no namespace prefix and gives
-    /// <c>&amp;</c> no meaning.</summary>
+    /// <summary>A context with no namespace prefix or parent style rule.</summary>
     public static SelectorParseContext Default { get; } = new();
 
     /// <summary>CSS Namespaces 3 §3: each prefix a sheet's <c>@namespace</c>
@@ -18,8 +16,8 @@ public sealed record SelectorParseContext
     public IReadOnlyDictionary<string, string> Namespaces { get; init; } = FrozenDictionary<string, string>.Empty;
 
     /// <summary>What <c>&amp;</c> stands for: the parent selectors inside a
-    /// nested style rule, <c>:where(:scope)</c> inside <c>@scope</c>; null
-    /// where <c>&amp;</c> is not a selector.</summary>
+    /// nested style rule, <c>:where(:scope)</c> inside <c>@scope</c>, or null
+    /// at the top level where only an explicit <c>&amp;</c> refers to the scope.</summary>
     public SimpleSelector? Nesting { get; init; }
 
     /// <summary>CSS Cascade 6 §2.5: whether an explicit <c>:scope</c>, like
@@ -28,6 +26,12 @@ public sealed record SelectorParseContext
     /// directly inside <c>@scope</c>.</summary>
     public bool ScopeAnchors { get; init; }
 
+    internal SelectorParseContext InScope()
+        => this with { Nesting = NestingSelector.Instance, ScopeAnchors = true };
+
+    // Conditional blocks synthesized for @import contain a separate sheet.
+    internal SelectorParseContext InGroup(AtRule rule) => rule.FromImport ? ForRules(rule.Rules) : this;
+
     /// <summary>CSS Namespaces 3 §3: the context of a sheet's top-level
     /// style rules, with the prefixes its <c>@namespace</c> rules declare.</summary>
     internal static SelectorParseContext ForRules(IReadOnlyList<CssRule> rules)
@@ -35,35 +39,24 @@ public sealed record SelectorParseContext
         Dictionary<string, string>? namespaces = null;
         foreach (var rule in rules)
         {
-            if (rule is not AtRule { Name: var name } at || !name.Equals("namespace", StringComparison.OrdinalIgnoreCase))
+            // Discarded at-rules do not close the namespace prelude. A
+            // wrapped import still occupies the position of its @import.
+            if (rule is not AtRule at)
+            {
+                break;
+            }
+            if (at.FromImport)
             {
                 continue;
             }
-
-            string? prefix = null;
-            string? uri = null;
-            foreach (var value in at.Prelude)
+            if (at.HasBlock && AtRuleNames.TopLevelBlocks.Contains(at.Name))
             {
-                switch (value)
-                {
-                    case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
-                        break;
-                    case CssTokenValue { Token: { Type: CssTokenType.Ident } ident } when prefix is null && uri is null:
-                        prefix = ident.Value;
-                        break;
-                    case CssTokenValue { Token: { Type: CssTokenType.Url or CssTokenType.String } url } when uri is null:
-                        uri = url.Value;
-                        break;
-                    case CssFunction { Name: var function } url when uri is null && function.Equals("url", StringComparison.OrdinalIgnoreCase)
-                        && url.Values.FirstOrDefault(v => v is CssTokenValue { Token.Type: CssTokenType.String }) is CssTokenValue { Token: var text }:
-                        uri = text.Value;
-                        break;
-                }
+                break;
             }
-
-            if (uri is not null)
+            if (at.Name.Equals("namespace", StringComparison.OrdinalIgnoreCase)
+                && NamespaceRuleParser.TryParse(at, out var prefix, out var uri))
             {
-                (namespaces ??= new(StringComparer.Ordinal))[prefix ?? string.Empty] = uri;
+                (namespaces ??= new(StringComparer.Ordinal))[prefix] = uri;
             }
         }
 

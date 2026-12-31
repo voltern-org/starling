@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+fn ident_hex_digit(n: u16) -> u16 {
+    if n < 10 { 48 + n } else { 87 + n }
+}
+
+// CSSOM §6.7.1. Only ASCII characters need escaping. Preserve every
+// non-ASCII code unit so a surrogate pair is copied without splitting it.
+@export("starling_css_serialize_ident_utf16")
+pub fn css_serialize_ident(source: [u16], mut result: [u16]) -> i32 {
+    if source.len() == 0 || source.len() > result.len() { return 0 }
+    let out = 0u64
+    for i in 0u64..source.len() {
+        let c = source[i]
+        let digit = c >= 48 && c <= 57
+        let number_start = digit && (i == 0 || (i == 1 && source[0] == 45))
+        if c != 0 && (c < 32 || c == 127 || number_start) {
+            let chars = if c < 16 { 3u64 } else { 4u64 }
+            if result.len() - out < chars { return 0 }
+            result[out] = 92
+            out += 1
+            if c >= 16 {
+                result[out] = ident_hex_digit(c / 16)
+                out += 1
+            }
+            result[out] = ident_hex_digit(c % 16)
+            result[out + 1] = 32
+            out += 2
+        } else {
+            let plain = c == 0 || c >= 128 || c == 95 || digit || (c >= 65 && c <= 90)
+                || (c >= 97 && c <= 122) || (c == 45 && source.len() > 1)
+            if !plain {
+                if result.len() - out < 2 { return 0 }
+                result[out] = 92
+                out += 1
+            }
+            if out == result.len() { return 0 }
+            result[out] = if c == 0 { 65533u16 } else { c }
+            out += 1
+        }
+    }
+    if out > 2147483647 { return 0 }
+    out.to_i32()
+}

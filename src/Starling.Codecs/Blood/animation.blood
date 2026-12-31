@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Values §5 and CSS Easing §2. The first input is progress. Replace it
+// with the sample after checking the operation and its entire argument list.
+@export("starling_animation_sample_f64")
+pub fn animation_sample(mut values: [f64], operation: i32) -> i32 {
+    if operation == 0 && values.len() == 6 {
+        // A property range constrains the result, not the easing output.
+        if values[3] > values[4] {
+            return 0
+        }
+        let result = values[1] + (values[2] - values[1]) * values[0]
+        if values[5] != 0.0 {
+            let lower = std.f64.floor(result)
+            result = if result - lower >= 0.5 { lower + 1.0 } else { lower }
+        }
+        values[0] = std.f64.min(values[4], std.f64.max(values[3], result))
+        return 1
+    }
+    if operation == 1 && values.len() == 5 {
+        values[0] = animation_bezier(values[0], values[1], values[2], values[3], values[4])
+        return 1
+    }
+    if operation == 2 && values.len() == 4 {
+        // StepPosition order: jump-start, jump-end, jump-none, jump-both.
+        let progress = values[0]
+        let count = std.f64.max(1.0, values[1])
+        let position = values[2]
+        let scaled = progress * count
+        let step = std.f64.floor(scaled)
+        if values[3] != 0.0 && step == scaled {
+            step -= 1.0
+        }
+        if position == 0.0 || position == 3.0 {
+            step += 1.0
+        }
+        let jumps = if position == 3.0 { count + 1.0 } else if position == 2.0 { std.f64.max(1.0, count - 1.0) } else { count }
+        if progress >= 0.0 && step < 0.0 {
+            step = 0.0
+        }
+        if progress <= 1.0 && step > jumps {
+            step = jumps
+        }
+        values[0] = step / jumps
+        return 1
+    }
+    if operation == 3 && values.len() == 5 {
+        // The percentage basis is available only during layout. Keep both
+        // terms signed even for non-negative properties. NaN requests addition.
+        let p = values[0]
+        let px = values[1]
+        let pct = values[2]
+        if std.f64.is_nan(p) {
+            values[0] = px + values[3]
+            values[1] = pct + values[4]
+        } else {
+            values[0] = px + (values[3] - px) * p
+            values[1] = pct + (values[4] - pct) * p
+        }
+        return 1
+    }
+    if operation == 4 && values.len() == 10 {
+        // CSS Color §13. Each endpoint holds three color coordinates and
+        // alpha in [0,1]. Only legacy sRGB channels use the byte scale.
+        let p = values[0]
+        let legacy = values[9] != 0.0
+        let start_alpha = values[4]
+        let end_alpha = values[8]
+        if std.f64.is_nan(start_alpha) {
+            start_alpha = end_alpha
+        }
+        if std.f64.is_nan(end_alpha) {
+            end_alpha = start_alpha
+        }
+        let missing_alpha = std.f64.is_nan(start_alpha)
+        if missing_alpha {
+            start_alpha = 1.0
+            end_alpha = 1.0
+        }
+        let alpha = std.f64.max(0.0, std.f64.min(1.0, start_alpha + (end_alpha - start_alpha) * p))
+        for channel in 0u64..3u64 {
+            let a = values[1 + channel]
+            let b = values[5 + channel]
+            if std.f64.is_nan(a) {
+                a = b
+            }
+            if std.f64.is_nan(b) {
+                b = a
+            }
+            let start = a * start_alpha
+            let end = b * end_alpha
+            let sample = start + (end - start) * p
+            if alpha != 0.0 {
+                sample /= alpha
+            } else if !std.f64.is_nan(sample) {
+                sample = 0.0
+            }
+            if legacy {
+                sample = animation_color_byte(sample)
+            } else if channel == 0 && !std.f64.is_nan(sample) {
+                sample = std.f64.max(0.0, std.f64.min(1.0, sample))
+            }
+            values[channel] = sample
+        }
+        values[3] = if missing_alpha { values[4] } else if legacy { animation_color_byte(alpha * 255.0) } else { alpha }
+        return 1
+    }
+    if operation == 5 && values.len() >= 2 {
+        // CSS Easing §2.2.1. NaN marks a missing input position.
+        let last = values.len() - 1
+        if std.f64.is_nan(values[0]) {
+            values[0] = 0.0
+        }
+        if std.f64.is_nan(values[last]) {
+            values[last] = 1.0
+        }
+        let left = 0u64
+        for right in 1u64..values.len() {
+            if std.f64.is_nan(values[right]) {
+                continue
+            }
+            let lo = values[left]
+            let hi = std.f64.max(lo, values[right])
+            values[right] = hi
+            let distance = (right - left).to_f64()
+            for index in (left + 1)..right {
+                values[index] = lo + (hi - lo) * (index - left).to_f64() / distance
+            }
+            left = right
+        }
+        return 1
+    }
+    if operation == 6 && values.len() == 9 {
+        // Web Animations §5.3. Only the shadow's blur is non-negative.
+        let progress = values[0]
+        for index in 0u64..4u64 {
+            let a = values[index + 1]
+            let b = values[index + 5]
+            let sample = if std.f64.is_nan(progress) { a + b } else { a + (b - a) * progress }
+            values[index] = if index == 2 { std.f64.max(0.0, sample) } else { sample }
+        }
+        return 1
+    }
+    if operation == 7 && values.len() == 2 {
+        // CSS Values §6. Snap the magnitude in device pixels. A nonzero
+        // absolute width below one device pixel must remain visible.
+        let width = values[0]
+        let scale = values[1]
+        if !std.f64.is_finite(width) || !std.f64.is_finite(scale) || scale <= 0.0 {
+            return 0
+        }
+        if width != 0.0 {
+            // An easing curve can reach a whole pixel a few ulps below it.
+            let magnitude = std.f64.abs(width) * scale
+            let upper = std.f64.ceil(magnitude)
+            let tolerance = std.f64.min(magnitude * 8.881784197001252e-16, 1e-8)
+            let pixels = if upper - magnitude <= tolerance { upper } else { std.f64.floor(magnitude) }
+            let result = std.f64.max(1.0, pixels) / scale
+            values[0] = if width < 0.0 { -result } else { result }
+        }
+        return 1
+    }
+    0
+}
+
+fn animation_color_byte(value: f64) -> f64 {
+    std.f64.floor(std.f64.max(0.0, std.f64.min(255.0, value)) + 0.5)
+}
+
+fn animation_bezier(input: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
+    if input == 0.0 || input == 1.0 {
+        return input
+    }
+    // Only a coincident control point falls through to the other tangent.
+    if input < 0.0 {
+        if x1 > 0.0 {
+            return input * y1 / x1
+        }
+        return if y1 == 0.0 && x2 > 0.0 { input * y2 / x2 } else { 0.0 }
+    }
+    if input > 1.0 {
+        if x2 < 1.0 {
+            return 1.0 + (input - 1.0) * (1.0 - y2) / (1.0 - x2)
+        }
+        return if y2 == 1.0 && x1 < 1.0 { 1.0 + (input - 1.0) * (1.0 - y1) / (1.0 - x1) } else { 1.0 }
+    }
+    let cx = 3.0 * x1
+    let bx = 3.0 * (x2 - x1) - cx
+    let ax = 1.0 - cx - bx
+    let cy = 3.0 * y1
+    let by = 3.0 * (y2 - y1) - cy
+    let ay = 1.0 - cy - by
+    // Keep a bracket for bisection when a flat tangent makes a Newton
+    // step unreliable. Small errors in x can still produce large y errors.
+    let lo = 0.0f64
+    let hi = 1.0f64
+    let s = input
+    for i in 0u64..56u64 {
+        let error = ((ax * s + bx) * s + cx) * s - input
+        if error == 0.0 || hi - lo < 1e-13 {
+            break
+        }
+        if error < 0.0 {
+            lo = s
+        } else {
+            hi = s
+        }
+        let slope = (3.0 * ax * s + 2.0 * bx) * s + cx
+        if i < 8 && slope > 1e-12 {
+            let delta = error / slope
+            if std.f64.abs(delta) < 1e-13 {
+                break
+            }
+            let next = s - delta
+            if next > lo && next < hi {
+                s = next
+                continue
+            }
+        }
+        s = (lo + hi) * 0.5
+    }
+    ((ay * s + by) * s + cy) * s
+}

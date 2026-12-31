@@ -36,7 +36,7 @@ internal static class EnvironmentOrigins
 
         // [HTML] An about:blank or about:srcdoc frame document takes its
         // container document's origin. A loop, as script sets the nesting depth.
-        while (url is "about:blank" or "about:srcdoc"
+        while (HtmlNavigation.InheritsFrameEnvironment(url)
             && document.SandboxedOrigin is null
             && !Fixed.TryGetValue(document, out _)
             && FrameContext.FrameOf(document)?.OwnerDocument is { } container)

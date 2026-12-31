@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Text;
 using Starling.Css.Parser;
 using Starling.Css.Selectors;
-using Starling.Css.Tokenizer;
 
 namespace Starling.Css.Cssom;
 
@@ -10,14 +8,13 @@ namespace Starling.Css.Cssom;
 /// mutable selector, declaration block and nested rules (CSS Nesting 1 §5.1).</summary>
 public sealed class CssomStyleRule : CssomGroupingRule
 {
-    private readonly bool _nested;
     private readonly SelectorParseContext _selectors;
     private IReadOnlyList<CssComponentValue> _prelude;
     private string? _selectorText;
 
     /// <summary>A top-level rule that belongs to no sheet.</summary>
     public CssomStyleRule(string selectorText, CssomDeclarationBlock style)
-        : base([], CssomRuleContext.StyleRule, SelectorParseContext.Default)
+        : base([], CssomRuleContext.StyleRule, SelectorParseContext.Default with { Nesting = NestingSelector.Instance })
     {
         ArgumentNullException.ThrowIfNull(style);
         _selectors = SelectorParseContext.Default;
@@ -27,10 +24,10 @@ public sealed class CssomStyleRule : CssomGroupingRule
         Style.Changed = Invalidate;
     }
 
-    internal CssomStyleRule(StyleRule source, bool nested, SelectorParseContext selectors)
-        : base(source.NestedRulesOrEmpty, CssomRuleContext.StyleRule, selectors)
+    internal CssomStyleRule(StyleRule source, SelectorParseContext selectors)
+        : base(source.NestedRulesOrEmpty, CssomRuleContext.StyleRule,
+            selectors with { Nesting = NestingSelector.Instance, ScopeAnchors = false })
     {
-        _nested = nested;
         _selectors = selectors;
         _prelude = source.Prelude;
         Style = new CssomDeclarationBlock(source.Declarations) { Owner = this };
@@ -43,7 +40,8 @@ public sealed class CssomStyleRule : CssomGroupingRule
     /// does not parse as a selector list leaves the rule unchanged.</summary>
     public string SelectorText
     {
-        get => _selectorText ??= SerializeSelectors(_prelude, _nested, _selectors) ?? string.Empty;
+        get => _selectorText ??= TryParseSelectors(_prelude, _selectors) is { } parsed
+            ? SelectorSerializer.Serialize(parsed) : string.Empty;
         set => TrySetSelectorText(value);
     }
 
@@ -57,13 +55,13 @@ public sealed class CssomStyleRule : CssomGroupingRule
     public bool TrySetSelectorText(string value)
     {
         if (CssParser.ParseStyleSheet($"{value} {{ }}").Rules is not [StyleRule rule]
-            || SerializeSelectors(rule.Prelude, _nested, _selectors) is not { } serialized)
+            || TryParseSelectors(rule.Prelude, _selectors) is not { } parsed)
         {
             return false;
         }
 
         _prelude = rule.Prelude;
-        _selectorText = serialized;
+        _selectorText = SelectorSerializer.Serialize(parsed);
         Invalidate();
         return true;
     }
@@ -92,95 +90,22 @@ public sealed class CssomStyleRule : CssomGroupingRule
         return CssomText.Block(SelectorText, children);
     }
 
-    internal static bool SelectorsAreValid(IReadOnlyList<CssComponentValue> prelude, bool nested, SelectorParseContext selectors) =>
-        SerializeSelectors(prelude, nested, selectors) is not null;
-
-    /// <summary>The selector list of a style rule prelude, or null when the
-    /// prelude is not a valid selector list.</summary>
+    // A style rule inserts its parent selector for a relative selector. A
+    // scoped rule keeps relative syntax, including any leading combinator.
     internal static SelectorList? TryParseSelectors(IReadOnlyList<CssComponentValue> prelude, SelectorParseContext selectors)
     {
         try
         {
-            return SelectorParser.ParseSelectorList(prelude, selectors);
+            return selectors switch
+            {
+                { ScopeAnchors: true } => SelectorParser.ParseScopedStyleRule(prelude, selectors),
+                { Nesting: { } parent } => SelectorParser.ParseRelativeSelectorList(prelude, selectors, parent),
+                _ => SelectorParser.ParseSelectorList(prelude, selectors),
+            };
         }
         catch (FormatException)
         {
             return null;
         }
-    }
-
-    // CSS Nesting 1 §2: a nested selector is relative and may hold `&`. Each
-    // `&` stands in as :scope, and a leading combinator gets a :scope subject,
-    // so the selector parser checks it; the serialization swaps them back.
-    private static string? SerializeSelectors(IReadOnlyList<CssComponentValue> prelude, bool nested, SelectorParseContext selectors)
-    {
-        if (!nested)
-        {
-            return TryParseSelectors(prelude, selectors) is { } list ? SelectorSerializer.Serialize(list) : null;
-        }
-
-        var pieces = new List<string>();
-        foreach (var piece in SplitTopLevelCommas(prelude))
-        {
-            var sb = new StringBuilder();
-            var relative = piece.FirstOrDefault(v => v is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
-                is CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '>' or '+' or '~' } };
-            if (relative)
-            {
-                sb.Append(":scope ");
-            }
-
-            foreach (var value in piece)
-            {
-                if (value is CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '&' } })
-                {
-                    sb.Append(":scope");
-                }
-                else if (value is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } }
-                    && ident.Equals("scope", StringComparison.OrdinalIgnoreCase))
-                {
-                    // An authored :scope would come back as `&`.
-                    return null;
-                }
-                else
-                {
-                    CssomText.Append(sb, value);
-                }
-            }
-
-            var rule = CssParser.ParseStyleSheet($"{sb} {{ }}").Rules;
-            if (rule is not [StyleRule parsed] || TryParseSelectors(parsed.Prelude, selectors) is not { Selectors.Count: 1 } list)
-            {
-                return null;
-            }
-
-            var text = SelectorSerializer.Serialize(list);
-            if (relative && text.StartsWith(":scope ", StringComparison.Ordinal))
-            {
-                text = text[":scope ".Length..];
-            }
-
-            pieces.Add(text.Replace(":scope", "&", StringComparison.Ordinal));
-        }
-
-        return pieces.Count == 0 ? null : string.Join(", ", pieces);
-    }
-
-    private static List<List<CssComponentValue>> SplitTopLevelCommas(IReadOnlyList<CssComponentValue> prelude)
-    {
-        var pieces = new List<List<CssComponentValue>> { new() };
-        foreach (var value in prelude)
-        {
-            if (value is CssTokenValue { Token.Type: CssTokenType.Comma })
-            {
-                pieces.Add([]);
-            }
-            else
-            {
-                pieces[^1].Add(value);
-            }
-        }
-
-        return pieces.All(p => p.Any(v => v is not CssTokenValue { Token.Type: CssTokenType.Whitespace })) ? pieces : [];
     }
 }

@@ -4,6 +4,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.PropertiesValues;
+using Starling.Css.Tokenizer;
 using Starling.Css.Values;
 using Starling.Dom;
 
@@ -67,6 +68,12 @@ internal sealed class CustomPropertyFrames
     private readonly Func<Element, ComputedStyle, CssResolutionContext?> _frameFont;
     private readonly Dictionary<Element, CustomPropertyFrame> _frames = new(ReferenceEqualityComparer.Instance);
     private (double Now, int Version) _computedAt = (double.NaN, -1);
+
+    // A missing keyframe takes the underlying value. A keyframe that computes
+    // to the guaranteed-invalid value instead masks the underlying value.
+    private static readonly CssCustomPropertyValue Invalid = new([new CssTokenValue(new CssToken(CssTokenType.Ident, "initial"))]);
+
+    internal StyleEngine? Cascade { get; set; }
 
     /// <summary>Frames of the custom properties that <paramref name="animations"/> and <paramref name="transitions"/> animate.</summary>
     /// <param name="animations">The document's animations.</param>
@@ -244,6 +251,7 @@ internal sealed class CustomPropertyFrames
     {
         var registrations = staticStyle.Registrations;
         var staticCustom = staticStyle.CustomProperties;
+        var dependents = staticStyle.VarDependents;
 
         // Changed values the element inherits: its value is the parent's.
         Dictionary<string, IReadOnlyList<CssComponentValue>>? changes = null;
@@ -251,17 +259,25 @@ internal sealed class CustomPropertyFrames
         {
             foreach (var name in parentFrame.InheritedChanges)
             {
-                if (staticCustom.TryGetValue(name, out var own) && parentStatic.CustomProperties.TryGetValue(name, out var parentValue)
-                    && ReferenceEquals(own, parentValue) && parentFrame.CustomProperties.TryGetValue(name, out var frameValue))
+                // An absent entry on both elements inherits the parent's first
+                // animated value, unless the child explicitly invalidated it.
+                staticCustom.TryGetValue(name, out var own);
+                parentStatic.CustomProperties.TryGetValue(name, out var parentValue);
+                if (!ReferenceEquals(own, parentValue)
+                    || dependents?.DeclaredCustomProperties?.TryGetValue(name, out var declaration) == true
+                        && PropertyRegistry.CssWideKeyword(declaration) is not ("inherit" or "unset"))
                 {
-                    (changes ??= new(StringComparer.Ordinal))[name] = frameValue;
+                    continue;
                 }
+
+                (changes ??= new(StringComparer.Ordinal))[name] = parentFrame.CustomProperties.TryGetValue(name, out var frameValue)
+                    ? frameValue
+                    : Invalid.Tokens;
             }
         }
 
         var inheritedMap = parentFrame?.CustomProperties ?? parentStatic?.CustomProperties ?? EmptyCustomProperties;
         var animated = SampleOwn(element, staticStyle, inheritedMap);
-        var dependents = staticStyle.VarDependents;
 
         Dictionary<PropertyId, CssValue>? values = null;
         if (parentFrame is not null && dependents is not null)
@@ -280,6 +296,7 @@ internal sealed class CustomPropertyFrames
             return null;
         }
 
+        var identifiers = ArbitrarySubstitution.IdentifierContext.ForAnimation(Cascade, staticStyle, staticStyle.LengthContext, inheritedMap);
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> custom;
         IEnumerable<string> candidates;
         if (dependents?.DeclaredCustomProperties is { } declared && (animated is not null || ReadsAny(declared, changes)))
@@ -294,7 +311,7 @@ internal sealed class CustomPropertyFrames
                 }
             }
 
-            custom = CustomPropertyCascade.Compute(inheritedMap, redeclared, registrations, element);
+            custom = CustomPropertyCascade.Compute(inheritedMap, redeclared, registrations, element, identifiers);
             custom = CustomPropertyCascade.ComputeRegistered(custom, inheritedMap, registrations, staticStyle.LengthContext, element.OwnerDocument?.BaseUrl);
             candidates = Union(declared.Keys, changes?.Keys, animated?.Keys);
         }
@@ -309,7 +326,9 @@ internal sealed class CustomPropertyFrames
                 }
             }
 
-            custom = merged.Count == 0 ? staticCustom : CustomPropertyMap.Create(staticCustom, merged);
+            // Typed values already computed for interpolation. Resolve the
+            // discrete references together, including cycles across tracks.
+            custom = CustomPropertyCascade.Compute(staticCustom, merged, ComputedStyle.NoRegistrations, element, identifiers);
             candidates = merged.Keys;
         }
 
@@ -333,6 +352,7 @@ internal sealed class CustomPropertyFrames
 
         if (changed is not null && dependents is not null)
         {
+            IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>>? untainted = null;
             foreach (var dependent in dependents.Properties)
             {
                 if (VarReferences.ReadsAny(dependent.References, changed))
@@ -340,7 +360,12 @@ internal sealed class CustomPropertyFrames
                     var parentValue = parentFrame is not null && parentFrame.Values.TryGetValue(dependent.Property, out var fromFrame)
                         ? fromFrame
                         : parentStatic?.Get(dependent.Property);
-                    (values ??= [])[dependent.Property] = StyleEngine.ComputeFrameValue(dependent, custom, element, staticStyle, staticStyle.LengthContext, parentValue);
+                    // CSS Variables 1 §3. Animation and transition controls
+                    // use var() fallbacks for directly or indirectly animated values.
+                    var inputs = dependent.Property is >= PropertyId.TransitionProperty and <= PropertyId.AnimationRangeEnd
+                        ? untainted ??= WithoutAnimatedValues(custom, changed)
+                        : custom;
+                    (values ??= [])[dependent.Property] = StyleEngine.ComputeFrameValue(dependent, inputs, element, staticStyle, staticStyle.LengthContext, parentValue, identifiers);
                 }
             }
         }
@@ -357,6 +382,21 @@ internal sealed class CustomPropertyFrames
             (IReadOnlyDictionary<PropertyId, CssValue>?)values ?? EmptyValues);
     }
 
+    private static Dictionary<string, IReadOnlyList<CssComponentValue>> WithoutAnimatedValues(
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> custom, HashSet<string> changed)
+    {
+        var untainted = new Dictionary<string, IReadOnlyList<CssComponentValue>>(custom.Count, StringComparer.Ordinal);
+        foreach (var (name, value) in custom)
+        {
+            if (!changed.Contains(name))
+            {
+                untainted[name] = value;
+            }
+        }
+
+        return untainted;
+    }
+
     /// <summary>The value of <paramref name="key"/> that the effects through
     /// <paramref name="last"/> give <paramref name="element"/>, computed as a
     /// frame computes it; null when the element has no style or no effect
@@ -370,8 +410,9 @@ internal sealed class CustomPropertyFrames
 
         var parent = FlatTree.InheritanceParent(element);
         var inherited = (parent is null ? null : _staticStyle(parent))?.CustomProperties ?? EmptyCustomProperties;
-        var resolver = new CustomKeyframeResolver(element, staticStyle, inherited, key.Name, _frameFont(element, staticStyle) ?? staticStyle.LengthContext);
-        return Tokens(_animations.Document.SampleThrough(last, element, key, resolver.Underlying(), resolver.Resolve));
+        var resolver = new CustomKeyframeResolver(element, staticStyle, inherited, key.Name, _frameFont(element, staticStyle) ?? staticStyle.LengthContext, Cascade);
+        var value = _animations.Document.SampleThrough(last, element, key, resolver.Underlying(), resolver.Resolve);
+        return ReferenceEquals(value, Invalid) ? null : Tokens(value);
     }
 
     // The element's animated and transitioning custom properties; a
@@ -393,7 +434,7 @@ internal sealed class CustomPropertyFrames
             // Keyframe values compute against the font the frame animates
             // (CSS Values 4 §6.1.1), before they interpolate.
             context ??= _frameFont(element, staticStyle) ?? staticStyle.LengthContext;
-            var resolver = new CustomKeyframeResolver(element, staticStyle, inheritedMap, custom.Name, context);
+            var resolver = new CustomKeyframeResolver(element, staticStyle, inheritedMap, custom.Name, context, Cascade, deferDiscrete: true);
             var underlying = resolver.Underlying();
             var value = underlying is null
                 ? _animations.GetEffective(element, key, resolver.Resolve)
@@ -485,19 +526,25 @@ internal sealed class CustomPropertyFrames
         private readonly string _name;
         private readonly CssResolutionContext _context;
         private readonly CustomPropertyRegistration? _registration;
+        private readonly StyleEngine? _cascade;
+        private readonly bool _deferDiscrete;
 
         public CustomKeyframeResolver(
             Element element,
             ComputedStyle style,
             IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited,
             string name,
-            CssResolutionContext context)
+            CssResolutionContext context,
+            StyleEngine? cascade,
+            bool deferDiscrete = false)
         {
             _element = element;
             _style = style;
             _inherited = inherited;
             _name = name;
             _context = context;
+            _cascade = cascade;
+            _deferDiscrete = deferDiscrete;
             style.Registrations.TryGetValue(name, out _registration);
             Resolve = ResolveValue;
         }
@@ -512,10 +559,13 @@ internal sealed class CustomPropertyFrames
                 return null;
             }
 
-            return _registration is { Syntax.IsUniversal: false } registration
+            return ComputedValue(value);
+        }
+
+        private CssValue ComputedValue(IReadOnlyList<CssComponentValue> value)
+            => _registration is { Syntax.IsUniversal: false } registration
                 ? Typed.GetValue(value, v => new RegisteredPropertyValue(v, registration.Syntax))
                 : new CssCustomPropertyValue(value);
-        }
 
         // The underlying value's list is the same object every frame, so its typed form is too.
         private static readonly ConditionalWeakTable<IReadOnlyList<CssComponentValue>, RegisteredPropertyValue> Typed = new();
@@ -529,8 +579,32 @@ internal sealed class CustomPropertyFrames
 
             var context = _context;
             var tokens = keyframe.Tokens;
+            var wide = PropertyRegistry.CssWideKeyword(tokens);
+            if (wide == "revert" && _cascade is not null)
+            {
+                tokens = _cascade.RevertCustomAnimationOrigin(_element, _name);
+                wide = PropertyRegistry.CssWideKeyword(tokens);
+            }
+            if (wide is { } keyword)
+            {
+                if (keyword is "revert-layer" or "revert-rule")
+                {
+                    return Underlying() ?? Invalid;
+                }
+                var resolved = CustomPropertyCascade.ResolveKeyword(keyword, _name, _registration, _inherited);
+                return resolved is null ? Invalid : ComputedValue(resolved);
+            }
+            if (_deferDiscrete && _registration is null)
+            {
+                return ReferenceEquals(tokens, keyframe.Tokens) ? value : new CssCustomPropertyValue(tokens);
+            }
             var substitutes = CssValueParser.ContainsSubstitutionFunction(tokens);
-            if (!substitutes && Computed.TryGetValue(value, out var cached) && cached.Context.Equals(context)
+            if (!substitutes && _registration is { Syntax.IsUniversal: false })
+            {
+                tokens = TreeCounting.BindTokens(CssRandom.Index(tokens, _name), _element);
+            }
+            var cacheable = !substitutes && ReferenceEquals(tokens, keyframe.Tokens);
+            if (cacheable && Computed.TryGetValue(value, out var cached) && cached.Context.Equals(context)
                 && ReferenceEquals(cached.Registration, _registration))
             {
                 return cached.Value;
@@ -539,7 +613,8 @@ internal sealed class CustomPropertyFrames
             if (substitutes)
             {
                 if (CustomPropertyCascade.ResolveAnimated(
-                    _name, tokens, _style.CustomProperties, _style.VarDependents?.DeclaredCustomProperties, _inherited, _style.Registrations, _element) is not { } resolved)
+                    _name, tokens, _style.CustomProperties, _style.VarDependents?.DeclaredCustomProperties, _inherited, _style.Registrations, _element,
+                    ArbitrarySubstitution.IdentifierContext.ForAnimation(_cascade, _style, context, _inherited)) is not { } resolved)
                 {
                     return null;
                 }
@@ -550,7 +625,7 @@ internal sealed class CustomPropertyFrames
             CssValue? computed;
             if (_registration is not { Syntax.IsUniversal: false } registration)
             {
-                computed = substitutes ? new CssCustomPropertyValue(tokens) : value;
+                computed = ReferenceEquals(tokens, keyframe.Tokens) ? value : new CssCustomPropertyValue(tokens);
             }
             else if (!registration.Syntax.Matches(tokens))
             {
@@ -561,7 +636,7 @@ internal sealed class CustomPropertyFrames
                 computed = new RegisteredPropertyValue(registration.Syntax.Compute(tokens, context, _element.OwnerDocument?.BaseUrl), registration.Syntax);
             }
 
-            if (!substitutes)
+            if (cacheable)
             {
                 Computed.AddOrUpdate(value, new ComputedKeyframe(context, _registration, computed));
             }

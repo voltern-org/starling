@@ -256,23 +256,24 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
         Define(name, e => JsValue.Number(ReflectedAttributes.GetMeter(e, name)),
             (e, v) => Write(e, name, Format(ToDouble(v))));
 
-    // HTML §4.8.4.3, §4.10.5.1.20: the rendered size. An image input that is not
-    // rendered gives 0.
+    // HTML §4.8.4.3, §4.10.5.1.20. The rendered size excludes border
+    // and padding. Without a box, each dimension falls back independently.
     public void RenderedDimension(string name, string attr) =>
         Define(name,
             e =>
             {
-                bool image = e.LocalName == "img"
-                    || Ascii.EqualsIgnoreCase(e.GetAttribute("type") ?? "", "image");
-                if (!image || WindowBinding.LayoutHostForRealm(realm) is not { } host
-                    || !host.TryGetOffsetMetrics(e, out var metrics))
+                if (!HtmlImageElements.IsImage(e) && !HtmlImageElements.IsImageButton(e))
                 {
-                    // An image that is not rendered gives its natural size.
-                    return JsValue.Number(!HtmlImageElements.IsImage(e) ? 0
-                        : name == "width" ? HtmlImageElements.NaturalWidth(e) : HtmlImageElements.NaturalHeight(e));
+                    return JsValue.Number(0);
                 }
 
-                return JsValue.Number(Math.Truncate(name == "width" ? metrics.ClientWidth : metrics.ClientHeight));
+                if (WindowBinding.LayoutHostForRealm(realm) is { } host && host.TryGetBoxSizes(e, out var size))
+                {
+                    return JsValue.Number(Math.Truncate(name == "width" ? size.ContentWidth : size.ContentHeight));
+                }
+
+                var natural = name == "width" ? HtmlImageElements.NaturalWidth(e) : HtmlImageElements.NaturalHeight(e);
+                return JsValue.Number(ReflectedAttributes.GetNonNegativeLong(e, attr, natural));
             },
             (e, v) => Translating(() => ReflectedAttributes.SetUnsignedLong(e, attr, (uint)ToLong(v), 0)));
 
@@ -280,10 +281,10 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
         Define(name, e => JsValue.String(ReflectedAttributes.GetAutocomplete(e)), (e, v) => Write(e, attr, ToDomString(v)));
 
     public void OptionLabel(string name, string attr) =>
-        Define(name, e => JsValue.String(e.GetAttribute(attr) ?? HtmlFormControls.OptionText(e)), (e, v) => Write(e, attr, ToDomString(v)));
+        Define(name, e => JsValue.String(e.GetAttributeNS(null, attr) ?? HtmlFormControls.OptionText(e)), (e, v) => Write(e, attr, ToDomString(v)));
 
     public void OptionValue(string name, string attr) =>
-        Define(name, e => JsValue.String(e.GetAttribute(attr) ?? HtmlFormControls.OptionText(e)), (e, v) => Write(e, attr, ToDomString(v)));
+        Define(name, e => JsValue.String(e.GetAttributeNS(null, attr) ?? HtmlFormControls.OptionText(e)), (e, v) => Write(e, attr, ToDomString(v)));
 
     // HTML §3.2.7: script reads and writes the [[CryptographicNonce]] slot. The
     // content attribute does not change.
@@ -366,7 +367,16 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
 
     public void UnsignedLong(string name, string attr, double defaultValue, double min = 0, double max = int.MaxValue) =>
         Define(name, e => JsValue.Number(ReflectedAttributes.GetUnsignedLong(e, attr, defaultValue, min, max)),
-            (e, v) => Translating(() => ReflectedAttributes.SetUnsignedLong(e, attr, (uint)ToLong(v), defaultValue)));
+            (e, v) => Translating(() =>
+            {
+                var number = (uint)ToLong(v);
+                if (e.LocalName == "canvas" && CanvasElements.ContextOf(e) is { IsPlaceholder: true })
+                {
+                    throw DomException.Create("InvalidStateError", "An OffscreenCanvas controls this canvas's dimensions.");
+                }
+
+                ReflectedAttributes.SetUnsignedLong(e, attr, number, defaultValue);
+            }));
 
     public void PositiveUnsignedLong(string name, string attr, double defaultValue, bool fallback) =>
         Define(name, e => JsValue.Number(ReflectedAttributes.GetPositiveUnsignedLong(e, attr, defaultValue)),

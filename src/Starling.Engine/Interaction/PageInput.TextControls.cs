@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
 using Starling.Dom.Editing;
-using Starling.Layout.Box;
 
 namespace Starling.Engine;
 
@@ -36,22 +35,6 @@ public sealed partial class PageInput
         }
     }
 
-    // A control that scrolls only its text, such as an input, scrolls it as the frame paints, from the
-    // same geometry.
     private void RevealTextControlCaret(Element control)
-    {
-        if (FindTextControl(control) is not { ScrollsAsBox: true } geometry)
-        {
-            return;
-        }
-
-        var collapsed = control.SelectionStart == control.SelectionEnd;
-        var focus = control.SelectionDirection == "backward" ? control.SelectionStart : control.SelectionEnd;
-        var affinity = collapsed ? HtmlFormControls.SelectionAffinity(control) : CaretAffinity.Downstream;
-        var (x, y) = geometry.ScrollToShow(focus, affinity, TextControlLayout.CaretWidth);
-        if ((x, y) != geometry.Scroll)
-        {
-            _page().ScrollState.Write(control, x, y);
-        }
-    }
+        => FindTextControl(control)?.RevealCaret();
 }

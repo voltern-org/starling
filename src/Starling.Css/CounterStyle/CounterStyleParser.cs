@@ -1,20 +1,13 @@
+using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
+using Starling.Css.Values;
 
 namespace Starling.Css.CounterStyle;
 
-/// <summary>
-/// Extracts <see cref="CounterStyleRule"/> values from parsed stylesheets. The
-/// CSS parser recognises <c>@counter-style</c> as an at-rule with a declaration
-/// list (see <see cref="Parser.CssParser"/>); this turns those descriptors into
-/// a strongly-typed model the <see cref="CounterStyleResolver"/> samples.
-/// </summary>
-/// <remarks>
-/// Fail-soft (CSS Counter Styles 3 §3): a rule with no name is skipped. A bad
-/// descriptor value is ignored and the descriptor keeps its initial value. The
-/// reserved names <c>decimal</c>/<c>disc</c> can't be overridden, but we accept
-/// any other name verbatim.
-/// </remarks>
+/// <summary>Builds counter style definitions from the valid descriptors in
+/// each rule (CSS Counter Styles 3 §3). A rule missing the symbols its
+/// system requires remains in CSSOM but defines no counter style.</summary>
 public static class CounterStyleParser
 {
     public static IEnumerable<CounterStyleRule> ParseAll(StyleSheet sheet)
@@ -22,11 +15,9 @@ public static class CounterStyleParser
         ArgumentNullException.ThrowIfNull(sheet);
         foreach (var rule in sheet.Rules)
         {
-            if (rule is AtRule atRule &&
-                string.Equals(atRule.Name, "counter-style", StringComparison.OrdinalIgnoreCase) &&
-                TryParse(atRule, out var counterStyle))
+            if (rule is AtRule atRule && TryParse(atRule, out var style))
             {
-                yield return counterStyle!;
+                yield return style!;
             }
         }
     }
@@ -35,364 +26,157 @@ public static class CounterStyleParser
     {
         ArgumentNullException.ThrowIfNull(rule);
         counterStyle = null;
-        if (!string.Equals(rule.Name, "counter-style", StringComparison.OrdinalIgnoreCase))
+        if (!rule.HasBlock || !rule.Name.Equals("counter-style", StringComparison.OrdinalIgnoreCase)
+            || CounterStyleSyntax.DefinitionName(rule.Prelude) is not { } name)
         {
             return false;
         }
 
-        var name = ExtractName(rule.Prelude);
-        if (string.IsNullOrEmpty(name))
+        var declarations = Descriptors(rule);
+        if (!DefinesStyle(declarations))
         {
             return false;
         }
 
-        var system = CounterSystem.Symbolic;
-        var fixedFirst = 1;
-        string? extendsName = null;
-        List<string> symbols = [];
-        List<AdditiveSymbol> additive = [];
-        var negPrefix = "-";
-        var negSuffix = "";
-        var prefix = "";
-        // §3.3: the suffix initial value is ". " (full stop + space).
-        var suffix = ". ";
-        int? rangeLow = null;
-        int? rangeHigh = null;
-        var hasRange = false;
-        IReadOnlyList<(int? Low, int? High)> rangeSegments = [];
-        var padLength = 0;
-        var padSymbol = "";
-        string? fallback = null;
-
-        foreach (var decl in rule.Declarations)
+        var result = new CounterStyleRule { Name = name };
+        Dictionary<(string Descriptor, int Index), CssValue>? images = null;
+        foreach (var declaration in declarations)
         {
-            switch (decl.Name.ToLowerInvariant())
+            var parts = declaration.Value;
+            for (var i = 0; i < parts.Count; i++)
+            {
+                if (parts[i] is CssTokenValue { Token.Type: CssTokenType.Url }
+                    || parts[i] is CssFunction function && !CssValueParser.IsMathFunction(function.Name.ToLowerInvariant()))
+                {
+                    var slot = declaration.Name switch { "additive-symbols" => i / 3, "pad" => 0, _ => i };
+                    var image = CssValueParser.ParseComponentValue(parts[i]);
+                    (images ??= [])[(declaration.Name, slot)] = ComputedUrls.Resolve(image, null, declaration.BaseUrl);
+                }
+            }
+            switch (declaration.Name)
             {
                 case "system":
-                    (system, fixedFirst, extendsName) = ParseSystem(decl.Value, system, fixedFirst);
+                    result = result with
+                    {
+                        System = SystemOf(Text(parts[0])),
+                        FixedFirstValue = parts.Count == 2 ? CounterStyleSyntax.Integer(parts[1]) ?? 1 : 1,
+                        ExtendsName = Text(parts[0]) == "extends" ? Text(parts[1]) : null,
+                    };
                     break;
                 case "symbols":
-                    symbols = ParseSymbols(decl.Value);
+                    result = result with { Symbols = [.. parts.Select(Text)] };
                     break;
                 case "additive-symbols":
-                    additive = ParseAdditiveSymbols(decl.Value);
+                    var terms = new List<AdditiveSymbol>();
+                    for (var i = 0; i < parts.Count; i += 3)
+                    {
+                        terms.Add(new AdditiveSymbol(CounterStyleSyntax.Integer(parts[i])!.Value, Text(parts[i + 1])));
+                    }
+                    result = result with { AdditiveSymbols = terms };
                     break;
                 case "negative":
-                    (negPrefix, negSuffix) = ParseNegative(decl.Value, negPrefix, negSuffix);
+                    result = result with { NegativePrefix = Text(parts[0]), NegativeSuffix = parts.Count == 2 ? Text(parts[1]) : "" };
                     break;
                 case "prefix":
-                    prefix = ParseSingleSymbol(decl.Value) ?? prefix;
+                    result = result with { Prefix = Text(parts[0]) };
                     break;
                 case "suffix":
-                    suffix = ParseSingleSymbol(decl.Value) ?? suffix;
+                    result = result with { Suffix = Text(parts[0]) };
                     break;
                 case "range":
-                    (rangeLow, rangeHigh, hasRange, rangeSegments) = ParseRange(decl.Value);
+                    var segments = new List<(int? Low, int? High)>();
+                    for (var i = 0; i + 1 < parts.Count; i += 3)
+                    {
+                        segments.Add((CounterStyleSyntax.Integer(parts[i]), CounterStyleSyntax.Integer(parts[i + 1])));
+                    }
+                    result = result with
+                    {
+                        RangeLow = segments.Count == 1 ? segments[0].Low : null,
+                        RangeHigh = segments.Count == 1 ? segments[0].High : null,
+                        HasExplicitRange = segments.Count != 0,
+                        HasRangeDescriptor = true,
+                        RangeSegments = segments,
+                    };
                     break;
                 case "pad":
-                    (padLength, padSymbol) = ParsePad(decl.Value, padLength, padSymbol);
+                    result = result with { PadLength = CounterStyleSyntax.Integer(parts[0])!.Value, PadSymbol = Text(parts[1]) };
                     break;
                 case "fallback":
-                    fallback = ParseIdent(decl.Value) ?? fallback;
+                    result = result with { Fallback = Text(parts[0]) };
                     break;
             }
         }
 
-        if (system == CounterSystem.Extends && (symbols.Count > 0 || additive.Count > 0))
-        {
-            return false;
-        }
-
-        counterStyle = new CounterStyleRule
-        {
-            Name = name,
-            System = system,
-            FixedFirstValue = fixedFirst,
-            ExtendsName = extendsName,
-            Symbols = symbols,
-            AdditiveSymbols = additive,
-            NegativePrefix = negPrefix,
-            NegativeSuffix = negSuffix,
-            Prefix = prefix,
-            Suffix = suffix,
-            RangeLow = rangeLow,
-            RangeHigh = rangeHigh,
-            HasExplicitRange = hasRange,
-            RangeSegments = rangeSegments,
-            PadLength = padLength,
-            PadSymbol = padSymbol,
-        };
-        if (fallback is not null)
-        {
-            counterStyle = counterStyle with { Fallback = fallback };
-        }
-
+        counterStyle = images is null ? result : result with { Images = images };
         return true;
     }
 
-    private static string ExtractName(IReadOnlyList<CssComponentValue> prelude)
+    internal static List<CssDeclaration> Descriptors(AtRule source)
     {
-        foreach (var component in prelude)
+        var descriptors = new List<CssDeclaration>();
+        foreach (var declaration in source.Declarations)
         {
-            if (component is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } })
+            if (CounterStyleSyntax.Normalize(declaration) is { } valid)
             {
-                return ident.ToLowerInvariant();
+                Replace(descriptors, valid);
             }
         }
-        return string.Empty;
+        return descriptors;
     }
 
-    private static (CounterSystem System, int FixedFirst, string? Extends) ParseSystem(
-        IReadOnlyList<CssComponentValue> value, CounterSystem current, int fixedFirst)
+    internal static void Replace(List<CssDeclaration> descriptors, CssDeclaration valid)
     {
-        // system: cyclic | numeric | alphabetic | symbolic | additive
-        //       | [fixed <integer>?] | [extends <counter-style-name>]
-        string? keyword = null;
-        int? firstValue = null;
-        string? extends = null;
-        var sawExtendsKeyword = false;
-        foreach (var v in value)
+        for (var i = 0; i < descriptors.Count; i++)
         {
-            if (v is not CssTokenValue token)
+            if (descriptors[i].Name == valid.Name)
             {
-                continue;
+                descriptors[i] = valid;
+                return;
             }
+        }
+        descriptors.Add(valid);
+    }
 
-            switch (token.Token.Type)
+    internal static bool DefinesStyle(List<CssDeclaration> descriptors)
+    {
+        var system = CounterSystem.Symbolic;
+        var symbols = 0;
+        var additive = false;
+        foreach (var declaration in descriptors)
+        {
+            switch (declaration.Name)
             {
-                case CssTokenType.Ident:
-                    if (sawExtendsKeyword)
-                    {
-                        extends ??= token.Token.Value.ToLowerInvariant();
-                    }
-                    else if (token.Token.Value.Equals("extends", StringComparison.OrdinalIgnoreCase))
-                    {
-                        sawExtendsKeyword = true;
-                    }
-                    else
-                    {
-                        keyword ??= token.Token.Value.ToLowerInvariant();
-                    }
-
+                case "system":
+                    system = SystemOf(Text(declaration.Value[0]));
                     break;
-                case CssTokenType.Number when token.Token.IsInteger:
-                    firstValue ??= (int)token.Token.Number;
+                case "symbols":
+                    symbols = declaration.Value.Count;
+                    break;
+                case "additive-symbols":
+                    additive = true;
                     break;
             }
         }
-
-        if (sawExtendsKeyword)
+        return system switch
         {
-            return (CounterSystem.Extends, fixedFirst, extends);
-        }
-
-        return keyword switch
-        {
-            "cyclic" => (CounterSystem.Cyclic, fixedFirst, null),
-            "fixed" => (CounterSystem.Fixed, firstValue ?? 1, null),
-            "symbolic" => (CounterSystem.Symbolic, fixedFirst, null),
-            "alphabetic" => (CounterSystem.Alphabetic, fixedFirst, null),
-            "numeric" => (CounterSystem.Numeric, fixedFirst, null),
-            "additive" => (CounterSystem.Additive, fixedFirst, null),
-            _ => (current, fixedFirst, null),
+            CounterSystem.Extends => symbols == 0 && !additive,
+            CounterSystem.Numeric or CounterSystem.Alphabetic => symbols >= 2,
+            CounterSystem.Additive => additive,
+            _ => symbols >= 1,
         };
     }
 
-    private static List<string> ParseSymbols(IReadOnlyList<CssComponentValue> value)
+    internal static CounterSystem SystemOf(string name) => name switch
     {
-        // symbols: <symbol>+ where <symbol> is <string> | <image> | <ident>.
-        // We support strings and idents (images are out of scope here).
-        var symbols = new List<string>();
-        foreach (var v in value)
-        {
-            if (v is not CssTokenValue token)
-            {
-                continue;
-            }
+        "cyclic" => CounterSystem.Cyclic,
+        "fixed" => CounterSystem.Fixed,
+        "alphabetic" => CounterSystem.Alphabetic,
+        "numeric" => CounterSystem.Numeric,
+        "additive" => CounterSystem.Additive,
+        "extends" => CounterSystem.Extends,
+        _ => CounterSystem.Symbolic,
+    };
 
-            if (token.Token.Type is CssTokenType.String or CssTokenType.Ident)
-            {
-                symbols.Add(token.Token.Value);
-            }
-        }
-        return symbols;
-    }
-
-    private static List<AdditiveSymbol> ParseAdditiveSymbols(IReadOnlyList<CssComponentValue> value)
-    {
-        // additive-symbols: [<integer> && <symbol>]#  — comma-separated
-        // "weight symbol" pairs. Sort descending by weight per §2.6.
-        var result = new List<AdditiveSymbol>();
-        int? weight = null;
-        string? symbol = null;
-        void Flush()
-        {
-            if (weight is { } w && symbol is { } s)
-            {
-                result.Add(new AdditiveSymbol(w, s));
-            }
-
-            weight = null;
-            symbol = null;
-        }
-        foreach (var v in value)
-        {
-            if (v is not CssTokenValue token)
-            {
-                continue;
-            }
-
-            switch (token.Token.Type)
-            {
-                case CssTokenType.Comma:
-                    Flush();
-                    break;
-                case CssTokenType.Number when token.Token.IsInteger:
-                    weight ??= (int)token.Token.Number;
-                    break;
-                case CssTokenType.String or CssTokenType.Ident:
-                    symbol ??= token.Token.Value;
-                    break;
-            }
-        }
-        Flush();
-        result.Sort((a, b) => b.Weight.CompareTo(a.Weight));
-        return result;
-    }
-
-    private static (string Prefix, string Suffix) ParseNegative(
-        IReadOnlyList<CssComponentValue> value, string curPrefix, string curSuffix)
-    {
-        // negative: <symbol> <symbol>?  — first is prepended, optional second
-        // appended to negative counters (§3.2).
-        var symbols = new List<string>();
-        foreach (var v in value)
-        {
-            if (v is CssTokenValue token &&
-                token.Token.Type is CssTokenType.String or CssTokenType.Ident or CssTokenType.Delim)
-            {
-                symbols.Add(token.Token.Type == CssTokenType.Delim
-                    ? token.Token.Delimiter.ToString()
-                    : token.Token.Value);
-            }
-        }
-        return symbols.Count switch
-        {
-            >= 2 => (symbols[0], symbols[1]),
-            1 => (symbols[0], ""),
-            _ => (curPrefix, curSuffix),
-        };
-    }
-
-    private static string? ParseSingleSymbol(IReadOnlyList<CssComponentValue> value)
-    {
-        foreach (var v in value)
-        {
-            if (v is CssTokenValue token)
-            {
-                if (token.Token.Type is CssTokenType.String or CssTokenType.Ident)
-                {
-                    return token.Token.Value;
-                }
-
-                if (token.Token.Type == CssTokenType.Delim)
-                {
-                    return token.Token.Delimiter.ToString();
-                }
-            }
-        }
-        return null;
-    }
-
-    private static string? ParseIdent(IReadOnlyList<CssComponentValue> value)
-    {
-        foreach (var v in value)
-        {
-            if (v is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } })
-            {
-                return ident.ToLowerInvariant();
-            }
-        }
-        return null;
-    }
-
-    private static (int? Low, int? High, bool HasRange, IReadOnlyList<(int? Low, int? High)> Segments) ParseRange(
-        IReadOnlyList<CssComponentValue> value)
-    {
-        // range: [[<integer> | infinite]{2}]# | auto (§3.4). Comma-separated
-        // segments; each is a [low high] pair. "auto" leaves the range
-        // unbounded. "infinite" maps to null on that side (open-ended).
-        var hasAuto = false;
-        var segments = new List<(int? Low, int? High)>();
-        var bounds = new List<int?>();
-
-        void FlushSegment()
-        {
-            if (bounds.Count >= 2)
-            {
-                segments.Add((bounds[0], bounds[1]));
-            }
-
-            bounds.Clear();
-        }
-
-        foreach (var v in value)
-        {
-            if (v is not CssTokenValue token)
-            {
-                continue;
-            }
-
-            switch (token.Token.Type)
-            {
-                case CssTokenType.Ident when token.Token.Value.Equals("auto", StringComparison.OrdinalIgnoreCase):
-                    hasAuto = true;
-                    break;
-                case CssTokenType.Ident when token.Token.Value.Equals("infinite", StringComparison.OrdinalIgnoreCase):
-                    bounds.Add(null);
-                    break;
-                case CssTokenType.Number when token.Token.IsInteger:
-                    bounds.Add((int)token.Token.Number);
-                    break;
-                case CssTokenType.Comma:
-                    FlushSegment();
-                    break;
-            }
-        }
-        FlushSegment();
-
-        if (hasAuto || segments.Count == 0)
-        {
-            return (null, null, false, []);
-        }
-        // RangeLow/RangeHigh mirror the first segment for callers that only
-        // read the single-pair form.
-        return (segments[0].Low, segments[0].High, true, segments);
-    }
-
-    private static (int Length, string Symbol) ParsePad(
-        IReadOnlyList<CssComponentValue> value, int curLength, string curSymbol)
-    {
-        // pad: <integer [0,∞]> && <symbol> (§3.5).
-        int? length = null;
-        string? symbol = null;
-        foreach (var v in value)
-        {
-            if (v is not CssTokenValue token)
-            {
-                continue;
-            }
-
-            switch (token.Token.Type)
-            {
-                case CssTokenType.Number when token.Token.IsInteger:
-                    length ??= (int)token.Token.Number;
-                    break;
-                case CssTokenType.String or CssTokenType.Ident:
-                    symbol ??= token.Token.Value;
-                    break;
-            }
-        }
-        return (length ?? curLength, symbol ?? curSymbol);
-    }
+    private static string Text(CssComponentValue value)
+        => value is CssTokenValue { Token: { Type: CssTokenType.Ident or CssTokenType.String, Value: var text } } ? text : "\uFFFC";
 }

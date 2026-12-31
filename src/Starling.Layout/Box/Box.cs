@@ -16,6 +16,12 @@ public enum BoxKind : byte
     AnonymousBlock,
 }
 
+// A display: contents origin has no box. Record the generating element
+// directly so an ancestor's pseudo-element cannot claim its descendant's box.
+internal sealed record GeneratedPseudo(Element Origin, Css.Selectors.PseudoElement Kind);
+
+internal sealed record FirstLineFragment(Rect Bounds, ComputedStyle Style);
+
 /// <summary>
 /// A box in the layout tree. Frame is in the parent's content-edge coordinate
 /// space; the painter walks the tree and applies parent translations.
@@ -60,6 +66,10 @@ public abstract class Box
         _ => false,
     };
 
+    // HTML §15.5.1. Widgets stay atomic even with display:inline.
+    internal bool IsFormWidget => Element is { Namespace: Dom.Element.HtmlNamespace,
+        LocalName: "meter" or "progress" or "textarea" or "input" or "button" or "select" };
+
     private bool SupportsLayoutAndPaintContainment(ComputedStyle style)
     {
         if (Kind is BoxKind.Text or BoxKind.AnonymousBlock || (Element is null && GeneratedFor is null))
@@ -73,7 +83,8 @@ public abstract class Box
             "table-row" or "table-row-group" or "table-header-group" or "table-footer-group"
                 or "table-column" or "table-column-group" or "ruby-base" or "ruby-text"
                 or "ruby-base-container" or "ruby-text-container" => false,
-            _ => Kind != BoxKind.Inline || display is "inline-block" or "inline-grid" or "inline-flex" or "inline-table",
+            _ => Kind != BoxKind.Inline || IsFormWidget
+                || display is "inline-block" or "inline-grid" or "inline-grid-lanes" or "inline-flex" or "inline-table",
         };
     }
 
@@ -110,10 +121,16 @@ public abstract class Box
     /// </summary>
     public bool IsInlineSplitPiece { get; internal set; }
 
-    /// <summary>The pseudo-element this box was generated for, or null for an element or anonymous box.</summary>
-    internal Css.Selectors.PseudoElement? GeneratedFor { get; set; }
+    /// <summary>A block hoisted from a split inline keeps its inline alignment parent.</summary>
+    internal bool IsBlockInInline { get; set; }
 
-    internal Inline.FirstLetterRule? FirstLetterRule { get; set; }
+    /// <summary>The pseudo-element this box was generated for, or null for an element or anonymous box.</summary>
+    internal Css.Selectors.PseudoElement? GeneratedFor => Generated?.Kind;
+
+    internal GeneratedPseudo? Generated { get; set; }
+
+    internal Inline.FirstTextRules? FirstTextRules { get; set; }
+    internal FirstLineFragment? FirstLine { get; set; }
 
     /// <summary>
     /// True for a <c>position: fixed</c> box whose containing block is the
@@ -134,6 +151,8 @@ public abstract class Box
 
     private bool _outOfFlow;
     private Box? _outOfFlowContainingBlock;
+    internal Position.AnchorLayoutStyle? AnchorLayout { get; set; }
+    internal bool HiddenByAnchor { get; set; }
 
     /// <summary>Records the positioning pass's containing block for an
     /// out-of-flow box, or clears it with <paramref name="outOfFlow"/> false.</summary>
@@ -141,6 +160,8 @@ public abstract class Box
     {
         _outOfFlow = outOfFlow;
         _outOfFlowContainingBlock = outOfFlow ? containingBlock : null;
+        AnchorLayout = null;
+        HiddenByAnchor = false;
     }
 
     public Edges Margin { get; internal set; }
@@ -157,6 +178,7 @@ public abstract class Box
     /// </summary>
     internal double StaticX;
     internal double StaticY;
+    internal double StaticLineSize;
     internal bool StaticFromRight { get; private set; }
     internal bool StaticFromBottom { get; private set; }
 
@@ -169,12 +191,18 @@ public abstract class Box
     }
 
     internal Grid.GridLayout.PositioningTracks? GridPositioningTracks;
+    internal Flex.FlexLineEdge FlexLine;
 
     // Distance from the top or left border. Non-atomic inline descendants share
     // the enclosing block's content coordinates with their text fragments.
     internal double? TextBaseline(bool last, bool horizontalAxis)
     {
         var origin = horizontalAxis ? Border.Left + Padding.Left : Border.Top + Padding.Top;
+        if (Kind != BoxKind.AnonymousBlock && Block.BlockLayout.IsFlexContainer(Style))
+        {
+            return origin + Flex.FlexLayout.ContainerBaseline(this, last, horizontalAxis);
+        }
+
         for (var i = 0; i < Children.Count; i++)
         {
             var child = Children[last ? Children.Count - 1 - i : i];
@@ -192,10 +220,25 @@ public abstract class Box
                 continue;
             }
 
-            if (!Block.BlockLayout.IsOutOfFlow(child.Style) && child.TextBaseline(last, horizontalAxis) is { } baseline)
+            if (Block.BlockLayout.IsOutOfFlow(child.Style)
+                || child.Style?.Get(PropertyId.Display) is CssKeyword { Name: "ruby-text" or "ruby-text-container" })
+            {
+                continue;
+            }
+
+            // An atomic inline contributes the baseline of its line, including
+            // its bottom margin when it has no in-flow line box (CSS 2 §10.8.1).
+            var atomic = child is InlineBox { Metrics: null }
+                || child is ImageBox && child.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" or "inline-block" };
+            if (child.TextBaseline(atomic || last, horizontalAxis) is { } baseline)
             {
                 var offset = horizontalAxis ? child.Frame.X : child.Frame.Y;
                 return origin + (child is InlineBox { Metrics: not null } ? 0 : offset) + baseline;
+            }
+
+            if (atomic)
+            {
+                return origin + (horizontalAxis ? child.Frame.X + child.Frame.Width / 2 : child.Frame.Bottom + child.Margin.Bottom);
             }
         }
 
@@ -287,9 +330,16 @@ public abstract class Box
     /// <summary>The height of the lines a textarea's value or placeholder takes, from its last layout.</summary>
     internal double? TextControlHeight;
 
-    /// <summary>The laid-out value of a <c>&lt;textarea&gt;</c>, or null for other boxes and
+    /// <summary>The laid-out value of a text control, or null for other boxes and
     /// before layout.</summary>
     public TextControlLayout? TextControl { get; internal set; }
+
+    // A single-line input clips its own CSS box, but scrolls the editing area at the content edge.
+    internal bool ScrollsInput => Element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input
+        && (TextControl is not null || HtmlFormControls.IsTextControl(input));
+
+    internal bool VerticalInput => Style?.Get(PropertyId.WritingMode) is CssKeyword
+        { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" };
 
     /// <summary>
     /// The constraint space and consumed height of this box's last
@@ -395,6 +445,12 @@ public abstract class Box
 
 public sealed class BlockBox : Box
 {
+    // The script, frame and static roots can share a single scroll store.
+    // Each root remembers the offsets used to lay out its anchored boxes.
+    internal int? AnchorLayoutVersion { get; set; }
+    internal bool NeedsAnchorLayout(Scroll.ScrollStateStore? scroll)
+        => AnchorLayoutVersion is { } version && scroll?.OffsetVersion != version;
+
     public BlockBox(ComputedStyle? style, Element? element)
         : base(BoxKind.BlockContainer, style, element) { }
 
@@ -469,12 +525,14 @@ public sealed class TextBox : Box
     /// <summary>The DOM text node this run renders, or null for generated text
     /// such as markers, pseudo-element content and form-control labels.</summary>
     public Starling.Dom.Text? TextNode { get; init; }
+    internal TransformMode TransformContext { get; set; }
 
     /// <summary>The fragments styled by ::first-letter within this DOM text run.</summary>
     public (int Start, int End, ComputedStyle Style)? FirstLetter { get; internal set; }
 
     internal Range FirstLetterSource { get; set; }
     internal int FirstLineFragments { get; set; }
+    internal ComputedStyle? FirstLineStyle { get; set; }
 
     /// <summary>Returns null if no formatted line or letter changes the text transform.</summary>
     public string? GetPseudoTransformedText(StyleEngine styles) => Inline.InlineLayout.PseudoTransformedText(this, styles);
@@ -495,6 +553,10 @@ public sealed class TextBox : Box
 
     /// <inheritdoc cref="ContentAreaAscent"/>
     public double ContentAreaHeight { get; internal set; }
+
+    /// <summary>Baseline in the base em box of an upright run. Extra
+    /// space for annotations is outside this box.</summary>
+    internal double UprightAscent { get; set; }
 }
 
 /// <summary>
@@ -527,6 +589,9 @@ public sealed class ImageBox : Box
     /// <summary>The picture to paint, or null when the box paints only its background and border.</summary>
     public ImageSource? Source { get; }
 
+    /// <summary>The selected CSS content image, including a generated image with no decoded source.</summary>
+    public BackgroundImage? ContentImage { get; internal init; }
+
     /// <summary>What <see cref="IntrinsicWidth"/> and <see cref="IntrinsicHeight"/> mean for sizing.</summary>
     public NaturalDimensions Natural { get; }
 }
@@ -553,6 +618,8 @@ public enum NaturalDimensions
     None,
 }
 
+internal enum VerticalForm : byte { Sideways, Upright, Combined }
+
 /// <summary>
 /// A single line-aligned fragment of text emitted by the inline formatting
 /// context. <see cref="X"/> / <see cref="Y"/> are in the enclosing block's
@@ -570,7 +637,13 @@ public readonly record struct TextFragment(
     Text.ShapedRun? Shaped = null)
 {
     public bool Sideways { get; init; }
+    internal bool Counterclockwise { get; init; }
+    internal VerticalForm Form { get; init; }
+    internal Inline.InlineLayout.EmphasisMark? Emphasis { get; init; }
     internal int ColumnIndex { get; init; }
+    internal int VisualOrder { get; init; }
+    internal double LeadingAutospace { get; init; }
+    internal double HangingEnd { get; init; }
 }
 
 /// <summary>The border box and slice position of a block continuation.</summary>

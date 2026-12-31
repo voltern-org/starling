@@ -3,7 +3,11 @@
 namespace Starling.Css.Values;
 
 /// <summary>One counter name with its integer from <c>counter-reset</c>, <c>counter-increment</c> or <c>counter-set</c>.</summary>
-public readonly record struct CounterChange(string Name, int Value);
+public readonly record struct CounterChange(string Name, int Value)
+{
+    public bool IsReversed { get; init; }
+    public bool AutomaticStart { get; init; }
+}
 
 /// <summary>
 /// CSS Lists 3 §4.1: the <c>[ &lt;counter-name&gt; &lt;integer&gt;? ]+ | none</c>
@@ -12,6 +16,82 @@ public readonly record struct CounterChange(string Name, int Value);
 /// </summary>
 public static class CssCounters
 {
+    // All ordinary counter names serialize with an integer. A missing
+    // integer on a reversed counter instead requests a layout-time start.
+    internal static CssValue? Specified(IReadOnlyList<CssValue> parts, string property)
+    {
+        if (parts is [CssKeyword { Name: "none" } none])
+        {
+            return none;
+        }
+        var pairs = new List<CssValue>(parts.Count);
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var name = Name(parts[i], out var reversed);
+            if (name is null || reversed && property != "counter-reset")
+            {
+                return null;
+            }
+            pairs.Add(parts[i]);
+            if (i + 1 < parts.Count && parts[i + 1] is CssNumber number)
+            {
+                if (!double.IsInteger(number.Value))
+                {
+                    return null;
+                }
+                pairs.Add(AsInteger(number));
+                i++;
+            }
+            else if (i + 1 < parts.Count && parts[i + 1] is CssCalc { Expression.Type: NumericType.Number } calculation)
+            {
+                pairs.Add(calculation);
+                i++;
+            }
+            else if (!reversed)
+            {
+                pairs.Add(new CssNumber(property == "counter-increment" ? 1 : 0));
+            }
+        }
+        return pairs.Count switch { 0 => null, 1 => pairs[0], _ => new CssValueList(pairs) };
+    }
+
+    internal static CssValue Computed(CssValue value)
+    {
+        if (value is not CssValueList list)
+        {
+            return value;
+        }
+        CssValue[]? changed = null;
+        for (var i = 0; i < list.Values.Count; i++)
+        {
+            if (list.Values[i] is CssNumber number && AsInteger(number) is var integer && !ReferenceEquals(number, integer))
+            {
+                (changed ??= [.. list.Values])[i] = integer;
+            }
+        }
+        return changed is null ? value : new CssValueList(changed);
+    }
+
+    private static CssNumber AsInteger(CssNumber number)
+    {
+        var value = Math.Clamp(number.Value, int.MinValue, int.MaxValue);
+        var floor = Math.Floor(value);
+        var rounded = value - floor < 0.5 ? floor : Math.Ceiling(value);
+        return rounded == number.Value ? number : new CssNumber(rounded);
+    }
+
+    private static string? Name(CssValue part, out bool reversed)
+    {
+        reversed = part is CssFunctionValue { Name: "reversed" };
+        var name = part switch
+        {
+            CssKeyword keyword => keyword.Ident,
+            CssFunctionValue { Name: "reversed", Arguments: [CssKeyword keyword] } => keyword.Ident,
+            _ => null,
+        };
+        return name is not null && IsCounterName(name) ? name : null;
+    }
+
     /// <summary>
     /// Reads <paramref name="value"/> into its counter changes, giving a name
     /// without an integer <paramref name="defaultValue"/>. <c>none</c> reads as
@@ -29,24 +109,26 @@ public static class CssCounters
         var result = new List<CounterChange>();
         for (var i = 0; i < parts.Count; i++)
         {
-            if (parts[i] is not CssKeyword { Name: var name } || !IsCounterName(name))
+            if (Name(parts[i], out var reversed) is not { } name)
             {
                 return false;
             }
 
             var amount = defaultValue;
+            var automatic = reversed;
             if (i + 1 < parts.Count && parts[i + 1] is CssNumber number)
             {
-                if (number.Value != Math.Floor(number.Value) || Math.Abs(number.Value) > int.MaxValue)
+                if (number.Value != Math.Floor(number.Value) || number.Value < int.MinValue || number.Value > int.MaxValue)
                 {
                     return false;
                 }
 
                 amount = (int)number.Value;
+                automatic = false;
                 i++;
             }
 
-            result.Add(new CounterChange(name, amount));
+            result.Add(new CounterChange(name, amount) { IsReversed = reversed, AutomaticStart = automatic });
         }
 
         changes = result;
@@ -57,14 +139,7 @@ public static class CssCounters
     /// <c>&lt;custom-ident&gt;</c> other than <c>none</c> and the CSS-wide keywords.</summary>
     public static bool IsCounterName(string name)
         => name.Length > 0
-            && name is not "," and not "/"
             && !name.Equals("none", StringComparison.OrdinalIgnoreCase)
-            && !name.Equals("initial", StringComparison.OrdinalIgnoreCase)
-            && !name.Equals("inherit", StringComparison.OrdinalIgnoreCase)
-            && !name.Equals("unset", StringComparison.OrdinalIgnoreCase)
-            && !name.Equals("revert", StringComparison.OrdinalIgnoreCase)
-            && !name.Equals("revert-layer", StringComparison.OrdinalIgnoreCase)
-            && !name.Equals("default", StringComparison.OrdinalIgnoreCase)
-            && !char.IsDigit(name[0])
-            && !name.StartsWith('"');
+            && !Properties.PropertyRegistry.IsCssWideKeyword(name)
+            && !name.Equals("default", StringComparison.OrdinalIgnoreCase);
 }

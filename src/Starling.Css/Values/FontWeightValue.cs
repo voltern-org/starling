@@ -21,7 +21,9 @@ public static class FontWeightValue
     /// </summary>
     public static double? Compute(CssValue specified, double inherited) => specified switch
     {
-        CssNumber number => number.Value,
+        CssNumber number => number.Value is >= 1 and <= 1000 && number.Value == Math.Truncate(number.Value)
+            ? number.Value
+            : FontAdjustment.ClampSelection(number.Value, weight: true),
         CssKeyword { Name: "normal" } => Normal,
         CssKeyword { Name: "bold" } => Bold,
         CssKeyword { Name: "bolder" } => Bolder(inherited),

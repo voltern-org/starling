@@ -18,7 +18,8 @@ public static class NodeClone
 
     public static Node Deep(Node source) => Clone(source, source.OwnerDocument, deep: true, excludeDescendant: null);
 
-    internal static Node Clone(Node source, Document? doc, bool deep, Predicate<Node>? excludeDescendant)
+    internal static Node Clone(Node source, Document? doc, bool deep, Predicate<Node>? excludeDescendant,
+        CustomElementRegistryMode? fallbackRegistry = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         using var reactions = new CustomElementReactionScope(doc ?? source);
@@ -26,7 +27,7 @@ public static class NodeClone
         {
             Document document => CloneDocument(document),
             AttrNode attribute => attribute.Clone(),
-            Element el => CloneElementWithState(doc, el),
+            Element el => CloneElementWithState(doc, el, fallbackRegistry),
             CData cd => doc?.CreateCDataSection(cd.Data) ?? new CData(cd.Data),
             Text t => doc?.CreateTextNode(t.Data) ?? new Text(t.Data),
             Comment c => doc?.CreateComment(c.Data) ?? new Comment(c.Data),
@@ -46,10 +47,12 @@ public static class NodeClone
 
         if (deep)
         {
-            CopyChildren(source, clone, excludeDescendant);
+            var fallback = source is Element element && element.RegistryMode == CustomElementRegistryMode.KeepNull
+                ? null : fallbackRegistry;
+            CopyChildren(source, clone, excludeDescendant, fallback);
             if (source is HtmlTemplateElement template && clone is HtmlTemplateElement copy)
             {
-                CopyChildren(template.Content, copy.Content, excludeDescendant);
+                CopyChildren(template.Content, copy.Content, excludeDescendant, fallback);
             }
         }
 
@@ -58,12 +61,17 @@ public static class NodeClone
             var shadow = host.AttachShadow(new ShadowRootInit
             {
                 Mode = root.Mode,
+                RegistryMode = root.RegistryMode.ForClone(root.OwnerDocument),
                 DelegatesFocus = root.DelegatesFocus,
                 SlotAssignment = root.SlotAssignment,
                 Clonable = true,
                 Serializable = root.Serializable,
             });
             shadow.IsDeclarative = root.IsDeclarative;
+            if (root.IsDeclarative)
+            {
+                shadow.AvailableToElementInternals = true;
+            }
             CopyChildren(root, shadow, excludeDescendant);
         }
 
@@ -75,28 +83,31 @@ public static class NodeClone
         var copy = new Document
         {
             IsHtml = source.IsHtml,
+            SerializeInputColor = source.OutsideTemplates().SerializeInputColor,
             ContentType = source.ContentType,
             CharacterSet = source.CharacterSet,
             Mode = source.Mode,
+            CustomElementHost = source.CustomElementHost is { IsScoped: true } scoped ? scoped : null,
         };
         copy.SetUrl(source.Url, null);
         return copy;
     }
 
-    internal static void CopyChildren(Node source, Node clone, Predicate<Node>? excludeDescendant)
+    internal static void CopyChildren(Node source, Node clone, Predicate<Node>? excludeDescendant,
+        CustomElementRegistryMode? fallbackRegistry = null)
     {
         for (var c = source.FirstChild; c is not null; c = c.NextSibling)
         {
             if (excludeDescendant?.Invoke(c) != true)
             {
-                clone.AppendChild(Clone(c, clone.OwnerDocument, deep: true, excludeDescendant));
+                clone.AppendChild(Clone(c, clone.OwnerDocument ?? clone as Document, deep: true, excludeDescendant, fallbackRegistry));
             }
         }
     }
 
-    private static Element CloneElementWithState(Document? doc, Element el)
+    private static Element CloneElementWithState(Document? doc, Element el, CustomElementRegistryMode? fallbackRegistry)
     {
-        var clone = doc is not null ? CloneElement(doc, el)
+        var clone = doc is not null ? CloneElement(doc, el, fallbackRegistry)
             : el.Namespace == Element.HtmlNamespace ? new Element(el.TagName, el.Namespace)
             : Element.CreateNamespaced(el.Namespace, el.TagName);
         if (doc is null && el.IsValue is { } isValue)
@@ -111,11 +122,16 @@ public static class NodeClone
         return clone;
     }
 
-    private static Element CloneElement(Document doc, Element el)
+    private static Element CloneElement(Document doc, Element el, CustomElementRegistryMode? fallbackRegistry)
     {
         var clone = el.Prefix is null && el.Namespace != Svg.SvgElement.SvgNamespace
             ? doc.CreateUnprefixedElement(el.Namespace, el.LocalName)
             : doc.CreateElementNS(el.Namespace, el.TagName);
+        clone.RegistryMode = el.RegistryMode.ForClone(el.OwnerDocument, fallbackRegistry);
+        if (doc.CustomElementHost is null)
+        {
+            doc.ScopedReactionHost ??= clone.RegistryMode.Scoped;
+        }
         foreach (var attr in el.Attributes)
         {
             clone.Attributes.SetNamedItemNS(attr.Clone());
@@ -131,7 +147,7 @@ public static class NodeClone
 
         if (clone.CustomElementState == CustomElementState.Undefined)
         {
-            doc.CustomElementHost?.Cloned(clone);
+            doc.CustomElementReactionHost?.Created(clone);
         }
 
         return clone;

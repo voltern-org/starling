@@ -6,6 +6,7 @@ using SixLabors.ImageSharp.Drawing.Processing;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors.Transforms;
+using Starling.Css.Values;
 using Starling.Paint.DisplayList;
 using Starling.Paint.Gradients;
 
@@ -19,7 +20,7 @@ namespace Starling.Paint.Backend;
 /// itself. A <see cref="TileWindow"/> makes each tile show one part of the
 /// image instead of all of it.
 /// </summary>
-internal sealed class BackgroundLayerBrush : Brush
+internal sealed partial class BackgroundLayerBrush : Brush
 {
     // Above this many device pixels a gradient tile is evaluated per pixel
     // instead of rasterized, so a page-sized gradient allocates nothing. A
@@ -28,7 +29,7 @@ internal sealed class BackgroundLayerBrush : Brush
 
     // A raster tile larger than this many device pixels samples the decoded
     // image at its own resolution.
-    private const long MaxRasterTilePixels = 1L << 24;
+    internal const long MaxRasterTilePixels = 1L << 24;
 
     private readonly BackgroundTileImage _image;
     private readonly BackgroundTiling _tiling;
@@ -37,20 +38,30 @@ internal sealed class BackgroundLayerBrush : Brush
     private readonly IResampler _resampler;
     private readonly TileWindow? _window;
     private readonly Matrix4x4 _toDevice;
+    private readonly (bool X, bool Y) _clamp;
 
     /// <summary>A brush whose every tile shows the whole of <paramref name="image"/>.</summary>
-    public BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, object? partition, IResampler resampler)
-        : this(image, tiling, cache, partition, resampler, window: null, Matrix4x4.Identity)
+    public BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, object? partition,
+        IResampler resampler, Layout.Rect? area = null)
+        : this(image, tiling, cache, partition, resampler, window: null, Matrix4x4.Identity, default)
     {
+        // A path clipped to the tile already accounts for partial pixel
+        // coverage. A pixel center just outside it samples the nearest edge.
+        if (area is { } clip)
+        {
+            _clamp = (!tiling.X.Repeats && clip.X >= tiling.X.Origin && clip.Right <= tiling.X.Origin + tiling.X.Size,
+                !tiling.Y.Repeats && clip.Y >= tiling.Y.Origin && clip.Bottom <= tiling.Y.Origin + tiling.Y.Size);
+        }
     }
 
     /// <summary>A brush whose every tile shows the part <paramref name="window"/> of <paramref name="image"/>.</summary>
     public BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, object? partition, IResampler resampler, TileWindow window)
-        : this(image, tiling, cache, partition, resampler, (TileWindow?)window, Matrix4x4.Identity)
+        : this(image, tiling, cache, partition, resampler, (TileWindow?)window, Matrix4x4.Identity, default)
     {
     }
 
-    private BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, object? partition, IResampler resampler, TileWindow? window, Matrix4x4 toDevice)
+    private BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, object? partition,
+        IResampler resampler, TileWindow? window, Matrix4x4 toDevice, (bool X, bool Y) clamp)
     {
         _image = image;
         _tiling = tiling;
@@ -59,10 +70,11 @@ internal sealed class BackgroundLayerBrush : Brush
         _resampler = resampler;
         _window = window;
         _toDevice = toDevice;
+        _clamp = clamp;
     }
 
     public override Brush Transform(Matrix4x4 matrix, Rectangle sourceInterest, Rectangle preparedInterest)
-        => new BackgroundLayerBrush(_image, _tiling, _cache, _partition, _resampler, _window, _toDevice * matrix);
+        => new BackgroundLayerBrush(_image, _tiling, _cache, _partition, _resampler, _window, _toDevice * matrix, _clamp);
 
     public override BrushRenderer<TPixel> CreateRenderer<TPixel>(Configuration configuration, GraphicsOptions options, int canvasWidth, RectangleF region)
     {
@@ -72,38 +84,48 @@ internal sealed class BackgroundLayerBrush : Brush
         var deviceWidth = Math.Max(1, (int)Math.Round(_tiling.X.Size * scaleX));
         var deviceHeight = Math.Max(1, (int)Math.Round(_tiling.Y.Size * scaleY));
 
-        TileSource source;
+        var source = SourceFor(_image, deviceWidth, deviceHeight, Math.Max(scaleX, scaleY));
+        return new Renderer<TPixel>(configuration, options, canvasWidth, _tiling, source, m, _clamp);
+    }
+
+    private TileSource SourceFor(BackgroundTileImage image, int deviceWidth, int deviceHeight, double scale)
+    {
+        if (image is BackgroundTileImage.Solid solid)
+        {
+            var color = solid.Color;
+            return TileSource.FromPixels([new Rgba32(color.R, color.G, color.B, color.A)], 1, 1);
+        }
+        if (image is BackgroundTileImage.CrossFade fade)
+        {
+            return CrossFade(fade, deviceWidth, deviceHeight, scale);
+        }
         if (_window is { } window)
         {
-            source = WindowSource(window, deviceWidth, deviceHeight, Math.Max(scaleX, scaleY));
+            return WindowSource(image, window, deviceWidth, deviceHeight, scale);
         }
-        else if (_image is BackgroundTileImage.Raster raster)
+        if (image is BackgroundTileImage.Raster raster)
         {
-            source = (long)deviceWidth * deviceHeight <= MaxRasterTilePixels
-                ? _cache.GetRaster(raster.Source, deviceWidth, deviceHeight, _resampler)
+            return (long)deviceWidth * deviceHeight <= MaxRasterTilePixels
+                ? _cache.GetRaster(raster.Source, deviceWidth, deviceHeight, _resampler, raster.Rendering)
                 : _cache.GetRaster(raster.Source, raster.Source.Width, raster.Source.Height, _resampler);
         }
-        else if (_image is BackgroundTileImage.Vector vector)
+        if (image is BackgroundTileImage.Vector vector)
         {
             // The image reduces an oversize raster itself, and the renderer
             // stretches whatever it gets over the tile.
-            var tile = vector.Source.Rasterize(deviceWidth, deviceHeight, (float)Math.Max(scaleX, scaleY));
-            source = _cache.GetRaster(tile, tile.Width, tile.Height, _resampler);
-        }
-        else
-        {
-            var gradient = ((BackgroundTileImage.Gradient)_image).Value;
-            source = (long)deviceWidth * deviceHeight <= MaxGradientTilePixels
-                ? _cache.GetGradient(_partition, gradient, _tiling.X.Size, _tiling.Y.Size, deviceWidth, deviceHeight)
-                : TileSource.FromShader(GradientShader.Create(gradient, _tiling.X.Size, _tiling.Y.Size, Math.Max(scaleX, scaleY)));
+            var tile = vector.Source.Rasterize(deviceWidth, deviceHeight, (float)scale);
+            return _cache.GetRaster(tile, tile.Width, tile.Height, _resampler);
         }
 
-        return new Renderer<TPixel>(configuration, options, canvasWidth, _tiling, source, m);
+        var gradient = ((BackgroundTileImage.Gradient)image).Value;
+        return (long)deviceWidth * deviceHeight <= MaxGradientTilePixels
+            ? _cache.GetGradient(_partition, gradient, _tiling.X.Size, _tiling.Y.Size, deviceWidth, deviceHeight)
+            : TileSource.FromShader(GradientShader.Create(gradient, _tiling.X.Size, _tiling.Y.Size, scale));
     }
 
-    private TileSource WindowSource(TileWindow window, int deviceWidth, int deviceHeight, double deviceScale)
+    private TileSource WindowSource(BackgroundTileImage tile, TileWindow window, int deviceWidth, int deviceHeight, double deviceScale)
     {
-        var drawn = _image switch
+        var drawn = tile switch
         {
             BackgroundTileImage.Raster raster => raster.Source,
             BackgroundTileImage.Vector vector when window.Area.Width > 0 && window.Area.Height > 0 => vector.Source.Rasterize(
@@ -121,11 +143,12 @@ internal sealed class BackgroundLayerBrush : Brush
             }
 
             return (long)deviceWidth * deviceHeight <= MaxRasterTilePixels
-                ? _cache.GetRaster(image, deviceWidth, deviceHeight, _resampler, crop)
+                ? _cache.GetRaster(image, deviceWidth, deviceHeight, _resampler, crop,
+                    tile is BackgroundTileImage.Raster slice ? slice.Rendering : ImageRendering.Auto)
                 : _cache.GetRaster(image, crop.Width, crop.Height, _resampler, crop);
         }
 
-        if (_image is not BackgroundTileImage.Gradient { Value: var gradient })
+        if (tile is not BackgroundTileImage.Gradient { Value: var gradient })
         {
             return TileSource.Empty;
         }
@@ -143,6 +166,7 @@ internal sealed class BackgroundLayerBrush : Brush
         private readonly PixelBlender<TPixel> _blender;
         private readonly BackgroundTiling _tiling;
         private readonly TileSource _source;
+        private readonly (bool X, bool Y) _clamp;
         private readonly bool _normalOver;
 
         // Device pixel to page CSS px, in double so that tiles deep in a long
@@ -155,12 +179,14 @@ internal sealed class BackgroundLayerBrush : Brush
         private readonly double _f;
         private readonly bool _invertible;
 
-        public Renderer(Configuration configuration, GraphicsOptions options, int canvasWidth, BackgroundTiling tiling, TileSource source, Matrix4x4 toDevice)
+        public Renderer(Configuration configuration, GraphicsOptions options, int canvasWidth, BackgroundTiling tiling,
+            TileSource source, Matrix4x4 toDevice, (bool X, bool Y) clamp)
             : base(configuration, options, canvasWidth)
         {
             _blender = PixelOperations<TPixel>.Instance.GetPixelBlender(options);
             _tiling = tiling;
             _source = source;
+            _clamp = clamp;
             _normalOver = typeof(TPixel) == typeof(Rgba32) && options.ColorBlendingMode == PixelColorBlendingMode.Normal
                 && options.AlphaCompositionMode == PixelAlphaCompositionMode.SrcOver && options.BlendPercentage == 1f;
 
@@ -203,7 +229,7 @@ internal sealed class BackgroundLayerBrush : Brush
             for (var i = 0; i < count; i++, u += _a, v += _b)
             {
                 var coverage = scanline[i];
-                if (coverage <= 0 || !TryLocal(u, tileX, out var lx) || !TryLocal(v, tileY, out var ly))
+                if (coverage <= 0 || !TryLocal(u, tileX, _clamp.X, out var lx) || !TryLocal(v, tileY, _clamp.Y, out var ly))
                 {
                     amounts[i] = 0;
                     overlays[i] = default;
@@ -224,7 +250,7 @@ internal sealed class BackgroundLayerBrush : Brush
         {
             var count = scanline.Length;
             var tileX = _tiling.X;
-            if (!TryLocal(((y + 0.5) * _d) + _f, _tiling.Y, out var ly))
+            if (!TryLocal(((y + 0.5) * _d) + _f, _tiling.Y, _clamp.Y, out var ly))
             {
                 var empty = workspace.GetAmounts(count);
                 empty.Clear();
@@ -298,14 +324,14 @@ internal sealed class BackgroundLayerBrush : Brush
             for (var i = 0; i < scanline.Length; i++)
             {
                 var coverage = scanline[i];
-                if (coverage <= 0 || u < 0 || u >= tileX.Size)
+                if (coverage <= 0 || (!_clamp.X && (u < 0 || u >= tileX.Size)))
                 {
                     amounts[i] = 0;
                     overlays[i] = default;
                 }
                 else
                 {
-                    var color = row[Math.Min((int)(u * columns), row.Length - 1)];
+                    var color = row[Math.Clamp((int)(u * columns), 0, row.Length - 1)];
                     overlays[i] = TPixel.FromRgba32(color);
                     amounts[i] = color.A == 0 ? 0 : coverage;
                 }
@@ -337,12 +363,17 @@ internal sealed class BackgroundLayerBrush : Brush
             }
         }
 
-        private static bool TryLocal(double coordinate, BackgroundTileAxis axis, out double local)
+        private static bool TryLocal(double coordinate, BackgroundTileAxis axis, bool clamp, out double local)
         {
             local = coordinate - axis.Origin;
             if (axis.Repeats)
             {
                 local -= Math.Floor(local / axis.Step) * axis.Step;
+            }
+            else if (clamp)
+            {
+                local = Math.Clamp(local, 0, axis.Size);
+                return true;
             }
 
             return local >= 0 && local < axis.Size;
@@ -468,22 +499,25 @@ internal sealed class BackgroundTileCache
         }
     }
 
-    public TileSource GetRaster(Common.Image.DecodedImage image, int width, int height, IResampler resampler)
-        => GetRaster(image, width, height, resampler, new Rectangle(0, 0, image.Width, image.Height));
+    public TileSource GetRaster(Common.Image.DecodedImage image, int width, int height, IResampler resampler,
+        ImageRendering rendering = ImageRendering.Auto)
+        => GetRaster(image, width, height, resampler, new Rectangle(0, 0, image.Width, image.Height), rendering);
 
     /// <summary>The pixels <paramref name="crop"/> of <paramref name="image"/> resized to <paramref name="width"/> by <paramref name="height"/>.</summary>
-    public TileSource GetRaster(Common.Image.DecodedImage image, int width, int height, IResampler resampler, Rectangle crop)
+    public TileSource GetRaster(Common.Image.DecodedImage image, int width, int height, IResampler resampler,
+        Rectangle crop, ImageRendering rendering = ImageRendering.Auto)
     {
-        var key = new RasterKey(image, width, height, crop);
+        var key = new RasterKey(image, width, height, crop, rendering);
         if (TryGet(key, out var cached))
         {
             return cached;
         }
 
-        return GetOrBuild(key, () => Resample(image, width, height, resampler, crop));
+        return GetOrBuild(key, () => Resample(image, width, height, resampler, crop, rendering));
     }
 
-    private static TileSource Resample(Common.Image.DecodedImage image, int width, int height, IResampler resampler, Rectangle crop)
+    private static TileSource Resample(Common.Image.DecodedImage image, int width, int height, IResampler resampler,
+        Rectangle crop, ImageRendering rendering)
     {
         var pixels = new Rgba32[width * height];
         var source = MemoryMarshal.Cast<byte, Rgba32>(image.Pixels.Span);
@@ -492,7 +526,7 @@ internal sealed class BackgroundTileCache
         {
             source[..pixels.Length].CopyTo(pixels);
         }
-        else
+        else if (!PixelScaling.TryScale(source, image.Width, image.Height, crop, pixels, width, height, rendering))
         {
             using var decoded = Image.LoadPixelData<Rgba32>(source[..(image.Width * image.Height)], image.Width, image.Height);
             decoded.Mutate(ctx =>
@@ -508,7 +542,7 @@ internal sealed class BackgroundTileCache
                     {
                         Size = new Size(width, height),
                         Mode = ResizeMode.Stretch,
-                        Sampler = resampler,
+                        Sampler = rendering == ImageRendering.HighQuality ? KnownResamplers.Lanczos3 : resampler,
                         PremultiplyAlpha = true,
                     });
                 }
@@ -640,7 +674,7 @@ internal sealed class BackgroundTileCache
 
     private sealed record Entry(object Key, TileSource Tile);
 
-    private readonly record struct RasterKey(Common.Image.DecodedImage Image, int Width, int Height, Rectangle Crop);
+    private readonly record struct RasterKey(Common.Image.DecodedImage Image, int Width, int Height, Rectangle Crop, ImageRendering Rendering);
 
     // Compares the gradient by value: the stop lists of equal gradients on
     // different boxes are different list instances.

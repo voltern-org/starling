@@ -11,7 +11,8 @@ public static class ElementMarkup
     {
         public string InnerHTML
         {
-            get => HtmlSerializer.SerializeChildren(element);
+            get => element.OwnerDocument?.IsHtml == false
+                ? XmlMarkup.SerializeFragment(element, childrenOnly: true) : HtmlSerializer.SerializeChildren(element);
             set => element.SetInnerHTML(value, sanitizer: null, runScripts: false);
         }
 
@@ -29,17 +30,13 @@ public static class ElementMarkup
 
             // HTML "target for HTML insertion": markup set on a template replaces its contents.
             Node target = element is HtmlTemplateElement template ? template.Content : element;
-            while (target.FirstChild is { } child)
-            {
-                target.RemoveChild(child);
-            }
-
-            target.AppendChild(fragment);
+            target.ReplaceAll(fragment);
         }
 
         public string OuterHTML
         {
-            get => HtmlSerializer.SerializeNode(element);
+            get => element.OwnerDocument?.IsHtml == false
+                ? XmlMarkup.SerializeFragment(element, childrenOnly: false) : HtmlSerializer.SerializeNode(element);
             set => element.SetOuterHTML(value, sanitizer: null, runScripts: false);
         }
 
@@ -67,7 +64,7 @@ public static class ElementMarkup
 
             using var reactions = new CustomElementReactionScope(parent);
             var context = parent as Element ?? BodyContext(element);
-            parent.InsertBefore(ParseLegacyFragment(context, markup, sanitizer, runScripts), element);
+            parent.InsertBefore(ParseLegacyFragment(context, markup, sanitizer, runScripts, parent as ShadowRoot), element);
             parent.RemoveChild(element);
         }
 
@@ -107,7 +104,7 @@ public static class ElementMarkup
                 : BodyContext(element);
             element.TryAdjacentInsertionPoint(position, out var parent, out var before);
             using var reactions = new CustomElementReactionScope(element);
-            parent?.InsertBefore(ParseLegacyFragment(contextElement, markup, sanitizer, runScripts), before);
+            parent?.InsertBefore(ParseLegacyFragment(contextElement, markup, sanitizer, runScripts, parent as ShadowRoot), before);
         }
 
         /// <summary>HTML §8.5.2 <c>getHTML()</c>.</summary>
@@ -120,7 +117,8 @@ public static class ElementMarkup
         /// with the host as the context element.</summary>
         public string InnerHTML
         {
-            get => HtmlSerializer.SerializeChildren(shadowRoot);
+            get => shadowRoot.OwnerDocument?.IsHtml == false
+                ? XmlMarkup.SerializeFragment(shadowRoot, childrenOnly: true) : HtmlSerializer.SerializeChildren(shadowRoot);
             set => shadowRoot.SetInnerHTML(value, sanitizer: null, runScripts: false);
         }
 
@@ -134,13 +132,8 @@ public static class ElementMarkup
         public void SetInnerHTML(string markup, ParserSanitizer? sanitizer, bool runScripts)
         {
             using var reactions = new CustomElementReactionScope(shadowRoot);
-            var fragment = ParseLegacyFragment(shadowRoot.Host, markup, sanitizer, runScripts);
-            while (shadowRoot.FirstChild is { } child)
-            {
-                shadowRoot.RemoveChild(child);
-            }
-
-            shadowRoot.AppendChild(fragment);
+            var fragment = ParseLegacyFragment(shadowRoot.Host, markup, sanitizer, runScripts, shadowRoot);
+            shadowRoot.ReplaceAll(fragment);
         }
 
         /// <summary>HTML §8.5.2 <c>ShadowRoot.getHTML()</c>.</summary>
@@ -170,23 +163,33 @@ public static class ElementMarkup
     }
 
     /// <summary>HTML §8.5.4 "fragment parsing algorithm steps" in the Legacy
-    /// mode, for an HTML context: declarative shadow roots stay templates.</summary>
+    /// mode. XML documents use the XML fragment parser.</summary>
     /// <param name="context">The parser context element.</param>
     /// <param name="markup">The markup to parse.</param>
     /// <param name="sanitizer">The configuration that the parser sanitizes
     /// with as it parses. Null means no sanitization.</param>
     /// <param name="runScripts">False marks each script of the fragment
     /// "already started", so that it never runs.</param>
-    internal static DocumentFragment ParseLegacyFragment(Element context, string markup, ParserSanitizer? sanitizer, bool runScripts)
+    /// <param name="shadow">The shadow root that supplies the registry when parsing its inner HTML.</param>
+    /// <param name="contextual">Whether a range requested this fragment.</param>
+    internal static DocumentFragment ParseLegacyFragment(Element context, string markup, ParserSanitizer? sanitizer, bool runScripts,
+        ShadowRoot? shadow = null, bool contextual = false)
     {
         var document = context.OwnerDocument ?? new Document();
-        if (sanitizer is not null || runScripts)
+        if (!document.IsHtml)
         {
-            return HtmlTreeBuilder.ParseFragmentForInsertion(markup, context, document, sanitizer, runScripts, allowDeclarativeShadowRoots: false);
+            return FrameDocumentParser.ParseXmlFragment(context, markup, runScripts, contextual, shadow);
         }
 
-        var fragment = HtmlTreeBuilder.ParseFragment(markup, context, document, DynamicMarkupInsertion.ScriptingEnabledFor(context.OwnerDocument),
-            allowDeclarativeShadowRoots: false, allowContentPatching: true);
+        if (sanitizer is not null || runScripts)
+        {
+            return HtmlTreeBuilder.ParseFragmentForInsertion(markup, context, document, sanitizer, runScripts,
+                allowDeclarativeShadowRoots: false, registryShadow: shadow);
+        }
+
+        var target = context is HtmlTemplateElement template ? template.Content.OwnerDocument : context.OwnerDocument;
+        var fragment = HtmlTreeBuilder.ParseFragment(markup, context, document, DynamicMarkupInsertion.ScriptingEnabledFor(target),
+            allowDeclarativeShadowRoots: false, allowContentPatching: true, registryContext: (Node?)shadow ?? context);
         foreach (var node in fragment.Descendants())
         {
             if (node is Element { LocalName: "script" } script)

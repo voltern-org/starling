@@ -3,9 +3,29 @@ using Starling.Common.Image;
 
 namespace Starling.Common.Canvas;
 
-/// <summary>An sRGB color with straight (not premultiplied) alpha from 0 to 1.</summary>
+/// <summary>A color in the surface's working space with straight alpha.
+/// Byte components provide a clipped approximation for 8-bit consumers.</summary>
 public readonly record struct CanvasColor(byte R, byte G, byte B, double Alpha)
 {
+    private readonly (float Red, float Green, float Blue)? _channels;
+
+    private CanvasColor(float red, float green, float blue, double alpha)
+        : this(Byte(red), Byte(green), Byte(blue), alpha)
+    {
+        _channels = (red, green, blue);
+    }
+
+    public static CanvasColor FromComponents(double red, double green, double blue, double alpha) =>
+        new((float)red, (float)green, (float)blue, alpha);
+
+    public float Red => _channels?.Red ?? R / 255f;
+
+    public float Green => _channels?.Green ?? G / 255f;
+
+    public float Blue => _channels?.Blue ?? B / 255f;
+
+    private static byte Byte(float channel) => (byte)MathF.Round(Math.Clamp(channel, 0, 1) * 255);
+
     public static CanvasColor Black { get; } = new(0, 0, 0, 1);
 
     public static CanvasColor TransparentBlack { get; } = new(0, 0, 0, 0);

@@ -181,9 +181,8 @@ public sealed class CanvasPathBuilder
         double cx = x1 + bx / lb * toCenter, cy = y1 + by / lb * toCenter;
         var start = Math.Atan2(t0y - cy, t0x - cx);
         var end = Math.Atan2(t1y - cy, t1x - cx);
-        var counterclockwise = cross > 0;
         LineTo(t0x, t0y, transform);
-        AppendArc(cx, cy, radius, radius, 0, start, Sweep(start, end, counterclockwise), transform);
+        AppendArc(cx, cy, radius, radius, 0, start, end, cross > 0, transform, connect: false);
     }
 
     /// <summary>HTML §4.12.5.1.6 <c>arc</c>. Throws <c>IndexSizeError</c> for a negative radius.</summary>
@@ -209,23 +208,7 @@ public sealed class CanvasPathBuilder
             return;
         }
 
-        double sweep;
-        if (!counterclockwise && endAngle - startAngle >= Tau)
-        {
-            sweep = Tau;
-        }
-        else if (counterclockwise && startAngle - endAngle >= Tau)
-        {
-            sweep = -Tau;
-        }
-        else
-        {
-            sweep = Sweep(startAngle, endAngle, counterclockwise);
-        }
-
-        var (sx, sy) = EllipsePoint(x, y, radiusX, radiusY, rotation, startAngle);
-        LineTo(sx, sy, transform);
-        AppendArc(x, y, radiusX, radiusY, rotation, startAngle, sweep, transform);
+        AppendArc(x, y, radiusX, radiusY, rotation, startAngle, endAngle, counterclockwise, transform, connect: true);
     }
 
     /// <summary>
@@ -272,42 +255,33 @@ public sealed class CanvasPathBuilder
             _ => (radii[0], radii[1], radii[2], radii[3]),
         };
 
-        if (w < 0)
+        Span<double> values =
+        [
+            x, y, w, h,
+            upperLeft.X, upperLeft.Y, upperRight.X, upperRight.Y,
+            lowerRight.X, lowerRight.Y, lowerLeft.X, lowerLeft.Y,
+        ];
+        Span<double> points = stackalloc double[34];
+        if (!RoundRectPoints(values, points))
         {
-            (upperLeft, upperRight) = (upperRight, upperLeft);
-            (lowerLeft, lowerRight) = (lowerRight, lowerLeft);
+            return;
         }
 
-        if (h < 0)
+        MoveTo(points[0], points[1], transform);
+        for (int i = 2; i < points.Length; i += 8)
         {
-            (upperLeft, lowerLeft) = (lowerLeft, upperLeft);
-            (upperRight, lowerRight) = (lowerRight, upperRight);
+            LineTo(points[i], points[i + 1], transform);
+            if (points[i] != points[i + 6] && points[i + 1] != points[i + 7])
+            {
+                BezierCurveTo(points[i + 2], points[i + 3], points[i + 4], points[i + 5],
+                    points[i + 6], points[i + 7], transform);
+            }
+            else if (points[i] != points[i + 6] || points[i + 1] != points[i + 7])
+            {
+                // Collapse a degenerate ellipse onto the remaining edge.
+                LineTo(points[i + 6], points[i + 7], transform);
+            }
         }
-
-        var top = upperLeft.X + upperRight.X;
-        var right = upperRight.Y + lowerRight.Y;
-        var bottom = lowerRight.X + lowerLeft.X;
-        var left = upperLeft.Y + lowerLeft.Y;
-        var scale = Math.Min(Math.Min(Ratio(Math.Abs(w), top), Ratio(Math.Abs(h), right)), Math.Min(Ratio(Math.Abs(w), bottom), Ratio(Math.Abs(h), left)));
-        if (scale < 1)
-        {
-            upperLeft = Scaled(upperLeft, scale);
-            upperRight = Scaled(upperRight, scale);
-            lowerRight = Scaled(lowerRight, scale);
-            lowerLeft = Scaled(lowerLeft, scale);
-        }
-
-        // The signs keep each corner inside the rectangle when w or h is negative.
-        double sx = w < 0 ? -1 : 1, sy = h < 0 ? -1 : 1;
-        MoveTo(x + sx * upperLeft.X, y, transform);
-        LineTo(x + w - sx * upperRight.X, y, transform);
-        Corner(x + w - sx * upperRight.X, y + sy * upperRight.Y, sx * upperRight.X, sy * upperRight.Y, 0, transform);
-        LineTo(x + w, y + h - sy * lowerRight.Y, transform);
-        Corner(x + w - sx * lowerRight.X, y + h - sy * lowerRight.Y, sx * lowerRight.X, sy * lowerRight.Y, 1, transform);
-        LineTo(x + sx * lowerLeft.X, y + h, transform);
-        Corner(x + sx * lowerLeft.X, y + h - sy * lowerLeft.Y, sx * lowerLeft.X, sy * lowerLeft.Y, 2, transform);
-        LineTo(x, y + sy * upperLeft.Y, transform);
-        Corner(x + sx * upperLeft.X, y + sy * upperLeft.Y, sx * upperLeft.X, sy * upperLeft.Y, 3, transform);
         ClosePath();
         MoveTo(x, y, transform);
     }
@@ -331,72 +305,138 @@ public sealed class CanvasPathBuilder
         _startY = startY;
     }
 
-    private static double Ratio(double length, double sum) => sum > 0 ? length / sum : double.PositiveInfinity;
-
-    private static CanvasCornerRadius Scaled(CanvasCornerRadius radius, double scale) => new(radius.X * scale, radius.Y * scale);
-
-    // A quarter ellipse around (cx, cy) from the corner's start side, turning
-    // clockwise for positive radii. quadrant 0 starts at the top.
-    private void Corner(double cx, double cy, double rx, double ry, int quadrant, CanvasMatrix transform)
+    private static bool RoundRectPoints(ReadOnlySpan<double> values, Span<double> points)
     {
-        if (rx == 0 || ry == 0)
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.TryCanvasRoundRect(values, points))
         {
-            return;
+            return true;
+        }
+#endif
+        double x = values[0], y = values[1], w = values[2], h = values[3];
+        double right = x + w, bottom = y + h;
+        if (!Finite(right, bottom))
+        {
+            return false;
         }
 
-        var start = (quadrant - 1) * Math.PI / 2;
-        AppendArcPoints(cx, cy, rx, ry, start, Math.PI / 2, transform);
-    }
+        // Associate the radii with the vertices in drawing order. Reflection
+        // already reverses that order, so the radii themselves stay in place.
+        double horizontal = Math.Min(Ratio(Math.Abs(w), values[4], values[6]), Ratio(Math.Abs(w), values[8], values[10]));
+        double vertical = Math.Min(Ratio(Math.Abs(h), values[5], values[11]), Ratio(Math.Abs(h), values[7], values[9]));
+        double scale = Math.Min(horizontal, vertical);
+        double sx = w < 0 ? -scale : scale, sy = h < 0 ? -scale : scale;
 
-    private static double Sweep(double start, double end, bool counterclockwise)
-    {
-        if (counterclockwise)
+        points[0] = x + sx * values[4];
+        points[1] = y;
+        Corner(points[2..], right, y, right - sx * values[6], y, right, y + sy * values[7]);
+        Corner(points[10..], right, bottom, right, bottom - sy * values[9], right - sx * values[8], bottom);
+        Corner(points[18..], x, bottom, x + sx * values[10], bottom, x, bottom - sy * values[11]);
+        Corner(points[26..], x, y, x, y + sy * values[5], points[0], y);
+        return true;
+
+        static double Ratio(double edge, double first, double second)
         {
-            var back = (start - end) % Tau;
-            return back < 0 ? -(back + Tau) : -back;
+            double sum = first + second;
+            if (sum <= edge)
+            {
+                return 1;
+            }
+            return double.IsFinite(sum) ? edge / sum : (edge * 0.5) / (first * 0.5 + second * 0.5);
         }
 
-        var forward = (end - start) % Tau;
-        return forward < 0 ? forward + Tau : forward;
-    }
-
-    private static (double X, double Y) EllipsePoint(double cx, double cy, double rx, double ry, double rotation, double angle)
-    {
-        double px = rx * Math.Cos(angle), py = ry * Math.Sin(angle);
-        double cos = Math.Cos(rotation), sin = Math.Sin(rotation);
-        return (cx + px * cos - py * sin, cy + px * sin + py * cos);
-    }
-
-    private void AppendArc(double cx, double cy, double rx, double ry, double rotation, double start, double sweep, CanvasMatrix transform)
-    {
-        var rotate = new CanvasMatrix(Math.Cos(rotation), Math.Sin(rotation), -Math.Sin(rotation), Math.Cos(rotation), cx, cy);
-        AppendArcPoints(0, 0, rx, ry, start, sweep, transform.Multiply(rotate));
-    }
-
-    // Cubic segments of at most a quarter turn each; the points are on the
-    // ellipse (cx + rx cos t, cy + ry sin t) mapped through the transform.
-    private void AppendArcPoints(double cx, double cy, double rx, double ry, double start, double sweep, CanvasMatrix transform)
-    {
-        if (sweep == 0)
+        static void Corner(Span<double> points, double x, double y, double ax, double ay, double bx, double by)
         {
-            return;
+            const double K = 0.5522847498307936; // 4 tan(π/8) / 3
+            points[0] = ax;
+            points[1] = ay;
+            points[2] = ax + (x - ax) * K;
+            points[3] = ay + (y - ay) * K;
+            points[4] = bx + (x - bx) * K;
+            points[5] = by + (y - by) * K;
+            points[6] = bx;
+            points[7] = by;
+        }
+    }
+
+    private void AppendArc(double cx, double cy, double rx, double ry, double rotation, double start,
+        double end, bool backwards, CanvasMatrix transform, bool connect)
+    {
+        Span<double> points = stackalloc double[26];
+#if STARLING_BLOOD_ENGINE
+        ReadOnlySpan<double> values = [cx, cy, rx, ry, rotation, start, end, backwards ? 1 : 0];
+        int count = Starling.Codecs.BloodNative.CanvasArc(values, points)
+            ?? ArcPoints(cx, cy, rx, ry, rotation, start, end, backwards, points);
+#else
+        int count = ArcPoints(cx, cy, rx, ry, rotation, start, end, backwards, points);
+#endif
+        if (connect)
+        {
+            LineTo(points[0], points[1], transform);
+        }
+        for (int i = 2; i < 2 + (count - 1) * 6; i += 6)
+        {
+            BezierCurveTo(points[i], points[i + 1], points[i + 2], points[i + 3], points[i + 4], points[i + 5], transform);
+        }
+    }
+
+    private static int ArcPoints(double cx, double cy, double rx, double ry, double rotation, double start,
+        double end, bool backwards, Span<double> points)
+    {
+        var (s, c) = Math.SinCos(rotation);
+        var (v, u) = Math.SinCos(start);
+        SetPoint(points, u, v);
+        if (start == end || (rx == 0 && ry == 0))
+        {
+            return 1;
         }
 
-        var segments = (int)Math.Ceiling(Math.Abs(sweep) / (Math.PI / 2) - 1e-9);
-        segments = Math.Clamp(segments, 1, 4);
-        var step = sweep / segments;
-        var k = 4.0 / 3 * Math.Tan(step / 4);
-        var angle = start;
-        for (var i = 0; i < segments; i++)
+        double sweep = backwards ? start - end : end - start;
+        if (sweep >= Tau || sweep == -Tau)
         {
-            var next = angle + step;
-            double cos0 = Math.Cos(angle), sin0 = Math.Sin(angle), cos1 = Math.Cos(next), sin1 = Math.Sin(next);
-            var (ax, ay) = transform.Apply(cx + rx * (cos0 - k * sin0), cy + ry * (sin0 + k * cos0));
-            var (bx, by) = transform.Apply(cx + rx * (cos1 + k * sin1), cy + ry * (sin1 - k * cos1));
-            var (ex, ey) = transform.Apply(cx + rx * cos1, cy + ry * sin1);
-            Path.CubicTo(ax, ay, bx, by, ex, ey);
-            SetLast(ex, ey);
-            angle = next;
+            sweep = Tau;
+        }
+        else if (sweep < 0)
+        {
+            if (sweep < -Tau)
+            {
+                var (b, a) = Math.SinCos(end);
+                double cross = u * b - v * a;
+                sweep = Math.Atan2(backwards ? -cross : cross, u * a + v * b);
+            }
+            if (sweep <= 0)
+            {
+                sweep += Tau;
+            }
+        }
+
+        int count = Math.Clamp((int)Math.Ceiling(sweep / (Math.PI / 2)), 1, 4);
+        double step = (backwards ? -sweep : sweep) / count;
+        double k = 4.0 / 3 * Math.Tan(step / 4);
+        // Rotating the direction vector preserves a quarter turn even at
+        // angles so large that adding the step would round to the start.
+        var (ds, dc) = Math.SinCos(step);
+        for (int i = 0, at = 2; i < count; i++, at += 6)
+        {
+            double x = u * dc - v * ds, y = u * ds + v * dc;
+            if (i + 1 == count)
+            {
+                (y, x) = Math.SinCos(sweep == Tau ? start : end);
+            }
+
+            SetPoint(points[at..], u - k * v, v + k * u);
+            SetPoint(points[(at + 2)..], x + k * y, y - k * x);
+            SetPoint(points[(at + 4)..], x, y);
+            u = x;
+            v = y;
+        }
+        return count + 1;
+
+        void SetPoint(Span<double> point, double a, double b)
+        {
+            double px = rx * a, py = ry * b;
+            point[0] = cx + px * c - py * s;
+            point[1] = cy + px * s + py * c;
         }
     }
 

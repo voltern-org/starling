@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Collections.Frozen;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
+using Starling.Css.CounterStyle;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Css.Values;
@@ -25,6 +26,10 @@ internal sealed class BoxTreeBuilder
     // full-rebuild path, which records nothing.
     private readonly Dictionary<Element, Box.Box>? _elementMap;
     private readonly Dictionary<Starling.Dom.Text, TextBox>? _textMap;
+
+    // An incremental splice can introduce a scroll container below an atomic inline.
+    // These boxes are laid out outside the block layout session's measurement queue.
+    internal List<Element>? ScrollCandidates { get; init; }
 
     // The elements whose build created, changed or read a counter, in their own
     // boxes or in a descendant's. Owned by the LayoutSession, as the maps are.
@@ -139,10 +144,7 @@ internal sealed class BoxTreeBuilder
         _style.PrecomputeTree(root, cache);
         var rootStyle = Compute(root, cache);
         var propagation = Propagation(root, cache);
-        if (ReferenceEquals(propagation.Source, root))
-        {
-            rootStyle = ViewportOverflowPropagation.UsedStyleOfSource(rootStyle);
-        }
+        rootStyle = propagation.UsedStyle(root, rootStyle);
 
         if (root is Dom.Svg.SvgSvgElement)
         {
@@ -150,28 +152,66 @@ internal sealed class BoxTreeBuilder
             var viewport = new BlockBox(style: null, element: null) { OverflowPropagation = propagation };
             if (DisplayKeyword(rootStyle) != "none")
             {
+                // SVG 2 §8.3. An object or embed establishes the initial
+                // SVG viewport. Its fitted size supersedes the root's
+                // intrinsic dimensions, unlike a standalone SVG or iframe.
+                if (HtmlEmbeddedImages.UsesObjectViewport(document))
+                {
+                    rootStyle = rootStyle.WithOverrides(new Dictionary<PropertyId, CssValue>
+                    {
+                        [PropertyId.Width] = new CssLength(_style.MediaContext.ViewportWidthPx, CssLengthUnit.Px),
+                        [PropertyId.Height] = new CssLength(_style.MediaContext.ViewportHeightPx, CssLengthUnit.Px),
+                    });
+                }
                 BuildSvg(root, rootStyle, viewport, cache);
             }
 
             return viewport;
         }
 
+        _counters = new CounterScopes();
+        var boxes = BuildRoot(document, root, rootStyle, propagation, cache);
+        if (_counters.HasPendingStarts && _counters.WasRead)
+        {
+            // Automatic reversed counters depend on later boxes in the
+            // same scope. Reuse the cascade and replay only when read.
+            _counters = new CounterScopes(_counters.FinishStarts());
+            boxes = BuildRoot(document, root, rootStyle, propagation, cache);
+        }
+        return boxes;
+    }
+
+    private BlockBox BuildRoot(Document document, Element root, ComputedStyle rootStyle, ViewportOverflowPropagation propagation, CascadeCache cache)
+    {
         var rootBox = new BlockBox(rootStyle, root) { OverflowPropagation = propagation };
         if (_elementMap is not null)
         {
             _elementMap[root] = rootBox;
         }
 
-        SetFirstLetterRule(rootBox, root, DisplayKeyword(rootStyle));
+        SetFirstTextRules(rootBox, root, DisplayKeyword(rootStyle));
         rootBox.Hints = StackingContextResolver.Resolve(rootBox, rootStyle, isRoot: true);
-        _counters = new CounterScopes();
-        ApplyCounters(root, rootStyle, DisplayKeyword(rootStyle));
-        _counters.EnterChildren();
-        BuildChildren(root, rootStyle, rootBox, EstablishesFlexOrGridItems(rootStyle), cache);
+        ApplyCounters(rootStyle, DisplayKeyword(rootStyle));
+        _counters.EnterChildren(root, rootStyle);
+        if (DisplayKeyword(rootStyle) is not ("none" or "contents")
+            && ContentImage(rootStyle.Get(PropertyId.Content)) is { } rootImage)
+        {
+            // Keep the root box for canvas background and overflow propagation.
+            rootBox.AppendChild(ContentImageBox(null, rootStyle.ForAnonymousChild(), rootImage));
+        }
+        else
+        {
+            BuildChildren(root, rootStyle, rootBox, EstablishesFlexOrGridItems(rootStyle), cache);
+        }
         WrapInlinesInAnonymousBlocks(rootBox);
         foreach (var element in document.TopLayer)
         {
-            BuildTopLayerElement(element, rootBox, cache);
+            // The document element can enter fullscreen. Its normal root
+            // box already represents it and must not be built a second time.
+            if (!ReferenceEquals(element, root))
+            {
+                BuildTopLayerElement(element, rootBox, cache);
+            }
         }
 
         return rootBox;
@@ -332,7 +372,7 @@ internal sealed class BoxTreeBuilder
                 && (string.Equals(element.LocalName, "img", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(element.LocalName, "video", StringComparison.OrdinalIgnoreCase)
                     || element.LocalName == "audio"
-                    || ShowsControlLabel(element)))
+                    || ReplacesControlChildren(element)))
             {
                 continue;
             }
@@ -424,8 +464,8 @@ internal sealed class BoxTreeBuilder
         }
 
         var usesBefore = _counters.Uses;
-        ApplyCounters(element, elementStyle, display);
-        _counters.EnterChildren();
+        ApplyCounters(elementStyle, display);
+        _counters.EnterChildren(element, elementStyle);
         try
         {
             BuildElementBoxes(element, elementStyle, display, parentBox, blockifyChildren, cache);
@@ -453,7 +493,28 @@ internal sealed class BoxTreeBuilder
         element.OwnerDocument?.NoteBoxBuilt(element);
         if (display == "contents")
         {
+            // CSS Display 3 §2.5. The element contributes its pseudo-elements
+            // to the parent box on either side of its children.
+            var first = parentBox.Children.Count;
+            AppendPseudoElement(element, elementStyle, parentBox, PseudoElement.Before, cache);
             BuildChildren(element, elementStyle, parentBox, blockifyChildren, cache);
+            AppendPseudoElement(element, elementStyle, parentBox, PseudoElement.After, cache);
+            if (elementStyle.Get(PropertyId.AnchorScope) is not CssKeyword { Name: "none" })
+            {
+                Position.PositionLayout.RecordContentsScope(parentBox, first, element, elementStyle);
+            }
+            return;
+        }
+        // CSS Content 3 §2. A single image replaces the principal box's
+        // contents, including any ::before, ::after or intrinsic HTML source.
+        if (ContentImage(elementStyle.Get(PropertyId.Content)) is { } replacement)
+        {
+            var imageBox = ContentImageBox(element, elementStyle, replacement);
+            if (_elementMap is not null)
+            {
+                _elementMap[element] = imageBox;
+            }
+            parentBox.AppendChild(imageBox);
             return;
         }
         switch (ReplacedTag(element))
@@ -482,23 +543,28 @@ internal sealed class BoxTreeBuilder
         Box.Box box = IsInlineLevelBox(display, elementStyle, blockifyChildren)
             ? new InlineBox(elementStyle, element)
             : new BlockBox(elementStyle, element);
-        SetFirstLetterRule(box, element, display);
+        SetFirstTextRules(box, element, display);
         box.Hints = StackingContextResolver.Resolve(box, elementStyle);
         if (_elementMap is not null)
         {
             _elementMap[element] = box;
         }
 
+        if (ScrollCandidates is { } candidates && BoxCoordinates.ScrollsContents(box, elementStyle))
+        {
+            candidates.Add(element);
+        }
+
         parentBox.AppendChild(box);
 
-        if (display == "list-item")
+        if (CssDisplay.IsListItem(display) && CreateListMarker(element, elementStyle) is { } marker)
         {
-            AppendListMarker(element, elementStyle, box);
+            box.AppendChild(marker);
         }
 
         // CSS Content 3 §2 — synthesize ::before before children.
         AppendPseudoElement(element, elementStyle, box, PseudoElement.Before, cache);
-        if (ShowsControlLabel(element))
+        if (ReplacesControlChildren(element))
         {
             AppendFormControlLabel(element, elementStyle, box);
         }
@@ -517,12 +583,18 @@ internal sealed class BoxTreeBuilder
         }
     }
 
-    private void SetFirstLetterRule(Box.Box box, Element element, string display)
+    private void SetFirstTextRules(Box.Box box, Element element, string display)
     {
-        if (display is "block" or "flow-root" or "list-item" or "inline-block" or "table-cell" or "table-caption"
-            && _style.HasPseudoElementRule(element, PseudoElement.FirstLetter, authorOnly: false))
+        if (display is not ("block" or "flow-root" or "list-item" or "flow-root list-item" or "inline-block" or "table-cell" or "table-caption")
+            && !CssDisplay.IsInlineListRoot(display))
         {
-            box.FirstLetterRule = new Inline.FirstLetterRule(_style, element);
+            return;
+        }
+        var line = _style.HasFirstLineRules && _style.HasPseudoElementRule(element, PseudoElement.FirstLine, authorOnly: false);
+        var letter = _style.HasFirstLetterRules && _style.HasPseudoElementRule(element, PseudoElement.FirstLetter, authorOnly: false);
+        if (line || letter)
+        {
+            box.FirstTextRules = new Inline.FirstTextRules(_style, element, line, letter);
         }
     }
 
@@ -723,6 +795,8 @@ internal sealed class BoxTreeBuilder
         // A split inline's children are spread over several pieces and its
         // blocks sit in the enclosing block, so only a full build is sound.
         if (parentElement.ShadowRoot is not null
+            || parentBox is ImageBox { ContentImage: not null }
+            || parentBox is { Children: [ImageBox { ContentImage: not null, Element: null, GeneratedFor: null }] }
             || FlatTree.IsSlotElement(parentElement)
             || parentBox.IsInlineSplitPiece
             || TableBoxes.HasTableStructure(parentBox))
@@ -869,7 +943,7 @@ internal sealed class BoxTreeBuilder
 
     /// <summary>The marker among <paramref name="box"/>'s children: its first
     /// child, or the first child of its first anonymous block.</summary>
-    private static MarkerBox? ExistingMarker(Box.Box box) => box.Children switch
+    internal static MarkerBox? ExistingMarker(Box.Box box) => box.Children switch
     {
         [MarkerBox marker, ..] => marker,
         [{ Kind: BoxKind.AnonymousBlock, Children: [MarkerBox marker, ..] }, ..] => marker,
@@ -1176,6 +1250,7 @@ internal sealed class BoxTreeBuilder
                 {
                     FlushPiece(piece, parts);
                     piece = null;
+                    part.IsBlockInInline = true;
                     parts.Add(part);
                 }
                 else
@@ -1256,8 +1331,12 @@ internal sealed class BoxTreeBuilder
         return false;
     }
 
-    private static bool IsNonAtomicInline(Box.Box box)
-        => box is InlineBox && box.Style is { } style && DisplayKeyword(style) == "inline";
+    internal static bool IsNonAtomicInline(Box.Box box)
+        => box is InlineBox && !box.IsFormWidget && box.Style is { } style && IsInlineFlowOrRuby(DisplayKeyword(style));
+
+    private static bool IsInlineFlowOrRuby(string display)
+        => display is "inline" or "ruby" or "ruby-base" or "ruby-text" or "ruby-base-container" or "ruby-text-container"
+            || CssDisplay.IsInlineListItem(display);
 
     /// <summary>True for an in-flow, non-floating block container or
     /// block-level replaced box, such as <c>&lt;img style="display:block"&gt;</c>
@@ -1324,7 +1403,7 @@ internal sealed class BoxTreeBuilder
     {
         foreach (var child in children)
         {
-            if (child is not TextBox text || !IsCollapsibleWhitespace(text.Text, text.Style))
+            if (child is not TextBox text || text.IsControlValue || !IsCollapsibleWhitespace(text.Text, text.Style))
             {
                 return false;
             }
@@ -1344,14 +1423,21 @@ internal sealed class BoxTreeBuilder
     private static bool IsFloatBox(Box.Box box) => box is not TextBox && Block.BlockLayout.IsFloat(box.Style);
 
     private static bool IsBlockLevelDisplay(string display)
-        => display is not ("none" or "contents") && !display.StartsWith("inline", StringComparison.Ordinal);
+        => display is not ("none" or "contents") && !IsInlineFlowOrRuby(display)
+            && !display.StartsWith("inline", StringComparison.Ordinal);
 
     private static readonly FrozenSet<string> ReplacedTags =
         new[] { "img", "svg", "iframe", "video", "canvas" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     internal static string? ReplacedTag(Element element)
     {
-        if (element.ShowsObjectDocument)
+        if (HtmlImageElements.IsImageButton(element) && !HtmlImageElements.IsBroken(element)
+            && element.GetAttributeNS(null, "src") is { Length: > 0 })
+        {
+            return "img";
+        }
+
+        if (element.ShowsEmbeddedDocument || HtmlEmbeddedImages.Current(element) is not null)
         {
             return "object";
         }
@@ -1365,7 +1451,8 @@ internal sealed class BoxTreeBuilder
 
     // CSS Display 3 §2.7: flex/grid items, floats and out-of-flow boxes are blockified.
     internal static bool IsInlineLevelBox(string display, ComputedStyle style, bool blockifyChildren)
-        => display is "inline" or "inline-block" or "inline-flex" or "inline-grid"
+        => (IsInlineFlowOrRuby(display) || CssDisplay.IsInlineListRoot(display)
+            || display is "inline-block" or "inline-flex" or "inline-grid" or "inline-grid-lanes")
             && !blockifyChildren && !Block.BlockLayout.IsOutOfFlow(style) && !Block.BlockLayout.IsFloat(style);
 
     private static string DisplayKeyword(ComputedStyle style)
@@ -1376,11 +1463,7 @@ internal sealed class BoxTreeBuilder
     /// context, whose in-flow children become blockified flex/grid items.
     /// </summary>
     internal static bool EstablishesFlexOrGridItems(ComputedStyle? style)
-        => style?.Get(PropertyId.Display) is CssKeyword k
-            && (k.Name.Equals("flex", StringComparison.OrdinalIgnoreCase)
-                || k.Name.Equals("inline-flex", StringComparison.OrdinalIgnoreCase)
-                || k.Name.Equals("grid", StringComparison.OrdinalIgnoreCase)
-                || k.Name.Equals("inline-grid", StringComparison.OrdinalIgnoreCase));
+        => Block.BlockLayout.IsFlexContainer(style) || Block.BlockLayout.IsGridContainer(style);
 
     /// <summary>
     /// Build an <c>&lt;img&gt;</c> as an <see cref="ImageBox"/> when the
@@ -1398,23 +1481,25 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
-        if (HtmlImageElements.HasRequests(img) && !HtmlImageElements.IsBroken(img))
+        var loading = HtmlImageElements.HasRequests(img) && !HtmlImageElements.IsBroken(img);
+        var label = loading ? string.Empty : AccessibleName(img);
+        if (label.Length == 0 || !IsBlockLevelDisplay(display) && !img.HasAttribute("alt")
+            && ParseDimensionAttribute(img.GetAttribute("width")) is not null
+            && ParseDimensionAttribute(img.GetAttribute("height")) is not null)
         {
-            // HTML §15.4.4: an image that may still load is a replaced element
-            // with no content. The cascade maps its width and height attributes
-            // (HTML §15.4.3).
-            var loading = new ImageBox(style, img, 0, 0, source: null, NaturalDimensions.None);
-            loading.Hints = StackingContextResolver.Resolve(loading, style);
+            // HTML §15.4.4. An empty image still has a replaced box. Each
+            // unspecified dimension is zero unless CSS supplies a ratio.
+            var empty = new ImageBox(style, img, 0, 0, source: null, NaturalDimensions.None);
+            empty.Hints = StackingContextResolver.Resolve(empty, style);
             if (_elementMap is not null)
             {
-                _elementMap[img] = loading;
+                _elementMap[img] = empty;
             }
 
-            parentBox.AppendChild(loading);
+            parentBox.AppendChild(empty);
             return;
         }
 
-        var label = AccessibleName(img);
         if (IsBlockLevelDisplay(display))
         {
             // HTML §15.4.2: a block-level image that did not load keeps a box
@@ -1428,33 +1513,7 @@ internal sealed class BoxTreeBuilder
             }
 
             parentBox.AppendChild(box);
-            if (!string.IsNullOrEmpty(label))
-            {
-                box.AppendChild(new TextBox(label, style));
-            }
-
-            return;
-        }
-
-        if (!img.HasAttribute("alt")
-            && ParseDimensionAttribute(img.GetAttribute("width")) is not null
-            && ParseDimensionAttribute(img.GetAttribute("height")) is not null)
-        {
-            // HTML §15.4.2: an image with no alt attribute that already has
-            // natural dimensions is a replaced element with no content.
-            var empty = new ImageBox(style, img, 0, 0, source: null, NaturalDimensions.None);
-            empty.Hints = StackingContextResolver.Resolve(empty, style);
-            if (_elementMap is not null)
-            {
-                _elementMap[img] = empty;
-            }
-
-            parentBox.AppendChild(empty);
-            return;
-        }
-
-        if (string.IsNullOrEmpty(label))
-        {
+            box.AppendChild(new TextBox(label, style));
             return;
         }
 
@@ -1489,7 +1548,12 @@ internal sealed class BoxTreeBuilder
 
         var width = ParseDimensionAttribute(iframe.GetAttribute("width")) ?? 300;
         var height = ParseDimensionAttribute(iframe.GetAttribute("height")) ?? 150;
-        var box = new ImageBox(style, iframe, width, height, source: null, NaturalDimensions.None);
+        var natural = NaturalDimensions.None;
+        if (HtmlEmbeddedImages.SvgDimensions(iframe) is { } svg)
+        {
+            (width, height, natural) = NaturalBoxSize(svg);
+        }
+        var box = new ImageBox(style, iframe, width, height, source: null, natural);
         box.Hints = StackingContextResolver.Resolve(box, style);
         if (_elementMap is not null)
         {
@@ -1497,6 +1561,80 @@ internal sealed class BoxTreeBuilder
         }
 
         parentBox.AppendChild(box);
+    }
+
+    private static BackgroundImage? ContentImage(CssValue value)
+    {
+        // The slash introduces alternative text, outside the image itself.
+        if (value is CssValueList { Values: [var first, CssKeyword { Name: "/" }, ..] })
+        {
+            value = first;
+        }
+        if (value is CssUrl url)
+        {
+            return new BackgroundImage.Url(url.Value, 1);
+        }
+        return value is CssFunctionValue or CssGradient && CssBackground.ParseImages(value) is [not BackgroundImage.None and var image]
+            ? image : null;
+    }
+
+    private ImageBox ContentImageBox(Element? element, ComputedStyle style, BackgroundImage image, double? symbolSize = null)
+    {
+        image = SelectContentImage(image);
+        var natural = ContentImageSize(image, out var source, symbolSize ?? DefaultObjectWidth, symbolSize ?? DefaultObjectHeight);
+        if (source is null && image is BackgroundImage.Url or BackgroundImage.None)
+        {
+            // A pending or unavailable URL still suppresses the DOM children.
+            natural = NaturalSize.Partial(0, 0, null);
+        }
+
+        var (width, height, dimensions) = NaturalBoxSize(natural);
+        if (symbolSize is { } em)
+        {
+            // CSS Counter Styles 3 §3.8. The default object size of
+            // an inline image symbol is a one-em square.
+            (width, height) = natural.Concrete(em, em);
+        }
+        var box = new ImageBox(style, element, width, height, source, dimensions) { ContentImage = image };
+        box.Hints = StackingContextResolver.Resolve(box, style);
+        return box;
+    }
+
+    private BackgroundImage SelectContentImage(BackgroundImage image)
+        => image is BackgroundImage.ImageSet set
+            ? _images.SelectImageSetOption(set.Options) ?? BackgroundImage.None.Instance
+            : image;
+
+    private NaturalSize ContentImageSize(BackgroundImage image, out ImageSource? source,
+        double defaultWidth = DefaultObjectWidth, double defaultHeight = DefaultObjectHeight)
+    {
+        source = null;
+        if (image is BackgroundImage.Url { Value.Length: > 0, Resolution: > 0 } url
+            && _images.TryResolveUrl(url.Value, out var decoded))
+        {
+            source = decoded;
+            var size = decoded.Natural;
+            return NaturalSize.Partial(size.Width / url.Resolution, size.Height / url.Resolution, size.Ratio);
+        }
+        if (image is not BackgroundImage.CrossFade fade)
+        {
+            return default;
+        }
+
+        // CSS Images 4 §2.6.2. Use the same weighted dimensions as paint.
+        var count = fade.Parts.Count;
+        Span<double> sizes = count <= 16 ? stackalloc double[count * 3] : new double[checked(count * 3)];
+        for (var i = 0; i < count; i++)
+        {
+            var part = fade.Parts[i];
+            var natural = ContentImageSize(SelectContentImage(part.Image), out _, defaultWidth, defaultHeight);
+            var (width, height) = natural == default
+                ? (double.NaN, double.NaN) : natural.Concrete(defaultWidth, defaultHeight);
+            sizes[i * 3] = part.Weight;
+            sizes[i * 3 + 1] = width;
+            sizes[i * 3 + 2] = height;
+        }
+        return CssBackground.CrossFadeSize(sizes);
     }
 
     private void AppendReplaced(Element element, ComputedStyle style, Box.Box parentBox, ResolvedImage resolved)
@@ -1569,15 +1707,14 @@ internal sealed class BoxTreeBuilder
 
     /// <summary>
     /// Build a <c>&lt;canvas&gt;</c> as a replaced <see cref="ImageBox"/> whose
-    /// natural size is its <c>width</c> and <c>height</c> attributes, 300 by
-    /// 150 by default (HTML §4.12.5). Paint reads its bitmap from the
+    /// natural size is its bitmap size (HTML §4.12.5). Paint reads its bitmap from the
     /// element's context. Its children are fallback content, so they get no boxes.
     /// </summary>
     private void BuildCanvas(Element canvas, ComputedStyle style, Box.Box parentBox)
     {
-        var width = ParseDimensionAttribute(canvas.GetAttribute("width")) ?? 300;
-        var height = ParseDimensionAttribute(canvas.GetAttribute("height")) ?? 150;
-        var box = new ImageBox(style, canvas, width, height, source: null);
+        var (width, height) = CanvasElements.ContextOf(canvas)?.OutputSize ?? CanvasElements.AttributeSize(canvas);
+        var box = new ImageBox(style, canvas, width, height, source: null,
+            width == 0 || height == 0 ? NaturalDimensions.None : NaturalDimensions.Size);
         box.Hints = StackingContextResolver.Resolve(box, style);
         if (_elementMap is not null)
         {
@@ -1722,11 +1859,18 @@ internal sealed class BoxTreeBuilder
 
     private void AppendInputLabel(Element input, ComputedStyle style, Box.Box box)
     {
-        var type = (input.GetAttribute("type") ?? "text").Trim().ToLowerInvariant();
+        var type = HtmlFormControls.InputType(input);
+        if (type == "image")
+        {
+            // An unavailable image button is a submit button labelled by alt.
+            var label = input.GetAttributeNS(null, "alt") is { Length: > 0 } alt ? alt : "Submit";
+            box.AppendChild(new TextBox(label, style));
+            return;
+        }
 
         // Controls whose label isn't text content (checkbox/radio glyph, file
-        // picker, image button, hidden) get no synthetic text.
-        if (type is "checkbox" or "radio" or "file" or "image" or "hidden" or "color" or "range")
+        // picker, hidden) get no synthetic text.
+        if (type is "checkbox" or "radio" or "file" or "hidden" or "color" or "range")
         {
             return;
         }
@@ -1740,51 +1884,62 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
-        var value = input.InputValue ?? input.GetAttribute("value");
-        if (!string.IsNullOrEmpty(value))
+        if (type is "date" or "month" or "week" or "time" or "datetime-local")
         {
-            box.AppendChild(new TextBox(value, style));
+            var current = HtmlFormControls.Value(input);
+            var fields = current.Length > 0 ? current : EmptyCalendarFields(input, type);
+            box.AppendChild(new TextBox(fields, style));
             return;
         }
 
-        // Default labels for submit/reset buttons match what browsers show
-        // when `value` is omitted — per HTML spec localised defaults. For text
-        // fields the placeholder stays visible until the user actually types
-        // (HTML, the placeholder attribute) — focusing the field does not clear
-        // it, so we key on the value alone, not on focus.
-        var fallback = type switch
+        // Only a missing value requests the default caption.
+        var caption = input.GetAttributeNS(null, "value") ?? type switch
         {
             "submit" => "Submit",
             "reset" => "Reset",
-            "button" => "",
             _ => null,
         };
-        if (fallback is null)
+        if (!string.IsNullOrEmpty(caption))
         {
-            // Text-entry inputs: the placeholder attribute supplies the muted
-            // hint text. Flag the run so the painter draws it in the UA
-            // placeholder gray instead of the element's color.
-            if (input.GetAttribute("placeholder") is { Length: > 0 } placeholder)
-            {
-                box.AppendChild(PlaceholderText(input, placeholder, style));
-            }
-
-            return;
-        }
-        if (!string.IsNullOrEmpty(fallback))
-        {
-            box.AppendChild(new TextBox(fallback, style));
+            box.AppendChild(new TextBox(caption, style));
         }
     }
 
-    // A textarea and a drop-down select draw a label in place of their children's boxes. A list box select
-    // lays its options out as rows.
-    internal static bool ShowsControlLabel(Element element)
+    private static string EmptyCalendarFields(Element input, string type)
+    {
+        // Keep the field order of the serialized value when no locale-specific
+        // picker is available. Time steps and the step base use milliseconds.
+        if (type is "time" or "datetime-local")
+        {
+            var step = HtmlInputTypes.AllowedStep(input, type) ?? 60000;
+            var origin = HtmlInputTypes.StepBase(input, type);
+            var clock = step % 1000 != 0 || origin % 1000 != 0 ? "--:--:--.---"
+                : step % 60000 != 0 || origin % 60000 != 0 ? "--:--:--" : "--:--";
+            return type == "time" ? clock : "yyyy-mm-dd " + clock;
+        }
+
+        return type switch
+        {
+            "month" => "yyyy-mm",
+            "week" => "yyyy-W--",
+            _ => "yyyy-mm-dd",
+        };
+    }
+
+    // Textareas and drop-downs draw a label. Gauges depict their value.
+    // List boxes instead lay out their options as rows.
+    internal static bool ReplacesControlChildren(Element element)
         => element.Namespace == Element.HtmlNamespace
-            && (element.LocalName == "textarea" || (element.LocalName == "select" && !HtmlFormControls.IsListBox(element)));
+            && (element.LocalName is "textarea" or "meter" or "progress"
+                || (element.LocalName == "select" && !HtmlFormControls.IsListBox(element)));
 
     private void AppendFormControlLabel(Element element, ComputedStyle style, Box.Box box)
     {
+        if (element.LocalName is "meter" or "progress")
+        {
+            return;
+        }
+
         if (element.LocalName == "select")
         {
             var label = SelectedOptionLabel(element);
@@ -1810,7 +1965,7 @@ internal sealed class BoxTreeBuilder
         }
 
         box.AppendChild(element.GetAttribute("placeholder") is { Length: > 0 } placeholder
-            ? PlaceholderText(element, NormalizePlaceholderNewlines(placeholder), style)
+            ? PlaceholderText(element, placeholder, style)
             : new TextBox(string.Empty, style));
     }
 
@@ -1828,9 +1983,7 @@ internal sealed class BoxTreeBuilder
         ArgumentNullException.ThrowIfNull(controlStyle);
         return ShownControlValue(control) is { } shown
             ? new TextBox(shown, controlStyle) { IsControlValue = true }
-            : PlaceholderText(styles, control, control.LocalName == "textarea"
-                ? NormalizePlaceholderNewlines(control.GetAttribute("placeholder")!)
-                : control.GetAttribute("placeholder")!, controlStyle);
+            : PlaceholderText(styles, control, control.GetAttribute("placeholder")!, controlStyle);
     }
 
     /// <summary>The text the value run of text control <paramref name="control"/> shows, or null when
@@ -1851,9 +2004,6 @@ internal sealed class BoxTreeBuilder
             : value;
     }
 
-    // [Spec] HTML §4.10.11: a textarea placeholder's line breaks are line feeds.
-    private static string NormalizePlaceholderNewlines(string placeholder) => HtmlFormControls.NormalizeNewlines(placeholder);
-
     /// <summary>
     /// CSS Pseudo 4 §4.3: the placeholder text is styled by the control's
     /// <c>::placeholder</c> rules, so author <c>opacity</c> or
@@ -1863,26 +2013,18 @@ internal sealed class BoxTreeBuilder
         => PlaceholderText(_style, control, placeholder, controlStyle);
 
     private static TextBox PlaceholderText(StyleEngine styles, Element control, string placeholder, ComputedStyle controlStyle)
-        => new(placeholder, styles.ComputePseudoElement(control, PseudoElement.Placeholder, controlStyle)) { IsPlaceholder = true };
+    {
+        // HTML §4.10.5 and §4.10.11. Single-line controls strip line breaks.
+        // A textarea keeps each one as a single line feed.
+        var text = control.LocalName == "textarea" ? HtmlFormControls.NormalizeNewlines(placeholder)
+            : HtmlInputTypes.StripNewlines(placeholder);
+        return new(text, styles.ComputePseudoElement(control, PseudoElement.Placeholder, controlStyle)) { IsPlaceholder = true };
+    }
 
     private static string SelectedOptionLabel(Element select)
-    {
-        Element? first = null;
-        foreach (var option in select.DescendantElements())
-        {
-            if (option.LocalName != "option")
-            {
-                continue;
-            }
-
-            first ??= option;
-            if (HtmlFormControls.OptionSelected(option))
-            {
-                return option.TextContent.Trim();
-            }
-        }
-        return first?.TextContent.Trim() ?? string.Empty;
-    }
+        => HtmlFormControls.FirstSelectedOption(select) is { } option
+            ? HtmlFormControls.OptionLabel(option)
+            : string.Empty;
 
     /// <summary>
     /// CSS Content 3 §2 — synthesize a <c>::before</c>/<c>::after</c> box for
@@ -1898,7 +2040,20 @@ internal sealed class BoxTreeBuilder
         PseudoElement pseudo,
         CascadeCache cache)
     {
-        if (ResolvePseudoElement(element, elementStyle, pseudo) is not (var pseudoStyle, { } text))
+        if (ResolvePseudoElement(element, elementStyle, pseudo) is not (var pseudoStyle, var text, var images, var marker))
+        {
+            return;
+        }
+        var display = DisplayKeyword(pseudoStyle);
+        if (marker is null && text is null && images is [{ Image: var image }]
+            && !(display == "inline" && image is BackgroundImage.Url))
+        {
+            var replacement = ContentImageBox(null, pseudoStyle, image);
+            replacement.Generated = new GeneratedPseudo(element, pseudo);
+            box.AppendChild(replacement);
+            return;
+        }
+        if (text is null && images is null)
         {
             return;
         }
@@ -1907,47 +2062,92 @@ internal sealed class BoxTreeBuilder
         // (CSS Pseudo 4 §2.1); its text inherits the pseudo's computed style.
         // Empty strings still generate a box per spec, but contribute no
         // fragment, so we keep the TextBox.
-        var display = DisplayKeyword(pseudoStyle);
-        Box.Box generated = display is "inline" or "inline-block" or "inline-flex" or "inline-grid" && !EstablishesFlexOrGridItems(elementStyle)
+        Box.Box generated = IsInlineLevelBox(display, pseudoStyle, EstablishesFlexOrGridItems(box.Style))
             ? new InlineBox(pseudoStyle, element: null)
             : new BlockBox(pseudoStyle, element: null);
         // Pseudo boxes establish stacking contexts like element boxes.
         generated.Hints = StackingContextResolver.Resolve(generated, pseudoStyle);
-        generated.GeneratedFor = pseudo;
-        generated.AppendChild(new TextBox(text, pseudoStyle));
+        generated.Generated = new GeneratedPseudo(element, pseudo);
+        if (marker is not null)
+        {
+            generated.AppendChild(marker);
+        }
+        if (images is null)
+        {
+            generated.AppendChild(new TextBox(text!, pseudoStyle));
+        }
+        else
+        {
+            // Inline ::before/::after with a URL keep their own line box
+            // around an anonymous image, as discussed in CSSWG issue 2889.
+            var imageStyle = pseudoStyle.ForAnonymousChild();
+            var start = 0;
+            foreach (var item in images)
+            {
+                if (text is not null && item.Offset > start)
+                {
+                    generated.AppendChild(new TextBox(text[start..item.Offset], pseudoStyle));
+                }
+                generated.AppendChild(ContentImageBox(null, imageStyle, item.Image, item.SymbolSize));
+                start = item.Offset;
+            }
+            if (text is not null && start < text.Length)
+            {
+                generated.AppendChild(new TextBox(text[start..], pseudoStyle));
+            }
+        }
         box.AppendChild(generated);
     }
 
-    /// <summary>The style and generated text of <paramref name="element"/>'s
-    /// <c>::before</c> or <c>::after</c>, after applying its counters. Null
-    /// when it does not exist; the text is null when it generates no box.</summary>
-    private (ComputedStyle Style, string? Text)? ResolvePseudoElement(Element element, ComputedStyle elementStyle, PseudoElement pseudo)
+    private readonly record struct GeneratedImage(int Offset, BackgroundImage Image, double? SymbolSize = null);
+
+    /// <summary>The style and generated content of <paramref name="element"/>'s
+    /// <c>::before</c> or <c>::after</c>, after applying its counters.</summary>
+    private (ComputedStyle Style, string? Text, List<GeneratedImage>? Images, MarkerBox? Marker)? ResolvePseudoElement(Element element, ComputedStyle elementStyle, PseudoElement pseudo)
     {
         var pseudoStyle = _style.ComputeGeneratedPseudoElement(element, pseudo, elementStyle);
         if (pseudoStyle is null)
         {
+            _style.Compositor.ForgetGeneratedPseudoElement(element, pseudo);
             return null;
         }
 
-        pseudoStyle = _style.Compositor.SamplePseudoElement(element, pseudo, pseudoStyle);
+        pseudoStyle = _style.Compositor.SamplePseudoElement(element, pseudo, pseudoStyle, elementStyle);
         var display = DisplayKeyword(pseudoStyle);
-        if (display == "none")
+        var content = pseudoStyle.Get(PropertyId.Content);
+        if (display == "none" || content is CssKeyword { Name: "none" or "normal" })
         {
             return null;
         }
 
-        ApplyCounters(element: null, pseudoStyle, display);
-        return (pseudoStyle, ContentText(pseudoStyle.Get(PropertyId.Content)));
+        ApplyCounters(pseudoStyle, display);
+        if (!CssDisplay.IsListItem(display))
+        {
+            var text = ContentText(content, pseudoStyle, out var images);
+            return (pseudoStyle, text, images, null);
+        }
+
+        _counters.EnterChildren(element, pseudoStyle);
+        try
+        {
+            var marker = CreateListMarker(element, pseudoStyle, pseudo);
+            var text = ContentText(content, pseudoStyle, out var images);
+            return (pseudoStyle, text, images, marker);
+        }
+        finally
+        {
+            _counters.ExitChildren();
+        }
     }
 
     /// <summary>
     /// The rendered string of a computed <c>content</c> value, or null for
     /// <c>none</c>, <c>normal</c> and content with no text part. Strings,
-    /// resolved <c>attr()</c>, <c>counter()</c> and <c>counters()</c> render;
-    /// quotes and images contribute nothing.
+    /// resolved <c>attr()</c>, counters and quotation marks contribute text.
     /// </summary>
-    private string? ContentText(CssValue content)
+    private string? ContentText(CssValue content, ComputedStyle style, out List<GeneratedImage>? images)
     {
+        images = null;
         IReadOnlyList<CssValue> parts = content is CssValueList list ? list.Values : [content];
         var sb = new System.Text.StringBuilder();
         var any = false;
@@ -1955,17 +2155,25 @@ internal sealed class BoxTreeBuilder
         {
             switch (part)
             {
+                case CssKeyword { Name: "/" }:
+                    // The rest is alternative text for speech.
+                    return any ? sb.ToString() : null;
+                case CssKeyword keyword when QuotationMarks.Action(keyword.Name) is { } action:
+                    _counters.AppendQuote(sb, style.Get(PropertyId.Quotes), action);
+                    any = true;
+                    break;
                 case CssString text:
                     sb.Append(text.Value);
                     any = true;
                     break;
                 case CssFunctionValue { Name: var name } function when name.Equals("counter", StringComparison.OrdinalIgnoreCase) || name.Equals("counters", StringComparison.OrdinalIgnoreCase):
-                    if (CounterText(function) is { } counter)
+                    any |= AppendCounter(sb, function, style, ref images);
+                    break;
+                default:
+                    if (ContentImage(part) is { } image)
                     {
-                        sb.Append(counter);
-                        any = true;
+                        (images ??= []).Add(new GeneratedImage(sb.Length, SelectContentImage(image)));
                     }
-
                     break;
             }
         }
@@ -1973,62 +2181,63 @@ internal sealed class BoxTreeBuilder
         return any ? sb.ToString() : null;
     }
 
-    /// <summary>CSS Lists 3 §4.3: the text of <c>counter(name, style?)</c> or
-    /// <c>counters(name, separator, style?)</c>, or null when malformed.</summary>
-    private string? CounterText(CssFunctionValue function)
+    private bool AppendCounter(System.Text.StringBuilder text, CssFunctionValue function, ComputedStyle style, ref List<GeneratedImage>? images)
     {
-        var args = new List<CssValue>();
-        foreach (var argument in function.Arguments)
+        var args = function.Arguments;
+        var nested = function.Name == "counters";
+        if (args.Count == 0 || args[0] is not CssKeyword { Ident: var name } || !CssCounters.IsCounterName(name)
+            || nested && (args.Count < 2 || args[1] is not CssString))
         {
-            if (argument is not CssKeyword { Name: "," or "" })
-            {
-                args.Add(argument);
-            }
+            return false;
         }
 
-        if (args.Count == 0 || args[0] is not CssKeyword { Name: var name } || !CssCounters.IsCounterName(name))
-        {
-            return null;
-        }
-
-        var nested = function.Name.Equals("counters", StringComparison.OrdinalIgnoreCase);
-        string? separator = null;
-        var styleIndex = 1;
-        if (nested)
-        {
-            if (args.Count < 2 || args[1] is not CssString joiner)
-            {
-                return null;
-            }
-
-            separator = joiner.Value;
-            styleIndex = 2;
-        }
-
-        var styleName = args.Count > styleIndex && args[styleIndex] is CssKeyword { Name: var given } ? given : "decimal";
-        if (styleName.Equals("none", StringComparison.OrdinalIgnoreCase))
-        {
-            return string.Empty;
-        }
-
+        var styleIndex = nested ? 2 : 1;
+        var counterStyle = args.Count > styleIndex ? args[styleIndex] : null;
+        var resolver = _style.CounterStylesFor(style, PropertyId.Content);
         if (!nested)
         {
-            return CounterRepresentation(styleName, _counters.Value(name));
+            AppendRepresentation(text, _counters.Value(name), counterStyle, resolver, style, ref images);
+            return true;
         }
 
+        var separator = ((CssString)args[1]).Value;
         var values = _counters.Values(name);
-        var pieces = new string[values.Count];
         for (var i = 0; i < values.Count; i++)
         {
-            pieces[i] = CounterRepresentation(styleName, values[i]);
+            if (i != 0)
+            {
+                text.Append(separator);
+            }
+            AppendRepresentation(text, values[i], counterStyle, resolver, style, ref images);
         }
-
-        return string.Join(separator, pieces);
+        return true;
     }
 
-    // counter() renders the representation and sign without the style's prefix and suffix.
-    private string CounterRepresentation(string styleName, int value)
-        => _style.CounterStyles.RenderRepresentation(styleName, value);
+    private void AppendRepresentation(System.Text.StringBuilder text, int value, CssValue? counterStyle,
+        CounterStyleResolver resolver, ComputedStyle style, ref List<GeneratedImage>? images)
+    {
+        var output = counterStyle is CssFunctionValue { Name: "symbols" } symbols
+            ? CounterStyleResolver.Anonymous(symbols, value, marker: false)
+            : resolver.RenderOutput((counterStyle as CssKeyword)?.Ident ?? "decimal", value, style, marker: false);
+        AppendImages(output, style, text.Length, ref images);
+        text.Append(output.Text);
+    }
+
+    private void AppendImages(CounterOutput output, ComputedStyle style, int offset, ref List<GeneratedImage>? images)
+    {
+        if (output.Images.Count == 0)
+        {
+            return;
+        }
+        var em = Block.BlockLayout.ToPx(style.GetLength(PropertyId.FontSize));
+        foreach (var symbol in output.Images)
+        {
+            if (ContentImage(symbol.Image) is { } image)
+            {
+                (images ??= []).Add(new GeneratedImage(offset + symbol.Offset, SelectContentImage(image), em));
+            }
+        }
+    }
 
     private static bool IsBulletStyle(string styleName)
         => styleName.ToLowerInvariant() is "disc" or "circle" or "square";
@@ -2036,18 +2245,21 @@ internal sealed class BoxTreeBuilder
     /// <summary>
     /// CSS Lists 3 §4.1: applies the counter-reset, counter-increment and
     /// counter-set of <paramref name="style"/>, in that order, with the
-    /// implicit <c>list-item</c> changes of a list item and of HTML's
-    /// <c>ol start</c>, <c>ol reversed</c> and <c>li value</c>.
-    /// <paramref name="element"/> is null for a pseudo-element.
+    /// implicit <c>list-item</c> increment. HTML list attributes already
+    /// participated in the cascade as presentational hints.
     /// </summary>
-    private void ApplyCounters(Element? element, ComputedStyle style, string display)
+    private void ApplyCounters(ComputedStyle style, string display)
     {
+        if (display is "none" or "contents")
+        {
+            return;
+        }
+        _counters.BeginElement();
         if (CssCounters.TryParse(style.Get(PropertyId.CounterReset), 0, out var resets))
         {
             foreach (var reset in resets)
             {
-                var value = reset.Name == ListItemCounter && IsHtml(element, "ol") ? OrderedListStart(element!) : reset.Value;
-                _counters.Reset(reset.Name, value);
+                _counters.Reset(reset.Name, reset.Value, reset.IsReversed, reset.AutomaticStart);
             }
         }
 
@@ -2057,10 +2269,9 @@ internal sealed class BoxTreeBuilder
             _counters.Increment(increment.Name, increment.Value);
         }
 
-        if (display == "list-item" && !increments.Any(increment => increment.Name == ListItemCounter))
+        if (CssDisplay.IsListItem(display) && !increments.Any(increment => increment.Name == ListItemCounter))
         {
-            var reversed = element?.ParentNode is Element parent && IsHtml(parent, "ol") && parent.HasAttribute("reversed");
-            _counters.Increment(ListItemCounter, reversed ? -1 : 1);
+            _counters.Increment(ListItemCounter, _counters.IsReversed(ListItemCounter) ? -1 : 1);
         }
 
         if (CssCounters.TryParse(style.Get(PropertyId.CounterSet), 0, out var sets))
@@ -2070,44 +2281,9 @@ internal sealed class BoxTreeBuilder
                 _counters.Set(set.Name, set.Value);
             }
         }
-
-        if (IsHtml(element, "li") && TryParseInt(element!.GetAttribute("value"), out var itemValue))
-        {
-            _counters.Set(ListItemCounter, itemValue);
-        }
     }
 
     private const string ListItemCounter = "list-item";
-
-    /// <summary>HTML §4.4.5: the <c>list-item</c> value an <c>ol</c> resets to,
-    /// one step before its first item's number.</summary>
-    private static int OrderedListStart(Element list)
-    {
-        var reversed = list.HasAttribute("reversed");
-        if (TryParseInt(list.GetAttribute("start"), out var start))
-        {
-            return reversed ? start + 1 : start - 1;
-        }
-
-        if (!reversed)
-        {
-            return 0;
-        }
-
-        var items = 0;
-        for (var child = list.FirstChild; child is not null; child = child.NextSibling)
-        {
-            if (child is Element item && IsHtml(item, "li"))
-            {
-                items++;
-            }
-        }
-
-        return items + 1;
-    }
-
-    private static bool IsHtml(Element? element, string localName)
-        => element is { Namespace: Element.HtmlNamespace } && string.Equals(element.LocalName, localName, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// CSS Lists 3 §3: gives a <c>display: list-item</c> box its marker. The
@@ -2115,35 +2291,52 @@ internal sealed class BoxTreeBuilder
     /// marker, else a loaded <c>list-style-image</c> shows, else the
     /// <c>list-style-type</c> renders the <c>list-item</c> counter.
     /// </summary>
-    private void AppendListMarker(Element element, ComputedStyle style, Box.Box box)
+    private MarkerBox? CreateListMarker(Element element, ComputedStyle style, PseudoElement? origin = null)
     {
-        if (ResolveMarker(element, style) is not var (markerStyle, content))
+        if (ResolveMarker(element, style, origin) is not var (markerStyle, content))
         {
-            return;
+            return null;
         }
 
+        // CSS Lists 3 §3.5: an inline flow item has no block edge for an outside marker.
         var position = style.Get(PropertyId.ListStylePosition) is CssKeyword { Name: "inside" }
+            || CssDisplay.IsInlineListItem(DisplayKeyword(style))
             ? MarkerPosition.Inside
             : MarkerPosition.Outside;
         // A shape or image inside marker is an atomic inline.
-        if (position == MarkerPosition.Inside && content is not MarkerContent.Text)
+        if (position == MarkerPosition.Inside && content is not (MarkerContent.Text or MarkerContent.Sequence))
         {
             markerStyle = markerStyle.WithOverrides(new Dictionary<PropertyId, CssValue> { [PropertyId.Display] = new CssKeyword("inline-block") });
         }
 
-        box.AppendChild(new MarkerBox(markerStyle, position, content));
+        return new MarkerBox(markerStyle, position, content);
     }
 
     /// <summary>The <c>::marker</c> style and content of list item <paramref name="element"/>, or null when it has no marker.</summary>
-    private (ComputedStyle Style, MarkerContent Content)? ResolveMarker(Element element, ComputedStyle style)
+    private (ComputedStyle Style, MarkerContent Content)? ResolveMarker(Element element, ComputedStyle style, PseudoElement? origin = null)
     {
-        var markerStyle = _style.ComputeMarkerPseudoElement(element, style);
-        markerStyle = StyleEngine.LimitToMarkerProperties(_style.Compositor.SamplePseudoElement(element, PseudoElement.Marker, markerStyle), style);
-        var content = markerStyle.Get(PropertyId.Content) switch
+        var markerStyle = origin is { } generated
+            ? _style.ComputeNestedMarkerPseudoElement(element, generated, style)
+            : _style.Compositor.SamplePseudoElement(element, PseudoElement.Marker, _style.ComputeMarkerPseudoElement(element, style), style);
+        var specified = markerStyle.Get(PropertyId.Content);
+        if (specified is CssKeyword { Name: "none" }
+            || specified is CssKeyword { Name: "normal" }
+                && markerStyle.Get(PropertyId.ListStyleType) is CssKeyword { Name: "none" }
+                && markerStyle.Get(PropertyId.ListStyleImage) is CssKeyword { Name: "none" })
+        {
+            return null;
+        }
+        if (markerStyle.Get(PropertyId.CounterReset) is not CssKeyword { Name: "none" }
+            || markerStyle.Get(PropertyId.CounterIncrement) is not CssKeyword { Name: "none" }
+            || markerStyle.Get(PropertyId.CounterSet) is not CssKeyword { Name: "none" })
+        {
+            ApplyCounters(markerStyle, "inline");
+        }
+        var content = specified switch
         {
             CssKeyword { Name: "normal" } => ImageMarker(markerStyle) ?? TypeMarker(markerStyle),
-            CssKeyword { Name: "none" } => null,
-            var value => ContentText(value) is { } text ? new MarkerContent.Text(text) : null,
+            var value when ContentImage(value) is { } image => ImageMarker(markerStyle, image),
+            var value => MarkerSequence(markerStyle, ContentText(value, markerStyle, out var images), images),
         };
 
         return content is null ? null : (markerStyle, content);
@@ -2152,29 +2345,75 @@ internal sealed class BoxTreeBuilder
     private MarkerContent? TypeMarker(ComputedStyle style) => style.Get(PropertyId.ListStyleType) switch
     {
         CssString symbol => new MarkerContent.Text(symbol.Value),
+        CssFunctionValue { Name: "symbols" } symbols => CounterMarker(style,
+            CounterStyleResolver.Anonymous(symbols, _counters.Value(ListItemCounter), marker: true)),
         CssKeyword { Name: var name } when name.Equals("none", StringComparison.OrdinalIgnoreCase) => null,
         // A bullet does not read the counter, so a page of bullet lists needs no recount.
-        CssKeyword keyword when IsBulletStyle(keyword.Name) => ListMarker.Render(keyword.Name, 0, _style.CounterStyles),
-        CssKeyword keyword => ListMarker.Render(keyword.Name, _counters.Value(ListItemCounter), _style.CounterStyles),
+        CssKeyword keyword when IsBulletStyle(keyword.Name) => ListMarker.Render(keyword.Name, 0, _style.CounterStylesFor(style, PropertyId.ListStyleType)),
+        CssKeyword keyword => CounterMarker(style, _style.CounterStylesFor(style, PropertyId.ListStyleType)
+            .RenderOutput(keyword.Ident, _counters.Value(ListItemCounter), style, marker: true)),
         _ => new MarkerContent.Symbol(MarkerSymbol.Disc),
     };
+
+    private MarkerContent? CounterMarker(ComputedStyle style, CounterOutput output)
+    {
+        List<GeneratedImage>? images = null;
+        AppendImages(output, style, 0, ref images);
+        return MarkerSequence(style, output.Text, images);
+    }
+
+    private MarkerContent? MarkerSequence(ComputedStyle style, string? text, List<GeneratedImage>? images)
+    {
+        if (images is null)
+        {
+            return text is null ? null : new MarkerContent.Text(text);
+        }
+        text ??= "";
+        var parts = new List<MarkerContent>(images.Count + 1);
+        var start = 0;
+        foreach (var image in images)
+        {
+            if (ImageMarker(style, image.Image) is not { } symbol)
+            {
+                continue;
+            }
+            if (image.Offset > start)
+            {
+                parts.Add(new MarkerContent.Text(text[start..image.Offset]));
+                start = image.Offset;
+            }
+            parts.Add(symbol);
+        }
+        if (text.Length > start)
+        {
+            parts.Add(new MarkerContent.Text(text[start..]));
+        }
+        return parts switch
+        {
+            [] => null,
+            [MarkerContent.Text label] => label,
+            _ => new MarkerContent.Sequence(parts),
+        };
+    }
 
     /// <summary>The <c>list-style-image</c> marker, or null while it is not
     /// loaded or failed. An image without a natural size, such as a gradient
     /// or a viewBox-only SVG, sizes against a 1em square default object
     /// [CSS Lists 3 §3.1].</summary>
-    private MarkerContent? ImageMarker(ComputedStyle style)
+    private MarkerContent? ImageMarker(ComputedStyle style, BackgroundImage? image = null)
     {
-        var images = CssBackground.ParseImages(style.Get(PropertyId.ListStyleImage));
-        var image = images.Length > 0 ? images[0] : null;
-        if (image is BackgroundImage.ImageSet { Options: [var first, ..] })
+        image ??= ContentImage(style.Get(PropertyId.ListStyleImage));
+        if (image is null)
         {
-            image = first.Image;
+            return null;
         }
 
         var em = Block.BlockLayout.ToPx(style.GetLength(PropertyId.FontSize));
-        switch (image)
+        switch (SelectContentImage(image))
         {
+            case (BackgroundImage.Solid or BackgroundImage.CrossFade) and var generated:
+                var size = ContentImageSize(generated, out _, em, em).Concrete(em, em);
+                return new MarkerContent.Generated(generated, size.Width, size.Height);
             case BackgroundImage.Gradient gradient:
                 return new MarkerContent.Gradient(gradient.Value, em);
             case BackgroundImage.Url url when _images.TryResolveUrl(url.Value, out var source):
@@ -2185,10 +2424,6 @@ internal sealed class BoxTreeBuilder
                 return null;
         }
     }
-
-    private static bool TryParseInt(string? raw, out int value)
-        => int.TryParse((raw ?? string.Empty).Trim(), System.Globalization.NumberStyles.Integer,
-            System.Globalization.CultureInfo.InvariantCulture, out value);
 
     private static double? ParseDimensionAttribute(string? raw)
     {
@@ -2229,8 +2464,8 @@ internal sealed class BoxTreeBuilder
         CollectBoxes(rootBox, live);
         var cache = new CascadeCache();
         _counters = new CounterScopes();
-        ApplyCounters(root, rootStyle, DisplayKeyword(rootStyle));
-        _counters.EnterChildren();
+        ApplyCounters(rootStyle, DisplayKeyword(rootStyle));
+        _counters.EnterChildren(root, rootStyle);
         if (!RecountChildren(root, live, cache, changed))
         {
             return false;
@@ -2239,13 +2474,15 @@ internal sealed class BoxTreeBuilder
         // Build counts the top layer after the root's children, in top-layer order.
         foreach (var element in root.OwnerDocument?.TopLayer ?? [])
         {
-            if (element.IsConnected && !RecountElement(element, live, cache, changed))
+            if (element != root && element.IsConnected && !RecountElement(element, live, cache, changed))
             {
                 return false;
             }
         }
 
-        return true;
+        // Changing a late increment can change already visited boxes.
+        // Rebuild with the full log in that case.
+        return !_counters.HasPendingStarts;
     }
 
     private static void CollectBoxes(Box.Box box, HashSet<Box.Box> live)
@@ -2289,16 +2526,24 @@ internal sealed class BoxTreeBuilder
             box = mapped;
         }
 
-        ApplyCounters(element, style, display);
-        _counters.EnterChildren();
+        ApplyCounters(style, display);
+        _counters.EnterChildren(element, style);
         try
         {
             if (display == "contents")
             {
+                // The counter walk has no local box to update for these
+                // pseudo-elements. Rebuild their containing box instead.
+                if (_style.HasPseudoElementRule(element, PseudoElement.Before, authorOnly: false)
+                    || _style.HasPseudoElementRule(element, PseudoElement.After, authorOnly: false))
+                {
+                    return false;
+                }
+
                 return RecountChildren(element, live, cache, changed);
             }
 
-            if (ReplacedTag(element) is not null)
+            if (ReplacedTag(element) is not null || box is ImageBox { ContentImage: not null })
             {
                 return true;
             }
@@ -2308,7 +2553,7 @@ internal sealed class BoxTreeBuilder
                 return false;
             }
 
-            if (display == "list-item" && !RecountMarker(element, style, box, changed))
+            if (CssDisplay.IsListItem(display) && !RecountMarker(element, style, box, changed))
             {
                 return false;
             }
@@ -2318,7 +2563,7 @@ internal sealed class BoxTreeBuilder
                 return false;
             }
 
-            if (!ShowsControlLabel(element) && !RecountChildren(element, live, cache, changed))
+            if (!ReplacesControlChildren(element) && !RecountChildren(element, live, cache, changed))
             {
                 return false;
             }
@@ -2357,7 +2602,16 @@ internal sealed class BoxTreeBuilder
     {
         var resolved = ResolvePseudoElement(element, style, pseudo);
         var generated = box.IsInlineSplitPiece ? null : FindGenerated(box, pseudo);
-        if (resolved is not (var pseudoStyle, { } text))
+        if (resolved is { Marker: not null })
+        {
+            return false;
+        }
+        if (resolved is { Images: not null })
+        {
+            // Mixed image and counter runs need a fresh wrapper if recounted.
+            return generated is ImageBox { ContentImage: not null };
+        }
+        if (resolved is not (var pseudoStyle, { } text, _, _))
         {
             return generated is null;
         }
@@ -2395,7 +2649,7 @@ internal sealed class BoxTreeBuilder
     {
         foreach (var child in box.Children)
         {
-            if (child.GeneratedFor == pseudo)
+            if (child.Generated is { } generated && generated.Kind == pseudo && generated.Origin == box.Element)
             {
                 return child;
             }
@@ -2404,7 +2658,7 @@ internal sealed class BoxTreeBuilder
             {
                 foreach (var grandchild in child.Children)
                 {
-                    if (grandchild.GeneratedFor == pseudo)
+                    if (grandchild.Generated is { } nested && nested.Kind == pseudo && nested.Origin == box.Element)
                     {
                         return grandchild;
                     }

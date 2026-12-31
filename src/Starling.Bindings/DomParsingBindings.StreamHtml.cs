@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using Starling.Bindings.Streams;
 using Starling.Dom;
 using Starling.Html;
@@ -37,6 +38,11 @@ internal static partial class DomParsingBindings
             throw DomException.Create("NotSupportedError", "A script element does not support HTML streaming.");
         }
 
+        if (context.OwnerDocument is { WindowDiscarded: true })
+        {
+            throw DomException.Create("InvalidStateError", "The document was destroyed.");
+        }
+
         // An invalid sanitizer configuration throws before the stream exists
         // and before the DOM changes.
         var sanitizer = options.ParserSanitizer(realm, safe);
@@ -63,6 +69,22 @@ internal static partial class DomParsingBindings
         return IdlInterfaces.Wrap(realm, streamSink.Stream);
     }
 
+    // The parser belongs to the document of the original context. Adopting
+    // the target into another document does not move the parser with it.
+    private static readonly ConditionalWeakTable<Document, HashSet<HtmlStreamSink>> ActiveStreams = new();
+
+    internal static void DocumentDestroyed(Document document)
+    {
+        if (ActiveStreams.TryGetValue(document, out var streams))
+        {
+            ActiveStreams.Remove(document);
+            foreach (var sink in streams)
+            {
+                sink.DocumentDestroyed();
+            }
+        }
+    }
+
     /// <summary>Where a stream inserts its nodes.</summary>
     /// <param name="Target">The element or document fragment that receives the nodes.</param>
     /// <param name="ReferenceChild">The child that the nodes go in front of. Null appends them.</param>
@@ -75,6 +97,7 @@ internal static partial class DomParsingBindings
     {
         private readonly JsRealm _realm;
         private readonly HtmlFragmentStream _parser;
+        private readonly Document? _document;
         private JsValue? _writeError;
         private JsPromise? _closePromise;
 
@@ -93,6 +116,11 @@ internal static partial class DomParsingBindings
             });
             Stream = WritableStreamOps.CreateWritableStream(realm, static () => JsValue.Undefined, Write, Close, Abort,
                 highWaterMark: 1, static _ => 1);
+            _document = target.Context.OwnerDocument;
+            if (_document is not null)
+            {
+                ActiveStreams.GetOrCreateValue(_document).Add(this);
+            }
         }
 
         public WritableStream Stream { get; }
@@ -106,7 +134,7 @@ internal static partial class DomParsingBindings
             }
             catch (JsThrow ex)
             {
-                _parser.Abort();
+                AbortParser();
                 return StreamPromises.RejectedWith(_realm, ex.Value);
             }
 
@@ -116,7 +144,7 @@ internal static partial class DomParsingBindings
             }
             catch (DomException ex)
             {
-                _parser.Abort();
+                AbortParser();
                 return StreamPromises.RejectedWith(_realm, IdlMarshal.Translate(_realm, ex).Value);
             }
 
@@ -137,7 +165,7 @@ internal static partial class DomParsingBindings
             }
             catch (DomException ex)
             {
-                _parser.Abort();
+                AbortParser();
                 _closePromise = null;
                 StreamPromises.Reject(_realm, promise, IdlMarshal.Translate(_realm, ex).Value);
                 return promise;
@@ -153,12 +181,27 @@ internal static partial class DomParsingBindings
 
         private JsPromise Abort(JsValue reason)
         {
-            _parser.Abort();
+            AbortParser();
             return StreamPromises.ResolvedWithUndefined(_realm);
+        }
+
+        private void AbortParser()
+        {
+            Unregister();
+            _parser.Abort();
+        }
+
+        private void Unregister()
+        {
+            if (_document is not null && ActiveStreams.TryGetValue(_document, out var streams))
+            {
+                streams.Remove(this);
+            }
         }
 
         private void OnFinished()
         {
+            Unregister();
             if (_closePromise is { } closing)
             {
                 _closePromise = null;
@@ -166,9 +209,15 @@ internal static partial class DomParsingBindings
             }
         }
 
-        private void OnReferenceChildInvalid()
+        private void OnReferenceChildInvalid() =>
+            ErrorStream("HierarchyRequestError", "The reference child is no longer a child of the target.");
+
+        public void DocumentDestroyed() =>
+            ErrorStream("InvalidStateError", "The document was destroyed.");
+
+        private void ErrorStream(string name, string message)
         {
-            var error = DomExceptionBinding.Make(_realm, "HierarchyRequestError", "The reference child is no longer a child of the target.");
+            var error = DomExceptionBinding.Make(_realm, name, message);
             _writeError = error;
             WritableStreamOps.WritableStreamDefaultControllerErrorIfNeeded(Stream.Controller, error);
             if (_closePromise is { } closing)
@@ -176,6 +225,8 @@ internal static partial class DomParsingBindings
                 _closePromise = null;
                 StreamPromises.Reject(_realm, closing, error);
             }
+
+            AbortParser();
         }
     }
 }

@@ -14,12 +14,16 @@ public enum PolicyControlledFeature
     PublickeyCredentialsCreate,
     PublickeyCredentialsGet,
     FocusWithoutUserActivation,
+    SyncXhr,
+    Fullscreen,
 }
 
 /// <summary>The user agent's supported features and their tokens.</summary>
-/// <remarks>Each supported feature has the default allowlist <c>'self'</c>.</remarks>
 public static class PolicyControlledFeatures
 {
+    /// <summary>The default allowlist is <c>*</c> for sync-xhr and <c>'self'</c> otherwise.</summary>
+    internal static bool DefaultsToAll(PolicyControlledFeature feature) => feature == PolicyControlledFeature.SyncXhr;
+
     /// <summary>Every supported feature, in token order.</summary>
     public static ImmutableArray<PolicyControlledFeature> Supported { get; } =
     [
@@ -27,9 +31,11 @@ public static class PolicyControlledFeatures
         PolicyControlledFeature.DisplayCapture,
         PolicyControlledFeature.EncryptedMedia,
         PolicyControlledFeature.FocusWithoutUserActivation,
+        PolicyControlledFeature.Fullscreen,
         PolicyControlledFeature.Microphone,
         PolicyControlledFeature.PublickeyCredentialsCreate,
         PolicyControlledFeature.PublickeyCredentialsGet,
+        PolicyControlledFeature.SyncXhr,
     ];
 
     /// <summary>The token that names <paramref name="feature"/> in policies and script.</summary>
@@ -40,9 +46,11 @@ public static class PolicyControlledFeatures
         PolicyControlledFeature.DisplayCapture => "display-capture",
         PolicyControlledFeature.EncryptedMedia => "encrypted-media",
         PolicyControlledFeature.FocusWithoutUserActivation => "focus-without-user-activation",
+        PolicyControlledFeature.Fullscreen => "fullscreen",
         PolicyControlledFeature.Microphone => "microphone",
         PolicyControlledFeature.PublickeyCredentialsCreate => "publickey-credentials-create",
         PolicyControlledFeature.PublickeyCredentialsGet => "publickey-credentials-get",
+        PolicyControlledFeature.SyncXhr => "sync-xhr",
         _ => throw new ArgumentOutOfRangeException(nameof(feature), feature, "The feature is not supported."),
     };
 

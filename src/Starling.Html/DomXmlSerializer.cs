@@ -17,64 +17,111 @@ public sealed class DomXmlSerializer
     }
 }
 
-/// <summary>DOM Parsing §5.2.1 XML serialization without the well-formed
-/// checks.</summary>
+/// <summary>DOM Parsing §5.2.1. XML fragment getters require well-formed
+/// markup. The XMLSerializer interface permits other content.</summary>
 internal sealed class XmlMarkup
 {
     private const string XmlNamespace = "http://www.w3.org/XML/1998/namespace";
     private const string XmlnsNamespace = "http://www.w3.org/2000/xmlns/";
 
     private readonly StringBuilder _markup = new();
-    private int _prefixIndex = 1;
+    private readonly Stack<Frame> _stack = new();
+    private readonly bool _strict;
+    private int _prefixIndex;
 
-    private XmlMarkup()
-    {
-    }
+    private readonly record struct Frame(Node? Next, string? Namespace, PrefixMap Prefixes, string? EndTag);
 
-    public static string Serialize(Node node)
+    private XmlMarkup(bool strict) => _strict = strict;
+
+    public static string Serialize(Node node) => Write(node, strict: false, childrenOnly: false);
+
+    internal static string SerializeFragment(Node node, bool childrenOnly) => Write(node, strict: true, childrenOnly);
+
+    private static string Write(Node node, bool strict, bool childrenOnly)
     {
-        var serializer = new XmlMarkup();
+        var serializer = new XmlMarkup(strict);
         var map = new PrefixMap();
         map.Add(XmlNamespace, "xml");
-        serializer.SerializeNode(node, null, map);
+        if (childrenOnly)
+        {
+            var parent = node is HtmlTemplateElement template ? template.Content : node;
+            for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+            {
+                serializer.SerializeSubtree(child, map);
+            }
+        }
+        else
+        {
+            serializer.SerializeSubtree(node, map);
+        }
         return serializer._markup.ToString();
     }
 
-    private void SerializeNode(Node node, string? @namespace, PrefixMap map)
+    // Hold one frame per ancestor, independent of the number of siblings.
+    private void SerializeSubtree(Node node, PrefixMap map)
     {
-        switch (node)
+        _prefixIndex = 1;
+        _stack.Push(new(node, null, map, null));
+        while (_stack.TryPop(out var frame))
         {
-            case Element element:
-                SerializeElement(element, @namespace, map);
-                break;
-            case Document or DocumentFragment:
-                SerializeChildren(node, @namespace, map);
-                break;
-            case DocumentType doctype:
-                SerializeDoctype(doctype);
-                break;
-            case Comment comment:
-                _markup.Append("<!--").Append(comment.Data).Append("-->");
-                break;
-            case CData cdata:
-                _markup.Append("<![CDATA[").Append(cdata.Data).Append("]]>");
-                break;
-            case ProcessingInstruction instruction:
-                _markup.Append("<?").Append(instruction.Target).Append(' ').Append(instruction.Data).Append("?>");
-                break;
-            case Text text:
-                AppendEscapedText(text.Data);
-                break;
+            if (frame.Next is not { } next)
+            {
+                if (frame.EndTag is { } name)
+                {
+                    _markup.Append("</").Append(name).Append('>');
+                }
+                continue;
+            }
+            if (next != node && (next.NextSibling is not null || frame.EndTag is not null))
+            {
+                _stack.Push(frame with { Next = next.NextSibling });
+            }
+            switch (next)
+            {
+                case Element element:
+                    SerializeElement(element, frame.Namespace, frame.Prefixes);
+                    break;
+                case Document or DocumentFragment:
+                    _stack.Push(new(next.FirstChild, frame.Namespace, frame.Prefixes, null));
+                    break;
+                case DocumentType doctype:
+                    SerializeDoctype(doctype);
+                    break;
+                case Comment comment:
+                    Validate(comment.Data, XmlTokenKind.Comment);
+                    _markup.Append("<!--").Append(comment.Data).Append("-->");
+                    break;
+                case CData cdata:
+                    Validate(cdata.Data, XmlTokenKind.CData);
+                    _markup.Append("<![CDATA[").Append(cdata.Data).Append("]]>");
+                    break;
+                case ProcessingInstruction instruction:
+                    Validate(instruction.Target, XmlTokenKind.NCName);
+                    if (_strict && instruction.Target.Equals("xml", StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw InvalidMarkup();
+                    }
+                    Validate(instruction.Data, XmlTokenKind.ProcessingInstruction);
+                    _markup.Append("<?").Append(instruction.Target).Append(' ').Append(instruction.Data).Append("?>");
+                    break;
+                case Text text:
+                    Validate(text.Data, XmlTokenKind.Characters);
+                    HtmlSerializer.AppendEscaped(text.Data, _markup, attribute: false, xml: true);
+                    break;
+            }
         }
     }
 
-    private void SerializeChildren(Node parent, string? @namespace, PrefixMap map)
+    private void Validate(string value, XmlTokenKind kind)
     {
-        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        if (_strict && !XmlTokens.IsValid(value, kind))
         {
-            SerializeNode(child, @namespace, map);
+            throw InvalidMarkup();
         }
     }
+
+    private static DomException InvalidMarkup() =>
+        DomException.Create("InvalidStateError", "The subtree cannot be serialized as well-formed XML.");
 
     private void SerializeDoctype(DocumentType doctype)
     {
@@ -98,12 +145,19 @@ internal sealed class XmlMarkup
 
     private void SerializeElement(Element node, string? @namespace, PrefixMap prefixMap)
     {
+        Validate(node.LocalName, XmlTokenKind.NCName);
+        if (_strict && node.Prefix == "xmlns")
+        {
+            throw InvalidMarkup();
+        }
+
         _markup.Append('<');
         string qualifiedName;
         bool ignoreNamespaceDefinitionAttribute = false;
-        var map = prefixMap.Copy();
-        var localPrefixes = new Dictionary<string, string>(StringComparer.Ordinal);
-        string? localDefaultNamespace = RecordNamespaceInformation(node, map, localPrefixes);
+        bool hasAttributes = node.HasAttributes();
+        var map = hasAttributes || node.Prefix is not null ? prefixMap.Copy() : prefixMap;
+        var localPrefixes = hasAttributes ? new Dictionary<string, string>(StringComparer.Ordinal) : null;
+        string? localDefaultNamespace = localPrefixes is null ? null : RecordNamespaceInformation(node, map, localPrefixes);
         string? inheritedNs = @namespace;
         string? ns = node.NamespaceURI;
         if (inheritedNs == ns)
@@ -119,7 +173,7 @@ internal sealed class XmlMarkup
         else
         {
             string? prefix = node.Prefix;
-            string? candidatePrefix = map.Preferred(prefix, ns);
+            string? candidatePrefix = ns is null ? null : map.Preferred(prefix, ns);
             if (prefix == "xmlns")
             {
                 candidatePrefix = prefix;
@@ -137,7 +191,7 @@ internal sealed class XmlMarkup
             }
             else if (prefix is not null)
             {
-                if (localPrefixes.ContainsKey(prefix))
+                if (localPrefixes?.ContainsKey(prefix) == true)
                 {
                     prefix = GeneratePrefix(map, ns);
                 }
@@ -172,7 +226,14 @@ internal sealed class XmlMarkup
             }
         }
 
-        SerializeAttributes(node, map, localPrefixes, ignoreNamespaceDefinitionAttribute);
+        if (HtmlSerializer.NeedsRegistryAttribute(node))
+        {
+            _markup.Append(" customelementregistry=\"\"");
+        }
+        if (localPrefixes is not null)
+        {
+            SerializeAttributes(node, map, localPrefixes, ignoreNamespaceDefinitionAttribute);
+        }
         bool html = ns == Element.HtmlNamespace;
         if (node.FirstChild is null && html && IsVoid(node.LocalName))
         {
@@ -187,16 +248,8 @@ internal sealed class XmlMarkup
         }
 
         _markup.Append('>');
-        if (html && node is HtmlTemplateElement template)
-        {
-            SerializeChildren(template.Content, inheritedNs, map);
-        }
-        else
-        {
-            SerializeChildren(node, inheritedNs, map);
-        }
-
-        _markup.Append("</").Append(qualifiedName).Append('>');
+        var first = node is HtmlTemplateElement template ? template.Content.FirstChild : node.FirstChild;
+        _stack.Push(new(first, inheritedNs, map, qualifiedName));
     }
 
     // DOM Parsing §5.2.1.1.1 recording the namespace information.
@@ -249,9 +302,18 @@ internal sealed class XmlMarkup
     // DOM Parsing §5.2.1.1.3 the XML serialization of the attributes.
     private void SerializeAttributes(Element element, PrefixMap map, Dictionary<string, string> localPrefixes, bool ignoreNamespaceDefinitionAttribute)
     {
+        var names = _strict && element.Attributes.Count > 1 ? new HashSet<(string?, string)>() : null;
         foreach (var attr in element.Attributes)
         {
             string? attributeNamespace = string.IsNullOrEmpty(attr.Namespace) ? null : attr.Namespace;
+            Validate(attr.LocalName, XmlTokenKind.NCName);
+            if (_strict && ((attributeNamespace is null && attr.LocalName == "xmlns")
+                || names?.Add((attributeNamespace, attr.LocalName)) == false
+                || (attributeNamespace == XmlnsNamespace && (attr.Value == XmlnsNamespace
+                    || (attr.Prefix is not null && attr.Value.Length == 0)))))
+            {
+                throw InvalidMarkup();
+            }
             if (ignoreNamespaceDefinitionAttribute && IsUnnamespacedDefaultDeclaration(attr))
             {
                 continue;
@@ -318,67 +380,23 @@ internal sealed class XmlMarkup
     // DOM Parsing §5.2.1.1.4: "generate a prefix" adds the prefix to the map.
     private string GeneratePrefix(PrefixMap map, string? newNamespace)
     {
-        string generated = "ns" + _prefixIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _prefixIndex++;
+        string generated;
+        do
+        {
+            generated = "ns" + _prefixIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _prefixIndex++;
+        } while (_strict && map.NamespaceOf(generated) is not null);
+
         map.Add(newNamespace, generated);
         return generated;
     }
 
-    private void AppendEscapedText(string data)
-    {
-        foreach (char c in data)
-        {
-            switch (c)
-            {
-                case '&':
-                    _markup.Append("&amp;");
-                    break;
-                case '<':
-                    _markup.Append("&lt;");
-                    break;
-                case '>':
-                    _markup.Append("&gt;");
-                    break;
-                default:
-                    _markup.Append(c);
-                    break;
-            }
-        }
-    }
-
     private void AppendEscapedAttributeValue(string? value)
     {
-        if (value is null)
+        if (value is not null)
         {
-            return;
-        }
-
-        foreach (char c in value)
-        {
-            switch (c)
-            {
-                case '&':
-                    _markup.Append("&amp;");
-                    break;
-                case '"':
-                    _markup.Append("&quot;");
-                    break;
-                case '<':
-                    _markup.Append("&lt;");
-                    break;
-                case '\t':
-                    _markup.Append("&#9;");
-                    break;
-                case '\n':
-                    _markup.Append("&#xA;");
-                    break;
-                case '\r':
-                    _markup.Append("&#xD;");
-                    break;
-                default:
-                    _markup.Append(c);
-                    break;
-            }
+            Validate(value, XmlTokenKind.Characters);
+            HtmlSerializer.AppendEscaped(value, _markup, attribute: true, xml: true);
         }
     }
 

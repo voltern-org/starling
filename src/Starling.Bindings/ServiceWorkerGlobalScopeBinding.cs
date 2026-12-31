@@ -337,6 +337,7 @@ internal sealed partial class ServiceWorkerScope
     public void Exit()
     {
         _indexedDb?.Discard();
+        BroadcastChannelBinding.Shutdown(_runtime);
         WebSocketBinding.Shutdown(_runtime);
         FileApiBinding.Shutdown(_runtime);
     }
@@ -380,6 +381,7 @@ internal sealed partial class ServiceWorkerScope
             Http = _start.Http,
             ClientDocument = _clientDocument,
             Origin = _origin,
+            BroadcastChannels = _start.BroadcastChannels,
             Url = _url.ToString(),
             IsSecureContext = true,
             Policies = () => Policies,

@@ -37,7 +37,7 @@ internal static class FontFaceBinding
     private static readonly ConditionalWeakTable<JsObject, ReadyState> ReadyStates = [];
     private static readonly ConditionalWeakTable<JsObject, StrongBox<JsValue>> FontFacesArrays = [];
 
-    public static void Install(JsRuntime runtime, Document document, StarlingHttpClient? http)
+    public static void Install(JsRuntime runtime, Document document, StarlingHttpClient? http, bool worker = false)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(document);
@@ -58,8 +58,18 @@ internal static class FontFaceBinding
             set.LoadingFinished += (_, loaded, failed) => OnLoadingFinished(realm, wrapper, set, loaded, failed);
             return wrapper;
         });
-        FontFaceBindings.Install(realm);
+        if (worker)
+        {
+            FontFaceBindings.InstallWorker(realm);
+        }
+        else
+        {
+            FontFaceBindings.Install(realm);
+        }
     }
+
+    internal static JsValue WorkerFonts(JsRealm realm) =>
+        IdlInterfaces.Wrap(realm, PageOf(realm).Document.Fonts);
 
     private static Page PageOf(JsRealm realm) =>
         Pages.TryGetValue(realm, out var page) ? page : throw new InvalidOperationException("FontFace is not installed in this realm.");
@@ -109,11 +119,16 @@ internal static class FontFaceBinding
         var baseUrl = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed
             ? parsed.Value
             : page.Document.BaseUrl;
-        var origin = EnvironmentOrigins.Of(realm, page.Document);
-        var csp = EnvironmentPolicies.ForRequest(realm, page.Document);
-        var localFiles = EnvironmentLocalFiles.Of(realm, page.Document);
         var referrer = WindowBinding.ReferrerSource(realm, page.Document);
-        var referrerPolicy = Js.Hosting.DocumentReferrers.PolicyOf(page.Document);
+        var client = new FetchClient(page.Document.Url, EnvironmentOrigins.Of(realm, page.Document),
+            EnvironmentPolicies.ForRequest(realm, page.Document), EnvironmentLocalFiles.Of(realm, page.Document),
+            new Net.Fetch.LiveReferrerPolicy(Js.Hosting.DocumentReferrers.PolicyOf(page.Document)))
+        {
+            ServiceWorker = ServiceWorkerFetch.ForDocument(page.Document),
+            EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(page.Document),
+            Preloads = Net.Fetch.ResourcePreloads.Find(page.Document),
+            Timing = PerformanceBinding.ResourceTimingsFor(realm, "css"),
+        };
         var requests = new List<Net.Http.HttpRequest>();
         foreach (var source in face.Sources)
         {
@@ -129,7 +144,6 @@ internal static class FontFaceBinding
         }
 
         var accepts = page.Document.Fonts.AcceptsFontData;
-        var serviceWorker = ServiceWorkerFetch.ForDocument(page.Document);
         var pending = FetchBinding.TrackLoadWork(page.Runtime);
         _ = Task.Run(async () =>
         {
@@ -138,7 +152,7 @@ internal static class FontFaceBinding
             {
                 foreach (var request in requests)
                 {
-                    if (await FetchAsync(request, page.Http, origin, referrer, referrerPolicy, csp, localFiles, serviceWorker).ConfigureAwait(false) is { } bytes && accepts(bytes))
+                    if (await FetchAsync(request, page.Http, client, referrer).ConfigureAwait(false) is { } bytes && accepts(bytes))
                     {
                         font = bytes;
                         break;
@@ -162,15 +176,14 @@ internal static class FontFaceBinding
     private const int MaxFontBytes = 64 * 1024 * 1024;
 
     private static async Task<byte[]?> FetchAsync(
-        Net.Http.HttpRequest request, StarlingHttpClient? http, Origin origin, Url.Url? referrer, Net.Fetch.ReferrerPolicy referrerPolicy,
-        Net.Csp.CspList csp, LocalFileGuard localFiles, Net.Fetch.ServiceWorkerFetchHandler serviceWorker)
+        Net.Http.HttpRequest request, StarlingHttpClient? http, FetchClient client, Url.Url? referrer)
     {
         var url = request.Url;
         var metadata = Net.Csp.RequestMetadata.ScriptApi(Net.Csp.RequestDestination.Font);
         try
         {
             // [Fetch] main fetch checks CSP before it answers a data: URL too.
-            if (url.IsData && csp.BlocksRequest(metadata, "", url, url, 0))
+            if (url.IsData && client.Csp.BlocksRequest(metadata, "", url, url, 0))
             {
                 return null;
             }
@@ -184,29 +197,11 @@ internal static class FontFaceBinding
             {
                 // CSS Fonts 4 §4.8.2: a font request is a CORS request with same-origin credentials.
                 var response = await http.FetchSubresourceAsync(
-                    new Net.Fetch.NetworkRequest
+                    GuardedFetch.Request(url, client, "*/*", Net.Fetch.RequestMode.Cors,
+                        Net.Fetch.RequestCredentials.SameOrigin, metadata, Net.Fetch.RequestCache.Default) with
                     {
-                        Method = "GET",
-                        Url = url,
                         BlobUrlEntry = request.BlobUrlEntry,
-                        Headers = new Net.Http.HttpHeaders(),
-                        Body = null,
-                        Origin = origin,
                         Referrer = referrer,
-                        ReferrerPolicy = referrerPolicy,
-                        Mode = Net.Fetch.RequestMode.Cors,
-                        Trigger = Net.Fetch.RequestTrigger.Page,
-                        Credentials = Net.Fetch.RequestCredentials.SameOrigin,
-                        Redirect = Net.Fetch.RequestRedirect.Follow,
-                        Cache = Net.Fetch.RequestCache.Default,
-                        Integrity = "",
-                        UnsafeRequest = false,
-                        HttpsOnly = false,
-                        Keepalive = false,
-                        Metadata = metadata,
-                        Csp = csp,
-                        LocalFiles = localFiles,
-                        ServiceWorker = serviceWorker,
                     },
                     MaxFontBytes,
                     CancellationToken.None).ConfigureAwait(false);
@@ -325,6 +320,17 @@ internal static class FontFaceBinding
 
 internal static partial class FontFaceBindings
 {
+    // Workers expose the set and face interfaces without a Document.
+    internal static void InstallWorker(JsRealm realm)
+    {
+        if (IdlInterfaces.TryBeginGroup(realm, "FontFace"))
+        {
+            InstallFontFace(realm);
+            InstallFontFaceSetLoadEvent(realm);
+            InstallFontFaceSet(realm);
+        }
+    }
+
     private static partial Func<FontFaceModel> ConstructFontFace(JsRealm realm, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 2, "FontFace", "constructor");

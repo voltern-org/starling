@@ -62,6 +62,14 @@ public sealed class TransitionEngine
         public CssTransition Transition { get; } = transition;
         public CssValue ReversingAdjustedStart { get; } = reversingAdjustedStart;
         public double ShorteningFactor { get; } = shorteningFactor;
+        public ShadowRoot? FromScope { get; init; }
+        public ShadowRoot? ToScope { get; init; }
+        public ShadowRoot? ReversingScope { get; init; }
+
+        // A tree-scoped name is discrete. Its reference changes at
+        // the same eased progress as the selected endpoint.
+        public ShadowRoot? CurrentScope => ReferenceEquals(FromScope, ToScope)
+            || Transition.Effect?.ComputedTiming.Progress is not >= 0.5 ? FromScope : ToScope;
 
         // True once transitionstart was queued (the playback head entered
         // the active phase).
@@ -96,6 +104,9 @@ public sealed class TransitionEngine
     public CssTransition? GetTransition(Element element, AnimatedProperty property)
         => _active.TryGetValue((element, property), out var entry) ? entry.Transition : null;
 
+    internal ShadowRoot? CurrentScope(Element element, AnimatedProperty property)
+        => _active.TryGetValue((element, property), out var entry) ? entry.CurrentScope : null;
+
     /// <summary>
     /// Reports that <paramref name="property"/> changed from
     /// <paramref name="previousValue"/>, its value in the before-change style,
@@ -112,18 +123,34 @@ public sealed class TransitionEngine
         CssValue previousValue,
         CssValue newValue,
         Func<PropertyId, CssValue?> readProperty)
+        => ApplyChange(element, property, previousValue, newValue, readProperty, resolve: null);
+
+    internal void ApplyChange(
+        Element element,
+        AnimatedProperty property,
+        CssValue previousValue,
+        CssValue newValue,
+        Func<PropertyId, CssValue?> readProperty,
+        Func<CssValue, CssValue?>? resolve,
+        ShadowRoot? fromScope = null,
+        ShadowRoot? toScope = null)
     {
-        if (CssValueEquality.DeepEquals(previousValue, newValue))
+        if (ReferenceEquals(fromScope, toScope) && CssValueEquality.DeepEquals(previousValue, newValue))
         {
             return;
         }
 
         var key = (element, property);
         _active.TryGetValue(key, out var prior);
-        var fromValue = prior is null ? previousValue : Sample(prior.Transition) ?? previousValue;
+        var fromValue = prior is null ? previousValue : Sample(prior.Transition, resolve) ?? previousValue;
+        if (prior is not null)
+        {
+            fromScope = prior.CurrentScope;
+        }
 
         if (!TryReadLayer(property, readProperty, out var layer)
-            || !Interpolator.CanInterpolate(property, fromValue, newValue))
+            || (!layer.AllowDiscrete && !Interpolator.CanInterpolate(property,
+                resolve?.Invoke(fromValue) ?? fromValue, resolve?.Invoke(newValue) ?? newValue)))
         {
             if (prior is not null)
             {
@@ -135,18 +162,19 @@ public sealed class TransitionEngine
         }
 
         var reversingAdjustedStart = fromValue;
+        var reversingScope = fromScope;
         var shorteningFactor = 1.0;
         if (prior is not null)
         {
             // The live host re-runs the cascade every animation frame, so the
             // same target arrives repeatedly. Restarting would reset the start
             // time and the transition would never settle.
-            if (CssValueEquality.DeepEquals(prior.Transition.To, newValue))
+            if (ReferenceEquals(prior.ToScope, toScope) && CssValueEquality.DeepEquals(prior.Transition.To, newValue))
             {
                 return;
             }
 
-            if (CssValueEquality.DeepEquals(fromValue, newValue))
+            if (ReferenceEquals(fromScope, toScope) && CssValueEquality.DeepEquals(fromValue, newValue))
             {
                 Cancel(key, prior);
                 return;
@@ -154,10 +182,11 @@ public sealed class TransitionEngine
 
             // CSS Transitions 1 §3 measures successive reversals against the
             // full distance, not just the last shortened segment.
-            if (CssValueEquality.DeepEquals(prior.ReversingAdjustedStart, newValue)
+            if (ReferenceEquals(prior.ReversingScope, toScope) && CssValueEquality.DeepEquals(prior.ReversingAdjustedStart, newValue)
                 && prior.Transition.Effect?.ComputedTiming.Progress is { } progress)
             {
                 reversingAdjustedStart = prior.Transition.To;
+                reversingScope = prior.ToScope;
                 shorteningFactor = Math.Min(1, Math.Abs(progress * prior.ShorteningFactor + (1 - prior.ShorteningFactor)));
             }
 
@@ -167,7 +196,12 @@ public sealed class TransitionEngine
         var delay = layer.DelayMs < 0 ? layer.DelayMs * shorteningFactor : layer.DelayMs;
         var transition = new CssTransition(
             Document, element, property, fromValue, newValue, layer.DurationMs * shorteningFactor, delay, layer.TimingFunction);
-        var created = new Entry(transition, reversingAdjustedStart, shorteningFactor);
+        var created = new Entry(transition, reversingAdjustedStart, shorteningFactor)
+        {
+            FromScope = fromScope,
+            ToScope = toScope,
+            ReversingScope = reversingScope,
+        };
         Add(key, created);
         // transitionrun fires when the transition is created — the start of
         // its delay phase (CSS Transitions 2 §events). transitionstart waits
@@ -181,9 +215,12 @@ public sealed class TransitionEngine
     /// cascaded value applies.
     /// </summary>
     public CssValue? GetEffective(Element element, AnimatedProperty property)
+        => GetEffective(element, property, resolve: null);
+
+    internal CssValue? GetEffective(Element element, AnimatedProperty property, Func<CssValue, CssValue?>? resolve)
     {
         var key = (element, property);
-        return _active.TryGetValue(key, out var t) ? Sample(t.Transition) : null;
+        return _active.TryGetValue(key, out var t) ? Sample(t.Transition, resolve) : null;
     }
 
     /// <summary>
@@ -258,6 +295,31 @@ public sealed class TransitionEngine
 
     /// <summary>True when <paramref name="element"/> has a running transition.</summary>
     public bool HasActiveTransition(Element element) => _byElement.ContainsKey(element);
+
+    // CSS Transitions 1 §3: removing a property from the list cancels a
+    // running transition even if its endpoint did not change. A duration
+    // change alone leaves it running.
+    internal void CancelUnmatched(Element element, CssValue declared)
+    {
+        if (!_byElement.TryGetValue(element, out var properties))
+        {
+            return;
+        }
+
+        for (var i = 0; i < properties.Count;)
+        {
+            var property = properties[i];
+            if (MatchingLayerIndex(property, declared) >= 0)
+            {
+                i++;
+                continue;
+            }
+
+            // Cancel removes this item and shifts the next one into place.
+            var key = (element, property);
+            Cancel(key, _active[key]);
+        }
+    }
 
     /// <summary>True when a running transition still advances: playing, not
     /// paused or finished.</summary>
@@ -405,13 +467,48 @@ public sealed class TransitionEngine
             _ => Math.Min(Math.Max((t.CurrentTime ?? 0) - timing.Delay, 0), duration),
         };
         _pendingEvents.Add(new AnimationEventRecord(
-            t.OwningElement!, kind, t.TransitionProperty, elapsedMs / 1000.0));
+            t.OwningElement!, kind, t.TransitionProperty, elapsedMs / 1000.0) { Animation = t });
     }
 
-    private static CssValue? Sample(CssTransition t)
-        => t.Effect is KeyframeEffect effect ? effect.Sample(t.Property, underlying: null, resolve: null) : null;
+    private static CssValue? Sample(CssTransition t, Func<CssValue, CssValue?>? resolve)
+        => t.Effect is KeyframeEffect effect ? effect.Sample(t.Property, underlying: null, resolve) : null;
 
-    private readonly record struct TransitionLayer(double DurationMs, double DelayMs, TimingFunction TimingFunction);
+    private readonly record struct TransitionLayer(double DurationMs, double DelayMs, TimingFunction TimingFunction, bool AllowDiscrete);
+
+    // CSS Transitions 2 §2.5 allows discrete pairs, including discrete
+    // fallbacks on continuous properties. Non-animatable properties stay out.
+    private static bool Transitionable(PropertyId id) => id is not (
+        PropertyId.TransitionProperty or PropertyId.TransitionDuration or PropertyId.TransitionTimingFunction
+        or PropertyId.TransitionDelay or PropertyId.TransitionBehavior or PropertyId.AnimationName
+        or PropertyId.AnimationDuration or PropertyId.AnimationTimingFunction or PropertyId.AnimationDelay
+        or PropertyId.AnimationIterationCount or PropertyId.AnimationDirection or PropertyId.AnimationFillMode
+        or PropertyId.AnimationPlayState or PropertyId.AnimationComposition or PropertyId.AnimationTimeline
+        or PropertyId.AnimationRangeStart or PropertyId.AnimationRangeEnd or PropertyId.ScrollTimelineName
+        or PropertyId.ScrollTimelineAxis or PropertyId.ViewTimelineName or PropertyId.ViewTimelineAxis
+        or PropertyId.ViewTimelineInset or PropertyId.TimelineScope or PropertyId.Direction or PropertyId.WritingMode
+        or PropertyId.TextOrientation or PropertyId.UnicodeBidi or PropertyId.WillChange or PropertyId.Contain
+        or PropertyId.Container or PropertyId.ContainerType or PropertyId.ContainerName or PropertyId.InterpolateSize);
+
+    private static readonly PropertyId[] WithDiscrete = Array.FindAll(Enum.GetValues<PropertyId>(), Transitionable);
+
+    internal static IReadOnlyList<PropertyId> Candidates(CssValue before, CssValue after)
+        => AnyDiscrete(after) || AnyDiscrete(before) ? WithDiscrete : Interpolator.AnimatableProperties;
+
+    private static bool AnyDiscrete(CssValue value)
+    {
+        if (value is CssValueList list)
+        {
+            foreach (var item in list.Values)
+            {
+                if (item is CssKeyword { Name: "allow-discrete" })
+                {
+                    return true;
+                }
+            }
+        }
+
+        return value is CssKeyword { Name: "allow-discrete" };
+    }
 
     /// <summary>
     /// Finds the timing that applies to <paramref name="property"/>: the last
@@ -424,7 +521,7 @@ public sealed class TransitionEngine
         AnimatedProperty property, Func<PropertyId, CssValue?> readProperty, out TransitionLayer layer)
     {
         layer = default;
-        if (property is AnimatedProperty.Standard { Id: var id } && !Interpolator.IsAnimatable(id))
+        if (property is AnimatedProperty.Standard { Id: var id } && !Transitionable(id))
         {
             return false;
         }
@@ -445,7 +542,8 @@ public sealed class TransitionEngine
         layer = new TransitionLayer(
             duration,
             delay,
-            TimingFunction.FromCss(LayerValue(readProperty(PropertyId.TransitionTimingFunction), index)));
+            TimingFunction.FromCss(LayerValue(readProperty(PropertyId.TransitionTimingFunction), index)),
+            LayerValue(readProperty(PropertyId.TransitionBehavior), index) is CssKeyword { Name: "allow-discrete" });
         return true;
     }
 
@@ -485,10 +583,13 @@ public sealed class TransitionEngine
     {
         _ when keyword.Name.Equals("all", StringComparison.Ordinal) => true,
         AnimatedProperty.Custom custom => keyword.Ident.Equals(custom.Name, StringComparison.Ordinal),
-        AnimatedProperty.Standard standard => keyword.Name.Equals(property.Name, StringComparison.Ordinal)
-            || (PropertyRegistry.TryGetLonghands(keyword.Name, out var longhands) && longhands.Contains(standard.Id)),
+        AnimatedProperty.Standard standard => NamesStandard(PropertyRegistry.Unalias(keyword.Name), standard),
         _ => false,
     };
+
+    private static bool NamesStandard(string name, AnimatedProperty.Standard property)
+        => name.Equals(property.Name, StringComparison.Ordinal)
+            || (PropertyRegistry.TryGetLonghands(name, out var longhands) && longhands.Contains(property.Id));
 
     private static CssValue? LayerValue(CssValue? value, int index)
     {

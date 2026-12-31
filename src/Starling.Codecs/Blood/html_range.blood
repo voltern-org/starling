@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §4.10.5.1.13. Map a value to a thumb center (0) or a pointer offset
+// to a raw value (1). The usable track excludes one thumb diameter.
+@export("starling_html_range_position")
+pub fn html_range_position(mut v: [f64], operation: i32) -> i32 {
+    if v.len() != 6 { return 0 }
+    for i in 0u64..6u64 {
+        if !std.f64.is_finite(v[i]) { return 0 }
+    }
+    let minimum = v[0]
+    let maximum = v[1]
+    let extent = v[2]
+    let diameter = v[3]
+    let reversed = v[4] == 1.0
+    let sample = v[5]
+    if maximum < minimum || diameter < 0.0 || diameter > extent || (!reversed && v[4] != 0.0) { return 0 }
+
+    let start = diameter * 0.5
+    let length = extent - diameter
+    let span = maximum - minimum
+    if operation == 0 {
+        let fraction = html_range_fraction(sample, minimum, maximum)
+        if reversed { fraction = 1.0 - fraction }
+        v[0] = start + fraction * length
+        return 1
+    }
+    if operation == 1 {
+        let fraction = 0.0f64
+        if length > 0.0 {
+            fraction = (sample - start) / length
+            if reversed { fraction = 1.0 - fraction }
+        }
+        if fraction <= 0.0 {
+            v[0] = minimum
+        } else if fraction >= 1.0 {
+            v[0] = maximum
+        } else if std.f64.is_finite(span) {
+            v[0] = minimum + fraction * span
+        } else {
+            v[0] = (1.0 - fraction) * minimum + fraction * maximum
+        }
+        return 1
+    }
+    0
+}

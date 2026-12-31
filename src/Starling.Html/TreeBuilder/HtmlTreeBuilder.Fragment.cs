@@ -24,6 +24,8 @@ public sealed partial class HtmlTreeBuilder
         /// <summary>HTML "parser sanitizer configuration".</summary>
         public required ParserSanitizer? Sanitizer { get; init; }
 
+        public ShadowRoot? RegistryShadow { get; init; }
+
         /// <summary>True when a script of this parser runs when script inserts
         /// its fragment. False when the caller of <see cref="PumpFragment"/>
         /// decides: the element counts as already started.</summary>
@@ -97,6 +99,8 @@ public sealed partial class HtmlTreeBuilder
         tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
 
         var root = document.CreateElement("html");
+        root.RegistryMode = CustomElementRegistries.ForParser(
+            (Node?)fragment.RegistryShadow ?? location.Parent as ShadowRoot ?? (Node)context);
         document.AppendChild(root);
         builder._openElements.Push(root);
         fragment.Redirects[root] = location;
@@ -128,6 +132,13 @@ public sealed partial class HtmlTreeBuilder
     /// where a declarative shadow root stays a template.</param>
     public static DocumentFragment ParseFragmentForInsertion(string markup, Element contextElement,
         Document ownerDocument, ParserSanitizer? sanitizer, bool runScripts, bool allowDeclarativeShadowRoots)
+        => ParseFragmentForInsertion(markup, contextElement, ownerDocument, sanitizer, runScripts,
+            allowDeclarativeShadowRoots, registryShadow: null);
+
+    /// <summary>Uses the target shadow root's registry when its host
+    /// supplies the parser context.</summary>
+    public static DocumentFragment ParseFragmentForInsertion(string markup, Element contextElement,
+        Document ownerDocument, ParserSanitizer? sanitizer, bool runScripts, bool allowDeclarativeShadowRoots, ShadowRoot? registryShadow)
     {
         ArgumentNullException.ThrowIfNull(markup);
         ArgumentNullException.ThrowIfNull(contextElement);
@@ -136,13 +147,20 @@ public sealed partial class HtmlTreeBuilder
         var tokenizer = new HtmlTokenizer();
         var result = ownerDocument.CreateDocumentFragment();
         var builder = ForFragment(tokenizer, contextElement, new InsertionLocation(result, null), allowDeclarativeShadowRoots,
-            new AdjustedInsertion { Sanitizer = sanitizer, ScriptsRunWhenInserted = runScripts, InvalidReferenceChild = null });
+            new AdjustedInsertion
+            {
+                Sanitizer = sanitizer,
+                ScriptsRunWhenInserted = runScripts,
+                InvalidReferenceChild = null,
+                RegistryShadow = registryShadow,
+            });
         tokenizer.Feed(markup);
         tokenizer.EndOfInput();
         while (builder.PumpFragment() is not null)
         {
         }
 
+        CustomElementRegistries.QueueFragmentUpgrades(result);
         return result;
     }
 
@@ -185,11 +203,17 @@ public sealed partial class HtmlTreeBuilder
         }
 
         fragment.Aborted = true;
-        for (var i = 0; i < _openElements.Count; i++)
+        // Abort can interrupt an insertion. Keep the stack intact until
+        // that call returns, but run the pop steps now, innermost first.
+        for (var i = _openElements.Count - 1; i >= 0; i--)
         {
             if (_openElements[i] is { Namespace: HtmlNs, LocalName: "script" } script)
             {
                 script.ScriptAlreadyStarted = true;
+            }
+            else
+            {
+                FinishStyle(_openElements[i]);
             }
         }
     }
@@ -213,8 +237,11 @@ public sealed partial class HtmlTreeBuilder
     // True when a node for this location is not inserted: the parser is
     // aborted, or the reference child left its parent.
     private bool IsDroppedLocation(Node parent, Node? before) =>
-        _adjusted is { } fragment
-        && (fragment.Aborted || (before is not null && !ReferenceEquals(before.ParentNode, parent)));
+        _adjusted is { Aborted: true } || (before is not null && !ReferenceEquals(before.ParentNode, parent));
+
+    private static bool CanInsertParserElement(Element element, Node parent) =>
+        element.ParentNode is null && parent is not Document { DocumentElement: not null }
+        && !parent.IsHostIncludingInclusiveDescendantOf(element);
 
     private SanitizerAction SanitizerActionFor(Element element) =>
         _adjusted?.Sanitizer?.ActionFor(element.LocalName, element.Namespace) ?? SanitizerAction.Keep;
@@ -224,7 +251,7 @@ public sealed partial class HtmlTreeBuilder
     // The children of a replaced element go where the element would have gone.
     private void InsertSanitizedElement(Element element, Node parent, Node? before, bool alreadySanitized)
     {
-        if (element.ParentNode is not null || parent is Document { DocumentElement: not null } || IsInclusiveAncestor(element, parent))
+        if (!CanInsertParserElement(element, parent))
         {
             return;
         }
@@ -256,16 +283,20 @@ public sealed partial class HtmlTreeBuilder
     // the element. The template insertion mode is already pushed.
     private void InsertTemplateAtAdjustedLocation(StartTagToken start)
     {
-        var fragment = _adjusted!;
         var host = _openElements.Current;
         var hostIsRoot = ReferenceEquals(host, _openElements[0]);
-        var template = (HtmlTemplateElement)CreateElementForToken(start, HtmlNs);
         var (parent, before) = AppropriatePlaceForInserting();
+        var template = (HtmlTemplateElement)CreateElementForToken(start, HtmlNs, parent, before);
+        if (template.CustomElementState is CustomElementState.Custom or CustomElementState.Failed)
+        {
+            (parent, before) = AppropriatePlaceForInserting();
+        }
+
         _openElements.Push(template);
 
         // A template that the sanitizer does not keep only goes on the stack,
         // and its contents are dropped with it.
-        if (fragment.Aborted || SanitizerActionFor(template) != SanitizerAction.Keep)
+        if (_adjusted is { Aborted: true } || SanitizerActionFor(template) != SanitizerAction.Keep)
         {
             return;
         }
@@ -274,7 +305,7 @@ public sealed partial class HtmlTreeBuilder
         if (ShadowRootModeOf(template.GetAttribute("shadowrootmode")) is { } mode)
         {
             // A shadow root on a replaced host, which is never inserted, would be lost.
-            if (_document.AllowDeclarativeShadowRoots && !hostIsRoot && !fragment.Redirects.ContainsKey(host)
+            if (_document.AllowDeclarativeShadowRoots && !hostIsRoot && _adjusted?.Redirects.ContainsKey(host) != true
                 && TryAttachDeclarativeShadowRoot(host, mode, template) is { } shadow)
             {
                 template.UseAsTemplateContents(shadow);
@@ -295,7 +326,14 @@ public sealed partial class HtmlTreeBuilder
             }
         }
 
-        InsertSanitizedElement(template, parent, before, alreadySanitized: true);
+        if (_adjusted is null)
+        {
+            InsertParserElement(template, parent, before);
+        }
+        else
+        {
+            InsertSanitizedElement(template, parent, before, alreadySanitized: true);
+        }
     }
 
     // Null when the host has a shadow root or cannot have one.
@@ -315,6 +353,8 @@ public sealed partial class HtmlTreeBuilder
                 SlotAssignment = SlotAssignmentOf(template.GetAttribute("shadowrootslotassignment")),
                 Clonable = template.HasAttribute("shadowrootclonable"),
                 Serializable = template.HasAttribute("shadowrootserializable"),
+                RegistryMode = template.HasAttribute("shadowrootcustomelementregistry")
+                    ? CustomElementRegistryMode.KeepNull : CustomElementRegistryMode.Global,
             });
         }
         catch (DomException)
@@ -339,8 +379,10 @@ public sealed partial class HtmlTreeBuilder
             return;
         }
 
+        // Removal runs the DOM steps for ranges, observers and custom elements.
+        // A callback may move the reference child or reattach the block.
         lastNode.ParentNode?.RemoveChild(lastNode);
-        if (parent is not Document { DocumentElement: not null } && !IsInclusiveAncestor(lastNode, parent))
+        if (CanInsertParserElement(lastNode, parent) && !IsDroppedLocation(parent, before))
         {
             parent.InsertBefore(lastNode, before);
         }
@@ -350,7 +392,9 @@ public sealed partial class HtmlTreeBuilder
     // children and goes where a child of furthestBlock goes.
     private void PlaceNewElementOfAdoptionAgency(Element newElement, Element furthestBlock)
     {
-        var (parent, before) = AdjustedInsertionLocation(furthestBlock, before: null);
+        var (parent, before) = _adjusted is null
+            ? ((Node)furthestBlock, null)
+            : AdjustedInsertionLocation(furthestBlock, before: null);
         switch (SanitizerActionFor(newElement))
         {
             case SanitizerAction.ReplaceWithChildren:
@@ -371,22 +415,10 @@ public sealed partial class HtmlTreeBuilder
         }
 
         MoveChildren(furthestBlock, newElement);
-        parent.InsertBefore(newElement, before);
-    }
-
-    // DOM "host-including inclusive ancestor".
-    private static bool IsInclusiveAncestor(Node ancestor, Node node)
-    {
-        for (Node? current = node; current is not null;
-            current = current.ParentNode ?? (current as ShadowRoot)?.Host ?? (current as HtmlTemplateElement.TemplateContents)?.Host)
+        if (CanInsertParserElement(newElement, parent) && !IsDroppedLocation(parent, before))
         {
-            if (ReferenceEquals(current, ancestor))
-            {
-                return true;
-            }
+            parent.InsertBefore(newElement, before);
         }
-
-        return false;
     }
 
     // HTML "before html" insertion mode: the html element goes into the document.
@@ -394,7 +426,10 @@ public sealed partial class HtmlTreeBuilder
     {
         if (_adjusted is null)
         {
-            _document.AppendChild(html);
+            if (CanInsertParserElement(html, _document))
+            {
+                _document.AppendChild(html);
+            }
             return;
         }
 

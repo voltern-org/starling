@@ -16,6 +16,7 @@
     { "name": "CSSContainerRule", "implementation": "CssomContainerRule" },
     { "name": "CSSLayerBlockRule", "implementation": "CssomLayerBlockRule" },
     { "name": "CSSLayerStatementRule", "implementation": "CssomLayerStatementRule" },
+    { "name": "CSSScopeRule", "implementation": "CssomScopeRule" },
     { "name": "CSSStartingStyleRule", "implementation": "CssomStartingStyleRule" },
     { "name": "CSSImportRule", "implementation": "CssomImportRule" },
     { "name": "CSSNamespaceRule", "implementation": "CssomNamespaceRule" },
@@ -23,12 +24,20 @@
     { "name": "CSSKeyframesRule", "implementation": "CssomKeyframesRule" },
     { "name": "CSSKeyframeRule", "implementation": "CssomKeyframeRule" },
     { "name": "CSSFontFaceRule", "implementation": "CssomFontFaceRule" },
+    { "name": "CSSFontFeatureValuesRule", "implementation": "CssomFontFeatureValuesRule" },
+    { "name": "CSSFontPaletteValuesRule", "implementation": "CssomFontPaletteValuesRule" },
+    { "name": "CSSFontFeatureValuesMap", "implementation": "CssomFontFeatureValuesMap" },
+    { "name": "CSSFunctionRule", "implementation": "CssomFunctionRule" },
+    { "name": "CSSFunctionDeclarations", "implementation": "CssomFunctionDeclarations" },
     { "name": "CSSCounterStyleRule", "implementation": "CssomCounterStyleRule" },
+    { "name": "CSSPositionTryRule", "implementation": "CssomPositionTryRule" },
     { "name": "CSSPropertyRule", "implementation": "CssomPropertyRule" },
     { "name": "CSSNestedDeclarations", "implementation": "CssomNestedDeclarations" },
     { "name": "CSSStyleDeclaration", "implementation": "CssStyleDeclaration" },
     { "name": "CSSStyleProperties", "implementation": "CssStyleProperties" },
     { "name": "CSSFontFaceDescriptors", "implementation": "CssomFontFaceDescriptors" },
+    { "name": "CSSFunctionDescriptors", "implementation": "CssomFunctionDescriptors" },
+    { "name": "CSSPositionTryDescriptors", "implementation": "CssomPositionTryDescriptors" },
     { "name": "CSSPageDescriptors", "implementation": "CssomPageDescriptors" }
   ],
   "exotics": [
@@ -48,6 +57,6 @@
     "CSSStyleSheet.rules": "CssRules"
   },
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["CSSMediaRule.matches", "CSSStyleSheet.constructor", "CSSStyleSheet.replace", "CSSStyleSheet.addRule", "StyleSheet.ownerNode", "Document.adoptedStyleSheets", "ShadowRoot.adoptedStyleSheets", "CSSLayerStatementRule.nameList"],
-  "notImplemented": ["CSSContainerRule.conditions"]
+  "escapeHatches": ["CSSMediaRule.matches", "CSSStyleSheet.constructor", "CSSStyleSheet.replace", "CSSStyleSheet.addRule", "StyleSheet.ownerNode", "Document.adoptedStyleSheets", "ShadowRoot.adoptedStyleSheets", "CSSLayerStatementRule.nameList", "CSSFunctionRule.getParameters", "CSSFontFeatureValuesMap.maplike", "CSSFontFeatureValuesMap.set"],
+  "notImplemented": ["CSSContainerRule.conditions", "CSSFontFeatureValuesRule.historicalForms"]
 }

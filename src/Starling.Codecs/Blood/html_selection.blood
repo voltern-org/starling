@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §4.10.20. Web IDL unsigned long values arrive as raw i32 bits.
+// The length of a managed text control cannot exceed i32::MAX.
+fn html_selection_limit(value: i32, length: i32, unsigned: bool) -> i32 {
+    if value > length || (value < 0 && unsigned) { return length }
+    if value < 0 { return 0 }
+    value
+}
+
+@export("starling_html_selection")
+pub fn html_selection(length: i32, start: i32, end: i32, operation: i32) -> i64 {
+    if length < 0 || operation < 0 || operation > 3 { return -1i64 }
+    let a = html_selection_limit(start, length, operation == 1 || operation == 3)
+    let b = html_selection_limit(end, length, operation == 2 || operation == 3)
+    if a > b {
+        if operation == 1 { b = a } else { a = b }
+    }
+    b.to_i64() * 4294967296i64 + a.to_i64()
+}

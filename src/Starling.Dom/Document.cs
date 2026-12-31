@@ -11,21 +11,15 @@ public sealed class Document : Node
 
     public override NodeKind Kind => NodeKind.Document;
 
-    /// <summary>The template element whose contents this document owns; null for any other document.</summary>
-    internal HtmlTemplateElement? TemplateHost { get; init; }
+    private Document? _templateDocument;
+    private Document? _templateSource;
 
-    /// <summary>The document that holds the templates around this template contents document, or this
-    /// document when it owns no template contents.</summary>
-    internal Document OutsideTemplates()
-    {
-        var document = this;
-        while (document.TemplateHost?.OwnerDocument is { } outer && !ReferenceEquals(outer, document))
-        {
-            document = outer;
-        }
+    // HTML §4.12.3. All templates of a document share an inert owner,
+    // including templates nested inside another template's contents.
+    internal Document TemplateDocument => _templateSource is not null ? this
+        : _templateDocument ??= new Document { _templateSource = this, IsHtml = IsHtml };
 
-        return document;
-    }
+    internal Document OutsideTemplates() => _templateSource ?? this;
 
     public override string NodeName => "#document";
 
@@ -65,7 +59,15 @@ public sealed class Document : Node
     /// <summary>Supplies the SVG user-space viewport and font size in pixels when layout is available.</summary>
     public Func<Element, (double Width, double Height, double FontSize)?>? SvgLengthContext { get; set; }
 
+    // True when the computed writing mode reverses this pair of range keys.
+    internal Func<Element, bool, bool>? ReverseSliderArrow { get; set; }
+    internal Action<Element>? ResetInputScroll { get; set; }
+
     public int MutationVersion { get; private set; }
+
+    // A parser's marker index checks removals lazily. Only a new
+    // instruction, a subtree move or an edit can add a matching name.
+    internal int ProcessingInstructionVersion { get; private set; }
 
     internal void BumpMutationVersion() => MutationVersion++;
 
@@ -174,7 +176,7 @@ public sealed class Document : Node
 
     private readonly List<Element> _topLayer = [];
 
-    /// <summary>[CSS Position 4] The top layer: the modal dialogs and open popovers, which render above the rest
+    /// <summary>[CSS Position 4] The top layer: modal dialogs, open popovers and fullscreen elements render above the rest
     /// of the document, in the order they entered it.</summary>
     public IReadOnlyList<Element> TopLayer => _topLayer;
 
@@ -341,6 +343,10 @@ public sealed class Document : Node
 
     internal void NoteChildInserted(Node parent, Node child)
     {
+        if (child is ProcessingInstruction || child.FirstChild is not null)
+        {
+            ProcessingInstructionVersion++;
+        }
         NoteChildChange(parent, child, inserted: true);
         NoteBaseElementsMoved(parent, child);
         // The tree-membership walk is as deep as the parent, so it runs only
@@ -370,6 +376,10 @@ public sealed class Document : Node
 
     internal void NoteCharacterDataChange(CharacterData node, int oldLength)
     {
+        if (node is ProcessingInstruction)
+        {
+            ProcessingInstructionVersion++;
+        }
         if (node is not Comment && ShouldLog(node))
         {
             Append(node is Text text ? new TextChange(text, oldLength == 0) : null);
@@ -566,12 +576,32 @@ public sealed class Document : Node
             {
                 var old = field;
                 field = value;
+                if (old is not null && ReferenceEquals(old, SpacePressed))
+                {
+                    SpacePressed = null;
+                }
+
+                if (old is not null && ReferenceEquals(old, PointerPressed))
+                {
+                    PointerPressed = null;
+                }
+
+                _selection?.ControlLostFocus();
+                if (value is { Namespace: Element.HtmlNamespace } && HtmlFormControls.IsTextControl(value))
+                {
+                    Selection.SelectControl(value);
+                }
                 NoteFocusChange(old);
                 NoteFocusChange(value);
                 HtmlSelectPicker.FocusLeft(this, old);
             }
         }
     }
+
+    // Selector queries can run inside an input listener before a layout pass.
+    internal Func<Element, bool>? IsLabelFocusRendered { get; set; }
+    internal Element? SpacePressed { get; set; }
+    internal Element? PointerPressed { get; set; }
 
     // The hosts of the shadow trees around a focused element match :focus too.
     private static void NoteFocusChange(Element? element)
@@ -679,6 +709,11 @@ public sealed class Document : Node
     /// it runs scripts, to fetch a <c>&lt;link&gt;</c> again when its
     /// <c>href</c>, <c>rel</c> or <c>disabled</c> changes.</summary>
     internal Action<Element, string>? ResourceAttributeChanged { get; set; }
+    internal Action<Element>? StyleBlockUpdated { get; set; }
+
+    // A document created through DOMImplementation has no task queue. It
+    // can still notify its creator while the creator's session is alive.
+    internal WeakReference<Action<Element>>? InactiveStyleUpdate { get; set; }
 
     /// <summary>The host's iframe and frame steps, or null when no host loads this document's frames.</summary>
     internal HtmlIFrameElements.Steps? FrameSteps { get; set; }
@@ -686,6 +721,8 @@ public sealed class Document : Node
     /// <summary>HTML "prepare the script element" for a connected script whose <c>src</c> is set, or null when no
     /// host runs this document's scripts.</summary>
     internal Action<Element>? ScriptSrcSet { get; set; }
+
+    internal Action<Element>? ScriptChildrenInserted { get; set; }
 
     /// <summary>The host's refresh pragma for a refresh meta element that becomes connected, or null.</summary>
     internal Action<Element>? MetaRefreshInserted { get; set; }
@@ -756,14 +793,26 @@ public sealed class Document : Node
 
     internal bool HasRadiosWithFormAttribute { get; set; }
 
+    internal bool MayHaveCustomFormControls { get; set; }
+    internal bool MayHaveCustomFormReferences { get; set; }
+
     /// <summary>Host state changed so operations waiting for visibility or system focus can retry.</summary>
     public event Action? ViewActivated;
 
     internal void NotifyViewActivated() => ViewActivated?.Invoke();
 
-    /// <summary>The custom element registry and reaction queues of this
-    /// document's realm. Null for a document without a browsing context.</summary>
+    /// <summary>The document's registry. A document without a browsing
+    /// context can acquire a scoped registry through initialize().</summary>
     internal ICustomElementHost? CustomElementHost { get; set; }
+
+    // The HTML layer supplies CSS color parsing for input elements.
+    internal Func<string, bool, bool, string>? SerializeInputColor { get; set; }
+
+    // An inert document can contain elements with explicit scoped registries
+    // while keeping its own registry null.
+    internal ICustomElementHost? ScopedReactionHost { get; set; }
+
+    internal ICustomElementHost? CustomElementReactionHost => CustomElementHost ?? ScopedReactionHost;
 
     /// <summary>Raise <see cref="NodeConnected"/> for <paramref name="node"/>
     /// if a host has subscribed. Called from the tree-mutation path.</summary>
@@ -791,6 +840,16 @@ public sealed class Document : Node
     /// document that no window with an event loop holds.</summary>
     internal Action<Action>? UserInteractionTaskQueue { get; set; }
 
+    /// <summary>The associated window's microtask queue for DOM updates.</summary>
+    internal Action<Action>? QueueDomMicrotask { get; set; }
+    internal bool MayHoldSelectedContent { get; private set; }
+    internal bool MayHaveParserFormOwners { get; set; }
+
+    internal bool WindowDiscarded { get; set; }
+    internal bool IsInitialAboutBlank { get; set; }
+    internal int UnloadCounter { get; set; }
+    internal int PlannedFormNavigations { get; set; }
+
     /// <summary>Queues <paramref name="task"/> on the user interaction task source. Returns false, and drops
     /// the task, when the document has no task queue.</summary>
     internal bool QueueUserInteractionTask(Action task)
@@ -805,6 +864,8 @@ public sealed class Document : Node
     }
 
     private DomSelection? _selection;
+
+    internal DomSelection? ExistingSelection => _selection;
 
     /// <summary>Selection API §3: the selection associated with this document.
     /// Script reaches it only when the document has a browsing context.</summary>
@@ -913,6 +974,8 @@ public sealed class Document : Node
 
     internal Action<Element, string>? OpenBackgroundLink { get; set; }
 
+    internal Action<Document>? ConsumePickerActivation { get; set; }
+
     /// <summary>Gives a new document its URL before its script runs.
     /// <paramref name="aboutBaseUrl"/> is HTML's "about base URL": the creator's
     /// document base URL for an about:blank or about:srcdoc document, or null.
@@ -979,6 +1042,21 @@ public sealed class Document : Node
 
     internal void NoteElementOwned(Element element)
     {
+        if (element.IsFormAssociatedCustomElement)
+        {
+            MayHaveCustomFormControls = true;
+        }
+
+        if (!MayHoldSelectedContent && element is { Namespace: Element.HtmlNamespace, LocalName: "selectedcontent" })
+        {
+            MayHoldSelectedContent = true;
+        }
+
+        if (!MayHaveParserFormOwners && element.FormStateIfAny?.ParserFormOwner is not null)
+        {
+            MayHaveParserFormOwners = true;
+        }
+
         if (!_mayHoldBaseElement && IsHtmlBase(element))
         {
             _mayHoldBaseElement = true;
@@ -1146,8 +1224,8 @@ public sealed class Document : Node
         // <template> is HTML-only, so the rare createElementNS("…/xhtml",
         // "template") still needs the specialized type for template.content.
         var local = LocalNameOf(qualifiedName);
-        Element e = IsHtmlTemplate(local, @namespace)
-            ? new HtmlTemplateElement(local, @namespace)
+        Element e = local == "template" && @namespace == Element.HtmlNamespace
+            ? new HtmlTemplateElement(qualifiedName, local, qualifiedName.Length == local.Length ? null : qualifiedName[..^(local.Length + 1)])
             : Element.CreateNamespaced(@namespace, qualifiedName);
         e.OwnerDocument = this;
         NoteElementOwned(e);

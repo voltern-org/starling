@@ -75,6 +75,35 @@ public static class Integrity
         return false;
     }
 
+    // HTML “match integrity metadata”. Unknown algorithms and options
+    // do not identify a different preload. Verification still uses Matches.
+    internal static bool MetadataMatches(string consumer, string preload)
+    {
+        if (consumer.Length == 0 || string.Equals(consumer, preload, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var requested = Metadata(consumer);
+        return requested.Count == 0 || requested.SetEquals(Metadata(preload));
+
+        static HashSet<string> Metadata(ReadOnlySpan<char> value)
+        {
+            var items = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var range in value.SplitAny(Whitespace))
+            {
+                var token = value[range];
+                var dash = token.IndexOf('-');
+                if (dash > 0 && Strength(token[..dash]) != 0)
+                {
+                    var options = token.IndexOf('?');
+                    items.Add((options < 0 ? token : token[..options]).ToString());
+                }
+            }
+            return items;
+        }
+    }
+
     private static int Strength(ReadOnlySpan<char> algorithm) =>
         algorithm.Equals("sha256", StringComparison.OrdinalIgnoreCase) ? 256
         : algorithm.Equals("sha384", StringComparison.OrdinalIgnoreCase) ? 384

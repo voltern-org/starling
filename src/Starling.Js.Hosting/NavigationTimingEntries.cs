@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
-using Starling.Net.Http;
 
 namespace Starling.Js.Hosting;
 
 /// <summary>Navigation Timing 2 §3: the navigation entry of a document. Times
 /// are milliseconds after the time origin. A document milestone reads 0 until
 /// the script session records it.</summary>
-public sealed class PerformanceNavigationTiming : PerformanceEntry
+public sealed class PerformanceNavigationTiming : PerformanceResourceTiming
 {
-    private readonly bool _secure;
     private double? _domLoading;
     private double? _domInteractive;
     private double? _domContentLoadedEventStart;
@@ -19,10 +17,9 @@ public sealed class PerformanceNavigationTiming : PerformanceEntry
     private double? _loadEventEnd;
 
     internal PerformanceNavigationTiming(string url, NavigationTiming navigation, long navigationId)
-        : base(url, "navigation", 0, 0, null, navigationId)
+        : base(navigation, url, navigationId)
     {
         Navigation = navigation;
-        _secure = url.StartsWith("https:", StringComparison.OrdinalIgnoreCase);
     }
 
     public NavigationTiming Navigation { get; }
@@ -52,30 +49,6 @@ public sealed class PerformanceNavigationTiming : PerformanceEntry
     internal double? DomCompleteTime => _domComplete;
     internal double? LoadEventStartTime => _loadEventStart;
     internal double? LoadEventEndTime => _loadEventEnd;
-
-    private ConnectionTiming? Connection => Navigation.Fetch?.Response.Connection;
-
-    internal double FetchStart => At(Navigation.Fetch?.FetchStart);
-    internal double? RedirectStart => Navigation.Fetch?.Redirects is { } r ? Navigation.Since(r.Start) : null;
-    internal double? RedirectEnd => Navigation.Fetch?.Redirects is { } r ? Navigation.Since(r.End) : null;
-
-    // Resource Timing 2: a reused connection reports the fetch start.
-    internal double DomainLookupStart => Connection is { } c ? Navigation.Since(c.DomainLookupStart) : FetchStart;
-    internal double DomainLookupEnd => Connection is { } c ? Navigation.Since(c.DomainLookupEnd) : FetchStart;
-    internal double ConnectStart => Connection is { } c ? Navigation.Since(c.ConnectStart) : FetchStart;
-    internal double ConnectEnd => Connection is { } c ? Navigation.Since(c.ConnectEnd) : FetchStart;
-
-    internal double? SecureConnectionStart => !_secure ? null
-        : Connection?.SecureConnectionStart is { } start ? Navigation.Since(start)
-        : FetchStart;
-
-    internal double RequestStart => At(Navigation.Fetch?.Response.RequestStart);
-    internal double ResponseStart => At(Navigation.Fetch?.Response.ResponseStart);
-    internal double? ResponseEndTime => Navigation.Fetch?.Response.ResponseEnd is 0 ? null : At(Navigation.Fetch?.Response.ResponseEnd);
-    internal double ResponseEnd => ResponseEndTime ?? 0;
-
-    // A document without a fetch has every fetch milestone at its time origin.
-    private double At(long? timestamp) => timestamp is { } value ? Navigation.Since(value) : 0;
 
     /// <summary>Records the time the document's readiness changed. Each state
     /// keeps its first time.</summary>
@@ -112,14 +85,14 @@ public sealed class PerformanceTiming(PerformanceNavigationTiming entry, double 
     public long NavigationStart => Epoch(0);
     public long UnloadEventStart => 0;
     public long UnloadEventEnd => 0;
-    public long RedirectStart => Epoch(entry.RedirectStart);
-    public long RedirectEnd => Epoch(entry.RedirectEnd);
+    public long RedirectStart => Epoch(entry.RedirectStartTime);
+    public long RedirectEnd => Epoch(entry.RedirectEndTime);
     public long FetchStart => Epoch(entry.FetchStart);
     public long DomainLookupStart => Epoch(entry.DomainLookupStart);
     public long DomainLookupEnd => Epoch(entry.DomainLookupEnd);
     public long ConnectStart => Epoch(entry.ConnectStart);
     public long ConnectEnd => Epoch(entry.ConnectEnd);
-    public long SecureConnectionStart => Epoch(entry.SecureConnectionStart);
+    public long SecureConnectionStart => Epoch(entry.SecureConnectionStartTime);
     public long RequestStart => Epoch(entry.RequestStart);
     public long ResponseStart => Epoch(entry.ResponseStart);
     public long ResponseEnd => Epoch(entry.ResponseEndTime);

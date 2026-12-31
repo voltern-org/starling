@@ -22,6 +22,7 @@ internal static partial class WorkerScopeBindings
 
         InstallWorkerLocation(realm);
         InstallWorkerNavigator(realm);
+        InstallWorkerGlobalScope(realm);
     }
 
     private static void InstallWorkerLocation(JsRealm realm)
@@ -86,5 +87,17 @@ internal static partial class WorkerScopeBindings
         }
     }
 
+    private static void InstallWorkerGlobalScope(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "WorkerGlobalScope");
+        IdlInterfaces.RejectingOperation(realm, prototype, "createImageBitmap", 1, (thisValue, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "WorkerGlobalScope", "createImageBitmap");
+            return WorkerGlobalScopeCreateImageBitmap(realm, args);
+        });
+    }
+
     private static partial JsValue WorkerNavigatorLanguages(JsRealm realm, Starling.Js.Hosting.Workers.WorkerNavigator self, JsObject wrapper);
+
+    private static partial JsValue WorkerGlobalScopeCreateImageBitmap(JsRealm realm, JsValue[] args);
 }

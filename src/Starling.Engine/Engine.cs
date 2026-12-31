@@ -81,7 +81,7 @@ public sealed partial class StarlingEngine
             _serviceWorkers = value is ServiceWorkerPersistence.Directory directory
                 ? ServiceWorkerRegistry.InDirectory(directory.Path)
                 : new ServiceWorkerRegistry();
-            Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, _indexedDb, TimeProvider.System);
+            Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, _indexedDb, TimeProvider.System, _broadcastChannels);
         }
     }
 
@@ -170,6 +170,8 @@ public sealed partial class StarlingEngine
         return new FetchClient(url, windowState.Origin, csp, guard, DocumentReferrers.LivePolicyOf(doc))
         {
             EmbedderPolicy = fetched.EmbedderPolicy,
+            Timing = Bindings.PerformanceBinding.ResourceTimingsFor(doc, "css"),
+            Preloads = Net.Fetch.ResourcePreloads.ForDocument(doc),
             ServiceWorker = Bindings.ServiceWorkerFetch.ForDocument(doc),
         };
     }
@@ -242,7 +244,7 @@ public sealed partial class StarlingEngine
             _httpFactory = () => new StarlingHttpClient(_pageHttpOptions);
         }
 
-        Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, _indexedDb, TimeProvider.System);
+        Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, _indexedDb, TimeProvider.System, _broadcastChannels);
     }
 
     internal StarlingEngine(ILoggerFactory loggerFactory, PageLayout layout, StarlingHttpClientOptions pageHttpOptions)
@@ -343,15 +345,19 @@ public sealed partial class StarlingEngine
             images.UseDocumentResponse(u, resource);
         }
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client, doc);
-        using var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting.ForWindow(windowState), ct);
+        using var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting.ForWindow(windowState), ct)
+        {
+            InitialFontSize = options.FontSize,
+        };
 
         using var webFonts = new FontFaceRegistry();
         webFonts.Track(doc.Fonts);
         doc.Fonts.Media = options.MediaFor();
+        LinkResourceLoader.StartHeaderPreloads(scripts, doc.Fonts.Media, ct);
         using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client);
 
         // Start the stylesheet request first. Fonts are discovered once it arrives.
-        var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
+        var sheetsFetch = stylesheets.FetchAllAsync(doc, ct, scripts);
         var scriptsFetch = scripts.FetchBlockingAsync(doc, ct);
 
         async Task FetchSheetsThenFontsAsync()
@@ -523,6 +529,7 @@ public sealed partial class StarlingEngine
                 }
             }
         }
+        await LinkResourceLoader.WaitForHeaderPreloadsAsync(client, ct).ConfigureAwait(false);
         if (roz.Checkpoint(RenderStage.RanScripts) is { } scriptsErr)
         {
             return FailLimit(scriptsErr);
@@ -924,13 +931,17 @@ public sealed partial class StarlingEngine
             // fetches through it), so it can't be a single `using`. Dispose it
             // idempotently once the deferred phase finishes (or on the way out).
             var preparation = _scripting.ForWindow(windowState);
-            var scripts = new ScriptFetcher(_loggerFactory, http, client, preparation, ct);
+            var scripts = new ScriptFetcher(_loggerFactory, http, client, preparation, ct)
+            {
+                InitialFontSize = options.FontSize,
+            };
             var scriptsDisposed = false;
             // The canvas pixels of a snapshot page, which outlive its realm because the page paints its canvases.
             Starling.Common.Image.PixelScope? canvasPixels = null;
             // A stop ends the load but not the page: it must not cancel ct, which also interrupts running script.
             using var loadTail = stop is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct, stop.LoadStopped);
             var tail = loadTail?.Token ?? ct;
+            LinkResourceLoader.StartHeaderPreloads(scripts, doc.Fonts.Media, tail);
             void DisposeScripts()
             {
                 if (scriptsDisposed)
@@ -960,12 +971,8 @@ public sealed partial class StarlingEngine
                 // the sheets land. (Mirrors RenderAsync.)
                 using (var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client))
                 {
-                    var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
+                    var sheetsFetch = stylesheets.FetchAllAsync(doc, ct, scripts);
                     scripts.PrepareScripts(doc, tail);
-                    if (hasScripts && steps is not null)
-                    {
-                        scripts.ParserModules = LinkResourceLoader.StartParserModules(doc, scripts, tail);
-                    }
 
                     // Images already parsed can download alongside blocking sheets.
                     if (steps is not null && doc.ElementsByTagName("img").Count != 0)
@@ -1113,7 +1120,7 @@ public sealed partial class StarlingEngine
                             ? new Lazy<LaidOutPage.PageLayoutResult>(() => BuildLayout(null, CancellationToken.None))
                             : new Lazy<LaidOutPage.PageLayoutResult>(BuildLayout(reuseHost, ct));
                         return new LaidOutPage(
-                            _layout.Services, layout, doc, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
+                            _layout.Services, layout, doc, viewport, url, HtmlDocumentMembers.ReadTitle(doc), images, stylesheets, webFonts,
                             options.FontSize, fetched.Status,
                             localStorage: windowState.LocalStorageArea, sessionStorage: windowState.SessionStorageArea,
                             security, http, scrollState: scrollState, canvasPixels: canvasPixels);
@@ -1449,6 +1456,7 @@ public sealed partial class StarlingEngine
                     else
                     {
                         DisposeScripts();
+                        await LinkResourceLoader.WaitForHeaderPreloadsAsync(client, ct).ConfigureAwait(false);
                         await images
                             .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, ct)
                             .ConfigureAwait(false);
@@ -1529,7 +1537,7 @@ public sealed partial class StarlingEngine
         // session sees DOM and viewport changes but not other media features,
         // so any media change starts a new session and a full rebuild.
         page.Document.RecordLayoutMutations = true;
-        var media = options.MediaFor(page.Style.MediaContext);
+        var media = options.MediaFor(page.Style.MediaContext).ForDocument(page.Document);
         var mediaChanged = media != page.Style.MediaContext;
         if (mediaChanged)
         {
@@ -1659,7 +1667,7 @@ public sealed partial class StarlingEngine
     /// Ticks the page's animation and transition engines forward, then runs the
     /// painter with the timestamp threaded through the cascade so any in-flight
     /// CSS animations and transitions sample their current value into the
-    /// returned bitmap. A frame paints the page's existing box tree when
+    /// viewport bitmap at the root scroll offset. A frame paints the page's existing box tree when
     /// <see cref="CanPaintExistingTree"/> holds. Otherwise the page's layout
     /// session lays the frame out as a <see cref="PageSession"/> frame does:
     /// only what the frame's animations move is built and laid out again, and
@@ -1673,13 +1681,13 @@ public sealed partial class StarlingEngine
         PrepareAnimationFrame(page, nowMs);
 
         var viewport = new LayoutSize(page.Viewport.Width, page.Viewport.Height);
-        if (CanPaintExistingTree(page, nowMs))
-        {
-            return _layout.Renderer.PaintLaidOut(page.Root, viewport, page.ScrollState, page.Images, page.WebFonts);
-        }
-
-        var root = LayoutWithPageStyle(page, viewport, nowMs);
-        return _layout.Renderer.PaintLaidOut(root, viewport, page.ScrollState, page.Images, page.WebFonts, styleOverride: page.FrameStyleLookup);
+        var reuse = CanPaintExistingTree(page, nowMs);
+        var root = reuse ? page.Root : LayoutWithPageStyle(page, viewport, nowMs);
+        var scroll = page.ScrollState.Root;
+        Starling.Layout.Rect? clip = scroll.OffsetX == 0 && scroll.OffsetY == 0
+            ? null : new(scroll.OffsetX, scroll.OffsetY, viewport.Width, viewport.Height);
+        return _layout.Renderer.PaintLaidOut(root, viewport, page.ScrollState, page.Images, page.WebFonts,
+            clipViewport: clip, styleOverride: reuse ? null : page.FrameStyleLookup);
     }
 
     /// <summary>
@@ -1741,6 +1749,7 @@ public sealed partial class StarlingEngine
         // Order matters: the style check feeds the boxes' styles to the
         // animation compositor, which is only sound while they are current.
         => page.RootIsCurrentStaticLayout
+            && !page.Root.NeedsAnchorLayout(page.ScrollState)
             && Starling.Layout.LayoutEngine.StaticTreeHoldsAt(page.Style, page.Document, page.Root, nowMs);
 
     /// <summary>
@@ -1976,6 +1985,7 @@ public sealed partial class StarlingEngine
         bool Near(Element image) => layout.TryGetBoundingClientRect(image, out var rect)
             && ImageFetcher.LiveImages.IsNear(rect.Top, rect.Bottom, 0, viewportHeight);
 
+        images.Layout = layout;
         images.Pump(Fire, Near);
         while (images.HasPendingWork)
         {
@@ -2069,6 +2079,7 @@ public sealed partial class StarlingEngine
         CanvasHost canvasHost, ImageFetcher.LiveImages images, long? lateStartFrameMs, LoopClock clock, Action? workQueued, CancellationToken ct)
     {
         using var _ = StarlingTelemetry.Span("engine", "begin_scripts");
+        images.Layout = layoutHost;
         // A host can supply a separate script-client factory or a document client with other credentials.
         var http = _pageHttpOptions is null ? _httpFactory() : scriptFetcher.CreateRequestScope(_pageHttpOptions) ?? _httpFactory();
 
@@ -2104,7 +2115,8 @@ public sealed partial class StarlingEngine
         var session = new ScriptSession
         {
             Session = inner,
-            Links = new LinkResourceLoader(stylesheets, scriptFetcher.FetchSourceAsync, http, scriptFetcher.Client with { Url = baseUrl, Origin = windowState.Origin }, inner, workQueued, ct),
+            Links = new LinkResourceLoader(stylesheets, scriptFetcher.FetchSourceAsync, http,
+                scriptFetcher.Client with { Url = baseUrl, Origin = windowState.Origin }, inner, workQueued, images.InitialFontSize, ct),
             Document = document,
             BaseUrl = baseUrl,
             Fetcher = scriptFetcher,
@@ -2160,6 +2172,7 @@ public sealed partial class StarlingEngine
             DocumentReferrers.MetaAttributeChanged(element, name);
             links.OnAttributeChanged(element, name);
         };
+        document.StyleBlockUpdated = links.OnStyleBlockUpdated;
         return session;
     }
 
@@ -2170,8 +2183,10 @@ public sealed partial class StarlingEngine
     {
         var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState,
             canvasHost, images, lateStartFrameMs: null, clock, workQueued, ct);
-        session.Links.QueueParserLinks(document, scriptFetcher.ParserModules);
-        scriptFetcher.ParserModules = null;
+        session.Links.QueueParserLinks(document, scriptFetcher.ParserPreloads);
+        scriptFetcher.ParserPreloads = null;
+        session.Links.QueueHeaderModules(scriptFetcher.HeaderModules);
+        scriptFetcher.HeaderModules = null;
         session.Session.SetDocumentReadiness(DocumentReadyState.Loading);
         return session;
     }
@@ -2195,7 +2210,8 @@ public sealed partial class StarlingEngine
                 try
                 {
                     await WaitForFetchAsync(turns, s.Links.PendingParserStyles(styles), fetchToken).ConfigureAwait(false);
-                    s.Links.CompleteFinished();
+                    // The next parser script can still install preload listeners.
+                    s.Links.CompleteFinished(includePreloads: false);
                 }
                 catch (OperationCanceledException) when (stopped.IsCancellationRequested && !ct.IsCancellationRequested)
                 {
@@ -2274,6 +2290,7 @@ public sealed partial class StarlingEngine
                     return;
                 }
 
+                s.Images.SelectPendingSources();
                 ExecuteScript(s, loaded, ct);
                 // [HTML] A script that this one wrote blocks the parser until its
                 // fetch completes. The event loop runs tasks meanwhile.
@@ -2291,6 +2308,7 @@ public sealed partial class StarlingEngine
 
         if (!stopped.IsCancellationRequested)
         {
+            s.Images.SelectPendingSources();
             s.Session.SetDocumentReadiness(DocumentReadyState.Interactive);
         }
     }
@@ -2434,6 +2452,10 @@ public sealed partial class StarlingEngine
         var clock = new SettleClock(s.Session.ClockMilliseconds, mode);
         var awaitLateSheets = mode == SettleMode.Snapshot;
         await PumpToQuiescenceAsync(s, clock, awaitLinks: true, ct).ConfigureAwait(false);
+        if (mode == SettleMode.Snapshot)
+        {
+            s.Images.StartSnapshotBackgrounds();
+        }
 
         // Parser-inserted frames load on the event loop during the pump, so their
         // documents' style sheets, fonts and images load here, before load.
@@ -2486,7 +2508,7 @@ public sealed partial class StarlingEngine
                 s.Links.CompleteFinished();
             }
 
-            if (!s.Session.HasPendingLoadDelayingWork && !s.Images.HasPendingWork && !s.Links.HasPendingFetches)
+            if (!s.Session.HasPendingLoadDelayingWork && !s.Images.HasPendingWork && !s.Links.DelaysLoad)
             {
                 // HTML delays load for each child navigable's document. A frame document can commit after the
                 // page's own resource pass, so its style sheets, fonts and images start only here.
@@ -2537,6 +2559,7 @@ public sealed partial class StarlingEngine
     {
         s.Document.NodeConnected = null;
         s.Document.ResourceAttributeChanged = null;
+        s.Document.StyleBlockUpdated = null;
         s.Images.Detach();
         s.Links.Stop();
         // Disposing the session detaches the src-set hook so the document is
@@ -2585,30 +2608,25 @@ public sealed partial class StarlingEngine
             return;
         }
 
+        // HTML §13.2.6.4.8. Keep the insertion point through the load or
+        // error event. An unresolvable URL never blocked the parser.
+        var markup = Html.DynamicMarkupInsertion.For(s.Document);
+        using Html.DynamicMarkupInsertion.ParserScriptScope? parserScript =
+            script.Disposition == ScriptDisposition.None && (script.IsInline || script.BaseUrl is not null)
+                ? markup.EnterPageParserScript(script.Element, external: false) : null;
         if (script.Kind == LoadedScriptKind.Failed)
         {
-            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("error"));
+            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("error") { IsTrusted = true });
             return;
         }
 
         var compile = script.Compile ?? throw new InvalidOperationException("A classic script has no compile.");
         var label = compile.Label;
-        var markup = Html.DynamicMarkupInsertion.For(s.Document);
         try
         {
-            // HTML §13.2.6.4.8: a parser-blocking script runs with the insertion
-            // point just after it. Async and defer scripts are external and run
-            // with no insertion point, where document.write does nothing.
-            if (script.Disposition == ScriptDisposition.None)
-            {
-                using var parserScript = markup.EnterPageParserScript(script.Element, external: !script.IsInline);
-                s.Session.RunClassicScript(compile, script.Element, script.MutedErrors);
-            }
-            else
-            {
-                using var external = markup.EnterExternalScript();
-                s.Session.RunClassicScript(compile, script.Element, script.MutedErrors);
-            }
+            using Html.DynamicMarkupInsertion.ExternalScriptScope? external =
+                script.IsInline ? null : markup.EnterExternalScript();
+            s.Session.RunClassicScript(compile, script.Element, script.MutedErrors);
 
             StarlingTelemetry.Counter("engine.script.ok", 1);
         }
@@ -2631,7 +2649,7 @@ public sealed partial class StarlingEngine
         // even when it threw.
         if (!script.IsInline)
         {
-            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("load"));
+            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("load") { IsTrusted = true });
         }
     }
 
@@ -2706,7 +2724,7 @@ public sealed partial class StarlingEngine
             // dynamic scripts do: a chunk loader's watchdog timer must not win
             // against the network. Without awaitLinks only the loads that
             // already finished complete, and the rest stay in the background.
-            if (awaitLinks ? await s.Links.DrainAsync(ct).ConfigureAwait(false) : s.Links.CompleteFinished())
+            if (awaitLinks ? await s.Links.DrainAsync(ct, clock.AfterLoad).ConfigureAwait(false) : s.Links.CompleteFinished())
             {
                 continue;
             }
@@ -2723,9 +2741,11 @@ public sealed partial class StarlingEngine
 
             if (s.Session.OnlyClockWorkPending)
             {
-                if (!clock.WaitsFor(s.Session, s.Images.HasStreamingMedia) && !s.Images.HasPendingWork)
+                if (!clock.WaitsFor(s.Session, s.Images.HasStreamingMedia || s.Links.HasPendingFetches) && !s.Images.HasPendingWork)
                 {
-                    if (!clock.MayFreeRun)
+                    // A pending preload does not delay load. Avoid advancing
+                    // through timers before the window can receive that event.
+                    if (!clock.MayFreeRun || !clock.AfterLoad && s.Links.HasPendingFetches)
                     {
                         if (!checkLazy && s.Images.ResumeLazy(NearInitialViewport(s)))
                         {
@@ -2769,7 +2789,7 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
-            if (clock.WaitsFor(s.Session, s.Images.HasStreamingMedia) || s.Images.HasPendingWork)
+            if (clock.WaitsFor(s.Session, s.Images.HasStreamingMedia || s.Links.HasPendingFetches) || s.Images.HasPendingWork)
             {
                 fontsToWarm?.WarmWhileWaiting(ct);
                 fontsToWarm = null;
@@ -2872,6 +2892,8 @@ public sealed partial class StarlingEngine
             _ => throw new InvalidOperationException($"Unknown settle mode {_mode}."),
         };
 
+        public bool AfterLoad => _loadFiredMs.HasValue;
+
         public void LoadFired()
         {
             _loadFiredMs = _wall.ElapsedMilliseconds;
@@ -2879,13 +2901,13 @@ public sealed partial class StarlingEngine
         }
 
         /// <summary>True while <paramref name="session"/> has host work this settle waits for.
-        /// <paramref name="streamingMedia"/> is true while a media fetch streams to an element before its
-        /// <c>canplaythrough</c>; a live page waits for it after <c>load</c> as for <c>fetch()</c>.</summary>
-        public bool WaitsFor(IScriptSession session, bool streamingMedia) => _mode switch
+        /// <paramref name="backgroundLoads"/> includes preloads and streaming media before
+        /// <c>canplaythrough</c>. A live page can wait for these after <c>load</c>.</summary>
+        public bool WaitsFor(IScriptSession session, bool backgroundLoads) => _mode switch
         {
             SettleMode.LivePage => session.HasPendingLoadDelayingWork
                 || (_loadFiredMs is { } loaded && _wall.ElapsedMilliseconds - loaded < BackgroundWaitMs
-                    && (session.HasPendingHostAsyncWork || streamingMedia)),
+                    && (session.HasPendingHostAsyncWork || backgroundLoads)),
             SettleMode.Snapshot => session.HasPendingHostAsyncWork,
             _ => throw new InvalidOperationException($"Unknown settle mode {_mode}."),
         };
@@ -2932,7 +2954,7 @@ public sealed partial class StarlingEngine
             if (element.LocalName is "link" or "img" or "video" or "audio" or "svg" or "object" or "embed"
                 || element.LocalName == "meta" && element.HasAttribute("http-equiv")
                 || element.HasAttribute("autofocus") || element.ShadowRoot is not null
-                || element.LocalName == "style" && element.TextContent.Contains('@'))
+                || element.LocalName == "style" && element.ChildText.Contains('@'))
             {
                 return false;
             }
@@ -2949,12 +2971,12 @@ public sealed partial class StarlingEngine
             // HTML §4.12.2 — <noscript> content is inert when scripting is
             // enabled (always, in this engine); its fallback CSS must not
             // contribute fonts/backgrounds any more than it contributes rules.
-            if (HasNoscriptAncestor(styleElement) || !HtmlStyleElements.HasCssType(styleElement))
+            if (HasNoscriptAncestor(styleElement) || !HtmlStyleElements.IsReady(styleElement))
             {
                 continue;
             }
 
-            var source = styleElement.TextContent;
+            var source = styleElement.ChildText;
             if (string.IsNullOrWhiteSpace(source) || !InlineStylePolicy.Allows(styleElement, InlineStyleKind.StyleElement, source))
             {
                 continue;
@@ -2981,19 +3003,6 @@ public sealed partial class StarlingEngine
         return false;
     }
 
-    private static string? ExtractTitle(Document doc)
-    {
-        foreach (var el in doc.ElementsByTagName("title"))
-        {
-            var text = el.TextContent.Trim();
-            if (text.Length > 0)
-            {
-                return text;
-            }
-        }
-        return null;
-    }
-
     private static void EnsureOutputDirectory(string outputPath)
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
@@ -3005,7 +3014,7 @@ public sealed partial class StarlingEngine
 
     /// <summary>The decoder <see cref="HtmlEncodingSniffer"/> selects for a document response.</summary>
     internal static Encoding ResolveEncoding(string? contentType, ReadOnlySpan<byte> body)
-        => HtmlEncodingSniffer.DecoderFor(HtmlEncodingSniffer.DetermineEncodingName(contentType, body, parentEncoding: null));
+        => HtmlEncodingSniffer.DecoderFor(HtmlDecoding.DetermineEncodingName(contentType, body, parentEncoding: null));
 
     internal static string ExtractDisplayText(Document doc)
     {

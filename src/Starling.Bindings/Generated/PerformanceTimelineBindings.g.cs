@@ -23,6 +23,7 @@ internal static partial class PerformanceTimelineBindings
         InstallPerformanceEntry(realm);
         InstallPerformanceMark(realm);
         InstallPerformanceMeasure(realm);
+        InstallPerformanceResourceTiming(realm);
         InstallPerformanceNavigationTiming(realm);
         InstallPerformanceTiming(realm);
         InstallPerformanceNavigation(realm);
@@ -154,9 +155,75 @@ internal static partial class PerformanceTimelineBindings
             PerformanceMeasureDetail(realm, IdlMarshal.Receiver<PerformanceMeasure>(realm, thisValue, "PerformanceMeasure", "detail"), thisValue.AsObject));
     }
 
+    private static void InstallPerformanceResourceTiming(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<PerformanceResourceTiming>(realm, "PerformanceResourceTiming", "PerformanceEntry");
+        IdlInterfaces.Getter(realm, prototype, "initiatorType", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "initiatorType").InitiatorType));
+        IdlInterfaces.Getter(realm, prototype, "deliveryType", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "deliveryType").DeliveryType));
+        IdlInterfaces.Getter(realm, prototype, "nextHopProtocol", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "nextHopProtocol").NextHopProtocol));
+        IdlInterfaces.Getter(realm, prototype, "workerStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "workerStart").WorkerStart));
+        IdlInterfaces.Getter(realm, prototype, "redirectStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "redirectStart").RedirectStart));
+        IdlInterfaces.Getter(realm, prototype, "redirectEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "redirectEnd").RedirectEnd));
+        IdlInterfaces.Getter(realm, prototype, "fetchStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "fetchStart").FetchStart));
+        IdlInterfaces.Getter(realm, prototype, "domainLookupStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "domainLookupStart").DomainLookupStart));
+        IdlInterfaces.Getter(realm, prototype, "domainLookupEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "domainLookupEnd").DomainLookupEnd));
+        IdlInterfaces.Getter(realm, prototype, "connectStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "connectStart").ConnectStart));
+        IdlInterfaces.Getter(realm, prototype, "connectEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "connectEnd").ConnectEnd));
+        IdlInterfaces.Getter(realm, prototype, "secureConnectionStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "secureConnectionStart").SecureConnectionStart));
+        IdlInterfaces.Getter(realm, prototype, "requestStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "requestStart").RequestStart));
+        IdlInterfaces.Getter(realm, prototype, "finalResponseHeadersStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "finalResponseHeadersStart").FinalResponseHeadersStart));
+        IdlInterfaces.Getter(realm, prototype, "firstInterimResponseStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "firstInterimResponseStart").FirstInterimResponseStart));
+        IdlInterfaces.Getter(realm, prototype, "responseStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "responseStart").ResponseStart));
+        IdlInterfaces.Getter(realm, prototype, "responseEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "responseEnd").ResponseEnd));
+        IdlInterfaces.Getter(realm, prototype, "workerRouterEvaluationStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "workerRouterEvaluationStart").WorkerRouterEvaluationStart));
+        IdlInterfaces.Getter(realm, prototype, "workerCacheLookupStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "workerCacheLookupStart").WorkerCacheLookupStart));
+        IdlInterfaces.Getter(realm, prototype, "workerMatchedRouterSource", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "workerMatchedRouterSource").WorkerMatchedRouterSource));
+        IdlInterfaces.Getter(realm, prototype, "workerFinalRouterSource", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "workerFinalRouterSource").WorkerFinalRouterSource));
+        IdlInterfaces.Getter(realm, prototype, "transferSize", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "transferSize").TransferSize));
+        IdlInterfaces.Getter(realm, prototype, "encodedBodySize", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "encodedBodySize").EncodedBodySize));
+        IdlInterfaces.Getter(realm, prototype, "decodedBodySize", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "decodedBodySize").DecodedBodySize));
+        IdlInterfaces.Getter(realm, prototype, "responseStatus", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "responseStatus").ResponseStatus));
+        IdlInterfaces.Getter(realm, prototype, "renderBlockingStatus", thisValue =>
+            PerformanceResourceTimingRenderBlockingStatus(realm, IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "renderBlockingStatus"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "contentType", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "contentType").ContentType));
+        IdlInterfaces.Getter(realm, prototype, "contentEncoding", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "contentEncoding").ContentEncoding));
+        IdlInterfaces.Operation(realm, prototype, "toJSON", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<PerformanceResourceTiming>(realm, thisValue, "PerformanceResourceTiming", "toJSON");
+            return PerformanceResourceTimingToJSON(realm, self, thisValue.AsObject);
+        });
+    }
+
     private static void InstallPerformanceNavigationTiming(JsRealm realm)
     {
-        var prototype = IdlInterfaces.Define<PerformanceNavigationTiming>(realm, "PerformanceNavigationTiming", "PerformanceEntry");
+        var prototype = IdlInterfaces.Define<PerformanceNavigationTiming>(realm, "PerformanceNavigationTiming", "PerformanceResourceTiming");
         IdlInterfaces.Getter(realm, prototype, "unloadEventStart", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<PerformanceNavigationTiming>(realm, thisValue, "PerformanceNavigationTiming", "unloadEventStart").UnloadEventStart));
         IdlInterfaces.Getter(realm, prototype, "unloadEventEnd", thisValue =>
@@ -317,6 +384,10 @@ internal static partial class PerformanceTimelineBindings
     private static partial Func<PerformanceMark> ConstructPerformanceMark(JsRealm realm, JsValue[] args);
 
     private static partial JsValue PerformanceMeasureDetail(JsRealm realm, PerformanceMeasure self, JsObject wrapper);
+
+    private static partial JsValue PerformanceResourceTimingRenderBlockingStatus(JsRealm realm, PerformanceResourceTiming self, JsObject wrapper);
+
+    private static partial JsValue PerformanceResourceTimingToJSON(JsRealm realm, PerformanceResourceTiming self, JsObject wrapper);
 
     private static partial JsValue PerformanceNavigationTimingType(JsRealm realm, PerformanceNavigationTiming self, JsObject wrapper);
 

@@ -17,13 +17,16 @@ public sealed class CssAnimation : WebAnimation
 {
     private bool _playStateFromScript;
 
-    internal CssAnimation(DocumentAnimations home, Element owner, AnimationDeclaration declaration, int nameIndex, Func<string, KeyframesRule?> keyframes)
+    internal CssAnimation(DocumentAnimations home, Element owner, string? pseudo, AnimationDeclaration declaration,
+        int nameIndex, Func<AnimationDeclaration, KeyframesRule?> keyframes)
         : base(home, effect: null, home.Timeline)
     {
         AnimationName = declaration.Name;
+        NameScope = declaration.NameScope;
         OwningElement = owner;
+        OwningPseudoElement = pseudo;
         NameIndex = nameIndex;
-        SetEffect(new CssAnimationEffect(owner, declaration, keyframes));
+        SetEffect(new CssAnimationEffect(owner, declaration, keyframes) { PseudoElement = pseudo });
         PlayCore(autoRewind: true);
         TryCompletePendingTask();
         if (declaration.PlayState == Animations.AnimationPlayState.Paused)
@@ -36,8 +39,12 @@ public sealed class CssAnimation : WebAnimation
     /// <summary>The <c>animation-name</c> that created this animation.</summary>
     public string AnimationName { get; }
 
+    internal ShadowRoot? NameScope { get; }
+
     /// <summary>The element whose style created this animation.</summary>
-    public Element? OwningElement { get; }
+    public Element? OwningElement { get; private set; }
+
+    internal string? OwningPseudoElement { get; private set; }
 
     /// <summary>The position of the name in <c>animation-name</c>, which
     /// orders animations of one element.</summary>
@@ -121,7 +128,21 @@ public sealed class CssAnimation : WebAnimation
     internal void CancelFromStyle()
     {
         NotifyCanceling();
+        Canceling = null;
         base.Cancel();
+        OwningElement = null;
+        OwningPseudoElement = null;
+        Sequence = 0;
+    }
+
+    // CSS Animations 2 §2.2. A disassociated animation joins the global
+    // animation list when script first takes it out of idle.
+    internal void RegisterIfFree()
+    {
+        if (OwningElement is null && Sequence == 0 && PlayState != AnimationPlayState.Idle)
+        {
+            Sequence = Home.NextSequence();
+        }
     }
 }
 
@@ -130,7 +151,7 @@ public sealed class CssAnimation : WebAnimation
 /// timing from the <c>animation-*</c> properties.</summary>
 internal sealed class CssAnimationEffect : KeyframeEffect
 {
-    private readonly Func<string, KeyframesRule?> _lookup;
+    private readonly Func<AnimationDeclaration, KeyframesRule?> _lookup;
     private readonly HashSet<string> _scriptTiming = new(StringComparer.Ordinal);
     private AnimationDeclaration _declaration;
     private bool _scriptKeyframes;
@@ -138,14 +159,16 @@ internal sealed class CssAnimationEffect : KeyframeEffect
     private Easing _convertedEasing = Easing.Linear;
     private IReadOnlyList<EffectKeyframe> _converted = [];
 
-    public CssAnimationEffect(Element target, AnimationDeclaration declaration, Func<string, KeyframesRule?> lookup)
+    public CssAnimationEffect(Element target, AnimationDeclaration declaration, Func<AnimationDeclaration, KeyframesRule?> lookup)
         : base(target, [], TimingFrom(EffectTiming.Default, declaration, []))
     {
         _lookup = lookup;
         _declaration = declaration;
     }
 
-    public bool HasKeyframes => _scriptKeyframes || _lookup(_declaration.Name) is not null;
+    public bool HasKeyframes => _scriptKeyframes || _lookup(_declaration) is not null;
+
+    internal ShadowRoot? RuleScope => _scriptKeyframes ? null : _convertedRule?.Scope;
 
     public override IReadOnlyList<EffectKeyframe> Keyframes
     {
@@ -156,7 +179,7 @@ internal sealed class CssAnimationEffect : KeyframeEffect
                 return base.Keyframes;
             }
 
-            var rule = _lookup(_declaration.Name);
+            var rule = _lookup(_declaration);
             if (rule is null)
             {
                 return [];

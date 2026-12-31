@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Starling.Common.Text;
 using Starling.Css.Cascade;
@@ -51,6 +52,22 @@ public sealed record FontSpec(
 
     public bool DisableKerning { get; init; }
 
+    // A block's base direction applies even when a word begins in another
+    // script. Unstyled measurement and plaintext can infer it from the run.
+    internal bool? RightToLeft { get; init; }
+
+    /// <summary>Multiply the computed font size by this factor to measure glyphs.</summary>
+    public double SizeScale { get; internal init; } = 1;
+
+    // Fallback faces use their own metric, even if the first face needs
+    // no scaling to satisfy this ratio.
+    internal (string Metric, double Ratio)? SizeAdjustment { get; init; }
+    internal bool AutomaticOpticalSize { get; init; }
+
+    internal ImmutableArray<FontFeature> Features { get; init; } = [];
+    internal ImmutableArray<FontAlternate> NamedAlternates { get; init; } = [];
+    internal FontLanguage? LanguageOverride { get; init; }
+
     public bool Equals(FontSpec? other)
     {
         if (other is null)
@@ -63,7 +80,10 @@ public sealed record FontSpec(
             return true;
         }
 
-        if (Selection != other.Selection || Synthesis != other.Synthesis || DisableKerning != other.DisableKerning)
+        if (Selection != other.Selection || Synthesis != other.Synthesis || DisableKerning != other.DisableKerning || SizeScale != other.SizeScale
+            || RightToLeft != other.RightToLeft || LanguageOverride != other.LanguageOverride || !Features.AsSpan().SequenceEqual(other.Features.AsSpan())
+            || AutomaticOpticalSize != other.AutomaticOpticalSize || SizeAdjustment != other.SizeAdjustment
+            || !NamedAlternates.AsSpan().SequenceEqual(other.NamedAlternates.AsSpan()))
         {
             return false;
         }
@@ -103,6 +123,21 @@ public sealed record FontSpec(
         hash.Add(Selection);
         hash.Add(Synthesis);
         hash.Add(DisableKerning);
+        hash.Add(RightToLeft);
+        hash.Add(SizeScale);
+        hash.Add(SizeAdjustment);
+        hash.Add(AutomaticOpticalSize);
+        hash.Add(LanguageOverride);
+        hash.Add(Features.Length);
+        hash.Add(NamedAlternates.Length);
+        if (!NamedAlternates.IsEmpty)
+        {
+            hash.Add(NamedAlternates[0]);
+        }
+        if (!Features.IsEmpty)
+        {
+            hash.Add(Features[0]);
+        }
         hash.Add(Families.Count);
         hash.Add(Variations.Count);
         if (Families.Count > 0)
@@ -132,35 +167,29 @@ public sealed record FontSpec(
 
     private static readonly ConditionalWeakTable<ComputedStyle, FontSpec> s_byStyle = new();
 
-    private static FontSpec Build(ComputedStyle style) =>
-        new(ExtractFamilies(style), ExtractSelection(style), ExtractVariations(style), ExtractSynthesis(style))
-        {
-            DisableKerning = ResolveKerningDisabled(style),
-        };
-
-    private static bool ResolveKerningDisabled(ComputedStyle style)
+    private static FontSpec Build(ComputedStyle style)
     {
-        var disabled = style.Get(PropertyId.FontKerning) is CssKeyword { Name: "none" };
-        var features = style.Get(PropertyId.FontFeatureSettings);
-        if (features is CssString { Value: "kern" })
+        var features = FontFeatures.FromStyle(style, out var disableKerning);
+        double? optical = style.Get(PropertyId.FontOpticalSizing) is not CssKeyword { Name: "none" }
+            && style.Get(PropertyId.FontSize) is CssLength { Unit: CssLengthUnit.Px, Value: > 0 } size ? size.Value : null;
+        var variations = ExtractVariations(style.Get(PropertyId.FontVariationSettings), optical, out var automatic);
+        return new FontSpec(ExtractFamilies(style.Get(PropertyId.FontFamily)), ExtractSelection(style), variations, ExtractSynthesis(style))
         {
-            return false;
-        }
-        if (features is CssValueList list)
-        {
-            // Feature settings override font-kerning, with the last explicit
-            // value winning when a tag appears more than once.
-            var values = list.Values;
-            for (var i = values.Count - 1; i >= 0; i--)
+            DisableKerning = disableKerning,
+            AutomaticOpticalSize = automatic,
+            RightToLeft = style.Get(PropertyId.UnicodeBidi) is CssKeyword { Name: "plaintext" }
+                ? null : style.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" },
+            SizeScale = style.FontSizeScale,
+            SizeAdjustment = style.Get(PropertyId.FontSizeAdjust) switch
             {
-                if (values[i] is CssString { Value: "kern" })
-                {
-                    return i + 1 < values.Count && values[i + 1] is
-                        CssKeyword { Name: "off" } or CssNumber { Value: 0 };
-                }
-            }
-        }
-        return disabled;
+                CssNumber ratio => ("ex-height", ratio.Value),
+                CssValueList { Values: [CssKeyword metric, CssNumber ratio] } => (metric.Name, ratio.Value),
+                _ => null,
+            },
+            Features = features,
+            NamedAlternates = style.NamedAlternates,
+            LanguageOverride = FontLanguage.Override(style),
+        };
     }
 
     private static FontSynthesis ExtractSynthesis(ComputedStyle style)
@@ -195,27 +224,17 @@ public sealed record FontSpec(
     /// face and <see cref="Selection"/> when the font is resolved. Output is
     /// sorted by tag so equality and caching are order-independent.
     /// </summary>
-    private static FontVariation[] ExtractVariations(ComputedStyle style)
+    internal static FontVariation[] ExtractVariations(CssValue value, double? optical, out bool automatic)
     {
         var axes = new Dictionary<string, float>(StringComparer.Ordinal);
-
-        // CSS Fonts 4 §7.9: font-optical-sizing: auto sets opsz to the used
-        // font size in CSS px. The lookup ignores the axis on a font without it.
-        if (style.Get(PropertyId.FontOpticalSizing) is not CssKeyword { Name: "none" }
-            && style.Get(PropertyId.FontSize) is CssLength { Unit: CssLengthUnit.Px, Value: > 0 } size)
-        {
-            axes["opsz"] = (float)size.Value;
-        }
-
-        // Explicit overrides last.
-        if (style.Get(PropertyId.FontVariationSettings) is CssValueList settings)
+        if (value is CssValueList settings)
         {
             ApplyExplicitSettings(settings.Values, axes);
         }
-        else if (style.Get(PropertyId.FontVariationSettings) is { } single)
-        {
-            ApplyExplicitSettings(new[] { single }, axes);
-        }
+
+        // Keep the source of opsz. A matched face can change its effective
+        // size or supply a descriptor over the automatic axis.
+        automatic = optical is > 0 && axes.TryAdd("opsz", (float)optical.Value);
 
         if (axes.Count == 0)
         {
@@ -232,7 +251,7 @@ public sealed record FontSpec(
         return result;
     }
 
-    private static void ApplyExplicitSettings(IReadOnlyList<CssValue> values, Dictionary<string, float> axes)
+    internal static void ApplyExplicitSettings(IReadOnlyList<CssValue> values, Dictionary<string, float> axes)
     {
         // The generic value parser leaves commas in the list as empty-name
         // CssKeywords (the tokenizer's Comma token has Value=""). Walk pairs
@@ -262,12 +281,11 @@ public sealed record FontSpec(
         }
     }
 
-    private static IReadOnlyList<string> ExtractFamilies(ComputedStyle style)
+    internal static IReadOnlyList<string> ExtractFamilies(CssValue value)
     {
         // The CSS value parser leaves commas in CssValueList as empty-name
         // CssKeywords (the tokenizer emits a Comma token with Value=""); skip
         // those. Falls back to "sans-serif" when nothing usable parses.
-        var value = style.Get(PropertyId.FontFamily);
         switch (value)
         {
             case CssKeyword kw when kw.Name.Length > 0: return new[] { kw.Name };
@@ -341,10 +359,10 @@ public interface ITextMeasurer
     object FontEnvironment => this;
 }
 
-/// <summary>Resolves the visual order of text fragments in a right-to-left line.</summary>
+/// <summary>Uses the text backend for bidi resolution when the native engine is unavailable.</summary>
 internal interface IBidiTextMeasurer
 {
-    int[] GetRightToLeftOrder(string[] fragments);
+    void ResolveBidi(ReadOnlySpan<int> scalars, bool rightToLeft, Span<int> levels, Span<int> order);
 }
 
 /// <summary>
@@ -356,8 +374,7 @@ public readonly record struct CharWidths(double Average, double Max);
 /// <summary>
 /// Default measurer: assumes a roughly proportional sans-serif with an average
 /// glyph advance of ~0.5em. Good enough for layout to wrap text and choose
-/// line counts; precise paint metrics come from the paint module. Ignores the
-/// FontSpec — the heuristic is family-agnostic.
+/// line counts. The heuristic uses the adjusted size for all families.
 /// </summary>
 public sealed class DefaultTextMeasurer : ITextMeasurer
 {
@@ -366,6 +383,7 @@ public sealed class DefaultTextMeasurer : ITextMeasurer
     public double MeasureWidth(string text, double fontSize, FontSpec spec)
     {
         ArgumentNullException.ThrowIfNull(text);
+        fontSize *= spec.SizeScale;
         double total = 0;
         foreach (var c in text)
         {
@@ -382,11 +400,11 @@ public sealed class DefaultTextMeasurer : ITextMeasurer
     public ShapedRun Shape(string text, double fontSize, FontSpec spec)
         => new GlyphShapedRun(Array.Empty<ShapedGlyph>(), MeasureWidth(text, fontSize, spec));
 
-    public double NormalLineHeight(double fontSize, FontSpec spec) => fontSize * 1.2;
+    public double NormalLineHeight(double fontSize, FontSpec spec) => fontSize * spec.SizeScale * 1.2;
 
-    public double Baseline(double fontSize, FontSpec spec) => fontSize * 0.8;
+    public double Baseline(double fontSize, FontSpec spec) => fontSize * spec.SizeScale * 0.8;
 
-    public double XHeight(double fontSize, FontSpec spec) => fontSize * 0.5;
+    public double XHeight(double fontSize, FontSpec spec) => fontSize * spec.SizeScale * 0.5;
 
     public CharWidths? CharWidths(double fontSize, FontSpec spec) => null;
 

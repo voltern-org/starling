@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Pseudo 4 §§2–4 and CSS Lists 3 §3.1.1. Input is a canonical
+// longhand name from the property registry. Bit zero distinguishes an
+// empty set of applicable pseudo-elements from a missing native result.
+@export("starling_css_pseudo_properties")
+pub fn css_pseudo_properties(name: [u16]) -> i32 {
+    let valid = 1i32
+    let letter = 4i32
+    let highlight = 8i32
+    let marker = 16i32
+    let line_and_letter = 2i32 + letter
+    let text = line_and_letter + 32i32 // ::placeholder excludes inline layout.
+
+    if css_name_is(name, "color") || css_name_is(name, "text-shadow")
+        || css_name_is(name, "text-decoration-skip-ink") || css_name_prefix(name, "text-underline-") {
+        return valid + text + marker + highlight
+    }
+    if css_name_is(name, "background-color") || css_name_prefix(name, "text-decoration") {
+        return valid + text + highlight
+    }
+    if css_name_is(name, "line-height") {
+        return valid + line_and_letter + marker
+    }
+    if css_name_prefix(name, "font-") || css_name_prefix(name, "animation-")
+        || css_name_prefix(name, "text-emphasis-") || css_name_is(name, "text-transform")
+        || css_name_is(name, "word-spacing") || css_name_is(name, "letter-spacing")
+        || css_name_is(name, "text-justify") || css_name_is(name, "text-autospace")
+        || css_name_is(name, "text-spacing-trim") {
+        return valid + text + marker
+    }
+    if css_name_prefix(name, "background-") || css_name_is(name, "opacity")
+        || css_name_is(name, "ruby-position") {
+        return valid + text
+    }
+    if css_name_is(name, "vertical-align") || css_name_prefix(name, "baseline-")
+        || css_name_is(name, "alignment-baseline") || css_name_is(name, "dominant-baseline") {
+        return valid + line_and_letter
+    }
+    if css_name_prefix(name, "margin-") || css_name_prefix(name, "padding-")
+        || css_name_is(name, "float") || css_name_is(name, "box-shadow") || css_name_prefix(name, "initial-letter")
+        || (css_name_prefix(name, "border-") && !css_name_is(name, "border-collapse") && !css_name_is(name, "border-spacing")) {
+        return valid + letter
+    }
+    if css_name_is(name, "fill") || css_name_is(name, "stroke") || css_name_is(name, "stroke-width") {
+        return valid + highlight
+    }
+    if css_name_prefix(name, "transition-") || css_name_prefix(name, "white-space")
+        || css_name_is(name, "counter-increment") || css_name_is(name, "counter-reset") || css_name_is(name, "counter-set")
+        || css_name_prefix(name, "text-wrap") || css_name_is(name, "text-combine-upright")
+        || css_name_is(name, "direction") || css_name_is(name, "unicode-bidi") || css_name_is(name, "content")
+        || css_name_is(name, "quotes") || css_name_is(name, "hyphens") || css_name_is(name, "line-break")
+        || css_name_is(name, "overflow-wrap") || css_name_is(name, "tab-size") || css_name_is(name, "text-indent")
+        || css_name_is(name, "word-break") || css_name_is(name, "cursor") {
+        return valid + marker
+    }
+    valid
+}

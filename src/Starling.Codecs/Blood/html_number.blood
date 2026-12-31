@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §2.3.4.3 and §4.10.5.1.13. The editing buffer may hold a partial
+// number (1), a valid number (2), or a number with an empty fraction (3).
+// Reject insertions outside these forms. The host checks the binary64 range.
+@export("starling_html_number_edit")
+pub fn html_number_edit(input: [u16]) -> i32 {
+    html_number_shape(input)
+}
+
+fn html_number_shape(input: [u16]) -> i32 {
+    let size = input.len()
+    let i = 0u64
+    if i < size && input[i] == 45 { i += 1 }
+    let start = i
+    while i < size && input[i] >= 48 && input[i] <= 57 { i += 1 }
+    let digits = i > start
+    let empty_fraction = false
+    if i < size && input[i] == 46 {
+        i += 1
+        let after_dot = i
+        while i < size && input[i] >= 48 && input[i] <= 57 { i += 1 }
+        empty_fraction = i == after_dot
+        digits = digits || !empty_fraction
+    }
+    if !digits {
+        if i == size { return 1 }
+        return -1
+    }
+    if i < size && (input[i] == 69 || input[i] == 101) {
+        i += 1
+        if i < size && (input[i] == 43 || input[i] == 45) { i += 1 }
+        if i == size { return 1 }
+        while i < size && input[i] >= 48 && input[i] <= 57 { i += 1 }
+    }
+    if i != size { return -1 }
+    if empty_fraction { return 3 }
+    2
+}

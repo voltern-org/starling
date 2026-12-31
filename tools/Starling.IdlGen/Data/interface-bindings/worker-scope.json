@@ -5,9 +5,11 @@
     { "name": "WorkerLocation", "implementation": "Starling.Js.Hosting.Workers.WorkerLocation" },
     { "name": "WorkerNavigator", "implementation": "Starling.Js.Hosting.Workers.WorkerNavigator" }
   ],
-  "extensions": [],
+  "extensions": [
+    { "interface": "WorkerGlobalScope", "members": ["createImageBitmap"] }
+  ],
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["WorkerNavigator.languages"],
+  "escapeHatches": ["WorkerNavigator.languages", "WorkerGlobalScope.createImageBitmap"],
   "notImplemented": ["WorkerNavigator.locks", "WorkerNavigator.serviceWorker",
     "WorkerNavigator.productSub", "WorkerNavigator.vendor", "WorkerNavigator.vendorSub", "WorkerNavigator.taintEnabled", "WorkerNavigator.oscpu"]
 }

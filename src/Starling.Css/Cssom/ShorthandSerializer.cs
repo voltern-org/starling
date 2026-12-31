@@ -11,6 +11,9 @@ namespace Starling.Css.Cssom;
 /// equal their initial value are left out where the shorthand allows it.</summary>
 internal static class ShorthandSerializer
 {
+    internal static string PositionTry(string order, string fallbacks)
+        => order == "normal" ? fallbacks : string.Concat(order, " ", fallbacks);
+
     /// <summary>The value of <paramref name="shorthand"/>; empty when a
     /// longhand has no value or the shorthand cannot express the longhands.</summary>
     /// <param name="shorthand">A shorthand name that <see cref="PropertyRegistry.TryGetLonghands"/> knows.</param>
@@ -37,8 +40,12 @@ internal static class ShorthandSerializer
                 or "border-inline-width" or "border-inline-style" or "border-inline-color"
                 or "border-block-width" or "border-block-style" or "border-block-color" or "contain-intrinsic-size" =>
                 v[0] == v[1] ? v[0] : $"{v[0]} {v[1]}",
-            "text-wrap" => v[1] == "auto" ? v[0] : v[0] == "wrap" ? v[1] : $"{v[0]} {v[1]}",
-            "grid-row-gap" or "grid-column-gap" => v[0],
+            "text-wrap" => TextWrap(v[0], v[1]),
+            "white-space" => WhiteSpace(v[0], v[1], v[2]),
+            "text-align" => TextAlign(v[0], v[1]),
+            "text-spacing" => TextSpacing(v[0], v[1]),
+            "position-try" => PositionTry(v[0], v[1]),
+            "grid-row-gap" or "grid-column-gap" or "color-adjust" => v[0],
             "page-break-before" or "page-break-after" or "page-break-inside" => PageBreak(shorthand, v[0]),
             "border-top" or "border-right" or "border-bottom" or "border-left" or "border-inline-start" or "border-inline-end"
                 or "border-block-start" or "border-block-end" or "outline" or "flex" or "flex-flow" => string.Join(' ', v),
@@ -55,30 +62,26 @@ internal static class ShorthandSerializer
                 var (width, count) => $"{width} {count}",
             },
             "list-style" => $"{v[1]} {v[2]} {v[0]}",
-            "font" => Font(v),
+            "font" => Font(longhands, v),
+            "font-variant" => FontVariant(v),
+            "font-synthesis" => FontSynthesis(v),
             "background" => Background(v),
             "background-position" => BackgroundPosition(v[0], v[1]),
             "mask" or "-webkit-mask" => Mask(v),
             "transition" => Layers(v, Transition, "all"),
-            "animation" => Layers(v, Animation, "none"),
+            "animation" or "animation-range" => AnimationLayers(v, range: shorthand == "animation-range"),
             "grid-row" or "grid-column" => GridLines(v[0], v[1]),
             "grid-area" => GridArea(v),
             "grid-template" => GridTemplate(v[0], v[1], v[2]),
+            "grid-lanes" => GridLanes(v[0], v[1], v[2], v[3]),
             "grid" => Grid(v),
             "scroll-timeline" or "view-timeline" => v[1] == "block" ? v[0] : $"{v[0]} {v[1]}",
             "container" => v[1] == "normal" ? v[0] : $"{v[0]} / {v[1]}",
             "marker" => v[0] == v[1] && v[0] == v[2] ? v[0] : string.Empty,
 
-            // Longhand order: weight, style.
-            "font-synthesis" => (v[0], v[1]) switch
-            {
-                ("auto", "auto") => "weight style",
-                ("auto", "none") => "weight",
-                ("none", "auto") => "style",
-                ("none", "none") => "none",
-                _ => string.Empty,
-            },
             "text-decoration" => NonInitial(longhands, v),
+            "text-decoration-skip" => DecorationSkip(v),
+            "text-emphasis" => $"{v[0]} {v[1]}",
             _ => string.Empty,
         };
     }
@@ -104,20 +107,45 @@ internal static class ShorthandSerializer
 
         switch (shorthand)
         {
+            case "position-try":
+                return PositionTry(v[0], v[1]);
+            case "animation" or "animation-range":
+                return AnimationLayers(v, range: shorthand == "animation-range");
+            case "font":
+                return Font(longhands, v);
+            case "font-variant":
+                return FontVariant(v);
+            case "font-synthesis":
+                return FontSynthesis(v);
+            case "text-decoration":
+            case "text-emphasis":
+                return NonInitial(longhands, v);
+            case "text-decoration-skip":
+                return DecorationSkip(v);
+            case "white-space":
+                return WhiteSpace(v[0], v[1], v[2]);
+            case "text-wrap":
+                return TextWrap(v[0], v[1]);
+            case "text-align":
+                return TextAlign(v[0], v[1]);
+            case "text-spacing":
+                return TextSpacing(v[0], v[1]);
+            case "list-style":
+                return ListStyle(v[0], v[1], v[2]);
             case "margin" or "padding" or "inset" or "border-width" or "border-style" or "border-color"
                 or "scroll-margin" or "scroll-padding":
                 return Sides(v[0], v[1], v[2], v[3]);
             case "overflow" or "gap" or "grid-gap" or "place-items" or "place-content" or "place-self" or "overscroll-behavior"
                 or "margin-inline" or "margin-block" or "padding-inline" or "padding-block" or "inset-inline" or "inset-block"
                 or "border-inline-width" or "border-inline-style" or "border-inline-color"
-                or "border-block-width" or "border-block-style" or "border-block-color":
+                or "border-block-width" or "border-block-style" or "border-block-color" or "contain-intrinsic-size":
                 return v[0] == v[1] ? v[0] : $"{v[0]} {v[1]}";
-            case "grid-row-gap" or "grid-column-gap":
+            case "grid-row-gap" or "grid-column-gap" or "color-adjust":
                 return v[0];
             case "page-break-before" or "page-break-after" or "page-break-inside":
                 return PageBreak(shorthand, v[0]);
             case "border-top" or "border-right" or "border-bottom" or "border-left" or "border-inline-start" or "border-inline-end"
-                or "border-block-start" or "border-block-end" or "outline" or "column-rule" or "flex-flow" or "list-style":
+                or "border-block-start" or "border-block-end" or "outline" or "column-rule" or "flex-flow":
                 return NonInitial(shorthand, longhands, v, 0, longhands.Count);
             case "border":
                 for (var group = 0; group < 12; group += 4)
@@ -142,6 +170,12 @@ internal static class ShorthandSerializer
                 return GridLines(v[0], v[1]);
             case "grid-area":
                 return GridArea(v);
+            case "grid-template":
+                return GridTemplate(v[0], v[1], v[2]);
+            case "grid":
+                return Grid(v);
+            case "grid-lanes":
+                return GridLanes(v[0], v[1], v[2], v[3]);
             default:
                 return string.Empty;
         }
@@ -294,8 +328,7 @@ internal static class ShorthandSerializer
     // component stands in when every one is initial.
     private static string NonInitial(string shorthand, IReadOnlyList<PropertyId> longhands, string[] v, int start, int count)
     {
-        // list-style lists its longhands as type, position, image.
-        ReadOnlySpan<int> order = shorthand == "list-style" ? [1, 2, 0] : count == 2 ? [0, 1] : [0, 1, 2];
+        ReadOnlySpan<int> order = count == 2 ? [0, 1] : [0, 1, 2];
         var parts = new List<string>(count);
         foreach (var index in order)
         {
@@ -306,6 +339,26 @@ internal static class ShorthandSerializer
         }
 
         return parts.Count == 0 ? v[start + order[0]] : string.Join(' ', parts);
+    }
+
+    internal static string ListStyle(string type, string position, string image)
+    {
+        // A style named inside or outside requires an explicit position to
+        // remain a type when the shorthand is parsed again.
+        var parts = new List<string>(3);
+        if (position != "outside" || type is "inside" or "outside")
+        {
+            parts.Add(position);
+        }
+        if (image != "none")
+        {
+            parts.Add(image);
+        }
+        if (type != "disc")
+        {
+            parts.Add(type);
+        }
+        return parts.Count == 0 ? "outside" : string.Join(' ', parts);
     }
 
     private static bool AllInitial(IReadOnlyList<PropertyId> longhands, string[] v, int start, int count)
@@ -346,8 +399,43 @@ internal static class ShorthandSerializer
             : Cascade.ComputedStyle.ToCssText(PropertyRegistry.InitialValue(longhand)).ToLowerInvariant();
     }
 
-    // CSS Fragmentation 3 §3.1: a legacy page-break shorthand has a value only
-    // for the break values it can name, and names page as always.
+    internal static string TextWrap(string mode, string style)
+        => style == "auto" ? mode : mode == "wrap" ? style : $"{mode} {style}";
+
+    internal static string TextSpacing(string trim, string autospace) => (trim, autospace) switch
+    {
+        ("auto", "auto") => "auto",
+        ("auto", _) or (_, "auto") => string.Empty,
+        ("space-all", "no-autospace") => "none",
+        ("normal", _) => autospace,
+        (_, "normal") => trim,
+        _ => $"{trim} {autospace}",
+    };
+
+    private static string TextAlign(string all, string last) => (all, last) switch
+    {
+        ("justify", "justify") => "justify-all",
+        ("match-parent", "match-parent") => "match-parent",
+        (not "match-parent", "auto") => all,
+        _ => string.Empty,
+    };
+
+    internal static string WhiteSpace(string collapse, string wrap, string trim)
+    {
+        if (trim == "none" && PropertyRegistry.WhiteSpaceKeyword(collapse, wrap) is { } legacy)
+        {
+            return legacy.Name;
+        }
+
+        var text = collapse == "collapse" ? string.Empty : collapse;
+        if (wrap != "wrap")
+        {
+            text = text.Length == 0 ? wrap : $"{text} {wrap}";
+        }
+        return trim == "none" ? text : text.Length == 0 ? trim : $"{text} {trim}";
+    }
+
+    // CSS Fragmentation 3 §3.1 maps the page keyword to always in legacy shorthands.
     private static string PageBreak(string shorthand, string value) => value switch
     {
         "auto" or "avoid" => value,
@@ -400,13 +488,97 @@ internal static class ShorthandSerializer
         return h == v ? h : $"{h} / {v}";
     }
 
-    // Longhand order: style, weight, stretch, size, line-height, family.
-    private static string Font(string[] v)
+    private static string FontSynthesis(string[] v)
     {
+        var parts = new List<string>(4);
+        if (v[0] == "auto")
+        {
+            parts.Add("weight");
+        }
+        if (v[1] != "none")
+        {
+            parts.Add(v[1] == "auto" ? "style" : v[1]);
+        }
+        if (v[2] == "auto")
+        {
+            parts.Add("small-caps");
+        }
+        if (v[3] == "auto")
+        {
+            parts.Add("position");
+        }
+
+        return parts.Count == 0 ? "none" : string.Join(' ', parts);
+    }
+
+    private static string DecorationSkip(string[] values) => values switch
+    {
+        ["no-skip", "none", "none", "none"] => "none",
+        ["auto", "none", "start end", "auto"] => "auto",
+        _ => string.Empty,
+    };
+
+    private static string FontVariant(string[] v)
+    {
+        var parts = new List<string>(v.Length);
+        foreach (var part in v)
+        {
+            if (part != "normal")
+            {
+                parts.Add(part);
+            }
+        }
+
+        // Only the standalone value none can disable all ligatures.
+        if (v[0] == "none" && parts.Count > 1)
+        {
+            return string.Empty;
+        }
+
+        return parts.Count == 0 ? "normal" : string.Join(' ', parts);
+    }
+
+    // Longhand order: style, weight, stretch, size, line-height, family,
+    // caps, then properties which the shorthand can only reset.
+    private static string Font(IReadOnlyList<PropertyId> longhands, string[] v)
+    {
+        if (v[6] is not ("normal" or "small-caps") || !AllInitial(longhands, v, 7, v.Length - 7))
+        {
+            return string.Empty;
+        }
+
+        var stretch = v[2].AsSpan();
+        if (stretch.StartsWith("calc(", StringComparison.Ordinal) && stretch[^1] == ')')
+        {
+            stretch = stretch[5..^1];
+        }
+        var width = stretch switch
+        {
+            "50%" or "ultra-condensed" => "ultra-condensed",
+            "62.5%" or "extra-condensed" => "extra-condensed",
+            "75%" or "condensed" => "condensed",
+            "87.5%" or "semi-condensed" => "semi-condensed",
+            "100%" or "normal" => "normal",
+            "112.5%" or "semi-expanded" => "semi-expanded",
+            "125%" or "expanded" => "expanded",
+            "150%" or "extra-expanded" => "extra-expanded",
+            "200%" or "ultra-expanded" => "ultra-expanded",
+            _ => null,
+        };
+        if (width is null)
+        {
+            return string.Empty;
+        }
+
         var parts = new List<string>(6);
         if (v[0] != "normal")
         {
             parts.Add(v[0]);
+        }
+
+        if (v[6] != "normal")
+        {
+            parts.Add(v[6]);
         }
 
         if (v[1] is not ("normal" or "400"))
@@ -414,9 +586,9 @@ internal static class ShorthandSerializer
             parts.Add(v[1]);
         }
 
-        if (v[2] is not ("normal" or "100%"))
+        if (width != "normal")
         {
-            parts.Add(v[2]);
+            parts.Add(width);
         }
 
         parts.Add(v[4] == "normal" ? v[3] : $"{v[3]} / {v[4]}");
@@ -457,14 +629,172 @@ internal static class ShorthandSerializer
         return string.Join(", ", layers);
     }
 
-    private static string GridTemplate(string rows, string columns, string areas) => areas == "none"
-        ? rows == "none" && columns == "none" ? "none" : $"{rows} / {columns}"
-        : string.Empty;
+    internal static string GridLanes(string rows, string columns, string areas, string direction)
+    {
+        var byRow = direction == "row" || direction.StartsWith("row ", StringComparison.Ordinal);
+        var tracks = byRow ? rows : columns;
+        var result = tracks == "none" ? direction : $"{tracks} {direction}";
+        if (areas == "none")
+        {
+            return result;
+        }
+
+        if (byRow)
+        {
+            areas = areas.Replace("\" \"", " ", StringComparison.Ordinal);
+        }
+
+        return $"{areas} {result}";
+    }
+
+    // Pair a source calculation with the expanded track it contributed.
+    // The cascade can fold a constant calc() that specified style must retain.
+    internal static string GridTracks(string value, IReadOnlyList<CssComponentValue> source, PropertyId? property = null)
+    {
+        value = GridTracks(value);
+        if (value is "none" or "auto")
+        {
+            return value;
+        }
+
+        var columns = property is PropertyId.GridTemplateColumns or PropertyId.GridAutoColumns;
+        var afterSlash = false;
+        var row = false;
+        var index = 0;
+        var position = 0;
+        var token = 0;
+        List<string>? terms = null;
+        for (var i = 0; i < source.Count; i++)
+        {
+            var item = source[i];
+            if (item is CssTokenValue { Token: { Type: Tokenizer.CssTokenType.Delim, Delimiter: '/' } })
+            {
+                afterSlash = true;
+                continue;
+            }
+            if (property is not null && columns != afterSlash || item is CssTokenValue { Token.Type: Tokenizer.CssTokenType.Whitespace })
+            {
+                continue;
+            }
+            if (item is CssTokenValue { Token.Type: Tokenizer.CssTokenType.String } or CssSimpleBlock)
+            {
+                // A new string or group following an unsized row implicitly
+                // contributed an auto track.
+                if (row)
+                {
+                    index++;
+                }
+                row = item is CssTokenValue;
+                continue;
+            }
+            if (item is CssTokenValue { Token: { Type: Tokenizer.CssTokenType.Ident, Value: var keyword } }
+                && (keyword.Equals("auto-flow", StringComparison.OrdinalIgnoreCase) || keyword.Equals("dense", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            if (item is CssFunction function && CalculationText.Specified([function]) is { } specified)
+            {
+                terms ??= SplitComponents(value);
+                while (token < terms.Count)
+                {
+                    var t = token++;
+                    if (!terms[t].StartsWith('[') && position++ == index)
+                    {
+                        terms[t] = specified;
+                        break;
+                    }
+                }
+            }
+            row = false;
+            index++;
+        }
+        return terms is null ? value : string.Join(' ', terms);
+    }
+
+    // In a subgrid an empty group advances the line number. In a regular
+    // grid the track size separates lines, so [] conveys no information.
+    private static string GridTracks(string value)
+    {
+        if (value.StartsWith("subgrid", StringComparison.OrdinalIgnoreCase))
+        {
+            return value;
+        }
+        if (value == "0")
+        {
+            return "0px";
+        }
+        if (!value.Contains("[]", StringComparison.Ordinal) && !value.Contains('0'))
+        {
+            return value;
+        }
+
+        var terms = SplitComponents(value);
+        for (var i = terms.Count - 1; i >= 0; i--)
+        {
+            var term = terms[i];
+            if (term == "[]")
+            {
+                terms.RemoveAt(i);
+            }
+            else if (term == "0")
+            {
+                terms[i] = "0px";
+            }
+            else if (term.StartsWith("repeat(", StringComparison.OrdinalIgnoreCase) && term.EndsWith(')')
+                && SplitLayers(term[7..^1]) is [var count, var tracks])
+            {
+                terms[i] = $"repeat({count}, {GridTracks(tracks)})";
+            }
+        }
+        return string.Join(' ', terms);
+    }
+
+    internal static string GridTemplate(string rows, string columns, string areas)
+    {
+        if (areas == "none")
+        {
+            return rows == "none" && columns == "none" ? "none" : $"{rows} / {columns}";
+        }
+        if (rows == "none" || rows.StartsWith("subgrid", StringComparison.OrdinalIgnoreCase)
+            || columns.StartsWith("subgrid", StringComparison.OrdinalIgnoreCase)
+            || rows.Contains("repeat(", StringComparison.OrdinalIgnoreCase)
+            || columns.Contains("repeat(", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Empty;
+        }
+
+        // CSS Grid §7.4. One area string pairs with each explicit row.
+        // A different column count is valid and creates implicit tracks.
+        var strings = SplitComponents(areas);
+        var terms = SplitComponents(rows);
+        var row = 0;
+        for (var i = 0; i < terms.Count; i++)
+        {
+            var size = terms[i];
+            if (size.StartsWith('['))
+            {
+                continue;
+            }
+            if (row == strings.Count)
+            {
+                return string.Empty;
+            }
+            var cells = strings[row++];
+            terms[i] = size == "auto" ? cells : $"{cells} {size}";
+        }
+        if (row != strings.Count)
+        {
+            return string.Empty;
+        }
+        var result = string.Join(' ', terms);
+        return columns == "none" ? result : $"{result} / {columns}";
+    }
 
     // Longhand order: template rows, template columns, template areas, auto
     // flow, auto rows, auto columns. CSS Grid 2 §7.8: a grid value sets the
     // explicit grid, or one axis of it with auto-flow for the other axis.
-    private static string Grid(string[] v)
+    internal static string Grid(string[] v)
     {
         var (rows, columns, flow, autoRows, autoColumns) = (v[0], v[1], v[3], v[4], v[5]);
         if (flow == "row" && autoRows == "auto" && autoColumns == "auto")
@@ -521,10 +851,13 @@ internal static class ShorthandSerializer
         return parts.Count == 0 ? "none" : string.Join(' ', parts);
     }
 
-    // Longhand order: property, duration, timing function, delay.
+    internal static string Transition(string property, string duration, string timing, string delay, string behavior)
+        => Layers([property, duration, timing, delay, behavior], Transition, "all");
+
+    // Longhand order: property, duration, timing function, delay, behavior.
     private static IEnumerable<string> Transition(Func<int, string> layer)
     {
-        var (property, duration, timing, delay) = (layer(0), layer(1), layer(2), layer(3));
+        var (property, duration, timing, delay, behavior) = (layer(0), layer(1), layer(2), layer(3), layer(4));
         if (property != "all")
         {
             yield return property;
@@ -544,26 +877,82 @@ internal static class ShorthandSerializer
         {
             yield return delay;
         }
+
+        if (behavior != "normal")
+        {
+            yield return behavior;
+        }
+    }
+
+    internal static string AnimationLayers(string[] values, bool range)
+    {
+        if (range)
+        {
+            return Layers(values, AnimationRange, "normal");
+        }
+
+        // The range boundaries are reset-only subproperties.
+        return values[9] == "normal" && values[10] == "normal" ? Layers(values, Animation, "none") : string.Empty;
+    }
+
+    private static IEnumerable<string> AnimationRange(Func<int, string> layer)
+    {
+        var start = layer(0);
+        var end = layer(1);
+        yield return start;
+        var separator = start.IndexOf(' ');
+        var first = separator < 0 ? start : start[..separator];
+        if (first is "cover" or "contain" or "entry" or "exit" or "entry-crossing" or "exit-crossing"
+            ? end != first
+            : end is not ("normal" or "100%"))
+        {
+            yield return end;
+        }
     }
 
     // Longhand order: name, duration, timing function, delay, iteration count,
-    // direction, fill mode, play state. The name comes last.
+    // direction, fill mode, play state, timeline, range start and range end.
     private static IEnumerable<string> Animation(Func<int, string> layer)
     {
-        if (layer(1) != "0s" || layer(3) != "0s")
+        var name = layer(0);
+        if (layer(1) is not ("0s" or "auto") || layer(3) != "0s")
         {
             yield return layer(1);
         }
 
-        foreach (var (index, initial) in new[] { (2, "ease"), (3, "0s"), (4, "1"), (5, "normal"), (6, "none"), (7, "running") })
+        var key = name.ToLowerInvariant();
+        if (layer(2) != "ease" || key is "ease" or "ease-in" or "ease-out" or "ease-in-out" or "linear" or "step-end" or "step-start")
         {
-            if (layer(index) != initial)
-            {
-                yield return layer(index);
-            }
+            yield return layer(2);
         }
-
-        yield return layer(0);
+        if (layer(3) != "0s")
+        {
+            yield return layer(3);
+        }
+        if (layer(4) != "1" || key == "infinite")
+        {
+            yield return layer(4);
+        }
+        if (layer(5) != "normal" || key is "normal" or "reverse" or "alternate" or "alternate-reverse")
+        {
+            yield return layer(5);
+        }
+        if (layer(6) != "none" || key is "forwards" or "backwards" or "both")
+        {
+            yield return layer(6);
+        }
+        if (layer(7) != "running" || key is "running" or "paused")
+        {
+            yield return layer(7);
+        }
+        if (name != "none")
+        {
+            yield return name;
+        }
+        if (layer(8) != "auto")
+        {
+            yield return layer(8);
+        }
     }
 
     // The first longhand sets the number of layers; shorter lists repeat.
@@ -582,11 +971,11 @@ internal static class ShorthandSerializer
     }
 
     // CSS Grid 2 §8.4: a line that the shorthand would fill in by itself is omitted.
-    private static string GridLines(string start, string end) =>
+    internal static string GridLines(string start, string end) =>
         Implied(end, start) ? start : $"{start} / {end}";
 
     // Longhand order: row-start, column-start, row-end, column-end.
-    private static string GridArea(string[] v)
+    internal static string GridArea(string[] v)
     {
         var count = 4;
         if (Implied(v[3], v[1]))
@@ -609,18 +998,44 @@ internal static class ShorthandSerializer
     private static bool Implied(string line, string counterpart) =>
         IsCustomIdent(counterpart) ? line == counterpart : line == "auto";
 
-    private static bool IsCustomIdent(string line) =>
-        line != "auto" && line.Length > 0 && (char.IsAsciiLetter(line[0]) || line[0] is '_' or '-') && !line.Contains(' ', StringComparison.Ordinal);
+    private static bool IsCustomIdent(string line)
+    {
+        if (line == "auto")
+        {
+            return false;
+        }
+        // Escaped digits can include a terminating space. Conversely,
+        // a leading hyphen can belong to a negative line number.
+        var tokens = new Tokenizer.CssTokenizer(line);
+        return tokens.NextToken().Type == Tokenizer.CssTokenType.Ident && tokens.NextToken().Type == Tokenizer.CssTokenType.Eof;
+    }
 
     private static List<string> SplitLayers(string value)
     {
         var layers = new List<string>();
         var depth = 0;
         var start = 0;
+        var quote = '\0';
         for (var i = 0; i < value.Length; i++)
         {
+            if (value[i] == '\\')
+            {
+                i++;
+                continue;
+            }
+            if (quote != '\0')
+            {
+                if (value[i] == quote)
+                {
+                    quote = '\0';
+                }
+                continue;
+            }
             switch (value[i])
             {
+                case '\'' or '"':
+                    quote = value[i];
+                    break;
                 case '(':
                     depth++;
                     break;

@@ -56,13 +56,13 @@ public static partial class Interpolator
         {
             var a = DropShadow(left);
             var b = DropShadow(right);
-            if (a is null || b is null || !TryLerpShadow(a, b, progress, out var shadow))
+            if (a is null || b is null || CombineShadow(a, b, progress, inset: false) is not { } shadow)
             {
                 return null;
             }
 
             var values = new List<CssValue>(4);
-            if (shadow!.Color is { } color)
+            if (shadow.Color is { } color)
             {
                 values.Add(color);
             }
@@ -82,11 +82,12 @@ public static partial class Interpolator
         switch (name)
         {
             case "blur":
-                if (Length(start) is not { } a || Length(end) is not { } b || !TryLerpLength(a, b, progress, out var radius))
+                if (Length(start) is not { } a || Length(end) is not { } b
+                    || CombineDimension(a, b, progress, signed: false) is not CssLength radius)
                 {
                     return null;
                 }
-                value = radius!.Value < 0 ? CssLength.Zero : radius;
+                value = radius;
                 break;
             case "hue-rotate":
                 if (Degrees(start) is not { } startAngle || Degrees(end) is not { } endAngle)

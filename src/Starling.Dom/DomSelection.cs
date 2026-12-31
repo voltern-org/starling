@@ -17,7 +17,7 @@ namespace Starling.Dom;
 /// (anchor>focus in tree order), and the underlying Range is then anchored at
 /// the lower of the two points.
 /// </remarks>
-public sealed class DomSelection
+public sealed partial class DomSelection
 {
     public Document Document { get; }
 
@@ -36,31 +36,45 @@ public sealed class DomSelection
 
     /// <summary>The selection's range (the actual live Range — same identity
     /// returned by <c>getRangeAt(0)</c>), or null when the selection is empty.</summary>
-    public DomRange? Range => _range;
+    public DomRange? Range => _otherTree ?? _range;
 
     // [Selection API] "selectionchange event": dissociating the range, associating a new one and a change to a
     // boundary point of the associated range each schedule the event on the document.
-    private void Associate(DomRange? range)
+    private void Associate(DomRange? range, bool notify = true)
     {
         if (_range is { } old && ReferenceEquals(old.Selection, this))
         {
             old.Selection = null;
         }
 
+        if (_otherTree is { } other)
+        {
+            other.Selection = null;
+            _otherTree = null;
+        }
+
+        _insideControl = false;
         _range = range;
         range?.Selection = this;
         Version++;
-        ScheduleSelectionChange();
+        if (notify)
+        {
+            ScheduleSelectionChange();
+        }
     }
 
     /// <summary>A boundary point of the associated range changed.</summary>
-    internal void RangeBoundaryChanged() => ScheduleSelectionChange();
+    internal void RangeBoundaryChanged()
+    {
+        _insideControl = false;
+        ScheduleSelectionChange();
+    }
 
     private bool _selectionChangeScheduled;
 
     // [Selection API] "schedule a selectionchange event" on the document. The flag is the document's "has
     // scheduled selectionchange event"; it stays false when the document has no task queue.
-    private void ScheduleSelectionChange()
+    internal void ScheduleSelectionChange()
     {
         if (_selectionChangeScheduled)
         {
@@ -88,36 +102,54 @@ public sealed class DomSelection
     }
 
     /// <summary>Selection API §3 direction: "forward", "backward" or "none".</summary>
-    public string Direction => _direction switch
+    public string Direction => SelectedControl?.SelectionDirection ?? _direction switch
     {
         SelectionDirection.Forwards => "forward",
         SelectionDirection.Backwards => "backward",
         _ => "none",
     };
 
-    public bool IsCollapsed => _range is null || _range.Collapsed;
+    public bool IsCollapsed => Range is null || Range.Collapsed;
     public int RangeCount => DocumentRange is null ? 0 : 1;
 
-    // Both boundaries share a root. Script can move the live range out of
-    // this document and back without breaking its association (§2).
-    private DomRange? DocumentRange => _range is { } range && ReferenceEquals(Root(range.StartContainer), Document)
-        ? range
-        : null;
+    // The legacy live range stays within one tree. A selection across
+    // roots exposes a caret at its end. Never expose a closed tree.
+    private DomRange? DocumentRange
+    {
+        get
+        {
+            if (Range is not { } range || !IsInDocument(range.StartContainer))
+            {
+                return null;
+            }
+            var node = range.StartContainer;
+            while (node.IsInShadowTree && Root(node) is ShadowRoot shadow)
+            {
+                if (shadow.Mode == ShadowRootMode.Closed)
+                {
+                    return null;
+                }
+                node = shadow.Host;
+            }
+            return range;
+        }
+    }
 
     public string Type => DocumentRange switch
     {
         null => "None",
+        _ when SelectedControl is { } control => control.SelectionStart == control.SelectionEnd ? "Caret" : "Range",
         { Collapsed: true } => "Caret",
         _ => "Range",
     };
 
-    public Node? AnchorNode => _direction == SelectionDirection.Backwards ? DocumentRange?.EndContainer : DocumentRange?.StartContainer;
+    public Node? AnchorNode => ExposedPoint(end: _direction == SelectionDirection.Backwards).Node;
 
-    public int AnchorOffset => (_direction == SelectionDirection.Backwards ? DocumentRange?.EndOffset : DocumentRange?.StartOffset) ?? 0;
+    public int AnchorOffset => ExposedPoint(end: _direction == SelectionDirection.Backwards).Offset;
 
-    public Node? FocusNode => _direction == SelectionDirection.Backwards ? DocumentRange?.StartContainer : DocumentRange?.EndContainer;
+    public Node? FocusNode => ExposedPoint(end: _direction != SelectionDirection.Backwards).Node;
 
-    public int FocusOffset => (_direction == SelectionDirection.Backwards ? DocumentRange?.StartOffset : DocumentRange?.EndOffset) ?? 0;
+    public int FocusOffset => ExposedPoint(end: _direction != SelectionDirection.Backwards).Offset;
 
     // -----------------------------------------------------------------------
     // Mutation methods
@@ -147,7 +179,7 @@ public sealed class DomSelection
     public void RemoveRange(DomRange range)
     {
         ArgumentNullException.ThrowIfNull(range);
-        if (!ReferenceEquals(_range, range))
+        if (!ReferenceEquals(Range, range))
         {
             throw DomRangeException.Create("NotFoundError", "removeRange: range is not in the selection");
         }
@@ -198,9 +230,9 @@ public sealed class DomSelection
         }
 
         ValidateOffset(node, offset, "collapse");
-        if (!ReferenceEquals(Root(node), Document))
+        if (!IsInDocument(node))
         {
-            return; // spec: silently abort
+            return;
         }
 
         var collapsed = new DomRange(Document);
@@ -287,8 +319,8 @@ public sealed class DomSelection
             throw DomRangeException.Create("InvalidStateError", "collapseToEnd: no range");
         }
 
-        var n = _range.EndContainer;
-        var o = _range.EndOffset;
+        var n = (_otherTree ?? _range).EndContainer;
+        var o = (_otherTree ?? _range).EndOffset;
         var collapsed = new DomRange(Document);
         collapsed.SetStart(n, o);
         collapsed.SetEnd(n, o);
@@ -297,7 +329,7 @@ public sealed class DomSelection
     }
 
     /// <summary>Selection API §3.2 extend(node, offset). Per spec:
-    /// 1) If node's root isn't the associated Document, silently abort.
+    /// 1) If node is not in the shadow-including document, silently abort.
     /// 2) Else if range is null, throw InvalidStateError.
     /// 3) Doctype → InvalidNodeTypeError; offset OOB → IndexSizeError.
     /// 4) If anchor's root differs from node's root, the new range is
@@ -307,7 +339,7 @@ public sealed class DomSelection
     {
         ArgumentNullException.ThrowIfNull(node);
         // Step 1: silent no-op when node isn't in our document.
-        if (!ReferenceEquals(Root(node), Document))
+        if (!IsInDocument(node))
         {
             return;
         }
@@ -325,16 +357,17 @@ public sealed class DomSelection
         ValidateOffset(node, offset, "extend");
 
         var newRange = new DomRange(Document);
-        if (AnchorNode is not { } anchorNode)
+        var backwards = _direction == SelectionDirection.Backwards;
+        var anchorNode = backwards ? (_otherTree ?? _range).EndContainer : _range.StartContainer;
+        if (!ReferenceEquals(Root(node), Root(anchorNode)))
         {
-            // Anchor is in a different tree (anchor was detached after selection was set).
             newRange.SetStart(node, offset);
             newRange.SetEnd(node, offset);
             _direction = SelectionDirection.Forwards;
         }
         else
         {
-            var anchorOffset = AnchorOffset;
+            var anchorOffset = backwards ? (_otherTree ?? _range).EndOffset : _range.StartOffset;
             var cmp = ComparePoints(anchorNode, anchorOffset, node, offset);
             if (cmp <= 0)
             {
@@ -360,8 +393,14 @@ public sealed class DomSelection
         ArgumentNullException.ThrowIfNull(focusNode);
         ValidateOffset(anchorNode, anchorOffset, "setBaseAndExtent");
         ValidateOffset(focusNode, focusOffset, "setBaseAndExtent");
-        if (!ReferenceEquals(Root(anchorNode), Document) || !ReferenceEquals(Root(focusNode), Document))
+        if (!IsInDocument(anchorNode) || !IsInDocument(focusNode))
         {
+            return;
+        }
+
+        if (!ReferenceEquals(Root(anchorNode), Root(focusNode)))
+        {
+            SetAcrossTrees(anchorNode, anchorOffset, focusNode, focusOffset);
             return;
         }
 
@@ -392,7 +431,7 @@ public sealed class DomSelection
             throw DomRangeException.Create("InvalidNodeTypeError", "selectAllChildren: doctype nodes cannot be boundary points");
         }
 
-        if (!ReferenceEquals(Root(node), Document))
+        if (!IsInDocument(node))
         {
             return;
         }
@@ -414,7 +453,8 @@ public sealed class DomSelection
             return false;
         }
 
-        if (!ReferenceEquals(Root(node), Document))
+        if (_otherTree is not null || !ReferenceEquals(Root(node), Root(_range.StartContainer))
+            || !IsInDocument(node) || !FlatTree.ContainsNode(node))
         {
             return false;
         }
@@ -451,12 +491,16 @@ public sealed class DomSelection
     /// deleteContents() on the selection's range.</summary>
     public void DeleteFromDocument()
     {
-        _range?.DeleteContents();
+        if (_otherTree is null && _range is { } range && ReferenceEquals(Root(range.StartContainer), Document))
+        {
+            range.DeleteContents();
+        }
     }
 
     /// <summary>Selection API §3.2 stringify: returns the text of the
     /// selection's range, or empty string when no range.</summary>
-    public string Stringify() => _range?.Stringify() ?? string.Empty;
+    public string Stringify() => SelectedControl is { } control
+        ? HtmlFormControls.SelectedText(control) : _range?.Stringify() ?? string.Empty;
 
     // -----------------------------------------------------------------------
     // Helpers (duplicated from DomRange — they're private there).
@@ -483,64 +527,7 @@ public sealed class DomSelection
     }
 
     private static int ComparePoints(Node nodeA, int offsetA, Node nodeB, int offsetB)
-    {
-        if (ReferenceEquals(nodeA, nodeB))
-        {
-            return offsetA.CompareTo(offsetB);
-        }
-
-        var ancestorsA = AncestorsFromRoot(nodeA);
-        var ancestorsB = AncestorsFromRoot(nodeB);
-        var minLen = Math.Min(ancestorsA.Count, ancestorsB.Count);
-        int i;
-        for (i = 0; i < minLen; i++)
-        {
-            if (!ReferenceEquals(ancestorsA[i], ancestorsB[i]))
-            {
-                break;
-            }
-        }
-
-        if (i == minLen)
-        {
-            if (ancestorsA.Count < ancestorsB.Count)
-            {
-                var childInA = ancestorsB[i];
-                var childIndex = DomRange.IndexOf(childInA);
-                return offsetA <= childIndex ? -1 : 1;
-            }
-            else
-            {
-                var childInB = ancestorsA[i];
-                var childIndex = DomRange.IndexOf(childInB);
-                return childIndex < offsetB ? -1 : 1;
-            }
-        }
-
-        var siblingA = ancestorsA[i];
-        var siblingB = ancestorsB[i];
-        for (var s = siblingA.NextSibling; s is not null; s = s.NextSibling)
-        {
-            if (ReferenceEquals(s, siblingB))
-            {
-                return -1;
-            }
-        }
-
-        return 1;
-    }
-
-    private static List<Node> AncestorsFromRoot(Node node)
-    {
-        var chain = new List<Node>();
-        for (var n = node; n is not null; n = n.ParentNode)
-        {
-            chain.Add(n);
-        }
-
-        chain.Reverse();
-        return chain;
-    }
+        => DomRange.ComparePoints(nodeA, offsetA, nodeB, offsetB);
 }
 
 internal enum SelectionDirection

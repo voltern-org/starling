@@ -12,7 +12,7 @@ internal static class CssomText
     /// <summary>The component values with white space collapsed to single
     /// spaces. At-rule preludes drop their top-level white space, so a space
     /// separates adjacent top-level values, and a comma is followed by one.</summary>
-    public static string Prelude(IReadOnlyList<CssComponentValue> values, bool containerQuery = false)
+    public static string Prelude(IReadOnlyList<CssComponentValue> values, bool containerQuery = false, bool supportsCondition = false)
     {
         var sb = new StringBuilder();
         foreach (var value in values)
@@ -33,7 +33,7 @@ internal static class CssomText
                 sb.Append(' ');
             }
 
-            Append(sb, value, containerQuery);
+            Append(sb, value, containerQuery, supportsCondition);
         }
 
         return Collapse(sb.ToString());
@@ -52,7 +52,7 @@ internal static class CssomText
         return Collapse(sb.ToString());
     }
 
-    public static void Append(StringBuilder sb, CssComponentValue value, bool containerQuery = false)
+    private static void Append(StringBuilder sb, CssComponentValue value, bool containerQuery = false, bool supportsCondition = false)
     {
         switch (value)
         {
@@ -71,6 +71,11 @@ internal static class CssomText
                     ? "style"
                     : function.Name;
                 sb.Append(SelectorSerializer.SerializeIdent(name)).Append('(');
+                if (supportsCondition && name.Equals("at-rule", StringComparison.OrdinalIgnoreCase))
+                {
+                    sb.Append(Verbatim(function.Values)).Append(')');
+                    break;
+                }
                 foreach (var inner in function.Values)
                 {
                     Append(sb, inner);
@@ -88,7 +93,7 @@ internal static class CssomText
                 sb.Append(open);
                 foreach (var inner in block.Values)
                 {
-                    Append(sb, inner, containerQuery && open == '(');
+                    Append(sb, inner, containerQuery && open == '(', supportsCondition && open == '(');
                 }
 
                 sb.Append(close);

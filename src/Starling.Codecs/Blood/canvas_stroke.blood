@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// Inputs are in device pixels. A cubic's second derivative is bounded
+// componentwise by six times the larger second difference. Cosine spacing
+// keeps the endpoint tangents accurate when a wide stroke has square caps.
+@export("starling_canvas_flatten_f64")
+pub fn canvas_flatten(values: [f64], mut points: [f64]) -> i32 {
+    if (values.len() != 8 && values.len() != 9) || points.len() == 0 || points.len() % 2 != 0 {
+        return 0
+    }
+    for i in 0u64..8u64 {
+        if !std.f64.is_finite(values[i]) {
+            return 0
+        }
+    }
+    let radius = if values.len() == 9 { values[8] } else { 0.0 }
+    if radius < 0.0 || !std.f64.is_finite(radius) {
+        return 0
+    }
+    let curvature: f64 = 0.0
+    for i in 0u64..4u64 {
+        let d2 = std.f64.abs(values[i] - 2.0 * values[i + 2] + values[i + 4])
+        curvature = std.f64.max(curvature, d2)
+    }
+    // Error per component ≤ 6 curvature (pi / (2n))² / 8. Cap the work
+    // for coordinates far beyond the visible device.
+    let requested = std.f64.sqrt(32.0 * curvature)
+    // Near an inward cusp a small centre-line error can still leave a
+    // visible sliver on the wrong side. Resolve the rotating normal at the
+    // stroke radius, up to one interval per device pixel of centre-line.
+    if radius > 0.0 && curvature > 0.0 {
+        let slope: f64 = 0.0
+        for i in 0u64..6u64 {
+            slope = std.f64.max(slope, std.f64.abs(values[i + 2] - values[i]))
+        }
+        if slope > 0.0 {
+            let turn = 3.141592653589793 * radius * (curvature / slope)
+            requested = std.f64.max(requested, std.f64.min(4.71238898038469 * slope, turn))
+        }
+    }
+    let count = std.f64.min(256.0, std.f64.max(1.0, std.f64.ceil(requested))).to_u64()
+    if points.len() / 2 < count {
+        return -count.to_i32()
+    }
+    for i in 1u64..count {
+        let angle = 3.141592653589793 * i.to_i32().to_f64() / count.to_i32().to_f64()
+        let t = 0.5 * (1.0 - std.f64.cos(angle))
+        let u = 1.0 - t
+        let a = u * u * u
+        let b = 3.0 * t * u * u
+        let c = 3.0 * t * t * u
+        let d = t * t * t
+        points[2 * i - 2] = a * values[0] + b * values[2] + c * values[4] + d * values[6]
+        points[2 * i - 1] = a * values[1] + b * values[3] + c * values[5] + d * values[7]
+    }
+    points[2 * count - 2] = values[6]
+    points[2 * count - 1] = values[7]
+    return count.to_i32()
+}
+
+// Polygon records are [vertex count, x, y, ...]. A round join or cap is
+// [-1, cx, cy, radius], for the renderer to draw as one continuous curve.
+fn canvas_stroke_disk(mut outline: [f64], at: u64, cx: f64, cy: f64, radius: f64) -> u64 {
+    outline[at] = -1.0
+    outline[at + 1] = cx
+    outline[at + 2] = cy
+    outline[at + 3] = radius
+    return at + 4
+}
+
+// All pieces wind in the same direction. Nonzero fill therefore takes the
+// union even when a wide stroke turns back across itself.
+fn canvas_stroke_body(mut outline: [f64], at: u64, ax: f64, ay: f64, bx: f64, by: f64, nx: f64, ny: f64) -> u64 {
+    outline[at] = 4.0
+    outline[at + 1] = ax + nx
+    outline[at + 2] = ay + ny
+    outline[at + 3] = bx + nx
+    outline[at + 4] = by + ny
+    outline[at + 5] = bx - nx
+    outline[at + 6] = by - ny
+    outline[at + 7] = ax - nx
+    outline[at + 8] = ay - ny
+    return at + 9
+}
+
+fn canvas_stroke_join(mut outline: [f64], at: u64, x: f64, y: f64, ux: f64, uy: f64, vx: f64, vy: f64,
+    radius: f64, join: f64, limit: f64) -> u64 {
+    let cross = ux * vy - uy * vx
+    let dot = ux * vx + uy * vy
+    if cross == 0.0 && dot > 0.0 {
+        return at
+    }
+    if join == 0.0 {
+        return canvas_stroke_disk(mut outline, at, x, y, radius)
+    }
+    if cross == 0.0 {
+        return at
+    }
+
+    // Right normals for a left turn, left normals in reverse order for a
+    // right turn. Only the outside wedge needs filling.
+    let ax = uy * radius
+    let ay = -ux * radius
+    let bx = vy * radius
+    let by = -vx * radius
+    if cross < 0.0 {
+        ax = -vy * radius
+        ay = vx * radius
+        bx = -uy * radius
+        by = ux * radius
+    }
+
+    outline[at + 1] = x
+    outline[at + 2] = y
+    outline[at + 3] = x + ax
+    outline[at + 4] = y + ay
+    let bisector = 1.0 + dot
+    if join == 2.0 && bisector > 0.0 && 2.0 / bisector <= limit * limit {
+        outline[at] = 4.0
+        outline[at + 5] = x + (ax + bx) / bisector
+        outline[at + 6] = y + (ay + by) / bisector
+        outline[at + 7] = x + bx
+        outline[at + 8] = y + by
+        return at + 9
+    }
+    outline[at] = 3.0
+    outline[at + 5] = x + bx
+    outline[at + 6] = y + by
+    return at + 7
+}
+
+// Input is [half width, cap, join, miter limit, closed, x0, y0, ...] for
+// one subpath in user space, with zero-length segments already removed.
+@export("starling_canvas_stroke_f64")
+pub fn canvas_stroke(values: [f64], mut outline: [f64]) -> i32 {
+    if values.len() < 9 || values.len() % 2 != 1 || outline.len() == 0 {
+        return 0
+    }
+    let n = (values.len() - 5) / 2
+    if n > 65536 {
+        return 0
+    }
+    for i in 0u64..values.len() {
+        if !std.f64.is_finite(values[i]) {
+            return 0
+        }
+    }
+    let radius = values[0]
+    let cap = values[1]
+    let join = values[2]
+    let limit = values[3]
+    let closed = values[4] == 1.0
+    if radius <= 0.0 || limit <= 0.0 || cap < 0.0 || cap > 2.0 || join < 0.0 || join > 2.0 ||
+        std.f64.floor(cap) != cap || std.f64.floor(join) != join || (!closed && values[4] != 0.0) {
+        return 0
+    }
+
+    // Each vertex contributes at most one body and one four-point join.
+    if outline.len() < n * 18 {
+        return -(n * 18).to_i32()
+    }
+    let segments = if closed { n } else { n - 1 }
+    let at = 0u64
+    for i in 0u64..segments {
+        let j = (i + 1) % n
+        let ax = values[5 + i * 2]
+        let ay = values[6 + i * 2]
+        let bx = values[5 + j * 2]
+        let by = values[6 + j * 2]
+        let dx = bx - ax
+        let dy = by - ay
+        let length = std.f64.sqrt(dx * dx + dy * dy)
+        if length == 0.0 || !std.f64.is_finite(length) {
+            return 0
+        }
+        let ux = dx / length
+        let uy = dy / length
+        if !closed && cap == 2.0 && i == 0 {
+            ax -= radius * ux
+            ay -= radius * uy
+        }
+        if !closed && cap == 2.0 && i + 1 == segments {
+            bx += radius * ux
+            by += radius * uy
+        }
+        at = canvas_stroke_body(mut outline, at, ax, ay, bx, by, radius * uy, -radius * ux)
+        if closed || i + 1 < segments {
+            let k = (j + 1) % n
+            let vx = values[5 + k * 2] - bx
+            let vy = values[6 + k * 2] - by
+            let next = std.f64.sqrt(vx * vx + vy * vy)
+            if next == 0.0 || !std.f64.is_finite(next) {
+                return 0
+            }
+            at = canvas_stroke_join(mut outline, at, bx, by, ux, uy, vx / next, vy / next, radius, join, limit)
+        }
+    }
+    if !closed && cap == 1.0 {
+        at = canvas_stroke_disk(mut outline, at, values[5], values[6], radius)
+        at = canvas_stroke_disk(mut outline, at, values[values.len() - 2], values[values.len() - 1], radius)
+    }
+    return at.to_i32()
+}

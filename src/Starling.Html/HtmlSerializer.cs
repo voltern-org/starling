@@ -1,27 +1,28 @@
+using System.Buffers;
 using System.Text;
 using Starling.Dom;
+using Starling.Html.TreeBuilder;
 
 namespace Starling.Html;
 
 /// <summary>
-/// Minimal, spec-aligned HTML fragment serializer
-/// ([HTML §13.3](https://html.spec.whatwg.org/multipage/parsing.html#serialising-html-fragments)).
-/// Walks a DOM subtree and produces HTML markup.
+/// Serializes DOM children in tree order (HTML §13.3). The explicit
+/// stack keeps deep subtrees off the call stack.
 /// </summary>
-/// <remarks>
-/// <b>Covered:</b> void elements emit no closing tag and no children; text and
-/// attribute values are escaped per the spec; raw-text elements
-/// (<c>&lt;script&gt;</c>, <c>&lt;style&gt;</c>, …) emit their text verbatim;
-/// comments, doctypes, and CDATA are serialized.
-/// A <c>&lt;template&gt;</c> serializes its template contents, and a shadow
-/// host can serialize its shadow root as a declarative shadow root template.
-/// The walk keeps its own stack, so tree depth does not grow the call stack.
-/// <para><b>Deferred:</b> the spec's <c>&lt;pre&gt;</c>/<c>&lt;textarea&gt;</c>
-/// leading-newline rule.</para>
-/// </remarks>
 public static class HtmlSerializer
 {
-    private const char Nbsp = ' '; // U+00A0 NO-BREAK SPACE
+    private static readonly SearchValues<char> TextEscapes = SearchValues.Create("&<>\u00a0");
+    private static readonly SearchValues<char> AttributeEscapes = SearchValues.Create("&<>\u00a0\"");
+    private static readonly SearchValues<char> XmlTextEscapes = SearchValues.Create("&<>");
+    private static readonly SearchValues<char> XmlAttributeEscapes = SearchValues.Create("&<>\"\t\n\r");
+
+    private enum TextMode
+    {
+        Normal = 1,
+        Void,
+        Raw,
+        NoScript,
+    }
 
     /// <summary>Serialize the children of <paramref name="node"/> (the
     /// <c>innerHTML</c> shape — the node's own tag is not emitted).</summary>
@@ -36,14 +37,15 @@ public static class HtmlSerializer
         ArgumentNullException.ThrowIfNull(shadowRoots);
 
         // Step 1: a node that serializes as void has no markup.
-        if (node is Element element && IsVoidElement(element.TagName))
+        var mode = Mode(node as Element);
+        if (mode == TextMode.Void)
         {
             return "";
         }
 
         var sb = new StringBuilder();
         var work = new Stack<Work>();
-        PushChildren(node, shadowRoots, work);
+        PushChildren(node, shadowRoots, work, mode == TextMode.Raw);
         Drain(work, shadowRoots, omitPasswordValues: false, sb);
         return sb.ToString();
     }
@@ -64,14 +66,14 @@ public static class HtmlSerializer
         ArgumentNullException.ThrowIfNull(node);
         var sb = new StringBuilder();
         var work = new Stack<Work>();
-        work.Push(new Work(node, node.ParentNode, null));
+        work.Push(new Work(node, node is Text && Mode(node.ParentNode as Element) == TextMode.Raw, null));
         Drain(work, ShadowRootSelection.None, omitPasswordValues, sb);
         return sb.ToString();
     }
 
     // One step of the walk: a node to serialize, or markup to append once the
     // node's children are done.
-    private readonly record struct Work(Node? Node, Node? Parent, string? Markup);
+    private readonly record struct Work(Node? Node, bool Raw, string? Markup);
 
     private static void Drain(Stack<Work> work, ShadowRootSelection shadowRoots, bool omitPasswordValues, StringBuilder sb)
     {
@@ -88,11 +90,15 @@ public static class HtmlSerializer
                 case Element element:
                     SerializeElement(element, shadowRoots, omitPasswordValues, work, sb);
                     break;
-                case CData cdata:
-                    sb.Append("<![CDATA[").Append(cdata.Data).Append("]]>");
-                    break;
                 case Text text:
-                    AppendText(text.Data, item.Parent, sb);
+                    if (item.Raw)
+                    {
+                        sb.Append(text.Data);
+                    }
+                    else
+                    {
+                        AppendEscaped(text.Data, sb, attribute: false);
+                    }
                     break;
                 case Comment comment:
                     sb.Append("<!--").Append(comment.Data).Append("-->");
@@ -113,23 +119,23 @@ public static class HtmlSerializer
 
     // Pushes the markup of node's children so that it pops in tree order: a
     // selected shadow root first (§13.3 step 4), then the children (step 5).
-    private static void PushChildren(Node node, ShadowRootSelection shadowRoots, Stack<Work> work)
+    private static void PushChildren(Node node, ShadowRootSelection shadowRoots, Stack<Work> work, bool raw = false)
     {
         var source = ChildSource(node);
         for (var child = source.LastChild; child is not null; child = child.PreviousSibling)
         {
-            work.Push(new Work(child, source, null));
+            work.Push(new Work(child, raw, null));
         }
 
         if (node is Element { ShadowRoot: { } shadow } && shadowRoots.Includes(shadow))
         {
-            work.Push(new Work(null, null, "</template>"));
+            work.Push(new Work(null, false, "</template>"));
             for (var child = shadow.LastChild; child is not null; child = child.PreviousSibling)
             {
-                work.Push(new Work(child, shadow, null));
+                work.Push(new Work(child, false, null));
             }
 
-            work.Push(new Work(null, null, DeclarativeShadowRootStartTag(shadow)));
+            work.Push(new Work(null, false, DeclarativeShadowRootStartTag(shadow)));
         }
     }
 
@@ -157,7 +163,27 @@ public static class HtmlSerializer
             sb.Append(" shadowrootclonable=\"\"");
         }
 
+        var registry = CustomElementRegistries.Of(shadow);
+        if (registry is { IsScoped: true } || registry != shadow.OwnerDocument?.CustomElementHost)
+        {
+            sb.Append(" shadowrootcustomelementregistry=\"\"");
+        }
+
         return sb.Append('>').ToString();
+    }
+
+    // HTML and XML both record a boundary that can reparse as null.
+    // A return to the global registry has no corresponding marker.
+    internal static bool NeedsRegistryAttribute(Element element)
+    {
+        if (element.Namespace != Element.HtmlNamespace || CustomElementRegistries.Of(element) is { IsScoped: false })
+        {
+            return false;
+        }
+
+        var inherited = element.ParentNode is Element or ShadowRoot
+            ? CustomElementRegistries.Of(element.ParentNode) : element.OwnerDocument?.CustomElementHost;
+        return CustomElementRegistries.Of(element) != inherited && !element.HasAttributeNS(null, "customelementregistry");
     }
 
     private static void SerializeElement(
@@ -167,8 +193,21 @@ public static class HtmlSerializer
         Stack<Work> work,
         StringBuilder sb)
     {
-        var tag = element.TagName;
+        var tag = element.Namespace is Element.HtmlNamespace or HtmlTreeBuilder.SvgNs or HtmlTreeBuilder.MathMlNs
+            ? element.LocalName : element.TagName;
         sb.Append('<').Append(tag);
+        if (element.IsValue is { } isValue && !element.HasAttributeNS(null, "is"))
+        {
+            sb.Append(" is=\"");
+            AppendEscaped(isValue, sb, attribute: true);
+            sb.Append('"');
+        }
+
+        if (NeedsRegistryAttribute(element))
+        {
+            sb.Append(" customelementregistry=\"\"");
+        }
+
         var omitValue = omitPasswordValues && HtmlFormControls.IsPasswordField(element);
         foreach (var attr in element.Attributes)
         {
@@ -177,53 +216,100 @@ public static class HtmlSerializer
                 continue;
             }
 
-            sb.Append(' ').Append(attr.Name).Append("=\"");
-            AppendAttributeValue(attr.Value, sb);
+            sb.Append(' ');
+            switch (attr.Namespace)
+            {
+                case null:
+                    sb.Append(attr.LocalName);
+                    break;
+                case HtmlTreeBuilder.XmlNs:
+                    sb.Append("xml:").Append(attr.LocalName);
+                    break;
+                case HtmlTreeBuilder.XmlNsNs:
+                    if (attr.LocalName != "xmlns")
+                    {
+                        sb.Append("xmlns:");
+                    }
+                    sb.Append(attr.LocalName);
+                    break;
+                case HtmlTreeBuilder.XLinkNs:
+                    sb.Append("xlink:").Append(attr.LocalName);
+                    break;
+                default:
+                    sb.Append(attr.Name);
+                    break;
+            }
+            sb.Append("=\"");
+            AppendEscaped(attr.Value, sb, attribute: true);
             sb.Append('"');
         }
-
-        if (element.IsValue is { } isValue && !element.HasAttribute("is"))
-        {
-            sb.Append(" is=\"");
-            AppendAttributeValue(isValue, sb);
-            sb.Append('"');
-        }
-
         sb.Append('>');
 
-        if (IsVoidElement(tag))
+        var mode = Mode(element);
+        if (mode != TextMode.Void)
         {
-            return; // §13.3: void elements have no end tag and no children.
+            work.Push(new Work(null, false, "</" + tag + ">"));
+            PushChildren(element, shadowRoots, work, mode == TextMode.Raw);
         }
-
-        if (IsRawTextElement(tag))
-        {
-            // §13.3: raw-text / RCDATA element contents are emitted literally.
-            for (var child = element.FirstChild; child is not null; child = child.NextSibling)
-            {
-                if (child is Text t)
-                {
-                    sb.Append(t.Data);
-                }
-            }
-
-            sb.Append("</").Append(tag).Append('>');
-            return;
-        }
-
-        work.Push(new Work(null, null, "</" + tag + ">"));
-        PushChildren(element, shadowRoots, work);
     }
 
-    private static void AppendText(string data, Node? parent, StringBuilder sb)
+    private static TextMode Mode(Element? element)
     {
-        // §13.3: inside raw-text / RCDATA parents, text is not escaped.
-        if (parent is Element pe && IsRawTextElement(pe.TagName))
+        if (element is not { Namespace: Element.HtmlNamespace })
+        {
+            return TextMode.Normal;
+        }
+        var name = element.LocalName;
+#if STARLING_BLOOD_ENGINE
+        var mode = (TextMode)Starling.Codecs.BloodNative.HtmlTextKind(name);
+        if (mode != 0)
+        {
+            return ForScripting(mode, element);
+        }
+#endif
+        return ForScripting(ManagedMode(name), element);
+
+        static TextMode ForScripting(TextMode mode, Element parent) => mode != TextMode.NoScript ? mode
+            : DynamicMarkupInsertion.ScriptingEnabledFor(parent.OwnerDocument) ? TextMode.Raw : TextMode.Normal;
+
+        static TextMode ManagedMode(string name) => name switch
+        {
+            "area" or "base" or "br" or "col" or "embed" or "hr" or "img" or "input" or "link" or "meta"
+                or "source" or "track" or "wbr" or "basefont" or "bgsound" or "frame" or "keygen" or "param" => TextMode.Void,
+            "style" or "script" or "xmp" or "iframe" or "noembed" or "noframes" or "plaintext" => TextMode.Raw,
+            "noscript" => TextMode.NoScript,
+            _ => TextMode.Normal,
+        };
+    }
+
+    internal static void AppendEscaped(ReadOnlySpan<char> data, StringBuilder sb, bool attribute, bool xml = false)
+    {
+        var escapes = xml ? (attribute ? XmlAttributeEscapes : XmlTextEscapes)
+            : (attribute ? AttributeEscapes : TextEscapes);
+        var first = data.IndexOfAny(escapes);
+        if (first < 0)
         {
             sb.Append(data);
             return;
         }
-
+        sb.Append(data[..first]);
+        data = data[first..];
+#if STARLING_BLOOD_ENGINE
+        // The longest replacement has six UTF-16 units. A bounded buffer
+        // avoids allocating a second string for large text nodes.
+        const int chunkSize = 128;
+        Span<char> escaped = stackalloc char[6 * chunkSize];
+        while (!data.IsEmpty)
+        {
+            var chunk = data[..Math.Min(data.Length, chunkSize)];
+            if (Starling.Codecs.BloodNative.HtmlEscape(chunk, escaped, attribute, xml) is not { } count)
+            {
+                break;
+            }
+            sb.Append(escaped[..count]);
+            data = data[chunk.Length..];
+        }
+#endif
         foreach (var ch in data)
         {
             switch (ch)
@@ -231,39 +317,15 @@ public static class HtmlSerializer
                 case '&': sb.Append("&amp;"); break;
                 case '<': sb.Append("&lt;"); break;
                 case '>': sb.Append("&gt;"); break;
-                case Nbsp: sb.Append("&nbsp;"); break;
+                case '\u00a0' when !xml: sb.Append("&nbsp;"); break;
+                case '"' when attribute: sb.Append("&quot;"); break;
+                case '\t' when xml && attribute: sb.Append("&#9;"); break;
+                case '\n' when xml && attribute: sb.Append("&#xA;"); break;
+                case '\r' when xml && attribute: sb.Append("&#xD;"); break;
                 default: sb.Append(ch); break;
             }
         }
     }
-
-    private static void AppendAttributeValue(string value, StringBuilder sb)
-    {
-        foreach (var ch in value)
-        {
-            switch (ch)
-            {
-                case '&': sb.Append("&amp;"); break;
-                case '"': sb.Append("&quot;"); break;
-                case Nbsp: sb.Append("&nbsp;"); break;
-                default: sb.Append(ch); break;
-            }
-        }
-    }
-
-    private static bool IsVoidElement(string tagName) => tagName.ToLowerInvariant() switch
-    {
-        "area" or "base" or "br" or "col" or "embed" or "hr" or "img" or "input"
-            or "link" or "meta" or "param" or "source" or "track" or "wbr" => true,
-        _ => false,
-    };
-
-    private static bool IsRawTextElement(string tagName) => tagName.ToLowerInvariant() switch
-    {
-        "style" or "script" or "xmp" or "iframe" or "noembed" or "noframes"
-            or "noscript" or "plaintext" => true,
-        _ => false,
-    };
 }
 
 /// <summary>The shadow roots that HTML §13.3 serializes: with

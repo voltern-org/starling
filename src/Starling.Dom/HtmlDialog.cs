@@ -82,9 +82,9 @@ public static class HtmlDialog
             throw DomException.Create("InvalidStateError", "The dialog is already open as a non-modal dialog.");
         }
 
-        if (!dialog.IsConnectedToDocument || HtmlPopover.IsOpen(dialog))
+        if (!dialog.IsConnectedToDocument || !HtmlCloseWatcher.FullyActive(dialog.OwnerDocument!) || HtmlPopover.IsOpen(dialog))
         {
-            throw DomException.Create("InvalidStateError", "The dialog is not connected or is an open popover.");
+            throw DomException.Create("InvalidStateError", "The dialog requires an active document and a closed popover state.");
         }
 
         if (!FireBeforeToggle(dialog, "closed", "open", cancelable: true, EventDispatch.Direct)
@@ -130,12 +130,27 @@ public static class HtmlDialog
     {
         ArgumentNullException.ThrowIfNull(dialog);
         using var reactions = new CustomElementReactionScope(dialog);
-        RequestCloseDialog(dialog, result, cancelable: true, EventDispatch.Direct);
+        if (!dialog.IsConnectedToDocument || !dialog.HasAttribute("open")
+            || !Dialogs.TryGetValue(dialog, out var data) || data.Watcher is not { } watcher
+            || !HtmlCloseWatcher.FullyActive(dialog.OwnerDocument!))
+        {
+            return;
+        }
+
+        data.RequestingClose = true;
+        data.RequestValue = result;
+        try
+        {
+            watcher.Request(requireActivation: false, EventDispatch.Direct);
+        }
+        finally
+        {
+            data.RequestingClose = false;
+        }
     }
 
     /// <summary>A close request, such as the Escape key, for the most recently
-    /// opened dialog whose closedby state allows it. The cancel event is not
-    /// cancelable, as without history-action activation. Returns true when a
+    /// opened dialog whose closedby state allows it. Returns true when a
     /// dialog received the request. <paramref name="dispatch"/> fires its events and the focus moves.</summary>
     public static bool CloseRequest(Document document, Action<EventTarget, Event> dispatch)
     {
@@ -148,7 +163,7 @@ public static class HtmlDialog
         }
 
         using var reactions = new CustomElementReactionScope(document);
-        RequestCloseDialog(dialog, null, cancelable: false, dispatch);
+        Dialogs.GetOrCreateValue(dialog).Watcher?.Request(requireActivation: true, dispatch);
         return true;
     }
 
@@ -176,7 +191,7 @@ public static class HtmlDialog
         if (same && open[^1] is var topmost && ClosedBy(topmost) == "any" && !ReferenceEquals(clicked, topmost))
         {
             using var reactions = new CustomElementReactionScope(document);
-            RequestCloseDialog(topmost, null, cancelable: false, dispatch);
+            state.Watcher?.Request(requireActivation: false, dispatch);
         }
     }
 
@@ -214,7 +229,14 @@ public static class HtmlDialog
 
         if (FormDialog(form) is { } dialog)
         {
-            CloseDialog(dialog, ReferenceEquals(submitter, form) ? null : submitter.GetAttribute("value"), EventDispatch.Direct);
+            var result = ReferenceEquals(submitter, form) ? null : submitter.GetAttribute("value");
+            if (HtmlImageElements.IsImageButton(submitter))
+            {
+                var (x, y) = submitter.FormStateIfAny?.ImageCoordinates ?? default;
+                result = FormattableString.Invariant($"{x},{y}");
+            }
+
+            CloseDialog(dialog, result, EventDispatch.Direct);
         }
 
         return true;
@@ -318,23 +340,6 @@ public static class HtmlDialog
         }
     }
 
-    private static void RequestCloseDialog(Element dialog, string? result, bool cancelable, Action<EventTarget, Event> dispatch)
-    {
-        if (!dialog.HasAttribute("open"))
-        {
-            return;
-        }
-
-        var cancel = new Event("cancel", new EventInit(Cancelable: cancelable)) { IsTrusted = true };
-        dispatch(dialog, cancel);
-        if (cancel.DefaultPrevented)
-        {
-            return;
-        }
-
-        CloseDialog(dialog, result, dispatch);
-    }
-
     // HTML "close the dialog".
     private static void CloseDialog(Element dialog, string? result, Action<EventTarget, Event> dispatch)
     {
@@ -355,6 +360,7 @@ public static class HtmlDialog
         dialog.RemoveAttribute("open");
         SetModal(dialog, data, false);
         Closed(dialog);
+        data.RequestValue = null;
         if (data.PreviouslyFocused is { } previous)
         {
             data.PreviouslyFocused = null;
@@ -374,17 +380,31 @@ public static class HtmlDialog
 
     private static void Opened(Element dialog)
     {
-        var open = OpenDialogs.GetOrCreateValue(dialog.OwnerDocument!);
-        open.Remove(dialog);
-        open.Add(dialog);
+        if (dialog.IsConnectedToDocument)
+        {
+            AddOpenDialog(dialog);
+        }
     }
 
     private static void AddOpenDialog(Element dialog)
     {
-        var open = OpenDialogs.GetOrCreateValue(dialog.OwnerDocument!);
+        var document = dialog.OwnerDocument!;
+        var open = OpenDialogs.GetOrCreateValue(document);
         if (!open.Contains(dialog))
         {
             open.Add(dialog);
+            var data = Dialogs.GetOrCreateValue(dialog);
+            data.Watcher = new HtmlCloseWatcher(document)
+            {
+                Enabled = () => data.RequestingClose || ClosedBy(dialog) != "none",
+                CancelAction = (cancelable, dispatch) =>
+                {
+                    var cancel = new Event("cancel", new EventInit(Cancelable: cancelable)) { IsTrusted = true };
+                    dispatch(dialog, cancel);
+                    return !cancel.DefaultPrevented;
+                },
+                CloseAction = dispatch => CloseDialog(dialog, data.RequestValue, dispatch),
+            };
         }
     }
 
@@ -393,6 +413,11 @@ public static class HtmlDialog
 
     private static void Closed(Element dialog)
     {
+        if (Dialogs.TryGetValue(dialog, out var data))
+        {
+            data.Watcher?.Destroy();
+            data.Watcher = null;
+        }
         if (dialog.OwnerDocument is { } document && OpenDialogs.TryGetValue(document, out var open))
         {
             open.Remove(dialog);
@@ -483,6 +508,12 @@ public static class HtmlDialog
     private sealed class DialogData
     {
         public bool IsModal { get; set; }
+
+        public HtmlCloseWatcher? Watcher { get; set; }
+
+        public bool RequestingClose { get; set; }
+
+        public string? RequestValue { get; set; }
 
         public string ReturnValue { get; set; } = "";
 
