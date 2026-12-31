@@ -11,22 +11,39 @@ public sealed partial class JsVm
     // The object reference is read as a JsObject only after the kind check,
     // and the slot index is one the shape check proved for that object.
 
-    /// <summary>The OwnSlot hit of <see cref="JitLoadProperty"/>. False, with
-    /// nothing changed, on any other receiver or cache state.</summary>
+    /// <summary>Reads a cached data slot or an array's current length.
+    /// On a miss the caller must perform the full lookup.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool JitTryLoadOwnSlot(JsVm vm, CallFrame frame, ref JsValue obj, int nameIdx, int cacheId, out JsValue value)
+    internal static bool JitTryLoadDataProperty(JsVm vm, CallFrame frame, ref JsValue obj, int nameIdx, int cacheId, out JsValue value)
     {
         if (obj.IsObject)
         {
             var o = obj.AsObject;
             var chunk = frame.Chunk;
             ref readonly var ic = ref chunk.Caches[cacheId];
-            var sh = o.Shape;
-            if (sh is not null && ReferenceEquals(sh, ic.Shape) && ic.Kind == InlineCacheKind.OwnSlot
-                && o.SupportsInlineCache)
+            if (ic.Kind is InlineCacheKind.OwnSlot or InlineCacheKind.ProtoSlot
+                && ReferenceEquals(o.Shape, ic.Shape) && o.SupportsInlineCache)
             {
-                vm._lastLoadName = chunk.NameConstants[nameIdx];
-                value = o.ReadSlot(ic.Slot);
+                if (ic.Kind == InlineCacheKind.OwnSlot)
+                {
+                    vm._lastLoadName = chunk.NameConstants[nameIdx];
+                    value = o.ReadSlot(ic.Slot);
+                    return true;
+                }
+
+                if (ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch)
+                {
+                    vm._lastLoadName = chunk.NameConstants[nameIdx];
+                    value = ic.Target!.ReadSlot(ic.Slot);
+                    return true;
+                }
+            }
+
+            // Array length lives outside the shape and may change between reads.
+            if (o is JsArray array && chunk.NameConstants[nameIdx] == "length")
+            {
+                vm._lastLoadName = "length";
+                value = JsValue.Number(array.LengthLong);
                 return true;
             }
         }

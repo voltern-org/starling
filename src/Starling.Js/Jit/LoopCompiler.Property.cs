@@ -17,11 +17,11 @@ internal sealed partial class LoopCompiler
         }
     }
 
-    /// <summary>Emits the inline own-slot read of a LoadProperty with a cache.
+    /// <summary>Emits the inline data read of a LoadProperty with a cache.
     /// On a hit the code pushes the value and branches to the returned label,
     /// which the caller marks after its helper call. Null when the site has
     /// no cache.</summary>
-    private Label? EmitTryLoadOwnSlot(Insn insn, int top)
+    private Label? EmitTryLoadDataProperty(Insn insn, int top)
     {
         if (insn.B == 0xFFFF)
         {
@@ -40,16 +40,8 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Ldc_I4, insn.A);
         _il.Emit(OpCodes.Ldc_I4, insn.B);
         _il.Emit(OpCodes.Ldloca, value);
-        _il.Emit(OpCodes.Call, JitMembers.TryLoadOwnSlot);
+        _il.Emit(OpCodes.Call, JitMembers.TryLoadDataProperty);
         _il.Emit(OpCodes.Brfalse, miss);
-        if (_lastGlobalLoad is not null)
-        {
-            // The read noted its own name, which a cached global read before
-            // it must not overwrite at the next sync.
-            _il.Emit(OpCodes.Ldc_I4_M1);
-            _il.Emit(OpCodes.Stloc, _lastGlobalLoad);
-        }
-
         _il.Emit(OpCodes.Ldloc, value);
         _il.Emit(OpCodes.Br, loaded);
         _il.MarkLabel(miss);

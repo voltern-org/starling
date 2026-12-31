@@ -159,7 +159,7 @@ public sealed partial class JsVm
     /// array element or a string code unit. Both are own data properties, so
     /// the read has no observable side effects and skips the number-to-string
     /// key round trip and the descriptor walk.</summary>
-    private static bool TryLoadIndexed(JsValue obj, JsValue key, out JsValue value)
+    private static bool TryLoadIndexed(in JsValue obj, in JsValue key, out JsValue value)
     {
         if (key.IsNumber)
         {
@@ -1292,11 +1292,8 @@ public sealed partial class JsVm
                 // Simple opcodes run in RunFastOps, which keeps ip and sp in
                 // registers. It leaves the first opcode it cannot run for the
                 // switch below.
-                if (s_fastOps[code[ip]] != FastOp.None
-                    && RunFastOps(frame, code, stack, locals, ref ip, ref sp, ref maxSp, ref stepCount))
-                {
-                    goto NextOp;
-                }
+                var readMiss = s_fastOps[code[ip]] != FastOp.None
+                    && RunFastOps(frame, code, stack, locals, ref ip, ref sp, ref maxSp, ref stepCount);
 
                 var op = (Opcode)code[ip++];
                 switch (op)
@@ -1705,7 +1702,8 @@ public sealed partial class JsVm
                                     // Dictionary-mode holders and every miss go out
                                     // of line, to keep their locals off this frame.
                                     ref readonly var ic = ref chunk.Caches[cacheId];
-                                    if (sh is not null && ReferenceEquals(sh, ic.Shape) && o.SupportsInlineCache)
+                                    if ((!readMiss || ic.Kind == InlineCacheKind.ProtoGetter)
+                                        && sh is not null && ReferenceEquals(sh, ic.Shape) && o.SupportsInlineCache)
                                     {
                                         if (ic.Kind == InlineCacheKind.OwnSlot)
                                         {
@@ -1867,7 +1865,7 @@ public sealed partial class JsVm
                         {
                             var key = Pop(stack, ref sp);
                             var obj = Pop(stack, ref sp);
-                            if (TryLoadIndexed(obj, key, out var indexed))
+                            if (!readMiss && TryLoadIndexed(obj, key, out var indexed))
                             {
                                 Push(frame, ref stack, ref sp, ref maxSp, indexed);
                                 break;
@@ -1882,7 +1880,7 @@ public sealed partial class JsVm
                                 "Cannot read properties of " + NullishLabel(obj) + " (reading computed key)"));
                             }
 
-                            var propertyKey = AbstractOperations.ToPropertyKey(this, key);
+                            var propertyKey = key.IsString ? JsPropertyKey.String(key.AsString) : AbstractOperations.ToPropertyKey(this, key);
                             if (obj.IsObject)
                             {
                                 Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, obj.AsObject, propertyKey));

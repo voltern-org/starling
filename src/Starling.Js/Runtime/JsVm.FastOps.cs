@@ -58,6 +58,7 @@ public sealed partial class JsVm
         LoadProperty,
         StoreProperty,
         LoadLocalChecked,
+        LoadComputed,
     }
 
     /// <summary>The <see cref="FastOp"/> of each opcode byte, or
@@ -66,9 +67,8 @@ public sealed partial class JsVm
     private static readonly FastOp[] s_fastOps = BuildFastOps(inLoop: false);
 
     /// <summary>The <see cref="FastOp"/> of each opcode byte inside
-    /// <see cref="RunFastOps"/>. It adds the property opcodes, which the loop
-    /// runs only on a cache hit: Dispatch does not enter the loop for one,
-    /// so a miss costs no call.</summary>
+    /// <see cref="RunFastOps"/>. Dispatch does not enter the loop for
+    /// property access, so a miss costs no call.</summary>
     private static readonly FastOp[] s_fastLoopOps = BuildFastOps(inLoop: true);
 
     private enum NumberOpKind : byte
@@ -151,6 +151,7 @@ public sealed partial class JsVm
             Opcode.LoadProperty,
             Opcode.StoreProperty,
             Opcode.LoadLocalChecked,
+            Opcode.LoadComputed,
         ];
         for (var i = 0; i < ops.Length; i++)
         {
@@ -163,6 +164,7 @@ public sealed partial class JsVm
         {
             table[(byte)Opcode.LoadProperty] = FastOp.None;
             table[(byte)Opcode.StoreProperty] = FastOp.None;
+            table[(byte)Opcode.LoadComputed] = FastOp.None;
         }
 
         return table;
@@ -171,10 +173,10 @@ public sealed partial class JsVm
     /// <summary>Runs the simple opcodes that start at <paramref name="ipRef"/>
     /// until one needs Dispatch: an opcode outside <see cref="FastOp"/>, an
     /// operand outside its fast path (a non-Number operand for arithmetic, a
-    /// full operand stack, a non-Cell binding, a property access that is not
-    /// a cache hit on an own slot), or a back edge that the JIT
-    /// tier must observe. Such an opcode is left unexecuted at
-    /// <paramref name="ipRef"/>. Returns false when it executed nothing.</summary>
+    /// full operand stack, a non-Cell binding, a property access that needs
+    /// a lookup), or a back edge that the JIT tier must observe. Leaves that
+    /// opcode at <paramref name="ipRef"/>. Returns true if the data slot or
+    /// indexed read already missed, so Dispatch can skip that check.</summary>
     /// <remarks>Dispatch keeps ip, sp and the stack in memory because its
     /// helpers take them by reference and its locals exceed what the JIT
     /// tracks. This method holds them in registers. It never grows the stack,
@@ -202,6 +204,7 @@ public sealed partial class JsVm
         var sp = spRef;
         var maxSp = maxSpRef;
         var steps = stepRef;
+        var readMiss = false;
         bool condition;
 
         while (true)
@@ -290,9 +293,7 @@ public sealed partial class JsVm
                         var slot = OperandU16(code, ip + 1);
                         ref var local = ref LocalSlot(locals, slot);
 
-                        // Two short sequences run without the operand stack.
-                        // Nothing jumps between their opcodes, so running them
-                        // as one step is the same as running them in order.
+                        // Fuse adjacent operations only when neither can run script or throw.
                         switch ((Opcode)OperandByte(code, ip + 3))
                         {
                             // `x++` or `x--` as a statement:
@@ -311,23 +312,66 @@ public sealed partial class JsVm
 
                                 break;
 
-                            // A Number operator on a local and a second
-                            // local or literal: LoadLocal a; LoadLocal|LoadConst
-                            // b; op. A comparison then feeds the jump after it.
+                            case Opcode.LoadProperty:
+                                {
+                                    if (sp >= stack.Length)
+                                    {
+                                        goto Decline;
+                                    }
+
+                                    var cacheId = OperandU16(code, ip + 6);
+                                    if (cacheId != 0xFFFF
+                                        && JitTryLoadDataProperty(this, frame, ref local, OperandU16(code, ip + 4), cacheId, out stack[sp]))
+                                    {
+                                        sp++;
+                                        ip += 8;
+                                        goto Pushed;
+                                    }
+
+                                    JsValue.Copy(in local, ref stack[sp++]);
+                                    ip += 3;
+                                    goto ReadMiss;
+                                }
+
+                            // A numeric right operand cannot be an uninitialized binding.
                             case Opcode.LoadLocal:
+                            case Opcode.LoadLocalChecked:
                             case Opcode.LoadConst:
                                 {
                                     var op = (Opcode)OperandByte(code, ip + 6);
                                     var kind = s_numberOpKinds[(byte)op];
-                                    if (kind == NumberOpKind.None || sp >= stack.Length)
+                                    if ((kind == NumberOpKind.None && op != Opcode.LoadComputed) || sp >= stack.Length)
                                     {
                                         break;
                                     }
 
                                     var index = OperandU16(code, ip + 4);
-                                    ref readonly var right = ref (Opcode)OperandByte(code, ip + 3) == Opcode.LoadLocal
-                                        ? ref LocalSlot(locals, index)
-                                        : ref Literal(chunk, index);
+                                    ref readonly var right = ref (Opcode)OperandByte(code, ip + 3) == Opcode.LoadConst
+                                        ? ref Literal(chunk, index)
+                                        : ref LocalSlot(locals, index);
+                                    if (op == Opcode.LoadComputed)
+                                    {
+                                        // A miss needs both operands. Let the normal load check
+                                        // uninitialized bindings and grow the stack if needed.
+                                        if (sp + 1 >= stack.Length
+                                            || (right.IsObject && ReferenceEquals(right.AsObject, _runtime.Realm.TdzSentinel)))
+                                        {
+                                            break;
+                                        }
+
+                                        if (!right.IsNumber || !TryLoadIndexed(in local, in right, out stack[sp]))
+                                        {
+                                            JsValue.Copy(in local, ref stack[sp++]);
+                                            JsValue.Copy(in right, ref stack[sp++]);
+                                            ip += 6;
+                                            goto ReadMiss;
+                                        }
+
+                                        sp++;
+                                        ip += 7;
+                                        goto Pushed;
+                                    }
+
                                     if (local.Kind != JsValueKind.Number || right.Kind != JsValueKind.Number)
                                     {
                                         break;
@@ -340,7 +384,15 @@ public sealed partial class JsVm
                                         goto Condition;
                                     }
 
-                                    stack[sp++] = JsValue.Number(NumberArithmetic(op, local.NumericPayload, right.NumericPayload));
+                                    var result = JsValue.Number(NumberArithmetic(op, local.NumericPayload, right.NumericPayload));
+                                    if ((Opcode)OperandByte(code, ip) == Opcode.StoreLocal)
+                                    {
+                                        LocalSlot(locals, OperandU16(code, ip + 1)) = result;
+                                        ip += 3;
+                                        goto Next;
+                                    }
+
+                                    stack[sp++] = result;
                                     goto Pushed;
                                 }
 
@@ -712,31 +764,28 @@ public sealed partial class JsVm
                         break;
                     }
 
-                // ----- Property slots -----
-                // A cache hit on an own slot, which runs no script and cannot
-                // throw. These repeat the OwnSlot and StoreSlot hits of the
-                // LoadProperty and StoreProperty arms of Dispatch and must
-                // stay in step with them. Dispatch runs every other case.
+                // A hole can have an inherited getter. Leave both operands intact on a miss.
+                case FastOp.LoadComputed:
+                    {
+                        if (!TryLoadIndexed(in stack[sp - 2], in stack[sp - 1], out var indexed))
+                        {
+                            goto ReadMiss;
+                        }
+
+                        JsValue.Copy(in indexed, ref stack[sp - 2]);
+                        goto Binary;
+                    }
                 case FastOp.LoadProperty:
                     {
                         var cacheId = OperandU16(code, ip + 3);
                         ref var receiver = ref stack[sp - 1];
-                        if (cacheId == 0xFFFF || !receiver.IsObject)
+                        if (cacheId == 0xFFFF
+                            || !JitTryLoadDataProperty(this, frame, ref receiver, OperandU16(code, ip + 1), cacheId, out var value))
                         {
-                            goto Decline;
+                            goto ReadMiss;
                         }
 
-                        var o = receiver.AsObject;
-                        ref readonly var ic = ref chunk.Caches[cacheId];
-                        var sh = o.Shape;
-                        if (sh is null || !ReferenceEquals(sh, ic.Shape) || ic.Kind != InlineCacheKind.OwnSlot
-                            || !o.SupportsInlineCache)
-                        {
-                            goto Decline;
-                        }
-
-                        _lastLoadName = chunk.NameConstants[OperandU16(code, ip + 1)];
-                        receiver = o.ReadSlot(ic.Slot);
+                        JsValue.Copy(in value, ref receiver);
                         ip += 5;
                         break;
                     }
@@ -827,16 +876,18 @@ public sealed partial class JsVm
         Next:
             continue;
 
+        ReadMiss:
+            maxSp = Math.Max(maxSp, sp);
+            readMiss = true;
         Decline:
             break;
         }
 
-        var executed = ip != ipRef;
         ipRef = ip;
         spRef = sp;
         maxSpRef = maxSp;
         stepRef = steps;
-        return executed;
+        return readMiss;
     }
 
     /// <summary>§7.1.2 ToBoolean with the Boolean and Number cases inline. A

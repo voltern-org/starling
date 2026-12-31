@@ -683,8 +683,9 @@ internal sealed partial class LoopCompiler
                 break;
 
             case Opcode.LoadProperty:
-                var loaded = EmitTryLoadOwnSlot(insn, top);
+                // Both hits and misses invalidate globals, so write them back before the branch.
                 StoreIp(insn.Next);
+                var loaded = EmitTryLoadDataProperty(insn, top);
                 _il.Emit(OpCodes.Ldarg, ArgVm);
                 EmitHelperFrame();
                 EmitLoadValue(top);
@@ -696,8 +697,8 @@ internal sealed partial class LoopCompiler
                 EmitInvalidateGlobals(_stack, insn.Next);
                 break;
             case Opcode.StoreProperty:
-                var stored = EmitTryStoreSlot(insn, top);
                 StoreIp(insn.Next);
+                var stored = EmitTryStoreSlot(insn, top);
                 _il.Emit(OpCodes.Ldarg, ArgVm);
                 EmitHelperFrame();
                 EmitLoadValue(top - 1);

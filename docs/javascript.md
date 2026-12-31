@@ -90,6 +90,8 @@ On multicore hosts with just-in-time compilation, Starling queues the first shor
 
 The virtual machine interprets bytecode. When a loop's back-edge has run 1,000 times, a baseline JIT compiles the loop to .NET IL and the interpreter enters the compiled code at the back-edge. Number arithmetic, comparisons, local, closure and global variables, property access and calls to native and script functions can run in compiled code. An unsupported instruction returns control to the interpreter, which continues from that instruction. After eight entries in a row that return before the next back-edge, the interpreter stops entering the loop's compiled code.
 
+The interpreter can read dense array elements, string code units and cached object fields directly from local variables. An array hole still triggers a property lookup because a prototype can supply the value. Both the interpreter and compiled loops read the current array length on each access.
+
 A loop can inline one small global function that returns a numeric expression. The JIT checks the function and reads its numeric globals at loop entry. It repeats these checks after operations that can run JavaScript. A different function, a getter or a nonnumeric argument returns control to the interpreter.
 
 Compiled loops and functions can keep an object literal’s fields in local variables when only its own fields are read. The JIT reconstructs the object if the interpreter needs it. Objects passed to other functions retain their identity. For constructors that only copy arguments to fields in order, the JIT can initialize those fields together when the cached property additions still apply.
