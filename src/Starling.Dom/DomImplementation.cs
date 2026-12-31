@@ -26,6 +26,7 @@ public sealed class DomImplementation(Document owner)
                 _ => "application/xml",
             },
         };
+        HtmlDetails.InheritTasks(document, owner);
         var root = qualifiedName.Length == 0 ? null : document.CreateQualifiedElement(ns, qualifiedName);
         if (doctype is not null)
         {
@@ -43,6 +44,7 @@ public sealed class DomImplementation(Document owner)
     public Document CreateHTMLDocument(string? title)
     {
         var document = Document.CreateHtmlDocument(title);
+        HtmlDetails.InheritTasks(document, owner);
         var context = owner.OutsideTemplates();
         document.SerializeInputColor = context.SerializeInputColor;
         document.InactiveStyleUpdate = context.StyleBlockUpdated is { } update ? new(update) : context.InactiveStyleUpdate;

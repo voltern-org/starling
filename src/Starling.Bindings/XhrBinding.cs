@@ -408,6 +408,7 @@ internal static partial class WebXhrBindings
         }
 
         document.ContentType = type.Essence;
+        HtmlDetails.InheritTasks(document, x.Document);
         WindowBinding.SetParsedDocumentUrl(document, request.ResponseURL is "" ? "about:blank" : request.ResponseURL);
         EnvironmentOrigins.Set(document, EnvironmentOrigins.Of(realm, x.Document));
         return JsValue.Object(DomWrappers.Wrap(realm, document));

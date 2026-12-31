@@ -107,8 +107,8 @@ public static class WindowBinding
         };
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
             NavigationBindings.For(document)?.SubmitForm(form, submitter, userInvolved) ?? false);
-        HtmlPopover.SetTaskQueue(document, task => PopoverBindings.QueueTask(realm, task));
         document.UserInteractionTaskQueue = task => QueueUserInteractionTask(realm, task);
+        HtmlPopover.SetTaskQueue(document, document.UserInteractionTaskQueue);
         document.QueueDomMicrotask = realm.Microtasks.Enqueue;
         var initialUrl = address.InitialUrl;
         EnvironmentOrigins.SetSecureContext(realm, EnvironmentOrigins.IsSecureWindow(document, initialUrl));

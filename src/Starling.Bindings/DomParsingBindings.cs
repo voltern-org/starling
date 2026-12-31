@@ -22,6 +22,7 @@ internal static partial class DomParsingBindings
         // The URL comes from the parser's relevant global, which can differ
         // from the realm of the method being called.
         var associated = self.AssociatedDocument;
+        HtmlDetails.InheritTasks(document, associated);
         var parserRealm = WindowBinding.ActiveRealm(realm, associated) ?? realm;
         WindowBinding.SetParsedDocumentUrl(document, WindowBinding.UrlFor(parserRealm, associated));
 

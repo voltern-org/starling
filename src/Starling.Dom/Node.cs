@@ -1038,6 +1038,7 @@ public abstract class Node : EventTarget
         }
 
         (OwnerDocument ?? this as Document)?.NoteChildInserted(this, child);
+        HtmlDetails.Inserted(this, child);
         HtmlFormControls.ChildrenChanged(this, child, inserted: true);
         if (child is Element { IsConnectedToDocument: true } inserted && inserted.OwnerDocument is { } dialogDocument)
         {
@@ -1440,6 +1441,7 @@ public abstract class Node : EventTarget
         }
 
         document?.NoteChildInserted(this, node);
+        HtmlDetails.Inserted(this, node);
         HtmlFormControls.ChildrenChanged(this, node, inserted: true, moving: true);
         HtmlFormControls.SelectSubtreeMoved(node, oldParent);
         var insertedAffectsLayout = !NeverRenders(node) && !NeverRenders(this);

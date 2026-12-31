@@ -458,7 +458,7 @@ public class Element : Node
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(value);
         var lname = AttributeName(name);
-        var existing = Attributes.GetNamedItem(lname);
+        var existing = Attributes.GetNamedItemNS(null, lname);
         if (existing is not null)
         {
             existing.Value = value; // mutate in-place so AttrNode identity is preserved
@@ -730,6 +730,10 @@ public class Element : Node
             else if (LocalName == "details" && attribute.LocalName == "open")
             {
                 HtmlDetails.OpenChanged(this, wasOpen: oldValue is not null, isOpen: ReferenceEquals(attribute.OwnerElement, this));
+            }
+            else if (LocalName == "details" && attribute.LocalName == "name")
+            {
+                HtmlDetails.JoinGroup(this);
             }
         }
 

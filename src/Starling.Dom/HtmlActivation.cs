@@ -219,7 +219,7 @@ public static class HtmlActivation
                 ActivateLabel(element, @event);
                 break;
             case "summary":
-                ActivateSummary(element);
+                ActivateSummary(element, @event);
                 break;
         }
     }
@@ -485,27 +485,22 @@ public static class HtmlActivation
     };
 
     // [HTML] Only the first summary child of a details element toggles it.
-    private static void ActivateSummary(Element summary)
+    private static void ActivateSummary(Element summary, Event activation)
     {
-        if (summary.ParentElement is not { LocalName: "details" } details)
+        if (!ReflectedAttributes.IsSummaryForParentDetails(summary) || summary.ParentElement is not { } details)
         {
             return;
         }
 
-        foreach (var child in details.Children)
+        var target = activation.Target as Node;
+        for (var node = target; node is not null && node != summary; node = node.ParentNode)
         {
-            if (child.LocalName != "summary")
+            if (node is Element element && IsInteractiveContent(element))
             {
-                continue;
+                return;
             }
-
-            if (ReferenceEquals(child, summary))
-            {
-                details.ToggleAttribute("open", !details.HasAttribute("open"));
-            }
-
-            return;
         }
+        details.ToggleAttribute("open", !details.HasAttribute("open"));
     }
 }
 

@@ -121,3 +121,38 @@ fn table_width_rank(kind: f64, desired: f64) -> i32 {
     }
     if kind == 1.0 { 2 } else { 1 }
 }
+
+// CSS Tables 3 §5.4.2. Collapse after sizing so that hidden tracks
+// continue to contribute to the original widths and row heights.
+// Each result is the following grid line, including one trailing gap.
+@export("starling_table_collapse_f64")
+pub fn table_collapse(mut data: [f64], gap: f64) -> i32 {
+    if data.len() == 0 || data.len() % 3 != 0 || !std.f64.is_finite(gap) || gap < 0.0 {
+        return 0
+    }
+    let i = 0u64
+    let total: f64 = 0.0
+    while i < data.len() {
+        if !std.f64.is_finite(data[i]) || data[i] < 0.0
+            || (data[i + 1] != 0.0 && data[i + 1] != 1.0) {
+            return 0
+        }
+        if data[i + 1] == 0.0 {
+            total += data[i] + gap
+        }
+        i += 3
+    }
+    if !std.f64.is_finite(total) {
+        return 0
+    }
+    let offset: f64 = 0.0
+    i = 0
+    while i < data.len() {
+        if data[i + 1] == 0.0 {
+            offset += data[i] + gap
+        }
+        data[i + 2] = offset
+        i += 3
+    }
+    1
+}
