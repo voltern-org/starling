@@ -171,7 +171,7 @@ public static class HtmlActivation
         switch (element.LocalName)
         {
             case "input":
-                ActivateInput(element, pre, @event.IsTrusted);
+                ActivateInput(element, pre, @event);
                 HtmlPopover.TargetActivation(element, @event.Target);
                 break;
             case "button":
@@ -194,7 +194,7 @@ public static class HtmlActivation
         }
     }
 
-    private static void ActivateInput(Element input, PreActivation pre, bool userInvolved)
+    private static void ActivateInput(Element input, PreActivation pre, Event activation)
     {
         var type = HtmlFormControls.InputType(input);
         if (type is not ("checkbox" or "radio") && HtmlFormControls.IsActuallyDisabled(input))
@@ -211,7 +211,16 @@ public static class HtmlActivation
                 FireInputAndChange(input, EventDispatch.Direct);
                 break;
             case "submit" or "image":
-                SubmitFormOwner(input, userInvolved);
+                if (HtmlFormControls.FormOwner(input) is { } form)
+                {
+                    if (type == "image" && activation is MouseEvent { ImageButtonPoint: { } point })
+                    {
+                        input.FormState.ImageCoordinates = point;
+                    }
+
+                    Submit(form, input, submittedFromSubmitMethod: false, activation.IsTrusted);
+                }
+
                 break;
             case "reset":
                 ResetFormOwner(input);
@@ -258,7 +267,7 @@ public static class HtmlActivation
     }
 
     /// <summary>
-    /// [HTML] §4.10.21.3 form submission. <paramref name="submitter"/> is a submit button or the form itself.
+    /// [HTML] §4.10.22.3 form submission. <paramref name="submitter"/> is a submit button or the form itself.
     /// Unless <paramref name="submittedFromSubmitMethod"/> is set, controls are validated and a cancelable
     /// SubmitEvent fires first. A form that is not connected cannot navigate. <paramref name="userInvolved"/> is
     /// true when a trusted event caused the submission.
@@ -267,7 +276,7 @@ public static class HtmlActivation
     {
         ArgumentNullException.ThrowIfNull(form);
         ArgumentNullException.ThrowIfNull(submitter);
-        if (!form.IsConnected || SubmissionsInProgress.TryGetValue(form, out _))
+        if (!CanSubmit(form) || form.FormStateIfAny?.ConstructingEntryList == true)
         {
             return;
         }
@@ -280,7 +289,13 @@ public static class HtmlActivation
 
         if (!submittedFromSubmitMethod)
         {
-            SubmissionsInProgress.Add(form, form);
+            // submit() bypasses this guard. A nested requestSubmit() does not.
+            if (form.FormState.FiringSubmissionEvents)
+            {
+                return;
+            }
+
+            form.FormState.FiringSubmissionEvents = true;
             try
             {
                 HtmlFormControls.SetUserValidity(form, value: true);
@@ -295,18 +310,21 @@ public static class HtmlActivation
                     Submitter = ReferenceEquals(submitter, form) ? null : submitter,
                     IsTrusted = true,
                 };
-                if (!form.DispatchEvent(submit))
+                if (!form.DispatchEvent(submit) || !CanSubmit(form))
                 {
                     return;
                 }
             }
             finally
             {
-                SubmissionsInProgress.Remove(form);
+                form.FormState.FiringSubmissionEvents = false;
             }
         }
 
-        if (HtmlDialog.SubmitToDialog(form, submitter))
+        // formdata listeners may change the destination or the method, or
+        // disconnect the form before the navigation is planned.
+        var data = HtmlFormControls.PrepareSubmission(form, submitter, submittedFromSubmitMethod);
+        if (data is null || !CanSubmit(form) || HtmlDialog.SubmitToDialog(form, submitter))
         {
             return;
         }
@@ -314,11 +332,20 @@ public static class HtmlActivation
         HtmlFormControls.RecordAutocompleteSubmission(form);
         if (form.OwnerDocument is { } document && FormSubmissionHandlers.TryGetValue(document, out var handler))
         {
-            handler(form, submitter, userInvolved);
+            var previous = form.FormState.Submission;
+            form.FormState.Submission = data;
+            try
+            {
+                handler(form, submitter, userInvolved);
+            }
+            finally
+            {
+                form.FormState.Submission = previous;
+            }
         }
     }
 
-    private static readonly ConditionalWeakTable<Element, object> SubmissionsInProgress = [];
+    private static bool CanSubmit(Element form) => form.IsConnected && form.OwnerDocument is { WindowDiscarded: false };
 
     private static void ResetFormOwner(Element control)
     {

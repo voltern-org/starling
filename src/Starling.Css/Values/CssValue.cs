@@ -100,6 +100,14 @@ public enum CssLengthUnit
     Cqb,
     Cqmin,
     Cqmax,
+
+    // Logical viewport units. Preserve the ordinals of the public units above.
+    Svi,
+    Svb,
+    Lvi,
+    Lvb,
+    Dvi,
+    Dvb,
 }
 
 public sealed record CssDimension(double Value, string Unit) : CssValue;
@@ -562,6 +570,31 @@ public enum NumericType
 
 public static class CssLengthUnitExtensions
 {
+    internal static bool TryParse(string name, out CssLengthUnit unit)
+    {
+        unit = default;
+        if (name.Length is 0 or > 5)
+        {
+            return false;
+        }
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.CssLengthUnit(name) is { } kind)
+        {
+            unit = (CssLengthUnit)(kind - 1);
+            return true;
+        }
+#endif
+        // Enum.TryParse also accepts numbers, whitespace and comma lists.
+        foreach (var c in name)
+        {
+            if (!char.IsAsciiLetter(c))
+            {
+                return false;
+            }
+        }
+        return Enum.TryParse(name, ignoreCase: true, out unit);
+    }
+
     public static string ToCssText(this CssLengthUnit unit)
         => unit switch
         {
@@ -588,14 +621,20 @@ public static class CssLengthUnitExtensions
             CssLengthUnit.Q => "q",
             CssLengthUnit.Svh => "svh",
             CssLengthUnit.Svw => "svw",
+            CssLengthUnit.Svi => "svi",
+            CssLengthUnit.Svb => "svb",
             CssLengthUnit.Svmin => "svmin",
             CssLengthUnit.Svmax => "svmax",
             CssLengthUnit.Lvh => "lvh",
             CssLengthUnit.Lvw => "lvw",
+            CssLengthUnit.Lvi => "lvi",
+            CssLengthUnit.Lvb => "lvb",
             CssLengthUnit.Lvmin => "lvmin",
             CssLengthUnit.Lvmax => "lvmax",
             CssLengthUnit.Dvh => "dvh",
             CssLengthUnit.Dvw => "dvw",
+            CssLengthUnit.Dvi => "dvi",
+            CssLengthUnit.Dvb => "dvb",
             CssLengthUnit.Dvmin => "dvmin",
             CssLengthUnit.Dvmax => "dvmax",
             CssLengthUnit.Cqw => "cqw",

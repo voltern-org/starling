@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
 using System.Text;
-using Starling.Dom.XPath;
 
 namespace Starling.Dom;
 
@@ -61,44 +60,7 @@ internal static class PseudoAttributes
     /// of XML 1.0 (Fifth Edition).</summary>
     internal static bool IsName(string text) => text.Length > 0 && NameEnd(text, 0) == text.Length;
 
-    private static int NameEnd(string text, int start)
-    {
-        if (start == text.Length || !IsNameStart(text, start, out var width))
-        {
-            return start;
-        }
-
-        var i = start + width;
-        while (i < text.Length && IsNameChar(text, i, out width))
-        {
-            i += width;
-        }
-
-        return i;
-    }
-
-    // XPathLexer holds the NCName classes, which leave out ':'.
-    private static bool IsNameStart(string text, int i, out int width)
-    {
-        if (text[i] == ':')
-        {
-            width = 1;
-            return true;
-        }
-
-        return XPathLexer.IsNameStart(text, i, out width);
-    }
-
-    private static bool IsNameChar(string text, int i, out int width)
-    {
-        if (text[i] == ':')
-        {
-            width = 1;
-            return true;
-        }
-
-        return XPathLexer.IsNameChar(text, i, out width);
-    }
+    private static int NameEnd(string text, int start) => XmlTokens.NameEnd(text, start, allowColon: true);
 
     private static int SkipWhitespace(string text, int i)
     {
@@ -170,7 +132,7 @@ internal static class PseudoAttributes
         var digits = reference[(hex ? 2 : 1)..];
         if (digits.IsEmpty || digits.ContainsAnyExcept(hex ? "0123456789abcdefABCDEF" : "0123456789")
             || !uint.TryParse(digits, hex ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture, out var code)
-            || !IsXmlChar(code))
+            || !XmlTokens.IsCharacter(code))
         {
             return false;
         }
@@ -178,8 +140,4 @@ internal static class PseudoAttributes
         result.Append(new Rune(code).ToString());
         return true;
     }
-
-    // XML 1.0 (Fifth Edition) production Char.
-    private static bool IsXmlChar(uint code) =>
-        code is 0x9 or 0xA or 0xD or (>= 0x20 and <= 0xD7FF) or (>= 0xE000 and <= 0xFFFD) or (>= 0x10000 and <= 0x10FFFF);
 }

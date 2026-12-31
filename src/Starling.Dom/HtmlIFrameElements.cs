@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using Starling.Common.Text;
+
 namespace Starling.Dom;
 
 /// <summary>The iframe and frame insertion and attribute change steps, which the host that loads frames handles. They
@@ -30,16 +33,64 @@ public static class HtmlIFrameElements
 
     internal static bool CanLoadObjectDocument(Element element)
     {
-        if (element is not { Namespace: Element.HtmlNamespace, LocalName: "object" } || string.IsNullOrWhiteSpace(element.GetAttribute("data")))
+        if (element is not { Namespace: Element.HtmlNamespace, LocalName: "object" } || !HasObjectSource(element))
+        {
+            return false;
+        }
+
+        for (var parent = element.ParentElement; parent is not null; parent = parent.ParentElement)
+        {
+            if (parent.Namespace != Element.HtmlNamespace)
+            {
+                continue;
+            }
+            if (parent.LocalName is "audio" or "video"
+                || parent.LocalName == "object" && HasObjectSource(parent) && !Fallback.TryGetValue(parent, out _))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // A pending object suppresses nested requests until its handler selects fallback.
+    private static readonly ConditionalWeakTable<Element, object> Fallback = new();
+    private static readonly object FallbackMarker = new();
+
+    internal static bool ShowFallback(Element element) => Fallback.TryAdd(element, FallbackMarker);
+    internal static void ClearFallback(Element element) => Fallback.Remove(element);
+
+    private static bool HasObjectSource(Element element)
+    {
+        if (string.IsNullOrWhiteSpace(element.GetAttribute("data")))
         {
             return false;
         }
 
         var type = element.GetAttribute("type").AsSpan();
         var separator = type.IndexOf(';');
-        var essence = (separator < 0 ? type : type[..separator]).Trim();
-        return essence.IsEmpty || essence.Equals("text/html", StringComparison.OrdinalIgnoreCase)
-            || essence.Equals("application/xhtml+xml", StringComparison.OrdinalIgnoreCase);
+        var essence = (separator < 0 ? type : type[..separator]).Trim(" \t\r\n\f");
+        if (essence.IsEmpty)
+        {
+            return true;
+        }
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.HtmlResourceType(essence, mode: 2) is { } kind)
+        {
+            return kind > 0;
+        }
+#endif
+        return AsciiCase.EqualsIgnoreCase(essence, "text/html") || AsciiCase.EqualsIgnoreCase(essence, "application/xhtml+xml")
+            || AsciiCase.EqualsIgnoreCase(essence, "text/xml") || AsciiCase.EqualsIgnoreCase(essence, "application/xml")
+            || AsciiCase.EqualsIgnoreCase(essence, "image/svg+xml") || AsciiCase.EqualsIgnoreCase(essence, "text/plain")
+            || AsciiCase.EqualsIgnoreCase(essence, "text/css") || AsciiCase.EqualsIgnoreCase(essence, "application/json")
+            || AsciiCase.EqualsIgnoreCase(essence, "text/javascript") || AsciiCase.EqualsIgnoreCase(essence, "application/javascript")
+            || AsciiCase.EqualsIgnoreCase(essence, "image/png") || AsciiCase.EqualsIgnoreCase(essence, "image/jpeg")
+            || AsciiCase.EqualsIgnoreCase(essence, "image/jpg") || AsciiCase.EqualsIgnoreCase(essence, "image/pjpeg")
+            || AsciiCase.EqualsIgnoreCase(essence, "image/x-ms-bmp") || AsciiCase.EqualsIgnoreCase(essence, "image/bmp")
+            || AsciiCase.EqualsIgnoreCase(essence, "image/webp") || AsciiCase.EqualsIgnoreCase(essence, "image/gif")
+            || AsciiCase.EqualsIgnoreCase(essence, "image/avif") || AsciiCase.EqualsIgnoreCase(essence, "image/x-icon")
+            || AsciiCase.EqualsIgnoreCase(essence, "image/vnd.microsoft.icon");
     }
 
     // HTML iframe and frame "post-connection steps".

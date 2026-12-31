@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup Condition="'$(StarlingBloodEngine)' == 'true'">
+    <DefineConstants>$(DefineConstants);STARLING_BLOOD_ENGINE</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <!-- Starling.Package publishes under the package ID Starling.Engine. NuGet

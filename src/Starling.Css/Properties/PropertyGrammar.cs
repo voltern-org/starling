@@ -51,7 +51,7 @@ internal static class PropertyGrammar
             return false;
         }
 
-        return OpenTypeSettings.ValidTags(property, input)
+        return AnchorQueries.Allowed(property, input) && OpenTypeSettings.ValidTags(property, input)
             && new Matcher(input, new Budget(), property).MatchAll(compiled.Node);
     }
 
@@ -63,7 +63,8 @@ internal static class PropertyGrammar
     {
         var grammar = s_descriptors.GetOrAdd(atRule + " " + descriptor, static key =>
             PropertyGrammars.Descriptors.TryGetValue(key, out var definition) ? WithCustomIdents(ValueGrammar.Parse(definition)) : null);
-        return grammar is not null && !TreeCounting.Contains(value) && !CssRandom.Contains(value) && OpenTypeSettings.ValidTags(descriptor, value)
+        return grammar is not null && AnchorQueries.Allowed("", value)
+            && !TreeCounting.Contains(value) && !CssRandom.Contains(value) && OpenTypeSettings.ValidTags(descriptor, value)
             && new Matcher(WithoutWhitespace(value), new Budget(), descriptor).MatchAll(grammar);
     }
 
@@ -653,6 +654,8 @@ internal static class PropertyGrammar
     private static bool IsNumeric(TypeNode type, CssComponentValue value) => value switch
     {
         CssTokenValue { Token: var token } => IsNumericToken(type, token),
+        CssFunction query when AnchorQueries.IsQuery(query.Name) => type.Name is "length" or "length-percentage"
+            && ParsesAs(query, static value => value is CssAnchor or CssAnchorSize),
         CssFunction function when IsMathFunction(function.Name) => AcceptsCalcType(type.Name, CalcType(function)),
         _ => false,
     };
@@ -691,7 +694,7 @@ internal static class PropertyGrammar
 
     private static NumericType? DimensionType(string unit)
     {
-        if (Enum.TryParse<CssLengthUnit>(unit, ignoreCase: true, out _))
+        if (CssLengthUnitExtensions.TryParse(unit, out _))
         {
             return NumericType.Length;
         }

@@ -11,21 +11,15 @@ public sealed class Document : Node
 
     public override NodeKind Kind => NodeKind.Document;
 
-    /// <summary>The template element whose contents this document owns; null for any other document.</summary>
-    internal HtmlTemplateElement? TemplateHost { get; init; }
+    private Document? _templateDocument;
+    private Document? _templateSource;
 
-    /// <summary>The document that holds the templates around this template contents document, or this
-    /// document when it owns no template contents.</summary>
-    internal Document OutsideTemplates()
-    {
-        var document = this;
-        while (document.TemplateHost?.OwnerDocument is { } outer && !ReferenceEquals(outer, document))
-        {
-            document = outer;
-        }
+    // HTML §4.12.3. All templates of a document share an inert owner,
+    // including templates nested inside another template's contents.
+    internal Document TemplateDocument => _templateSource is not null ? this
+        : _templateDocument ??= new Document { _templateSource = this, IsHtml = IsHtml };
 
-        return document;
-    }
+    internal Document OutsideTemplates() => _templateSource ?? this;
 
     public override string NodeName => "#document";
 
@@ -66,6 +60,10 @@ public sealed class Document : Node
     public Func<Element, (double Width, double Height, double FontSize)?>? SvgLengthContext { get; set; }
 
     public int MutationVersion { get; private set; }
+
+    // A parser's marker index checks removals lazily. Only a new
+    // instruction, a subtree move or an edit can add a matching name.
+    internal int ProcessingInstructionVersion { get; private set; }
 
     internal void BumpMutationVersion() => MutationVersion++;
 
@@ -341,6 +339,10 @@ public sealed class Document : Node
 
     internal void NoteChildInserted(Node parent, Node child)
     {
+        if (child is ProcessingInstruction || child.FirstChild is not null)
+        {
+            ProcessingInstructionVersion++;
+        }
         NoteChildChange(parent, child, inserted: true);
         NoteBaseElementsMoved(parent, child);
         // The tree-membership walk is as deep as the parent, so it runs only
@@ -370,6 +372,10 @@ public sealed class Document : Node
 
     internal void NoteCharacterDataChange(CharacterData node, int oldLength)
     {
+        if (node is ProcessingInstruction)
+        {
+            ProcessingInstructionVersion++;
+        }
         if (node is not Comment && ShouldLog(node))
         {
             Append(node is Text text ? new TextChange(text, oldLength == 0) : null);
@@ -795,6 +801,9 @@ public sealed class Document : Node
     internal Action<Action>? SelectMicrotaskQueue { get; set; }
     internal bool MayHoldSelectedContent { get; private set; }
 
+    internal bool WindowDiscarded { get; set; }
+    internal int PlannedFormNavigations { get; set; }
+
     /// <summary>Queues <paramref name="task"/> on the user interaction task source. Returns false, and drops
     /// the task, when the document has no task queue.</summary>
     internal bool QueueUserInteractionTask(Action task)
@@ -1155,8 +1164,8 @@ public sealed class Document : Node
         // <template> is HTML-only, so the rare createElementNS("…/xhtml",
         // "template") still needs the specialized type for template.content.
         var local = LocalNameOf(qualifiedName);
-        Element e = IsHtmlTemplate(local, @namespace)
-            ? new HtmlTemplateElement(local, @namespace)
+        Element e = local == "template" && @namespace == Element.HtmlNamespace
+            ? new HtmlTemplateElement(qualifiedName, local, qualifiedName.Length == local.Length ? null : qualifiedName[..^(local.Length + 1)])
             : Element.CreateNamespaced(@namespace, qualifiedName);
         e.OwnerDocument = this;
         NoteElementOwned(e);

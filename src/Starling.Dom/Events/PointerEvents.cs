@@ -13,6 +13,7 @@ public class PointerEvent : MouseEvent
     public PointerEvent(string type, EventInit init = default) : base(type, init) { }
 
     public int PointerId { get; init; }
+
     public double Width { get; init; } = 1;
     public double Height { get; init; } = 1;
     public float Pressure { get; init; }

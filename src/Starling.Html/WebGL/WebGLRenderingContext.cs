@@ -345,6 +345,10 @@ public sealed partial class WebGLRenderingContext : ICanvasElementContext
         {
             CanvasElements.NoteContentChanged(element);
         }
+        else
+        {
+            Offscreen?.Changed();
+        }
     }
 
     // OpenGL ES 2.0 §2.5: only the first error since the last getError stays.

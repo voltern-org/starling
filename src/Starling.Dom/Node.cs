@@ -158,12 +158,14 @@ public abstract class Node : EventTarget
     // appending a new node at the bottom of a deep chain does not walk the chain.
     private bool IsHostIncludingInclusiveDescendantOf(Node node)
     {
-        if (node.FirstChild is null && node is not Element { ShadowRoot: not null })
+        if (node.FirstChild is null && node is not Element { ShadowRoot: not null }
+            && node is not HtmlTemplateElement { ExistingContents: not null })
         {
             return ReferenceEquals(this, node);
         }
 
-        for (var p = (Node?)this; p is not null; p = p.ParentNode ?? (p as ShadowRoot)?.Host)
+        for (var p = (Node?)this; p is not null;
+            p = p.ParentNode ?? (p as ShadowRoot)?.Host ?? (p as HtmlTemplateElement.TemplateContents)?.Host)
         {
             if (ReferenceEquals(p, node))
             {
@@ -1182,7 +1184,7 @@ public abstract class Node : EventTarget
 
         foreach (var child in removed)
         {
-            child.RemoveFromParent(suppressObservers: true);
+            child.RemoveFromParent(suppressObservers: true, replacingAll: true);
         }
 
         if (node is not null && node is not DocumentFragment { FirstChild: null })
@@ -1215,7 +1217,7 @@ public abstract class Node : EventTarget
     /// "insert" sets the suppress-observers flag while emptying a DocumentFragment
     /// into its new parent, since that move is reported by the single insertion
     /// record instead. Live Ranges and NodeIterators still update either way.</summary>
-    internal void RemoveFromParent(bool suppressObservers)
+    internal void RemoveFromParent(bool suppressObservers, bool replacingAll = false)
     {
         var parent = ParentNode;
         if (parent is null)
@@ -1276,7 +1278,7 @@ public abstract class Node : EventTarget
         NextSibling = null;
         parent._childNodeList?.ChildRemoved();
         (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
-        HtmlFormControls.ChildrenChanged(parent, this, inserted: false);
+        HtmlFormControls.ChildrenChanged(parent, this, inserted: false, replacingAll: replacingAll);
         HtmlImageElements.ChildrenChanged(parent, this);
         HtmlMediaElements.ChildrenChanged(parent, this);
         if (OwnerDocument is { } popoverDocument)
@@ -1982,6 +1984,21 @@ public abstract class Node : EventTarget
                     }
 
                     document?.NoteElementOwned(owned);
+                    if (document is not null && owned is HtmlTemplateElement { ExistingContents: { } contents }
+                        && contents.OwnerDocument is { } oldOwner && oldOwner != document.TemplateDocument)
+                    {
+                        // Switch to the inert document only once. For a
+                        // nested template the current stack has that owner.
+                        if (document == document.TemplateDocument)
+                        {
+                            DomRange.OnAdopting(contents, oldOwner, document);
+                            stack.Push(contents);
+                        }
+                        else
+                        {
+                            contents.SetOwnerDocumentRecursive(document.TemplateDocument);
+                        }
+                    }
                 }
 
                 if (node is ShadowRoot shadow && previous is not null && document is not null

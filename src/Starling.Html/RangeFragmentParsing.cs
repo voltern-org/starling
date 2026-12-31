@@ -11,11 +11,10 @@ public static class RangeFragmentParsing
 {
     extension(DomRange range)
     {
-        /// <summary>HTML §8.5.7 createContextualFragment: parses
+        /// <summary>HTML §8.5.8 createContextualFragment: parses
         /// <paramref name="markup"/> as a fragment in the context of the start
         /// node of the range. The fragment belongs to the node document of
-        /// the range and is not inserted. An XML document also gets the HTML
-        /// fragment parser.</summary>
+        /// the range and is not inserted.</summary>
         /// <param name="markup">The markup to parse.</param>
         /// <param name="sanitizer">The configuration that the parser sanitizes
         /// with as it parses. Null means no sanitization.</param>
@@ -39,7 +38,7 @@ public static class RangeFragmentParsing
                 element = document.CreateElement("body", Element.HtmlNamespace);
             }
 
-            return ElementMarkup.ParseLegacyFragment(element, markup, sanitizer, runScripts);
+            return ElementMarkup.ParseLegacyFragment(element, markup, sanitizer, runScripts, contextual: true);
         }
     }
 }

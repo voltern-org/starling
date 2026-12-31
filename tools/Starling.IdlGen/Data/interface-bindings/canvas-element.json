@@ -3,12 +3,12 @@
   "namespaces": ["Starling.Html.Canvas"],
   "interfaces": [],
   "extensions": [
-    { "interface": "HTMLCanvasElement", "members": ["getContext", "toDataURL", "toBlob"] },
+    { "interface": "HTMLCanvasElement", "members": ["getContext", "toDataURL", "toBlob", "transferControlToOffscreen"] },
     { "interface": "Window", "members": ["createImageBitmap"] }
   ],
   "associatedDocumentConstructors": [],
   "escapeHatches": [
-    "HTMLCanvasElement.getContext", "HTMLCanvasElement.toDataURL", "HTMLCanvasElement.toBlob", "Window.createImageBitmap"
+    "HTMLCanvasElement.getContext", "HTMLCanvasElement.toDataURL", "HTMLCanvasElement.toBlob", "HTMLCanvasElement.transferControlToOffscreen", "Window.createImageBitmap"
   ],
   "notImplemented": []
 }

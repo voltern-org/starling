@@ -617,7 +617,7 @@ internal static partial class WebFetchBindings
             case "application/x-www-form-urlencoded":
                 return IdlInterfaces.Wrap(realm, WebFormData.Parse(WhatwgDecoder.Utf8Decode(bytes)));
             case "multipart/form-data":
-                var parsed = MultipartFormData.Parse(bytes, contentType, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                var parsed = MultipartFormData.Parse(bytes, contentType, realm.TimeProvider.GetUtcNow().ToUnixTimeMilliseconds());
                 return parsed.IsOk
                     ? IdlInterfaces.Wrap(realm, parsed.Value)
                     : throw new JsThrow(realm.NewTypeError(parsed.Error));

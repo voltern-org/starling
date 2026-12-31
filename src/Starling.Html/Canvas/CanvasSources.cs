@@ -129,7 +129,6 @@ public static class CanvasSources
     private static CanvasImage? ResolveCanvas(Element canvas)
     {
         var context = CanvasElements.ContextOf(canvas);
-        var source = context as CanvasRenderingContext2D;
         var (width, height) = CanvasRenderingContext2D.BitmapSizeOf(canvas);
         if (width == 0 || height == 0)
         {
@@ -142,11 +141,12 @@ public static class CanvasSources
         }
 
         var bitmap = CanvasRenderingContext2D.ReadableImage(context) ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]);
-        return new CanvasImage(bitmap, source?.OriginClean ?? true);
+        return new CanvasImage(bitmap, context?.OriginClean ?? true);
     }
 
     // HTML §4.8.4.3.4 "update the image data": an <img> without a src or
     // srcset selects no source, which puts it in the broken state.
     private static bool HasImageSource(Element image) =>
-        !string.IsNullOrEmpty(image.GetAttribute("src")) || !string.IsNullOrWhiteSpace(image.GetAttribute("srcset"));
+        image is Dom.Svg.SvgImageElement svg ? !string.IsNullOrWhiteSpace(svg.Href.AnimVal)
+            : !string.IsNullOrEmpty(image.GetAttribute("src")) || !string.IsNullOrWhiteSpace(image.GetAttribute("srcset"));
 }

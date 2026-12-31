@@ -106,8 +106,6 @@ public sealed class CanvasCaptureMediaStreamTrack : MediaStreamTrack
         }
     }
 
-    // Contexts other than the 2D context, such as WebGL, keep their own flag
-    // outside this module and count as origin-clean here.
     private static bool IsOriginClean(Element canvas) =>
-        CanvasElements.ContextOf(canvas) is not CanvasContext2D { OriginClean: false };
+        CanvasElements.ContextOf(canvas) is not { OriginClean: false };
 }

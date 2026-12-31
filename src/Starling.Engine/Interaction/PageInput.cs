@@ -828,6 +828,11 @@ public sealed partial class PageInput
         {
             ClientX = x,
             ClientY = y,
+            ImageButtonPoint = type == "click" && HtmlImageElements.IsImageButton(target)
+                && HtmlImageElements.CurrentImage(target) is not null
+                && _frameContentPoint(target, pointer.X, pointer.Y) is { } point
+                    ? ((int)Math.Floor(point.X), (int)Math.Floor(point.Y))
+                    : null,
             ScreenX = pointer.X,
             ScreenY = pointer.Y,
             MovementX = movement.X,

@@ -1672,6 +1672,15 @@ public static partial class PropertyRegistry
             return position;
         }
 
+        // CSS Align 3 §4.2. The first baseline is the default.
+        if (values[start] is CssKeyword { Name: "first" } && position is CssKeyword { Name: "baseline" })
+        {
+            return position;
+        }
+        if (values[start] is CssKeyword { Name: "baseline" } && position is CssKeyword { Name: "first" })
+        {
+            return values[start];
+        }
         return values[start] is CssKeyword { Name: "baseline" }
             ? new CssValueList([position, values[start]])
             : new CssValueList([values[start], position]);

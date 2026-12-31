@@ -160,6 +160,7 @@ public static partial class CalcEvaluator
             CalcTime t => new CssTime(t.Value, t.Unit),
             CalcFrequency f => new CssFrequency(f.Value, f.Unit),
             CalcResolution r => new CssResolution(r.Value, r.Unit),
+            CalcAnchor query => query.Query,
             _ => new CssCalc(reduced),
         };
     }
@@ -419,6 +420,7 @@ public static partial class CalcEvaluator
                 when s.Scope.ColorChannels is { } names && CalcColorChannel.Get(channel, names) is { } reference
                 => reference,
             CssTokenValue tv => TokenToNode(tv.Token),
+            CssFunction f when AnchorQueries.IsQuery(f.Name) => new CalcAnchor(AnchorQueries.Parse(f)),
             CssFunction f when !CssValueParser.IsMathFunction(f.Name.ToLowerInvariant())
                 => throw new FormatException("Invalid function in math expression."),
             CssFunction f => ParseFunctionNode(f.Name, f.Values, s.Scope),
@@ -451,7 +453,7 @@ public static partial class CalcEvaluator
 
     private static CalcNode DimensionToNode(double value, string unit)
     {
-        if (Enum.TryParse<CssLengthUnit>(unit, ignoreCase: true, out var lengthUnit))
+        if (CssLengthUnitExtensions.TryParse(unit, out var lengthUnit))
         {
             return new CalcLength(value, lengthUnit);
         }

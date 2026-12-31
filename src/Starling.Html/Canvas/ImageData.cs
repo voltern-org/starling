@@ -46,23 +46,24 @@ public sealed class LeasedImageDataPixels : ImageDataPixels
 
 /// <summary>
 /// HTML §4.12.5.1.17: straight-alpha RGBA pixels with a size. The pixel
-/// memory is the script's <c>Uint8ClampedArray</c>, so writes from either
+/// memory is the script’s <c>Uint8ClampedArray</c> or <c>Float16Array</c>, so writes from either
 /// side are seen by the other.
 /// </summary>
 public sealed class ImageData
 {
     /// <summary>The most pixels one image data or canvas bitmap holds: 4096 by
-    /// 4096, or 64 MiB of RGBA.</summary>
+    /// 4096. Half-float pixels need eight bytes each.</summary>
     public const int MaxPixels = 1 << 24;
 
     private readonly ImageDataPixels _data;
 
-    private ImageData(int width, int height, ImageDataPixels data, PredefinedColorSpace colorSpace)
+    private ImageData(int width, int height, ImageDataPixels data, PredefinedColorSpace colorSpace, ImageDataPixelFormat pixelFormat)
     {
         Width = width;
         Height = height;
         _data = data;
         ColorSpace = colorSpace;
+        PixelFormat = pixelFormat;
     }
 
     public int Width { get; }
@@ -71,7 +72,10 @@ public sealed class ImageData
 
     public PredefinedColorSpace ColorSpace { get; }
 
-    public ImageDataPixelFormat PixelFormat => ImageDataPixelFormat.RgbaUnorm8;
+    public ImageDataPixelFormat PixelFormat { get; }
+
+    /// <summary>The format of the typed array's RGBA components.</summary>
+    public RgbPixelFormat Format => CanvasColors.Format(ColorSpace, PixelFormat == ImageDataPixelFormat.RgbaFloat16);
 
     /// <summary>The pixels, row by row. Empty once script detaches the
     /// array's buffer.</summary>
@@ -88,14 +92,15 @@ public sealed class ImageData
     /// <c>RangeError</c> of a storage that could not be allocated, past
     /// <see cref="MaxPixels"/> or when the budget has no room.
     /// </summary>
-    public static ImageData Create(long width, long height, PredefinedColorSpace colorSpace, PixelScope pixels)
+    public static ImageData Create(long width, long height, PredefinedColorSpace colorSpace, PixelScope pixels,
+        ImageDataPixelFormat pixelFormat = ImageDataPixelFormat.RgbaUnorm8)
     {
         ArgumentNullException.ThrowIfNull(pixels);
         CheckSize(width, height);
-        var bytes = width * height * 4;
+        var bytes = width * height * (pixelFormat == ImageDataPixelFormat.RgbaFloat16 ? 8 : 4);
         var lease = pixels.TryLease(bytes, () => new byte[bytes], PixelTeardown.PassToParent)
             ?? throw new ArgumentOutOfRangeException(nameof(width), "The page has no room for the image data.");
-        return new ImageData((int)width, (int)height, new LeasedImageDataPixels(lease), colorSpace);
+        return new ImageData((int)width, (int)height, new LeasedImageDataPixels(lease), colorSpace, pixelFormat);
     }
 
     /// <summary>
@@ -105,18 +110,20 @@ public sealed class ImageData
     /// the data is not whole rows of <paramref name="width"/> pixels or
     /// <paramref name="height"/> disagrees with it.
     /// </summary>
-    public static ImageData Wrap(ImageDataPixels data, long width, long? height, PredefinedColorSpace colorSpace)
+    public static ImageData Wrap(ImageDataPixels data, long width, long? height, PredefinedColorSpace colorSpace,
+        ImageDataPixelFormat pixelFormat = ImageDataPixelFormat.RgbaUnorm8)
     {
         ArgumentNullException.ThrowIfNull(data);
         var length = data.Span.Length;
-        if (length == 0 || length % 4 != 0)
+        int bytesPerPixel = pixelFormat == ImageDataPixelFormat.RgbaFloat16 ? 8 : 4;
+        if (length == 0 || length % bytesPerPixel != 0)
         {
             throw length == 0
                 ? DomException.Create("InvalidStateError", "The data is empty.")
-                : DomException.Create("InvalidStateError", "The data length is not a multiple of 4.");
+                : DomException.Create("InvalidStateError", "The data must contain whole RGBA pixels.");
         }
 
-        var pixels = length / 4;
+        var pixels = length / bytesPerPixel;
         if (width == 0 || pixels % width != 0)
         {
             throw DomException.Create("IndexSizeError", "The data is not whole rows of the width.");
@@ -129,7 +136,7 @@ public sealed class ImageData
         }
 
         CheckSize(width, rows);
-        return new ImageData((int)width, (int)rows, data, colorSpace);
+        return new ImageData((int)width, (int)rows, data, colorSpace, pixelFormat);
     }
 
     private static void CheckSize(long width, long height)
@@ -139,7 +146,7 @@ public sealed class ImageData
             throw DomException.Create("IndexSizeError", "The width and height must not be zero.");
         }
 
-        if (width * height > MaxPixels)
+        if (width < 0 || height < 0 || width > MaxPixels / height)
         {
             throw new ArgumentOutOfRangeException(nameof(width), "The image data is larger than this engine allows.");
         }

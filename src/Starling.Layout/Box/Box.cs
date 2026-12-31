@@ -116,6 +116,9 @@ public abstract class Box
     /// </summary>
     public bool IsInlineSplitPiece { get; internal set; }
 
+    /// <summary>A block hoisted from a split inline keeps its inline alignment parent.</summary>
+    internal bool IsBlockInInline { get; set; }
+
     /// <summary>The pseudo-element this box was generated for, or null for an element or anonymous box.</summary>
     internal Css.Selectors.PseudoElement? GeneratedFor => Generated?.Kind;
 
@@ -166,6 +169,7 @@ public abstract class Box
     /// </summary>
     internal double StaticX;
     internal double StaticY;
+    internal double StaticLineSize;
     internal bool StaticFromRight { get; private set; }
     internal bool StaticFromBottom { get; private set; }
 

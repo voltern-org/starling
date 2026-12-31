@@ -52,6 +52,29 @@ public abstract class SerializedValue
         public int ByteOffset { get; } = byteOffset;
         public int ByteLength { get; } = buffer.Bytes.AsSpan(byteOffset, byteLength).Length;
     }
+    /// <summary>HTML §8.11.1. The array may also occur independently in the graph.</summary>
+    public sealed class ImageData(int width, int height, Common.Image.RgbPixelFormat format, TypedArray data) : SerializedValue
+    {
+        public int Width { get; } = width;
+        public int Height { get; } = height;
+        public Common.Image.RgbPixelFormat Format { get; } = format;
+        public TypedArray Data { get; } = data;
+    }
+    /// <summary>HTML §8.11.2. Transfer fills the placeholder after serializing the graph.</summary>
+    public sealed class ImageBitmap : SerializedValue
+    {
+        public Common.Image.DecodedImage? Pixels { get; set; }
+    }
+    /// <summary>HTML §4.12.5.3. Only a canvas without a context can be transferred.</summary>
+    public sealed class TransferredCanvas(string agentCluster) : SerializedValue
+    {
+        public string AgentCluster { get; } = agentCluster;
+        public long Width { get; set; }
+        public long Height { get; set; }
+        public string Language { get; set; } = "";
+        public bool RightToLeft { get; set; }
+        public WeakReference<Dom.ICanvasElementContext>? Placeholder { get; set; }
+    }
     public sealed class Blob(byte[] bytes, string type) : SerializedValue
     {
         public byte[] Bytes { get; } = bytes;

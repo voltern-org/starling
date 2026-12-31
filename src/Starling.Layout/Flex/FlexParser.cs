@@ -129,7 +129,7 @@ internal static class FlexParser
             "end" => AlignItems.End,
             "self-start" => AlignItems.SelfStart,
             "self-end" => AlignItems.SelfEnd,
-            "center" => AlignItems.Center,
+            "center" or "anchor-center" => AlignItems.Center,
             "baseline" or "first baseline" => AlignItems.Baseline,
             "last baseline" => AlignItems.LastBaseline,
             _ => AlignItems.Stretch,

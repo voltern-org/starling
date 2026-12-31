@@ -1246,7 +1246,11 @@ public sealed partial class PageSession : IAsyncDisposable
     // refused navigation keeps the page and logs a console warning.
     private async Task<bool> FollowPageNavigationsAsync(CancellationToken ct)
     {
-        var followed = false;
+        var followed = _page?.Scripting?.RunFormNavigationTasks() == true;
+        if (followed)
+        {
+            RelayoutIfNeeded();
+        }
         for (var count = 0; _scriptNavigation is { } request; count++)
         {
             _scriptNavigation = null;

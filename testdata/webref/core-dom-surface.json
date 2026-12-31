@@ -1036,7 +1036,7 @@
       "type": "CustomElementRegistry?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -5309,7 +5309,7 @@
       "type": "CustomElementRegistry?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,

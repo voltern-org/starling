@@ -149,9 +149,9 @@ internal sealed class MaskLayer(Rectangle area, ReadOnlyMemory<byte> alpha, Canv
     public override void Sample(int x, int y, out float r, out float g, out float b, out float a)
     {
         var k = alpha.Span[(y - Area.Y) * Area.Width + x - Area.X] / 255f * _a;
-        r = color.R / 255f * k;
-        g = color.G / 255f * k;
-        b = color.B / 255f * k;
+        r = color.Red * k;
+        g = color.Green * k;
+        b = color.Blue * k;
         a = k;
     }
 }
@@ -239,6 +239,98 @@ internal static class CanvasCompositor
                 Store(target, d, rr, rg, rb, ra);
             }
         }
+    }
+
+    // Keep the extended range through blending. A batch carries a source
+    // and a backdrop tuple in premultiplied form, followed by clip coverage.
+    public static void CompositeHalf(Span<Half> target, int width, int height, CanvasLayer layer, CanvasCompositeOperation op,
+        double globalAlpha, CanvasClip? clip)
+    {
+        var bounds = new Rectangle(0, 0, width, height);
+        var area = IsUnbounded(op) ? bounds : Rectangle.Intersect(layer.Area, bounds);
+        if (area.IsEmpty)
+        {
+            return;
+        }
+
+        const int batchSize = 32;
+        Span<double> batch = stackalloc double[batchSize * 9];
+        var coverage = clip is null ? default : clip.Coverage.Span;
+        for (int y = area.Top; y < area.Bottom; y++)
+        {
+            for (int x = area.Left; x < area.Right; x += batchSize)
+            {
+                int count = Math.Min(batchSize, area.Right - x);
+                int start = y * width + x;
+                for (int i = 0; i < count; i++)
+                {
+                    int d = (start + i) * 4;
+                    int n = i * 9;
+                    float r = 0, g = 0, b = 0, a = 0;
+                    if (layer.Area.Contains(x + i, y))
+                    {
+                        layer.Sample(x + i, y, out r, out g, out b, out a);
+                    }
+
+                    double alpha = Math.Clamp((double)target[d + 3], 0, 1);
+                    batch[n] = r * globalAlpha;
+                    batch[n + 1] = g * globalAlpha;
+                    batch[n + 2] = b * globalAlpha;
+                    batch[n + 3] = Math.Clamp(a * globalAlpha, 0, 1);
+                    batch[n + 4] = (double)target[d] * alpha;
+                    batch[n + 5] = (double)target[d + 1] * alpha;
+                    batch[n + 6] = (double)target[d + 2] * alpha;
+                    batch[n + 7] = alpha;
+                    batch[n + 8] = clip is null ? 1 : coverage[start + i] / 255d;
+                }
+
+                CompositeBatch(batch[..(count * 9)], op);
+                for (int i = 0; i < count; i++)
+                {
+                    int d = (start + i) * 4;
+                    int n = i * 9;
+                    if (batch[n + 8] == 0)
+                    {
+                        continue;
+                    }
+
+                    double alpha = Math.Clamp(batch[n + 3], 0, 1);
+                    if (!(alpha > 0) || (Half)alpha == (Half)0)
+                    {
+                        target.Slice(d, 4).Clear();
+                        continue;
+                    }
+
+                    target[d] = (Half)(batch[n] / alpha);
+                    target[d + 1] = (Half)(batch[n + 1] / alpha);
+                    target[d + 2] = (Half)(batch[n + 2] / alpha);
+                    target[d + 3] = (Half)alpha;
+                }
+            }
+        }
+    }
+
+    private static void CompositeBatch(Span<double> batch, CanvasCompositeOperation op)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.TryCanvasComposite(batch, (int)op))
+        {
+            return;
+        }
+#endif
+        for (int n = 0; n < batch.Length; n += 9)
+        {
+            Blend(op, (float)batch[n], (float)batch[n + 1], (float)batch[n + 2], (float)batch[n + 3],
+                (float)batch[n + 4], (float)batch[n + 5], (float)batch[n + 6], (float)batch[n + 7],
+                out float r, out float g, out float b, out float a);
+            double keep = batch[n + 8];
+            batch[n] = Clip(r, batch[n + 4], keep);
+            batch[n + 1] = Clip(g, batch[n + 5], keep);
+            batch[n + 2] = Clip(b, batch[n + 6], keep);
+            batch[n + 3] = Clip(a, batch[n + 7], keep);
+        }
+
+        static double Clip(double source, double dest, double keep) => keep == 1 ? source : dest + (source - dest) * keep;
     }
 
     /// <summary>Writes premultiplied floats as straight-alpha bytes.</summary>

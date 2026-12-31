@@ -536,7 +536,7 @@ internal sealed class NavigationApiMethodTracker(string? key, JsValue info, Seri
 
 /// <summary>The navigation API algorithms of one Window, with the promises, events and script values
 /// that belong to its realm.</summary>
-internal sealed class NavigationContext(JsRealm realm, Document document, WindowNavigation navigation, WindowState state)
+internal sealed partial class NavigationContext(JsRealm realm, Document document, WindowNavigation navigation, WindowState state)
 {
     private readonly Dictionary<string, NavigationApiMethodTracker> _upcomingTraversals = new(StringComparer.Ordinal);
     private readonly bool topLevel = !state.IsNested;
@@ -705,6 +705,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         Element? sourceElement, FormPostBody? post, SerializedValue? navigationState,
         NavigationApiMethodTracker? tracker)
     {
+        _plannedForm?.Cancel();
         var postEntries = post?.Entries;
         var current = History.Reload();
         var handling = history switch
@@ -786,9 +787,14 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         return outcome == NavigationOutcome.Handled;
     }
 
-    /// <summary>The navigation of a form submission. Returns false when the host should load another document.</summary>
+    /// <summary>Plans the navigation of a submitted form after submit and formdata.</summary>
     public bool SubmitForm(Element form, Element submitter, bool userInvolved)
     {
+        if (!Navigation.IsFullyActive)
+        {
+            return true;
+        }
+
         var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
         var chosen = ChooseNavigable(NavigationTargets.OfSubmission(form, submitter));
         if (chosen is NavigableChoice.None)
@@ -808,22 +814,17 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
         if (chosen is NavigableChoice.Tab tab)
         {
-            RequestTab(tab, form, target.Url, involvement, target.Post);
+            PlanFormNavigation(form, null, () => RequestTab(tab, form, target.Url, involvement, target.Post));
             return true;
         }
 
-        if (chosen is NavigableChoice.Other other)
-        {
-            other.Target.Run(() => other.Target.Navigate(
-                target.Url, Initiator(form, involvement), NavigationHistoryBehavior.Auto, involvement, null, target.Post, null, null));
-            return true;
-        }
-
-        // HTML "plan to navigate": a submission before the document completely loads replaces its entry.
-        var history = CompletelyLoaded ? NavigationHistoryBehavior.Auto : NavigationHistoryBehavior.Replace;
-        var outcome = NavigationOutcome.Handled;
-        Run(() => outcome = Navigate(target.Url, Initiator(form, involvement), history, involvement, submitter, target.Post, null, null));
-        return outcome == NavigationOutcome.Handled;
+        var destination = chosen is NavigableChoice.Other other ? other.Target : this;
+        var current = ReferenceEquals(destination, this);
+        var history = current && !CompletelyLoaded ? NavigationHistoryBehavior.Replace : NavigationHistoryBehavior.Auto;
+        var initiator = Initiator(form, involvement);
+        PlanFormNavigation(form, destination, () => destination.Run(() => destination.Navigate(
+            target.Url, initiator, history, involvement, current ? submitter : null, target.Post, null, null)));
+        return true;
     }
 
     /// <summary>HTML "shared declarative refresh steps" for the first <c>&lt;meta http-equiv=refresh&gt;</c> of a
@@ -1026,7 +1027,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         WebFormData? formData = null;
         if (postEntries is not null)
         {
-            formData = new WebFormData();
+            formData = new WebFormData(Realm.TimeProvider);
             foreach (var entry in postEntries)
             {
                 formData.Append(entry.Name, entry.Value);
@@ -1552,7 +1553,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
                 var result = new JsVm(runtime).Run(chunk);
 
                 // HTML "evaluate a javascript: URL": only a string result replaces the document, at its own URL.
-                if (result.IsString && Navigation.IsFullyActive)
+                if (result.IsString && Navigation.IsFullyActive && _plannedForm is null)
                 {
                     var current = History.Reload();
                     RequestDocument(new DocumentNavigationRequest.JavaScriptResult(result.AsString, CreatorOf(OwnOrigin, Document, current)));

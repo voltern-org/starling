@@ -9,6 +9,7 @@
     { "name": "ImageData", "implementation": "ImageData" },
     { "name": "Path2D", "implementation": "Path2D" },
     { "name": "ImageBitmap", "implementation": "ImageBitmap" },
+    { "name": "ImageBitmapRenderingContext", "implementation": "ImageBitmapRenderingContext" },
     { "name": "OffscreenCanvas", "implementation": "OffscreenCanvas", "parent": "EventTarget", "allowMissingParent": true },
     { "name": "OffscreenCanvasRenderingContext2D", "implementation": "OffscreenCanvasRenderingContext2D" }
   ],
@@ -25,6 +26,7 @@
     "OffscreenCanvas.constructor", "OffscreenCanvas.width", "OffscreenCanvas.height", "OffscreenCanvas.getContext", "OffscreenCanvas.convertToBlob",
     "OffscreenCanvasRenderingContext2D.getContextAttributes", "OffscreenCanvasRenderingContext2D.setTransform", "OffscreenCanvasRenderingContext2D.strokeStyle", "OffscreenCanvasRenderingContext2D.fillStyle", "OffscreenCanvasRenderingContext2D.createPattern", "OffscreenCanvasRenderingContext2D.fill", "OffscreenCanvasRenderingContext2D.stroke", "OffscreenCanvasRenderingContext2D.clip", "OffscreenCanvasRenderingContext2D.isPointInPath", "OffscreenCanvasRenderingContext2D.isPointInStroke", "OffscreenCanvasRenderingContext2D.drawImage", "OffscreenCanvasRenderingContext2D.createImageData", "OffscreenCanvasRenderingContext2D.getImageData", "OffscreenCanvasRenderingContext2D.putImageData", "OffscreenCanvasRenderingContext2D.setLineDash", "OffscreenCanvasRenderingContext2D.getLineDash", "OffscreenCanvasRenderingContext2D.roundRect",
     "CanvasPattern.setTransform",
+    "ImageBitmapRenderingContext.canvas",
     "ImageData.constructor", "ImageData.data", "ImageData.pixelFormat", "ImageData.colorSpace",
     "Path2D.constructor", "Path2D.addPath", "Path2D.roundRect"
   ],

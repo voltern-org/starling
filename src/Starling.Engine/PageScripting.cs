@@ -331,6 +331,26 @@ public sealed class PageScripting : IDisposable
     /// <summary>The longest a frame task step runs tasks and timers after their first.</summary>
     private static readonly TimeSpan FrameTaskBudget = TimeSpan.FromMilliseconds(8);
 
+    // Host input calls wait for the document requested by a click. Keep the
+    // script checkpoint and any already queued tasks ahead of form navigation.
+    internal bool RunFormNavigationTasks()
+    {
+        if (_document.PlannedFormNavigations == 0 || Session is not { HasRunnableTasks: true } session)
+        {
+            return false;
+        }
+
+        var started = Stopwatch.GetTimestamp();
+        do
+        {
+            // An expired deadline runs one ready task without advancing timers.
+            session.RunTasks(0);
+        }
+        while (_document.PlannedFormNavigations != 0 && session.HasRunnableTasks
+            && Stopwatch.GetElapsedTime(started) < FrameTaskBudget);
+        return true;
+    }
+
     /// <summary>
     /// HTML event loop processing model between rendering opportunities: completes the image, font and link
     /// loads that finished, then runs the page's queued tasks and promise jobs and its ready inserted scripts, in

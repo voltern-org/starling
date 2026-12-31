@@ -238,7 +238,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             return Task.FromException(new ArgumentNullException(nameof(document)));
         }
 
-        var images = document.ElementsByTagName("img");
+        var images = HtmlImageElements.SourcesIn(document);
         var videos = document.ElementsByTagName("video");
         if (_frames is null && waitForFetches is null && images.Count == 0 && videos.Count == 0)
         {
@@ -274,7 +274,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             }
 
             var src = img.GetAttribute("src");
-            var srcset = img.GetAttribute("srcset");
+            var srcset = HtmlImageElements.IsImageButton(img) ? null : img.GetAttribute("srcset");
             var sizes = img.GetAttribute("sizes");
 
             var (selectedUrl, density) = Srcset.Select(
@@ -350,7 +350,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             var decoded = task.Result; // completed; null = fetch/decode failed
             if (decoded is null)
             {
-                if (img.LocalName == "img")
+                if (img.LocalName == "img" || HtmlImageElements.IsImageButton(img))
                 {
                     _failed[img] = (img.GetAttribute("src"), img.GetAttribute("srcset"));
                 }

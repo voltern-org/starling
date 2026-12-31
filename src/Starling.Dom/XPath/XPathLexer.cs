@@ -301,48 +301,8 @@ internal static class XPathLexer
     internal static string? ReadNCName(string text, ref int i)
     {
         int start = i;
-        if (i >= text.Length || !IsNameStart(text, i, out int width))
-        {
-            return null;
-        }
-
-        i += width;
-        while (i < text.Length && IsNameChar(text, i, out width))
-        {
-            i += width;
-        }
-
-        return text[start..i];
-    }
-
-    // XML 1.0 (Fifth Edition) NameStartChar and NameChar, without ':'.
-    internal static bool IsNameStart(string text, int i, out int width)
-    {
-        width = 1;
-        char c = text[i];
-        if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
-        {
-            width = 2;
-            int code = char.ConvertToUtf32(c, text[i + 1]);
-            return code is >= 0x10000 and <= 0xEFFFF;
-        }
-
-        return c is (>= 'A' and <= 'Z') or '_' or (>= 'a' and <= 'z')
-            or (>= 'À' and <= 'Ö') or (>= 'Ø' and <= 'ö') or (>= 'ø' and <= '˿')
-            or (>= 'Ͱ' and <= 'ͽ') or (>= 'Ϳ' and <= '῿') or (>= '‌' and <= '‍')
-            or (>= '⁰' and <= '↏') or (>= 'Ⰰ' and <= '⿯') or (>= '、' and <= '퟿')
-            or (>= '豈' and <= '﷏') or (>= 'ﷰ' and <= '�');
-    }
-
-    internal static bool IsNameChar(string text, int i, out int width)
-    {
-        if (IsNameStart(text, i, out width))
-        {
-            return true;
-        }
-
-        char c = text[i];
-        return c is '-' or '.' or (>= '0' and <= '9') or '·' or (>= '̀' and <= 'ͯ') or (>= '‿' and <= '⁀');
+        i = XmlTokens.NameEnd(text, start, allowColon: false);
+        return start == i ? null : text[start..i];
     }
 
     internal static bool IsWhitespace(char c) => c is ' ' or '\t' or '\r' or '\n';

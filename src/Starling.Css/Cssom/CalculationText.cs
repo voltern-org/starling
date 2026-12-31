@@ -37,7 +37,7 @@ internal static class CalculationText
             if (values[i] is CssFunction function)
             {
                 var name = function.Name.ToLowerInvariant();
-                if (CssValueParser.IsMathFunction(name) || ContainsMathArguments(name) && HasCalculation(function.Values))
+                if (AnchorQueries.IsQuery(name) || CssValueParser.IsMathFunction(name) || ContainsMathArguments(name) && HasCalculation(function.Values))
                 {
                     return true;
                 }
@@ -87,6 +87,11 @@ internal static class CalculationText
             }
 
             var name = function.Name.ToLowerInvariant();
+            if (AnchorQueries.IsQuery(name))
+            {
+                text.Append(AnchorQueries.Parse(function));
+                continue;
+            }
             if (!CssValueParser.IsMathFunction(name))
             {
                 if (!ContainsMathArguments(name) && name is not ("url" or "src" or "type"))
@@ -124,7 +129,7 @@ internal static class CalculationText
 
     internal static void AppendCalculation(StringBuilder text, CalcNode calculation, bool explicitCalculation = false)
     {
-        if (calculation is CalcFunction inner && (!explicitCalculation || TreeCounting.IsTreeCounting(inner.Name)))
+        if (calculation is CalcAnchor || calculation is CalcFunction inner && (!explicitCalculation || TreeCounting.IsTreeCounting(inner.Name)))
         {
             Append(text, calculation, nested: false);
             return;
@@ -138,6 +143,9 @@ internal static class CalculationText
     {
         switch (node)
         {
+            case CalcAnchor anchor:
+                text.Append(anchor.Query);
+                break;
             case CalcColorChannel channel:
                 text.Append(channel.Name);
                 break;

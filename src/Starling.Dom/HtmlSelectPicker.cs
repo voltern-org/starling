@@ -57,7 +57,7 @@ public static class HtmlSelectPicker
             return;
         }
 
-        var highlighted = HtmlFormControls.SelectedOptions(select) is [var selected, ..] ? selected : Step(select, null, 1);
+        var highlighted = HtmlFormControls.FirstSelectedOption(select) ?? Step(select, null, 1);
         var rows = Rows(select);
         Set(select.OwnerDocument!, new SelectPicker.Open(select, highlighted, highlighted is null ? 0 : IndexOf(rows, highlighted)));
     }
@@ -124,36 +124,11 @@ public static class HtmlSelectPicker
     }
 
     /// <summary>The picker's rows in tree order: each option of <paramref name="select"/>'s list, and each optgroup
-    /// child, whose label heads its options.</summary>
+    /// in the list, whose label heads its options.</summary>
     public static IReadOnlyList<Element> Rows(Element select)
     {
         ArgumentNullException.ThrowIfNull(select);
-        var rows = new List<Element>();
-        foreach (var child in select.Children)
-        {
-            if (child.Namespace != Element.HtmlNamespace)
-            {
-                continue;
-            }
-
-            if (child.LocalName == "option")
-            {
-                rows.Add(child);
-            }
-            else if (child.LocalName == "optgroup")
-            {
-                rows.Add(child);
-                foreach (var grandchild in child.Children)
-                {
-                    if (grandchild is { LocalName: "option", Namespace: Element.HtmlNamespace })
-                    {
-                        rows.Add(grandchild);
-                    }
-                }
-            }
-        }
-
-        return rows;
+        return HtmlFormControls.Options(select, includeGroups: true);
     }
 
     /// <summary>The enabled option <paramref name="steps"/> enabled options after <paramref name="from"/> in

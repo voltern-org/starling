@@ -546,7 +546,8 @@ public sealed partial class StarlingHttpClient
                 return !navigation ? "A script cannot make a navigation request."
                     : Current.IsHttp || Current.IsHttps || Current.IsBlob ? null
                     : Current.IsData && (request.Trigger is RequestTrigger.Host or RequestTrigger.HostWithoutActivation
-                        || request.Metadata.Destination is Csp.RequestDestination.IFrame or Csp.RequestDestination.Frame) ? null
+                        || request.Metadata.Destination is Csp.RequestDestination.IFrame or Csp.RequestDestination.Frame
+                            or Csp.RequestDestination.Object) ? null
                     : $"The scheme '{Current.Scheme}' cannot be navigated to.";
             }
 

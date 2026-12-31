@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
+using Starling.Codecs;
+using Starling.Common.Text;
 using Starling.Css.Cssom;
 using Starling.Css.FontLoading;
 using Starling.Css.Media;
@@ -21,9 +23,8 @@ namespace Starling.Engine;
 /// HTML §4.2.4 "fetch and process the linked resource" for the
 /// <c>&lt;link&gt;</c> types that fire <c>load</c> and <c>error</c> while a page
 /// runs script: "stylesheet", "preload" (§4.6.7.15) and "modulepreload" (§4.6.8). A link
-/// is processed when it becomes connected or its <c>href</c>, <c>rel</c> or
-/// <c>disabled</c> changes. Parser links get their event the
-/// same way; their fetch is often already cached.
+/// is processed when it becomes connected or the relevant attributes change.
+/// Parser links get their event the same way.
 /// </summary>
 /// <remarks>
 /// The DOM hooks only queue requests. The engine's pump completes them, so
@@ -37,7 +38,7 @@ internal sealed class LinkResourceLoader
     /// <c>load</c>, false for <c>error</c>. <see cref="Cancel"/>, when set,
     /// aborts the fetch once the request is replaced or its link leaves the
     /// document.</summary>
-    private sealed record Request(Element Link, Task Fetch, Func<bool> Complete, CancellationTokenSource? Cancel);
+    private sealed record Request(Element Link, Task Fetch, Func<bool> Complete, CancellationTokenSource? Cancel, bool DelaysLoad = false);
 
     /// <summary>The imports a sheet gained after it loaded, from an inserted
     /// <c>&lt;style&gt;</c>, new text or <c>insertRule</c>. <see cref="Cancel"/>
@@ -81,6 +82,7 @@ internal sealed class LinkResourceLoader
     // The current request of each link. A request it replaced completes
     // without an effect or an event (HTML §4.6.8 "process the linked resource" step 2).
     private readonly Dictionary<Element, Request> _current = new(ReferenceEqualityComparer.Instance);
+    private readonly ConditionalWeakTable<Element, object> _deferredPreloads = new();
     // Guarded by _pending.
     private readonly List<ImportLoad> _imports = [];
     // The import rules already loaded or loading. Touched on the script thread only.
@@ -114,14 +116,14 @@ internal sealed class LinkResourceLoader
         var rel = HtmlLinkElements.Rel(link);
         if ((rel & Relationships.StyleSheet) != 0 || (rel & (Relationships.Preload | Relationships.ModulePreload)) == 0
             || link.GetAttribute("href") is not { Length: > 0 } href
-            || link.OwnerDocument?.ResolveUrl(href) is not { } url)
+            || link.OwnerDocument?.ResolveUrl(href) is not { } url || !MatchesMedia(link))
         {
             return;
         }
 
         if ((rel & Relationships.Preload) != 0)
         {
-            if (string.Equals(link.GetAttribute("as"), "script", StringComparison.OrdinalIgnoreCase))
+            if (DestinationOf(link) == Preload.Script)
             {
                 (scripts.ParserPreloads ??= [])[link] = FetchScriptPreload(link, url, scripts.FetchSourceAsync, scripts.Client, ct);
             }
@@ -161,7 +163,14 @@ internal sealed class LinkResourceLoader
 
     public void OnAttributeChanged(Element element, string name)
     {
-        if (element.LocalName == "link" && element.IsConnected && name is "href" or "rel" or "disabled")
+        if (element.LocalName != "link" || !element.IsConnected)
+        {
+            return;
+        }
+
+        if (name is "href" or "rel" or "disabled"
+            || name == "as" && (HtmlLinkElements.Rel(element) & (Relationships.Preload | Relationships.StyleSheet)) == Relationships.Preload
+            || name is "type" or "media" && _deferredPreloads.TryGetValue(element, out _))
         {
             Process(element);
         }
@@ -212,23 +221,34 @@ internal sealed class LinkResourceLoader
         return pending.WhenSettled();
     }
 
-    /// <summary>Waits for every queued fetch, then completes them in request
-    /// order. Returns false when nothing was queued. A cancelled wait drops the
-    /// fetches it took from the queue without completing them.</summary>
-    public async Task<bool> DrainAsync(CancellationToken ct)
+    /// <summary>Before load, wait only for sheets and imports. A snapshot
+    /// can still wait for preload events after load.</summary>
+    public async Task<bool> DrainAsync(CancellationToken ct, bool includePreloads)
     {
+        if (!includePreloads && CompleteFinished())
+        {
+            return true;
+        }
         StartImports();
         Request[] batch;
         ImportLoad[] imports;
         lock (_pending)
         {
-            if (_pending.Count == 0 && _imports.Count == 0)
+            if (_imports.Count == 0 && (includePreloads ? _pending.Count == 0 : !_pending.Exists(static r => r.DelaysLoad)))
             {
                 return FireStyleEvents();
             }
 
-            batch = [.. _pending];
-            _pending.Clear();
+            if (includePreloads)
+            {
+                batch = [.. _pending];
+                _pending.Clear();
+            }
+            else
+            {
+                batch = [.. _pending.Where(static r => r.DelaysLoad)];
+                _pending.RemoveAll(static r => r.DelaysLoad);
+            }
             imports = [.. _imports];
             _imports.Clear();
         }
@@ -310,7 +330,20 @@ internal sealed class LinkResourceLoader
         return pending.WhenSettled();
     }
 
-    /// <summary>True while a queued fetch has not completed. Each one delays the document's <c>load</c>.</summary>
+    /// <summary>Preloads can finish after the window's load event. Their consumers
+    /// decide independently whether to delay it.</summary>
+    public bool DelaysLoad
+    {
+        get
+        {
+            lock (_pending)
+            {
+                return _imports.Count > 0 || _pending.Exists(static r => r.DelaysLoad);
+            }
+        }
+    }
+
+    /// <summary>True while a queued fetch has not completed.</summary>
     public bool HasPendingFetches
     {
         get
@@ -324,7 +357,7 @@ internal sealed class LinkResourceLoader
 
     /// <summary>Completes the queued requests whose fetch has finished, without
     /// waiting. Returns true when one completed.</summary>
-    public bool CompleteFinished()
+    public bool CompleteFinished(bool includePreloads = true)
     {
         StartImports();
         List<Request>? done = null;
@@ -346,7 +379,7 @@ internal sealed class LinkResourceLoader
 
             for (var i = 0; i < _pending.Count;)
             {
-                if (_pending[i].Fetch.IsCompleted)
+                if ((includePreloads || _pending[i].DelaysLoad) && _pending[i].Fetch.IsCompleted)
                 {
                     (done ??= []).Add(_pending[i]);
                     _pending.RemoveAt(i);
@@ -445,6 +478,7 @@ internal sealed class LinkResourceLoader
         lock (_pending)
         {
             _current.Remove(link, out replaced);
+            _deferredPreloads.Remove(link);
             if (CreateRequest(link, parserPreload) is { } request)
             {
                 _current[link] = request;
@@ -511,7 +545,7 @@ internal sealed class LinkResourceLoader
                 }
 
                 return loaded is not null;
-            }, cancel);
+            }, cancel, DelaysLoad: true);
         }
 
         DocumentStyleSheets.SetLinkSheet(link, null, null, originClean: true);
@@ -521,7 +555,8 @@ internal sealed class LinkResourceLoader
             return CreatePreload(link, parserPreload);
         }
 
-        if (!link.IsConnected || (rel & Relationships.ModulePreload) == 0 || link.GetAttribute("href") is not { Length: > 0 } href)
+        if (!link.IsConnected || (rel & Relationships.ModulePreload) == 0
+            || link.GetAttribute("href") is not { Length: > 0 } href || !MatchesMedia(link))
         {
             return null;
         }
@@ -553,20 +588,84 @@ internal sealed class LinkResourceLoader
 
     // HTML §4.6.7.15: a preload with a valid destination fetches its resource.
     // Style sheets and scripts land in the caches their fetchers keep.
+    // HTML "link type preload" recognizes fewer as keywords than modulepreload.
+    private enum Preload { None, Fetch, Font, Image, Script, Style, Track }
+
+    private static Preload DestinationOf(Element link)
+    {
+        var name = link.GetAttribute("as").AsSpan();
+        var destination = ParseDestination(name);
+        if (destination is Preload.None or Preload.Fetch || link.GetAttribute("type") is not { Length: > 0 } type)
+        {
+            return destination;
+        }
+
+        if (MimeTypeRecord.Parse(type) is not { } mime || MatchType(mime) != destination
+            || destination == Preload.Image && !ImageTypes.IsSupported(mime.Essence))
+        {
+            return Preload.None;
+        }
+        return destination;
+    }
+
+    private static Preload ParseDestination(ReadOnlySpan<char> name)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (BloodNative.HtmlResourceType(name, mode: 3) is { } kind)
+        {
+            return (Preload)kind;
+        }
+#endif
+        return AsciiCase.EqualsIgnoreCase(name, "fetch") ? Preload.Fetch
+            : AsciiCase.EqualsIgnoreCase(name, "font") ? Preload.Font
+            : AsciiCase.EqualsIgnoreCase(name, "image") ? Preload.Image
+            : AsciiCase.EqualsIgnoreCase(name, "script") ? Preload.Script
+            : AsciiCase.EqualsIgnoreCase(name, "style") ? Preload.Style
+            : AsciiCase.EqualsIgnoreCase(name, "track") ? Preload.Track
+            : Preload.None;
+    }
+
+    private static Preload MatchType(MimeTypeRecord mime)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (BloodNative.HtmlResourceType(mime.Essence, mode: 4) is { } kind)
+        {
+            return (Preload)kind;
+        }
+#endif
+        return mime.Essence switch
+        {
+            "font/woff" or "font/woff2" or "font/ttf" or "font/otf" => Preload.Font,
+            "text/css" => Preload.Style,
+            "text/vtt" => Preload.Track,
+            _ when mime.Essence.StartsWith("image/", StringComparison.Ordinal) => Preload.Image,
+            _ when MimeSniffing.IsJavaScript(mime) => Preload.Script,
+            _ => Preload.None,
+        };
+    }
+
     private Request? CreatePreload(Element link, Task<ScriptSource?>? parserPreload)
     {
-        var asValue = link.GetAttribute("as");
-        if (asValue is null || !Destinations.Contains(asValue)
-            || link.GetAttribute("href") is not { Length: > 0 } href || link.OwnerDocument?.ResolveUrl(href) is not { } url)
+        var destination = DestinationOf(link);
+        if (destination == Preload.None || !MatchesMedia(link))
+        {
+            // A later matching type or media can start a previously skipped request.
+            _deferredPreloads.Add(link, link);
+            return null;
+        }
+        if (link.GetAttribute("href") is not { Length: > 0 } href || link.OwnerDocument?.ResolveUrl(href) is not { } url)
         {
             return null;
         }
 
-        var fetch = asValue.ToLowerInvariant() switch
+        var fetch = destination switch
         {
-            "style" => Succeeded(_stylesheets.FetchSheetAsync(url, SubresourceFetch.ModeOf(link), link, FetchToken)),
-            "script" => Succeeded(parserPreload ?? FetchScriptPreload(link, url, _fetchScript, _client, FetchToken)),
-            var destination => FetchPreloadAsync(url, destination, SubresourceFetch.ModeOf(link), link),
+            Preload.Style => Succeeded(_stylesheets.FetchSheetAsync(url, SubresourceFetch.ModeOf(link), link, FetchToken)),
+            Preload.Script => Succeeded(parserPreload ?? FetchScriptPreload(link, url, _fetchScript, _client, FetchToken)),
+            Preload.Image => FetchPreloadAsync(url, RequestDestination.Image, link),
+            Preload.Font => FetchPreloadAsync(url, RequestDestination.Font, link),
+            Preload.Track => FetchPreloadAsync(url, RequestDestination.Track, link),
+            _ => FetchPreloadAsync(url, RequestDestination.Empty, link),
         };
         return new Request(link, fetch, () => fetch.IsCompletedSuccessfully && fetch.Result, null);
 
@@ -574,35 +673,16 @@ internal sealed class LinkResourceLoader
             await fetch.ConfigureAwait(false) is not null;
     }
 
-    // [Fetch] the destination of a preload request is its "as" keyword.
-    private static RequestDestination PreloadDestination(string destination) => destination.ToLowerInvariant() switch
+    private async Task<bool> FetchPreloadAsync(StarlingUrl url, RequestDestination destination, Element link)
     {
-        "audio" => RequestDestination.Audio,
-        "embed" => RequestDestination.Embed,
-        "frame" => RequestDestination.Frame,
-        "iframe" => RequestDestination.IFrame,
-        "font" => RequestDestination.Font,
-        "image" => RequestDestination.Image,
-        "manifest" => RequestDestination.Manifest,
-        "object" => RequestDestination.Object,
-        "track" => RequestDestination.Track,
-        "video" => RequestDestination.Video,
-        "worker" => RequestDestination.Worker,
-        "sharedworker" => RequestDestination.SharedWorker,
-        _ => RequestDestination.Empty,
-    };
-
-    private async Task<bool> FetchPreloadAsync(StarlingUrl url, string destination, CorsSettings cors, Element link)
-    {
-        // HTML §2.5.4 "create a potential-CORS request": fonts and fetches are always CORS.
-        if (cors == CorsSettings.NoCors
-            && (destination.Equals("font", StringComparison.OrdinalIgnoreCase) || destination.Equals("fetch", StringComparison.OrdinalIgnoreCase)))
+        var cors = SubresourceFetch.ModeOf(link);
+        if (cors == CorsSettings.NoCors && destination is RequestDestination.Font or RequestDestination.Empty)
         {
             cors = CorsSettings.Anonymous;
         }
 
         var fetched = await GuardedFetch.FetchSubresourceAsync(() => _http, url, SubresourceFetch.ClientFor(_client, link), cors, "*/*",
-            SubresourceFetch.MetadataOf(link, PreloadDestination(destination)), RequestCache.Default, FetchToken).ConfigureAwait(false);
+            SubresourceFetch.MetadataOf(link, destination), RequestCache.Default, FetchToken).ConfigureAwait(false);
         return fetched.IsOk;
     }
 

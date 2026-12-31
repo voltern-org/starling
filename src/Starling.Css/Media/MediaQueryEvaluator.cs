@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Starling.Css.Values;
 
 namespace Starling.Css.Media;
@@ -287,7 +288,7 @@ public static class MediaQueryEvaluator
             return null;
         }
 
-        var rhs = ResolveValue(name, value, lengths);
+        var rhs = ResolveValue(name, value, ctx, lengths);
         if (double.IsNaN(rhs))
         {
             return null;
@@ -331,7 +332,7 @@ public static class MediaQueryEvaluator
         }
     }
 
-    private static double ResolveValue(string featureName, MediaFeatureValue value, CssResolutionContext lengths)
+    private static double ResolveValue(string featureName, MediaFeatureValue value, MediaContext ctx, CssResolutionContext lengths)
     {
         if (value is ContainerSizeExpression expression)
         {
@@ -349,7 +350,9 @@ public static class MediaQueryEvaluator
             return value switch
             {
                 MediaFeatureNumber { Value: 0 } => 0,
-                MediaFeatureDimension d when LengthUnit(d.Unit) is { } unit => CssCalcResolver.ToPx(d.Value, unit, lengths),
+                MediaFeatureDimension d when CssLengthUnitExtensions.TryParse(d.Unit, out var unit) =>
+                    CssCalcResolver.ToPx(d.Value, unit, unit.IsAbsolute() || !ReferenceEquals(lengths, CssResolutionContext.Default)
+                        ? lengths : ViewportLengths.GetValue(ctx, CreateViewportLengths)),
                 _ => double.NaN,
             };
         }
@@ -373,23 +376,21 @@ public static class MediaQueryEvaluator
         };
     }
 
-    private static CssLengthUnit? LengthUnit(string unit) => unit switch
+    private static readonly ConditionalWeakTable<MediaContext, CssResolutionContext> ViewportLengths = new();
+
+    // Media queries use initial font metrics. In the absence of an eligible
+    // container, container units fall back to the small viewport.
+    private static CssResolutionContext CreateViewportLengths(MediaContext ctx) => CssResolutionContext.Default with
     {
-        "px" => CssLengthUnit.Px,
-        "pt" => CssLengthUnit.Pt,
-        "pc" => CssLengthUnit.Pc,
-        "in" => CssLengthUnit.In,
-        "cm" => CssLengthUnit.Cm,
-        "mm" => CssLengthUnit.Mm,
-        "q" => CssLengthUnit.Q,
-        "em" => CssLengthUnit.Em,
-        "rem" => CssLengthUnit.Rem,
-        "ex" => CssLengthUnit.Ex,
-        "cap" => CssLengthUnit.Cap,
-        "ch" => CssLengthUnit.Ch,
-        "ic" => CssLengthUnit.Ic,
-        "lh" => CssLengthUnit.Lh,
-        "rlh" => CssLengthUnit.Rlh,
-        _ => null,
+        ViewportWidthPx = ctx.ViewportWidthPx,
+        ViewportHeightPx = ctx.ViewportHeightPx,
+        SmallViewportWidthPx = ctx.ViewportWidthPx,
+        SmallViewportHeightPx = ctx.ViewportHeightPx,
+        LargeViewportWidthPx = ctx.ViewportWidthPx,
+        LargeViewportHeightPx = ctx.ViewportHeightPx,
+        DynamicViewportWidthPx = ctx.ViewportWidthPx,
+        DynamicViewportHeightPx = ctx.ViewportHeightPx,
+        ContainerWidthPx = ctx.ViewportWidthPx,
+        ContainerHeightPx = ctx.ViewportHeightPx,
     };
 }

@@ -28,8 +28,9 @@
     { "interface": "HTMLDataListElement", "members": ["options"] },
     { "interface": "HTMLProgressElement", "members": ["value", "position", "labels"] },
     { "interface": "HTMLMeterElement", "members": ["labels"] },
-    { "interface": "HTMLObjectElement", "members": ["form", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity", "contentDocument", "contentWindow"] },
-    { "interface": "HTMLIFrameElement", "members": ["contentDocument", "contentWindow"] },
+    { "interface": "HTMLObjectElement", "members": ["form", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity", "contentDocument", "contentWindow", "getSVGDocument"] },
+    { "interface": "HTMLIFrameElement", "members": ["contentDocument", "contentWindow", "getSVGDocument"] },
+    { "interface": "HTMLEmbedElement", "members": ["getSVGDocument"] },
     { "interface": "HTMLFrameElement", "members": ["contentDocument", "contentWindow"] },
     { "interface": "HTMLTemplateElement", "members": ["content"] },
     { "interface": "HTMLStyleElement", "members": ["sheet", "disabled"] },
@@ -52,7 +53,8 @@
     "HTMLButtonElement.labels", "HTMLSelectElement.options", "HTMLSelectElement.add", "HTMLSelectElement.remove", "HTMLSelectElement.selectedOptions", "HTMLSelectElement.labels",
     "HTMLTextAreaElement.labels", "HTMLTextAreaElement.setRangeText", "HTMLOutputElement.labels", "HTMLFormElement.elements", "HTMLFormElement.requestSubmit", "HTMLFieldSetElement.elements",
     "HTMLDataListElement.options", "HTMLProgressElement.labels", "HTMLMeterElement.labels", "SubmitEvent.constructor",
-    "HTMLStyleElement.sheet", "HTMLStyleElement.disabled", "HTMLElement.accessKeyLabel", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument", "HTMLFrameElement.contentWindow", "HTMLFrameElement.contentDocument", "HTMLObjectElement.contentWindow", "HTMLObjectElement.contentDocument", "HTMLImageElement.decode"
+    "HTMLStyleElement.sheet", "HTMLStyleElement.disabled", "HTMLElement.accessKeyLabel", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument", "HTMLFrameElement.contentWindow", "HTMLFrameElement.contentDocument", "HTMLObjectElement.contentWindow", "HTMLObjectElement.contentDocument", "HTMLImageElement.decode",
+    "HTMLObjectElement.getSVGDocument", "HTMLIFrameElement.getSVGDocument", "HTMLEmbedElement.getSVGDocument"
   ],
   "rawArguments": ["Document.execCommand", "Element.insertAdjacentHTML"],
   "implementedAs": {

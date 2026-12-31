@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §4.10.5 and §4.10.22.2. The low five bits select a keyword in
+// HtmlInputTypes. The high bits specify the Enter key's default action.
+@export("starling_html_input_state")
+pub fn html_input_state(input: [u16]) -> i32 {
+    let field = 32i32
+    let through_button = 64i32
+    let activate = 128i32
+    let size = input.len()
+
+    if size == 3 {
+        if starling_ascii_keyword(input, "tel") { return 4 | field }
+        if starling_ascii_keyword(input, "url") { return 5 | field }
+    }
+    if size == 4 {
+        if starling_ascii_keyword(input, "date") { return 8 | through_button }
+        if starling_ascii_keyword(input, "week") { return 10 | through_button }
+        if starling_ascii_keyword(input, "time") { return 11 | through_button }
+        if starling_ascii_keyword(input, "file") { return 18 }
+    }
+    if size == 5 {
+        if starling_ascii_keyword(input, "email") { return 6 | field }
+        if starling_ascii_keyword(input, "month") { return 9 | through_button }
+        if starling_ascii_keyword(input, "range") { return 14 | through_button }
+        if starling_ascii_keyword(input, "color") { return 15 }
+        if starling_ascii_keyword(input, "radio") { return 17 | through_button }
+        if starling_ascii_keyword(input, "image") { return 20 | activate }
+        if starling_ascii_keyword(input, "reset") { return 21 | activate }
+    }
+    if size == 6 {
+        if starling_ascii_keyword(input, "hidden") { return 1 }
+        if starling_ascii_keyword(input, "search") { return 3 | field }
+        if starling_ascii_keyword(input, "number") { return 13 | field }
+        if starling_ascii_keyword(input, "submit") { return 19 | activate }
+        if starling_ascii_keyword(input, "button") { return 22 | activate }
+    }
+    if size == 8 {
+        if starling_ascii_keyword(input, "password") { return 7 | field }
+        if starling_ascii_keyword(input, "checkbox") { return 16 | through_button }
+    }
+    if size == 14 && starling_ascii_keyword(input, "datetime-local") {
+        return 12 | through_button
+    }
+    // Unknown, missing and explicit text states all have the same behavior.
+    2 | field
+}

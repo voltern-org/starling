@@ -114,10 +114,10 @@ internal static class PresentationalHints
         // §15.3.8 tables, §15.4.3 embedded content.
         Row("width", ["table", "col", "td", "th"], Source.Element, value => Dimension(value, allowZero: false) is { } width ? $"width: {width}" : null),
         Row("height", ["table", "tr", "td", "th"], Source.Element, value => Dimension(value, allowZero: false) is { } height ? $"height: {height}" : null),
-        Row("width", ["hr", .. s_embedded], Source.Element, value => Dimension(value, allowZero: true) is { } width ? $"width: {width}" : null),
-        Row("height", s_embedded, Source.Element, value => Dimension(value, allowZero: true) is { } height ? $"height: {height}" : null),
+        Row("width", ["hr", "input", .. s_embedded], Source.Element, value => Dimension(value, allowZero: true) is { } width ? $"width: {width}" : null),
+        Row("height", ["input", .. s_embedded], Source.Element, value => Dimension(value, allowZero: true) is { } height ? $"height: {height}" : null),
         // §15.4.3: both attributes also give the ratio, which a natural ratio overrides.
-        Row("width", ["img", "video"], Source.Element, AspectRatio) with { Partner = "height" },
+        Row("width", ["img", "input", "video"], Source.Element, AspectRatio) with { Partner = "height" },
         Row("hspace", s_embedded, Source.Element, value => Dimension(value, allowZero: true) is { } space ? $"margin-left: {space}; margin-right: {space}" : null),
         Row("vspace", s_embedded, Source.Element, value => Dimension(value, allowZero: true) is { } space ? $"margin-top: {space}; margin-bottom: {space}" : null),
         Row("rules", ["table"], Source.Element, value => value.ToLowerInvariant() is "none" or "groups" or "rows" or "cols" or "all"
@@ -199,6 +199,11 @@ internal static class PresentationalHints
     /// or the element and its descendants.</summary>
     public static (bool Self, bool Descendants) Reach(Element element, string attribute)
     {
+        if (attribute == "type" && element is { LocalName: "input", Namespace: Element.HtmlNamespace })
+        {
+            return (true, false);
+        }
+
         if (element.Namespace != Element.HtmlNamespace || !s_attributes.Contains(attribute))
         {
             return (false, false);
@@ -233,6 +238,11 @@ internal static class PresentationalHints
 
     private static string? ValueOf(Hint hint, Element? source)
     {
+        if (source is { LocalName: "input" } && hint.Attribute is "width" or "height" && !HtmlImageElements.IsImageButton(source))
+        {
+            return null;
+        }
+
         if (source is not null && hint.ReadValue is { } read)
         {
             return read(source);

@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Text;
 using Starling.Common.Encoding;
+using Starling.Common.Text;
 using Starling.Url;
 
 namespace Starling.Net;
 
 public sealed class WebFormData
 {
+    private readonly TimeProvider _clock;
+
+    public WebFormData() : this(TimeProvider.System) { }
+
+    public WebFormData(TimeProvider clock) => _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+
     public abstract class Entry
     {
         private Entry(string name) => Name = name;
@@ -33,18 +40,26 @@ public sealed class WebFormData
     public void Append(Entry entry) => _entries.Add(entry);
 
     public void Append(string name, string value) => Append(new Entry.Text(name, value));
-    public void Append(string name, WebBlob value, string? filename) => Append(new Entry.Binary(name, value, filename));
+    public void Append(string name, WebBlob value, string? filename) => Append(FileEntry(name, value, filename));
 
     public void Set(string name, string value) => Set(new Entry.Text(name, value));
-    public void Set(string name, WebBlob value, string? filename) => Set(new Entry.Binary(name, value, filename));
+    public void Set(string name, WebBlob value, string? filename) => Set(FileEntry(name, value, filename));
 
-    public void Set(Entry entry)
+    // Allocate the File once so get(), getAll() and the iterators expose
+    // the same object. An explicit name always creates a copy.
+    private Entry.Binary FileEntry(string name, WebBlob value, string? filename)
     {
-        Delete(entry.Name);
-        Append(entry);
+        var file = value is WebFile original && filename is null ? original
+            : new WebFile(value.Bytes, value.Type, filename ?? "blob",
+                (value as WebFile)?.LastModified ?? _clock.GetUtcNow().ToUnixTimeMilliseconds());
+        return new Entry.Binary(name, file, null);
     }
 
-    public void Delete(string name)
+    public void Set(Entry entry) => ReplaceOrDelete(entry.Name, entry);
+
+    public void Delete(string name) => ReplaceOrDelete(name, null);
+
+    private void ReplaceOrDelete(string name, Entry? replacement)
     {
         var write = 0;
         for (var i = 0; i < _entries.Count; i++)
@@ -59,9 +74,18 @@ public sealed class WebFormData
 
                 write++;
             }
+            else if (replacement is not null)
+            {
+                _entries[write++] = replacement;
+                replacement = null;
+            }
         }
 
         _entries.RemoveRange(write, _entries.Count - write);
+        if (replacement is not null)
+        {
+            _entries.Add(replacement);
+        }
     }
 
     public bool Has(string name) => Get(name) is not null;
@@ -116,6 +140,13 @@ public sealed class WebFormData
         return body;
     }
 
+    private static string MultipartText(string value)
+#if STARLING_BLOOD_ENGINE
+        => HtmlLineEndings.Apply(value, HtmlLineEnding.Submission, Codecs.BloodNative.HtmlNewlines);
+#else
+        => HtmlLineEndings.Apply(value, HtmlLineEnding.Submission, null);
+#endif
+
     private int WriteMultipart(Span<byte> destination, ReadOnlySpan<char> boundary, string encoding)
     {
         var writer = new MultipartWriter(destination);
@@ -124,7 +155,7 @@ public sealed class WebFormData
             writer.Write("--"u8);
             writer.Write(boundary, Encoding.ASCII);
             writer.Write("\r\nContent-Disposition: form-data; name=\""u8);
-            writer.WriteEscaped(entry.Name, encoding);
+            writer.WriteEscaped(MultipartText(entry.Name), encoding);
             switch (entry)
             {
                 case Entry.Binary file:
@@ -137,13 +168,14 @@ public sealed class WebFormData
                     break;
                 case Entry.Text text:
                     writer.Write("\"\r\n\r\n"u8);
+                    var value = MultipartText(text.Value);
                     if (encoding == WhatwgEncodingLabels.Canonical.Utf8)
                     {
-                        writer.Write(text.Value, Encoding.UTF8);
+                        writer.Write(value, Encoding.UTF8);
                     }
                     else
                     {
-                        writer.Write(WhatwgEncoder.Encode(text.Value, encoding));
+                        writer.Write(WhatwgEncoder.Encode(value, encoding));
                     }
 
                     break;

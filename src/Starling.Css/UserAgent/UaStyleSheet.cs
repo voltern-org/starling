@@ -260,6 +260,12 @@ public static class UaStyleSheet
           text-align: center;
         }
         input[type="hidden"] { display: none; }
+        input[type="image" i] {
+          border: none;
+          padding: 0;
+          background-color: transparent;
+          cursor: pointer;
+        }
         /* Chrome: range and file controls have no padding or border, a range
            has a 2px margin, and a color well is a 50x27 border box. */
         input[type="range"], input[type="file"] {
@@ -313,8 +319,8 @@ public static class UaStyleSheet
         /* A drop-down select shows the label of its selected option, and the
            engine paints its picker. */
         select { padding: 1px 16px 1px 4px; }
-        option { display: none; }
-        select > option:first-child { display: inline; }
+        option { display: block; }
+        select selectedcontent > option:not(:checked) { display: none; }
 
         /* HTML §15.5.15 and Chrome: a list box shows its options and group
            labels as rows and scrolls them. The engine decides which selects
@@ -327,35 +333,17 @@ public static class UaStyleSheet
           user-select: none;
           vertical-align: text-bottom;
         }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option, select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup {
+        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup {
           display: block;
           line-height: normal;
+          font-weight: bolder;
         }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option {
-          padding: 0 2px 1px;
-          min-height: 1.2em;
-          white-space: nowrap;
-        }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup { font-weight: bolder; }
         select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup::before {
           content: attr(label);
           display: block;
           padding: 0 2px 1px;
           min-height: 1.2em;
         }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) optgroup > option {
-          padding-inline-start: 20px;
-          font-weight: normal;
-        }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option:checked {
-          background-color: rgb(200, 200, 200);
-          color: black;
-        }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])):focus option:checked {
-          background-color: rgb(30, 144, 255);
-          color: white;
-        }
-        select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option:disabled { color: rgb(109, 109, 109); }
 
         /* Muted disabled state. We don't track focus/active/checked yet, but
            the :disabled selector matches the HTML attribute today. */
@@ -367,6 +355,43 @@ public static class UaStyleSheet
         """;
 
     public static StyleSheet Parse() => CssParser.ParseStyleSheet(Source, StyleOrigin.UserAgent);
+
+    // These rules only apply to members of the option list. In particular, copies
+    // in selectedcontent inherit the button's colors even when they are disabled.
+    internal static StyleSheet ParseListOption() => CssParser.ParseStyleSheet("""
+        option {
+          line-height: normal;
+          padding: 0 2px 1px;
+          min-height: 1.2em;
+          white-space: nowrap;
+        }
+        optgroup option {
+          padding-inline-start: 20px;
+          font-weight: normal;
+        }
+        option:checked { background-color: rgb(200, 200, 200); color: black; }
+        select:focus option:checked { background-color: rgb(30, 144, 255); color: white; }
+        option:disabled { color: rgb(109, 109, 109); }
+        """, StyleOrigin.UserAgent);
+
+    internal static StyleSheet ParseBaseOption() => CssParser.ParseStyleSheet("""
+        option {
+          display: flex;
+          align-items: center;
+          gap: 0.5em;
+          min-inline-size: 24px;
+          min-block-size: max(24px, 1lh);
+          padding-inline: 0.5em;
+          padding-block-end: 0;
+          white-space: nowrap;
+        }
+        optgroup option { font-weight: normal; }
+        option:enabled:hover { background-color: color-mix(in srgb, currentColor 10%, transparent); }
+        option:enabled:active { background-color: color-mix(in srgb, currentColor 20%, transparent); }
+        option:disabled { color: color-mix(in srgb, currentColor 50%, transparent); }
+        option::checkmark { content: '\2713' / ''; }
+        option:not(:checked)::checkmark { visibility: hidden; }
+        """, StyleOrigin.UserAgent);
 
     internal static StyleSheet ParseQuirks() => CssParser.ParseStyleSheet("""
         @namespace "http://www.w3.org/1999/xhtml";

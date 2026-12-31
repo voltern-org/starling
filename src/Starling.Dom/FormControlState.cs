@@ -8,6 +8,8 @@ internal abstract class FormFileList
     public abstract IEnumerable<FormFile> Files { get; }
 }
 
+internal sealed record SubmissionData(Element Submitter, bool FromSubmitMethod, string Encoding, IReadOnlyList<FormDataEntry> Entries);
+
 /// <summary>
 /// HTML form control state that lives outside content attributes. A null checkedness or
 /// selectedness means the control still follows its content attribute.
@@ -17,6 +19,8 @@ internal sealed class FormControlState
     public OpaqueRange.Tracker? ValueRanges { get; set; }
 
     public FormFileList? SelectedFiles { get; set; }
+
+    public (int X, int Y) ImageCoordinates { get; set; }
 
     /// <summary>The checkedness of an input once script or the user changed it. Setting it
     /// sets the dirty checkedness flag.</summary>
@@ -51,6 +55,11 @@ internal sealed class FormControlState
     /// <summary>A form's constructing entry list flag, set while its formdata
     /// event dispatches.</summary>
     public bool ConstructingEntryList { get; set; }
+
+    public bool FiringSubmissionEvents { get; set; }
+
+    // Available to the navigation handler only during the corresponding submission.
+    public SubmissionData? Submission { get; set; }
 
     /// <summary>The output element's default value override, set once script assigned its value.</summary>
     public string? OutputDefaultOverride { get; set; }

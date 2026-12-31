@@ -137,7 +137,7 @@ public static class CssValueParser
 
     private static CssValue ParseDimension(double value, string unit)
     {
-        if (Enum.TryParse<CssLengthUnit>(unit, ignoreCase: true, out var lengthUnit))
+        if (CssLengthUnitExtensions.TryParse(unit, out var lengthUnit))
         {
             return new CssLength(value, lengthUnit);
         }
@@ -165,6 +165,13 @@ public static class CssValueParser
         if (name is "var" or "env" or "attr")
         {
             return ParseSubstitution(name, new ComponentValues(function.Values));
+        }
+
+        if (name is "anchor" or "anchor-size")
+        {
+            return ContainsSubstitutionFunction(function.Values)
+                ? new CssUnsubstitutedMath(function)
+                : AnchorQueries.Parse(function);
         }
 
         if (name == "calc-size")

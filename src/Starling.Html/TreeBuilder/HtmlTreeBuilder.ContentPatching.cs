@@ -144,52 +144,106 @@ public sealed partial class HtmlTreeBuilder
     /// <c>name</c> attribute is <paramref name="name"/>. A <c>marker</c> is
     /// its own end. A <c>start</c> without a matching <c>end</c> sibling has a
     /// null end.</summary>
-    private static (ProcessingInstruction Start, ProcessingInstruction? End)? FindMarkers(Node scope, string name)
+    private (ProcessingInstruction Start, ProcessingInstruction? End)? FindMarkers(Node scope, string name)
     {
-        foreach (var descendant in scope.Descendants())
+        var document = scope.OwnerDocument;
+        if (_patchIndex is null || document is null || !_patchIndex.IsCurrent(scope, document))
         {
-            if (descendant is not ProcessingInstruction instruction || instruction.GetAttribute("name") != name)
-            {
-                continue;
-            }
+            _patchIndex = new PatchIndex(scope, document);
+        }
+        var instruction = _patchIndex.First(name);
+        if (instruction is null)
+        {
+            return null;
+        }
+        if (instruction.Target == "marker")
+        {
+            return (instruction, instruction);
+        }
 
-            if (instruction.Target == "marker")
+        var depth = 0;
+        for (var sibling = instruction.NextSibling; sibling is not null; sibling = sibling.NextSibling)
+        {
+            if (sibling is ProcessingInstruction other)
             {
-                return (instruction, instruction);
+                var next = PatchMarker(other.Target, depth);
+                if (next == 1)
+                {
+                    return (instruction, other);
+                }
+                depth = next - 2;
             }
+        }
+        return (instruction, null);
+    }
 
-            if (instruction.Target != "start")
-            {
-                continue;
-            }
+    // Patches often arrive in reverse order, after all placeholders.
+    // Keep only the latest scope and discard consumed entries on lookup.
+    private PatchIndex? _patchIndex;
 
-            var nestingLevel = 0;
-            for (var sibling = instruction.NextSibling; sibling is not null; sibling = sibling.NextSibling)
+    private sealed class PatchIndex
+    {
+        private readonly Node _scope;
+        private readonly Document? _document;
+        private readonly int _version;
+        private readonly Dictionary<string, Queue<ProcessingInstruction>> _byName = new(StringComparer.Ordinal);
+
+        internal PatchIndex(Node scope, Document? document)
+        {
+            _scope = scope;
+            _document = document;
+            _version = document?.ProcessingInstructionVersion ?? 0;
+            foreach (var node in scope.Descendants())
             {
-                if (sibling is not ProcessingInstruction other)
+                if (node is not ProcessingInstruction instruction || instruction.GetAttribute("name") is not { Length: > 0 } name
+                    || PatchMarker(instruction.Target, -1) == 1)
                 {
                     continue;
                 }
-
-                if (other.Target == "start")
+                if (!_byName.TryGetValue(name, out var matches))
                 {
-                    nestingLevel++;
+                    matches = new Queue<ProcessingInstruction>(1);
+                    _byName.Add(name, matches);
                 }
-                else if (other.Target == "end")
-                {
-                    if (nestingLevel == 0)
-                    {
-                        return (instruction, other);
-                    }
-
-                    nestingLevel--;
-                }
+                matches.Enqueue(instruction);
             }
-
-            return (instruction, null);
         }
 
-        return null;
+        internal bool IsCurrent(Node scope, Document document)
+            => scope == _scope && document == _document && document.ProcessingInstructionVersion == _version;
+
+        internal ProcessingInstruction? First(string name)
+        {
+            if (_byName.TryGetValue(name, out var matches))
+            {
+                while (matches.TryPeek(out var instruction))
+                {
+                    if (_scope.Contains(instruction))
+                    {
+                        return instruction;
+                    }
+                    matches.Dequeue();
+                }
+            }
+            return null;
+        }
+    }
+
+    // A negative depth looks for a starting instruction. Once inside a
+    // range, 1 stops the scan and higher results carry the depth plus two.
+    private static int PatchMarker(string target, int depth)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.HtmlPatchMarker(target, depth) is > 0 and var result)
+        {
+            return result;
+        }
+#endif
+        if (depth < 0)
+        {
+            return target switch { "marker" => 3, "start" => 2, _ => 1 };
+        }
+        return depth + (target switch { "start" => 3, "end" => 1, _ => 2 });
     }
 
     /// <summary>§13.2.4.2 "resolve a parser context namespace" for an element

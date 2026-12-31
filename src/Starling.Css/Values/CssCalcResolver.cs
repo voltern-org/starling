@@ -177,6 +177,10 @@ public static class CssCalcResolver
                 return matches(len.Unit);
             case CssCalc calc:
                 return UsesUnit(calc.Expression, matches);
+            case CssAnchor anchor:
+                return UsesUnit(anchor.Side, matches) || anchor.Fallback is { } fallback && UsesUnit(fallback, matches);
+            case CssAnchorSize sizeQuery:
+                return sizeQuery.Fallback is { } sizeFallback && UsesUnit(sizeFallback, matches);
             case CssCalcSize size:
                 return UsesUnit(size.Basis, matches) || UsesUnit(size.Calculation, matches);
             case CssCalculatedColor { Color: var color }:
@@ -260,6 +264,8 @@ public static class CssCalcResolver
         {
             case CalcLength l:
                 return matches(l.Unit);
+            case CalcAnchor query:
+                return UsesUnit(query.Query, matches);
             case CalcNegate n:
                 return UsesUnit(n.Operand, matches);
             case CalcBinary b:
@@ -521,14 +527,20 @@ public static class CssCalcResolver
             CssLengthUnit.Vb => value * ctx.ViewportBlockPx / 100.0,
             CssLengthUnit.Svw => value * ctx.SmallViewportWidthPx / 100.0,
             CssLengthUnit.Svh => value * ctx.SmallViewportHeightPx / 100.0,
+            CssLengthUnit.Svi => value * (ctx.WritingMode.IsHorizontal() ? ctx.SmallViewportWidthPx : ctx.SmallViewportHeightPx) / 100.0,
+            CssLengthUnit.Svb => value * (ctx.WritingMode.IsHorizontal() ? ctx.SmallViewportHeightPx : ctx.SmallViewportWidthPx) / 100.0,
             CssLengthUnit.Svmin => value * Math.Min(ctx.SmallViewportWidthPx, ctx.SmallViewportHeightPx) / 100.0,
             CssLengthUnit.Svmax => value * Math.Max(ctx.SmallViewportWidthPx, ctx.SmallViewportHeightPx) / 100.0,
             CssLengthUnit.Lvw => value * ctx.LargeViewportWidthPx / 100.0,
             CssLengthUnit.Lvh => value * ctx.LargeViewportHeightPx / 100.0,
+            CssLengthUnit.Lvi => value * (ctx.WritingMode.IsHorizontal() ? ctx.LargeViewportWidthPx : ctx.LargeViewportHeightPx) / 100.0,
+            CssLengthUnit.Lvb => value * (ctx.WritingMode.IsHorizontal() ? ctx.LargeViewportHeightPx : ctx.LargeViewportWidthPx) / 100.0,
             CssLengthUnit.Lvmin => value * Math.Min(ctx.LargeViewportWidthPx, ctx.LargeViewportHeightPx) / 100.0,
             CssLengthUnit.Lvmax => value * Math.Max(ctx.LargeViewportWidthPx, ctx.LargeViewportHeightPx) / 100.0,
             CssLengthUnit.Dvw => value * ctx.DynamicViewportWidthPx / 100.0,
             CssLengthUnit.Dvh => value * ctx.DynamicViewportHeightPx / 100.0,
+            CssLengthUnit.Dvi => value * (ctx.WritingMode.IsHorizontal() ? ctx.DynamicViewportWidthPx : ctx.DynamicViewportHeightPx) / 100.0,
+            CssLengthUnit.Dvb => value * (ctx.WritingMode.IsHorizontal() ? ctx.DynamicViewportHeightPx : ctx.DynamicViewportWidthPx) / 100.0,
             CssLengthUnit.Dvmin => value * Math.Min(ctx.DynamicViewportWidthPx, ctx.DynamicViewportHeightPx) / 100.0,
             CssLengthUnit.Dvmax => value * Math.Max(ctx.DynamicViewportWidthPx, ctx.DynamicViewportHeightPx) / 100.0,
             CssLengthUnit.Cqw => value * ctx.ContainerWidthPx / 100.0,

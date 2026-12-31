@@ -415,11 +415,17 @@ public static class ReflectedAttributes
     /// <summary>HTML §2.3.4.1 rules for parsing integers. Null on a parse error.</summary>
     public static double? ParseInteger(string? input)
     {
-        if (input is null)
+        if (string.IsNullOrEmpty(input))
         {
             return null;
         }
 
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.TryHtmlInteger(input, out var parsed) is { } valid)
+        {
+            return valid ? parsed : null;
+        }
+#endif
         int i = SkipWhitespace(input);
         bool negative = false;
         if (i < input.Length && (input[i] == '-' || input[i] == '+'))

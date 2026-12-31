@@ -306,13 +306,14 @@ public sealed class PermissionsPolicy
             return false;
         }
 
-        return _declared.AllowlistFor(feature) is { } allowlist ? allowlist.Matches(origin) : origin == Origin;
+        return _declared.AllowlistFor(feature) is { } allowlist
+            ? allowlist.Matches(origin)
+            : PolicyControlledFeatures.DefaultsToAll(feature) || origin == Origin;
     }
 
     /// <summary>§7.2 <c>getAllowlistForFeature()</c> for <see cref="Origin"/>: empty when the
     /// feature is not allowed, <c>*</c>, or the origins and source expressions of the
-    /// allowlist. Without a declared allowlist, the default allowlist <c>'self'</c> gives
-    /// <see cref="Origin"/>.</summary>
+    /// allowlist. Without a declaration, the feature's default allowlist applies.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="feature"/> is not supported.</exception>
     public ImmutableArray<string> AllowlistFor(PolicyControlledFeature feature)
     {
@@ -324,7 +325,7 @@ public sealed class PermissionsPolicy
         switch (_declared.AllowlistFor(feature))
         {
             case null:
-                return [Origin.Serialize()];
+                return [PolicyControlledFeatures.DefaultsToAll(feature) ? "*" : Origin.Serialize()];
             case PermissionsAllowlist.Listed listed:
                 var result = ImmutableArray.CreateBuilder<string>();
                 if (listed.SelfOrigin is { } self)
@@ -370,12 +371,11 @@ public sealed class PermissionsPolicy
             return allowlist.Matches(origin);
         }
 
-        // Every supported feature has the default allowlist 'self'.
-        return origin == parent.Origin;
+        return PolicyControlledFeatures.DefaultsToAll(feature) || origin == parent.Origin;
     }
 
     private static uint Bit(PolicyControlledFeature feature) =>
-        feature is > PolicyControlledFeature.Unknown and <= PolicyControlledFeature.FocusWithoutUserActivation
+        feature is > PolicyControlledFeature.Unknown and <= PolicyControlledFeature.SyncXhr
             ? 1u << (int)feature
             : throw new ArgumentOutOfRangeException(nameof(feature), feature, "The feature is not supported.");
 }

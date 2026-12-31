@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
+using Starling.Common.Text;
 
 namespace Starling.Dom;
 
@@ -169,6 +170,16 @@ public static class HtmlDocumentMembers
 
         return null;
     }
+
+    internal static string NormalizePlainText(string value)
+        => NormalizeLineEndings(value, HtmlLineEnding.PlainText);
+
+    internal static string NormalizeLineEndings(string value, HtmlLineEnding mode)
+#if STARLING_BLOOD_ENGINE
+        => HtmlLineEndings.Apply(value, mode, Codecs.BloodNative.HtmlNewlines);
+#else
+        => HtmlLineEndings.Apply(value, mode, null);
+#endif
 
     /// <summary>Infra "strip and collapse ASCII whitespace": remove leading and
     /// trailing ASCII whitespace and replace any internal run of ASCII whitespace

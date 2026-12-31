@@ -53,7 +53,7 @@ internal sealed record CustomPropertyRegistration(
             switch (value)
             {
                 case CssTokenValue { Token: { Type: CssTokenType.Dimension } token }
-                    when Enum.TryParse<CssLengthUnit>(token.Unit, ignoreCase: true, out var unit) && !unit.IsAbsolute():
+                    when CssLengthUnitExtensions.TryParse(token.Unit, out var unit) && !unit.IsAbsolute():
                     return false;
                 case CssFunction function when CssValueParser.IsSubstitutionFunction(function.Name) || TreeCounting.IsTreeCounting(function.Name)
                     || function.Name.Equals("random", StringComparison.OrdinalIgnoreCase):

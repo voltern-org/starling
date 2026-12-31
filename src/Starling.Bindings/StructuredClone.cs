@@ -113,6 +113,10 @@ internal static class StructuredClone
                 JsDataView { IsOutOfBounds: false } d => new Value.DataView((Value.Buffer)Visit(JsValue.Object(d.Buffer)), d.ByteOffset, d.ViewByteLength),
                 IdlInterfaces.PlatformObject { Implementation: Net.WebFile f } => new Value.File(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified),
                 IdlInterfaces.PlatformObject { Implementation: Net.WebBlob b } => new Value.Blob(b.Bytes.ToArray(), b.Type),
+                IdlInterfaces.PlatformObject { Implementation: Html.Canvas.ImageData d } =>
+                    new Value.ImageData(d.Width, d.Height, d.Format, (Value.TypedArray)Visit(CanvasBindings.DataArray(realm, d))),
+                IdlInterfaces.PlatformObject { Implementation: Html.Canvas.ImageBitmap b } =>
+                    new Value.ImageBitmap { Pixels = CanvasBindings.CopyBitmap(realm, b) },
                 IdlInterfaces.PlatformObject { Implementation: DomPointReadOnly p } => new Value.Point(p is DomPoint, p.X, p.Y, p.Z, p.W),
                 IdlInterfaces.PlatformObject { Implementation: DomRectReadOnly r } => new Value.Rect(r is DomRect, r.X, r.Y, r.Width, r.Height),
                 IdlInterfaces.PlatformObject { Implementation: DomQuad q } => new Value.Quad(QuadPoint(q.P1), QuadPoint(q.P2), QuadPoint(q.P3), QuadPoint(q.P4)),
@@ -212,6 +216,9 @@ internal static class StructuredClone
                 Value.DataView d => new JsDataView(realm.DataViewPrototype, (JsArrayBuffer)Visit(d.Backing).AsObject, d.ByteOffset, d.ByteLength, false),
                 Value.Blob b => IdlInterfaces.Wrap(realm, new Net.WebBlob(b.Bytes.ToArray(), b.Type)).AsObject,
                 Value.File f => IdlInterfaces.Wrap(realm, new Net.WebFile(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified)).AsObject,
+                Value.ImageData d => CanvasBindings.RestoreImageData(realm, d, (JsTypedArray)Visit(d.Data).AsObject),
+                Value.ImageBitmap b => CanvasBindings.RestoreBitmap(realm, b),
+                Value.TransferredCanvas c => CanvasBindings.RestoreOffscreenCanvas(realm, c),
                 Value.Point or Value.Rect or Value.Quad or Value.Matrix => Geometry(value),
                 Value.TransferredPort p => ports[p.Index],
                 // Media Source Extensions §4.1: a handle reaches only a window or a dedicated worker of its agent cluster.

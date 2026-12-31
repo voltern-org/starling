@@ -50,6 +50,7 @@ public sealed partial class HtmlTreeBuilder
                     return; // stop parsing.
                 }
 
+                FinishContentPatch();
                 _openElements.PopUntilNamed("template");
                 _activeFormatting.ClearToLastMarker();
                 if (_templateInsertionModes.Count > 0)

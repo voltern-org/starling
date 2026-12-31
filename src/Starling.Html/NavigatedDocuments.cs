@@ -53,9 +53,17 @@ public static class NavigatedDocuments
                 {
                     // HTML §7.5.3: the parser starts in PLAINTEXT state after inserting a pre element.
                     var document = HtmlParser.Parse("<pre>", scriptingEnabled);
+                    document.Mode = QuirksMode.NoQuirks;
                     document.ContentType = text.ContentType;
                     document.CharacterSet = text.Body.EncodingName;
-                    document.Body!.FirstElementChild!.AppendChild(document.CreateTextNode(text.Body.Text));
+                    // The parser consumed the synthetic LF after <pre>. Preserve
+                    // the response's leading LF and normalize the input stream.
+                    if (text.Body.Text.Length != 0)
+                    {
+                        var contents = HtmlDocumentMembers.NormalizePlainText(text.Body.Text);
+                        document.Body!.FirstElementChild!.AppendChild(document.CreateTextNode(contents));
+                    }
+
                     return document;
                 }
 

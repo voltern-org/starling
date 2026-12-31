@@ -3,6 +3,8 @@ using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Starling.Common.Encoding;
+using Starling.Common.Text;
+using Starling.Url;
 
 namespace Starling.Dom;
 
@@ -242,7 +244,7 @@ public static partial class HtmlFormControls
     }
 
     public static string NormalizeNewlines(string value) =>
-        value.Contains('\r', StringComparison.Ordinal) ? value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n') : value;
+        HtmlDocumentMembers.NormalizeLineEndings(value, HtmlLineEnding.LineFeed);
 
     /// <summary>The defaultValue of textarea and output.</summary>
     public static string DefaultValue(Element element) => element.LocalName switch
@@ -640,7 +642,7 @@ public static partial class HtmlFormControls
         }
     }
 
-    internal static void ChildrenChanged(Node parent, Node child, bool inserted, bool moving = false)
+    internal static void ChildrenChanged(Node parent, Node child, bool inserted, bool moving = false, bool replacingAll = false)
     {
         UpdateRadioGroups(parent, child, inserted);
         if (parent is Element { LocalName: "textarea", InputValue: null } textarea)
@@ -661,7 +663,17 @@ public static partial class HtmlFormControls
         if (CanHoldOptions(root) && ListOwner(parent as Element, out var inGroup) is { } select)
         {
             var options = ChangedOptions.Of(root, inGroup);
-            if (options.Count != 0)
+            if (replacingAll && parent == select)
+            {
+                // No surviving option can become the fallback. Selecting one
+                // on the way out would change its detached selectedness.
+                select.FormState.LastReset = null;
+                if (options.Selected != 0 || select.HasAttribute("multiple"))
+                {
+                    UpdateSelectedContent(select, SelectOperation.Queue);
+                }
+            }
+            else if (options.Count != 0)
             {
                 UpdateOptionList(select, root, options, inserted, moving: false);
             }
@@ -1212,17 +1224,22 @@ public static partial class HtmlFormControls
 
     private static readonly ConditionalWeakTable<Document, Func<Element, IReadOnlyList<FormDataEntry>, IReadOnlyList<FormDataEntry>>> FormDataHandlers = [];
 
+    // HTML §4.10.22.6. Entry-list observers see the original newlines.
+    // Only encodings which use name-value pairs normalize file names, too.
+    internal static (string Name, string Value) SubmissionPair(FormEntry entry)
+        => (HtmlDocumentMembers.NormalizeLineEndings(entry.Name, HtmlLineEnding.Submission),
+            HtmlDocumentMembers.NormalizeLineEndings(entry.Value, HtmlLineEnding.Submission));
+
     public static string UrlEncodedFormData(Element form)
     {
         var entries = ConstructEntryList(form) ?? [];
-        var parts = new List<string>(entries.Count);
+        using var builder = new UrlStringBuilder(stackalloc char[512]);
         foreach (var entry in entries)
         {
-            parts.Add(Uri.EscapeDataString(entry.Name).Replace("%20", "+", StringComparison.Ordinal)
-                + "="
-                + Uri.EscapeDataString(entry.Value).Replace("%20", "+", StringComparison.Ordinal));
+            var (name, value) = SubmissionPair(entry);
+            builder.AppendFormField(name, value);
         }
-        return string.Join("&", parts);
+        return builder.WrittenSpan.ToString();
     }
 
     /// <summary>The reset algorithm of a form (HTML §4.10.21.4), without the reset event.</summary>
@@ -1351,94 +1368,6 @@ public static partial class HtmlFormControls
         }
     }
 
-    private static void AppendEntries(List<FormDataEntry> entries, Element control, Element? submitter, string encoding)
-    {
-        if (IsActuallyDisabled(control) || HasDatalistAncestor(control))
-        {
-            return;
-        }
-
-        if (control.FormAssociated is { } face)
-        {
-            AppendFormAssociatedEntries(entries, control, face.SubmissionValue);
-            return;
-        }
-
-        var name = control.GetAttribute("name");
-        if (string.IsNullOrEmpty(name))
-        {
-            return;
-        }
-
-        switch (control.LocalName)
-        {
-            case "input":
-                var type = InputType(control);
-                if (type is "button" or "reset" or "image")
-                {
-                    return;
-                }
-
-                if (type == "file")
-                {
-                    var start = entries.Count;
-                    if (control.FormStateIfAny?.SelectedFiles is { } selected)
-                    {
-                        foreach (var file in selected.Files)
-                        {
-                            entries.Add(new FormDataEntry.File(name, file));
-                        }
-                    }
-
-                    if (entries.Count == start)
-                    {
-                        entries.Add(new FormDataEntry.File(name, FormFile.Empty));
-                    }
-
-                    return;
-                }
-
-                if (type == "submit" && !ReferenceEquals(control, submitter))
-                {
-                    return;
-                }
-
-                if (type is "checkbox" or "radio")
-                {
-                    if (!Checked(control))
-                    {
-                        return;
-                    }
-
-                    entries.Add(new FormDataEntry.Text(name, control.GetAttribute("value") ?? "on"));
-                    return;
-                }
-
-                var value = type == "hidden" && Ascii.EqualsIgnoreCase(name, "_charset_") ? encoding : Value(control);
-                entries.Add(new FormDataEntry.Text(name, value));
-                return;
-            case "textarea":
-                entries.Add(new FormDataEntry.Text(name, TextareaWrappedValue(control)));
-                return;
-            case "select":
-                foreach (var option in SelectedOptions(control))
-                {
-                    if (!IsOptionDisabled(option))
-                    {
-                        entries.Add(new FormDataEntry.Text(name, OptionValue(option)));
-                    }
-                }
-
-                return;
-            case "button":
-                if (InputType(control) == "submit" && ReferenceEquals(control, submitter))
-                {
-                    entries.Add(new FormDataEntry.Text(name, control.GetAttribute("value") ?? ""));
-                }
-
-                return;
-        }
-    }
 
     // HTML §4.13.7.4 the entry construction algorithm of a form-associated custom element.
     private static void AppendFormAssociatedEntries(List<FormDataEntry> entries, Element control, FormValue? value)
@@ -1566,11 +1495,13 @@ public static partial class HtmlFormControls
     // ---- select and option ------------------------------------------------------------------
 
     /// <summary>The select's list of options in tree order (HTML §4.10.7).</summary>
-    public static IReadOnlyList<Element> Options(Element select)
+    public static IReadOnlyList<Element> Options(Element select) => Options(select, includeGroups: false);
+
+    internal static IReadOnlyList<Element> Options(Element select, bool includeGroups)
     {
         var options = new List<Element>();
         var traversal = new OptionTraversal(select);
-        while (traversal.Next() is { } option)
+        while (traversal.Next(includeGroups) is { } option)
         {
             options.Add(option);
         }
@@ -1617,7 +1548,7 @@ public static partial class HtmlFormControls
         private Element? _next = includeRoot ? root : root.FirstElementChild;
         private Element? _group;
 
-        public Element? Next()
+        public Element? Next(bool includeGroups = false)
         {
             while (_next is { } element)
             {
@@ -1642,7 +1573,8 @@ public static partial class HtmlFormControls
                     _next = cursor.NextElementSibling;
                 }
 
-                if (element is { Namespace: Element.HtmlNamespace, LocalName: "option" })
+                if (element is { Namespace: Element.HtmlNamespace, LocalName: "option" }
+                    || (includeGroups && !skip && element is { Namespace: Element.HtmlNamespace, LocalName: "optgroup" }))
                 {
                     return element;
                 }
@@ -1931,18 +1863,22 @@ public static partial class HtmlFormControls
         select.NoteFormStateChanged();
     }
 
-    private static string SelectValue(Element select)
+    internal static Element? FirstSelectedOption(Element select)
     {
-        foreach (var option in Options(select))
+        var traversal = new OptionTraversal(select);
+        while (traversal.Next() is { } option)
         {
             if (OptionSelected(option))
             {
-                return OptionValue(option);
+                return option;
             }
         }
 
-        return string.Empty;
+        return null;
     }
+
+    private static string SelectValue(Element select)
+        => FirstSelectedOption(select) is { } option ? OptionValue(option) : string.Empty;
 
     private static void SelectOptionByValue(Element select, string value)
     {

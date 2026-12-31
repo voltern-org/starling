@@ -58,7 +58,7 @@ internal sealed partial class ImageFetcher
         _live = new LiveImages(this, document, context, sheets, honorLazy, workQueued);
         HtmlImageElements.Attach(document, _live.Schedule);
         _live.Media = new LiveMedia(this, document, workQueued);
-        foreach (var image in document.ElementsByTagName("img"))
+        foreach (var image in HtmlImageElements.SourcesIn(document))
         {
             HtmlImageElements.RequestUpdate(image);
         }
@@ -465,7 +465,8 @@ internal sealed partial class ImageFetcher
 
         // HTML §2.5.7 "will lazy load element steps": scripting is enabled here.
         private static bool IsLazy(Element image) =>
-            image.GetAttribute("loading") is { } loading && loading.Equals("lazy", StringComparison.OrdinalIgnoreCase);
+            !HtmlImageElements.IsImageButton(image) && image.GetAttribute("loading") is { } loading
+            && loading.Equals("lazy", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>Whether a box at <paramref name="top"/>..<paramref name="bottom"/>
         /// (document CSS pixels) is within the lazy-load margin of a viewport.</summary>
@@ -477,6 +478,13 @@ internal sealed partial class ImageFetcher
         // HTML §4.8.4.3.5 "select an image source".
         private ImageSourceSelection? SelectSource(Element image)
         {
+            if (HtmlImageElements.IsImageButton(image))
+            {
+                return image.GetAttributeNS(null, "src") is { Length: > 0 } url
+                    ? new ImageSourceSelection(url, 1)
+                    : null;
+            }
+
             if (image is Dom.Svg.SvgImageElement svg)
             {
                 var href = svg.Href.BaseVal;

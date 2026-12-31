@@ -90,6 +90,11 @@ public sealed partial class StyleEngine
                 {
                     merged.UnionWith(index.Dependencies);
                 }
+                if (_sheetIndexes.ContainsKey(s_userAgentSheet))
+                {
+                    merged.UnionWith(IndexFor(s_listOptionSheet, _loggerFactory).Dependencies);
+                    merged.UnionWith(IndexFor(s_baseOptionSheet, _loggerFactory).Dependencies);
+                }
 
                 _dependencies = merged;
             }
@@ -294,6 +299,8 @@ public sealed partial class StyleEngine
     // engines built for the same document hold the same sheets.
     private static readonly StyleSheet s_userAgentSheet = UaStyleSheet.Parse();
     private static readonly StyleSheet s_quirksSheet = UaStyleSheet.ParseQuirks();
+    private static readonly StyleSheet s_listOptionSheet = UaStyleSheet.ParseListOption();
+    private static readonly StyleSheet s_baseOptionSheet = UaStyleSheet.ParseBaseOption();
 
     /// <summary>Parses and indexes the shared user-agent rules. A host can do this
     /// while the first document is downloading.</summary>
@@ -302,6 +309,8 @@ public sealed partial class StyleEngine
         ArgumentNullException.ThrowIfNull(loggerFactory);
         IndexFor(s_userAgentSheet, loggerFactory);
         IndexFor(s_quirksSheet, loggerFactory);
+        IndexFor(s_listOptionSheet, loggerFactory);
+        IndexFor(s_baseOptionSheet, loggerFactory);
     }
 
     /// <summary>The state of an engine that, with the document, the
@@ -1897,6 +1906,16 @@ public sealed partial class StyleEngine
         if (retained is not null && !ReferenceEquals(retained, computed) && !retained.SameComputation(computed))
         {
             cache.NoteRestyled(element, retained, computed);
+            if (element is { Namespace: Element.HtmlNamespace, LocalName: "select" }
+                && HasBaseAppearance(retained) != HasBaseAppearance(computed))
+            {
+                // An optgroup can keep its style when its select changes appearance.
+                // Its options still need to match a different set of UA rules.
+                foreach (var option in HtmlFormControls.Options(element))
+                {
+                    cache.MarkDirty(option);
+                }
+            }
         }
         else if (retained is not null)
         {
@@ -2380,6 +2399,20 @@ public sealed partial class StyleEngine
                     OwnTreeContextRank,
                     selectorScratch,
                     selectorScratchSeen, sharing);
+                if (ReferenceEquals(sheet, s_userAgentSheet) && HtmlFormControls.SelectOf(element) is { } select
+                    && OptionStyleSheet(select, element, parentStyle, context, sharing) is { } optionSheet)
+                {
+                    GatherFromIndexedRules(
+                        IndexFor(optionSheet, _loggerFactory),
+                        sheet.Origin,
+                        element,
+                        treeContext,
+                        matched,
+                        _layerOrders[sheet.Origin],
+                        OwnTreeContextRank,
+                        selectorScratch,
+                        selectorScratchSeen, sharing);
+                }
                 if (ReferenceEquals(sheet, s_userAgentSheet) && element.OwnerDocument?.Mode == QuirksMode.Quirks)
                 {
                     GatherFromIndexedRules(
@@ -3512,6 +3545,20 @@ public sealed partial class StyleEngine
 
     private static string Combine(string? parent, string child)
         => string.IsNullOrEmpty(parent) ? child : parent + "." + child;
+
+    private static bool HasBaseAppearance(ComputedStyle style)
+        => style.Get(PropertyId.Appearance) is CssKeyword { Name: "base" or "base-select" };
+
+    private StyleSheet? OptionStyleSheet(
+        Element select, Element option, ComputedStyle? parent, SelectorMatchContext context, CascadeCache? cache)
+    {
+        var owner = context.PseudoElement is null && parent is not null && select == option.ParentElement
+            ? parent
+            : ComputeWithAncestors(select, context.ForOriginatingElement(), cache);
+        return HasBaseAppearance(owner)
+            ? s_baseOptionSheet
+            : HtmlFormControls.IsListBox(select) ? s_listOptionSheet : null;
+    }
 
     private void GatherFromIndexedRules(
         SheetIndex sheetIndex,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common.Canvas;
 using Starling.Common.Image;
+using Starling.Css.Values;
 using Starling.Dom;
 
 namespace Starling.Html.Canvas;
@@ -10,7 +11,7 @@ namespace Starling.Html.Canvas;
 public sealed class CanvasGradient
 {
     private readonly Func<IReadOnlyList<CanvasColorStop>, CanvasPaint> _paint;
-    private readonly List<CanvasColorStop> _stops = [];
+    private readonly List<(double Offset, CssColor Color)> _stops = [];
 
     private CanvasGradient(Func<IReadOnlyList<CanvasColorStop>, CanvasPaint> paint)
     {
@@ -44,7 +45,7 @@ public sealed class CanvasGradient
             throw DomException.Create("IndexSizeError", "The offset is outside the range 0 to 1.");
         }
 
-        if (!CanvasCssSyntax.TryParseColor(color, static () => CanvasColor.Black, out var parsed))
+        if (!CanvasCssSyntax.TryParsePaintColor(color, static () => CanvasColor.Black, out var parsed))
         {
             throw DomException.Create("SyntaxError", $"'{color}' is not a CSS color.");
         }
@@ -56,10 +57,21 @@ public sealed class CanvasGradient
             index--;
         }
 
-        _stops.Insert(index, new CanvasColorStop(offset, parsed));
+        _stops.Insert(index, (offset, parsed));
     }
 
-    internal CanvasPaint ToPaint() => _paint([.. _stops]);
+    // A gradient can be used in contexts with different backing color spaces.
+    internal CanvasPaint ToPaint(RgbPixelFormat format)
+    {
+        var stops = new CanvasColorStop[_stops.Count];
+        for (int i = 0; i < stops.Length; i++)
+        {
+            var (offset, color) = _stops[i];
+            stops[i] = new CanvasColorStop(offset, CanvasColors.Paint(color, format));
+        }
+
+        return _paint(stops);
+    }
 }
 
 /// <summary>HTML §4.12.5.1.8: an image repeated as a fill or stroke style.</summary>
@@ -108,22 +120,36 @@ public abstract record CanvasStyle
     {
     }
 
-    internal abstract CanvasPaint ToPaint();
+    internal abstract CanvasPaint ToPaint(RgbPixelFormat format);
 }
 
 public sealed record CanvasColorStyle(CanvasColor Color) : CanvasStyle
 {
-    internal override CanvasPaint ToPaint() => new CanvasSolidPaint(Color);
+    private readonly CssColor? _source;
+
+    internal CanvasColorStyle(CssColor source, RgbPixelFormat format)
+        : this(CanvasColors.Paint(source, format))
+    {
+        _source = source;
+    }
+
+    /// <summary>The style getter preserves the authored color space.</summary>
+    public string Serialized => _source is null ? CanvasCssSyntax.SerializeColor(Color)
+        : _source.IsColorFunction || _source.Space is not (ColorSpace.Srgb or ColorSpace.Hsl or ColorSpace.Hwb)
+            ? ColorSerializer.Serialize(_source)
+            : CanvasCssSyntax.SerializeColor(CanvasColors.Paint(_source, default));
+
+    internal override CanvasPaint ToPaint(RgbPixelFormat format) => new CanvasSolidPaint(Color);
 }
 
 public sealed record CanvasGradientStyle(CanvasGradient Gradient) : CanvasStyle
 {
-    internal override CanvasPaint ToPaint() => Gradient.ToPaint();
+    internal override CanvasPaint ToPaint(RgbPixelFormat format) => Gradient.ToPaint(format);
 }
 
 public sealed record CanvasPatternStyle(CanvasPattern Pattern) : CanvasStyle
 {
-    internal override CanvasPaint ToPaint() => Pattern.ToPaint();
+    internal override CanvasPaint ToPaint(RgbPixelFormat format) => Pattern.ToPaint();
 }
 
 /// <summary>HTML §4.12.5.1.10: the measurements of a text run, relative to

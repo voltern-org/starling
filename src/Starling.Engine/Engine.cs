@@ -2192,7 +2192,8 @@ public sealed partial class StarlingEngine
                 try
                 {
                     await WaitForFetchAsync(turns, s.Links.PendingParserStyles(styles), fetchToken).ConfigureAwait(false);
-                    s.Links.CompleteFinished();
+                    // The next parser script can still install preload listeners.
+                    s.Links.CompleteFinished(includePreloads: false);
                 }
                 catch (OperationCanceledException) when (stopped.IsCancellationRequested && !ct.IsCancellationRequested)
                 {
@@ -2487,7 +2488,7 @@ public sealed partial class StarlingEngine
                 s.Links.CompleteFinished();
             }
 
-            if (!s.Session.HasPendingLoadDelayingWork && !s.Images.HasPendingWork && !s.Links.HasPendingFetches)
+            if (!s.Session.HasPendingLoadDelayingWork && !s.Images.HasPendingWork && !s.Links.DelaysLoad)
             {
                 // HTML delays load for each child navigable's document. A frame document can commit after the
                 // page's own resource pass, so its style sheets, fonts and images start only here.
@@ -2707,7 +2708,7 @@ public sealed partial class StarlingEngine
             // dynamic scripts do: a chunk loader's watchdog timer must not win
             // against the network. Without awaitLinks only the loads that
             // already finished complete, and the rest stay in the background.
-            if (awaitLinks ? await s.Links.DrainAsync(ct).ConfigureAwait(false) : s.Links.CompleteFinished())
+            if (awaitLinks ? await s.Links.DrainAsync(ct, clock.AfterLoad).ConfigureAwait(false) : s.Links.CompleteFinished())
             {
                 continue;
             }
@@ -2724,9 +2725,11 @@ public sealed partial class StarlingEngine
 
             if (s.Session.OnlyClockWorkPending)
             {
-                if (!clock.WaitsFor(s.Session, s.Images.HasStreamingMedia) && !s.Images.HasPendingWork)
+                if (!clock.WaitsFor(s.Session, s.Images.HasStreamingMedia || s.Links.HasPendingFetches) && !s.Images.HasPendingWork)
                 {
-                    if (!clock.MayFreeRun)
+                    // A pending preload does not delay load. Avoid advancing
+                    // through timers before the window can receive that event.
+                    if (!clock.MayFreeRun || !clock.AfterLoad && s.Links.HasPendingFetches)
                     {
                         if (!checkLazy && s.Images.ResumeLazy(NearInitialViewport(s)))
                         {
@@ -2770,7 +2773,7 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
-            if (clock.WaitsFor(s.Session, s.Images.HasStreamingMedia) || s.Images.HasPendingWork)
+            if (clock.WaitsFor(s.Session, s.Images.HasStreamingMedia || s.Links.HasPendingFetches) || s.Images.HasPendingWork)
             {
                 fontsToWarm?.WarmWhileWaiting(ct);
                 fontsToWarm = null;
@@ -2873,6 +2876,8 @@ public sealed partial class StarlingEngine
             _ => throw new InvalidOperationException($"Unknown settle mode {_mode}."),
         };
 
+        public bool AfterLoad => _loadFiredMs.HasValue;
+
         public void LoadFired()
         {
             _loadFiredMs = _wall.ElapsedMilliseconds;
@@ -2880,13 +2885,13 @@ public sealed partial class StarlingEngine
         }
 
         /// <summary>True while <paramref name="session"/> has host work this settle waits for.
-        /// <paramref name="streamingMedia"/> is true while a media fetch streams to an element before its
-        /// <c>canplaythrough</c>; a live page waits for it after <c>load</c> as for <c>fetch()</c>.</summary>
-        public bool WaitsFor(IScriptSession session, bool streamingMedia) => _mode switch
+        /// <paramref name="backgroundLoads"/> includes preloads and streaming media before
+        /// <c>canplaythrough</c>. A live page can wait for these after <c>load</c>.</summary>
+        public bool WaitsFor(IScriptSession session, bool backgroundLoads) => _mode switch
         {
             SettleMode.LivePage => session.HasPendingLoadDelayingWork
                 || (_loadFiredMs is { } loaded && _wall.ElapsedMilliseconds - loaded < BackgroundWaitMs
-                    && (session.HasPendingHostAsyncWork || streamingMedia)),
+                    && (session.HasPendingHostAsyncWork || backgroundLoads)),
             SettleMode.Snapshot => session.HasPendingHostAsyncWork,
             _ => throw new InvalidOperationException($"Unknown settle mode {_mode}."),
         };

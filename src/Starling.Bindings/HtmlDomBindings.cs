@@ -210,7 +210,17 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue HTMLObjectElementContentDocument(JsRealm realm, Element self, JsObject wrapper) => IFrameBinding.ContentDocument(realm, self);
 
-    private static partial JsValue HTMLObjectElementContentWindow(JsRealm realm, Element self, JsObject wrapper) => JsValue.Null;
+    private static partial JsValue HTMLObjectElementContentWindow(JsRealm realm, Element self, JsObject wrapper) =>
+        IFrameBinding.ContentWindow(realm, self);
+
+    private static partial JsValue HTMLObjectElementGetSVGDocument(JsRealm realm, Element self, JsObject wrapper) =>
+        IFrameBinding.SvgDocument(realm, self);
+
+    private static partial JsValue HTMLIFrameElementGetSVGDocument(JsRealm realm, Element self, JsObject wrapper) =>
+        IFrameBinding.SvgDocument(realm, self);
+
+    private static partial JsValue HTMLEmbedElementGetSVGDocument(JsRealm realm, Element self, JsObject wrapper) =>
+        IFrameBinding.SvgDocument(realm, self);
 
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args)
     {

@@ -18,10 +18,10 @@ internal static partial class FormDataEventBindings
 {
     /// <summary>Fires formdata at each form of <paramref name="document"/>
     /// when its entry list is constructed.</summary>
-    internal static void InstallHandler(Document document)
+    internal static void InstallHandler(Document document, JsRealm realm)
         => HtmlFormControls.SetFormDataHandler(document, (form, entries) =>
         {
-            var formData = WebFormFile.ToFormData(entries);
+            var formData = WebFormFile.ToFormData(entries, realm.TimeProvider);
             form.DispatchEvent(new FormDataEvent("formdata", new EventInit(Bubbles: true), formData) { IsTrusted = true });
             return Entries(formData);
         });

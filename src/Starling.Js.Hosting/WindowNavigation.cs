@@ -396,7 +396,13 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
     {
         ArgumentNullException.ThrowIfNull(form);
         ArgumentNullException.ThrowIfNull(submitter);
-        if (form.OwnerDocument is not { } formDocument || submitter.OwnerDocument is not { } submitterDocument)
+        var data = form.FormStateIfAny?.Submission;
+        if (!ReferenceEquals(data?.Submitter, submitter))
+        {
+            data = HtmlFormControls.PrepareSubmission(form, submitter, fromSubmitMethod: false);
+        }
+
+        if (data is null || form.OwnerDocument is not { } formDocument || submitter.OwnerDocument is not { } submitterDocument)
         {
             return null;
         }
@@ -422,38 +428,18 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
             return null;
         }
 
-        // The formdata event can change accept-charset after the encoding is selected.
-        var encoding = SubmissionEncoding(form);
-        if (HtmlFormControls.ConstructFormDataEntries(form, ReferenceEquals(submitter, form) ? null : submitter, encoding) is not { } entries)
-        {
-            return null;
-        }
-
         return action.Scheme switch
         {
-            "http" or "https" when post => new FormNavigation(action.ToString(), Encode(entries, Attribute(submitter, form, "formenctype", "enctype"), encoding)),
-            "http" or "https" or "file" or "data" when !post => new FormNavigation(BuildGetUrl(action, HtmlFormControls.ToNameValuePairs(entries), encoding), null),
+            "http" or "https" when post => new FormNavigation(action.ToString(), Encode(data.Entries,
+                Attribute(submitter, form, "formenctype", "enctype"), data.Encoding)),
+            "http" or "https" or "file" or "data" when !post => new FormNavigation(
+                BuildGetUrl(action, HtmlFormControls.ToNameValuePairs(data.Entries), data.Encoding), null),
+            "javascript" or "data" => new FormNavigation(action.ToString(), null),
             _ => null,
         };
     }
 
-    public static string SubmissionEncoding(Element form)
-    {
-        if (!form.HasAttribute("accept-charset"))
-        {
-            return WhatwgEncoder.OutputEncoding(form.OwnerDocument?.CharacterSet ?? WhatwgEncodingLabels.Canonical.Utf8);
-        }
-
-        foreach (var label in form.TokenListFor("accept-charset"))
-        {
-            if (WhatwgEncodingLabels.TryGetCanonicalName(label) is { } name)
-            {
-                return WhatwgEncoder.OutputEncoding(name);
-            }
-        }
-
-        return WhatwgEncodingLabels.Canonical.Utf8;
-    }
+    public static string SubmissionEncoding(Element form) => HtmlFormControls.SubmissionEncoding(form);
 
     private static string? Attribute(Element submitter, Element form, string submitterName, string formName) =>
         !ReferenceEquals(submitter, form) && submitter.HasAttribute(submitterName)
@@ -473,7 +459,8 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
                 var text = new System.Text.StringBuilder();
                 foreach (var entry in entries)
                 {
-                    text.Append(entry.Name).Append('=').Append(entry.Value).Append("\r\n");
+                    var (name, value) = HtmlFormControls.SubmissionPair(entry);
+                    text.Append(name).Append('=').Append(value).Append("\r\n");
                 }
 
                 return new FormPostBody(entries, WhatwgEncoder.Encode(text.ToString(), encoding), PlainTextType);
@@ -494,7 +481,8 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
         builder.AppendLiteral('?');
         foreach (var entry in entries)
         {
-            builder.AppendFormField(entry.Name, entry.Value);
+            var (name, value) = HtmlFormControls.SubmissionPair(entry);
+            builder.AppendFormField(name, value);
         }
 
         if (action.Fragment is not null)
@@ -516,7 +504,8 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
         using var builder = new UrlStringBuilder(stackalloc char[512]);
         foreach (var entry in entries)
         {
-            builder.AppendFormField(entry.Name, entry.Value);
+            var (name, value) = HtmlFormControls.SubmissionPair(entry);
+            builder.AppendFormField(name, value);
         }
 
         return builder.ToAsciiBytes();
@@ -532,9 +521,10 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
                 builder.Append('&');
             }
 
-            AppendEncoded(builder, entry.Name, encoding);
+            var (name, value) = HtmlFormControls.SubmissionPair(entry);
+            AppendEncoded(builder, name, encoding);
             builder.Append('=');
-            AppendEncoded(builder, entry.Value, encoding);
+            AppendEncoded(builder, value, encoding);
         }
 
         return builder.ToString();

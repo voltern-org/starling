@@ -214,7 +214,14 @@ public static class HtmlDialog
 
         if (FormDialog(form) is { } dialog)
         {
-            CloseDialog(dialog, ReferenceEquals(submitter, form) ? null : submitter.GetAttribute("value"), EventDispatch.Direct);
+            var result = ReferenceEquals(submitter, form) ? null : submitter.GetAttribute("value");
+            if (HtmlImageElements.IsImageButton(submitter))
+            {
+                var (x, y) = submitter.FormStateIfAny?.ImageCoordinates ?? default;
+                result = FormattableString.Invariant($"{x},{y}");
+            }
+
+            CloseDialog(dialog, result, EventDispatch.Direct);
         }
 
         return true;

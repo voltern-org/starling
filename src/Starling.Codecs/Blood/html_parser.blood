@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §13.2.6.5. The tokenizer has already folded ASCII uppercase.
+// Flags: end tag, font attribute, SVG namespace, self-closing, SVG
+// script on the stack. Results: 1 foreign, 2 HTML, 3 finish SVG script.
+@export("starling_html_foreign_token")
+pub fn html_foreign_token(name: [u16], flags: i32) -> i32 {
+    if name.len() == 0 || flags < 0 || flags > 31 { return 0 }
+    if flags % 2 == 1 {
+        if css_name_is(name, "br") || css_name_is(name, "p") { return 2 }
+        if flags >= 16 && css_name_is(name, "script") { return 3 }
+        return 1
+    }
+    if flags % 16 >= 12 && css_name_is(name, "script") { return 3 }
+    if flags / 2 % 2 == 1 && css_name_is(name, "font") { return 2 }
+    if html_foreign_breakout(name) { 2 } else { 1 }
+}
+
+fn html_foreign_breakout(name: [u16]) -> bool {
+    let n = name.len()
+    if n == 1 {
+        return css_name_is(name, "b") || css_name_is(name, "i") || css_name_is(name, "p")
+            || css_name_is(name, "s") || css_name_is(name, "u")
+    }
+    if n == 2 {
+        return css_name_is(name, "br") || css_name_is(name, "dd") || css_name_is(name, "dl")
+            || css_name_is(name, "dt") || css_name_is(name, "em") || css_name_is(name, "h1")
+            || css_name_is(name, "h2") || css_name_is(name, "h3") || css_name_is(name, "h4")
+            || css_name_is(name, "h5") || css_name_is(name, "h6") || css_name_is(name, "hr")
+            || css_name_is(name, "li") || css_name_is(name, "ol") || css_name_is(name, "tt")
+            || css_name_is(name, "ul")
+    }
+    if n == 3 {
+        return css_name_is(name, "big") || css_name_is(name, "div") || css_name_is(name, "img")
+            || css_name_is(name, "pre") || css_name_is(name, "sub") || css_name_is(name, "sup")
+            || css_name_is(name, "var")
+    }
+    if n == 4 {
+        return css_name_is(name, "body") || css_name_is(name, "code") || css_name_is(name, "head")
+            || css_name_is(name, "menu") || css_name_is(name, "meta") || css_name_is(name, "nobr")
+            || css_name_is(name, "ruby") || css_name_is(name, "span")
+    }
+    if n == 5 {
+        return css_name_is(name, "embed") || css_name_is(name, "small") || css_name_is(name, "table")
+    }
+    if n == 6 {
+        return css_name_is(name, "center") || css_name_is(name, "strong") || css_name_is(name, "strike")
+    }
+    if n == 7 {
+        return css_name_is(name, "listing")
+    }
+    if n == 10 {
+        return css_name_is(name, "blockquote")
+    }
+    false
+}
+
+// HTML §4.12.3. The first matching marker can stand alone or open a
+// range. Inside a range, ignore end markers paired with nested starts.
+// For depth -1: 1 skip, 2 start, 3 marker. Otherwise 1 ends the range
+// and other values encode the new depth plus two.
+@export("starling_html_patch_marker")
+pub fn html_patch_marker(target: [u16], depth: i32) -> i32 {
+    if target.len() == 0 || depth < -1 || depth > 2147483644 { return 0 }
+    if depth == -1 {
+        if css_name_is(target, "marker") { return 3 }
+        if css_name_is(target, "start") { return 2 }
+        return 1
+    }
+    if css_name_is(target, "end") { return depth + 1 }
+    if css_name_is(target, "start") { return depth + 3 }
+    depth + 2
+}

@@ -44,9 +44,16 @@ public static class CanvasCssSyntax
     /// <paramref name="currentColor"/> gives, which runs only for that keyword.</summary>
     public static bool TryParseColor(string text, Func<CanvasColor> currentColor, out CanvasColor color)
     {
+        bool valid = TryParsePaintColor(text, currentColor, out var parsed);
+        color = CanvasColors.Paint(parsed, default);
+        return valid;
+    }
+
+    internal static bool TryParsePaintColor(string text, Func<CanvasColor> currentColor, out CssColor color)
+    {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(currentColor);
-        color = CanvasColor.Black;
+        color = CssColor.Black;
         var values = Significant(new CssParser(text).ParseComponentValueList());
         if (values.Count != 1)
         {
@@ -56,7 +63,8 @@ public static class CanvasCssSyntax
         if (values[0] is CssTokenValue { Token.Type: CssTokenType.Ident } ident
             && string.Equals(ident.Token.Value, "currentcolor", StringComparison.OrdinalIgnoreCase))
         {
-            color = currentColor();
+            var current = currentColor();
+            color = new CssColor(current.R, current.G, current.B, (byte)Math.Round(current.Alpha * 255));
             return true;
         }
 
@@ -65,8 +73,7 @@ public static class CanvasCssSyntax
             return false;
         }
 
-        var srgb = parsed.HasWideGamutData ? parsed.ToSrgb() : parsed;
-        color = new CanvasColor(srgb.R, srgb.G, srgb.B, srgb.A / 255.0);
+        color = parsed;
         return true;
     }
 

@@ -16,28 +16,11 @@ using Starling.Net.Http;
 namespace Starling.Bindings;
 
 /// <summary>
-/// B5-3 — Legacy <c>XMLHttpRequest</c> backed by <see cref="StarlingHttpClient"/>.
-/// Google's bundles still use it heavily, so it's a first-class citizen even
-/// though it sits behind fetch.
+/// <c>XMLHttpRequest</c> uses the Fetch Standard's CORS mode. Both send
+/// paths read the whole body on a separate thread. An asynchronous request
+/// dispatches progress and ready state events on the realm's event loop.
+/// A synchronous one pauses the script until the response or a timeout.
 /// </summary>
-/// <remarks>
-/// <para><b>State machine.</b> UNSENT(0) → OPENED(1) on <c>open()</c>;
-/// → HEADERS_RECEIVED(2) → LOADING(3) → DONE(4) on completion (we don't
-/// stream chunks, so HEADERS_RECEIVED/LOADING are dispatched together with
-/// DONE on the microtask drain).</para>
-///
-/// <para><b>Fetch.</b> <c>send()</c> runs the Fetch Standard's fetch in CORS
-/// mode, so cross-origin responses need CORS headers and redirects are
-/// followed. <c>withCredentials</c> picks the credentials mode.</para>
-///
-/// <para><b>Threading.</b> Same contract as fetch: the actual request runs on
-/// the thread pool; readystate transitions enqueue microtasks. The host must
-/// pump (<see cref="JsRuntime.DrainMicrotasks"/> or another script Run).</para>
-///
-/// <para><b>Simplifications.</b> Synchronous XHR (<c>async === false</c>)
-/// throws. The body uploads and downloads in one piece, so each
-/// direction reports one <c>progress</c> event.</para>
-/// </remarks>
 public static class XhrBinding
 {
     private static readonly ConditionalWeakTable<JsRealm, WebEventLoop> Loops = [];
@@ -141,10 +124,8 @@ internal static partial class WebXhrBindings
         IdlMarshal.RequireArguments(realm, args, 2, "XMLHttpRequest", "open");
         var method = IdlMarshal.ToByteString(realm, args[0]);
         var url = IdlMarshal.ToUsvString(realm, args[1]);
-        if (args.Length > 2 && !args[2].IsUndefined && !JsValue.ToBoolean(args[2]))
-        {
-            throw new JsThrow(realm.NewError(realm.ErrorPrototype, "Synchronous XMLHttpRequest is not supported"));
-        }
+        // Only omission selects the default. An explicit undefined converts to false.
+        var synchronous = args.Length > 2 && !JsValue.ToBoolean(args[2]);
 
         if (!FetchHeaderRules.IsMethod(method))
         {
@@ -161,10 +142,20 @@ internal static partial class WebXhrBindings
             ? p
             : throw DomExceptionBinding.Throw(realm, "SyntaxError", $"Failed to parse URL from {url}.");
 
+        if (synchronous && (self.Timeout != 0 || self.ResponseType != XhrResponseType.Default) && !IdlInterfaces.IsWorker(realm))
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidAccessError", "A synchronous window request requires the default timeout and response type.");
+        }
+
+        var wasOpen = self.IsOpened;
         wrapper.Cancel();
         wrapper.ResponseObject = null;
-        self.Open(FetchHeaderRules.NormalizeMethod(method), parsed);
-        FireEvent(wrapper, "readystatechange");
+        self.Open(FetchHeaderRules.NormalizeMethod(method), parsed, synchronous);
+        if (!wasOpen)
+        {
+            FireEvent(wrapper, "readystatechange");
+        }
+
         return JsValue.Undefined;
     }
 
@@ -239,7 +230,13 @@ internal static partial class WebXhrBindings
     // [XHR] The timeout counts from the start of the send, even when set later.
     private static partial void SetXMLHttpRequestTimeout(JsRealm realm, XhrRequest self, JsObject wrapper, JsValue value)
     {
-        self.Timeout = IdlMarshal.ToUnsignedLong(realm, value);
+        var timeout = IdlMarshal.ToUnsignedLong(realm, value);
+        if (self.Synchronous && !IdlInterfaces.IsWorker(realm))
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidAccessError", "A synchronous window request cannot set a timeout.");
+        }
+
+        self.Timeout = timeout;
         var x = (XhrObject)wrapper;
         if (self.Sending && x.Cts is { } cts)
         {
@@ -311,6 +308,11 @@ internal static partial class WebXhrBindings
         if (type is not { } valid || (valid == XhrResponseType.Document && IdlInterfaces.IsWorker(realm)))
         {
             return;
+        }
+
+        if (self.Synchronous && !self.IsDone && !IdlInterfaces.IsWorker(realm))
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidAccessError", "A synchronous window request cannot set a response type.");
         }
 
         if (!self.TrySetResponseType(valid))
@@ -420,10 +422,17 @@ internal static partial class WebXhrBindings
         var realm = runtime.Realm;
         var request = x.Request;
         var url = request.Url!;
+        if (request.Synchronous && !IdlInterfaces.IsWorker(realm)
+            && !Js.Hosting.DocumentPermissionsPolicies.IsAllowedToUse(x.Document, Net.Permissions.PolicyControlledFeature.SyncXhr))
+        {
+            RequestError(realm, x, "error");
+            return;
+        }
+
         BlobUrlEntry? blobEntry = url.IsBlob ? FileApiBinding.ResolveSameOrigin(realm, url) : null;
         request.BeginSend(body?.Length ?? 0);
         var upload = UploadTarget(realm, x);
-        x.UploadListening = upload.HasListeners;
+        x.UploadListening = !request.Synchronous && upload.HasListeners;
         if (url.IsBlob && blobEntry is null)
         {
             RequestError(realm, x, "error");
@@ -456,6 +465,12 @@ internal static partial class WebXhrBindings
             LocalFiles = EnvironmentLocalFiles.Of(realm, x.Document),
             ServiceWorker = ServiceWorkerFetch.ForRealm(realm),
         };
+
+        if (request.Synchronous)
+        {
+            SendSynchronously(x, networkRequest);
+            return;
+        }
 
         var cts = new CancellationTokenSource();
         x.Cts = cts;
@@ -496,24 +511,7 @@ internal static partial class WebXhrBindings
         _ = Task.Run(async () =>
         {
             using var pendingFetch = pending;
-            Result<NetworkResponse, FetchFailure> result;
-            byte[] bytes = [];
-            try
-            {
-                result = await x.Client.FetchAsync(networkRequest, cts.Token).ConfigureAwait(false);
-                if (result.IsOk && result.Value.Body is { } stream)
-                {
-                    await using var response = result.Value;
-                    using var buffer = new MemoryStream();
-                    await stream.CopyToAsync(buffer, cts.Token).ConfigureAwait(false);
-                    response.CompleteTiming(buffer.Length);
-                    bytes = buffer.ToArray();
-                }
-            }
-            catch (Exception ex) when (ex is OperationCanceledException or IOException or HttpRequestException or ObjectDisposedException)
-            {
-                result = Result<NetworkResponse, FetchFailure>.Err(new FetchFailure(FetchFailureKind.Transport, ex.Message));
-            }
+            var (result, bytes) = await ReadResponseAsync(x.Client, networkRequest, cts.Token).ConfigureAwait(false);
 
             WindowEventLoop.Post(realm, () => runtime.WithActiveVm(() =>
             {
@@ -568,19 +566,86 @@ internal static partial class WebXhrBindings
                     }
                 }
 
-                // [XHR] handle response end-of-body.
-                double transmitted = 0;
-                double total = 0;
-                request.Receive(response, bytes, () => FireEvent(x, "readystatechange"), () =>
-                {
-                    transmitted = request.ResponseBytes.Length;
-                    total = request.ResponseLength;
-                    FireProgress(x.HostTarget, "progress", transmitted, total);
-                });
-                FireProgress(x.HostTarget, "load", transmitted, total);
-                FireProgress(x.HostTarget, "loadend", transmitted, total);
+                Finish(x, response, bytes);
             }));
         }, CancellationToken.None);
+    }
+
+    private static void SendSynchronously(XhrObject x, NetworkRequest networkRequest)
+    {
+        var runtime = x.Runtime;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(runtime.AbortToken);
+        var timeout = unchecked((uint)x.Request.Timeout);
+        if (timeout != 0)
+        {
+            stop.CancelAfter(TimeSpan.FromMilliseconds(Math.Min(timeout, uint.MaxValue - 1)));
+        }
+
+        // [XHR] Pause the script, without pumping nested tasks. Service worker
+        // interception and body reads run independently of the paused realm.
+        var token = stop.Token;
+        Result<NetworkResponse, FetchFailure> result;
+        byte[] bytes;
+        try
+        {
+            var read = Task.Run(() => ReadResponseAsync(x.Client, networkRequest, token), token);
+            (result, bytes) = read.WaitAsync(token).GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            runtime.AbortToken.ThrowIfCancellationRequested();
+            RequestError(runtime.Realm, x, "timeout");
+            return;
+        }
+
+        if (result.IsErr)
+        {
+            runtime.AbortToken.ThrowIfCancellationRequested();
+            RequestError(runtime.Realm, x, token.IsCancellationRequested ? "timeout" : "error");
+            return;
+        }
+
+        x.Request.CompleteUpload();
+        Finish(x, result.Value, bytes);
+    }
+
+    private static async Task<(Result<NetworkResponse, FetchFailure> Result, byte[] Bytes)> ReadResponseAsync(
+        StarlingHttpClient client, NetworkRequest request, CancellationToken token)
+    {
+        try
+        {
+            var result = await client.FetchAsync(request, token).ConfigureAwait(false);
+            if (result.IsErr || result.Value.Body is not { } stream)
+            {
+                return (result, []);
+            }
+
+            await using var response = result.Value;
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer, token).ConfigureAwait(false);
+            response.CompleteTiming(buffer.Length);
+            return (result, buffer.ToArray());
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or HttpRequestException or ObjectDisposedException)
+        {
+            return (Result<NetworkResponse, FetchFailure>.Err(new FetchFailure(FetchFailureKind.Transport, ex.Message)), []);
+        }
+    }
+
+    private static void Finish(XhrObject x, NetworkResponse response, byte[] bytes)
+    {
+        // Capture both counts before readystatechange can open a new request.
+        double total = 0;
+        x.Request.Receive(response, bytes, () => FireEvent(x, "readystatechange"), () =>
+        {
+            total = x.Request.ResponseLength;
+            if (!x.Request.Synchronous)
+            {
+                FireProgress(x.HostTarget, "progress", bytes.Length, total);
+            }
+        });
+        FireProgress(x.HostTarget, "load", bytes.Length, total);
+        FireProgress(x.HostTarget, "loadend", bytes.Length, total);
     }
 
     /// <summary>[XHR] the request error steps for <paramref name="type"/>
@@ -589,6 +654,16 @@ internal static partial class WebXhrBindings
     {
         var uploadPending = !x.Request.UploadComplete;
         x.Request.Fail();
+        if (x.Request.Synchronous)
+        {
+            throw type switch
+            {
+                "timeout" => DomExceptionBinding.Throw(realm, "TimeoutError", "The request timed out."),
+                "abort" => DomExceptionBinding.Throw(realm, "AbortError", "The request was aborted."),
+                _ => DomExceptionBinding.Throw(realm, "NetworkError", "The request could not be completed."),
+            };
+        }
+
         FireEvent(x, "readystatechange");
         if (uploadPending && x.UploadListening)
         {

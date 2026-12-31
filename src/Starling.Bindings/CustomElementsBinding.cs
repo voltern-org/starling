@@ -20,7 +20,7 @@ internal static class CustomElementsBinding
     public static void Install(JsRuntime runtime, Document document)
     {
         var realm = runtime.Realm;
-        FormDataEventBindings.InstallHandler(document);
+        FormDataEventBindings.InstallHandler(document, realm);
         if (Registries.TryGetValue(realm, out var existing))
         {
             existing.Attach(document);

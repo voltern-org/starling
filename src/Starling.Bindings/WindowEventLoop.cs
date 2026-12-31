@@ -45,6 +45,20 @@ internal sealed class WindowEventLoop
         }
     }
 
+    /// <summary>Transfers work from another thread to the realm's next
+    /// microtask checkpoint, including frames that share an ancestor's loop.</summary>
+    public static void QueueMicrotask(JsRealm realm, Action callback)
+    {
+        if (For(realm) is { } loop)
+        {
+            loop._loopRealm.Microtasks.Enqueue(loop._enter(callback));
+        }
+        else
+        {
+            realm.Microtasks.Enqueue(callback);
+        }
+    }
+
     /// <summary>Queues <paramref name="task"/> on the event loop of
     /// <paramref name="realm"/> from any thread. A realm that no session pumps
     /// runs it as a microtask instead.</summary>

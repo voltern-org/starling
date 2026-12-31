@@ -387,6 +387,12 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         {
             text = ValueText(variant);
         }
+        else if (name is "align-content" or "align-items" or "align-self" or "justify-items" or "justify-self"
+            && text.Contains("baseline", StringComparison.OrdinalIgnoreCase)
+            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } baseline and not CssPendingSubstitution)
+        {
+            text = ValueText(baseline);
+        }
         else if (name is "ruby-align" or "ruby-position" or "ruby-merge" or "ruby-overhang" or "display"
             && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } layout and not CssPendingSubstitution)
         {

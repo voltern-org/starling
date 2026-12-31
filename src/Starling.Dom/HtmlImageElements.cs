@@ -165,7 +165,13 @@ public static class HtmlImageElements
         return element.LocalName == "img" && element.Namespace == Element.HtmlNamespace;
     }
 
-    private static bool IsLoadableImage(Element element) => element is Svg.SvgImageElement || IsImage(element);
+    internal static bool IsImageButton(Element element) =>
+        element is { LocalName: "input", Namespace: Element.HtmlNamespace } && HtmlInputTypes.TypeOf(element) == "image";
+
+    internal static LiveElementCollection SourcesIn(Document document)
+        => new(document, static element => IsImage(element) || IsImageButton(element));
+
+    private static bool IsLoadableImage(Element element) => element is Svg.SvgImageElement || IsImage(element) || IsImageButton(element);
 
     /// <summary>Marks a relevant mutation of <paramref name="image"/> and asks
     /// its document's host to run the update.</summary>
@@ -187,6 +193,12 @@ public static class HtmlImageElements
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(environment);
+        if (!IsLoadableImage(image))
+        {
+            // The input can leave the Image Button state before its queued update.
+            return new ImageUpdate.None();
+        }
+
         var state = States.GetValue(image, static e => new ImageState(e));
         if (state.RanGeneration == state.Generation && state.Generation != 0)
         {
@@ -418,6 +430,10 @@ public static class HtmlImageElements
 
         switch (element.LocalName, name)
         {
+            case ("input", "type") when !IsImageButton(element):
+                States.Remove(element);
+                break;
+            case ("input", "src" or "type"):
             case ("img", "src" or "srcset" or "sizes" or "crossorigin" or "referrerpolicy"):
                 RequestUpdate(element);
                 break;
@@ -455,7 +471,7 @@ public static class HtmlImageElements
     /// <summary>A cloned image's attributes are set, which is a relevant mutation.</summary>
     internal static void Cloned(Element clone)
     {
-        if (IsImage(clone) && !States.TryGetValue(clone, out _))
+        if ((IsImage(clone) || IsImageButton(clone)) && !States.TryGetValue(clone, out _))
         {
             RequestUpdate(clone);
         }

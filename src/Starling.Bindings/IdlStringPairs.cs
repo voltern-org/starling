@@ -64,8 +64,8 @@ internal static class IdlStringPairs
             : throw new JsThrow(realm.NewTypeError("Each pair must contain two strings.")));
     }
 
-    private sealed class PairIterator<T>(JsObject prototype, T owner, Func<T, IReadOnlyList<KeyValuePair<string, string>>> entries,
-        Func<KeyValuePair<string, string>, JsValue> select) : JsObject(prototype)
+    private sealed class PairIterator<T, TEntry>(JsObject prototype, T owner, Func<T, IReadOnlyList<TEntry>> entries,
+        Func<TEntry, JsValue> select) : JsObject(prototype)
     {
         private int _index;
 
@@ -81,6 +81,10 @@ internal static class IdlStringPairs
     }
 
     internal static void InstallIterable<T>(JsRealm realm, JsObject prototype, string name, Func<T, IReadOnlyList<KeyValuePair<string, string>>> entries) where T : class
+        => InstallIterable(realm, prototype, name, entries, static kv => kv.Key, static kv => JsValue.String(kv.Value));
+
+    internal static void InstallIterable<T, TEntry>(JsRealm realm, JsObject prototype, string name,
+        Func<T, IReadOnlyList<TEntry>> entries, Func<TEntry, string> keyOf, Func<TEntry, JsValue> valueOf) where T : class
     {
         void Method(JsObject target, string member, int length, Func<JsValue, JsValue[], JsValue> body) =>
             target.DefineOwnProperty(member, PropertyDescriptor.Data(JsValue.Object(new JsNativeFunction(realm, member, length, body, isConstructor: false))));
@@ -88,19 +92,19 @@ internal static class IdlStringPairs
         var iteratorPrototype = new JsObject(realm.IteratorPrototype);
         iteratorPrototype.DefineOwnProperty(SymbolCtor.ToStringTag, PropertyDescriptor.Data(JsValue.String(name + " Iterator"), false, false, true));
         Method(iteratorPrototype, "next", 0, (self, _) =>
-            self.IsObject && self.AsObject is PairIterator<T> iterator
+            self.IsObject && self.AsObject is PairIterator<T, TEntry> iterator
                 ? iterator.Next(realm) : throw new JsThrow(realm.NewTypeError("Illegal iterator receiver")));
 
-        void Install(string method, Func<KeyValuePair<string, string>, JsValue> select) =>
+        void Install(string method, Func<TEntry, JsValue> select) =>
             Method(prototype, method, 0, (self, _) =>
             {
                 var owner = IdlMarshal.Receiver<T>(realm, self, name, method);
-                return JsValue.Object(new PairIterator<T>(iteratorPrototype, owner, entries, select));
+                return JsValue.Object(new PairIterator<T, TEntry>(iteratorPrototype, owner, entries, select));
             });
 
-        Install("entries", kv => JsValue.Object(new JsArray(realm, [JsValue.String(kv.Key), JsValue.String(kv.Value)])));
-        Install("keys", kv => JsValue.String(kv.Key));
-        Install("values", kv => JsValue.String(kv.Value));
+        Install("entries", entry => JsValue.Object(new JsArray(realm, [JsValue.String(keyOf(entry)), valueOf(entry)])));
+        Install("keys", entry => JsValue.String(keyOf(entry)));
+        Install("values", valueOf);
         prototype.DefineOwnProperty(SymbolCtor.Iterator, PropertyDescriptor.BuiltinMethod(prototype.Get("entries")));
         Method(prototype, "forEach", 1, (self, args) =>
         {
@@ -119,8 +123,8 @@ internal static class IdlStringPairs
                     break;
                 }
 
-                var (key, value) = list[index];
-                AbstractOperations.Call(realm.ActiveVm, callback, IdlMarshal.Argument(args, 1), [JsValue.String(value), JsValue.String(key), self]);
+                var entry = list[index];
+                AbstractOperations.Call(realm.ActiveVm, callback, IdlMarshal.Argument(args, 1), [valueOf(entry), JsValue.String(keyOf(entry)), self]);
             }
 
             return JsValue.Undefined;

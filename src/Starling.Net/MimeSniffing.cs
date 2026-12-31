@@ -90,8 +90,9 @@ public static class MimeSniffing
             {
                 1 => "text/javascript",
                 2 => "application/json",
-                3 or 5 or 6 => essence,
+                3 or 5 => essence,
                 4 => "application/xml",
+                6 when essence != "image/avif" || Starling.Codecs.ImageDecodeSupport.CanDecode(essence) => essence,
                 _ => string.Empty,
             };
         }
@@ -100,9 +101,9 @@ public static class MimeSniffing
             : IsJson(type) ? "application/json"
             : essence == "image/svg+xml" ? essence
             : IsXml(type) ? "application/xml"
-            : IsSupportedMedia(type) || essence is "text/html" or "text/plain" or "text/css" or "text/vtt"
-                or "image/png" or "image/jpeg" or "image/webp" or "image/gif" or "image/bmp" or "image/avif"
-                or "image/x-icon" or "image/vnd.microsoft.icon" or "font/woff" or "font/woff2" or "font/otf"
+            : IsSupportedMedia(type) || Starling.Codecs.ImageDecodeSupport.CanDecode(essence)
+                || essence is "text/html" or "text/plain" or "text/css" or "text/vtt"
+                or "font/woff" or "font/woff2" or "font/otf"
                 or "font/ttf" or "application/wasm" ? essence : string.Empty;
     }
 

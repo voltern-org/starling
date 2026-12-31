@@ -17,6 +17,7 @@
   <ItemGroup Condition="'$(StarlingBloodEngine)' == 'true'">
     <InternalsVisibleTo Include="Starling.Css" />
     <InternalsVisibleTo Include="Starling.Dom" />
+    <InternalsVisibleTo Include="Starling.Engine" />
     <InternalsVisibleTo Include="Starling.Layout" />
     <InternalsVisibleTo Include="Starling.Net" />
     <InternalsVisibleTo Include="Starling.Html" />

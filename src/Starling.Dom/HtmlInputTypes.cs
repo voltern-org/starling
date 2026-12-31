@@ -132,7 +132,7 @@ public static partial class HtmlInputTypes
     internal static readonly char[] AsciiWhitespace = [' ', '\t', '\n', '\f', '\r'];
 
     internal static string StripNewlines(string value) =>
-        value.AsSpan().IndexOfAny('\r', '\n') < 0 ? value : value.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal);
+        HtmlDocumentMembers.NormalizeLineEndings(value, HtmlLineEnding.Strip);
 
     private static bool IsSimpleColor(string value) =>
         value.Length == 7 && value[0] == '#' && value.AsSpan(1).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0;

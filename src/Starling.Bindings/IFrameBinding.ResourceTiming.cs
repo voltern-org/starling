@@ -8,12 +8,12 @@ namespace Starling.Bindings;
 public static partial class IFrameBinding
 {
     // The container learns about its own navigations only. Network details
-    // require both a successful timing check and a document it may embed.
+    // require both a successful timing check and permission to embed.
     private sealed class FrameResourceTiming(ResourceTimingTarget target, StarlingUrl url)
     {
         private readonly long _start = Stopwatch.GetTimestamp();
         private volatile ResourceTimingInfo? _entry;
-        private volatile bool _committed;
+        private volatile bool _allowed;
         private int _published;
 
         public ResourceTimingTarget Receiver => new(Capture, target.InitiatorType);
@@ -24,9 +24,9 @@ public static partial class IFrameBinding
             PublishIfAllowed();
         }
 
-        public void Commit()
+        public void Allow()
         {
-            _committed = true;
+            _allowed = true;
             PublishIfAllowed();
         }
 
@@ -34,7 +34,7 @@ public static partial class IFrameBinding
         // first. The callback only enqueues data on the owning global.
         private void PublishIfAllowed()
         {
-            if (_committed && _entry is { Fetch: not null } entry
+            if (_allowed && _entry is { Fetch: not null } entry
                 && Interlocked.Exchange(ref _published, 1) == 0)
             {
                 target.Report!(entry);
@@ -42,7 +42,7 @@ public static partial class IFrameBinding
         }
 
         // HTML iframe load event steps. A failed timing check or a navigation
-        // that did not commit reports the container's own interval instead.
+        // that was refused reports the container's own interval instead.
         public void Finish()
         {
             if (Interlocked.Exchange(ref _published, 1) == 0)

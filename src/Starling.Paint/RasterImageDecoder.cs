@@ -6,6 +6,7 @@ using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using Starling.Codecs;
 using Starling.Common.Image;
+using Starling.Paint.Canvas;
 using ImageFormat = Starling.Codecs.ImageFormat;
 
 namespace Starling.Paint;
@@ -84,6 +85,7 @@ public static class RasterImageDecoder
             return null;
         }
 
+        int orientation = RasterImageOrientation.Read(data, format);
         var frames = new DecodedImage[animation.Count];
         var durations = new double[animation.Count];
         try
@@ -101,7 +103,8 @@ public static class RasterImageDecoder
                     _ => frame.Metadata.GetPngMetadata().FrameDelay.ToDouble() * 1000,
                 };
                 durations[i] = delay > 0 && double.IsFinite(delay) ? delay : 100;
-                frames[i] = DecodedImage.CreatePooled(frame.Width, frame.Height, frame.CopyPixelDataTo);
+                frames[i] = RasterImageOrientation.Apply(
+                    DecodedImage.CreatePooled(frame.Width, frame.Height, frame.CopyPixelDataTo), orientation);
                 if (index > 0)
                 {
                     image.Frames.RemoveFrame(index);
@@ -311,6 +314,12 @@ public static class RasterImageDecoder
             }
         }
 
+        int orientation = RasterImageOrientation.Read(bytes.Span, format);
+        return RasterImageOrientation.Apply(DecodeUnoriented(bytes, format), orientation);
+    }
+
+    private static DecodedImage DecodeUnoriented(ReadOnlyMemory<byte> bytes, ImageFormat format)
+    {
         if (format == ImageFormat.Bmp && Codecs.BmpDecoder.TryDecodeBitmap(bytes) is { } bitmap)
         {
             return NativeImageDecoder.ClampToDecodeCap(bitmap);
@@ -323,6 +332,29 @@ public static class RasterImageDecoder
 
         try
         {
+            // Look for profile metadata before ImageSharp converts to its
+            // presentation space. Unsupported profiles follow the default path.
+            if (HasColorProfile(format, bytes.Span))
+            {
+                var info = Image.Identify(FirstFrame, bytes.Span);
+                NativeImageDecoder.ValidateSourceDimensions(info.Width, info.Height);
+                if (NativeImageDecoder.ClampDecodeTarget(info.Width, info.Height) == (info.Width, info.Height))
+                {
+                    try
+                    {
+                        bool sixteenBit = format == ImageFormat.Png && bytes.Span[24] == 16;
+                        if (CanvasProfileDecoder.Decode(bytes.Span, sixteenBit) is { } profiled)
+                        {
+                            return profiled;
+                        }
+                    }
+                    catch (Exception ex) when (ex is ImageFormatException or IOException or NotSupportedException or ArgumentException or OverflowException)
+                    {
+                        // A corrupt profile can still leave a decodable image.
+                    }
+                }
+            }
+
             using var image = format switch
             {
                 ImageFormat.Bmp => DecodeBitmap(bytes.Span),
@@ -356,6 +388,18 @@ public static class RasterImageDecoder
 
     private static DecodedImage DecodeNative(ReadOnlySpan<byte> bytes) =>
         NativeImageDecoder.ClampToDecodeCap(NativeImageDecoder.SelectBackend().Decode(bytes));
+
+    private static bool HasColorProfile(ImageFormat format, ReadOnlySpan<byte> bytes)
+    {
+        if (format == ImageFormat.Png)
+        {
+            int data = bytes.IndexOf("IDAT"u8);
+            return data >= 25 && bytes[..data].IndexOf("iCCP"u8) >= 0;
+        }
+
+        return format == ImageFormat.Jpeg && bytes.IndexOf("ICC_PROFILE\0"u8) >= 0
+            || format == ImageFormat.Webp && bytes.Length > 20 && bytes[12..].StartsWith("VP8X"u8) && (bytes[20] & 32) != 0;
+    }
 
     private static bool PngNeedsNativeScaling(ReadOnlySpan<byte> bytes)
     {

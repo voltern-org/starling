@@ -554,6 +554,16 @@ public static class EventTargetBinding
                 "The event has not been initialized (call initEvent first).");
         }
 
+        if (ev is MouseEvent { Type: "click" } mouse)
+        {
+            mouse.ImageButtonPoint = host is Element { OwnerDocument: { } document } input
+                && (mouse.ClientX != 0 || mouse.ClientY != 0) && HtmlImageElements.IsImageButton(input)
+                && HtmlImageElements.CurrentImage(input) is not null
+                && WindowBinding.LayoutHostForDocument(document) is { } layout
+                && layout.TryConvertPoint(document, QuadBox.Border, input, QuadBox.Content, mouse.ClientX, mouse.ClientY, out var point)
+                ? ((int)Math.Floor(point.X), (int)Math.Floor(point.Y)) : null;
+        }
+
         try
         {
             return JsValue.Boolean(host.DispatchEvent(ev));

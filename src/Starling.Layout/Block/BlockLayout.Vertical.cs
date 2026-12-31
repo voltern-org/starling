@@ -57,7 +57,7 @@ internal sealed partial class BlockLayout
         }
     }
 
-    internal (double Min, double Max) VerticalIntrinsicInlineSizes(Box.Box box, double availableBlockSize)
+    internal (double Min, double Max) VerticalIntrinsicInlineSizes(Box.Box box, double availableBlockSize, double? definiteWidth = null)
     {
         if (box.Kind == BoxKind.AnonymousBlock)
         {
@@ -90,11 +90,7 @@ internal sealed partial class BlockLayout
             }
             else if (child.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "horizontal-tb" })
             {
-                var specifiedWidth = ResolveLength(child.Style, PropertyId.Width, availableBlockSize, _viewport, allowAuto: true);
-                var stretch = Math.Max(0, availableBlockSize - child.Margin.Horizontal - child.Padding.Horizontal - child.Border.Horizontal);
-                var available = specifiedWidth.HasValue ? stretch : FitContentWidth(child, stretch, availableBlockSize);
-                var width = ContentWidth(child, availableBlockSize, availableWidth: available);
-                var naturalHeight = LayoutItem(child, width, null, subgrid: default, measure: true);
+                var naturalHeight = OrthogonalContentHeight(child, availableBlockSize);
                 sizes = (naturalHeight, naturalHeight);
             }
             else
@@ -102,6 +98,8 @@ internal sealed partial class BlockLayout
                 sizes = VerticalIntrinsicInlineSizes(child, availableBlockSize);
             }
 
+            var floor = IntrinsicInlineFloor(child, definiteWidth, vertical: true);
+            sizes = (Math.Max(floor, sizes.Min), Math.Max(floor, sizes.Max));
             var edges = child.Margin.Vertical + child.Border.Vertical + child.Padding.Vertical;
             min = Math.Max(min, sizes.Min + edges);
             var contribution = sizes.Max + edges;
@@ -157,18 +155,20 @@ internal sealed partial class BlockLayout
         {
             using var group = measure ? null : _inline.OpenTextGroup(parent);
             var naturalWidth = MeasureSet(0, children.Count, inlineSize);
-            if (blockReversed)
+            var usedWidth = blockSize ?? naturalWidth;
+            var shift = !measure && parent.Style?.Get(PropertyId.AlignContent) is { } alignment and not CssKeyword { Name: "normal" }
+                ? BlockAlignment.Offset(alignment, usedWidth, naturalWidth) : 0;
+            if (blockReversed || shift != 0)
             {
-                var usedWidth = blockSize ?? naturalWidth;
                 foreach (var child in children)
                 {
                     if (IsOutOfFlow(child.Style))
                     {
-                        child.StaticX = usedWidth - child.StaticX;
+                        child.StaticX = blockReversed ? usedWidth - child.StaticX - shift : child.StaticX + shift;
                     }
                     else
                     {
-                        child.Frame = child.Frame with { X = usedWidth - child.Frame.Right };
+                        child.Frame = child.Frame with { X = blockReversed ? usedWidth - child.Frame.Right - shift : child.Frame.X + shift };
                     }
                 }
             }
@@ -306,6 +306,7 @@ internal sealed partial class BlockLayout
                     start = Math.Max(start, floats.Context.ClearY(clear) - floats.Y);
                 }
 
+                var justification = BlockJustification.For(child);
                 double borderWidth, borderHeight;
                 if (child.Kind == BoxKind.AnonymousBlock)
                 {
@@ -321,25 +322,27 @@ internal sealed partial class BlockLayout
                     var size = _inline.ResolveBlockReplacedSize(image, widthBasis, inlineSize);
                     borderWidth = size.Width + child.Padding.Horizontal + child.Border.Horizontal;
                     borderHeight = size.Height + child.Padding.Vertical + child.Border.Vertical;
+                    margin = VerticalInlineMargins(child, inlineSize - margin.Vertical - borderHeight);
                 }
                 else
                 {
                     var availableHeight = Math.Max(0, inlineSize - margin.Vertical - child.Padding.Vertical - child.Border.Vertical);
                     var contentHeight = ClampedHeight(child, inlineSize)
-                        ?? ClampHeight(child, VerticalInlineSize(child, availableHeight, inlineSize, widthBasis), inlineSize);
+                        ?? ClampHeight(child, VerticalInlineSize(child, availableHeight, inlineSize, widthBasis, justification.FitAuto), inlineSize);
                     margin = VerticalInlineMargins(child, availableHeight - contentHeight);
                     var specified = ResolveLength(child.Style, PropertyId.Width, blockSize, _viewport, allowAuto: true);
                     var childMode = child.Style?.Get(PropertyId.WritingMode) as CssKeyword;
                     double contentWidth;
                     if (childMode is { Name: not "horizontal-tb" } && !IsGridContainer(child.Style) && !IsFlexContainer(child.Style) && !Table.TableLayout.IsTable(child))
                     {
-                        var fixedWidth = ContentBoxSize(child, specified, horizontal: true) ?? TransferredWidth(child, contentHeight);
+                        var cyclic = blockSize is null && child.Style?.Get(PropertyId.Width) is CssPercentage;
+                        var fixedWidth = ContentBoxSize(child, specified, horizontal: true) ?? TransferredWidth(child, contentHeight, cyclic);
                         FloatSpace? shared = null;
                         if (childMode.Name == mode && IsBlockFlowWithoutFormattingContext(child))
                         {
-                            var childContentInlineStart = inlineReversed
-                                ? inlineSize - margin.Bottom - child.Border.Bottom - child.Padding.Bottom - contentHeight
-                                : margin.Top + child.Border.Top + child.Padding.Top;
+                            var inlineExtent = contentHeight + child.Border.Vertical + child.Padding.Vertical;
+                            var childContentInlineStart = VerticalInlineOffset(child, justification, margin, inlineSize, inlineExtent, inlineReversed)
+                                + child.Border.Top + child.Padding.Top;
                             var blockStart = blockReversed
                                 ? child.Border.Right + child.Padding.Right
                                 : child.Border.Left + child.Padding.Left;
@@ -387,7 +390,7 @@ internal sealed partial class BlockLayout
 
                 atStart = false;
                 after = MarginStrut.Of(blockReversed ? child.Margin.Left : child.Margin.Right);
-                var inlineStart = inlineReversed ? inlineSize - margin.Bottom - borderHeight : margin.Top;
+                var inlineStart = VerticalInlineOffset(child, justification, margin, inlineSize, borderHeight, inlineReversed);
                 child.Frame = new Rect(cursor, inlineStart, borderWidth, borderHeight);
                 cursor += borderWidth;
                 child.LaidConstraint = null;
@@ -398,15 +401,32 @@ internal sealed partial class BlockLayout
         }
     }
 
-    private double VerticalInlineSize(Box.Box child, double available, double inlineSize, double widthBasis)
+    private static double VerticalInlineOffset(Box.Box child, BlockJustification justification, Edges margin,
+        double available, double borderHeight, bool reversed)
+        => justification.Active
+            ? margin.Top + justification.Offset(child, available, margin.Vertical + borderHeight, vertical: true)
+            : reversed ? available - margin.Bottom - borderHeight : margin.Top;
+
+    private double OrthogonalContentHeight(Box.Box child, double availableBlockSize)
+    {
+        var specifiedWidth = ResolveLength(child.Style, PropertyId.Width, availableBlockSize, _viewport, allowAuto: true);
+        var stretch = Math.Max(0, availableBlockSize - child.Margin.Horizontal - child.Padding.Horizontal - child.Border.Horizontal);
+        var available = specifiedWidth.HasValue ? stretch : FitContentWidth(child, stretch, availableBlockSize);
+        var width = ContentWidth(child, availableBlockSize, availableWidth: available);
+        return LayoutItem(child, width, null, subgrid: default, measure: true);
+    }
+
+    private double VerticalInlineSize(Box.Box child, double available, double inlineSize, double widthBasis, bool fitAuto)
     {
         if (child.Style?.Get(PropertyId.WritingMode) is not CssKeyword { Name: not "horizontal-tb" })
         {
-            return available;
+            return fitAuto && child.Style?.Get(PropertyId.Height) is CssKeyword { Name: "auto" }
+                ? OrthogonalContentHeight(child, widthBasis) : available;
         }
         var height = child.Style.Get(PropertyId.Height);
         var kind = height switch
         {
+            CssKeyword { Name: "auto" } when fitAuto => 3,
             CssKeyword { Name: "min-content" } => 1,
             CssKeyword { Name: "max-content" } => 2,
             CssKeyword { Name: "fit-content" } => 3,
@@ -466,7 +486,8 @@ internal sealed partial class BlockLayout
         return child.Margin = margin with { Top = top ? share : margin.Top, Bottom = bottom ? share : margin.Bottom };
     }
 
-    internal void LayoutVerticalFloatBox(Box.Box child, double inlineSize, double blockSize, bool measure, bool inlineContents = false)
+    internal void LayoutVerticalFloatBox(Box.Box child, double inlineSize, double blockSize, bool measure,
+        bool inlineContents = false, bool orthogonal = false, double? percentageHeight = null)
     {
         if (child is ImageBox || child.Style?.Get(PropertyId.WritingMode) is not CssKeyword { Name: not "horizontal-tb" } mode
             || IsGridContainer(child.Style) || IsFlexContainer(child.Style) || Table.TableLayout.IsTable(child))
@@ -475,13 +496,22 @@ internal sealed partial class BlockLayout
             return;
         }
 
-        ResolveBoxModel(child, inlineSize);
-        var height = ClampedHeight(child, inlineSize);
+        ResolveBoxModel(child, orthogonal ? blockSize : inlineSize);
+        var heightBasis = orthogonal ? percentageHeight : inlineSize;
+        var height = ClampedHeight(child, heightBasis);
         if (height is null)
         {
             var available = Math.Max(0, inlineSize - child.Margin.Vertical - child.Border.Vertical - child.Padding.Vertical);
             var (min, max) = inlineContents ? InlineIntrinsicSizes() : VerticalIntrinsicInlineSizes(child, blockSize);
-            height = ClampHeight(child, Math.Max(min, Math.Min(available, max)), inlineSize);
+            var fit = Math.Max(min, Math.Min(available, max));
+#if STARLING_BLOOD_ENGINE
+            Span<double> values = [3, min, max, available];
+            if (Starling.Codecs.BloodNative.TryWritingMetrics(values, 3))
+            {
+                fit = values[0];
+            }
+#endif
+            height = ClampHeight(child, fit, heightBasis);
         }
 
         var specified = ResolveLength(child.Style, PropertyId.Width, blockSize, _viewport, allowAuto: true);

@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §2.3.4.1. Callers apply their own range and fallback after parsing.
+// Keep the floating-point accumulation used by reflected DOM attributes.
+@export("starling_html_integer_u16")
+pub fn html_integer(text: [u16], mut output: [f64]) -> i32 {
+    if output.len() != 1 {
+        return 0
+    }
+    let at = 0u64
+    while at < text.len() && selector_whitespace(text[at]) {
+        at += 1
+    }
+    let negative = false
+    if at < text.len() && (text[at] == 43 || text[at] == 45) {
+        negative = text[at] == 45
+        at += 1
+    }
+    let first = at
+    let value: f64 = 0.0
+    while at < text.len() && text[at] >= 48 && text[at] <= 57 {
+        let digit = text[at].to_i32() - 48
+        value = value * 10.0 + digit.to_f64()
+        at += 1
+    }
+    if at == first {
+        return -1
+    }
+    if negative && value != 0.0 {
+        value = -value
+    }
+    output[0] = value
+    return 1
+}

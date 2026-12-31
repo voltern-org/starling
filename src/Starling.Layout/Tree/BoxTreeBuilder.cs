@@ -1223,6 +1223,7 @@ internal sealed class BoxTreeBuilder
                 {
                     FlushPiece(piece, parts);
                     piece = null;
+                    part.IsBlockInInline = true;
                     parts.Add(part);
                 }
                 else
@@ -1403,6 +1404,12 @@ internal sealed class BoxTreeBuilder
 
     internal static string? ReplacedTag(Element element)
     {
+        if (HtmlImageElements.IsImageButton(element) && !HtmlImageElements.IsBroken(element)
+            && element.GetAttributeNS(null, "src") is { Length: > 0 })
+        {
+            return "img";
+        }
+
         if (element.ShowsObjectDocument)
         {
             return "object";
@@ -1692,15 +1699,14 @@ internal sealed class BoxTreeBuilder
 
     /// <summary>
     /// Build a <c>&lt;canvas&gt;</c> as a replaced <see cref="ImageBox"/> whose
-    /// natural size is its <c>width</c> and <c>height</c> attributes, 300 by
-    /// 150 by default (HTML §4.12.5). Paint reads its bitmap from the
+    /// natural size is its bitmap size (HTML §4.12.5). Paint reads its bitmap from the
     /// element's context. Its children are fallback content, so they get no boxes.
     /// </summary>
     private void BuildCanvas(Element canvas, ComputedStyle style, Box.Box parentBox)
     {
-        var width = ParseDimensionAttribute(canvas.GetAttribute("width")) ?? 300;
-        var height = ParseDimensionAttribute(canvas.GetAttribute("height")) ?? 150;
-        var box = new ImageBox(style, canvas, width, height, source: null);
+        var (width, height) = CanvasElements.ContextOf(canvas)?.OutputSize ?? CanvasElements.AttributeSize(canvas);
+        var box = new ImageBox(style, canvas, width, height, source: null,
+            width == 0 || height == 0 ? NaturalDimensions.None : NaturalDimensions.Size);
         box.Hints = StackingContextResolver.Resolve(box, style);
         if (_elementMap is not null)
         {
@@ -1845,11 +1851,18 @@ internal sealed class BoxTreeBuilder
 
     private void AppendInputLabel(Element input, ComputedStyle style, Box.Box box)
     {
-        var type = (input.GetAttribute("type") ?? "text").Trim().ToLowerInvariant();
+        var type = HtmlFormControls.InputType(input);
+        if (type == "image")
+        {
+            // An unavailable image button is a submit button labelled by alt.
+            var label = input.GetAttributeNS(null, "alt") is { Length: > 0 } alt ? alt : "Submit";
+            box.AppendChild(new TextBox(label, style));
+            return;
+        }
 
         // Controls whose label isn't text content (checkbox/radio glyph, file
-        // picker, image button, hidden) get no synthetic text.
-        if (type is "checkbox" or "radio" or "file" or "image" or "hidden" or "color" or "range")
+        // picker, hidden) get no synthetic text.
+        if (type is "checkbox" or "radio" or "file" or "hidden" or "color" or "range")
         {
             return;
         }
@@ -1989,23 +2002,9 @@ internal sealed class BoxTreeBuilder
         => new(placeholder, styles.ComputePseudoElement(control, PseudoElement.Placeholder, controlStyle)) { IsPlaceholder = true };
 
     private static string SelectedOptionLabel(Element select)
-    {
-        Element? first = null;
-        foreach (var option in select.DescendantElements())
-        {
-            if (option.LocalName != "option")
-            {
-                continue;
-            }
-
-            first ??= option;
-            if (HtmlFormControls.OptionSelected(option))
-            {
-                return option.TextContent.Trim();
-            }
-        }
-        return first?.TextContent.Trim() ?? string.Empty;
-    }
+        => HtmlFormControls.FirstSelectedOption(select) is { } option
+            ? HtmlFormControls.OptionLabel(option)
+            : string.Empty;
 
     /// <summary>
     /// CSS Content 3 §2 — synthesize a <c>::before</c>/<c>::after</c> box for

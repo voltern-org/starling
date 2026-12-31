@@ -27,6 +27,9 @@ public sealed class OffscreenCanvas : EventTarget
     private readonly CanvasHost _host;
     private long _width;
     private long _height;
+    private bool _detached;
+    private bool _renderPending;
+    private Action<Action>? _queueRender;
 
     /// <summary>A canvas of <paramref name="width"/> by <paramref name="height"/>.
     /// Throws <see cref="ArgumentOutOfRangeException"/> for a size outside 0
@@ -42,8 +45,82 @@ public sealed class OffscreenCanvas : EventTarget
     /// <summary>The creating window's document for SVG references, or null in workers.</summary>
     public Document? FilterDocument { get; init; }
 
+    /// <summary>Language and direction from the creating element or document.
+    /// Transfer preserves them even when the recipient is a worker.</summary>
+    public string InheritedLanguage { get; init; } = "";
+
+    public bool InheritedRightToLeft { get; init; }
+
+    /// <summary>A weak link to the element that displays this canvas, preserved by transfer.</summary>
+    public WeakReference<ICanvasElementContext>? Placeholder { get; private set; }
+
+    /// <summary>Connects the renderer to a placeholder on its own event loop.</summary>
+    public void AttachPlaceholder(WeakReference<ICanvasElementContext> placeholder, Action<Action> queueRender)
+    {
+        ArgumentNullException.ThrowIfNull(placeholder);
+        ArgumentNullException.ThrowIfNull(queueRender);
+        Placeholder = placeholder;
+        _queueRender = queueRender;
+        Changed();
+    }
+
+    // Read the mutable context only on its owner thread. Send at most one
+    // immutable frame for a batch of draws, even for a canvas in a worker.
+    internal void Changed()
+    {
+        if (!_renderPending && _queueRender is { } enqueue)
+        {
+            _renderPending = true;
+            enqueue(Publish);
+        }
+    }
+
+    private void Publish()
+    {
+        _renderPending = false;
+        if (!_detached && Placeholder?.TryGetTarget(out var target) == true && target is PlaceholderCanvas placeholder)
+        {
+            placeholder.Present(BitmapRenderer?.OutputSize ?? Size, Snapshot(), OriginClean);
+        }
+    }
+
+    /// <summary>Validates a transfer after serialization has run script getters.</summary>
+    public void ValidateTransfer()
+    {
+        if (_detached)
+        {
+            throw DomException.Create("DataCloneError", "The OffscreenCanvas was already transferred.");
+        }
+
+        if (Context is not null || WebGLContext is not null || BitmapRenderer is not null)
+        {
+            throw DomException.Create("InvalidStateError", "An OffscreenCanvas with a rendering context cannot be transferred.");
+        }
+    }
+
+    /// <summary>Detaches the sender after a successful transfer.</summary>
+    public void Detach()
+    {
+        ValidateTransfer();
+        _detached = true;
+        _width = _height = 0;
+    }
+
+    private void EnsureAttached()
+    {
+        if (_detached)
+        {
+            throw DomException.Create("InvalidStateError", "The OffscreenCanvas is detached.");
+        }
+    }
+
     /// <summary>The 2D context, or null until <see cref="GetContext"/> makes one.</summary>
     public OffscreenCanvasRenderingContext2D? Context { get; private set; }
+
+    /// <summary>The bitmap renderer, or null until <see cref="GetContext"/> makes one.</summary>
+    public ImageBitmapRenderingContext? BitmapRenderer { get; private set; }
+
+    private bool OriginClean => Context?.OriginClean ?? BitmapRenderer?.OriginClean ?? true;
 
     /// <summary>The WebGL context, or null until <see cref="GetContext"/> makes one.</summary>
     public WebGLRenderingContext? WebGLContext { get; private set; }
@@ -55,6 +132,7 @@ public sealed class OffscreenCanvas : EventTarget
         get => _width;
         set
         {
+            EnsureAttached();
             _width = Check(value);
             Resize();
         }
@@ -65,27 +143,40 @@ public sealed class OffscreenCanvas : EventTarget
         get => _height;
         set
         {
+            EnsureAttached();
             _height = Check(value);
             Resize();
         }
     }
 
     /// <summary>
-    /// HTML §4.12.5.3 <c>getContext</c>: the 2D context for <c>"2d"</c> or the
-    /// WebGL context for <c>"webgl"</c>, made on the first call. Gives null for
-    /// another kind of context, which this canvas does not support, for a kind
-    /// other than the one it already has, and for a WebGL context the pixel
-    /// budget has no room for.
+    /// HTML §4.12.5.3. The first successful call selects a 2D context, bitmap
+    /// renderer or WebGL context. Other context kinds return null.
     /// </summary>
     public object? GetContext(OffscreenRenderingContextId contextId, CanvasContextSettings settings, WebGLContextAttributes webGLAttributes)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(webGLAttributes);
+        EnsureAttached();
         switch (contextId)
         {
-            case OffscreenRenderingContextId.TwoD when WebGLContext is null:
-                return Context ??= new OffscreenCanvasRenderingContext2D(this, _host, settings, BitmapSize(_width), BitmapSize(_height));
-            case OffscreenRenderingContextId.Webgl when Context is null:
+            case OffscreenRenderingContextId.TwoD when WebGLContext is null && BitmapRenderer is null:
+                if (Context is null)
+                {
+                    Context = new OffscreenCanvasRenderingContext2D(this, _host, settings, BitmapSize(_width), BitmapSize(_height));
+                    Changed();
+                }
+
+                return Context;
+            case OffscreenRenderingContextId.Bitmaprenderer when Context is null && WebGLContext is null:
+                if (BitmapRenderer is null)
+                {
+                    BitmapRenderer = ImageBitmapRenderingContext.Create(this, _host, settings.Alpha);
+                    Changed();
+                }
+
+                return BitmapRenderer;
+            case OffscreenRenderingContextId.Webgl when Context is null && BitmapRenderer is null:
                 return WebGLContext ??= WebGLRenderingContext.Create(this, _host, webGLAttributes, BitmapSize(_width), BitmapSize(_height));
             default:
                 return null;
@@ -99,6 +190,8 @@ public sealed class OffscreenCanvas : EventTarget
     {
         Context?.Resize(BitmapSize(_width), BitmapSize(_height));
         WebGLContext?.Resize(BitmapSize(_width), BitmapSize(_height));
+        BitmapRenderer?.ResetToSizeAttributes();
+        Changed();
     }
 
     /// <summary>
@@ -109,6 +202,11 @@ public sealed class OffscreenCanvas : EventTarget
     /// </summary>
     public ImageBitmap TransferToImageBitmap()
     {
+        if (BitmapRenderer is { } renderer)
+        {
+            return renderer.TakeBitmap();
+        }
+
         if (WebGLContext is { } webgl)
         {
             return webgl.TransferBitmap() ?? throw DomException.Create("InvalidStateError", "The OffscreenCanvas bitmap holds no pixels.");
@@ -133,17 +231,18 @@ public sealed class OffscreenCanvas : EventTarget
     public (byte[] Bytes, string MimeType) ConvertToBlob(string type, double? quality)
     {
         ArgumentNullException.ThrowIfNull(type);
-        if (Context is { OriginClean: false })
+        EnsureAttached();
+        if (!OriginClean)
         {
             throw DomException.Create("SecurityError", "The OffscreenCanvas holds content from another origin.");
         }
 
-        if (_width == 0 || _height == 0)
+        var (width, height) = BitmapRenderer?.OutputSize ?? Size;
+        if (width == 0 || height == 0)
         {
             throw DomException.Create("IndexSizeError", "The OffscreenCanvas bitmap has no pixels.");
         }
 
-        var (width, height) = (BitmapSize(_width), BitmapSize(_height));
         if (!CanvasSources.IsDrawableSize(width, height))
         {
             throw DomException.Create("EncodingError", "The OffscreenCanvas bitmap is too large to encode.");
@@ -157,21 +256,21 @@ public sealed class OffscreenCanvas : EventTarget
     /// for a bitmap with no pixels. Gives null when it is too large to draw.</summary>
     internal CanvasImage? AsSource()
     {
-        if (_width == 0 || _height == 0)
+        var (width, height) = BitmapRenderer?.OutputSize ?? Size;
+        if (width == 0 || height == 0)
         {
             throw DomException.Create("InvalidStateError", "The OffscreenCanvas bitmap has no pixels.");
         }
 
-        var (width, height) = (BitmapSize(_width), BitmapSize(_height));
         if (!CanvasSources.IsDrawableSize(width, height))
         {
             return null;
         }
 
-        return new CanvasImage(Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]), Context?.OriginClean ?? true);
+        return new CanvasImage(Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]), OriginClean);
     }
 
-    private DecodedImage? Snapshot() => WebGLContext is { } webgl ? webgl.DrawingBufferImage() : Context?.Snapshot();
+    private DecodedImage? Snapshot() => WebGLContext is { } webgl ? webgl.DrawingBufferImage() : BitmapRenderer?.Snapshot() ?? Context?.Snapshot();
 
     private static long Check(long value) =>
         value is >= 0 and <= MaxDimension ? value : throw new ArgumentOutOfRangeException(nameof(value), "The size is outside 0 to 2^53 - 1.");
@@ -198,8 +297,7 @@ public sealed class OffscreenCanvasRenderingContext2D : CanvasContext2D
 
     private protected override Document? FilterDocument => Canvas.FilterDocument;
 
-    // Nothing paints an offscreen bitmap on its own, so no frame goes stale.
-    private protected override void Changed()
-    {
-    }
+    private protected override bool InheritedRightToLeft => Canvas.InheritedRightToLeft;
+
+    private protected override void Changed() => Canvas.Changed();
 }

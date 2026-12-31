@@ -429,14 +429,18 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             var cell = entry.Box;
             var height = SpanHeight(rows, index, entry.RowSpan, spacing);
             cell.Frame = cell.Frame with { Height = height };
-            var slack = height - cell.Padding.Vertical - cell.Border.Vertical - entry.ContentHeight;
-            var dy = entry.Baseline is { } baseline ? row.Baseline - baseline : cell.Style?.Get(PropertyId.VerticalAlign) switch
+            var available = height - cell.Padding.Vertical - cell.Border.Vertical;
+            var slack = available - entry.ContentHeight;
+            var dy = entry.Baseline is { } baseline ? row.Baseline - baseline
+                : cell.Style?.Get(PropertyId.AlignContent) is { } align and not CssKeyword { Name: "normal" }
+                ? BlockAlignment.Offset(align, available, entry.ContentHeight)
+                : cell.Style?.Get(PropertyId.VerticalAlign) switch
             {
-                CssKeyword { Name: "middle" } => slack / 2,
-                CssKeyword { Name: "bottom" } => slack,
+                CssKeyword { Name: "middle" } => Math.Max(0, slack / 2),
+                CssKeyword { Name: "bottom" } => Math.Max(0, slack),
                 _ => 0,
             };
-            if (dy > 0 && !measure)
+            if (dy != 0 && !measure)
             {
                 BlockLayout.ShiftContent(cell, dy);
                 cell.ItemLaidConstraint = null;
@@ -444,10 +448,15 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         }
     }
 
-    /// <summary>CSS 2.1 §17.5.4: <c>top</c>, <c>middle</c> and <c>bottom</c>
-    /// align a cell in its row; every other value aligns it on the baseline.</summary>
+    /// <summary>CSS Align 3 §5.1.1. Only normal defers to vertical-align.</summary>
     private static bool IsBaselineAligned(Box.Box cell)
-        => cell.Style?.Get(PropertyId.VerticalAlign) is not CssKeyword { Name: "top" or "middle" or "bottom" };
+        => cell.Style?.Get(PropertyId.AlignContent) switch
+        {
+            CssKeyword { Name: "baseline" } or CssValueList { Values: [CssKeyword { Name: "first" }, CssKeyword { Name: "baseline" }] } => true,
+            null or CssKeyword { Name: "normal" }
+                => cell.Style?.Get(PropertyId.VerticalAlign) is not CssKeyword { Name: "top" or "middle" or "bottom" },
+            _ => false,
+        };
 
     /// <summary>
     /// The distance from the content top of <paramref name="box"/> to the

@@ -242,6 +242,7 @@ public static partial class IFrameBinding
     private static void FrameRemoved(Element frame)
     {
         frame.SetObjectDocumentVisible(false);
+        HtmlIFrameElements.ClearFallback(frame);
         AbortFrameFetch(frame);
         if (Contexts.TryGetValue(frame, out var context))
         {
@@ -295,6 +296,7 @@ public static partial class IFrameBinding
 
     private static void EndWindow(JsRuntime runtime)
     {
+        WindowBinding.DeactivateDocument(WindowBinding.AssociatedDocument(runtime.Realm));
         BroadcastChannelBinding.Shutdown(runtime);
         WindowBinding.ReleaseLocks(runtime);
         MediaCaptureBinding.Shutdown(runtime.Realm, WindowBinding.AssociatedDocument(runtime.Realm));
@@ -482,6 +484,12 @@ public static partial class IFrameBinding
         return IdlMarshal.Wrap(context.Runtime!.Realm, context.Document);
     }
 
+    // HTML §4.8.16. Require the SVG navigation MIME type and the same
+    // document access check as contentDocument, even for an SVG root.
+    internal static JsValue SvgDocument(JsRealm realm, Element frame) =>
+        TryGetContext(frame)?.Document.ContentType == "image/svg+xml"
+            ? ContentDocument(realm, frame) : JsValue.Null;
+
     /// <summary>HTML <c>contentWindow</c>: the frame's window, or its cross-origin
     /// view when the frame's document is not same origin with <paramref name="realm"/>'s.</summary>
     public static JsValue ContentWindow(JsRealm realm, Element frame)
@@ -500,6 +508,18 @@ public static partial class IFrameBinding
             if (change == FrameAttributeChange.Src)
             {
                 FrameRemoved(frame);
+                foreach (var child in frame.DescendantElements())
+                {
+                    if (child is { Namespace: Element.HtmlNamespace, LocalName: "object" })
+                    {
+                        FrameRemoved(child);
+                    }
+                }
+                if (!HtmlIFrameElements.CanLoadObjectDocument(frame))
+                {
+                    StartObjectFallback(parentRealm, frame);
+                    return;
+                }
             }
             LoadSubframeNow(parentRealm, frame);
             return;
@@ -662,8 +682,7 @@ public static partial class IFrameBinding
 
                     try
                     {
-                        // A download has no nested document or load event. The
-                        // no-content statuses still report a masked interval.
+                        // Downloads have no load event or timing entry.
                         if (!token.IsCancellationRequested && (fireLoad || fetched.IsOk && fetched.Value.Body.Status is 204 or 205))
                         {
                             timing?.Finish();
@@ -756,8 +775,21 @@ public static partial class IFrameBinding
         var outcome = input is null
             ? NavigationResponses.Classify(body.Status, body.Headers, body.Bytes, static essence => ImageTypes.IsSupported(essence), fetched.Value.ParentEncoding)
             : new NavigationResponseOutcome.Document(new NavigationContent.Html(input.First));
+        var container = frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.");
+        var parentPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(container);
+        var embedder = body.Url.IsBlob || body.Url.IsData ? parentPolicy
+            : body.Url.IsPotentiallyTrustworthy && EnvironmentOrigins.IsSecureContext(parentRealm)
+                ? EmbedderPolicies.FromResponse(body.Headers) : EmbedderPolicy.UnsafeNone;
+        var canEmbed = parentPolicy == EmbedderPolicy.UnsafeNone || embedder != EmbedderPolicy.UnsafeNone;
+        // A container can observe an allowed fetch even when the response
+        // selects fallback content or leaves the previous document in place.
+        if (canEmbed && (outcome is not NavigationResponseOutcome.Download || frame.LocalName == "object"))
+        {
+            timing?.Allow();
+        }
+
         if (frame.LocalName == "object" && (body.Status is < 200 or >= 300 ||
-            outcome is not NavigationResponseOutcome.Document { Content: NavigationContent.Html or NavigationContent.Xml { ContentType: "application/xhtml+xml" } }))
+            outcome is not NavigationResponseOutcome.Document { Content: NavigationContent.Html or NavigationContent.Xml or NavigationContent.Text }))
         {
             ShowErrorDocument(ctx, sandboxingFlags);
             loaded();
@@ -767,12 +799,7 @@ public static partial class IFrameBinding
         switch (outcome)
         {
             case NavigationResponseOutcome.Document document:
-                var container = frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.");
-                var parentPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(container);
-                var embedder = body.Url.IsBlob || body.Url.IsData ? parentPolicy
-                    : body.Url.IsPotentiallyTrustworthy && EnvironmentOrigins.IsSecureContext(parentRealm)
-                        ? EmbedderPolicies.FromResponse(body.Headers) : EmbedderPolicy.UnsafeNone;
-                if (parentPolicy != EmbedderPolicy.UnsafeNone && embedder == EmbedderPolicy.UnsafeNone)
+                if (!canEmbed)
                 {
                     IFrameBindingLog.SubframeRefused(parent.Log, url);
                     ShowErrorDocument(ctx, sandboxingFlags);
@@ -783,7 +810,6 @@ public static partial class IFrameBinding
                 var requestsOriginAgentCluster = body.Url.IsPotentiallyTrustworthy && EnvironmentOrigins.IsSecureContext(parentRealm)
                     && OriginAgentClusters.Requested(body.Headers);
                 ctx.ReservedClientId = resultingClientId;
-                timing?.Commit();
                 LoadIntoFrame(ctx, parent, url, document.Content, body.Policies, embedder, PermissionsPolicyHeader.FromResponse(body.Headers),
                     requestsOriginAgentCluster, sandboxingFlags, creatorOrigin: null, input, lifetime, loaded);
                 break;
@@ -1469,9 +1495,19 @@ public static partial class IFrameBinding
         }
 
         var resolved = ResolveAgainstDocument(frame, src);
-        if (frame.LocalName == "object" && ParseUrl(resolved) is not { Scheme: "http" or "https" or "file" or "blob" or "data" })
+        if (frame.LocalName == "object")
         {
-            return;
+            var target = ParseUrl(resolved);
+            if (target is not null && MatchesAboutBlank(target))
+            {
+                ShowAboutBlank(parentRealm, frame, parentEnv, initialInsertion: false);
+                return;
+            }
+            if (target is not { Scheme: "http" or "https" or "file" or "blob" or "data" })
+            {
+                QueueLoad(parentRealm, frame);
+                return;
+            }
         }
         if (TryNavigateWithoutFetch(parentRealm, frame, parentEnv, resolved, initialInsertion: true))
         {
@@ -1802,38 +1838,36 @@ public static partial class IFrameBinding
 
     private static void FireLoad(JsRealm parentRealm, Element frame)
     {
-        // load events do not bubble; deliver to listeners attached on the
-        // iframe element (via DOM EventTarget) and to the wrapper's on-load
-        // handler if any.
-        var type = frame.LocalName == "object" && !frame.ShowsObjectDocument ? "error" : "load";
-        var ev = new Event(type, new EventInit(Bubbles: false, Cancelable: false));
-        // fail-soft: load event dispatch must not throw up into the caller
-        try { frame.DispatchEvent(ev); }
+        var fallback = frame.LocalName == "object" && !frame.ShowsObjectDocument;
+        var context = fallback ? TryGetContext(frame) : null;
+        try
+        {
+            // The IDL event handler and addEventListener share the host target.
+            frame.DispatchEvent(new Event(fallback ? "error" : "load") { IsTrusted = true });
+        }
         catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
         {
             IFrameBindingLog.LoadEventDispatchFailed(NullLogger.Instance, ex);
         }
 
-        // on{event} handler attached via `iframe.onload = fn` lives on the
-        // JS wrapper, not the host EventTarget. Invoke it explicitly.
-        var parentRuntime = WindowBinding.RuntimeForRealm(parentRealm);
-        if (parentRuntime is null)
+        // The listener may have replaced the resource or removed the element.
+        if (fallback && frame.IsConnected && ReferenceEquals(context, TryGetContext(frame)))
+        {
+            StartObjectFallback(parentRealm, frame);
+        }
+    }
+
+    private static void StartObjectFallback(JsRealm parentRealm, Element frame)
+    {
+        if (!HtmlIFrameElements.ShowFallback(frame))
         {
             return;
         }
-
-        var wrapper = DomWrappers.Wrap(parentRealm, frame);
-        var handler = wrapper.Get(type == "error" ? "onerror" : "onload");
-        if (AbstractOperations.IsCallable(handler))
+        foreach (var child in frame.DescendantElements().ToList())
         {
-            try
+            if (child.IsConnected && HtmlIFrameElements.CanLoadObjectDocument(child))
             {
-                AbstractOperations.Call(parentRealm.ActiveVm, handler,
-                    JsValue.Object(wrapper), Array.Empty<JsValue>());
-            }
-            catch (JsThrow jt)
-            {
-                ErrorReporting.Report(parentRealm, jt.Value, jt, "Uncaught (in iframe onload)");
+                LoadSubframeNow(parentRealm, child);
             }
         }
     }

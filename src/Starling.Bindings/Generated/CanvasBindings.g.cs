@@ -29,6 +29,7 @@ internal static partial class CanvasBindings
         InstallImageData(realm);
         InstallPath2D(realm);
         InstallImageBitmap(realm);
+        InstallImageBitmapRenderingContext(realm);
         InstallOffscreenCanvas(realm);
         InstallOffscreenCanvasRenderingContext2D(realm);
     }
@@ -786,6 +787,21 @@ internal static partial class CanvasBindings
         });
     }
 
+    private static void InstallImageBitmapRenderingContext(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<ImageBitmapRenderingContext>(realm, "ImageBitmapRenderingContext", null);
+        IdlInterfaces.Getter(realm, prototype, "canvas", thisValue =>
+            ImageBitmapRenderingContextCanvas(realm, IdlMarshal.Receiver<ImageBitmapRenderingContext>(realm, thisValue, "ImageBitmapRenderingContext", "canvas"), thisValue.AsObject));
+        IdlInterfaces.Operation(realm, prototype, "transferFromImageBitmap", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<ImageBitmapRenderingContext>(realm, thisValue, "ImageBitmapRenderingContext", "transferFromImageBitmap");
+            IdlMarshal.RequireArguments(realm, args, 1, "ImageBitmapRenderingContext", "transferFromImageBitmap");
+            var arg0 = IdlMarshal.ToNullableInterface<ImageBitmap>(realm, IdlMarshal.Argument(args, 0), "ImageBitmap");
+            self.TransferFromImageBitmap(arg0);
+            return JsValue.Undefined;
+        });
+    }
+
     private static void InstallOffscreenCanvas(JsRealm realm)
     {
         var prototype = IdlInterfaces.DefineConstructible<OffscreenCanvas>(realm, "OffscreenCanvas", IdlInterfaces.OptionalParent(realm, "EventTarget"), 2, args => ConstructOffscreenCanvas(realm, args));
@@ -1418,6 +1434,8 @@ internal static partial class CanvasBindings
     private static partial JsValue Path2DRoundRect(JsRealm realm, Path2D self, JsValue[] args);
 
     private static partial Func<Path2D> ConstructPath2D(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue ImageBitmapRenderingContextCanvas(JsRealm realm, ImageBitmapRenderingContext self, JsObject wrapper);
 
     private static partial JsValue GetOffscreenCanvasWidth(JsRealm realm, OffscreenCanvas self, JsObject wrapper);
 

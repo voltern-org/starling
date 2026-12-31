@@ -23,6 +23,7 @@ public sealed class DecodedImage : ImageSource, IDisposable
 {
     private readonly Lock _gate = new();
     private byte[]? _buffer;
+    private byte[]? _sourceBuffer;
     private int _readers;
     private volatile bool _disposed;
     private readonly bool _pooled;
@@ -70,7 +71,7 @@ public sealed class DecodedImage : ImageSource, IDisposable
     public override NaturalSize Natural => NaturalSize.Partial(IntrinsicWidth, IntrinsicHeight, null);
 
     /// <inheritdoc/>
-    public override long ByteSize => (long)Width * Height * 4;
+    public override long ByteSize => (long)Width * Height * SourceFormat.SnapshotBytesPerPixel;
 
     /// <inheritdoc/>
     public override DecodedImage PixelsAtConcreteSize(double defaultWidth, double defaultHeight) => this;
@@ -88,6 +89,22 @@ public sealed class DecodedImage : ImageSource, IDisposable
         }
     }
 
+    /// <summary>The original format, before conversion to 8-bit sRGB.</summary>
+    public RgbPixelFormat SourceFormat { get; private init; }
+
+    /// <summary>The original straight-alpha RGBA pixels. For ordinary images
+    /// these share the presentation buffer.</summary>
+    public ReadOnlyMemory<byte> SourcePixels
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return SourceMemory;
+        }
+    }
+
+    private ReadOnlyMemory<byte> SourceMemory => _sourceBuffer is { } source ? source : PixelMemory;
+
     private ReadOnlyMemory<byte> PixelMemory => new(
         _buffer ?? throw new ObjectDisposedException(nameof(DecodedImage)), 0, _length);
 
@@ -97,7 +114,11 @@ public sealed class DecodedImage : ImageSource, IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            var handle = new DecodedImage(Width, Height, IntrinsicWidth, IntrinsicHeight, _buffer!, _length, pooled: false, Version);
+            var handle = new DecodedImage(Width, Height, IntrinsicWidth, IntrinsicHeight, _buffer!, _length, pooled: false, Version)
+            {
+                SourceFormat = SourceFormat,
+                _sourceBuffer = _sourceBuffer,
+            };
             // Even a retained handle can have outstanding readers when it is disposed.
             var owner = _owner ?? this;
             lock (owner._gate)
@@ -107,6 +128,24 @@ public sealed class DecodedImage : ImageSource, IDisposable
             }
 
             return handle;
+        }
+    }
+
+    /// <summary>An immutable snapshot that can travel to another realm and
+    /// outlive any lease on the original decoded image.</summary>
+    public DecodedImage ManagedSnapshot()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            // Pooled storage may be returned before the recipient receives
+            // the message. Immutable canvas buffers already live on the heap.
+            byte[] presentation = _pooled || _owner is not null ? PixelMemory.ToArray() : _buffer!;
+            return new DecodedImage(Width, Height, IntrinsicWidth, IntrinsicHeight, presentation, _length, pooled: false, Version)
+            {
+                SourceFormat = SourceFormat,
+                _sourceBuffer = _sourceBuffer,
+            };
         }
     }
 
@@ -139,6 +178,10 @@ public sealed class DecodedImage : ImageSource, IDisposable
         public int Height => Image.Height;
 
         public ReadOnlyMemory<byte> Pixels => Image.PixelMemory;
+
+        public RgbPixelFormat SourceFormat => Image.SourceFormat;
+
+        public ReadOnlyMemory<byte> SourcePixels => Image.SourceMemory;
 
         public void Dispose()
         {
@@ -214,6 +257,30 @@ public sealed class DecodedImage : ImageSource, IDisposable
         return new DecodedImage(width, height, width, height, buffer, length, pooled: false, version);
     }
 
+    /// <summary>Transfers the original pixels and their 8-bit sRGB
+    /// presentation. Both buffers remain immutable for this version.</summary>
+    public static DecodedImage FromSnapshot(int width, int height, byte[] presentation, ImageVersion version,
+        byte[] source, RgbPixelFormat format)
+    {
+        ArgumentNullException.ThrowIfNull(presentation);
+        ArgumentNullException.ThrowIfNull(source);
+        int length = CheckedLength(width, height);
+        if (presentation.Length != length)
+        {
+            throw new ArgumentException("The presentation must contain one RGBA8888 pixel per point.", nameof(presentation));
+        }
+        if (format == default || source.LongLength != (long)width * height * format.BytesPerPixel)
+        {
+            throw new ArgumentException("The source must contain one wide or high-precision pixel per point.", nameof(source));
+        }
+
+        return new DecodedImage(width, height, width, height, presentation, length, pooled: false, version)
+        {
+            SourceFormat = format,
+            _sourceBuffer = source,
+        };
+    }
+
     private static int CheckedLength(int width, int height)
     {
         if (width <= 0)
@@ -258,6 +325,7 @@ public sealed class DecodedImage : ImageSource, IDisposable
 
         var buffer = _buffer;
         _buffer = null;
+        _sourceBuffer = null;
         _owner?.ReleaseReader();
         _owner = null;
         if (buffer is not null && _pooled)

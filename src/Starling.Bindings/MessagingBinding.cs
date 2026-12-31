@@ -484,8 +484,9 @@ internal static class MessagingBinding
     }
 
     /// <summary>HTML StructuredSerializeWithTransfer for a transfer list of
-    /// <c>ArrayBuffer</c> and <c>MessagePort</c> objects. A transferred buffer
-    /// is detached. Each transferred port is replaced by a new port that takes
+    /// <c>ArrayBuffer</c>, <c>ImageBitmap</c>, <c>OffscreenCanvas</c>, <c>MessagePort</c> and
+    /// <c>MediaSourceHandle</c> objects. Transferred buffers and bitmaps are
+    /// detached. Each transferred port is replaced by a new port that takes
     /// over its entanglement and queued messages. A <c>MediaSourceHandle</c> transfers only when
     /// <paramref name="sameAgentCluster"/> is true; otherwise its receiving realm checks the agent cluster.</summary>
     internal static SerializedMessage Serialize(JsRealm realm, JsValue message, List<JsValue> transfer, MessagePortHost? source, bool sameAgentCluster)
@@ -494,6 +495,8 @@ internal static class MessagingBinding
         var buffers = new List<JsArrayBuffer>();
         var hosts = new List<MessagePortHost>();
         var handles = new List<Dom.Media.MediaSourceHandle>();
+        List<(Html.Canvas.ImageBitmap Source, Value.ImageBitmap Holder)>? bitmaps = null;
+        List<(Html.Canvas.OffscreenCanvas Source, Value.TransferredCanvas Holder)>? canvases = null;
         foreach (var item in transfer)
         {
             if (!item.IsObject)
@@ -521,6 +524,18 @@ internal static class MessagingBinding
 
                 memory.Add(obj, new Value.Buffer(buffer.GetSpan().ToArray()));
                 buffers.Add(buffer);
+            }
+            else if (IdlInterfaces.Unwrap<Html.Canvas.ImageBitmap>(item) is { } bitmap)
+            {
+                var holder = new Value.ImageBitmap();
+                memory.Add(obj, holder);
+                (bitmaps ??= []).Add((bitmap, holder));
+            }
+            else if (IdlInterfaces.Unwrap<Html.Canvas.OffscreenCanvas>(item) is { } canvas)
+            {
+                var holder = new Value.TransferredCanvas(AgentClusters.Of(realm));
+                memory.Add(obj, holder);
+                (canvases ??= []).Add((canvas, holder));
             }
             else if (EventTargetBinding.ResolveHost(item) is MessagePortHost port)
             {
@@ -556,11 +571,47 @@ internal static class MessagingBinding
             }
             else
             {
-                throw DomExceptionBinding.Throw(realm, "DataCloneError", "Only ArrayBuffer, MessagePort and MediaSourceHandle objects can be transferred.");
+                throw DomExceptionBinding.Throw(realm, "DataCloneError", "Only ArrayBuffer, ImageBitmap, OffscreenCanvas, MessagePort and MediaSourceHandle objects can be transferred.");
             }
         }
 
         var data = StructuredClone.Serialize(realm, message, memory);
+        if (canvases is not null)
+        {
+            foreach (var (canvas, holder) in canvases)
+            {
+                IdlInterfaces.Run(realm, canvas.ValidateTransfer);
+                holder.Width = canvas.Width;
+                holder.Height = canvas.Height;
+                holder.Language = canvas.InheritedLanguage;
+                holder.RightToLeft = canvas.InheritedRightToLeft;
+                holder.Placeholder = canvas.Placeholder;
+            }
+        }
+
+        if (bitmaps is not null)
+        {
+            // A getter in the graph can close a listed bitmap. Validate the
+            // final state before detaching anything owned by the sender.
+            foreach (var (sourceBitmap, holder) in bitmaps)
+            {
+                holder.Pixels = CanvasBindings.CopyBitmap(realm, sourceBitmap);
+            }
+
+            foreach (var (sourceBitmap, _) in bitmaps)
+            {
+                sourceBitmap.Close();
+            }
+        }
+
+        if (canvases is not null)
+        {
+            foreach (var (canvas, _) in canvases)
+            {
+                canvas.Detach();
+            }
+        }
+
         foreach (var buffer in buffers)
         {
             buffer.Detach();

@@ -38,42 +38,54 @@ public static partial class PerformanceBinding
     private sealed class ResourceTimingInbox
     {
         private readonly ConcurrentQueue<ResourceTimingInfo> _completed = new();
-        private volatile JsRealm? _realm;
-        private PerformanceTimeline? _timeline;
-        private int _posted;
+        private volatile Delivery? _owner;
 
         public void Attach(JsRealm realm, PerformanceTimeline timeline)
         {
-            _timeline = timeline;
-            timeline.CollectResourceTimings = Drain;
-            _realm = realm;
-            Drain();
+            var owner = new Delivery(this, realm, timeline);
+            timeline.CollectResourceTimings = owner.Drain;
+            _owner = owner;
+            owner.Drain();
         }
 
         public void Report(ResourceTimingInfo entry)
         {
             _completed.Enqueue(entry);
-            if (_realm is { } realm && Interlocked.Exchange(ref _posted, 1) == 0)
-            {
-                WindowEventLoop.Post(realm, () =>
-                {
-                    Volatile.Write(ref _posted, 0);
-                    Drain();
-                });
-            }
+            _owner?.Schedule();
         }
 
-        private void Drain()
+        private sealed class Delivery(ResourceTimingInbox inbox, JsRealm realm, PerformanceTimeline timeline)
         {
-            if (_realm is not { } realm || !RealmTimings.TryGetValue(realm, out var active)
-                || !ReferenceEquals(active, this))
+            private int _posted;
+
+            public void Schedule()
             {
-                return;
+                if (Interlocked.Exchange(ref _posted, 1) == 0)
+                {
+                    // The timeline queues observer and overflow events as
+                    // tasks. Stage their entries before load handlers add timers.
+                    WindowEventLoop.QueueMicrotask(realm, Deliver);
+                }
             }
 
-            while (_completed.TryDequeue(out var entry))
+            private void Deliver()
             {
-                _timeline!.QueueResourceTiming(entry);
+                Volatile.Write(ref _posted, 0);
+                Drain();
+            }
+
+            public void Drain()
+            {
+                if (!ReferenceEquals(inbox._owner, this)
+                    || !RealmTimings.TryGetValue(realm, out var active) || !ReferenceEquals(active, inbox))
+                {
+                    return;
+                }
+
+                while (inbox._completed.TryDequeue(out var entry))
+                {
+                    timeline.QueueResourceTiming(entry);
+                }
             }
         }
     }

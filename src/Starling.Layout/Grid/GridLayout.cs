@@ -2088,7 +2088,7 @@ internal sealed partial class GridLayout
 
         return ResolveFlow(keyword, reverseFlow) switch
         {
-            "center" => safe ? Align.SafeCenter : Align.Center,
+            "center" or "anchor-center" => safe ? Align.SafeCenter : Align.Center,
             "start" => Align.Start,
             "end" => safe ? Align.SafeEnd : Align.End,
             "baseline" or "first baseline" => Align.FirstBaseline,

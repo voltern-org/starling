@@ -8,8 +8,8 @@ namespace Starling.Bindings;
 // AttrNode wrapping is handled through the Node cache since AttrNode extends Node.
 
 /// <summary>
-/// B5-1 — Lazy DOM-node ↔ JS-wrapper map. Each host node gets at most one JS
-/// wrapper per realm, returned by every <see cref="Wrap"/> call. The wrapper's
+/// Each host node gets one JS wrapper per agent. Same-origin frames
+/// share its identity, including after adoption. The wrapper's
 /// prototype chain is wired so JS methods on Element/Document/Node/EventTarget
 /// resolve via ordinary prototype walk.
 /// </summary>
@@ -22,9 +22,7 @@ namespace Starling.Bindings;
 /// </remarks>
 public static class DomWrappers
 {
-    // Per-realm wrapper caches. Two realms (rare) get independent caches so a
-    // wrapper from realm A isn't reused as the identity in realm B.
-    private static readonly ConditionalWeakTable<JsRealm, ConditionalWeakTable<Node, JsObject>> NodeCachesPerRealm = new();
+    private static readonly ConditionalWeakTable<JsAgent, ConditionalWeakTable<Node, JsObject>> NodeCaches = new();
 
     /// <summary>Return the JS wrapper for <paramref name="target"/> on the
     /// supplied realm. Allocates a new wrapper the first time a node is
@@ -59,10 +57,19 @@ public static class DomWrappers
 
     private static JsObject WrapNode(JsRealm realm, Node node)
     {
-        var cache = NodeCachesPerRealm.GetValue(realm, _ => new ConditionalWeakTable<Node, JsObject>());
+        var cache = NodeCaches.GetValue(realm.Agent, static _ => new());
         if (cache.TryGetValue(node, out var existing))
         {
             return existing;
+        }
+
+        // The first observer of a node can live in another window. Obtain
+        // its prototype from its document without creating a frame runtime.
+        if ((node as Document ?? node.OwnerDocument) is { } document
+            && WindowBinding.ActiveRealm(document.OutsideTemplates()) is { } owner
+            && ReferenceEquals(owner.Agent, realm.Agent))
+        {
+            realm = owner;
         }
 
         // CharacterData subtypes (Text, Comment, CData, PI) get their own
@@ -156,7 +163,7 @@ public static class DomWrappers
         ArgumentNullException.ThrowIfNull(realm);
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(proto);
-        var cache = NodeCachesPerRealm.GetValue(realm, _ => new ConditionalWeakTable<Node, JsObject>());
+        var cache = NodeCaches.GetValue(realm.Agent, static _ => new());
         if (cache.TryGetValue(node, out var existing))
         {
             return existing;

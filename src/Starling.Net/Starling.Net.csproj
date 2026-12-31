@@ -1,10 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <Import Project="../Starling.Codecs/Blood/Engine.props" Condition="'$(StarlingBloodEngine)' == 'true'" />
+  <PropertyGroup Condition="'$(StarlingBloodEngine)' == 'true'">
+    <DefineConstants>$(DefineConstants);STARLING_BLOOD_ENGINE</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ZiggyCreatures.FusionCache" />
+    <ProjectReference Include="..\Starling.Codecs\Starling.Codecs.csproj" />
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />
     <ProjectReference Include="..\Starling.Url\Starling.Url.csproj" />
   </ItemGroup>

@@ -428,8 +428,7 @@ public sealed class MediaQueryParser
             if (t.Type == CssTokenType.Dimension)
             {
                 _position++;
-                if (_kind == FeatureKind.Size && Enum.TryParse<CssLengthUnit>(t.Unit, ignoreCase: true, out var unit)
-                    && !unit.IsAbsolute() && Enum.IsDefined(unit))
+                if (_kind == FeatureKind.Size && CssLengthUnitExtensions.TryParse(t.Unit, out var unit) && !unit.IsAbsolute())
                 {
                     return new ContainerSizeExpression(new CssLength(t.Number, unit));
                 }

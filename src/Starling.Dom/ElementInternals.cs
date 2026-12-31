@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Text;
+
 namespace Starling.Dom;
 
 /// <summary>A file held in a form entry or a form-associated custom element's
@@ -20,14 +22,14 @@ public abstract class FormFile
 /// or a file.</summary>
 public abstract record FormDataEntry
 {
-    private FormDataEntry(string name) => Name = name;
+    private FormDataEntry(string name) => Name = Utf16.ToWellFormed(name);
 
     public string Name { get; }
 
     public sealed record Text : FormDataEntry
     {
         public Text(string name, string value)
-            : base(name) => Value = value;
+            : base(name) => Value = Utf16.ToWellFormed(value);
 
         public string Value { get; }
     }

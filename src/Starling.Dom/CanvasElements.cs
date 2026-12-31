@@ -69,6 +69,15 @@ public sealed record CanvasHost(ICanvasRasterizer Rasterizer, Func<Element, Canv
 /// as layout, paint and the DOM need it.</summary>
 public interface ICanvasElementContext
 {
+    /// <summary>False for content that script may draw but cannot read back.</summary>
+    bool OriginClean => true;
+
+    /// <summary>Whether an OffscreenCanvas controls the element's bitmap.</summary>
+    bool IsPlaceholder => false;
+
+    /// <summary>Natural dimensions when they do not follow the content attributes.</summary>
+    (int Width, int Height)? OutputSize => null;
+
     /// <summary>The bitmap to paint as the element's replaced content, or null
     /// while it is transparent black.</summary>
     DecodedImage? Snapshot();
@@ -93,6 +102,12 @@ public static class CanvasElements
         ArgumentNullException.ThrowIfNull(element);
         return element.LocalName == "canvas" && element.Namespace == Element.HtmlNamespace;
     }
+
+    /// <summary>HTML §4.12.5. The width and height attributes use the
+    /// integer parsing rules even when they contain suffixes or units.</summary>
+    public static (int Width, int Height) AttributeSize(Element element) =>
+        ((int)ReflectedAttributes.GetUnsignedLong(element, "width", 300),
+         (int)ReflectedAttributes.GetUnsignedLong(element, "height", 150));
 
     public static ICanvasElementContext? ContextOf(Element element)
     {
@@ -127,6 +142,18 @@ public static class CanvasElements
         if (element.OwnerDocument is { } document)
         {
             Versions.GetValue(document, static _ => new StrongBox<int>()).Value++;
+        }
+    }
+
+    /// <summary>Rebuilds the replaced box when the context supplies new
+    /// natural dimensions without an attribute change.</summary>
+    public static void NoteOutputSizeChanged(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        if (element.IsConnected && element.OwnerDocument is { } document)
+        {
+            document.BumpLayoutInvalidationVersion();
+            document.RecordLayoutMutation(element, LayoutChangeKind.LayoutRelevantAttr);
         }
     }
 

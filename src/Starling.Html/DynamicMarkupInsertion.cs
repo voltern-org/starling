@@ -102,6 +102,7 @@ public sealed class DynamicMarkupInsertion
     private Element? _pageParserScript;
     private Element? _pendingParsingBlockingScript;
     private int _scriptNestingLevel;
+    private bool _runningSvgScript;
 
     // Nested calls to open(), write() and close(), made by script that one
     // of them runs: an event listener, or a custom element reaction of the
@@ -558,6 +559,12 @@ public sealed class DynamicMarkupInsertion
     // until the insertion point, running each script the parser completes.
     private void Pump(ActiveParser parser)
     {
+        // HTML §13.2.6.5. Writes from an SVG script insert the characters
+        // now, but tokenization waits for the script to finish.
+        if (_runningSvgScript || _pageParserScript is Starling.Dom.Svg.SvgScriptElement)
+        {
+            return;
+        }
         while (ReferenceEquals(_parser, parser))
         {
             if (_pendingParsingBlockingScript is { } pending)
@@ -649,6 +656,8 @@ public sealed class DynamicMarkupInsertion
         }
 
         parser.Tokenizer.SaveAndSetInsertionPointAtCursor();
+        var previousSvg = _runningSvgScript;
+        _runningSvgScript = script is Starling.Dom.Svg.SvgScriptElement;
         _scriptNestingLevel++;
         if (external)
         {
@@ -668,6 +677,7 @@ public sealed class DynamicMarkupInsertion
         }
         finally
         {
+            _runningSvgScript = previousSvg;
             if (external)
             {
                 IgnoreDestructiveWritesCounter--;

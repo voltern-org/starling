@@ -34,7 +34,7 @@ public sealed class CanvasRenderingContext2D : CanvasContext2D, ICanvasElementCo
     public static (int Width, int Height) SizeOf(Element canvas)
     {
         ArgumentNullException.ThrowIfNull(canvas);
-        return (Dimension(canvas.GetAttribute("width"), 300), Dimension(canvas.GetAttribute("height"), 150));
+        return CanvasElements.AttributeSize(canvas);
     }
 
     /// <summary>
@@ -63,7 +63,7 @@ public sealed class CanvasRenderingContext2D : CanvasContext2D, ICanvasElementCo
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(type);
         var context = CanvasElements.ContextOf(canvas);
-        if (context is CanvasRenderingContext2D { OriginClean: false })
+        if (context is { OriginClean: false })
         {
             throw DomException.Create("SecurityError", "The canvas holds content from another origin.");
         }
@@ -87,6 +87,7 @@ public sealed class CanvasRenderingContext2D : CanvasContext2D, ICanvasElementCo
     /// WebGL drawing buffer, or the size attributes give without a context.</summary>
     public static (int Width, int Height) BitmapSizeOf(Element canvas) => CanvasElements.ContextOf(canvas) switch
     {
+        { OutputSize: { } size } => size,
         CanvasRenderingContext2D context => (context.BitmapWidth, context.BitmapHeight),
         WebGL.WebGLRenderingContext webgl => (webgl.DrawingBufferWidth, webgl.DrawingBufferHeight),
         _ => SizeOf(canvas),
@@ -105,33 +106,4 @@ public sealed class CanvasRenderingContext2D : CanvasContext2D, ICanvasElementCo
     // HTML §4.12.5.1.4: style values resolve against the canvas element's
     // computed style while it is connected.
     private protected override CanvasElementStyle? ElementStyle() => Canvas.IsConnected ? Host.StyleOf?.Invoke(Canvas) : null;
-
-    private static int Dimension(string? value, int fallback)
-    {
-        if (value is null)
-        {
-            return fallback;
-        }
-
-        var span = value.AsSpan().TrimStart(" \t\n\f\r");
-        if (span.Length > 0 && span[0] == '+')
-        {
-            span = span[1..];
-        }
-
-        long result = 0;
-        var digits = 0;
-        while (digits < span.Length && char.IsAsciiDigit(span[digits]))
-        {
-            result = result * 10 + (span[digits] - '0');
-            if (result > int.MaxValue)
-            {
-                return fallback;
-            }
-
-            digits++;
-        }
-
-        return digits == 0 ? fallback : (int)result;
-    }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
+using System.Runtime.InteropServices;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
@@ -15,6 +16,7 @@ using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Html.Canvas;
 using Starling.Layout.Text;
 using Starling.Paint.DisplayList;
 
@@ -41,6 +43,11 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     }
 
     public ICanvasSurface CreateSurface(int width, int height, bool opaque) => new ImageSharpCanvasSurface(this, width, height, opaque);
+
+    public bool SupportsFormat(RgbPixelFormat format) => true;
+
+    public ICanvasSurface CreateSurface(int width, int height, bool opaque, RgbPixelFormat format) =>
+        new ImageSharpCanvasSurface(this, width, height, opaque, format);
 
     public CanvasFilter? ParseFilter(string text, CanvasColor currentColor, double fontSizePx, double rootFontSizePx)
     {
@@ -165,8 +172,43 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     {
         ArgumentNullException.ThrowIfNull(image);
         using var reader = image.BorrowPixels();
-        using var bitmap = SixLabors.ImageSharp.Image.LoadPixelData<Rgba32>(reader.Pixels.Span, reader.Width, reader.Height);
         using var output = new MemoryStream();
+        var source = reader.SourceFormat;
+        if (format == CanvasImageFormat.Png && source.Float16)
+        {
+            using var precise = new Image<Rgba64>(reader.Width, reader.Height);
+            precise.Metadata.IccProfile = CanvasColorProfile.For(source);
+            precise.ProcessPixelRows(rows =>
+            {
+                var channels = MemoryMarshal.Cast<byte, Half>(reader.SourcePixels.Span);
+                for (int y = 0; y < rows.Height; y++)
+                {
+                    var target = MemoryMarshal.Cast<Rgba64, ushort>(rows.GetRowSpan(y));
+                    for (int i = 0; i < target.Length; i++)
+                    {
+                        float value = (float)channels[y * target.Length + i];
+                        target[i] = (ushort)MathF.Round(Math.Clamp(value, 0, 1) * ushort.MaxValue);
+                    }
+                }
+            });
+            precise.SaveAsPng(output, new PngEncoder { BitDepth = PngBitDepth.Bit16, ColorType = PngColorType.RgbWithAlpha });
+            return output.ToArray();
+        }
+
+        // Lossy 8-bit encoders preserve more levels in a nonlinear transfer curve.
+        var targetFormat = format == CanvasImageFormat.Png ? source : source with { Linear = false, Float16 = false };
+        using var bitmap = new Image<Rgba32>(reader.Width, reader.Height);
+        bitmap.Metadata.IccProfile = CanvasColorProfile.For(targetFormat);
+        bitmap.ProcessPixelRows(rows =>
+        {
+            int stride = reader.Width * source.BytesPerPixel;
+            var samples = reader.SourcePixels.Span;
+            for (int y = 0; y < rows.Height; y++)
+            {
+                CanvasColors.ConvertPixels(samples.Slice(y * stride, stride), source,
+                    MemoryMarshal.AsBytes(rows.GetRowSpan(y)), targetFormat);
+            }
+        });
         var level = quality is { } q && q >= 0 && q <= 1 ? (int?)Math.Round(q * 100) : null;
         switch (format)
         {

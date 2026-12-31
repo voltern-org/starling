@@ -10,9 +10,11 @@ public sealed class WebFormFile(WebBlob blob, string name) : FormFile
 
     public override string Name { get; } = name;
 
-    public static WebFormData ToFormData(IReadOnlyList<FormDataEntry> entries)
+    public static WebFormData ToFormData(IReadOnlyList<FormDataEntry> entries) => ToFormData(entries, TimeProvider.System);
+
+    public static WebFormData ToFormData(IReadOnlyList<FormDataEntry> entries, TimeProvider clock)
     {
-        var data = new WebFormData();
+        var data = new WebFormData(clock);
         foreach (var entry in entries)
         {
             switch (entry)
@@ -21,11 +23,11 @@ public sealed class WebFormFile(WebBlob blob, string name) : FormFile
                     data.Append(text.Name, text.Value);
                     break;
                 case FormDataEntry.File { Value: WebFormFile file } binary:
-                    data.Append(binary.Name, file.Blob, file.Name);
+                    data.Append(binary.Name, file.Blob, file.Blob is WebFile selected && selected.Name == file.Name ? null : file.Name);
                     break;
                 case FormDataEntry.File empty when empty.Value == Empty:
-                    var value = new WebFile(default, "application/octet-stream", "", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-                    data.Append(empty.Name, value, value.Name);
+                    var value = new WebFile(default, "application/octet-stream", "", clock.GetUtcNow().ToUnixTimeMilliseconds());
+                    data.Append(empty.Name, value, null);
                     break;
                 default:
                     throw new InvalidOperationException("A form entry holds a file this realm did not create.");

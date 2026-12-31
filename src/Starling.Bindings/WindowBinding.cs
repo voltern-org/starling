@@ -84,6 +84,7 @@ public static class WindowBinding
 
         RealmToDocument.AddOrUpdate(realm, document);
         ActiveRealms.AddOrUpdate(document, realm);
+        document.WindowDiscarded = false;
         SlotChangeSignals.Attach(document, MutationObservationBindings.NotificationsFor(realm));
         var address = Hosting.DocumentAddress.Attach(document, state.History, state.Creator?.Origin,
             () => Hosting.FrameContext.FrameOf(document) is null ? null : EnvironmentOrigins.Of(realm, document));
@@ -729,7 +730,12 @@ public static class WindowBinding
     internal static JsRealm? ActiveRealm(JsRealm realm, Document doc) =>
         ActiveRealms.TryGetValue(doc, out var active) ? active : IFrameBinding.RealmForDocument(realm, doc);
 
-    internal static void DeactivateDocument(Document doc) => ActiveRealms.Remove(doc);
+    internal static void DeactivateDocument(Document doc)
+    {
+        ActiveRealms.Remove(doc);
+        doc.WindowDiscarded = true;
+        NavigationBindings.For(doc)?.CancelFormPlans();
+    }
 
     internal static JsRealm? ActiveRealm(Document doc) => ActiveRealms.TryGetValue(doc, out var realm) ? realm : null;
 

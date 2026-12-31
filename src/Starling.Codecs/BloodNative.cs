@@ -11,6 +11,426 @@ internal static partial class BloodNative
     private const string Library = "starling_engine";
     private static volatile bool s_available = true;
 
+    [LibraryImport(Library, EntryPoint = "starling_html_input_state")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int InputState(ReadOnlySpan<ushort> name, nuint length);
+
+    internal static int HtmlInputState(ReadOnlySpan<char> name)
+    {
+        try
+        {
+            return s_available && !name.IsEmpty
+                ? InputState(MemoryMarshal.Cast<char, ushort>(name), (nuint)name.Length) : 0;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return 0;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_anchor_syntax")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int AnchorSyntax(ReadOnlySpan<ushort> input, nuint length, int mode);
+
+    internal static int AnchorSyntax(ReadOnlySpan<char> input, int mode)
+    {
+        try
+        {
+            return s_available && !input.IsEmpty
+                ? AnchorSyntax(MemoryMarshal.Cast<char, ushort>(input), (nuint)input.Length, mode) : 0;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return 0;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_anchor_area")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int AnchorArea(ReadOnlySpan<ushort> first, nuint length, ReadOnlySpan<ushort> second, nuint nextLength,
+        int flags, Span<double> sizes, nuint count);
+
+    internal static bool? AnchorArea(ReadOnlySpan<char> first, ReadOnlySpan<char> second, int flags, Span<double> sizes)
+    {
+        if (!s_available || first.IsEmpty || second.IsEmpty || sizes.Length < 8)
+        {
+            return null;
+        }
+        try
+        {
+            return AnchorArea(MemoryMarshal.Cast<char, ushort>(first), (nuint)first.Length,
+                MemoryMarshal.Cast<char, ushort>(second), (nuint)second.Length, flags, sizes, (nuint)sizes.Length) switch
+            {
+                1 => true,
+                2 => false,
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_anchor_query")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int AnchorQuery(ReadOnlySpan<ushort> position, nuint length, int flags, Span<double> sizes, nuint count);
+
+    internal static bool? AnchorQuery(ReadOnlySpan<char> position, int flags, Span<double> sizes)
+    {
+        if (!s_available || position.IsEmpty || sizes.Length < 5)
+        {
+            return null;
+        }
+        try
+        {
+            return AnchorQuery(MemoryMarshal.Cast<char, ushort>(position), (nuint)position.Length, flags, sizes, (nuint)sizes.Length) switch
+            {
+                1 => true,
+                2 => false,
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_image_orientation_u8")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int ImageOrientation(ReadOnlySpan<byte> input, nuint length, int encoding);
+
+    internal static int? ImageOrientation(ReadOnlySpan<byte> input, int encoding)
+    {
+        try
+        {
+            var result = s_available && !input.IsEmpty && encoding is >= 1 and <= 3
+                ? ImageOrientation(input, (nuint)input.Length, encoding) : 0;
+            return result is >= 1 and <= 8 ? result : null;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_orient_image_u8")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int OrientImage(ReadOnlySpan<byte> input, nuint length, Span<byte> output, nuint capacity,
+        int width, int height, int stride, int orientation);
+
+    internal static bool TryOrientImage(ReadOnlySpan<byte> input, Span<byte> output, int width, int height, int stride, int orientation)
+    {
+        if (!s_available || width < 1 || height < 1 || stride is not (4 or 8) || orientation is < 1 or > 8
+            || input.Length != output.Length || input.Length % stride != 0 || (long)width * height != input.Length / stride
+            || input.Overlaps(output))
+        {
+            return false;
+        }
+        try
+        {
+            return OrientImage(input, (nuint)input.Length, output, (nuint)output.Length, width, height, stride, orientation) == 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return false;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_html_integer_u16")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int HtmlInteger(ReadOnlySpan<ushort> text, nuint length, Span<double> output, nuint count);
+
+    internal static bool? TryHtmlInteger(ReadOnlySpan<char> text, out double result)
+    {
+        result = 0;
+        if (!s_available || text.IsEmpty)
+        {
+            return null;
+        }
+        try
+        {
+            Span<double> value = stackalloc double[1];
+            var status = HtmlInteger(MemoryMarshal.Cast<char, ushort>(text), (nuint)text.Length, value, 1);
+            if (status == 1)
+            {
+                result = value[0];
+                return true;
+            }
+            return status == -1 ? false : null;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_css_length_unit")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int CssLengthUnit(ReadOnlySpan<ushort> unit, nuint length);
+
+    internal static int? CssLengthUnit(ReadOnlySpan<char> unit)
+    {
+        try
+        {
+            var result = s_available && !unit.IsEmpty
+                ? CssLengthUnit(MemoryMarshal.Cast<char, ushort>(unit), (nuint)unit.Length) : 0;
+            return result > 0 ? result : null;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_static_alignment")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int StaticAlignment(ReadOnlySpan<ushort> position, nuint length, int flags, Span<double> sizes, nuint count);
+
+    internal static bool? StaticAlignment(ReadOnlySpan<char> position, int flags, Span<double> sizes)
+    {
+        if (!s_available || position.IsEmpty || sizes.Length < 4)
+        {
+            return null;
+        }
+        try
+        {
+            return StaticAlignment(MemoryMarshal.Cast<char, ushort>(position), (nuint)position.Length, flags, sizes, (nuint)sizes.Length) switch
+            {
+                1 => true,
+                2 => false,
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_xml_token_utf16")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int XmlToken(ReadOnlySpan<ushort> text, nuint length, int kind);
+
+    internal static int? XmlToken(ReadOnlySpan<char> text, int kind)
+    {
+        try
+        {
+            var end = s_available && !text.IsEmpty
+                ? XmlToken(MemoryMarshal.Cast<char, ushort>(text), (nuint)text.Length, kind) : 0;
+            return end > 0 && end - 1 <= text.Length ? end - 1 : null;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_absolute_size")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int AbsoluteSize(int flags, Span<double> sizes, nuint count);
+
+    internal static bool? AbsoluteSize(int flags, Span<double> sizes)
+    {
+        if (!s_available || sizes.Length < 7)
+        {
+            return null;
+        }
+        try
+        {
+            return AbsoluteSize(flags, sizes, (nuint)sizes.Length) switch
+            {
+                1 => true,
+                2 => false,
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_html_form_entry")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int FormEntry(int kind, int flags);
+
+    internal static int HtmlFormEntry(int kind, int flags)
+    {
+        try
+        {
+            return s_available ? FormEntry(kind, flags) : 0;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return 0;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_absolute_alignment")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int AbsoluteAlignment(ReadOnlySpan<ushort> position, nuint length, int flags, Span<double> sizes, nuint count);
+
+    internal static bool? AbsoluteAlignment(ReadOnlySpan<char> position, int flags, Span<double> sizes)
+    {
+        if (!s_available || position.IsEmpty || sizes.Length < 4)
+        {
+            return null;
+        }
+        try
+        {
+            return AbsoluteAlignment(MemoryMarshal.Cast<char, ushort>(position), (nuint)position.Length, flags, sizes, (nuint)sizes.Length) switch
+            {
+                1 => true,
+                2 => false,
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_html_patch_marker")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int HtmlPatchMarker(ReadOnlySpan<ushort> target, nuint length, int state);
+
+    internal static int HtmlPatchMarker(ReadOnlySpan<char> target, int state)
+    {
+        try
+        {
+            return s_available && !target.IsEmpty
+                ? HtmlPatchMarker(MemoryMarshal.Cast<char, ushort>(target), (nuint)target.Length, state) : 0;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return 0;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_html_newlines")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int HtmlNewlines(ReadOnlySpan<ushort> input, nuint length, int mode, Span<ushort> output, nuint capacity);
+
+    internal static int HtmlNewlines(ReadOnlySpan<char> input, int mode, Span<char> output)
+    {
+        if (!s_available || input.IsEmpty || output.IsEmpty || (uint)mode > 3)
+        {
+            return 0;
+        }
+        try
+        {
+            var written = HtmlNewlines(MemoryMarshal.Cast<char, ushort>(input), (nuint)input.Length, mode,
+                MemoryMarshal.Cast<char, ushort>(output), (nuint)output.Length);
+            return written > 0 && written - 1 <= output.Length ? written : 0;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return 0;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_html_foreign_token")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int ForeignToken(ReadOnlySpan<ushort> name, nuint length, int flags);
+
+    internal static int HtmlForeignToken(ReadOnlySpan<char> name, int flags)
+    {
+        try
+        {
+            return s_available && !name.IsEmpty
+                ? ForeignToken(MemoryMarshal.Cast<char, ushort>(name), (nuint)name.Length, flags) : 0;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return 0;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_block_justification")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int BlockJustification(ReadOnlySpan<ushort> position, nuint length, int flags, Span<double> sizes, nuint count);
+
+    internal static bool? BlockJustification(ReadOnlySpan<char> position, int flags, Span<double> sizes)
+    {
+        if (!s_available || position.IsEmpty || sizes.Length < 2)
+        {
+            return null;
+        }
+        try
+        {
+            return BlockJustification(MemoryMarshal.Cast<char, ushort>(position), (nuint)position.Length, flags, sizes, (nuint)sizes.Length) switch
+            {
+                1 => true,
+                2 => false,
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_html_escape_utf16")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int HtmlEscape(ReadOnlySpan<ushort> text, nuint length, Span<ushort> output, nuint capacity, int mode);
+
+    internal static int? HtmlEscape(ReadOnlySpan<char> text, Span<char> output, bool attribute, bool xml = false)
+    {
+        try
+        {
+            var written = s_available && !text.IsEmpty && output.Length >= text.Length
+                ? HtmlEscape(MemoryMarshal.Cast<char, ushort>(text), (nuint)text.Length,
+                    MemoryMarshal.Cast<char, ushort>(output), (nuint)output.Length, (xml ? 2 : 0) + (attribute ? 1 : 0))
+                : 0;
+            return written > 0 && written - 1 <= output.Length ? written - 1 : null;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_html_text_kind")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int HtmlTextKindNative(ReadOnlySpan<ushort> name, nuint length);
+
+    internal static int HtmlTextKind(ReadOnlySpan<char> name)
+    {
+        try
+        {
+            return s_available && !name.IsEmpty
+                ? HtmlTextKindNative(MemoryMarshal.Cast<char, ushort>(name), (nuint)name.Length) : 0;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return 0;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_canvas_profile_f64")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int CanvasProfile(Span<double> colors, nuint count, ReadOnlySpan<double> transform, nuint length);
+
+    internal static bool TryCanvasProfile(Span<double> colors, ReadOnlySpan<double> transform)
+    {
+        if (!s_available || colors.IsEmpty || colors.Length % 4 != 0 || transform.Length != 12)
+        {
+            return false;
+        }
+        try
+        {
+            return CanvasProfile(colors, (nuint)colors.Length, transform, (nuint)transform.Length) == 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return false;
+        }
+    }
+
     [LibraryImport(Library, EntryPoint = "starling_html_collapsed_text")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     private static partial int HtmlCollapsedText(ReadOnlySpan<ushort> input, nuint length, Span<ushort> output, nuint capacity);

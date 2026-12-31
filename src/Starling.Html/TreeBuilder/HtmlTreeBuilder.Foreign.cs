@@ -55,66 +55,112 @@ public sealed partial class HtmlTreeBuilder
             case DoctypeToken:
                 return;
 
-            case StartTagToken start when ForeignBreakout.Contains(start.Name)
-                                          || (start.Name == "font" && HasFontBreakoutAttr(start)):
-                // Breakout: pop back into HTML/integration content, then reprocess.
-                while (!_openElements.IsEmpty)
-                {
-                    var cur = _openElements.Current;
-                    if (cur.Namespace == HtmlNs || IsMathMlTextIntegrationPoint(cur) || IsHtmlIntegrationPoint(cur))
-                    {
-                        break;
-                    }
-
-                    _openElements.Pop();
-                }
-
-                // A template that patches SVG or MathML content keeps the
-                // token out: its content has no HTML parent to break out to.
-                if (!_openElements.IsEmpty && _openElements.Current is HtmlTemplateElement breakoutTarget
-                    && ParserNamespace(breakoutTarget) != HtmlNs)
+            case StartTagToken start:
+                if (AdjustedCurrentNode is not { } current)
                 {
                     return;
                 }
-
-                // Reprocess using the current insertion mode's HTML rules directly
-                // (not the foreign dispatcher — in the fragment case the adjusted
-                // current node would route straight back here).
-                ProcessUsingInsertionMode(token);
-                return;
-
-            case StartTagToken start:
+                var ns = ParserNamespace(current);
+                var flags = (start.Name == "font" && HasFontBreakoutAttr(start) ? 2 : 0)
+                    | (ns == SvgNs ? 4 : 0) | (start.SelfClosing ? 8 : 0);
+                var action = ForeignRule(start.Name, flags);
+                if (action == ForeignAction.Html)
                 {
-                    // The dispatcher only routes here with a foreign (non-null)
-                    // adjusted current node, so the new element inherits its namespace.
-                    if (AdjustedCurrentNode is { } acn)
-                    {
-                        InsertForeignElement(start, ParserNamespace(acn));
-                        if (start.SelfClosing)
-                        {
-                            _openElements.Pop();
-                        }
-                    }
+                    BreakOutOfForeignContent(start);
+                    return;
+                }
+                InsertForeignElement(start, ns);
+                if (action == ForeignAction.FinishScript)
+                {
+                    FinishSvgScript();
+                }
+                else if (start.SelfClosing)
+                {
+                    _openElements.Pop();
                 }
                 return;
-
-            case EndTagToken { Name: "script" } when _openElements.Current is { Namespace: SvgNs, LocalName: "script" }:
-                FlushText();
-                var svgScript = _openElements.Current;
-                _openElements.Pop();
-
-                // HTML §13.2.6.5: the end tag processes the SVG script. A fragment parser hands it to its
-                // caller, which prepares it when the parser runs scripts.
-                if (_adjusted is not null)
-                {
-                    _scriptReady = svgScript;
-                }
-
-                return;
-
             case EndTagToken end:
-                ForeignEndTag(end);
+                var svgScript = _openElements.Current is { Namespace: SvgNs, LocalName: "script" };
+                switch (ForeignRule(end.Name, svgScript ? 17 : 1))
+                {
+                    case ForeignAction.Html:
+                        BreakOutOfForeignContent(end);
+                        break;
+                    case ForeignAction.FinishScript:
+                        FinishSvgScript();
+                        break;
+                    default:
+                        ForeignEndTag(end);
+                        break;
+                }
                 return;
+        }
+    }
+
+    private enum ForeignAction
+    {
+        Foreign = 1,
+        Html,
+        FinishScript,
+    }
+
+    private static ForeignAction ForeignRule(string name, int flags)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.HtmlForeignToken(name, flags) is > 0 and var result)
+        {
+            return (ForeignAction)result;
+        }
+#endif
+        if ((flags & 1) != 0)
+        {
+            if (name is "p" or "br")
+            {
+                return ForeignAction.Html;
+            }
+            return (flags & 16) != 0 && name == "script" ? ForeignAction.FinishScript : ForeignAction.Foreign;
+        }
+        if ((flags & 12) == 12 && name == "script")
+        {
+            return ForeignAction.FinishScript;
+        }
+        return ForeignBreakout.Contains(name) || (flags & 2) != 0 && name == "font"
+            ? ForeignAction.Html : ForeignAction.Foreign;
+    }
+
+    private void BreakOutOfForeignContent(HtmlToken token)
+    {
+        for (var i = _openElements.Count - 1; i >= 0; i--)
+        {
+            var target = _openElements[i];
+            if (target.Namespace != HtmlNs && !IsMathMlTextIntegrationPoint(target) && !IsHtmlIntegrationPoint(target))
+            {
+                continue;
+            }
+            if (target is HtmlTemplateElement template && ParserNamespace(template) != HtmlNs)
+            {
+                return;
+            }
+            while (_openElements.Count > i + 1)
+            {
+                _openElements.Pop();
+            }
+
+            // The fragment context can still be foreign. Reprocessing
+            // through the dispatcher would return to the same rule.
+            ProcessUsingInsertionMode(token);
+            return;
+        }
+    }
+
+    private void FinishSvgScript()
+    {
+        FlushText();
+        var script = _openElements.Pop();
+        ScriptTextSlot.Set(script, script.ChildText);
+        if (_dynamic is not null && script.OwnerDocument == _document || _adjusted is not null)
+        {
+            _scriptReady = script;
         }
     }
 
@@ -142,22 +188,18 @@ public sealed partial class HtmlTreeBuilder
             return;
         }
 
-        while (true)
+        // The fragment parser's synthetic html root cannot match an end tag.
+        while (i > 0)
         {
             // The token name is already lowercased by the tokenizer; compare
             // case-insensitively so a foreign element's mixed-case local name
             // (e.g. foreignObject) matches without allocating a lowercased copy.
-            if (string.Equals(node.LocalName, end.Name, StringComparison.OrdinalIgnoreCase))
+            if (Starling.Common.Text.AsciiCase.EqualsIgnoreCase(node.LocalName, end.Name))
             {
                 _openElements.PopUntilElement(node);
                 return;
             }
             i--;
-            if (i < 0)
-            {
-                return;
-            }
-
             node = _openElements[i];
             if (node is HtmlTemplateElement)
             {
@@ -189,6 +231,13 @@ public sealed partial class HtmlTreeBuilder
             : token.Name;
 
         var element = _document.CreateElementNS(@namespace, localName);
+        if (@namespace == SvgNs && localName == "script" && (_dynamic is not null
+            || _adjusted is { ScriptsRunWhenInserted: false }))
+        {
+            // Connection must not run a parser-inserted script. Only an
+            // explicit end tag or a self-closing start tag can prepare it.
+            element.ScriptAlreadyStarted = true;
+        }
         foreach (var attr in token.Attributes)
         {
             ApplyForeignAttribute(element, @namespace, attr, _adjusted?.Sanitizer);

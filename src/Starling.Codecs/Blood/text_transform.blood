@@ -33,7 +33,7 @@ fn transform_lookup(code: i32, kind: i32, table: [i32]) -> i32 {
     code
 }
 
-fn transform_scalar(text: [u16], start: u64) -> i32 {
+fn utf16_scalar_at(text: [u16], start: u64) -> i32 {
     let c = text[start].to_i32()
     if c >= 55296 && c < 56320 && start + 1 < text.len() {
         let d = text[start + 1].to_i32()
@@ -72,7 +72,7 @@ fn transform_segment_neighbor(c: i32, changes: [i32]) -> i32 {
 fn transform_after(text: [u16], start: u64, changes: [i32], case_test: bool, following: bool) -> i32 {
     let i = start
     while i < text.len() {
-        let c = transform_scalar(text, i)
+        let c = utf16_scalar_at(text, i)
         let f = transform_flags(c, changes)
         if case_test {
             if f / 2 % 2 == 0 { return f % 2 }
@@ -121,7 +121,7 @@ pub fn text_transform_utf16(text: [u16], mode: i32, table: [i32], sequences: [i3
     let written = 0u64
     while i < text.len() {
         let start = i
-        let c = transform_scalar(text, i)
+        let c = utf16_scalar_at(text, i)
         i += if c >= 65536 { 2u64 } else { 1u64 }
         // CSS Text 4 §4.3.3. Collapse adjacent breaks and spaces before
         // comparing the nearest visible neighbors. A zero-width space
@@ -139,7 +139,7 @@ pub fn text_transform_utf16(text: [u16], mode: i32, table: [i32], sequences: [i3
             }
             if line {
                 let left = if previous < 0 { mode / 131072 % 4 } else { transform_segment_neighbor(previous, changes) }
-                let right = if i == text.len() { mode / 524288 % 4 } else { transform_segment_neighbor(transform_scalar(text, i), changes) }
+                let right = if i == text.len() { mode / 524288 % 4 } else { transform_segment_neighbor(utf16_scalar_at(text, i), changes) }
                 if left == 2 || right == 2 || (left == 1 && right == 1) { continue }
             }
             c = 32

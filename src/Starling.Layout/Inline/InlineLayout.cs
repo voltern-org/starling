@@ -213,6 +213,14 @@ internal sealed partial class InlineLayout
                     {
                         // A hypothetical block starts below a nonempty preceding line.
                         var occupied = cursorX != LineLeft || pendingStartEdge != 0 || lastDecoratedLine == lines.Count;
+                        if (occupied && oof.Box.Parent is InlineBox parentInline
+                            && (parentInline.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" })
+                                != (container.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }))
+                        {
+                            // At the start of an opposing inline run, the
+                            // hypothetical block precedes its text visually.
+                            occupied = false;
+                        }
                         oof.Box.SetStaticPosition(0, occupied ? cursorY + line.UsedHeight(currentLineHeight) : cursorY);
                     }
                     staticBoxes.Add(oof.Box);
@@ -428,9 +436,13 @@ internal sealed partial class InlineLayout
             PositionRuby(slots);
         }
 
-        if (!verticalLines && container.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" })
+        var fromRight = !verticalLines && container.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
+        foreach (var box in staticBoxes)
         {
-            foreach (var box in staticBoxes)
+            // Alignment uses the final line extent after all inline boxes
+            // contribute to the line, including those after the static box.
+            box.StaticLineSize = lines.Count == 0 ? 0 : lines[LineAt(lines, box.StaticY)].Height;
+            if (fromRight)
             {
                 box.SetStaticPosition(availableWidth - box.StaticX, box.StaticY, fromRight: true);
             }
@@ -1766,6 +1778,19 @@ internal sealed partial class InlineLayout
             return;
         }
 
+        if (FloatLayout is not null && box.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: not "horizontal-tb" }
+            && !IsSingleLineFormControl(box) && !IsTextarea(box.Element)
+            && !Block.BlockLayout.IsFlexContainer(box.Style) && !Block.BlockLayout.IsGridContainer(box.Style)
+            && !Table.TableLayout.IsTable(box))
+        {
+            // The parent places an ordinary atomic border box. Only its
+            // contents use the perpendicular inline axis.
+            FloatLayout.LayoutVerticalFloatBox(box, _percentageHeightBasis ?? _viewport?.Height ?? availableWidth,
+                availableWidth, measure: false, inlineContents: !HasBlockLevelChild(box),
+                orthogonal: true, percentageHeight: _percentageHeightBasis);
+            return;
+        }
+
         LayoutHorizontalAtomic(box, availableWidth);
     }
 
@@ -1940,7 +1965,7 @@ internal sealed partial class InlineLayout
 
         var naturalHeight = contentHeight;
         contentHeight = ClampAtomicHeight(box, explicitHeight ?? Block.IntrinsicSizes.ContainedHeight(box) ?? contentHeight);
-        Block.BlockLayout.CenterButtonContent(box, contentHeight, naturalHeight);
+        Block.BlockLayout.AlignBlockContent(box, contentHeight, naturalHeight);
         if (HasControlTextLine(box))
         {
             PlaceControlTextLine(box, contentHeight);
@@ -2509,8 +2534,10 @@ internal sealed partial class InlineLayout
         var containedWidth = Block.IntrinsicSizes.ContainedWidth(image);
         var containedHeight = Block.IntrinsicSizes.ContainedHeight(image);
         var contained = containedWidth.HasValue || containedHeight.HasValue;
-        var iw = containedWidth ?? (image.IntrinsicWidth > 0 ? image.IntrinsicWidth : 1);
-        var ih = containedHeight ?? (image.IntrinsicHeight > 0 ? image.IntrinsicHeight : 1);
+        // An empty canvas has a real zero extent and no natural aspect ratio.
+        var canvas = image.Element is { } element && CanvasElements.IsCanvas(element);
+        var iw = containedWidth ?? (canvas || image.IntrinsicWidth > 0 ? image.IntrinsicWidth : 1);
+        var ih = containedHeight ?? (canvas || image.IntrinsicHeight > 0 ? image.IntrinsicHeight : 1);
         var hasRatio = Block.IntrinsicSizes.TryGetReplacedRatio(image, contained, out var ratio, out var cssRatioOverrides);
 
         // Under a max-content probe a percentage width or max-width is cyclic
@@ -2837,6 +2864,7 @@ internal sealed partial class InlineLayout
     {
         var style = container.Style;
         var paragraphAlign = (style?.Get(PropertyId.TextAlignAll) as CssKeyword)?.Name ?? "start";
+        paragraphAlign = Block.BlockJustification.LegacyTextPosition(paragraphAlign) ?? paragraphAlign;
         var blockRtl = style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
         var blockStyle = container is AnonymousBlockBox ? container.Parent?.Style : style;
         var plaintext = blockStyle?.Get(PropertyId.UnicodeBidi) is CssKeyword { Name: "plaintext" };
@@ -2846,6 +2874,7 @@ internal sealed partial class InlineLayout
         {
             var parent = container is AnonymousBlockBox ? container.Parent?.Parent?.Style : container.Parent?.Style;
             var parentAlign = (parent?.Get(PropertyId.TextAlignAll) as CssKeyword)?.Name ?? "start";
+            parentAlign = Block.BlockJustification.LegacyTextPosition(parentAlign) ?? parentAlign;
             var parentRtl = parent?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
             lastAlign = parentAlign switch
             {
@@ -3948,9 +3977,10 @@ internal sealed partial class InlineLayout
             return Align(box, containerStyle, line, marginHeight, box.Margin.Top + contentTop + ControlTextLine(box, contentHeight).Baseline, box.Margin.Top);
         }
 
-        // A textarea is a scroll container in browsers, so its bottom margin
-        // edge is its baseline.
-        if (box.Element is { Namespace: Element.HtmlNamespace, LocalName: "textarea" })
+        // A textarea is a scroll container. An orthogonal inline-block
+        // has no parallel line box from which to take a baseline.
+        if (box.Element is { Namespace: Element.HtmlNamespace, LocalName: "textarea" }
+            || box.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: not "horizontal-tb" })
         {
             return Align(box, containerStyle, line, marginHeight, marginHeight, box.Margin.Top);
         }
