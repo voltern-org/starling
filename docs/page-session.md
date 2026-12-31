@@ -120,7 +120,7 @@ For `<audio>` and `<video>` playback and its clock, see [audio and video element
 | Read URL, title, viewport, scroll, history and mouse cursor | `GetStateAsync` |
 | Change viewport | `ResizeAsync` |
 | Scroll the page or the container at a point | `ScrollToAsync`, `ScrollAsync` |
-| Send input | `MoveAsync`, `ClickAsync`, `MouseDownAsync`, `MouseUpAsync`, `CancelPointerAsync`, `FocusAsync`, `TypeTextAsync`, `PressKeyAsync` |
+| Send input | `MoveAsync`, `ClickAsync`, `MouseDownAsync`, `MouseUpAsync`, `CancelPointerAsync`, `FocusAsync`, `TypeTextAsync`, `PressKeyAsync`, `KeyDownAsync`, `KeyUpAsync` |
 | Compose text with an input method | `StartCompositionAsync`, `UpdateCompositionAsync`, `CommitCompositionAsync`, `CancelCompositionAsync` |
 | Read elements, CSS or accessibility | `QueryAsync`, `GetComputedStyleAsync`, `GetAccessibilityTreeAsync` |
 | Read diagnostics | `GetConsoleAsync`, `GetNetworkAsync` |
@@ -169,9 +169,11 @@ Set `PageSession.LoadFrame` to receive the first bitmap of a progressive load be
 
 `PageInput` handles input for one page. `PageSession` and `starling browse` share its mouse and keyboard behavior. Each event it fires is trusted. It and each event its default actions fire, such as focus events, `change`, `input` and an activation `click`, go through the page's script session when it has one. A row that `starling browse` activates gets the trusted `click` that keyboard activation fires. In picture view, `starling browse` runs continuous frames and paints the selection and a steady caret with `ViewportEditing`. The [terminal browser](development.md) also supports single-contact input with `--touch`.
 
-`PressKeyAsync` presses one `key` value, such as `a`, `Enter` or `ArrowLeft`, with modifiers held. `TypeTextAsync` presses each character in turn, and a surrogate pair is one character. It holds Shift for characters that need it on a US keyboard. Each key fires `keydown`, its default actions, then `keyup`. Each key event targets the element focused when it fires, or the body when nothing has focus. A `keydown` listener that moves focus therefore sends the character to the new element.
+`PressKeyAsync` presses one `key` value, such as `a`, `Enter` or `ArrowLeft`, with modifiers held. Use `KeyDownAsync` and `KeyUpAsync` for separate key events. Pass `repeat: true` to `KeyDownAsync` for a repeated press. Release the key at the current focus.
 
-Key events are trusted, bubble, can be cancelled and are composed. `view` is the window and `repeat` is false. `code`, `keyCode`, `which` and `location` come from the US keyboard key that produces `key`, as the UI Events legacy tables give them. A key that no US key produces, such as `é`, has an empty `code` and `keyCode` 0. Modifier keys report the left key.
+`TypeTextAsync` presses each character in turn, and a surrogate pair is one character. It holds Shift for characters that need it on a US keyboard. Each key fires `keydown`, its default actions, then `keyup`. Each key event targets the element focused when it fires, or the body when nothing has focus. A `keydown` listener that moves focus therefore sends the character to the new element.
+
+Key events are trusted, bubble, can be cancelled and are composed. `view` is the window and `repeat` defaults to `false`. `code`, `keyCode`, `which` and `location` come from the US keyboard key that produces `key`, as the UI Events legacy tables give them. A key that no US key produces, such as `é`, has an empty `code` and `keyCode` 0. Modifier keys report the left key.
 
 Unless the page cancels `keydown`, the key runs these default actions:
 
@@ -203,7 +205,7 @@ Unless the page cancels `keydown`, the key runs these default actions:
 | Character keys | drop-down `select` | Choose the next option whose label starts with the characters typed within one second, then `input` and `change` |
 | Ctrl+A or Meta+A | text control | Select all |
 | Tab, Shift+Tab | any | Sequential focus navigation |
-| Escape | any | Close request for the top popover or modal dialog |
+| Escape | any | Send a close request to the most recent group of close watchers |
 | Alt+Shift and a character | any | Focus, then a trusted `click`, for the first element with that access key |
 | Editing keys | editing host | See [Edit `contenteditable` content](#edit-contenteditable-content) |
 
@@ -231,7 +233,11 @@ Script `focus()` does nothing for an element that is disconnected, inert or not 
 
 With no text control or editing host taking input, the page still gets `keydown` and `keyup`, and `TypeTextAsync` then throws.
 
+For a selection across shadow trees, call `getSelection().getComposedRanges({ shadowRoots })`. The result contains a `StaticRange` snapshot. Each supplied root also identifies its ancestor roots. Other shadow boundaries map to the positions before and after the host. A live `Range` stays in one tree. A selection across open roots exposes a collapsed live range at its end.
+
 ### Measure text in a form control
+
+Use `select()` to focus a text field and select its value without scrolling. `getSelection().toString()` returns the selected display text. A password field returns mask characters. The document range starts and ends before the field. `getComposedRanges()` returns a snapshot that spans the control.
 
 `textarea` and `input` types `text`, `search`, `tel`, `url` and `password` support the tentative `createValueRange(start, end)` API. It returns an `OpaqueRange` with UTF-16 offsets in `value`. Edits move the offsets independently of the selection. Assigning a different `value` resets both offsets to zero.
 
@@ -246,6 +252,10 @@ Read `control.validity` for live constraint flags. An input with `disabled` or `
 A control can belong to a form outside its ancestors. An explicit `form` attribute can name a form in the same tree. The HTML parser can also assign the current form to a control that it inserts outside that form. Moving the control can change its form owner.
 
 A checked radio that joins a group clears the previous choice. Radios share a group when they have the same nonempty name, tree and form owner. Detached controls use the nearest ancestor form, even with a `form` attribute.
+
+An `input` of type `color` accepts CSS colors. The `alpha` attribute preserves opacity. Set `colorspace="display-p3"` for Display P3. Without either attribute the value uses six hexadecimal digits in sRGB. A checkbox with `switch` accepts a drag.
+
+An email field can display the text the user typed while `value` contains the sanitized address. Starling converts international domain names to ASCII for form processing.
 
 `new FormData(form)` uses `UTF-8` for hidden inputs named `_charset_`. Form submission uses the selected encoding's canonical name. The name comparison ignores ASCII case. The input keeps its original value. A `formdata` listener can edit the entries. Changes to `accept-charset` affect only later submissions. An empty file input contributes one empty `File` with an empty name. An image submit button contributes the coordinates of the click. A text control with `dirname` can submit its direction with its value.
 
@@ -381,7 +391,13 @@ Parser-inserted scripts run in the order of the HTML standard. The page, a headl
 
 The HTML parser pauses at each blocking script's end tag. The script sees only the tree built so far. An unterminated script stays inert. Starling can start fetching an adjacent external script before the parser reaches it. A script's size never changes its place in this order.
 
+`DOMContentLoaded` bubbles from the document to its window. For the window’s `load`, `pageshow`, `pagehide`, `beforeunload` and `unload` events, `event.target` is the document. The window is `event.currentTarget`.
+
+For a blocking external script, the parser keeps the insertion point through the `load` or fetch `error` event. A handler can call `document.write()` there. An empty or invalid source URL creates no insertion point.
+
 Starling decodes explicit `text/html` HTTP responses as they arrive for top-level pages and script-enabled iframes. A blocking script can run before the response ends. Frames with scripts disabled and responses that need MIME sniffing still buffer. First paint does not change `document.readyState`. The parser sets `interactive` only when it finishes.
+
+Starling can also stream `text/plain` when no binary content check is necessary. The response becomes preformatted text. Markup and scripts stay literal. The decoder uses UTF-8 if the response has no byte order mark or valid HTTP charset.
 
 A byte order mark takes priority over the HTTP charset. Without either, Starling looks for an encoding declaration. It waits for up to 1,024 bytes or 500 ms. For an incomplete XML declaration at the start of the stream, the time limit applies to each read. Starling checks up to 4,096 available bytes. After the first 1,024 bytes it accepts a new `meta` declaration only in the document head, before any template.
 
@@ -393,6 +409,8 @@ GET forms replace the action URL's query for `http:`, `https:`, `file:` and `dat
 
 A new iframe with `srcdoc` first shows `about:blank`. Its navigation runs after the current script returns. Replacing the source or removing the frame cancels the pending load. The parent waits for the frame to finish loading.
 
+For responsive images, Starling uses `srcset`, `sizes`, the viewport and device scale to select a candidate. An image preload can use `imagesrcset` and `imagesizes`. A lazy image with `sizes="auto"` can change source when its layout size changes. The two-dimensional sizing extension for height descriptors and `object-fit` is experimental.
+
 `setHTML`, `appendHTML`, `prependHTML`, `beforeHTML`, `afterHTML`, `replaceWithHTML` and the static `Document.parseHTML` parse with the sanitizer of the HTML Standard. The parser filters each element, attribute, comment and processing instruction before it inserts the node. The safe methods use the `default` configuration unless the `sanitizer` option gives a `Sanitizer` or a configuration. That configuration removes comments, processing instructions and `template` elements. The safe methods always remove script-running elements, event handler attributes and `javascript:` URLs. The `Unsafe` methods, which include `setHTMLUnsafe` and `Document.parseHTMLUnsafe`, sanitize only when the options have a `sanitizer`. Both forms attach declarative shadow roots. `setHTML` and `setHTMLUnsafe` replace the children of their target. A document from `Document.parseHTML` or `Document.parseHTMLUnsafe` never runs scripts.
 
 With `runScripts`, an `Unsafe` insertion method runs the scripts of its markup when it inserts them into a document. Each such script counts as `async`. A script without an end tag never runs, and neither does a clone of it. A fragment parser uses the quirks mode of the document of its context element. It also uses that document's scripting state: `<noscript>` content is text where scripts can run, and markup in a document without a window or with sandboxed scripts.
@@ -401,7 +419,7 @@ With `runScripts`, an `Unsafe` insertion method runs the scripts of its markup w
 
 Under Trusted Types enforcement, an `Unsafe` stream needs a `TrustedHTMLParserOptions` object from `createParserOptions` of a policy, or a `default` policy with `createParserOptions`. An `Unsafe` insertion method needs one of them when its options run scripts or have a sanitizer that is not empty. The `createParserOptions` callback of the `default` policy decides whether scripts run and which sanitizer applies. Its result replaces the options of the caller. When the resulting options are a `TrustedHTMLParserOptions` object, a markup string does not go through `createHTML`. In an HTML document, `innerHTML`, `outerHTML`, `insertAdjacentHTML` and `Range.createContextualFragment` call the same callback with their own options, where only `createContextualFragment` runs scripts. The policy can so add a sanitizer to these setters or change whether their scripts run. In an XML document these four sinks only check the markup.
 
-These methods do not support scoped custom element registries. A custom element in the markup upgrades when the parser inserts it.
+An HTML fragment uses its context’s custom element registry. A shadow root can supply a scoped registry or defer upgrades with a null registry. A detached `innerHTML` target can upgrade a custom element before the setter returns.
 
 The document type selects standards, limited quirks or quirks mode. A page's title comes from the first HTML `title` element. In an SVG document, it comes from a `title` child of the root. Starling collapses ASCII whitespace in both titles. For HTML `title`, `textarea`, `style` and inline `script`, only direct text children supply the text.
 
@@ -415,7 +433,9 @@ Each HTML `template` element stores its children in `content`. The contents of t
 
 A `<template for="name">` patches content, as [HTML §4.12.3](https://html.spec.whatwg.org/multipage/scripting.html#the-template-element) specifies. Its content goes to the first `<?marker name="name">`, or replaces the nodes from the first `<?start name="name">` to the matching `<?end>` or to the end of the parent. The template end tag or the end of the input removes the markers. A template without a matching marker stays an ordinary template. `HTMLTemplateElement.htmlFor` reflects the `for` attribute. Document loads, `document.write`, `DOMParser` in HTML mode, `innerHTML`, `insertAdjacentHTML`, `createContextualFragment` and the positional HTML methods patch. A method that parses a fragment patches only markers in its own markup. A streaming method, such as `streamAppendHTMLUnsafe`, also patches markers in its target. The sanitizer filters the patch content. No method patches when the sanitizer removes the `template` element, its `for` attribute or the marker. An aborted stream keeps its markers.
 
-A script runs only when its `type` is empty, a JavaScript MIME type, `module` or `importmap`, or when it has no `type` and its `language` is empty or names JavaScript. A MIME type with parameters does not run. A classic script with `nomodule` does not run, and neither does one whose `event` and `for` attributes name anything but the window's `onload`. `async` and `defer` do nothing on an inline classic script. `document.currentScript` is the running classic script. It is `null` while a module runs or while a classic script in a shadow tree runs. Scripts that `innerHTML` or `DOMParser` create never run. A parser-inserted script runs once, even when an earlier script moves it. A script that page script inserts, or whose `src` page script sets while it is in the document, follows the same `type`, `nomodule` and `event` rules. An inline classic script that page script inserts runs at once, even with `async`.
+An HTML script runs only when its `type` is empty, a JavaScript MIME type, `module` or `importmap`, or when it has no `type` and its `language` is empty or names JavaScript. A MIME type with parameters does not run. A classic script with `nomodule` does not run, and neither does one whose `event` and `for` attributes name anything but the window's `onload`. `async` and `defer` do nothing on an inline classic script. `document.currentScript` is the running classic script. It is `null` while a module runs or while a classic script in a shadow tree runs. Scripts that `innerHTML` or `DOMParser` create never run. A parser-inserted script runs once, even when an earlier script moves it. A script that page script inserts, or whose `src` page script sets while it is in the document, follows the same `type`, `nomodule` and `event` rules. An inline classic script that page script inserts runs at once, even with `async`.
+
+Adding children to a connected script can start it if it has not run. Only direct text children supply source code. Changing an existing text node alone does not start the script. SVG scripts ignore the HTML `language`, `nomodule`, `for` and `event` attributes.
 
 Scripts that `document.write` adds from a parser-blocking script follow the parser's rules. An inline classic script runs during the write. An external classic script without `async` or `defer` runs after the writing script returns and before the page's next script. While it is on the network the parser waits, and tasks such as `fetch` responses keep running. A `defer` script, or a module script without `async`, joins the list of step 2 at the writing script's place. An `async` script, or a module script with `async`, runs once its fetch completes. After `document.open()`, `document.close()` runs the written deferred scripts before `DOMContentLoaded`. When the document is in a frame, each such `close()` then fires `load` at the frame element. When a parser that `document.open()` created reaches an external classic script, it pauses until the script's fetch completes. Timers stay where they are, but tasks such as `fetch` responses keep running.
 
@@ -741,6 +761,8 @@ Live pages advance animated GIF, APNG and WebP images on the frame clock. The de
 
 Canvas 2D and OffscreenCanvas 2D use the CSS color parser. An invalid `rgb()` or `hsl()` assignment leaves `fillStyle`, `strokeStyle` or `shadowColor` unchanged. `addColorStop()` throws `SyntaxError` for the same input. Use commas throughout `rgba(255, 0, 0, 0.5)` or a slash before alpha in `rgb(255 0 0 / 0.5)`.
 
+Canvas text measurement and drawing share the font selection and shaping code. Both use `lang`, `direction`, `fontStretch`, `fontVariantCaps`, `letterSpacing` and `wordSpacing`.
+
 For a 2D context, `colorSpace` selects sRGB or Display P3. Use `getImageData()` with `pixelFormat: "rgba-float16"` to read half-precision channels. The default format is `rgba-unorm8`. A `bitmaprenderer` context takes ownership of the bitmap passed to `transferFromImageBitmap()`.
 
 Both contexts apply `context.filter` functions in order before shadows and clipping. They share CSS functions such as `blur()`, `drop-shadow()` and `invert()`. A canvas with a document resolves SVG filters such as `url(#tint)` on each draw. A missing, non-filter or external target disables the filter list. `save()` and `restore()` preserve the filter. `reset()` clears it. An invalid assignment leaves the current filter in place. Starling limits blur and sampling outside the bitmap. See [WHATWG HTML §§4.12.5.1.20–22](https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-filter).
@@ -842,6 +864,10 @@ Script reads geometry in viewport coordinates. `getBoundingClientRect`, `getClie
 Intersection observers run in the rendering step of each frame, for the page and its frames. The root is the viewport, an element or a document. An element root that clips its content uses its padding box. `rootMargin` takes one to four absolute lengths or percentages of the root size. Every ancestor that clips content between the target and the root clips the target, following the containing block chain, so an absolutely positioned target skips clipping ancestors that are not positioned. A target that only touches the root edge is intersecting. An observer notifies on `observe`, and again when the target crosses a threshold or starts or stops intersecting. Observers do no work in a frame where layout, scroll offsets and the viewport size are unchanged and no target is new. Targets map through the transforms of their ancestors. `scrollMargin` takes the same values as `rootMargin` and grows the clip of every scroll container between the target and the root. An invalid value throws a `SyntaxError`.
 
 Each `AdvanceAsync` frame checks the last pointer position again when a scroll, a layout change, an animation or a DOM change may have moved content. When a different element moves under the pointer, the session sends the pointer and mouse boundary events (`over`, `out`, `enter` and `leave`), without sending `pointermove` or `mousemove`. A hovered element removed from the document gets no `out` or `leave` events, and the new target's `over` has no `relatedTarget`. Scroll and pointer moves skip layout when no selector can distinguish the old and new hover states and event handlers leave layout inputs unchanged.
+
+A fullscreen request requires user activation and permission for the `fullscreen` feature. The element fills the viewport that the host supplies. The host keeps control of its window and keyboard. When a page requests a keyboard lock, hold Escape for at least 1.5 seconds to leave fullscreen.
+
+The `CloseWatcher` API groups close requests. Dialogs and popovers can share a group when the page opens them without another user activation. One Escape press can then close several elements. A watcher can listen for `cancel` and `close`.
 
 Modal dialogs and open popovers sit in the document's top layer. Each renders as a child of the root, above everything else, in the order it entered the top layer. Its ancestors' clipping, transforms and `display` do not affect it. CSS counters count it after the rest of the document, in top-layer order. A change inside or around an open top-layer element lays out and repaints incrementally like any other change. Only opening, closing or reordering the top layer rebuilds every box. The user agent style sheet centres both in the viewport at their content size. A `::backdrop` box covers the viewport behind each one. A modal dialog's backdrop is tinted by default. A pointer on the backdrop reaches its dialog or popover. While a modal dialog is open, the rest of the document is inert: it takes no focus, and a press on it reaches the dialog. Escape and light dismiss fire `cancel`, `beforetoggle` and the focus events as user input, so each listener's microtasks run before the next event. A popover opened by a `popovertarget` or `commandfor` button nests under the open popover that holds the button. When the first popover of a stack closes with focus inside it, focus returns to the element focused before it opened, which is its invoker after a click. A press on an open popover's invoker does not light-dismiss it, so the invoker toggles it closed.
 

@@ -1178,9 +1178,14 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
         if (model.Enums.TryGetValue(type.Name, out var enumeration))
         {
-            if (enumeration.Values.Any(v => v.Length == 0 || !char.IsAsciiLetter(v[0]) || !v.All(char.IsAsciiLetterOrDigit)))
+            var identifiers = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var value in enumeration.Values)
             {
-                throw new InvalidOperationException($"{type.Name}: enumeration values must map to C# identifiers.");
+                if (value.Split('-').Any(part => part.Length == 0 || !char.IsAsciiLetter(part[0]) || !part.All(char.IsAsciiLetterOrDigit))
+                    || !identifiers.Add(Pascal(value)))
+                {
+                    throw new InvalidOperationException($"{type.Name}: enumeration values must map to distinct C# identifiers.");
+                }
             }
 
             string arms = string.Join(", ", enumeration.Values.Select(v => $"{enumeration.Name}.{Pascal(v)} => \"{v}\""));

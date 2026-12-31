@@ -2534,10 +2534,10 @@ internal sealed partial class InlineLayout
         var containedWidth = Block.IntrinsicSizes.ContainedWidth(image);
         var containedHeight = Block.IntrinsicSizes.ContainedHeight(image);
         var contained = containedWidth.HasValue || containedHeight.HasValue;
-        // An empty canvas has a real zero extent and no natural aspect ratio.
-        var canvas = image.Element is { } element && CanvasElements.IsCanvas(element);
-        var iw = containedWidth ?? (canvas || image.IntrinsicWidth > 0 ? image.IntrinsicWidth : 1);
-        var ih = containedHeight ?? (canvas || image.IntrinsicHeight > 0 ? image.IntrinsicHeight : 1);
+        // An empty image or canvas has a real zero extent and no natural ratio.
+        var noRatio = image.Natural == NaturalDimensions.None;
+        var iw = containedWidth ?? (noRatio || image.IntrinsicWidth > 0 ? image.IntrinsicWidth : 1);
+        var ih = containedHeight ?? (noRatio || image.IntrinsicHeight > 0 ? image.IntrinsicHeight : 1);
         var hasRatio = Block.IntrinsicSizes.TryGetReplacedRatio(image, contained, out var ratio, out var cssRatioOverrides);
 
         // Under a max-content probe a percentage width or max-width is cyclic

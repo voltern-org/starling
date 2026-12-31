@@ -655,6 +655,9 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
             case ElementStatePseudoClass.Modal:
                 Key(element, SelectorKeyKind.PseudoClass, "modal");
                 break;
+            case ElementStatePseudoClass.Fullscreen:
+                Key(element, SelectorKeyKind.PseudoClass, "fullscreen");
+                break;
             case ElementStatePseudoClass.Checked:
                 Key(element, SelectorKeyKind.PseudoClass, "checked");
                 break;

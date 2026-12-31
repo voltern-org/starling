@@ -540,7 +540,7 @@ internal static partial class ArbitrarySubstitution
                         var length = Starling.Common.Text.AsciiCase.Lowercase(unit);
                         if (length == "lh" || (target == PropertyId.FontSize && length is "em" or "ex" or "cap" or "ch" or "ic")
                             || (ReferenceEquals(scope.Element, scope.Element.OwnerDocument?.DocumentElement)
-                                && (length == "rlh" || (target == PropertyId.FontSize && length == "rem"))))
+                                && (length == "rlh" || (target == PropertyId.FontSize && length is "rem" or "rex" or "rch" or "rcap" or "ric"))))
                         {
                             return true;
                         }

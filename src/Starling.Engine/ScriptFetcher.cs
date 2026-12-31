@@ -262,7 +262,7 @@ internal sealed class ScriptFetcher : IDisposable
         var source = fetched?.ForClassic(fallback);
         if (source is null)
         {
-            return Failed(script, disposition);
+            return Failed(script, disposition, absolute);
         }
 
         ScriptFetcherLog.ExternalScriptLoaded(_log, disposition.ToString(), source.Text.Length);
@@ -344,8 +344,8 @@ internal sealed class ScriptFetcher : IDisposable
     /// <summary>HTML §4.12.1.1: a script whose <c>src</c> does not parse or
     /// whose fetch fails keeps its place in the run order, where the element
     /// gets an <c>error</c> event instead of running.</summary>
-    private static LoadedScript Failed(Element script, ScriptDisposition disposition)
-        => new(script, string.Empty, null, IsInline: false, disposition) { Kind = LoadedScriptKind.Failed };
+    private static LoadedScript Failed(Element script, ScriptDisposition disposition, StarlingUrl? fetchedUrl = null)
+        => new(script, string.Empty, fetchedUrl, IsInline: false, disposition) { Kind = LoadedScriptKind.Failed };
 
     // HTML "prepare the script element": the parser's request carries the element's nonce and parser metadata.
     private static RequestMetadata ParserInserted(Element script) =>

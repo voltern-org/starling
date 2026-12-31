@@ -149,6 +149,7 @@ public abstract class CharacterData : Node
         {
             if (ParentNode is Element { LocalName: "textarea", InputValue: null } textarea)
             {
+                HtmlFormControls.ClampSelection(textarea);
                 textarea.FormStateIfAny?.ValueRanges?.ValueChanged(textarea);
             }
 

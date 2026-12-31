@@ -3,7 +3,6 @@ using System.Collections.Frozen;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
-using System.Text.RegularExpressions;
 using Starling.Common.Text;
 
 namespace Starling.Dom;
@@ -162,12 +161,94 @@ public static partial class HtmlInputTypes
     private static bool IsSimpleColor(string value) =>
         value.Length == 7 && value[0] == '#' && value.AsSpan(1).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0;
 
-    [GeneratedRegex(@"^-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$", RegexOptions.CultureInvariant)]
-    private static partial Regex ValidFloatPattern();
+    private enum NumberForm { Rejected = -1, Incomplete = 1, Valid = 2, EmptyFraction = 3 }
 
     /// <summary>HTML §2.3.4.3: a valid floating-point number.</summary>
-    public static bool IsValidFloat(string value) =>
-        ValidFloatPattern().IsMatch(value) && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && double.IsFinite(d);
+    public static bool IsValidFloat(string value) => TryValidFloat(value, out _);
+
+    internal static bool TryValidFloat(ReadOnlySpan<char> value, out double number)
+    {
+        number = 0;
+#if STARLING_BLOOD_ENGINE
+        var valid = Starling.Codecs.BloodNative.HtmlResourceType(value, mode: 5) is { } parsed
+            ? parsed == 1 : ManagedNumberForm(value) == NumberForm.Valid;
+#else
+        var valid = ManagedNumberForm(value) == NumberForm.Valid;
+#endif
+        return valid && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out number)
+            && double.IsFinite(number);
+    }
+
+    // HTML §4.10.5.1.13. Preserve the editing buffer while it differs from the value.
+    // An empty fraction after digits can be converted even before its first digit arrives.
+    internal static bool TryNumberEdit(string text, out string value)
+    {
+#if STARLING_BLOOD_ENGINE
+        var parsed = Starling.Codecs.BloodNative.HtmlNumberEdit(text);
+        var form = parsed == 0 ? ManagedNumberForm(text) : (NumberForm)parsed;
+#else
+        var form = ManagedNumberForm(text);
+#endif
+        value = "";
+        if (form is NumberForm.Rejected or NumberForm.Incomplete)
+        {
+            return form == NumberForm.Incomplete;
+        }
+        if (form == NumberForm.EmptyFraction)
+        {
+            text = text.Remove(text.IndexOf('.'), 1);
+        }
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            && double.IsFinite(number))
+        {
+            value = text;
+        }
+        return true;
+    }
+
+    private static NumberForm ManagedNumberForm(ReadOnlySpan<char> text)
+    {
+        var i = text is ['-', ..] ? 1 : 0;
+        var start = i;
+        while (i < text.Length && char.IsAsciiDigit(text[i]))
+        {
+            i++;
+        }
+        var digits = i > start;
+        var emptyFraction = false;
+        if (i < text.Length && text[i] == '.')
+        {
+            start = ++i;
+            while (i < text.Length && char.IsAsciiDigit(text[i]))
+            {
+                i++;
+            }
+            emptyFraction = start == i;
+            digits |= !emptyFraction;
+        }
+        if (!digits)
+        {
+            return i == text.Length ? NumberForm.Incomplete : NumberForm.Rejected;
+        }
+        if (i < text.Length && text[i] is 'e' or 'E')
+        {
+            i++;
+            if (i < text.Length && text[i] is '+' or '-')
+            {
+                i++;
+            }
+            if (i == text.Length)
+            {
+                return NumberForm.Incomplete;
+            }
+            while (i < text.Length && char.IsAsciiDigit(text[i]))
+            {
+                i++;
+            }
+        }
+        return i != text.Length ? NumberForm.Rejected
+            : emptyFraction ? NumberForm.EmptyFraction : NumberForm.Valid;
+    }
 
     /// <summary>HTML §2.3.4.3: the rules for parsing floating-point number values. Leading
     /// whitespace and trailing garbage are allowed.</summary>

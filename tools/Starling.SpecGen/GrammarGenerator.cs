@@ -59,8 +59,8 @@ public static partial class GrammarGenerator
         // Compatibility §5.1: the legacy flexible box display values.
         ["display"] = "-webkit-box | -webkit-inline-box",
         // CSS Anchor Positioning §4.2 extends only self-alignment.
-        ["align-self"] = "anchor-center",
-        ["justify-self"] = "anchor-center",
+        ["align-self"] = "<overflow-position>? anchor-center",
+        ["justify-self"] = "<overflow-position>? anchor-center",
         ["text-align"] = "-webkit-left | -webkit-right | -webkit-center",
         // CSS Text 3 §6.4 specifies a legacy alias for inter-character.
         ["text-justify"] = "distribute",

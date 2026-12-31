@@ -299,12 +299,11 @@ public static class HtmlPopover
         }
 
         if (!ignoreDomState
-            && (!element.IsConnectedToDocument || HtmlDialog.IsModal(element)
+            && (!element.IsConnectedToDocument || HtmlDialog.IsModal(element) || HtmlFullscreen.IsFlagged(element)
                 || (expectedDocument is not null && !ReferenceEquals(element.OwnerDocument, expectedDocument))))
         {
             return throwExceptions
-                ? throw DomException.Create("InvalidStateError", "The popover is not connected to its document, or is a modal dialog.")
-
+                ? throw DomException.Create("InvalidStateError", "A popover must be connected, non-modal and outside fullscreen mode.")
                 : false;
         }
 
@@ -372,6 +371,11 @@ public static class HtmlPopover
 
                 restoreFocus = popovers.Topmost() is null;
                 (effectiveState == PopoverState.Auto ? popovers.AutoStack : popovers.HintStack).Add(element);
+                data.Watcher = new HtmlCloseWatcher(document)
+                {
+                    CancelAction = static (_, _) => true,
+                    CloseAction = dispatch => Hide(element, dispatch, throwExceptions: false, ignoreDomState: false, focusPrevious: true),
+                };
             }
 
             data.Source = invoker;
@@ -458,6 +462,8 @@ public static class HtmlPopover
 
             popovers.AutoStack.Remove(element);
             popovers.HintStack.Remove(element);
+            data.Watcher?.Destroy();
+            data.Watcher = null;
             SetOpenedAs(element, data, popovers, PopoverState.None);
             if (ReferenceEquals(element, popovers.HintStackParent) || popovers.HintStack.Count == 0)
             {
@@ -699,6 +705,7 @@ public static class HtmlPopover
         /// while showing.</summary>
         public PopoverState OpenedAs { get; set; }
         public Element? Source { get; set; }
+        public HtmlCloseWatcher? Watcher { get; set; }
 
         public bool ShowingOrHiding { get; set; }
 

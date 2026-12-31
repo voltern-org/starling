@@ -762,7 +762,7 @@ public static partial class IFrameBinding
 
         var outcome = input is null
             ? NavigationResponses.Classify(body.Status, body.Headers, body.Bytes, static essence => ImageTypes.IsSupported(essence), fetched.Value.ParentEncoding)
-            : new NavigationResponseOutcome.Document(new NavigationContent.Html(input.First));
+            : new NavigationResponseOutcome.Document(input.First);
         var container = frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.");
         var parentPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(container);
         var embedder = body.Url.IsBlob || body.Url.IsData ? parentPolicy
@@ -885,8 +885,14 @@ public static partial class IFrameBinding
         Document document;
         if (input is not null)
         {
-            document = new Document { AllowDeclarativeShadowRoots = true, CharacterSet = input.First.EncodingName };
-            DynamicMarkupInsertion.For(document).FeedPageParser(input.First.Text, input.Complete);
+            var first = content is NavigationContent.Text text ? text.Body : ((NavigationContent.Html)content).Body;
+            document = new Document
+            {
+                AllowDeclarativeShadowRoots = true,
+                CharacterSet = first.EncodingName,
+                ContentType = content is NavigationContent.Text plain ? plain.ContentType : "text/html",
+            };
+            DynamicMarkupInsertion.For(document).FeedPageParser(first.Text, input.Complete);
         }
         else
         {
@@ -1182,7 +1188,7 @@ public static partial class IFrameBinding
             }
 
             var hasSrc = ScriptElementType.SourceAttribute(sc) is not null;
-            if (!hasSrc && sc.TextContent.Length == 0)
+            if (!hasSrc && sc.ChildText.Length == 0)
             {
                 continue;
             }
@@ -1285,7 +1291,7 @@ public static partial class IFrameBinding
         var src = ScriptElementType.SourceAttribute(sc);
         if (src is null)
         {
-            var text = sc.TextContent;
+            var text = sc.ChildText;
             s_frameScriptStarts.AddOrUpdate(sc, new FrameScriptStart(null, Task.FromResult(text),
                 Task.FromResult<PendingCompile<Chunk>?>(BackgroundCompile.Script(cache, text, InlineFrameLabel(frameUrl), CancellationToken.None))));
             return;
@@ -1343,24 +1349,32 @@ public static partial class IFrameBinding
         string source;
         string label;
         var src = ScriptElementType.SourceAttribute(sc);
-        string? resolved = null;
+        var resolved = string.IsNullOrEmpty(src) ? null : sc.OwnerDocument?.ResolveUrl(src)?.ToString();
+        var markup = DynamicMarkupInsertion.For(ctx.Document);
+        using DynamicMarkupInsertion.ParserScriptScope? insertion =
+            parserBlocking && (src is null || resolved is not null)
+                ? markup.EnterPageParserScript(sc, external: false) : null;
         if (src is not null)
         {
-            resolved = src.Length == 0 ? null : ResolveAgainstDocument(sc, src);
-            if (resolved is not null && !MayEmbed(ctx.Runtime!.Realm, sc, resolved))
+            if (resolved is null)
+            {
+                session?.DispatchEvent(sc, new Event("error") { IsTrusted = true });
+                return null;
+            }
+            if (!MayEmbed(ctx.Runtime!.Realm, sc, resolved))
             {
                 IFrameBindingLog.SubframeRefused(parent.Log, resolved);
-                session?.DispatchEvent(sc, new Event("error"));
+                session?.DispatchEvent(sc, new Event("error") { IsTrusted = true });
                 return null;
             }
 
             try
             {
                 // A started fetch has completed by the script's turn.
-                source = resolved is not null && s_frameScriptStarts.TryGetValue(sc, out var started) && started.Url == resolved
+                source = s_frameScriptStarts.TryGetValue(sc, out var started) && started.Url == resolved
                     ? started.Source.GetAwaiter().GetResult()
-                    : FetchFrameScript(ctx, parent, frameUrl, resolved ?? "", sc, isModule ? Net.Fetch.CorsSettings.Anonymous : Net.Fetch.CorsSettings.NoCors, ct);
-                label = resolved!;
+                    : FetchFrameScript(ctx, parent, frameUrl, resolved, sc, isModule ? Net.Fetch.CorsSettings.Anonymous : Net.Fetch.CorsSettings.NoCors, ct);
+                label = resolved;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -1369,15 +1383,15 @@ public static partial class IFrameBinding
             }
             catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
             {
-                IFrameBindingLog.SubframeScriptFetchFailed(parent.Log, ex, resolved ?? "");
+                IFrameBindingLog.SubframeScriptFetchFailed(parent.Log, ex, resolved);
                 // HTML "execute the script element": a script whose fetch failed fires error.
-                session?.DispatchEvent(sc, new Event("error"));
+                session?.DispatchEvent(sc, new Event("error") { IsTrusted = true });
                 return null;
             }
         }
         else
         {
-            source = sc.TextContent;
+            source = sc.ChildText;
             label = InlineFrameLabel(frameUrl);
             if (!isModule && !InlineCsp.AllowsScript(sc, source))
             {
@@ -1385,7 +1399,6 @@ public static partial class IFrameBinding
             }
         }
 
-        var markup = DynamicMarkupInsertion.For(ctx.Document);
         if (session is not null)
         {
             try
@@ -1411,9 +1424,8 @@ public static partial class IFrameBinding
                         }
                     }
 
-                    if (parserBlocking)
+                    if (src is null)
                     {
-                        using var insertion = markup.EnterPageParserScript(sc, external: src is not null);
                         RunClassic();
                     }
                     else
@@ -1424,7 +1436,7 @@ public static partial class IFrameBinding
 
                     if (src is not null)
                     {
-                        session.DispatchEvent(sc, new Event("load"));
+                        session.DispatchEvent(sc, new Event("load") { IsTrusted = true });
                     }
                 }
             }
@@ -1433,7 +1445,7 @@ public static partial class IFrameBinding
                 IFrameBindingLog.SubframeScriptError(parent.Log, ex, label);
                 if (!isModule && src is not null)
                 {
-                    session.DispatchEvent(sc, new Event("load"));
+                    session.DispatchEvent(sc, new Event("load") { IsTrusted = true });
                 }
             }
             catch (IOException ex)
@@ -1446,7 +1458,7 @@ public static partial class IFrameBinding
 
         try
         {
-            using var insertion = markup.EnterPageParserScript(sc, external: src is not null);
+            using DynamicMarkupInsertion.ExternalScriptScope? external = src is null ? null : markup.EnterExternalScript();
             var program = ctx.Runtime!.SourceCache.ParseScript(source);
             var chunk = JsCompiler.Compile(program);
             ctx.Runtime!.WithActiveVm(() =>

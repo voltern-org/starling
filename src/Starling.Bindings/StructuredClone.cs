@@ -218,11 +218,18 @@ internal static class StructuredClone
         return error;
     }
 
-    public static JsValue Deserialize(JsRealm realm, Value source) => Deserialize(realm, source, ports: []);
+    public static JsValue Deserialize(JsRealm realm, Value source) => Deserialize(realm, source, [], []);
+
+    public static JsValue Deserialize(JsRealm realm, SerializedMessage message, IReadOnlyList<JsObject> ports)
+    {
+        var streams = message.StreamTransfers is { } transfers
+            ? Array.ConvertAll(transfers, transfer => transfer.Receive(realm)) : [];
+        return Deserialize(realm, message.Data, ports, streams);
+    }
 
     /// <summary>HTML StructuredDeserialize, where a transferred port stands
     /// for the entry of <paramref name="ports"/> at its index.</summary>
-    public static JsValue Deserialize(JsRealm realm, Value source, IReadOnlyList<JsObject> ports)
+    private static JsValue Deserialize(JsRealm realm, Value source, IReadOnlyList<JsObject> ports, JsObject[] streams)
     {
         var seen = new Dictionary<Value, JsObject>(ReferenceEqualityComparer.Instance);
         var depth = 0;
@@ -279,6 +286,7 @@ internal static class StructuredClone
                 Value.TransferredCanvas c => CanvasBindings.RestoreOffscreenCanvas(realm, c),
                 Value.Point or Value.Rect or Value.Quad or Value.Matrix => Geometry(value),
                 Value.TransferredPort p => ports[p.Index],
+                Value.TransferredStream s => streams[s.Index],
                 // Media Source Extensions §4.1: a handle reaches only a window or a dedicated worker of its agent cluster.
                 Value.TransferredMediaSourceHandle h => !realm.GlobalObject.Get("MediaSourceHandle").IsObject
                     ? throw DomExceptionBinding.Throw(realm, "DataCloneError", "MediaSourceHandle is not exposed here.")

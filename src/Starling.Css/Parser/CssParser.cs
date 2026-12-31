@@ -81,7 +81,7 @@ public sealed class CssParser
         return declarations;
     }
 
-    private static bool HasInvalidToken(IReadOnlyList<CssComponentValue> values)
+    internal static bool HasInvalidToken(IReadOnlyList<CssComponentValue> values)
     {
         for (var i = 0; i < values.Count; i++)
         {

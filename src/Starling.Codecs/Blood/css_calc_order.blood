@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Values §10.13. The key puts numbers before percentages, then
+// dimensions in ASCII unit order, then expressions. Equal keys retain
+// their original order, including unresolved functions.
+fn calc_after(keys: [i32], a: i32, b: i32) -> bool {
+    let first = keys[a.to_u64()]
+    let second = keys[b.to_u64()]
+    first > second || (first == second && a > b)
+}
+
+fn calc_sift(keys: [i32], mut order: [i32], start: u64, count: u64) {
+    let root = start
+    let value = order[root]
+    while root * 2 + 1 < count {
+        let child = root * 2 + 1
+        if child + 1 < count && calc_after(keys, order[child + 1], order[child]) {
+            child += 1
+        }
+        if !calc_after(keys, order[child], value) { break }
+        order[root] = order[child]
+        root = child
+    }
+    order[root] = value
+}
+
+// Heap sort keeps auxiliary storage bounded for large component lists.
+@export("starling_calc_order_i32")
+pub fn calc_order(keys: [i32], mut order: [i32]) -> i32 {
+    let count = keys.len()
+    if count == 0 || count > 2147483647 || count != order.len() {
+        return 0
+    }
+    for i in 0u64..count {
+        order[i] = i.to_i32()
+    }
+    let start = count / 2
+    while start > 0 {
+        start -= 1
+        calc_sift(keys, mut order, start, count)
+    }
+    while count > 1 {
+        count -= 1
+        let last = order[0]
+        order[0] = order[count]
+        order[count] = last
+        calc_sift(keys, mut order, 0, count)
+    }
+    1
+}

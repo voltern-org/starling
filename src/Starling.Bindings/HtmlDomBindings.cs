@@ -332,6 +332,11 @@ internal static partial class HtmlDomBindings
             return 0;
         }
 
+        if (self.LocalName == "input" && host.TryGetScrollMetrics(self, out var input))
+        {
+            return (int)Math.Truncate(side == "top" ? input.ClientTop : input.ClientLeft);
+        }
+
         var width = host.GetComputedProperty(self, $"border-{side}-width");
         return width.EndsWith("px", StringComparison.Ordinal)
             && double.TryParse(width.AsSpan(0, width.Length - 2), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var px)
@@ -355,6 +360,10 @@ internal static partial class HtmlDomBindings
             return vertical ? viewport.ClientHeight : viewport.ClientWidth;
         }
 
+        if (self.LocalName == "input" && WindowBinding.LayoutHostForRealm(realm)?.TryGetScrollMetrics(self, out var input) == true)
+        {
+            return vertical ? input.ClientHeight : input.ClientWidth;
+        }
         var offsets = Offsets(realm, self);
         return vertical ? offsets.ClientHeight : offsets.ClientWidth;
     }

@@ -28,6 +28,9 @@ public readonly record struct ViewportOverflow(ViewportOverflowValue X, Viewport
 /// </summary>
 public readonly record struct ViewportOverflowPropagation(ViewportOverflow Overflow, Element? Source)
 {
+    private sealed record PrincipalFlow(Element Root, CssValue WritingMode, CssValue Direction);
+    private PrincipalFlow? Principal { get; init; }
+
     /// <summary>
     /// [Spec] CSS Overflow 3 §3.3: the root element's overflow applies to the viewport unless
     /// the root's display is none. When the root is an HTML <c>html</c> element whose overflow
@@ -46,10 +49,21 @@ public readonly record struct ViewportOverflowPropagation(ViewportOverflow Overf
             return default;
         }
 
-        if (IsHtml(root, "html") && IsVisible(rootStyle.Get(PropertyId.OverflowX)) && IsVisible(rootStyle.Get(PropertyId.OverflowY))
-            && FirstRenderedBody(root, styleOf) is { } body && !IsContained(rootStyle) && !IsContained(body.Style))
+        if (IsHtml(root, "html") && !IsContained(rootStyle)
+            && FirstRenderedBody(root, styleOf) is { } body && !IsContained(body.Style))
         {
-            return From(body.Element, body.Style);
+            var viewport = IsVisible(rootStyle.Get(PropertyId.OverflowX)) && IsVisible(rootStyle.Get(PropertyId.OverflowY))
+                ? From(body.Element, body.Style)
+                : From(root, rootStyle);
+            // CSS Writing Modes §8 propagates both values even when overflow stays on the root.
+            if (!rootStyle.SameValue(PropertyId.WritingMode, body.Style) || !rootStyle.SameValue(PropertyId.Direction, body.Style))
+            {
+                viewport = viewport with
+                {
+                    Principal = new(root, body.Style.Get(PropertyId.WritingMode), body.Style.Get(PropertyId.Direction)),
+                };
+            }
+            return viewport;
         }
 
         return From(root, rootStyle);
@@ -64,10 +78,20 @@ public readonly record struct ViewportOverflowPropagation(ViewportOverflow Overf
             || (IsHtml(element, "body") && element.ParentElement is { ParentNode: Document } parent && IsHtml(parent, "html"));
     }
 
-    /// <summary><paramref name="style"/>, a style of <paramref name="element"/>, as the element uses
-    /// it: with <c>visible</c> overflow on both axes when the element is <see cref="Source"/>.</summary>
+    /// <summary>The element's style after overflow and principal flow propagate to the viewport.</summary>
     public ComputedStyle UsedStyle(Element element, ComputedStyle style)
-        => ReferenceEquals(element, Source) ? UsedStyleOfSource(style) : style;
+    {
+        var used = ReferenceEquals(element, Source) ? UsedStyleOfSource(style) : style;
+        if (Principal is { } flow && ReferenceEquals(flow.Root, element))
+        {
+            used = used.WithOverrides(new Dictionary<PropertyId, CssValue>
+            {
+                [PropertyId.WritingMode] = flow.WritingMode,
+                [PropertyId.Direction] = flow.Direction,
+            });
+        }
+        return used;
+    }
 
     /// <summary>The viewport's overflow when <paramref name="style"/> is the style of the source.</summary>
     internal static ViewportOverflow OverflowOf(ComputedStyle style)

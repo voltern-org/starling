@@ -208,6 +208,10 @@ internal sealed class StarlingScriptSession : IScriptSession
             Html.MediaCapture.MediaStreamTrack.PaintFrames(_document, now);
         };
         MessagingBinding.Install(_runtime);
+        if (parent is not null)
+        {
+            BroadcastChannelBinding.SetLoopOwner(_runtime.Realm, parent.Root._runtime.Realm);
+        }
         WorkerBinding.Install(_runtime, options.Http, _document, options.WindowState.IndexedDb, owner: null);
         ServiceWorkerBinding.Install(_runtime, _document, options.WindowState, options.Http);
         // Frame windows have no storage partition of their own yet, so they get no indexedDB.
@@ -249,6 +253,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             _lifetime.Token);
         _scriptSrcSet = PrepareInsertedScript;
         HtmlScriptElements.AttachSrcSteps(_document, _scriptSrcSet);
+        _document.ScriptChildrenInserted = _scriptSrcSet;
 
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
@@ -1497,7 +1502,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     }
 
     /// <summary>HTML §4.12.1.1 "prepare the script element" for a script that is
-    /// not parser-inserted, when it becomes connected or gets a <c>src</c>.</summary>
+    /// not parser-inserted, on connection, source assignment or child insertion.</summary>
     private void PrepareInsertedScript(Element script)
     {
         // Step 1: a started script (parser batch, fragment parser, or an earlier
@@ -1509,7 +1514,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         var external = ScriptElementType.SourceAttribute(script) is not null;
-        if (!external && script.ChildText.Length == 0)
+        var inline = external ? null : script.ChildText;
+        if (inline is { Length: 0 })
         {
             return;
         }
@@ -1543,7 +1549,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         try
         {
             // Its own DOM calls run their custom element reactions when they return.
-            CustomElementsBinding.RunIsolated(_runtime.Realm, () => RunClassicScript(script.ChildText, label, script));
+            CustomElementsBinding.RunIsolated(_runtime.Realm, () => RunClassicScript(inline!, label, script));
         }
         catch (ScriptThrow ex)
         {
@@ -1970,6 +1976,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         FileApiBinding.Shutdown(_runtime);
         _animationClock.Dispose();
         HtmlScriptElements.DetachSrcSteps(_document, _scriptSrcSet);
+        if (ReferenceEquals(_document.ScriptChildrenInserted, _scriptSrcSet))
+        {
+            _document.ScriptChildrenInserted = null;
+        }
         _indexedDb?.Discard();
         // A live ancestor can still hold a discarded frame's document.
         // Its registry belongs to that document, including after removal.

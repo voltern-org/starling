@@ -27,6 +27,10 @@ internal sealed class BoxTreeBuilder
     private readonly Dictionary<Element, Box.Box>? _elementMap;
     private readonly Dictionary<Starling.Dom.Text, TextBox>? _textMap;
 
+    // An incremental splice can introduce a scroll container below an atomic inline.
+    // These boxes are laid out outside the block layout session's measurement queue.
+    internal List<Element>? ScrollCandidates { get; init; }
+
     // The elements whose build created, changed or read a counter, in their own
     // boxes or in a descendant's. Owned by the LayoutSession, as the maps are.
     private readonly HashSet<Element>? _counterUsers;
@@ -140,10 +144,7 @@ internal sealed class BoxTreeBuilder
         _style.PrecomputeTree(root, cache);
         var rootStyle = Compute(root, cache);
         var propagation = Propagation(root, cache);
-        if (ReferenceEquals(propagation.Source, root))
-        {
-            rootStyle = ViewportOverflowPropagation.UsedStyleOfSource(rootStyle);
-        }
+        rootStyle = propagation.UsedStyle(root, rootStyle);
 
         if (root is Dom.Svg.SvgSvgElement)
         {
@@ -194,7 +195,12 @@ internal sealed class BoxTreeBuilder
         WrapInlinesInAnonymousBlocks(rootBox);
         foreach (var element in document.TopLayer)
         {
-            BuildTopLayerElement(element, rootBox, cache);
+            // The document element can enter fullscreen. Its normal root
+            // box already represents it and must not be built a second time.
+            if (!ReferenceEquals(element, root))
+            {
+                BuildTopLayerElement(element, rootBox, cache);
+            }
         }
 
         return rootBox;
@@ -478,9 +484,14 @@ internal sealed class BoxTreeBuilder
         {
             // CSS Display 3 §2.5. The element contributes its pseudo-elements
             // to the parent box on either side of its children.
+            var first = parentBox.Children.Count;
             AppendPseudoElement(element, elementStyle, parentBox, PseudoElement.Before, cache);
             BuildChildren(element, elementStyle, parentBox, blockifyChildren, cache);
             AppendPseudoElement(element, elementStyle, parentBox, PseudoElement.After, cache);
+            if (elementStyle.Get(PropertyId.AnchorScope) is not CssKeyword { Name: "none" })
+            {
+                Position.PositionLayout.RecordContentsScope(parentBox, first, element, elementStyle);
+            }
             return;
         }
         // CSS Content 3 §2. A single image replaces the principal box's
@@ -526,6 +537,11 @@ internal sealed class BoxTreeBuilder
         if (_elementMap is not null)
         {
             _elementMap[element] = box;
+        }
+
+        if (ScrollCandidates is { } candidates && BoxCoordinates.ScrollsContents(box, elementStyle))
+        {
+            candidates.Add(element);
         }
 
         parentBox.AppendChild(box);
@@ -1376,7 +1392,7 @@ internal sealed class BoxTreeBuilder
     {
         foreach (var child in children)
         {
-            if (child is not TextBox text || !IsCollapsibleWhitespace(text.Text, text.Style))
+            if (child is not TextBox text || text.IsControlValue || !IsCollapsibleWhitespace(text.Text, text.Style))
             {
                 return false;
             }
@@ -1454,23 +1470,25 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
-        if (HtmlImageElements.HasRequests(img) && !HtmlImageElements.IsBroken(img))
+        var loading = HtmlImageElements.HasRequests(img) && !HtmlImageElements.IsBroken(img);
+        var label = loading ? string.Empty : AccessibleName(img);
+        if (label.Length == 0 || !IsBlockLevelDisplay(display) && !img.HasAttribute("alt")
+            && ParseDimensionAttribute(img.GetAttribute("width")) is not null
+            && ParseDimensionAttribute(img.GetAttribute("height")) is not null)
         {
-            // HTML §15.4.4: an image that may still load is a replaced element
-            // with no content. The cascade maps its width and height attributes
-            // (HTML §15.4.3).
-            var loading = new ImageBox(style, img, 0, 0, source: null, NaturalDimensions.None);
-            loading.Hints = StackingContextResolver.Resolve(loading, style);
+            // HTML §15.4.4. An empty image still has a replaced box. Each
+            // unspecified dimension is zero unless CSS supplies a ratio.
+            var empty = new ImageBox(style, img, 0, 0, source: null, NaturalDimensions.None);
+            empty.Hints = StackingContextResolver.Resolve(empty, style);
             if (_elementMap is not null)
             {
-                _elementMap[img] = loading;
+                _elementMap[img] = empty;
             }
 
-            parentBox.AppendChild(loading);
+            parentBox.AppendChild(empty);
             return;
         }
 
-        var label = AccessibleName(img);
         if (IsBlockLevelDisplay(display))
         {
             // HTML §15.4.2: a block-level image that did not load keeps a box
@@ -1484,33 +1502,7 @@ internal sealed class BoxTreeBuilder
             }
 
             parentBox.AppendChild(box);
-            if (!string.IsNullOrEmpty(label))
-            {
-                box.AppendChild(new TextBox(label, style));
-            }
-
-            return;
-        }
-
-        if (!img.HasAttribute("alt")
-            && ParseDimensionAttribute(img.GetAttribute("width")) is not null
-            && ParseDimensionAttribute(img.GetAttribute("height")) is not null)
-        {
-            // HTML §15.4.2: an image with no alt attribute that already has
-            // natural dimensions is a replaced element with no content.
-            var empty = new ImageBox(style, img, 0, 0, source: null, NaturalDimensions.None);
-            empty.Hints = StackingContextResolver.Resolve(empty, style);
-            if (_elementMap is not null)
-            {
-                _elementMap[img] = empty;
-            }
-
-            parentBox.AppendChild(empty);
-            return;
-        }
-
-        if (string.IsNullOrEmpty(label))
-        {
+            box.AppendChild(new TextBox(label, style));
             return;
         }
 
@@ -2459,7 +2451,7 @@ internal sealed class BoxTreeBuilder
         // Build counts the top layer after the root's children, in top-layer order.
         foreach (var element in root.OwnerDocument?.TopLayer ?? [])
         {
-            if (element.IsConnected && !RecountElement(element, live, cache, changed))
+            if (element != root && element.IsConnected && !RecountElement(element, live, cache, changed))
             {
                 return false;
             }

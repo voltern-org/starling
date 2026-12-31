@@ -370,7 +370,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
     // Layout reports each glyph's ink box, and the ink box sits a fixed offset from the glyph origin that a
     // glyph-id draw takes. Subtracting it recovers the origin, with any shaping offset of the glyph included.
-    private static Vector2 GlyphInkOffset(Font font, ushort glyphId, ColorFontSupport colorSupport)
+    internal static Vector2 GlyphInkOffset(Font font, ushort glyphId, ColorFontSupport colorSupport)
     {
         var offsets = s_inkOffsets.GetValue(font, static _ => new ConcurrentDictionary<ushort, Vector2>());
         if (offsets.TryGetValue(glyphId, out var offset))

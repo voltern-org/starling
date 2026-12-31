@@ -17,6 +17,7 @@ public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int ma
     private (Task<int> Read, byte[] Buffer)? _pending;
 
     internal HtmlEncodingSniffer.Prescan? Scan { get; init; }
+    internal bool PlainText { get; init; }
 
     public int BytesRead { get; private set; }
     public bool Complete { get; private set; }
@@ -42,6 +43,10 @@ public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int ma
                 var bom = HtmlEncodingSniffer.SniffBom(buffer.Span[..count]);
                 skip = bom?.Length ?? 0;
                 _name = bom?.Name ?? HtmlEncodingSniffer.TransportEncoding(contentType);
+                if (PlainText)
+                {
+                    _name ??= WhatwgEncodingLabels.Canonical.Utf8;
+                }
                 if (_name is null && count is > 0 and < PrescanWaitBytes)
                 {
                     count = await PrescanAsync(buffer, count, ct).ConfigureAwait(false);

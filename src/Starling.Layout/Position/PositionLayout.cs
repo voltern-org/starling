@@ -81,7 +81,15 @@ internal sealed partial class PositionLayout
         // Then place out-of-flow descendants. We do this as a second pass
         // because resolving a containing block needs ancestors with final
         // frames already written.
-        PositionOutOfFlow(root);
+        // Bound repeated work on long chains of forward anchor references.
+        for (var pass = 0; pass < 16; pass++)
+        {
+            PositionOutOfFlow(root);
+            if (_anchors?.LateGeometryChanged(_scroll) != true)
+            {
+                break;
+            }
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -541,10 +549,9 @@ internal sealed partial class PositionLayout
         if (box is Box.ImageBox img && contentHeight is null)
         {
             var iw = img.IntrinsicWidth > 0 ? img.IntrinsicWidth : 1;
-            var ih = img.IntrinsicHeight > 0 || img.Element is { } element && Dom.CanvasElements.IsCanvas(element)
-                ? img.IntrinsicHeight : 1;
+            var ih = img.IntrinsicHeight > 0 ? img.IntrinsicHeight : 1;
             var replacedContentW = System.Math.Max(0, usedWidth - box.Padding.Horizontal - box.Border.Horizontal);
-            naturalHeight = img.Natural == Box.NaturalDimensions.None ? ih : replacedContentW * (ih / iw);
+            naturalHeight = img.Natural == Box.NaturalDimensions.None ? img.IntrinsicHeight : replacedContentW * (ih / iw);
         }
 
         // CSS 2.1 §10.7. Resolve anchoring and auto margins at the constrained

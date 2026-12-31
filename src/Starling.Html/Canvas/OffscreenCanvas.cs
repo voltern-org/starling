@@ -297,6 +297,8 @@ public sealed class OffscreenCanvasRenderingContext2D : CanvasContext2D
 
     private protected override Document? FilterDocument => Canvas.FilterDocument;
 
+    private protected override string InheritedLanguage => Canvas.InheritedLanguage;
+
     private protected override bool InheritedRightToLeft => Canvas.InheritedRightToLeft;
 
     private protected override void Changed() => Canvas.Changed();

@@ -15,6 +15,7 @@ public enum PolicyControlledFeature
     PublickeyCredentialsGet,
     FocusWithoutUserActivation,
     SyncXhr,
+    Fullscreen,
 }
 
 /// <summary>The user agent's supported features and their tokens.</summary>
@@ -30,6 +31,7 @@ public static class PolicyControlledFeatures
         PolicyControlledFeature.DisplayCapture,
         PolicyControlledFeature.EncryptedMedia,
         PolicyControlledFeature.FocusWithoutUserActivation,
+        PolicyControlledFeature.Fullscreen,
         PolicyControlledFeature.Microphone,
         PolicyControlledFeature.PublickeyCredentialsCreate,
         PolicyControlledFeature.PublickeyCredentialsGet,
@@ -44,6 +46,7 @@ public static class PolicyControlledFeatures
         PolicyControlledFeature.DisplayCapture => "display-capture",
         PolicyControlledFeature.EncryptedMedia => "encrypted-media",
         PolicyControlledFeature.FocusWithoutUserActivation => "focus-without-user-activation",
+        PolicyControlledFeature.Fullscreen => "fullscreen",
         PolicyControlledFeature.Microphone => "microphone",
         PolicyControlledFeature.PublickeyCredentialsCreate => "publickey-credentials-create",
         PolicyControlledFeature.PublickeyCredentialsGet => "publickey-credentials-get",

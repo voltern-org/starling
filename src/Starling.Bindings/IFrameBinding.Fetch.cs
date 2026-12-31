@@ -132,12 +132,12 @@ public static partial class IFrameBinding
         private readonly CancellationTokenRegistration _abort;
         private int _closed;
 
-        public FrameInput(StarlingHttpClient.DocumentTransfer transfer, HtmlStreamDecoder decoder, DecodedHtml first,
+        public FrameInput(StarlingHttpClient.DocumentTransfer transfer, HtmlStreamDecoder decoder, DecodedHtml first, string type,
             CancellationTokenSource deadline, CancellationToken ct)
         {
             _transfer = transfer;
             _decoder = decoder;
-            First = first;
+            First = type == "text/plain" ? new NavigationContent.Text(first, type) : new NavigationContent.Html(first);
             if (_decoder.Complete)
             {
                 _transfer.Response.CompleteTiming(_decoder.BytesRead);
@@ -148,7 +148,7 @@ public static partial class IFrameBinding
             _abort = ct.Register(Close);
         }
 
-        public DecodedHtml First { get; }
+        public NavigationContent First { get; }
         public bool Complete => _decoder.Complete;
         public async Task<DecodedHtml> ReadAsync()
         {
@@ -218,7 +218,7 @@ public static partial class IFrameBinding
         {
             if (body.Status is not (null or 204 or 205) && response.Body is { } stream
                 && !ContentDisposition.IsAttachment(headers.GetFirst("Content-Disposition"))
-                && headers.GetLast("Content-Type") is { } type && MimeTypeRecord.Parse(type)?.Essence == "text/html"
+                && NavigationResponses.StreamedDocumentType(headers) is { } type
                 && !DocumentDirectives.SandboxFlags(body.Policies).Has(SandboxingFlag.Scripts))
             {
                 if (long.TryParse(headers.GetFirst("Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture, out var length)
@@ -229,9 +229,10 @@ public static partial class IFrameBinding
 
                 deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 deadline.CancelAfter(transfer.Timeout);
-                var decoder = HtmlDecoding.OpenStream(stream, type, GuardedFetch.MaxResponseBytes, parentEncoding);
+                var decoder = HtmlDecoding.OpenStream(stream, headers.GetLast("Content-Type"),
+                    GuardedFetch.MaxResponseBytes, parentEncoding, plainText: type == "text/plain");
                 var first = await decoder.ReadAsync(deadline.Token).ConfigureAwait(false);
-                var input = new FrameInput(transfer, decoder, first, deadline, ct);
+                var input = new FrameInput(transfer, decoder, first, type, deadline, ct);
                 handedOff = true;
                 return Result<FrameResponse, string>.Ok(new(body) { Input = input, ParentEncoding = parentEncoding });
             }

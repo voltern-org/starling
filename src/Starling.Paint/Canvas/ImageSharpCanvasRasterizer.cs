@@ -130,10 +130,11 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(font);
         ArgumentNullException.ThrowIfNull(options);
-        var (resolved, factor) = ResolveFont(font);
-        var textOptions = TextOptions(resolved, font, options);
-        var advance = text.Length == 0 ? 0 : TextMeasurer.MeasureAdvance(text, textOptions).Width * factor;
-        var ink = text.Length == 0 ? FontRectangle.Empty : TextMeasurer.MeasureBounds(text, textOptions);
+        var layout = LayoutText(text, font, options);
+        var resolved = layout.Font;
+        var factor = layout.Factor;
+        var advance = layout.Advance * factor;
+        var ink = layout.Ink;
         var f = (float)factor;
         ink = new FontRectangle(ink.X * f, ink.Y * f, ink.Width * f, ink.Height * f);
         var metrics = resolved.FontMetrics;
@@ -229,11 +230,10 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     }
 
     /// <summary>Device-space bounds that hold every pixel the text can touch.</summary>
-    internal RectangleF TextDeviceBounds(CanvasTextRun run, CanvasStrokeStyle? stroke, CanvasMatrix transform)
+    internal static RectangleF TextDeviceBounds(CanvasTextRun run, CanvasTextLayout layout, CanvasStrokeStyle? stroke, CanvasMatrix transform)
     {
-        var (font, factor) = ResolveFont(run.Font);
-        var options = TextOptions(font, run.Font, run.Options);
-        var ink = TextMeasurer.MeasureBounds(run.Text, options);
+        var factor = layout.Factor;
+        var ink = layout.Ink;
         var pad = (Math.Min(stroke?.LineWidth ?? 0, CanvasGeometry.MaxLineWidth) * Math.Max(1, stroke?.MiterLimit ?? 1) + 1) / factor;
         double left = ink.Left - pad, top = ink.Top - pad, right = ink.Right + pad, bottom = ink.Bottom + pad;
         var local = RunTransform(run, transform, factor);
@@ -250,25 +250,16 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
         return RectangleF.FromLTRB((float)minX, (float)minY, (float)maxX, (float)maxY);
     }
 
-    internal CanvasCoverage RasterizeText(Rectangle area, CanvasTextRun run, CanvasStrokeStyle? stroke, CanvasMatrix transform)
+    internal static CanvasCoverage RasterizeText(Rectangle area, CanvasTextRun run, CanvasTextLayout layout, CanvasStrokeStyle? stroke, CanvasMatrix transform)
     {
-        var (font, factor) = ResolveFont(run.Font);
-        var plain = TextOptions(font, run.Font, run.Options);
-        var options = new RichTextOptions(font)
-        {
-            TextBaseline = plain.TextBaseline,
-            FontFallbackResolver = plain.FontFallbackResolver,
-            TextDirection = plain.TextDirection,
-            KerningMode = plain.KerningMode,
-            Tracking = plain.Tracking,
-        };
+        var factor = layout.Factor;
         var toDevice = CanvasGeometry.ToMatrix(RunTransform(run, transform, factor));
         return CanvasCoverage.Rasterize(area, toDevice, IntersectionRule.NonZero, canvas =>
         {
             var white = Brushes.Solid(Color.White);
             if (stroke is null)
             {
-                canvas.DrawText(options, run.Text, white, null);
+                layout.Draw(canvas, white, null);
                 return;
             }
 
@@ -291,7 +282,7 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
                     MiterLimit = stroke.MiterLimit,
                 },
             });
-            canvas.DrawText(options, run.Text, null, pen);
+            layout.Draw(canvas, null, pen);
         });
     }
 
@@ -300,21 +291,14 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     private static CanvasMatrix RunTransform(CanvasTextRun run, CanvasMatrix transform, double factor) =>
         transform.Multiply(new CanvasMatrix(run.ScaleX * factor, 0, 0, factor, run.X, run.Y));
 
-    // Tracking is in em of the requested size, which the outline factor keeps.
-    private static TextOptions TextOptions(Font font, CanvasFont requested, CanvasTextOptions options) => new(font)
+    internal CanvasTextLayout LayoutText(string text, CanvasFont font, CanvasTextOptions options)
     {
-        TextBaseline = TextBaseline.Alphabetic,
-        FontFallbackResolver = ImageSharpFontLookup.FallbackFor(font),
-        TextDirection = options.RightToLeft ? TextDirection.RightToLeft : TextDirection.LeftToRight,
-        KerningMode = options.Kerning ? KerningMode.Standard : KerningMode.None,
-        Tracking = (requested.SizePx > 0 ? (float)(options.LetterSpacing / requested.SizePx) : 0) + ImageSharpFontLookup.SyntheticBoldTracking(font),
-    };
-
-    // The font at its outline size, and the factor from that size to the requested one.
-    private (Font Font, double Factor) ResolveFont(CanvasFont font)
-    {
-        var spec = new FontSpec(font.Families, font.Selection, []);
+        var spec = new FontSpec(font.Families, font.Selection, [])
+        {
+            Features = options.VariantCaps is { } variant ? FontFeatures.FromVariant(variant) : [],
+            LanguageOverride = FontLanguage.FromContent(options.Language),
+        };
         var size = (float)Math.Min(font.SizePx, MaxOutlineSize);
-        return (FontSelector.For(_webFonts).Resolve(spec, size), font.SizePx / size);
+        return new CanvasTextLayout(text, FontSelector.For(_webFonts).Resolve(spec, size), font.SizePx / size, options);
     }
 }

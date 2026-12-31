@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Concurrent;
-using System.Text.RegularExpressions;
 using Starling.Dom.Events;
 using Starling.RegExp;
 
@@ -118,7 +117,7 @@ public static partial class HtmlFormControls
         var (underflow, overflow, stepMismatch) = RangeAndStep(input, type, value);
         var badInput = HasBadInput(input, type, value);
         return new FormValidityState(
-            ValueMissing: !badInput && InputValueMissing(input, type, value),
+            ValueMissing: InputValueMissing(input, type, value),
             TypeMismatch: TypeMismatch(input, type, value),
             PatternMismatch: HtmlInputTypes.SupportsPattern(type) && PatternMismatch(input, type, value),
             TooLong: tooLong,
@@ -130,11 +129,12 @@ public static partial class HtmlFormControls
             CustomError: customError);
     }
 
-    // [HTML] §4.10.21.3 badInput: the user agent cannot convert the typed text to a value. Only the types whose
-    // sanitization empties unparseable text can hold such text; Chrome and Firefox report no valueMissing for it.
+    // [HTML] §4.10.21.3. Email conversion can fail with a nonempty value. An incomplete
+    // date or number can be both bad input and missing from a required field.
     private static bool HasBadInput(Element input, string type, string value)
-        => value.Length == 0 && input.UserText is { Length: > 0 }
-            && type is "number" or "date" or "time" or "datetime-local" or "month" or "week";
+        => type == "email" ? input.FormStateIfAny?.BadEmailInput == true
+            : value.Length == 0 && input.UserText is { Length: > 0 }
+                && type is "number" or "date" or "time" or "datetime-local" or "month" or "week";
 
     private static bool InputValueMissing(Element input, string type, string value)
     {
@@ -196,9 +196,6 @@ public static partial class HtmlFormControls
         return options.Count > 0 && ReferenceEquals(options[0].ParentElement, select) && OptionValue(options[0]).Length == 0 ? options[0] : null;
     }
 
-    [GeneratedRegex(@"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$", RegexOptions.CultureInvariant)]
-    private static partial Regex ValidEmail();
-
     private static bool TypeMismatch(Element input, string type, string value)
     {
         if (value.Length == 0)
@@ -208,9 +205,7 @@ public static partial class HtmlFormControls
 
         return type switch
         {
-            "email" => input.HasAttribute("multiple")
-                ? value.Split(',').Any(address => !ValidEmail().IsMatch(address))
-                : !ValidEmail().IsMatch(value),
+            "email" => !ValidAddresses(input, value),
             "url" => !Starling.Url.UrlParser.Parse(value).IsOk,
             _ => false,
         };

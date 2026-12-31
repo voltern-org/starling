@@ -65,9 +65,28 @@ public sealed partial class PageSession
         => StateAsync(() =>
         {
             ArgumentException.ThrowIfNullOrEmpty(key);
-            var modifiers = (shift ? EventModifiers.Shift : 0) | (ctrl ? EventModifiers.Control : 0)
-                | (alt ? EventModifiers.Alt : 0) | (meta ? EventModifiers.Meta : 0);
-            _ = _input.PressKey(key, modifiers);
+            _ = _input.PressKey(key, Modifiers(shift, ctrl, alt, meta));
+            RelayoutIfNeeded();
+            return State();
+        }, ct);
+
+    /// <summary>Presses a key and keeps it down. Pass <paramref name="repeat"/> for an auto-repeat.
+    /// Call <see cref="KeyUpAsync"/> to release it.</summary>
+    public Task<PageState> KeyDownAsync(string key, bool shift = false, bool ctrl = false,
+        bool alt = false, bool meta = false, bool repeat = false, CancellationToken ct = default)
+        => StateAsync(() =>
+        {
+            _ = _input.KeyDown(key, Modifiers(shift, ctrl, alt, meta), repeat);
+            RelayoutIfNeeded();
+            return State();
+        }, ct);
+
+    /// <summary>Releases a key at the current focus. A Space release can activate a pressed control.</summary>
+    public Task<PageState> KeyUpAsync(string key, bool shift = false, bool ctrl = false,
+        bool alt = false, bool meta = false, CancellationToken ct = default)
+        => StateAsync(() =>
+        {
+            _input.KeyUp(key, Modifiers(shift, ctrl, alt, meta));
             RelayoutIfNeeded();
             return State();
         }, ct);

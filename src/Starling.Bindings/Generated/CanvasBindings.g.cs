@@ -370,6 +370,8 @@ internal static partial class CanvasBindings
         });
         IdlInterfaces.Accessor(realm, prototype, "lineDashOffset", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "lineDashOffset").LineDashOffset), (thisValue, value) => IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "lineDashOffset").LineDashOffset = AbstractOperations.ToNumber(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "lang", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "lang").Lang), (thisValue, value) => IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "lang").Lang = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "font", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "font").Font), (thisValue, value) => IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "font").Font = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "textAlign", thisValue =>
@@ -457,6 +459,70 @@ internal static partial class CanvasBindings
                     break;
             }
         });
+        IdlInterfaces.Accessor(realm, prototype, "fontStretch", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "fontStretch").FontStretch switch { CanvasFontStretch.UltraCondensed => "ultra-condensed", CanvasFontStretch.ExtraCondensed => "extra-condensed", CanvasFontStretch.Condensed => "condensed", CanvasFontStretch.SemiCondensed => "semi-condensed", CanvasFontStretch.Normal => "normal", CanvasFontStretch.SemiExpanded => "semi-expanded", CanvasFontStretch.Expanded => "expanded", CanvasFontStretch.ExtraExpanded => "extra-expanded", CanvasFontStretch.UltraExpanded => "ultra-expanded", _ => throw new InvalidOperationException("Invalid CanvasFontStretch.") }), (thisValue, value) =>
+        {
+            var self = IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "fontStretch");
+            switch (IdlMarshal.ToDomString(realm, value))
+            {
+                case "ultra-condensed":
+                    self.FontStretch = CanvasFontStretch.UltraCondensed;
+                    break;
+                case "extra-condensed":
+                    self.FontStretch = CanvasFontStretch.ExtraCondensed;
+                    break;
+                case "condensed":
+                    self.FontStretch = CanvasFontStretch.Condensed;
+                    break;
+                case "semi-condensed":
+                    self.FontStretch = CanvasFontStretch.SemiCondensed;
+                    break;
+                case "normal":
+                    self.FontStretch = CanvasFontStretch.Normal;
+                    break;
+                case "semi-expanded":
+                    self.FontStretch = CanvasFontStretch.SemiExpanded;
+                    break;
+                case "expanded":
+                    self.FontStretch = CanvasFontStretch.Expanded;
+                    break;
+                case "extra-expanded":
+                    self.FontStretch = CanvasFontStretch.ExtraExpanded;
+                    break;
+                case "ultra-expanded":
+                    self.FontStretch = CanvasFontStretch.UltraExpanded;
+                    break;
+            }
+        });
+        IdlInterfaces.Accessor(realm, prototype, "fontVariantCaps", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "fontVariantCaps").FontVariantCaps switch { CanvasFontVariantCaps.Normal => "normal", CanvasFontVariantCaps.SmallCaps => "small-caps", CanvasFontVariantCaps.AllSmallCaps => "all-small-caps", CanvasFontVariantCaps.PetiteCaps => "petite-caps", CanvasFontVariantCaps.AllPetiteCaps => "all-petite-caps", CanvasFontVariantCaps.Unicase => "unicase", CanvasFontVariantCaps.TitlingCaps => "titling-caps", _ => throw new InvalidOperationException("Invalid CanvasFontVariantCaps.") }), (thisValue, value) =>
+        {
+            var self = IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "fontVariantCaps");
+            switch (IdlMarshal.ToDomString(realm, value))
+            {
+                case "normal":
+                    self.FontVariantCaps = CanvasFontVariantCaps.Normal;
+                    break;
+                case "small-caps":
+                    self.FontVariantCaps = CanvasFontVariantCaps.SmallCaps;
+                    break;
+                case "all-small-caps":
+                    self.FontVariantCaps = CanvasFontVariantCaps.AllSmallCaps;
+                    break;
+                case "petite-caps":
+                    self.FontVariantCaps = CanvasFontVariantCaps.PetiteCaps;
+                    break;
+                case "all-petite-caps":
+                    self.FontVariantCaps = CanvasFontVariantCaps.AllPetiteCaps;
+                    break;
+                case "unicase":
+                    self.FontVariantCaps = CanvasFontVariantCaps.Unicase;
+                    break;
+                case "titling-caps":
+                    self.FontVariantCaps = CanvasFontVariantCaps.TitlingCaps;
+                    break;
+            }
+        });
         IdlInterfaces.Accessor(realm, prototype, "textRendering", thisValue =>
             JsValue.String(IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "textRendering").TextRendering switch { CanvasTextRendering.Auto => "auto", CanvasTextRendering.OptimizeSpeed => "optimizeSpeed", CanvasTextRendering.OptimizeLegibility => "optimizeLegibility", CanvasTextRendering.GeometricPrecision => "geometricPrecision", _ => throw new InvalidOperationException("Invalid CanvasTextRendering.") }), (thisValue, value) =>
         {
@@ -477,6 +543,8 @@ internal static partial class CanvasBindings
                     break;
             }
         });
+        IdlInterfaces.Accessor(realm, prototype, "wordSpacing", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "wordSpacing").WordSpacing), (thisValue, value) => IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "wordSpacing").WordSpacing = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Operation(realm, prototype, "closePath", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<CanvasRenderingContext2D>(realm, thisValue, "CanvasRenderingContext2D", "closePath");
@@ -1165,6 +1233,8 @@ internal static partial class CanvasBindings
         });
         IdlInterfaces.Accessor(realm, prototype, "lineDashOffset", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "lineDashOffset").LineDashOffset), (thisValue, value) => IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "lineDashOffset").LineDashOffset = AbstractOperations.ToNumber(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "lang", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "lang").Lang), (thisValue, value) => IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "lang").Lang = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "font", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "font").Font), (thisValue, value) => IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "font").Font = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "textAlign", thisValue =>
@@ -1252,6 +1322,70 @@ internal static partial class CanvasBindings
                     break;
             }
         });
+        IdlInterfaces.Accessor(realm, prototype, "fontStretch", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "fontStretch").FontStretch switch { CanvasFontStretch.UltraCondensed => "ultra-condensed", CanvasFontStretch.ExtraCondensed => "extra-condensed", CanvasFontStretch.Condensed => "condensed", CanvasFontStretch.SemiCondensed => "semi-condensed", CanvasFontStretch.Normal => "normal", CanvasFontStretch.SemiExpanded => "semi-expanded", CanvasFontStretch.Expanded => "expanded", CanvasFontStretch.ExtraExpanded => "extra-expanded", CanvasFontStretch.UltraExpanded => "ultra-expanded", _ => throw new InvalidOperationException("Invalid CanvasFontStretch.") }), (thisValue, value) =>
+        {
+            var self = IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "fontStretch");
+            switch (IdlMarshal.ToDomString(realm, value))
+            {
+                case "ultra-condensed":
+                    self.FontStretch = CanvasFontStretch.UltraCondensed;
+                    break;
+                case "extra-condensed":
+                    self.FontStretch = CanvasFontStretch.ExtraCondensed;
+                    break;
+                case "condensed":
+                    self.FontStretch = CanvasFontStretch.Condensed;
+                    break;
+                case "semi-condensed":
+                    self.FontStretch = CanvasFontStretch.SemiCondensed;
+                    break;
+                case "normal":
+                    self.FontStretch = CanvasFontStretch.Normal;
+                    break;
+                case "semi-expanded":
+                    self.FontStretch = CanvasFontStretch.SemiExpanded;
+                    break;
+                case "expanded":
+                    self.FontStretch = CanvasFontStretch.Expanded;
+                    break;
+                case "extra-expanded":
+                    self.FontStretch = CanvasFontStretch.ExtraExpanded;
+                    break;
+                case "ultra-expanded":
+                    self.FontStretch = CanvasFontStretch.UltraExpanded;
+                    break;
+            }
+        });
+        IdlInterfaces.Accessor(realm, prototype, "fontVariantCaps", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "fontVariantCaps").FontVariantCaps switch { CanvasFontVariantCaps.Normal => "normal", CanvasFontVariantCaps.SmallCaps => "small-caps", CanvasFontVariantCaps.AllSmallCaps => "all-small-caps", CanvasFontVariantCaps.PetiteCaps => "petite-caps", CanvasFontVariantCaps.AllPetiteCaps => "all-petite-caps", CanvasFontVariantCaps.Unicase => "unicase", CanvasFontVariantCaps.TitlingCaps => "titling-caps", _ => throw new InvalidOperationException("Invalid CanvasFontVariantCaps.") }), (thisValue, value) =>
+        {
+            var self = IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "fontVariantCaps");
+            switch (IdlMarshal.ToDomString(realm, value))
+            {
+                case "normal":
+                    self.FontVariantCaps = CanvasFontVariantCaps.Normal;
+                    break;
+                case "small-caps":
+                    self.FontVariantCaps = CanvasFontVariantCaps.SmallCaps;
+                    break;
+                case "all-small-caps":
+                    self.FontVariantCaps = CanvasFontVariantCaps.AllSmallCaps;
+                    break;
+                case "petite-caps":
+                    self.FontVariantCaps = CanvasFontVariantCaps.PetiteCaps;
+                    break;
+                case "all-petite-caps":
+                    self.FontVariantCaps = CanvasFontVariantCaps.AllPetiteCaps;
+                    break;
+                case "unicase":
+                    self.FontVariantCaps = CanvasFontVariantCaps.Unicase;
+                    break;
+                case "titling-caps":
+                    self.FontVariantCaps = CanvasFontVariantCaps.TitlingCaps;
+                    break;
+            }
+        });
         IdlInterfaces.Accessor(realm, prototype, "textRendering", thisValue =>
             JsValue.String(IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "textRendering").TextRendering switch { CanvasTextRendering.Auto => "auto", CanvasTextRendering.OptimizeSpeed => "optimizeSpeed", CanvasTextRendering.OptimizeLegibility => "optimizeLegibility", CanvasTextRendering.GeometricPrecision => "geometricPrecision", _ => throw new InvalidOperationException("Invalid CanvasTextRendering.") }), (thisValue, value) =>
         {
@@ -1272,6 +1406,8 @@ internal static partial class CanvasBindings
                     break;
             }
         });
+        IdlInterfaces.Accessor(realm, prototype, "wordSpacing", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "wordSpacing").WordSpacing), (thisValue, value) => IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "wordSpacing").WordSpacing = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Operation(realm, prototype, "closePath", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<OffscreenCanvasRenderingContext2D>(realm, thisValue, "OffscreenCanvasRenderingContext2D", "closePath");

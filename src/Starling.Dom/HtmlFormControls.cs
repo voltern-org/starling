@@ -109,7 +109,7 @@ public static partial class HtmlFormControls
         var type = HtmlInputTypes.TypeOf(input);
         return HtmlInputTypes.ValueMode(type) switch
         {
-            InputValueMode.Value => input.InputValue ?? HtmlInputTypes.Sanitize(input, type, input.GetAttribute("value") ?? ""),
+            InputValueMode.Value => input.InputValue ?? DisplayedInputValue(input, type, input.GetAttribute("value") ?? "", out _),
             InputValueMode.DefaultOn => input.GetAttribute("value") ?? "on",
             InputValueMode.Filename => input.FormStateIfAny?.SelectedFiles?.FirstName is { } name ? @"C:\fakepath\" + name : "",
             _ => input.GetAttribute("value") ?? "",
@@ -190,20 +190,34 @@ public static partial class HtmlFormControls
     }
 
     public static void ReplaceFromUser(Element element, string value, int start, int count)
+        => TryReplaceFromUser(element, value, start, count, rejectInvalidNumber: false);
+
+    internal static bool TryReplaceFromUser(Element element, string value, int start, int count, bool rejectInvalidNumber)
     {
-        StoreUserValue(element, value);
+        if (!StoreUserValue(element, value, rejectInvalidNumber))
+        {
+            return false;
+        }
         element.FormState.ValueRanges?.Replace(Value(element), start, count);
+        return true;
     }
 
-    private static void StoreUserValue(Element element, string value)
+    private static bool StoreUserValue(Element element, string value, bool rejectInvalidNumber = false)
     {
-        element.FormState.UncommittedEditBaseline ??= Value(element);
-        if (element.LocalName == "input")
+        var type = element.LocalName == "input" ? HtmlInputTypes.TypeOf(element) : null;
+        string? number = null;
+        if (type == "number" && !HtmlInputTypes.TryNumberEdit(value, out number) && rejectInvalidNumber)
         {
-            var type = HtmlInputTypes.TypeOf(element);
+            return false;
+        }
+        element.FormState.UncommittedEditBaseline ??= Value(element);
+        if (type is not null)
+        {
             if (HtmlInputTypes.ValueMode(type) == InputValueMode.Value)
             {
-                element.SetUserInput(HtmlInputTypes.Sanitize(element, type, value), value);
+                var badEmail = false;
+                var stored = number ?? DisplayedInputValue(element, type, value, out badEmail);
+                element.SetUserInput(stored, value, badEmail);
             }
             else
             {
@@ -220,6 +234,7 @@ public static partial class HtmlFormControls
         }
 
         element.FormState.UserEditedValue = true;
+        return true;
     }
 
     /// <summary>Sets the value with the dirty flag but without moving the cursor, as
@@ -547,6 +562,11 @@ public static partial class HtmlFormControls
                 RadioTargetChanged(element, element.Id);
                 break;
             case ("input", "value"):
+                if (element.InputValue is null)
+                {
+                    ClampSelection(element);
+                }
+
                 element.FormStateIfAny?.ValueRanges?.ValueChanged(element);
                 break;
             case ("input", "colorspace" or "alpha") when element.InputValue is { } color && InputType(element) == "color":
@@ -582,13 +602,15 @@ public static partial class HtmlFormControls
     {
         var oldType = HtmlInputTypes.TypeKeyword(oldValue);
         var newType = HtmlInputTypes.TypeOf(input);
-        if (oldType != newType)
+        if (oldType == newType)
         {
-            OpaqueRange.DisconnectFrom(input);
-            if (oldType == "file" && input.FormStateIfAny is { } state)
-            {
-                state.SelectedFiles = null;
-            }
+            return;
+        }
+
+        OpaqueRange.DisconnectFrom(input);
+        if (oldType == "file" && input.FormStateIfAny is { } state)
+        {
+            state.SelectedFiles = null;
         }
 
         var oldMode = HtmlInputTypes.ValueMode(oldType);
@@ -621,6 +643,10 @@ public static partial class HtmlFormControls
             input.SelectionStart = 0;
             input.SelectionEnd = 0;
             input.SelectionDirection = "none";
+        }
+        else
+        {
+            ClampSelection(input);
         }
     }
 
@@ -670,6 +696,7 @@ public static partial class HtmlFormControls
         UpdateRadioGroups(parent, child, inserted);
         if (parent is Element { LocalName: "textarea", InputValue: null } textarea)
         {
+            ClampSelection(textarea);
             textarea.FormStateIfAny?.ValueRanges?.ValueChanged(textarea);
         }
 
@@ -1298,6 +1325,7 @@ public static partial class HtmlFormControls
         {
             case "input":
                 control.InputValue = null;
+                ClampSelection(control);
                 if (control.FormStateIfAny is { } state)
                 {
                     state.ValueRanges?.ValueChanged(control);
@@ -1312,6 +1340,7 @@ public static partial class HtmlFormControls
                 break;
             case "textarea":
                 control.InputValue = null;
+                ClampSelection(control);
                 if (control.FormStateIfAny is { } textState)
                 {
                     textState.ValueRanges?.ValueChanged(control);

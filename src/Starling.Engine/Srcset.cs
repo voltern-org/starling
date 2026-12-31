@@ -1,9 +1,11 @@
 using System.Globalization;
+using Starling.Css.Media;
+using Starling.Dom;
 
 namespace Starling.Engine;
 
 /// <summary>
-/// Minimal HTML <c>srcset</c> + <c>sizes</c> parser and source selector.
+/// HTML <c>srcset</c> + <c>sizes</c> parser and source selector.
 /// Implements the subset of <see href="https://html.spec.whatwg.org/multipage/images.html#image-candidate-string">
 /// "Parse a srcset attribute"</see> and "Parse a sizes attribute" that the
 /// engine needs to pick a candidate URL and its pixel density.
@@ -11,14 +13,10 @@ namespace Starling.Engine;
 /// <remarks>
 /// <para>Supported:
 /// <list type="bullet">
-///   <item><c>srcset</c> candidates with bare URLs and <c>Nw</c> width descriptors.</item>
+///   <item><c>srcset</c> candidates with bare URLs and <c>Nw</c> widths with optional <c>Nh</c> heights.</item>
 ///   <item><c>x</c> pixel-density descriptors.</item>
 ///   <item>The <c>src</c> attribute as a <c>1x</c> candidate when no candidate is <c>1x</c> or uses a width descriptor.</item>
-///   <item><c>sizes</c> as a comma-separated list of <c>(media-query) length</c>
-///     pairs plus an optional bare default length. Only
-///     <c>(min-width: Nx)</c> and <c>(max-width: Nx)</c> media queries are
-///     evaluated against the viewport width; unknown queries are skipped.</item>
-///   <item>Length units: px, em, rem, vw (relative to viewport width), pt.</item>
+///   <item><c>sizes</c> as media conditions and CSS lengths or math expressions.</item>
 /// </list>
 /// </para>
 /// <para>A <c>w</c> candidate's density is its width over the source size. The selector
@@ -29,7 +27,7 @@ namespace Starling.Engine;
 /// </remarks>
 internal static class Srcset
 {
-    internal readonly record struct Candidate(string Url, double Width, double Density);
+    internal readonly record struct Candidate(string Url, double Width, double Density, double Height = 0);
 
     /// <summary>
     /// Pick an image source for the element and return its URL and pixel density.
@@ -38,7 +36,8 @@ internal static class Srcset
     /// </summary>
     public static (string Url, double Density) Select(
         string? srcset, string? sizes, string? fallbackSrc,
-        double viewportWidthCssPx, double fontSizeCssPx, double deviceScale)
+        double viewportWidthCssPx, double fontSizeCssPx, double deviceScale, MediaContext? media = null,
+        ImageSourceSize? autoSize = null, Element? dimensions = null)
     {
         var candidates = Parse(srcset);
         if (candidates.Count == 0)
@@ -51,8 +50,10 @@ internal static class Srcset
             candidates.Add(new Candidate(fallbackSrc, 0, 1));
         }
 
-        var sourceSize = ParseSourceSize(sizes, viewportWidthCssPx, fontSizeCssPx);
-        if (PickCandidate(candidates, sourceSize, deviceScale) is not { } picked)
+        var sourceSize = candidates.Exists(static candidate => candidate.Width > 0)
+            ? SourceSize(sizes, viewportWidthCssPx, fontSizeCssPx, media, autoSize) : default;
+        var ratio = sourceSize.Fit == ImageSourceFit.Width || dimensions is null ? 0 : AttributeRatio(dimensions);
+        if (PickCandidate(candidates, sourceSize, ratio, deviceScale) is not { } picked)
         {
             return (fallbackSrc ?? string.Empty, 1);
         }
@@ -72,7 +73,7 @@ internal static class Srcset
     public static List<Candidate> Parse(string? srcset)
     {
         var list = new List<Candidate>();
-        if (string.IsNullOrWhiteSpace(srcset))
+        if (string.IsNullOrEmpty(srcset))
         {
             return list;
         }
@@ -112,9 +113,10 @@ internal static class Srcset
                 valid = ReadDescriptors(input, ref position, descriptors, out count);
             }
 
-            if (valid && url.Length > 0 && TryReadCandidate(input, descriptors[..count], out var width, out var density))
+            if (valid && url.Length > 0
+                && TryReadCandidate(input, descriptors[..count], out var width, out var density, out var height))
             {
-                list.Add(new Candidate(url.ToString(), width, density));
+                list.Add(new Candidate(url.ToString(), width, density, height));
             }
         }
 
@@ -178,9 +180,10 @@ internal static class Srcset
     }
 
     private static bool TryReadCandidate(
-        ReadOnlySpan<char> input, ReadOnlySpan<Range> descriptors, out double width, out double density)
+        ReadOnlySpan<char> input, ReadOnlySpan<Range> descriptors, out double width, out double density, out double height)
     {
         width = 0;
+        height = 0;
         density = 1;
         var hasWidth = false;
         var hasDensity = false;
@@ -196,13 +199,12 @@ internal static class Srcset
                     hasWidth = true;
                     break;
                 case 'x' when !hasWidth && !hasDensity && !hasHeight
-                    && double.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out var x)
-                    && double.IsFinite(x) && x >= 0:
-                    density = x;
+                    && Starling.Dom.HtmlInputTypes.TryValidFloat(number, out var x) && x >= 0:
+                    density = x == 0 ? 0 : x;
                     hasDensity = true;
                     break;
-                // The standard reads a height descriptor for future use and gives it no effect.
-                case 'h' when !hasHeight && !hasDensity && TryParsePositiveInteger(number, out _):
+                case 'h' when !hasHeight && !hasDensity && TryParsePositiveInteger(number, out var h):
+                    height = h;
                     hasHeight = true;
                     break;
                 default:
@@ -218,147 +220,65 @@ internal static class Srcset
 
     private static bool IsAsciiWhitespace(char c) => c is ' ' or '\t' or '\n' or '\f' or '\r';
 
-    /// <summary>
-    /// Evaluate <paramref name="sizes"/> against the viewport, returning the
-    /// resulting source-size length in CSS pixels. A missing matching
-    /// clause or bare length defaults to 100vw.
-    /// </summary>
-    public static double ParseSourceSize(string? sizes, double viewportWidthCssPx, double fontSizeCssPx)
+    /// <summary>Evaluate a source size in CSS pixels. A missing or unmatched
+    /// clause defaults to 100vw.</summary>
+    public static double ParseSourceSize(string? sizes, double viewportWidthCssPx, double fontSizeCssPx,
+        MediaContext? media = null, double? autoSize = null)
+        => SourceSize(sizes, viewportWidthCssPx, fontSizeCssPx, media,
+            autoSize is { } width ? new ImageSourceSize(width) : null).Width;
+
+    internal static double AttributeRatio(Element element) =>
+        ReflectedAttributes.ParseInteger(element.GetAttribute("width")) is > 0 and var width
+        && ReflectedAttributes.ParseInteger(element.GetAttribute("height")) is > 0 and var height
+        && double.IsFinite(width / height) ? width / height : 0;
+
+    private static ImageSourceSize SourceSize(string? sizes, double viewportWidthCssPx, double fontSizeCssPx,
+        MediaContext? media, ImageSourceSize? autoSize)
     {
-        if (string.IsNullOrWhiteSpace(sizes))
+        if (string.IsNullOrEmpty(sizes))
         {
-            return viewportWidthCssPx;
+            return new ImageSourceSize(viewportWidthCssPx);
         }
 
-        foreach (var raw in sizes.Split(','))
+        var environment = media ?? MediaContext.Default;
+        if (environment.ViewportWidthPx != viewportWidthCssPx)
         {
-            var clause = raw.Trim();
-            if (clause.Length == 0)
-            {
-                continue;
-            }
-
-            // Either "<media-query> <length>" or bare "<length>".
-            string lengthPart;
-            if (clause[0] == '(')
-            {
-                var close = clause.IndexOf(')');
-                if (close < 0)
-                {
-                    continue;
-                }
-
-                var query = clause[1..close].Trim();
-                lengthPart = clause[(close + 1)..].Trim();
-                if (!EvaluateMediaQuery(query, viewportWidthCssPx, fontSizeCssPx))
-                {
-                    continue;
-                }
-            }
-            else
-            {
-                lengthPart = clause;
-            }
-            if (ResolveLengthCssPx(lengthPart, viewportWidthCssPx, fontSizeCssPx) is >= 0 and var px)
-            {
-                return px;
-            }
+            environment = environment with { ViewportWidthPx = viewportWidthCssPx };
         }
-        return viewportWidthCssPx;
-    }
-
-    private static bool EvaluateMediaQuery(string query, double viewportWidth, double fontSize)
-    {
-        var colon = query.IndexOf(':');
-        if (colon < 0)
-        {
-            return false;
-        }
-
-        var feature = query[..colon].Trim().ToLowerInvariant();
-        var value = query[(colon + 1)..].Trim();
-        if (ResolveLengthCssPx(value, viewportWidth, fontSize) is not { } px)
-        {
-            return false;
-        }
-
-        return feature switch
-        {
-            "min-width" => viewportWidth >= px,
-            "max-width" => viewportWidth <= px,
-            _ => false,
-        };
-    }
-
-    private static double? ResolveLengthCssPx(string raw, double viewportWidth, double fontSize)
-    {
-        raw = raw.Trim();
-        if (raw.Length == 0)
-        {
-            return null;
-        }
-
-        string num; string unit;
-        var unitStart = raw.Length;
-        for (var i = 0; i < raw.Length; i++)
-        {
-            var c = raw[i];
-            if (!(char.IsDigit(c) || c == '.' || c == '-' || c == '+'))
-            {
-                unitStart = i;
-                break;
-            }
-        }
-        num = raw[..unitStart];
-        unit = raw[unitStart..].Trim().ToLowerInvariant();
-
-        if (!double.TryParse(num, NumberStyles.Float, CultureInfo.InvariantCulture, out var n))
-        {
-            return null;
-        }
-
-        return unit switch
-        {
-            "" when n == 0 => 0,
-            "px" => n,
-            "em" or "rem" => n * fontSize,
-            "vw" => n * viewportWidth / 100.0,
-            "pt" => n * 96.0 / 72.0,
-            _ => null,
-        };
+        return CssSourceSize.Parse(sizes, environment, fontSizeCssPx, autoSize);
     }
 
     private static (Candidate Candidate, double Density)? PickCandidate(
-        List<Candidate> candidates, double sourceSize, double deviceScale)
+        List<Candidate> candidates, ImageSourceSize sourceSize, double ratio, double deviceScale)
     {
         // The HTML standard leaves the choice to the user agent. Chromium and Firefox take the
         // fewest pixels that still cover the device scale.
-        // A zero source size makes width descriptors infinite. Rank them
-        // above finite densities in Blood and retain infinity for layout.
-        static double Density(Candidate candidate, double size) =>
-            candidate.Width == 0 ? candidate.Density : size == 0 ? double.PositiveInfinity : candidate.Width / size;
 #if STARLING_BLOOD_ENGINE
-        Span<double> densities = candidates.Count <= 32 ? stackalloc double[candidates.Count] : new double[candidates.Count];
+        var count = 5 + candidates.Count * 3;
+        Span<double> values = candidates.Count <= 16 ? stackalloc double[count] : new double[count];
+        values[0] = sourceSize.Width;
+        values[1] = sourceSize.Height;
+        values[2] = (int)sourceSize.Fit;
+        values[3] = ratio;
+        values[4] = deviceScale;
         for (var i = 0; i < candidates.Count; i++)
         {
-            densities[i] = Math.Min(double.MaxValue, Density(candidates[i], sourceSize));
+            var candidate = candidates[i];
+            var offset = 5 + i * 3;
+            values[offset] = candidate.Width;
+            values[offset + 1] = candidate.Height;
+            values[offset + 2] = candidate.Density;
         }
-        if (Starling.Codecs.BloodNative.CssImageDensity(densities, deviceScale) is > 0 and var selected)
+        if (Starling.Codecs.BloodNative.ImageSourceSet(values) is > 0 and var selected)
         {
-            var candidate = candidates[selected - 1];
-            return (candidate, Density(candidate, sourceSize));
+            return (candidates[selected - 1], values[0]);
         }
 #endif
         (Candidate Candidate, double Density)? lowestCovering = null;
         (Candidate Candidate, double Density)? densest = null;
         foreach (var c in candidates)
         {
-            var density = Density(c, sourceSize);
-            if (density <= 0)
-            {
-                continue;
-            }
-
+            var density = Density(c, sourceSize, ratio);
             if (density >= deviceScale && (lowestCovering is null || density < lowestCovering.Value.Density))
             {
                 lowestCovering = (c, density);
@@ -371,5 +291,24 @@ internal static class Srcset
         }
 
         return lowestCovering ?? densest;
+    }
+
+    private static double Density(Candidate candidate, ImageSourceSize sourceSize, double ratio)
+    {
+        if (candidate.Width == 0)
+        {
+            return candidate.Density;
+        }
+        var width = sourceSize.Width;
+        if (sourceSize.Fit != ImageSourceFit.Width)
+        {
+            var aspect = candidate.Height > 0 ? candidate.Width / candidate.Height : ratio;
+            if (aspect > 0)
+            {
+                var fromHeight = sourceSize.Height * aspect;
+                width = sourceSize.Fit == ImageSourceFit.Contain ? Math.Min(width, fromHeight) : Math.Max(width, fromHeight);
+            }
+        }
+        return width == 0 ? double.PositiveInfinity : candidate.Width / width;
     }
 }

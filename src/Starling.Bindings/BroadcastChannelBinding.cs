@@ -20,6 +20,8 @@ internal static class BroadcastChannelBinding
         /// <summary>False once the realm's document stopped being fully active.</summary>
         public bool Active { get; set; } = true;
 
+        public JsRealm? LoopOwner { get; set; }
+
         public List<BroadcastChannel> Open { get; } = [];
     }
 
@@ -73,6 +75,10 @@ internal static class BroadcastChannelBinding
 
         channels.Open.Clear();
     }
+
+    // HTML §9.5 orders one agent's recipients by creation time. A queue
+    // per frame would group tasks by window and change that order.
+    internal static void SetLoopOwner(JsRealm frame, JsRealm owner) => Channels(frame).LoopOwner = owner;
 
     internal static RealmChannels Channels(JsRealm realm) =>
         Realms.TryGetValue(realm, out var channels) ? channels : throw new InvalidOperationException("BroadcastChannel is not installed.");
@@ -132,7 +138,7 @@ internal static partial class BroadcastChannelBindings
             channels.Open.RemoveAll(static c => c.Closed);
             var origin = channels.Origin;
             var box = new StrongBox<BroadcastChannel?>();
-            var loop = WindowEventLoop.For(realm);
+            var loop = WindowEventLoop.For(channels.LoopOwner ?? realm);
             var channel = channels.Hub.Open(origin, name, (message, from) => BroadcastChannelBinding.Deliver(realm, loop, box, message, from));
             box.Value = channel;
             if (channels.Active)

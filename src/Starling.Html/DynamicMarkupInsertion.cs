@@ -136,6 +136,14 @@ public sealed class DynamicMarkupInsertion
         {
             var tokenizer = new HtmlTokenizer();
             _parser = new ActiveParser(tokenizer, HtmlTreeBuilder.ForDocument(_document, tokenizer, this), ParserKind.Navigation);
+            if (_document.ContentType == "text/plain")
+            {
+                // HTML §7.5.3. Consume a synthetic LF so the first real LF survives.
+                tokenizer.Feed("<pre>\n");
+                ReadPageScript(final: false);
+                tokenizer.SetState(TokenizerState.Plaintext);
+                _document.Mode = QuirksMode.NoQuirks;
+            }
         }
 
         _parser.Tokenizer.Feed(text);

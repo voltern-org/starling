@@ -11,6 +11,234 @@ internal static partial class BloodNative
     private const string Library = "starling_engine";
     private static volatile bool s_available = true;
 
+    [LibraryImport(Library, EntryPoint = "starling_html_range_position")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int HtmlRangePosition(Span<double> values, nuint length, int operation);
+
+    internal static bool TryHtmlRangePosition(Span<double> values, int operation)
+    {
+        try
+        {
+            return s_available && values.Length == 6
+                && HtmlRangePosition(values, (nuint)values.Length, operation) == 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return false;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_selection_order_i32")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int SelectionOrder(ReadOnlySpan<int> left, nuint leftLength, ReadOnlySpan<int> right, nuint rightLength);
+
+    internal static int? SelectionOrder(ReadOnlySpan<int> left, ReadOnlySpan<int> right)
+    {
+        if (!s_available || left.IsEmpty || right.IsEmpty)
+        {
+            return null;
+        }
+        try
+        {
+            return SelectionOrder(left, (nuint)left.Length, right, (nuint)right.Length) switch
+            {
+                -1 => -1,
+                1 => 1,
+                2 => 0,
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_calc_order_i32")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int CalcOrder(ReadOnlySpan<int> keys, nuint length, Span<int> order, nuint count);
+
+    internal static bool TryCalcOrder(ReadOnlySpan<int> keys, Span<int> order)
+    {
+        if (!s_available || keys.IsEmpty || keys.Length != order.Length || keys.Overlaps(order))
+        {
+            return false;
+        }
+        try
+        {
+            return CalcOrder(keys, (nuint)keys.Length, order, (nuint)order.Length) == 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return false;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_html_email_address")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int HtmlEmailAddress(ReadOnlySpan<ushort> name, nuint length);
+
+    internal static int HtmlEmailAddress(ReadOnlySpan<char> name)
+    {
+        try
+        {
+            return s_available && !name.IsEmpty
+                ? HtmlEmailAddress(MemoryMarshal.Cast<char, ushort>(name), (nuint)name.Length) : 0;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return 0;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_fullscreen_exit")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int FullscreenExit(Span<int> chain, nuint length, int flags);
+
+    internal static bool? FullscreenExit(Span<int> chain, int flags)
+    {
+        if (!s_available || chain.IsEmpty)
+        {
+            return null;
+        }
+        try
+        {
+            return FullscreenExit(chain, (nuint)chain.Length, flags) switch
+            {
+                1 => true,
+                2 => false,
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_canvas_language_utf16")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int CanvasLanguage(ReadOnlySpan<ushort> language, nuint length,
+        ReadOnlySpan<ushort> rows, nuint rowsLength);
+
+    internal static int CanvasLanguage(ReadOnlySpan<char> language, ReadOnlySpan<char> rows)
+    {
+        if (!s_available || language.IsEmpty || rows.IsEmpty || rows.Length % 14 != 0)
+        {
+            return 0;
+        }
+        try
+        {
+            return CanvasLanguage(MemoryMarshal.Cast<char, ushort>(language), (nuint)language.Length,
+                MemoryMarshal.Cast<char, ushort>(rows), (nuint)rows.Length);
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return 0;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_html_number_edit")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int HtmlNumberEdit(ReadOnlySpan<ushort> name, nuint length);
+
+    internal static int HtmlNumberEdit(ReadOnlySpan<char> name)
+    {
+        try
+        {
+            return s_available && !name.IsEmpty
+                ? HtmlNumberEdit(MemoryMarshal.Cast<char, ushort>(name), (nuint)name.Length) : 0;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return 0;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_html_close_watcher")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int HtmlCloseWatcher(int action, Span<int> state, nuint length);
+
+    internal static bool? HtmlCloseWatcher(int action, Span<int> state)
+    {
+        if (!s_available || state.Length < 4)
+        {
+            return null;
+        }
+        try
+        {
+            return HtmlCloseWatcher(action, state, (nuint)state.Length) switch
+            {
+                1 => true,
+                2 => false,
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_canvas_text_f64")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int CanvasText(ReadOnlySpan<double> glyphs, nuint glyphLength,
+        double wordSpacing, Span<double> result, nuint resultLength);
+
+    internal static bool TryCanvasText(ReadOnlySpan<double> glyphs, double wordSpacing, Span<double> result)
+    {
+        if (!s_available || glyphs.IsEmpty || glyphs.Length % 6 != 0
+            || result.Length != glyphs.Length / 6 + 5 || glyphs.Overlaps(result))
+        {
+            return false;
+        }
+        try
+        {
+            return CanvasText(glyphs, (nuint)glyphs.Length, wordSpacing, result, (nuint)result.Length) == 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return false;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_image_source_set_f64")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int ImageSourceSet(Span<double> values, nuint length);
+
+    internal static int? ImageSourceSet(Span<double> values)
+    {
+        if (!s_available || values.Length < 8 || (values.Length - 5) % 3 != 0)
+        {
+            return null;
+        }
+        try
+        {
+            var index = ImageSourceSet(values, (nuint)values.Length);
+            return index > 0 && index <= (values.Length - 5) / 3 ? index : null;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_html_selection")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial long HtmlSelectionNative(int length, int start, int end, int operation);
+
+    internal static long HtmlSelection(int length, int start, int end, int operation)
+    {
+        try
+        {
+            return s_available ? HtmlSelectionNative(length, start, end, operation) : -1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return -1;
+        }
+    }
+
     [LibraryImport(Library, EntryPoint = "starling_html_switch")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     private static partial int HtmlSwitch(Span<double> values, nuint length, int operation);

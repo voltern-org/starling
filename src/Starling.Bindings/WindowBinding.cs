@@ -119,8 +119,10 @@ public static class WindowBinding
 
         // 1) EventTarget + Event + Node/Element/Document prototypes.
         EventTargetBinding.Install(realm);
+        CloseWatcherBindings.Attach(realm, document);
         DeviceEventsBindings.Install(realm);
         NodeBindings.Install(realm);
+        FullscreenBindings.Attach(realm);
         DomExceptionBinding.Install(realm);
         CoreWebApiBinding.Install(runtime);
         FileApiBinding.Install(runtime, options.HttpClient?.BlobUrls);
@@ -739,6 +741,7 @@ public static class WindowBinding
 
     internal static void DeactivateDocument(Document doc)
     {
+        FullscreenBindings.Unload(doc);
         ActiveRealms.Remove(doc);
         doc.WindowDiscarded = true;
         NavigationBindings.For(doc)?.CancelFormPlans();
@@ -928,9 +931,11 @@ public static class WindowBinding
             return;
         }
 
+        HtmlCloseWatcher.NotifyActivation(AssociatedDocument(realm));
         for (var ancestor = IFrameBinding.ParentWindow(realm); ancestor is not null; ancestor = IFrameBinding.ParentWindow(ancestor))
         {
             NavigatorFor(ancestor)?.UserActivation.Notify(inputEvent);
+            HtmlCloseWatcher.NotifyActivation(AssociatedDocument(ancestor));
         }
 
         foreach (var frame in IFrameBinding.DescendantWindows(realm))
@@ -938,6 +943,7 @@ public static class WindowBinding
             if (WindowProxies.SameOrigin(realm, frame))
             {
                 NavigatorFor(frame)?.UserActivation.Notify(inputEvent);
+                HtmlCloseWatcher.NotifyActivation(AssociatedDocument(frame));
             }
         }
     }
@@ -1023,7 +1029,7 @@ public static class WindowBinding
             return;
         }
         // The event bubbles from the document to the window.
-        doc.DispatchEvent(new Event("DOMContentLoaded", new EventInit(Bubbles: true, Cancelable: false)));
+        doc.DispatchEvent(new Event("DOMContentLoaded", new EventInit(Bubbles: true)) { IsTrusted = true });
         ServiceWorkerBinding.ContainerFor(runtime.Realm)?.StartMessages();
 
         // HTML "process the iframe attributes" for frames that were connected before this window attached its
@@ -1049,12 +1055,12 @@ public static class WindowBinding
         var realm = runtime.Realm;
         if (NavigationBindings.For(AssociatedDocument(realm)) is { } navigation)
         {
-            navigation.RunLoadEvent(() => FireWindowEvent(realm, new Event("load")));
+            navigation.RunLoadEvent(() => FireWindowEvent(realm, new Event("load"), legacyTargetOverride: true));
             navigation.StartDeclarativeRefresh(delayMs: null);
         }
         else
         {
-            FireWindowEvent(realm, new Event("load"));
+            FireWindowEvent(realm, new Event("load"), legacyTargetOverride: true);
         }
 
         FirePageTransition(realm, "pageshow");
@@ -1063,7 +1069,7 @@ public static class WindowBinding
     public static void FireBeforeUnload(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        FireWindowEvent(runtime.Realm, new BeforeUnloadEvent("beforeunload", new EventInit(Cancelable: true)));
+        FireWindowEvent(runtime.Realm, new BeforeUnloadEvent("beforeunload", new EventInit(Cancelable: true)), legacyTargetOverride: true);
     }
 
     /// <summary>HTML "unload a document": <c>pagehide</c>, then the visibility state becomes hidden, which fires
@@ -1073,15 +1079,16 @@ public static class WindowBinding
         ArgumentNullException.ThrowIfNull(runtime);
         FirePageTransition(runtime.Realm, "pagehide");
         AssociatedDocument(runtime.Realm).UpdateVisibilityState(DocumentVisibilityState.Hidden);
-        FireWindowEvent(runtime.Realm, new Event("unload"));
+        FireWindowEvent(runtime.Realm, new Event("unload"), legacyTargetOverride: true);
     }
 
     // [HTML] "fire a page transition event". Starling keeps no back/forward
     // cache, so a page is never persisted.
     private static void FirePageTransition(JsRealm realm, string type) =>
-        FireWindowEvent(realm, new PageTransitionEvent(type, new EventInit(Bubbles: true, Cancelable: true)) { Persisted = false });
+        FireWindowEvent(realm, new PageTransitionEvent(type, new EventInit(Bubbles: true, Cancelable: true)) { Persisted = false },
+            legacyTargetOverride: true);
 
-    internal static void FireWindowEvent(JsRealm realm, Event ev)
+    internal static void FireWindowEvent(JsRealm realm, Event ev, bool legacyTargetOverride = false)
     {
         if (EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject)) is not { } hostTarget)
         {
@@ -1089,7 +1096,7 @@ public static class WindowBinding
         }
 
         ev.IsTrusted = true;
-        hostTarget.DispatchEvent(ev);
+        EventDispatcher.Dispatch(hostTarget, ev, legacyTargetOverride ? AssociatedDocument(realm) : null);
     }
 
 }

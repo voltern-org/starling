@@ -160,7 +160,8 @@ public sealed partial class StarlingEngine
             return changed;
         }
 
-        public bool HasPendingWork => Any(static frame => frame.Live.HasPendingWork || frame.Links?.HasPendingFetches == true);
+        public bool HasPendingWork => Any(static frame => frame.ViewportMayHaveChanged || frame.Live.HasPendingWork
+            || frame.Links?.HasPendingFetches == true);
 
         /// <summary>True while a frame document's media fetch streams to an element before its
         /// <c>canplaythrough</c>.</summary>
@@ -188,7 +189,7 @@ public sealed partial class StarlingEngine
             return false;
         }
 
-        public bool HasLoadsToStart => Any(static frame => frame.Live.HasLoadsToStart);
+        public bool HasLoadsToStart => Any(static frame => frame.ViewportMayHaveChanged || frame.Live.HasLoadsToStart);
 
         /// <summary>Adds the documents of the frames and their nested frames to <paramref name="documents"/>.
         /// Safe to call from any thread.</summary>
@@ -452,6 +453,8 @@ public sealed partial class StarlingEngine
             private BoxLayoutHost? _container;
             private (int Width, int Height) _viewport;
             private bool _prefersDark;
+            private int _imageLayoutVersion = -1;
+            private (int Width, int Height, bool Dark) _imageViewport;
 
             // The container's boxes are being painted, so its layout must not run.
             private bool _painting;
@@ -490,10 +493,12 @@ public sealed partial class StarlingEngine
                 // CSS 2 section 10.3.2: a replaced element without a size is 300px by 150px.
                 _viewport = (AttributeSize(element, "width", 300), AttributeSize(element, "height", 150));
                 _prefersDark = owner._options.PreferredColorScheme == Css.Media.ColorScheme.Dark;
+                _imageViewport = (_viewport.Width, _viewport.Height, _prefersDark);
                 Live = _images.AttachLive(document,
                     new ImageSourceContext(_viewport.Width, owner._options.FontSize, owner._options.DeviceScaleFactor, Media()),
                     () => engine.EnumerateAuthorSheets(document, _stylesheets), honorLazy: false, owner._options.WorkQueued);
                 _layout = new BoxLayoutHost(document, _ => LayOut(), BuildCascade, _scrollState, _images.Frames, LayoutInputs);
+                Live.Layout = _layout;
             }
 
             private static int AttributeSize(Element frame, string attribute, int fallback) =>
@@ -540,12 +545,39 @@ public sealed partial class StarlingEngine
             private Starling.Css.Media.MediaContext Media()
             {
                 var (width, height) = Viewport();
+                return Media(width, height);
+            }
+
+            private Starling.Css.Media.MediaContext Media(int width, int height)
+            {
                 var media = _owner._options.MediaFor(new LayoutSize(width, height)) with
                 {
                     ColorScheme = _prefersDark ? Css.Media.ColorScheme.Dark : Css.Media.ColorScheme.Light,
                 };
                 Document.Fonts.Media = media;
                 return media;
+            }
+
+            // An iframe's content box, including any CSS sizing, determines
+            // the source size and media conditions in its child document.
+            public bool ViewportMayHaveChanged => Live.HasResponsiveImages && _container is not null
+                && (_imageLayoutVersion != Element.OwnerDocument?.LayoutInvalidationVersion
+                    || _imageViewport != (_viewport.Width, _viewport.Height, _prefersDark));
+
+            private void RefreshImageViewport()
+            {
+                if (_painting || !Live.HasResponsiveImages || _container is null)
+                {
+                    return;
+                }
+                var (width, height) = Viewport();
+                _imageLayoutVersion = Element.OwnerDocument?.LayoutInvalidationVersion ?? 0;
+                if (_imageViewport != (width, height, _prefersDark))
+                {
+                    _imageViewport = (width, height, _prefersDark);
+                    Live.EnvironmentChanged(new ImageSourceContext(width, _owner._options.FontSize,
+                        _owner._options.DeviceScaleFactor, Media(width, height)));
+                }
             }
 
             private Starling.Css.Cascade.StyleEngine BuildCascade()
@@ -587,6 +619,7 @@ public sealed partial class StarlingEngine
             public bool Pump(Action<Element, string> fire)
             {
                 var worked = Links?.CompleteFinished() == true;
+                RefreshImageViewport();
                 worked |= Live.Pump(fire, nearViewport: null);
                 if (_resourcesReady is { } resume && !DelaysLoad)
                 {

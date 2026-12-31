@@ -108,6 +108,12 @@ public enum CssLengthUnit
     Lvb,
     Dvi,
     Dvb,
+
+    // Root glyph metrics (CSS Values 4 §6.1.1).
+    Rex,
+    Rch,
+    Rcap,
+    Ric,
 }
 
 public sealed record CssDimension(double Value, string Unit) : CssValue;
@@ -618,6 +624,10 @@ public static class CssLengthUnitExtensions
             CssLengthUnit.Ic => "ic",
             CssLengthUnit.Lh => "lh",
             CssLengthUnit.Rlh => "rlh",
+            CssLengthUnit.Rex => "rex",
+            CssLengthUnit.Rch => "rch",
+            CssLengthUnit.Rcap => "rcap",
+            CssLengthUnit.Ric => "ric",
             CssLengthUnit.Q => "q",
             CssLengthUnit.Svh => "svh",
             CssLengthUnit.Svw => "svw",

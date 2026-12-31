@@ -148,7 +148,7 @@ internal static class ScrollOverflowMeasurer
         {
             var ox = style.Get(PropertyId.OverflowX);
             var oy = style.Get(PropertyId.OverflowY);
-            if (IsScrollKeyword(ox) || IsScrollKeyword(oy))
+            if (IsScrollKeyword(ox) || IsScrollKeyword(oy) || box.ScrollsInput)
             {
                 f |= ScrollBoxFlags.ScrollContainer | ScrollBoxFlags.ClipsOverflow;
             }
@@ -258,10 +258,17 @@ internal static class ScrollOverflowMeasurer
     private static void RecordRoot(
         Box.Box root, Size viewport, ScrollStateStore store, bool trustCaches, Compositor.TransformInputs transforms)
     {
-        double right = 0, bottom = 0;
+        var (reverseX, reverseY) = ReversedAxes(root, viewport: true);
+        double left = 0, top = 0, right = 0, bottom = 0;
         if ((Classify(root) & ScrollBoxFlags.FixedPosition) == 0)
         {
             var (r, b) = SubtreeExtent(root, cacheable: true, trustCaches, transforms);
+            if (reverseX || reverseY)
+            {
+                var (l, t) = ChildStart(root, transforms);
+                left = root.Frame.X + l;
+                top = root.Frame.Y + t;
+            }
 
             // Escapees still pending at the root belong to the initial
             // containing block, whose scrolling area is the document's.
@@ -271,6 +278,13 @@ internal static class ScrollOverflowMeasurer
                 List<Box.Box>? nested = null;
                 foreach (var escapee in pending)
                 {
+                    if (reverseX || reverseY)
+                    {
+                        var (x, y) = BoxCoordinates.LayoutOrigin(escapee);
+                        var (l, t) = ChildStart(escapee, transforms);
+                        left = Math.Min(left, x + l);
+                        top = Math.Min(top, y + t);
+                    }
                     AddEscapee(escapee, root, root.Border.Left + root.Padding.Left, root.Border.Top + root.Padding.Top,
                         cacheable: true, trustCaches, transforms, ref r, ref b, ref nested);
                 }
@@ -283,7 +297,8 @@ internal static class ScrollOverflowMeasurer
         }
         store.RecordRootGeometry(
             viewport.Width, viewport.Height,
-            Math.Max(viewport.Width, right), Math.Max(viewport.Height, bottom),
+            reverseX ? ScrollRange.Of(left, 0) : ScrollRange.Of(0, right - viewport.Width),
+            reverseY ? ScrollRange.Of(top, 0) : ScrollRange.Of(0, bottom - viewport.Height),
             root is BlockBox block ? block.OverflowPropagation.Overflow : default);
     }
 
@@ -295,6 +310,27 @@ internal static class ScrollOverflowMeasurer
     {
         var portW = Math.Max(0, box.Frame.Width - box.Border.Horizontal);
         var portH = Math.Max(0, box.Frame.Height - box.Border.Vertical);
+
+        // CSSOM View §6. The single-line editing area excludes inline padding. Its text,
+        // without the insertion caret, sets the scroll extent only in the inline axis.
+        if (box.ScrollsInput && box.TextControl is { } control)
+        {
+            var vertical = box.VerticalInput;
+            var line = control.Lines.Lines[0];
+            var width = line.XOf(line.End);
+            if (vertical)
+            {
+                portH = Math.Max(0, portH - box.Padding.Vertical);
+            }
+            else
+            {
+                portW = Math.Max(0, portW - box.Padding.Horizontal);
+            }
+            var range = ScrollRange.Of(0, width - (vertical ? portH : portW));
+            store.RecordGeometry(box.Element!, portW, portH, vertical ? ScrollRange.None : range,
+                vertical ? range : ScrollRange.None, ScrollbarAxes.None);
+            return;
+        }
 
         // Children frames are in the container's content-box space; the
         // overflow rect is measured from the padding-box origin, which is
@@ -332,6 +368,16 @@ internal static class ScrollOverflowMeasurer
             rangeY = reverseY ? ScrollRange.Of(top, 0) : rangeY;
         }
 
+        // A scroll container may still clip its other axis. No scroll offset
+        // can be applied to that axis, including through scrollTo().
+        if (box.Style?.Get(PropertyId.OverflowX) is CssKeyword { Name: "clip" })
+        {
+            rangeX = ScrollRange.None;
+        }
+        if (box.Style?.Get(PropertyId.OverflowY) is CssKeyword { Name: "clip" })
+        {
+            rangeY = ScrollRange.None;
+        }
         store.RecordGeometry(box.Element!, portW, portH, rangeX, rangeY, BarAxes(box));
     }
 
@@ -342,7 +388,7 @@ internal static class ScrollOverflowMeasurer
     /// The axes whose start side is the right or bottom edge. Flex reversal
     /// acts on the logical axes before they map to physical scroll offsets.
     /// </summary>
-    internal static (bool X, bool Y) ReversedAxes(Box.Box box)
+    internal static (bool X, bool Y) ReversedAxes(Box.Box box, bool viewport = false)
     {
         if (box.Style is not { } style)
         {
@@ -352,7 +398,7 @@ internal static class ScrollOverflowMeasurer
         var mode = (style.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "horizontal-tb";
         var inline = (style.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }) ^ (mode == "sideways-lr");
         var block = mode is "vertical-rl" or "sideways-rl";
-        if (style.Get(PropertyId.Display) is CssKeyword { Name: "flex" or "inline-flex" })
+        if (!viewport && style.Get(PropertyId.Display) is CssKeyword { Name: "flex" or "inline-flex" })
         {
             var direction = (style.Get(PropertyId.FlexDirection) as CssKeyword)?.Name;
             var column = direction is "column" or "column-reverse";

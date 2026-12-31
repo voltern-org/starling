@@ -65,6 +65,7 @@ public sealed class LayoutSession
     // the live tree. Both are reused across frames — no per-frame allocation.
     private readonly List<Box.Box> _relaidScrollers = [];
     private readonly List<Element> _scrollEntryScratch = [];
+    private readonly List<Element> _builtScrollers = [];
 
     // True while the per-box scroll-extent caches mirror the retained tree:
     // set after any pass that measured with a store attached, cleared by a
@@ -1104,6 +1105,12 @@ public sealed class LayoutSession
     // animate, so they must be built again.
     private bool TrySwapStyle(Element element, ComputedStyle before, ComputedStyle after, PropertyChange change, double? nowMs)
     {
+        if (Scroll.ViewportOverflowPropagation.CanChangeSource(element)
+            && (!before.SameValue(PropertyId.WritingMode, after) || !before.SameValue(PropertyId.Direction, after)))
+        {
+            return false;
+        }
+
         // A change below BoxTree keeps overflow, display and containment, so it keeps what
         // reaches the viewport, and the source keeps its used style.
         var holds = UsedStyle(element, before);
@@ -1565,7 +1572,8 @@ public sealed class LayoutSession
 
     // The node whose boxes hold the node's boxes: a top-layer element's box is a child of the root's.
     private static Node? Up(Node node)
-        => node is Element element && BoxTreeBuilder.IsInTopLayer(element)
+        => node is Element element && !ReferenceEquals(element, element.OwnerDocument?.DocumentElement)
+            && BoxTreeBuilder.IsInTopLayer(element)
             ? element.OwnerDocument!.DocumentElement
             : node.ParentNode ?? (node as ShadowRoot)?.Host;
 
@@ -1743,6 +1751,15 @@ public sealed class LayoutSession
         // seams cannot see (inline-formatting content re-lays without
         // stamping). Entry counts are small — the page's scroller count.
         scroll.CollectEntryElements(_scrollEntryScratch);
+        // A newly inserted inline scroller has neither a block stamp nor an old store entry.
+        foreach (var candidate in _builtScrollers)
+        {
+            if (!scroll.TryGet(candidate, out _))
+            {
+                _scrollEntryScratch.Add(candidate);
+            }
+        }
+        _builtScrollers.Clear();
         foreach (var el in _scrollEntryScratch)
         {
             if (!_elementMap.TryGetValue(el, out var box)
@@ -1820,6 +1837,7 @@ public sealed class LayoutSession
     /// queued forever (which would silently skip its future re-measures).</summary>
     private void ResetScrollQueue()
     {
+        _builtScrollers.Clear();
         foreach (var b in _relaidScrollers)
         {
             b.ScrollMeasureQueued = false;
@@ -2122,6 +2140,12 @@ public sealed class LayoutSession
         _needsRecount |= usedBefore || builder.CountersUsed;
     }
 
+    private BoxTreeBuilder IncrementalBuilder(double? nowMs)
+        => new(_style, _images, nowMs, _elementMap, _textMap, _counterUsers)
+        {
+            ScrollCandidates = ScrollState is null ? null : _builtScrollers,
+        };
+
     private bool SpliceChildren(Element parent, double? nowMs, CascadeCache styles)
     {
         // A child of the root can be the body whose overflow the viewport takes.
@@ -2131,7 +2155,7 @@ public sealed class LayoutSession
         }
 
         var usedCounters = _counterUsers.Contains(parent);
-        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap, _counterUsers);
+        var builder = IncrementalBuilder(nowMs);
         if (!builder.SpliceChildren(parent, parentBox, styles))
         {
             return false;
@@ -2231,14 +2255,15 @@ public sealed class LayoutSession
         // The parent's and the root's boxes hold their styles for this frame:
         // an element whose animation changes what it passes on builds its subtree again.
         var frame = _style.Compositor.Compose(element, staticStyle, nowMs, parentStyle, StyleEngine.RootFontOf(rootStyle));
-        if (_root is { OverflowPropagation: var propagation } && ReferenceEquals(propagation.Source, element))
+        if (_root is { OverflowPropagation: var propagation })
         {
-            if (Scroll.ViewportOverflowPropagation.OverflowOf(frame) != propagation.Overflow)
+            if (ReferenceEquals(propagation.Source, element)
+                && Scroll.ViewportOverflowPropagation.OverflowOf(frame) != propagation.Overflow)
             {
                 return false;
             }
 
-            frame = Scroll.ViewportOverflowPropagation.UsedStyleOfSource(frame);
+            frame = propagation.UsedStyle(element, frame);
         }
 
         if (!ReferenceEquals(frame.CustomProperties, old.CustomProperties)
@@ -2358,7 +2383,7 @@ public sealed class LayoutSession
         }
 
         var usedCounters = _counterUsers.Contains(element);
-        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap, _counterUsers);
+        var builder = IncrementalBuilder(nowMs);
         var splice = oldBox.InTopLayer
             ? BuildTopLayerElement(element, oldBox, builder, styles)
             : BuildInFlowElement(element, oldBox, slot, builder, styles);

@@ -11,8 +11,8 @@ namespace Starling.Engine;
 /// <summary>A laid-out text control and its scroll offset: maps its <see cref="TextControlLines"/>
 /// between value offsets, the control's border box and the viewport. Paint, pointer input,
 /// caret movement and caret scrolling all read the control through this.</summary>
-/// <remarks>A control that is a scroll container, such as a textarea, scrolls as a box. Any other,
-/// such as a single-line input, scrolls only its text, by an offset the session keeps.</remarks>
+/// <remarks>With a measured scrollport, the control scrolls as a box. Otherwise the session
+/// keeps the horizontal offset of the text.</remarks>
 internal sealed class TextControlGeometry
 {
     private readonly ScrollStateStore? _scroll;
@@ -83,7 +83,22 @@ internal sealed class TextControlGeometry
     {
         var caret = Lines.CaretRect(offset, affinity);
         var (scrollX, scrollY) = Scroll;
-        return new Rect(ContentLeft + RunLeft + caret.X - scrollX, ContentTop + RunTop + caret.Y - scrollY, width, caret.Height);
+        return new Rect(ContentLeft + RunLeft + CaretLeft(caret.X, width) - scrollX, ContentTop + RunTop + caret.Y - scrollY, width, caret.Height);
+    }
+
+    // An input's scroll extent ends at the last glyph. Keep a caret on that boundary
+    // inside the editing area without moving an off-screen caret into view.
+    public double CaretLeft(double x, double width)
+    {
+        if (Box.ScrollsInput && ScrollsAsBox)
+        {
+            var edge = Scroll.X + VisibleWidth - RunLeft;
+            if (x <= edge && x + width > edge)
+            {
+                return Math.Max(0, edge - width);
+            }
+        }
+        return x;
     }
 
     /// <summary>The caret position under the viewport point (<paramref name="x"/>,

@@ -128,7 +128,7 @@ internal sealed partial class ServiceWorkerScope
         {
             ev = new ExtendableMessageEventHost("message", default)
             {
-                Data = StructuredClone.Deserialize(realm, message.Data, ports),
+                Data = StructuredClone.Deserialize(realm, message, ports),
                 Origin = origin,
                 Source = source,
                 Ports = IdlMarshal.FrozenArray(realm, [.. ports.Select(JsValue.Object)]),

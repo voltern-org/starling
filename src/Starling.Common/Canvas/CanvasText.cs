@@ -12,7 +12,14 @@ public sealed record CanvasFont(IReadOnlyList<string> Families, double SizePx, F
 
 /// <summary>Text layout settings that do not belong to the font. Spacing is
 /// in CSS pixels.</summary>
-public sealed record CanvasTextOptions(bool RightToLeft, double LetterSpacing, double WordSpacing, bool Kerning);
+public sealed record CanvasTextOptions(bool RightToLeft, double LetterSpacing, double WordSpacing, bool Kerning)
+{
+    /// <summary>The content language used to choose localized glyphs.</summary>
+    public string Language { get; init; } = "";
+
+    /// <summary>CSS font-variant-caps keyword, or null for normal.</summary>
+    public string? VariantCaps { get; init; }
+}
 
 /// <summary>
 /// Metrics of a run of text laid out from x = 0 with its alphabetic baseline

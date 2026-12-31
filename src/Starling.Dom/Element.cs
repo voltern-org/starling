@@ -380,6 +380,10 @@ public class Element : Node
         {
             var hadUserText = _userText is not null;
             _userText = null;
+            if (hadUserText && _formState is not null)
+            {
+                _formState.BadEmailInput = false;
+            }
             if (string.Equals(_inputValue, value, StringComparison.Ordinal) && !hadUserText)
             {
                 return;
@@ -400,12 +404,13 @@ public class Element : Node
     public string? UserText => _userText;
 
     /// <summary>Stores a user edit: <paramref name="value"/> is the sanitized value of <paramref name="text"/>.</summary>
-    internal void SetUserInput(string value, string text)
+    internal void SetUserInput(string value, string text, bool badEmail)
     {
         InputValue = value;
-        if (!string.Equals(text, value, StringComparison.Ordinal))
+        if (badEmail || !string.Equals(text, value, StringComparison.Ordinal))
         {
             _userText = text;
+            FormState.BadEmailInput = badEmail;
             NoteStatePseudoClassChange(ElementStatePseudoClass.FormValue);
         }
     }

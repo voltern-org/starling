@@ -125,7 +125,39 @@ public abstract record ImageUpdate
 public static class HtmlImageElements
 {
     private static readonly ConditionalWeakTable<Element, ImageState> States = [];
-    private static readonly ConditionalWeakTable<Document, Action<Element>> Schedulers = [];
+    private sealed record Scheduler(Action<Element> Schedule, Action<Element>? Removed);
+    private static readonly ConditionalWeakTable<Document, Scheduler> Schedulers = [];
+    private static readonly ConditionalWeakTable<Document, AutoSizeUpdates> AutoSizes = [];
+
+    // A document with ResizeObservers applies automatic source size changes
+    // after broadcasting the page's active observations for that frame.
+    internal sealed class AutoSizeUpdates
+    {
+        internal Action? Pending { get; set; }
+
+        internal bool Run()
+        {
+            var refresh = Pending;
+            Pending = null;
+            refresh?.Invoke();
+            return refresh is not null;
+        }
+    }
+
+    internal static AutoSizeUpdates ObserveAutoSizes(Document document)
+        => AutoSizes.GetValue(document, static _ => new AutoSizeUpdates());
+
+    internal static void RefreshAfterResize(Document document, Action refresh)
+    {
+        if (AutoSizes.TryGetValue(document, out var updates))
+        {
+            updates.Pending = refresh;
+        }
+        else
+        {
+            refresh();
+        }
+    }
 
     private sealed class ImageState(Element element)
     {
@@ -147,15 +179,23 @@ public static class HtmlImageElements
     /// <summary>Installs the host that runs updates for elements of
     /// <paramref name="document"/>, or removes it when <paramref name="scheduler"/> is null.</summary>
     public static void Attach(Document document, Action<Element>? scheduler)
+        => Attach(document, scheduler, null);
+
+    internal static void Attach(Document document, Action<Element>? scheduler, Action<Element>? removed)
     {
         ArgumentNullException.ThrowIfNull(document);
         if (scheduler is null)
         {
             Schedulers.Remove(document);
+            if (AutoSizes.TryGetValue(document, out var updates))
+            {
+                updates.Pending = null;
+            }
+            AutoSizes.Remove(document);
         }
         else
         {
-            Schedulers.AddOrUpdate(document, scheduler);
+            Schedulers.AddOrUpdate(document, new Scheduler(scheduler, removed));
         }
     }
 
@@ -184,7 +224,7 @@ public static class HtmlImageElements
         }
 
         States.GetValue(image, static e => new ImageState(e)).Generation++;
-        scheduler(image);
+        scheduler.Schedule(image);
     }
 
     /// <summary>The steps of "update the image data" after its microtask: picks
@@ -453,12 +493,18 @@ public static class HtmlImageElements
     /// mutation of its images, and of an image that leaves it.</summary>
     internal static void ChildrenChanged(Node parent, Node child)
     {
-        if ((parent.OwnerDocument ?? parent as Document) is { } document && Schedulers.TryGetValue(document, out _)
-            && child.ParentNode == parent)
+        if ((parent.OwnerDocument ?? parent as Document) is { } document && Schedulers.TryGetValue(document, out var scheduler))
         {
-            // Markup and clones set their attributes without a mutation, so an
-            // image that arrives with them has not run "update the image data" yet.
-            StartNewImages(child);
+            if (child.ParentNode == parent)
+            {
+                // Markup and clones set their attributes without a mutation, so an
+                // image that arrives with them has not run "update the image data" yet.
+                StartNewImages(child);
+            }
+            else if (child is Element root)
+            {
+                scheduler.Removed?.Invoke(root);
+            }
         }
 
         if (parent is not Element { LocalName: "picture", Namespace: Element.HtmlNamespace } picture)
@@ -514,7 +560,7 @@ public static class HtmlImageElements
         }
     }
 
-    private static bool UsesSrcsetOrPicture(Element image) =>
+    internal static bool UsesSrcsetOrPicture(Element image) =>
         image.HasAttribute("srcset") || image.ParentNode is Element { LocalName: "picture", Namespace: Element.HtmlNamespace };
 
     private static void ReplaceCurrent(ImageState state, ImageRequest request)

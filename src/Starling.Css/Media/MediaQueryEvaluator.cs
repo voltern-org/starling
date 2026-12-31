@@ -241,11 +241,11 @@ public static class MediaQueryEvaluator
             case "display-mode":
                 return k switch
                 {
-                    "browser" => ctx.DisplayMode == DisplayMode.Browser,
-                    "standalone" => ctx.DisplayMode == DisplayMode.Standalone,
-                    "minimal-ui" => ctx.DisplayMode == DisplayMode.MinimalUi,
-                    "fullscreen" => ctx.DisplayMode == DisplayMode.Fullscreen,
-                    "picture-in-picture" => ctx.DisplayMode == DisplayMode.PictureInPicture,
+                    "browser" => ctx.UsedDisplayMode == DisplayMode.Browser,
+                    "standalone" => ctx.UsedDisplayMode == DisplayMode.Standalone,
+                    "minimal-ui" => ctx.UsedDisplayMode == DisplayMode.MinimalUi,
+                    "fullscreen" => ctx.UsedDisplayMode == DisplayMode.Fullscreen,
+                    "picture-in-picture" => ctx.UsedDisplayMode == DisplayMode.PictureInPicture,
                     _ => null,
                 };
             case "forced-colors":
@@ -336,11 +336,13 @@ public static class MediaQueryEvaluator
     {
         if (value is ContainerSizeExpression expression)
         {
-            var resolved = CssCalcResolver.Resolve(expression.Value, lengths);
+            var resolved = CssCalcResolver.Resolve(expression.Value, ReferenceEquals(lengths, CssResolutionContext.Default)
+                ? LengthsForViewport(ctx) : lengths);
             return resolved switch
             {
                 CssLength length when featureName is "width" or "height" or "inline-size" or "block-size" => length.Value,
                 CssNumber number when number.Value == 0 || featureName == "aspect-ratio" => number.Value,
+                CssResolution density when featureName == "resolution" => density.InDppx,
                 _ => double.NaN,
             };
         }
@@ -352,7 +354,7 @@ public static class MediaQueryEvaluator
                 MediaFeatureNumber { Value: 0 } => 0,
                 MediaFeatureDimension d when CssLengthUnitExtensions.TryParse(d.Unit, out var unit) =>
                     CssCalcResolver.ToPx(d.Value, unit, unit.IsAbsolute() || !ReferenceEquals(lengths, CssResolutionContext.Default)
-                        ? lengths : ViewportLengths.GetValue(ctx, CreateViewportLengths)),
+                        ? lengths : LengthsForViewport(ctx)),
                 _ => double.NaN,
             };
         }
@@ -377,6 +379,9 @@ public static class MediaQueryEvaluator
     }
 
     private static readonly ConditionalWeakTable<MediaContext, CssResolutionContext> ViewportLengths = new();
+
+    internal static CssResolutionContext LengthsForViewport(MediaContext ctx)
+        => ViewportLengths.GetValue(ctx, CreateViewportLengths);
 
     // Media queries use initial font metrics. In the absence of an eligible
     // container, container units fall back to the small viewport.

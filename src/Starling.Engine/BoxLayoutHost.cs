@@ -1697,6 +1697,17 @@ internal sealed class BoxLayoutHost : ILayoutHost
             {
                 clientLeft = box.Border.Left;
                 clientTop = box.Border.Top;
+                if (box.ScrollsInput)
+                {
+                    if (box.VerticalInput)
+                    {
+                        clientTop += box.Padding.Top;
+                    }
+                    else
+                    {
+                        clientLeft += box.Padding.Left;
+                    }
+                }
             }
             metrics = new ScrollMetrics(
                 ScrollLeft: s.OffsetX,
@@ -1849,6 +1860,27 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return _style?.Compute(element, context: null, _cascadeCache)?.UsesDarkColorScheme == true;
     }
 
+    public double? GetLengthUnit(Element element, string unit)
+    {
+        if (!CssLengthUnitExtensions.TryParse(unit, out var parsed))
+        {
+            return null;
+        }
+        const string trigger = "canvas:length";
+        EnsureComputedStyleFresh(trigger);
+        if (_style?.Compute(element, context: null, _cascadeCache) is not { } computed)
+        {
+            return null;
+        }
+        if (MeasureContainerUnits(trigger))
+        {
+            computed = _style.Compute(element, context: null, _cascadeCache) ?? computed;
+        }
+        BoxByElement.TryGetValue(element, out var box);
+        computed = FrameStyle(element, computed, box);
+        return CssCalcResolver.ResolveToPx(new CssLength(1, parsed), computed.LengthContext);
+    }
+
     public string GetTypedComputedProperty(Element element, string propertyName)
         => ComputedProperty(element, propertyName, includeAnimations: true, typed: true);
 
@@ -1973,6 +2005,23 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return true;
     }
 
+    private ComputedStyle FrameStyle(Element element, ComputedStyle computed, Box? box)
+    {
+        if (element.OwnerDocument is not { } document)
+        {
+            return computed;
+        }
+
+        // A cascade-only read after a selector or stylesheet change
+        // can still have boxes from a previous layout.
+        var frameBase = box?.Style is { } laidOut && StyleEngine.FontDiffers(laidOut, computed)
+            && (_document is null || (_laidOutVersion == document.LayoutInvalidationVersion && _laidOutInputs.Frame == _cascadeFrameInputs))
+            ? laidOut : computed;
+        var compositor = AnimationTimeline.For(document).Compositor;
+        var inheritance = compositor.ObserveStyle(element, computed, _cascadeCache);
+        return compositor.SampleWithParent(element, frameBase, inheritance);
+    }
+
     private string ComputedProperty(Element element, string propertyName, bool includeAnimations, bool typed = false)
     {
         if (string.IsNullOrEmpty(propertyName))
@@ -2019,16 +2068,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
             // element's font-relative values; its laid-out style holds them
             // for the frame.
             var hasBox = BoxByElement.TryGetValue(element, out var box);
-            if (includeAnimations && element.OwnerDocument is { } document)
+            if (includeAnimations)
             {
-                // A cascade-only read after a selector or stylesheet change
-                // can still have boxes from a previous layout.
-                var frameBase = hasBox && box!.Style is { } laidOut && StyleEngine.FontDiffers(laidOut, computed)
-                    && (_document is null || (_laidOutVersion == document.LayoutInvalidationVersion && _laidOutInputs.Frame == _cascadeFrameInputs))
-                    ? laidOut : computed;
-                var compositor = AnimationTimeline.For(document).Compositor;
-                var inheritance = compositor.ObserveStyle(element, computed, _cascadeCache);
-                computed = compositor.SampleWithParent(element, frameBase, inheritance);
+                computed = FrameStyle(element, computed, box);
             }
 
             if (includeAnimations && hasBox && box!.AnchorLayout is { } anchor && anchor.AppliesTo(propertyName))

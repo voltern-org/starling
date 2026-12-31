@@ -14,7 +14,7 @@ internal sealed partial class PositionLayout
         var cb = target.ContainingBlockBox;
         if (_anchorVersion is null && _scroll is { } scroll)
         {
-            var dependent = target.FixedToViewport && !anchor.FixedToViewport;
+            var dependent = cb is null && target.FixedToViewport != AnchorIndex.InViewport(anchor);
             for (var ancestor = anchor.ContainingBlockBox; !dependent && ancestor is not null && ancestor != cb;
                 ancestor = ancestor.ContainingBlockBox)
             {
@@ -25,7 +25,7 @@ internal sealed partial class PositionLayout
                 _anchorVersion = scroll.OffsetVersion;
             }
         }
-        return AnchorIndex.Bounds(anchor, cb, _scroll, target.FixedToViewport);
+        return Anchors(target).Measure(anchor, target, _scroll);
     }
 
     // CSS Anchor Positioning §6.6. The conditioned box still participates

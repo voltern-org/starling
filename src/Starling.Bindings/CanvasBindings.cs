@@ -65,6 +65,7 @@ internal static partial class CanvasBindings
     internal static CanvasHost WithStyles(CanvasHost host, ILayoutHost layout, Document document) => host with
     {
         StyleOf = element => element.OwnerDocument == document ? ComputedStyle(layout, document, element) : null,
+        LengthUnitOf = (element, unit) => element.OwnerDocument == document ? layout.GetLengthUnit(element, unit) : null,
     };
 
     private static CanvasElementStyle ComputedStyle(ILayoutHost layout, Document document, Element element)
@@ -80,6 +81,8 @@ internal static partial class CanvasBindings
         return new CanvasElementStyle(color, fontSize, rootFontSize, layout.GetComputedProperty(element, "direction") == "rtl")
         {
             ColorText = colorText,
+            FontWeight = double.TryParse(layout.GetComputedProperty(element, "font-weight"),
+                System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var weight) ? weight : 400,
             UsesDarkColorScheme = layout.UsesDarkColorScheme(element),
         };
     }
@@ -617,7 +620,7 @@ internal static partial class CanvasBindings
         return () => new OffscreenCanvas(host, width, height)
         {
             FilterDocument = document,
-            InheritedLanguage = document?.DocumentElement?.GetAttribute("lang") ?? "",
+            InheritedLanguage = document?.DocumentElement is { } languageSource ? HtmlLanguage.Resolve(languageSource) : "",
             InheritedRightToLeft = document?.DocumentElement is { } root && HtmlDirectionality.IsRightToLeft(root),
         };
     }

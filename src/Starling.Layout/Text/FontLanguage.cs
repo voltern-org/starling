@@ -51,8 +51,83 @@ internal readonly record struct FontLanguage(string Name, string IsoCode)
         var offset = Find(tag);
         return offset < 0
             ? new FontLanguage(string.Empty, string.Empty)
-            : new FontLanguage(Rows.AsSpan(offset + 7, Width - 7).TrimEnd(' ').ToString(), Rows.Substring(offset + 4, 3));
+            : ContentTable.Entries[offset / Width];
     }
+
+    // Shaping needs only language identifiers, even on hosts using
+    // invariant globalization. Match BCP 47 subtags before ISO aliases.
+    internal static FontLanguage? FromContent(string language)
+    {
+        if (language.Length == 0)
+        {
+            return null;
+        }
+
+        var requested = language.AsSpan();
+        if (requested.Equals("zh", StringComparison.OrdinalIgnoreCase)
+            || Prefix(requested, "zh-CN") || Prefix(requested, "zh-SG"))
+        {
+            requested = "zh-Hans";
+        }
+        else if (Prefix(requested, "zh-TW"))
+        {
+            requested = "zh-Hant";
+        }
+
+        var offset = ContentOffset(requested);
+        return offset < 0 ? null : ContentTable.Entries[offset / Width];
+    }
+
+    private static class ContentTable
+    {
+        internal static readonly FontLanguage[] Entries = Create();
+
+        private static FontLanguage[] Create()
+        {
+            var entries = new FontLanguage[Rows.Length / Width];
+            for (var i = 0; i < entries.Length; i++)
+            {
+                var row = Rows.AsSpan(i * Width, Width);
+                entries[i] = new FontLanguage(row[7..].TrimEnd(' ').ToString(), row.Slice(4, 3).ToString());
+            }
+            return entries;
+        }
+    }
+
+    private static int ContentOffset(ReadOnlySpan<char> tag)
+    {
+#if STARLING_BLOOD_ENGINE
+        var native = Starling.Codecs.BloodNative.CanvasLanguage(tag, Rows);
+        if (native != 0)
+        {
+            return native - 1;
+        }
+#endif
+        int best = -1, length = 0;
+        for (var offset = 0; offset < Rows.Length; offset += Width)
+        {
+            var row = Rows.AsSpan(offset, Width);
+            var name = row[7..].TrimEnd(' ');
+            if (name.Length > length && Prefix(tag, name))
+            {
+                best = offset;
+                length = name.Length;
+                if (length == tag.Length)
+                {
+                    return best;
+                }
+            }
+            if (best < 0 && Prefix(tag, row.Slice(4, 3)))
+            {
+                best = offset;
+            }
+        }
+        return best;
+    }
+
+    private static bool Prefix(ReadOnlySpan<char> value, ReadOnlySpan<char> prefix) =>
+        value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+        && (value.Length == prefix.Length || value[prefix.Length] == '-');
 
     private static int Find(ReadOnlySpan<char> tag)
     {

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Runtime.CompilerServices;
 using Starling.Common.Text;
 using Starling.Dom.Editing;
 using Starling.Dom.Events;
@@ -8,16 +7,14 @@ namespace Starling.Dom;
 
 /// <summary>
 /// The default actions of user key presses. A host dispatches each trusted <c>keydown</c> and <c>keyup</c> from
-/// <see cref="KeyboardKeys.Create"/> at <see cref="KeyTarget"/>, then passes the target and event here. The
+/// <see cref="KeyboardKeys.Create(string, string, EventModifiers, EventTarget)"/> at <see cref="KeyTarget"/>,
+/// then passes the target and event here. The
 /// defaults fire <c>keypress</c>, edit and move the caret in text controls, run Tab focus navigation, activate
 /// elements on Enter and Space, submit forms implicitly, send Escape close requests and run Alt+Shift access
 /// keys, as Chrome and Firefox both do. A key that none of them uses is left to the host, which scrolls with it.
 /// </summary>
 public static class HtmlKeyboard
 {
-    // The element a Space keydown pressed, which its keyup then activates.
-    private static readonly ConditionalWeakTable<Document, Element> SpacePressed = [];
-
     /// <summary>[UI Events] the target of a key event: the focused element, else the body, else the
     /// document.</summary>
     public static EventTarget KeyTarget(Document document)
@@ -40,14 +37,22 @@ public static class HtmlKeyboard
         ArgumentNullException.ThrowIfNull(keydown);
         ArgumentNullException.ThrowIfNull(caretLayout);
         ArgumentNullException.ThrowIfNull(dispatch);
-        SpacePressed.Remove(document);
         var key = keydown.Key;
+        if (key == " " && !keydown.Repeat)
+        {
+            document.SpacePressed = null;
+        }
+
         var command = keydown.CtrlKey || keydown.AltKey || keydown.MetaKey;
         if (!command && key is not ("Control" or "Alt" or "Meta" or "AltGraph"))
         {
             HtmlFocus.NoteKeyboardInput(document);
         }
 
+        if (key == "Escape" && HtmlFullscreen.HandleEscape(document, keydown))
+        {
+            return true;
+        }
         if (keydown.DefaultPrevented)
         {
             return true;
@@ -57,8 +62,14 @@ public static class HtmlKeyboard
         switch (key)
         {
             case "Escape":
-                return HtmlPopover.CloseRequest(document, dispatch) || HtmlDialog.CloseRequest(document, dispatch);
+                using (new CustomElementReactionScope(document))
+                {
+                    return HtmlCloseWatcher.Process(document, dispatch);
+                }
             case "Tab" when !command:
+                // A pointer press on a label may be active without focusing its control.
+                document.PointerPressed = null;
+                document.SpacePressed = null;
                 HtmlFocus.NavigateSequentially(document, backward: keydown.ShiftKey, dispatch);
                 return true;
         }
@@ -102,9 +113,10 @@ public static class HtmlKeyboard
         }
 
         var pressed = false;
-        if (key == " " && element is not null && IsButtonLike(element))
+        if (key == " " && element is not null && IsButtonLike(element)
+            && ReferenceEquals(document.FocusedElement, element) && !HtmlFormControls.IsActuallyDisabled(element))
         {
-            SpacePressed.AddOrUpdate(document, element);
+            document.SpacePressed = element;
             pressed = true;
         }
 
@@ -159,12 +171,17 @@ public static class HtmlKeyboard
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(keyup);
         ArgumentNullException.ThrowIfNull(dispatch);
-        if (keyup.Key != " " || !SpacePressed.TryGetValue(document, out var pressed))
+        if (keyup.Key == "Escape")
+        {
+            HtmlFullscreen.HandleEscape(document, keyup);
+            return;
+        }
+        if (keyup.Key != " " || document.SpacePressed is not { } pressed)
         {
             return;
         }
 
-        SpacePressed.Remove(document);
+        document.SpacePressed = null;
         if (!keyup.DefaultPrevented && ReferenceEquals(target, pressed))
         {
             HtmlActivation.ClickFromUser(pressed, dispatch);
@@ -274,7 +291,7 @@ public static class HtmlKeyboard
     private static bool KeyPress(Document document, KeyboardEvent keydown, Action<EventTarget, Event> dispatch)
     {
         var target = KeyTarget(document);
-        var keypress = KeyboardKeys.Create("keypress", keydown.Key, keydown.Modifiers, keydown.View);
+        var keypress = KeyboardKeys.Create("keypress", keydown.Key, keydown.Modifiers, keydown.View, keydown.Repeat);
         dispatch(target, keypress);
         if (keypress.DefaultPrevented)
         {

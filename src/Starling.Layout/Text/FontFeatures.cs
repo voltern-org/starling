@@ -152,6 +152,17 @@ internal static class FontFeatures
         }
     }
 
+    internal static ImmutableArray<FontFeature> FromVariant(string keyword)
+    {
+        var pair = VariantTags(keyword);
+        return pair switch
+        {
+            <= 0 => [],
+            <= uint.MaxValue => [new((uint)pair, 1)],
+            _ => [new(unchecked((uint)pair), 1), new((uint)(pair >> 32), 1)],
+        };
+    }
+
     private static void AddVariant(ref SortedDictionary<uint, uint>? tags, CssValue value)
     {
         if (value is not CssKeyword { Name: not ("normal" or "none") and var keyword })

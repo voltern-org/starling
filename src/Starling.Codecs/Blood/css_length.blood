@@ -45,10 +45,14 @@ pub fn css_length_unit(name: [u16]) -> i32 {
         if starling_ascii_keyword(name, "lvb") { return 43 }
         if starling_ascii_keyword(name, "dvi") { return 44 }
         if starling_ascii_keyword(name, "dvb") { return 45 }
+        if starling_ascii_keyword(name, "rex") { return 46 }
+        if starling_ascii_keyword(name, "rch") { return 47 }
+        if starling_ascii_keyword(name, "ric") { return 49 }
     }
     if name.len() == 4 {
         if starling_ascii_keyword(name, "vmin") { return 18 }
         if starling_ascii_keyword(name, "vmax") { return 19 }
+        if starling_ascii_keyword(name, "rcap") { return 48 }
     }
     if name.len() == 5 {
         if starling_ascii_keyword(name, "svmin") { return 24 }

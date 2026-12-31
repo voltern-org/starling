@@ -42,6 +42,8 @@ internal sealed class FormControlState
     /// apply only then.</summary>
     public bool UserEditedValue { get; set; }
 
+    public bool BadEmailInput { get; set; }
+
     /// <summary>A text control's value before the first user edit since the user last committed it, or null when
     /// no user edit is uncommitted. A commit fires <c>change</c> only when the value now differs.</summary>
     public string? UncommittedEditBaseline { get; set; }
@@ -50,6 +52,8 @@ internal sealed class FormControlState
     /// its offset both the end of one line and the start of the next. Every selection change
     /// resets it to downstream.</summary>
     public Editing.CaretAffinity CaretAffinity { get; set; }
+
+    public int SelectionApiVersion { get; set; }
 
     /// <summary>The user validity flag: true once the user committed a value or
     /// tried to submit the form, false again after a reset.</summary>

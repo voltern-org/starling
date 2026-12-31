@@ -195,7 +195,7 @@ internal sealed partial class PositionLayout
             var sameScroller = defaultAnchor is not null && (source == defaultAnchor
                 || NearestScroller(source, horizontal) == NearestScroller(defaultAnchor, horizontal));
             var anchor = source == defaultAnchor && bounds is { } current ? current
-                : sameScroller ? AnchorBounds(source, box) : AnchorIndex.Bounds(source, box.ContainingBlockBox);
+                : sameScroller ? AnchorBounds(source, box) : index.Measure(source, box, null);
             if (query is CssAnchorSize size)
             {
                 return AnchorSize(flip.Dimension(size.Dimension ?? "auto"), anchor, horizontal, parent.Vertical, self.Vertical);

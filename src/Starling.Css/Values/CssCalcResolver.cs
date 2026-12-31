@@ -285,10 +285,12 @@ public static class CssCalcResolver
         }
     }
 
-    /// <summary>True when <paramref name="value"/> has a length relative to the root element's font: rem or rlh.</summary>
+    /// <summary>True when <paramref name="value"/> has a length relative to the root element's font.</summary>
     public static bool UsesRootFontUnits(CssValue value) => UsesUnit(value, IsRootFontUnit);
 
-    private static bool IsRootFontUnit(CssLengthUnit unit) => unit is CssLengthUnit.Rem or CssLengthUnit.Rlh;
+    private static bool IsRootFontUnit(CssLengthUnit unit)
+        => unit is CssLengthUnit.Rem or CssLengthUnit.Rlh or CssLengthUnit.Rex
+            or CssLengthUnit.Rcap or CssLengthUnit.Rch or CssLengthUnit.Ric;
 
     private static bool IsFontRelativeUnit(CssLengthUnit unit)
         => unit is CssLengthUnit.Em or CssLengthUnit.Ex or CssLengthUnit.Ch or CssLengthUnit.Cap
@@ -519,6 +521,10 @@ public static class CssCalcResolver
             CssLengthUnit.Ic => value * ctx.IcAdvancePx,
             CssLengthUnit.Lh => value * ctx.LineHeightPx,
             CssLengthUnit.Rlh => value * ctx.RootLineHeightPx,
+            CssLengthUnit.Rex => value * (ctx.RootMetrics?.XHeight.Value ?? ctx.RootFontSizePx * .5),
+            CssLengthUnit.Rcap => value * (ctx.RootMetrics?.CapHeight.Value ?? ctx.RootFontSizePx * .7),
+            CssLengthUnit.Rch => value * (ctx.RootMetrics?.ZeroAdvance.Value ?? ctx.RootFontSizePx * .5),
+            CssLengthUnit.Ric => value * (ctx.RootMetrics?.IcAdvance.Value ?? ctx.RootFontSizePx),
             CssLengthUnit.Vw => value * ctx.ViewportWidthPx / 100.0,
             CssLengthUnit.Vh => value * ctx.ViewportHeightPx / 100.0,
             CssLengthUnit.Vmin => value * Math.Min(ctx.ViewportWidthPx, ctx.ViewportHeightPx) / 100.0,
@@ -527,20 +533,20 @@ public static class CssCalcResolver
             CssLengthUnit.Vb => value * ctx.ViewportBlockPx / 100.0,
             CssLengthUnit.Svw => value * ctx.SmallViewportWidthPx / 100.0,
             CssLengthUnit.Svh => value * ctx.SmallViewportHeightPx / 100.0,
-            CssLengthUnit.Svi => value * (ctx.WritingMode.IsHorizontal() ? ctx.SmallViewportWidthPx : ctx.SmallViewportHeightPx) / 100.0,
-            CssLengthUnit.Svb => value * (ctx.WritingMode.IsHorizontal() ? ctx.SmallViewportHeightPx : ctx.SmallViewportWidthPx) / 100.0,
+            CssLengthUnit.Svi => value * (ctx.HorizontalViewport ? ctx.SmallViewportWidthPx : ctx.SmallViewportHeightPx) / 100.0,
+            CssLengthUnit.Svb => value * (ctx.HorizontalViewport ? ctx.SmallViewportHeightPx : ctx.SmallViewportWidthPx) / 100.0,
             CssLengthUnit.Svmin => value * Math.Min(ctx.SmallViewportWidthPx, ctx.SmallViewportHeightPx) / 100.0,
             CssLengthUnit.Svmax => value * Math.Max(ctx.SmallViewportWidthPx, ctx.SmallViewportHeightPx) / 100.0,
             CssLengthUnit.Lvw => value * ctx.LargeViewportWidthPx / 100.0,
             CssLengthUnit.Lvh => value * ctx.LargeViewportHeightPx / 100.0,
-            CssLengthUnit.Lvi => value * (ctx.WritingMode.IsHorizontal() ? ctx.LargeViewportWidthPx : ctx.LargeViewportHeightPx) / 100.0,
-            CssLengthUnit.Lvb => value * (ctx.WritingMode.IsHorizontal() ? ctx.LargeViewportHeightPx : ctx.LargeViewportWidthPx) / 100.0,
+            CssLengthUnit.Lvi => value * (ctx.HorizontalViewport ? ctx.LargeViewportWidthPx : ctx.LargeViewportHeightPx) / 100.0,
+            CssLengthUnit.Lvb => value * (ctx.HorizontalViewport ? ctx.LargeViewportHeightPx : ctx.LargeViewportWidthPx) / 100.0,
             CssLengthUnit.Lvmin => value * Math.Min(ctx.LargeViewportWidthPx, ctx.LargeViewportHeightPx) / 100.0,
             CssLengthUnit.Lvmax => value * Math.Max(ctx.LargeViewportWidthPx, ctx.LargeViewportHeightPx) / 100.0,
             CssLengthUnit.Dvw => value * ctx.DynamicViewportWidthPx / 100.0,
             CssLengthUnit.Dvh => value * ctx.DynamicViewportHeightPx / 100.0,
-            CssLengthUnit.Dvi => value * (ctx.WritingMode.IsHorizontal() ? ctx.DynamicViewportWidthPx : ctx.DynamicViewportHeightPx) / 100.0,
-            CssLengthUnit.Dvb => value * (ctx.WritingMode.IsHorizontal() ? ctx.DynamicViewportHeightPx : ctx.DynamicViewportWidthPx) / 100.0,
+            CssLengthUnit.Dvi => value * (ctx.HorizontalViewport ? ctx.DynamicViewportWidthPx : ctx.DynamicViewportHeightPx) / 100.0,
+            CssLengthUnit.Dvb => value * (ctx.HorizontalViewport ? ctx.DynamicViewportHeightPx : ctx.DynamicViewportWidthPx) / 100.0,
             CssLengthUnit.Dvmin => value * Math.Min(ctx.DynamicViewportWidthPx, ctx.DynamicViewportHeightPx) / 100.0,
             CssLengthUnit.Dvmax => value * Math.Max(ctx.DynamicViewportWidthPx, ctx.DynamicViewportHeightPx) / 100.0,
             CssLengthUnit.Cqw => value * ctx.ContainerWidthPx / 100.0,

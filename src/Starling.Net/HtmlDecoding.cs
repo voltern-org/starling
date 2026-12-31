@@ -19,6 +19,6 @@ internal static class HtmlDecoding
     internal static string DetermineEncodingName(string? contentType, ReadOnlySpan<byte> body, string? parentEncoding) =>
         HtmlEncodingSniffer.DetermineEncodingName(contentType, body, parentEncoding, Scan);
 
-    internal static HtmlStreamDecoder OpenStream(Stream stream, string? contentType, int maxBytes, string? parentEncoding) =>
-        new(stream, contentType, maxBytes, parentEncoding) { Scan = Scan };
+    internal static HtmlStreamDecoder OpenStream(Stream stream, string? contentType, int maxBytes, string? parentEncoding, bool plainText = false) =>
+        new(stream, contentType, maxBytes, parentEncoding) { Scan = Scan, PlainText = plainText };
 }

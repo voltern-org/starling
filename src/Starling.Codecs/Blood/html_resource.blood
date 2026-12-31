@@ -77,15 +77,47 @@ fn html_embedded_type(name: [u16]) -> i32 {
     0
 }
 
-// MIME Sniffing §4.6. The parser has already validated the essence and
-// normalized its two tokens to lowercase, without parameters.
+// MIME Sniffing §4.6. Only text/ accepts legacy and versioned subtypes.
+fn html_javascript_subtype(token: [u16], text: bool) -> bool {
+    if starling_ascii_keyword(token, "javascript") || starling_ascii_keyword(token, "ecmascript")
+        || starling_ascii_keyword(token, "x-javascript") || starling_ascii_keyword(token, "x-ecmascript") {
+        return true
+    }
+    text && (starling_ascii_keyword(token, "jscript") || starling_ascii_keyword(token, "livescript")
+        || token.len() == 13 && starling_ascii_keyword(token[0..12], "javascript1.")
+            && token[12] >= 48 && token[12] <= 53)
+}
+
+fn html_javascript_essence(name: [u16]) -> bool {
+    if name.len() > 5 && starling_ascii_keyword(name[0..5], "text/") {
+        return html_javascript_subtype(name[5..name.len()], true)
+    }
+    name.len() > 12 && starling_ascii_keyword(name[0..12], "application/")
+        && html_javascript_subtype(name[12..name.len()], false)
+}
+
+// HTML §4.12.1.1. An empty type defaults to classic before trimming.
+// The result is the ScriptElementKind used by the script host.
+fn html_script_kind(input: [u16], language: bool) -> i32 {
+    if input.len() == 0 { return 1 }
+    if language {
+        if html_javascript_subtype(input, true) { return 1 }
+        return 0
+    }
+    let first = 0u64
+    let last = input.len()
+    while first < last && html_resource_space(input[first]) { first += 1 }
+    while first < last && html_resource_space(input[last - 1]) { last -= 1 }
+    let name = input[first..last]
+    if html_javascript_essence(name) { return 1 }
+    if starling_ascii_keyword(name, "module") { return 2 }
+    if starling_ascii_keyword(name, "importmap") { return 3 }
+    0
+}
+
+// The MIME parser supplies a lowercase essence without parameters.
 fn html_mime_type(name: [u16]) -> i32 {
-    if css_name_is(name, "text/javascript") || css_name_is(name, "application/javascript")
-        || css_name_is(name, "text/ecmascript") || css_name_is(name, "application/ecmascript")
-        || css_name_is(name, "text/jscript") || css_name_is(name, "text/livescript")
-        || css_name_is(name, "text/x-ecmascript") || css_name_is(name, "text/x-javascript")
-        || css_name_is(name, "application/x-ecmascript") || css_name_is(name, "application/x-javascript")
-        || name.len() == 18 && css_name_prefix(name, "text/javascript1.") && name[17] >= 48 && name[17] <= 53 {
+    if html_javascript_essence(name) {
         return 1
     }
     if css_name_is(name, "application/json") || css_name_is(name, "text/json") || html_mime_suffix(name, "+json") {
@@ -137,6 +169,12 @@ fn html_preload_type(name: [u16]) -> i32 {
     0
 }
 
+// HTML §2.3.4.3 valid floating-point number. The host converts a valid
+// decimal to binary64 and excludes out-of-range results.
+fn html_number_syntax(input: [u16]) -> i32 {
+    if html_number_shape(input) == 2 { 1 } else { 0 }
+}
+
 @export("starling_html_resource_type")
 pub fn html_resource_type(input: [u16], mode: i32) -> i32 {
     if mode == 0 { return html_link_rel(input) }
@@ -144,5 +182,7 @@ pub fn html_resource_type(input: [u16], mode: i32) -> i32 {
     if mode == 2 { return html_embedded_type(input) }
     if mode == 3 { return html_preload_destination(input) }
     if mode == 4 { return html_preload_type(input) }
+    if mode == 5 { return html_number_syntax(input) }
+    if mode == 6 || mode == 7 { return html_script_kind(input, mode == 7) }
     -1
 }

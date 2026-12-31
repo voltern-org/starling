@@ -139,6 +139,9 @@ public static class KeyboardKeys
     /// character code in <c>keyCode</c>, <c>charCode</c> and <c>which</c>, Enter's being 13. The other types carry
     /// the virtual key code in <c>keyCode</c> and <c>which</c> and a <c>charCode</c> of 0.</summary>
     public static KeyboardEvent Create(string type, string key, EventModifiers modifiers, EventTarget? view)
+        => Create(type, key, modifiers, view, repeat: false);
+
+    internal static KeyboardEvent Create(string type, string key, EventModifiers modifiers, EventTarget? view, bool repeat)
     {
         ArgumentNullException.ThrowIfNull(type);
         ArgumentNullException.ThrowIfNull(key);
@@ -155,6 +158,7 @@ public static class KeyboardKeys
         {
             Key = key,
             Code = physical.Code,
+            Repeat = repeat,
             KeyCode = keyCode,
             CharCode = charCode,
             Which = keyCode,

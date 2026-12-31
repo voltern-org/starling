@@ -714,7 +714,7 @@ public static class BoxHitTester
 
         var (border, radii) = OverflowClipShape.Of(box, style, frameX, frameY);
         var clip = clips is not null ? Intersect(clips.Clip, border) : border;
-        var (scrollX, scrollY) = frame.ScrollOffsets is { } scrollOffsets && box.Element is { } el && BoxCoordinates.ScrollsOverflow(style)
+        var (scrollX, scrollY) = frame.ScrollOffsets is { } scrollOffsets && box.Element is { } el && BoxCoordinates.ScrollsContents(box, style)
             ? scrollOffsets(el)
             : (0, 0);
         var fragmentClip = OverflowClipShape.ForFragments(box, style, frameX, frameY);

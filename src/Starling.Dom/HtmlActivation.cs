@@ -22,6 +22,20 @@ public delegate bool FormSubmissionHandler(Element form, Element submitter, bool
 /// </summary>
 public static class HtmlActivation
 {
+    // HTML §6.4.2. The host also dispatches activation-triggering input on
+    // pages without a script realm. Their close watchers follow the same rules.
+    internal static bool TriggersActivation(Event inputEvent)
+        => inputEvent switch
+        {
+            KeyboardEvent { Type: "keydown" } key => key.Key != "Escape",
+            // A host can activate an outline row directly, without a preceding key or pointer event.
+            PointerEvent { Type: "click", IsTrusted: true, PointerId: PointerEvent.NonPointerId } => true,
+            PointerEvent { Type: "pointerdown", PointerType: "mouse" } => true,
+            PointerEvent { Type: "pointerup" } pointer => pointer.PointerType != "mouse",
+            { Type: "mousedown" or "touchend" } => true,
+            _ => false,
+        };
+
     private static readonly ConditionalWeakTable<Document, HyperlinkHandler> HyperlinkHandlers = [];
     private static readonly ConditionalWeakTable<Document, FormSubmissionHandler> FormSubmissionHandlers = [];
     private static readonly ConditionalWeakTable<Element, object> ClicksInProgress = [];

@@ -29,14 +29,20 @@ public sealed record MediaContext(
     internal bool? VerticalContainer { get; init; }
 
     private SupportedColorSchemes SupportedSchemes { get; init; }
+    private bool DocumentFullscreen { get; init; }
 
-    /// <summary>Applies the HTML document's first valid color-scheme metadata.
-    /// Host preferences remain available for subsequent metadata changes.</summary>
+    internal DisplayMode UsedDisplayMode => DocumentFullscreen ? DisplayMode.Fullscreen : DisplayMode;
+
+    /// <summary>Applies document color-scheme metadata and fullscreen state.
+    /// The original host preferences remain available when either changes.</summary>
     public MediaContext ForDocument(Dom.Document document)
     {
         ArgumentNullException.ThrowIfNull(document);
         var support = DocumentColorSchemes.For(document);
-        return support == SupportedSchemes ? this : this with { SupportedSchemes = support };
+        var fullscreen = Dom.HtmlFullscreen.Current(document) is not null;
+        return support == SupportedSchemes && fullscreen == DocumentFullscreen
+            ? this
+            : this with { SupportedSchemes = support, DocumentFullscreen = fullscreen };
     }
 
     // CSS Color Adjustment 1 §2.1 and Media Queries 5 §11.5. Pages that

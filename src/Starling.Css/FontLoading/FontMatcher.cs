@@ -42,6 +42,13 @@ public static class ComputedFontSelection
         return new FontSelection(w, width, slope);
     }
 
+    /// <summary>Returns a canonical CSS generic family keyword, or null for a family name.</summary>
+    public static string? GenericFamilyKeyword(string name)
+    {
+        var keyword = AsciiCase.Lowercase(name);
+        return Properties.FontFamilyValueParser.IsGenericFamilyKeyword(keyword) ? keyword : null;
+    }
+
     /// <summary>The percentage a <c>font-stretch</c> keyword stands for
     /// (CSS Fonts 4 §2.3), or null for any other name.</summary>
     public static float? StretchKeywordPercent(string name) => name switch

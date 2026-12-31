@@ -238,6 +238,7 @@ internal sealed class JsDocumentWrapper : JsObject
     {
         _doc = doc;
         doc.SerializeInputColor = Html.HtmlColorWell.Serialize;
+        SlotChangeSignals.AttachIfMissing(doc, MutationObservationBindings.NotificationsFor(realm));
         _realm = realm;
 
         // A named element never hides an expando or a prototype property.

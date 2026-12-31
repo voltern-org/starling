@@ -26,7 +26,7 @@ internal static partial class SelectionBindings
     // [Selection API] the stringifier gives the selection's rendered text, as Chrome and Firefox do, which only
     // the realm's layout host can compute.
     private static partial JsValue SelectionToString(JsRealm realm, DomSelection self, JsObject wrapper) =>
-        JsValue.String(self.Range is { } range
+        JsValue.String(self.SelectedControl is { } control ? HtmlFormControls.SelectedText(control) : self.Range is { } range
             ? Starling.Js.Hosting.RenderedText.Get(ReferenceEquals(WindowBinding.AssociatedDocument(realm), self.Document) ? WindowBinding.LayoutHostForRealm(realm) : null, range)
             : string.Empty);
 
@@ -64,8 +64,14 @@ internal static partial class SelectionBindings
             && host.GetComputedProperty(element, "direction") == "rtl";
     }
 
-    // GetComposedRangesOptions holds ShadowRoot objects, which Starling does not
-    // have. The result is always empty.
-    private static partial JsValue SelectionGetComposedRanges(JsRealm realm, DomSelection self, JsValue[] args) =>
-        NodeBindings.MakeArray(realm, []);
+    private static partial JsValue SelectionGetComposedRanges(JsRealm realm, DomSelection self, JsValue[] args)
+    {
+        var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "GetComposedRangesOptions");
+        var value = IdlMarshal.DictionaryMember(realm, options, "shadowRoots");
+        var roots = value.IsUndefined ? null : IdlMarshal.ToSequence(realm, value,
+            item => IdlMarshal.ToInterface<ShadowRoot>(realm, item, "ShadowRoot"));
+        return self.GetComposedRange(roots) is { } range
+            ? NodeBindings.MakeArray(realm, [IdlInterfaces.Wrap(realm, range)])
+            : NodeBindings.MakeArray(realm, []);
+    }
 }

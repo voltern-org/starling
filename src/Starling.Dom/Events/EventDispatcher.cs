@@ -12,7 +12,7 @@ internal static class EventDispatcher
     [ThreadStatic]
     private static List<EventPathEntry>? t_path;
 
-    public static bool Dispatch(EventTarget target, Event @event)
+    public static bool Dispatch(EventTarget target, Event @event, Document? legacyTargetOverride = null)
     {
         Element? activationTarget = null;
         PreActivation preActivation = PreActivation.None.Instance;
@@ -35,8 +35,11 @@ internal static class EventDispatcher
                 path = t_path ?? [];
                 t_path = null;
                 var lastTargetIndex = 0;
-                Append(path, target, target, target, relatedTarget, RetargetTouches(touches, target), slotInClosedTree: false,
-                    inShadowTree: targetRoot is ShadowRoot);
+                // HTML can expose the document as the target of a window event.
+                // The invocation target and the composed path still start at the window.
+                var exposed = legacyTargetOverride ?? target;
+                Append(path, target, exposed, exposed, relatedTarget, RetargetTouches(touches, target),
+                    slotInClosedTree: false, inShadowTree: targetRoot is ShadowRoot);
                 var isActivationEvent = HtmlActivation.IsActivationEvent(@event);
                 if (isActivationEvent && target is Element element && HtmlActivation.HasActivationBehavior(element))
                 {

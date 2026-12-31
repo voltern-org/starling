@@ -43,6 +43,8 @@ public sealed record CanvasElementStyle(CanvasColor Color, double FontSizePx, do
     internal string? ColorText { get; init; }
 
     internal bool UsesDarkColorScheme { get; init; }
+
+    internal double FontWeight { get; init; } = 400;
 }
 
 /// <summary>Resolves live SVG references before each draw. A missing target disables the whole list.</summary>
@@ -60,6 +62,8 @@ public sealed record CanvasHost(ICanvasRasterizer Rasterizer, Func<Element, Canv
     /// when the host has none for it. Null for a host without styles: its
     /// canvases resolve like canvases that are not connected.</summary>
     public Func<Element, CanvasElementStyle?>? StyleOf { get; init; }
+
+    internal Func<Element, string, double?>? LengthUnitOf { get; init; }
 
     /// <summary>Decodes encoded image bytes, or gives null for bytes that are
     /// not a supported image. Null for a host that decodes nothing.</summary>

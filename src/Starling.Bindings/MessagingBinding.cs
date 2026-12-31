@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
+using Starling.Bindings.Streams;
 using Starling.Dom.Events;
 using Starling.Js.Runtime;
 using Value = Starling.Js.Hosting.SerializedValue;
@@ -21,7 +22,8 @@ internal sealed class MessageEventHost(string type, EventInit init, JsObject por
 /// <summary>A message after StructuredSerializeWithTransfer: no references
 /// into any realm, so any thread may carry it. <see cref="Ports"/> are the
 /// transferred ports, which no realm owns until the message arrives.</summary>
-internal sealed record SerializedMessage(Value Data, MessagePortHost[] Ports);
+internal sealed record SerializedMessage(Value Data, MessagePortHost[] Ports,
+    StreamTransfer[]? StreamTransfers = null, StreamSignal Signal = StreamSignal.None);
 
 /// <summary>One end of a message channel (HTML §9.4.3). The two ends can live
 /// in realms on different threads, so every field is read and written under
@@ -42,6 +44,9 @@ internal sealed class MessagePortHost : EventTarget
     public bool Closed { get; set; }
 
     public Queue<SerializedMessage> Pending { get; } = new();
+
+    /// <summary>Set only on private stream ports. No script wrapper is created.</summary>
+    public Action<SerializedMessage>? StreamReceiver { get; set; }
 }
 
 /// <summary>
@@ -129,25 +134,7 @@ internal static class MessagingBinding
             var self = Port(realm, thisV);
             IdlMarshal.RequireArguments(realm, args, 1, "MessagePort", "postMessage");
             var message = Serialize(realm, args[0], ReadTransfer(realm, Arg(args, 1)), self, sameAgentCluster: true);
-            MessagePortHost? target;
-            JsRealm? owner;
-            lock (PortLock)
-            {
-                target = self.Entangled;
-                if (target is null)
-                {
-                    return JsValue.Undefined;
-                }
-
-                target.Pending.Enqueue(message);
-                owner = target.Enabled ? target.Owner : null;
-            }
-
-            if (owner is not null)
-            {
-                PostTask(owner, realm, () => Deliver(owner, target));
-            }
-
+            PostPortMessage(realm, self, message);
             return JsValue.Undefined;
         }, length: 1);
         EventTargetBinding.DefineMethod(realm, portProto, "start", (thisV, _) =>
@@ -157,17 +144,7 @@ internal static class MessagingBinding
         }, length: 0);
         EventTargetBinding.DefineMethod(realm, portProto, "close", (thisV, _) =>
         {
-            var self = Port(realm, thisV);
-            lock (PortLock)
-            {
-                self.Closed = true;
-                if (self.Entangled is { } other)
-                {
-                    other.Entangled = null;
-                    self.Entangled = null;
-                }
-            }
-
+            ClosePort(Port(realm, thisV));
             return JsValue.Undefined;
         }, length: 0);
 
@@ -276,7 +253,7 @@ internal static class MessagingBinding
         {
             ev = new MessageEventHost("message", default, FrozenArray(realm, ports))
             {
-                Data = StructuredClone.Deserialize(realm, message.Data, ports),
+                Data = StructuredClone.Deserialize(realm, message, ports),
                 Origin = sender.Serialize(),
                 Source = source,
             };
@@ -405,7 +382,7 @@ internal static class MessagingBinding
         {
             ev = new MessageEventHost("message", default, FrozenArray(realm, ports))
             {
-                Data = StructuredClone.Deserialize(realm, message.Data, ports),
+                Data = StructuredClone.Deserialize(realm, message, ports),
                 Origin = origin,
                 Source = source,
                 IsTrusted = true,
@@ -499,7 +476,7 @@ internal static class MessagingBinding
 
     /// <summary>HTML StructuredSerializeWithTransfer for a transfer list of
     /// <c>ArrayBuffer</c>, <c>ImageBitmap</c>, <c>OffscreenCanvas</c>, <c>MessagePort</c> and
-    /// <c>MediaSourceHandle</c> objects. Transferred buffers and bitmaps are
+    /// streams and <c>MediaSourceHandle</c> objects. Transferred buffers and bitmaps are
     /// detached. Each transferred port is replaced by a new port that takes
     /// over its entanglement and queued messages. A <c>MediaSourceHandle</c> transfers only when
     /// <paramref name="sameAgentCluster"/> is true; otherwise its receiving realm checks the agent cluster.</summary>
@@ -509,6 +486,7 @@ internal static class MessagingBinding
         var buffers = new List<(JsArrayBuffer Source, Value.Buffer Holder)>();
         var hosts = new List<MessagePortHost>();
         var handles = new List<Dom.Media.MediaSourceHandle>();
+        List<object>? streams = null;
         List<(Html.Canvas.ImageBitmap Source, Value.ImageBitmap Holder)>? bitmaps = null;
         List<(Html.Canvas.OffscreenCanvas Source, Value.TransferredCanvas Holder)>? canvases = null;
         foreach (var item in transfer)
@@ -539,6 +517,11 @@ internal static class MessagingBinding
                 var holder = Value.Buffer.PendingTransfer(buffer.ByteLength, buffer.MaxByteLength);
                 memory.Add(obj, holder);
                 buffers.Add((buffer, holder));
+            }
+            else if (obj is IdlInterfaces.PlatformObject { Implementation: ReadableStream or WritableStream or TransformStream } platform)
+            {
+                memory.Add(obj, new Value.TransferredStream(streams?.Count ?? 0));
+                (streams ??= []).Add(platform.Implementation);
             }
             else if (IdlInterfaces.Unwrap<Html.Canvas.ImageBitmap>(item) is { } bitmap)
             {
@@ -586,7 +569,7 @@ internal static class MessagingBinding
             }
             else
             {
-                throw DomExceptionBinding.Throw(realm, "DataCloneError", "Only ArrayBuffer, ImageBitmap, OffscreenCanvas, MessagePort and MediaSourceHandle objects can be transferred.");
+                throw DomExceptionBinding.Throw(realm, "DataCloneError", "The object cannot be transferred.");
             }
         }
 
@@ -621,7 +604,11 @@ internal static class MessagingBinding
             {
                 holder.Pixels = CanvasBindings.CopyBitmap(realm, sourceBitmap);
             }
+        }
 
+        var streamTransfers = streams is null ? null : StreamTransfer.TransferAll(realm, streams);
+        if (bitmaps is not null)
+        {
             foreach (var (sourceBitmap, _) in bitmaps)
             {
                 sourceBitmap.Close();
@@ -669,7 +656,7 @@ internal static class MessagingBinding
             }
         }
 
-        return new SerializedMessage(data, moved);
+        return new SerializedMessage(data, moved, streamTransfers);
     }
 
     /// <summary>Make <paramref name="realm"/> the owner of ports that arrived
@@ -728,6 +715,52 @@ internal static class MessagingBinding
         }
     }
 
+    internal static void PostPortMessage(JsRealm realm, MessagePortHost source, SerializedMessage message)
+    {
+        MessagePortHost? target;
+        JsRealm? owner;
+        lock (PortLock)
+        {
+            target = source.Entangled;
+            if (target is null)
+            {
+                return;
+            }
+
+            target.Pending.Enqueue(message);
+            owner = target.Enabled ? target.Owner : null;
+        }
+
+        if (owner is not null)
+        {
+            PostTask(owner, realm, () => Deliver(owner, target));
+        }
+    }
+
+    internal static void ClosePort(MessagePortHost port)
+    {
+        lock (PortLock)
+        {
+            port.Closed = true;
+            port.StreamReceiver = null;
+            if (port.Entangled is { } other)
+            {
+                other.Entangled = null;
+                port.Entangled = null;
+            }
+        }
+    }
+
+    internal static void StartStreamPort(JsRealm realm, MessagePortHost port, Action<SerializedMessage> receive)
+    {
+        lock (PortLock)
+        {
+            port.Owner = realm;
+            port.StreamReceiver = receive;
+        }
+        Start(realm, port);
+    }
+
     private static void Start(JsRealm realm, MessagePortHost port)
     {
         int count;
@@ -751,12 +784,21 @@ internal static class MessagingBinding
     private static void Deliver(JsRealm realm, MessagePortHost port)
     {
         SerializedMessage? message;
+        Action<SerializedMessage>? receive;
         lock (PortLock)
         {
             if (port.Closed || !port.Enabled || !ReferenceEquals(port.Owner, realm) || !port.Pending.TryDequeue(out message))
             {
                 return;
             }
+
+            receive = port.StreamReceiver;
+        }
+
+        if (receive is not null)
+        {
+            receive(message);
+            return;
         }
 
         DispatchSerialized(realm, port, message, "", JsValue.Null);

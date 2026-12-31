@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §4.12.5.1.10. Process glyphs in visual order after shaping.
+// Each record contains its ink box (x, y, width, height), advance and
+// kind (0 ordinary, 1 word separator, 2 invisible direction control).
+// Return x shifts followed by the adjustment to the run advance and
+// ink bounds. Whitespace advances the pen even when it has no ink.
+@export("starling_canvas_text_f64")
+pub fn canvas_text(glyphs: [f64], word_spacing: f64, mut result: [f64]) -> i32 {
+    let count = glyphs.len() / 6
+    if count == 0 || count * 6 != glyphs.len() || result.len() != count + 5 || !std.f64.is_finite(word_spacing) {
+        return 0
+    }
+
+    let shift = 0.0
+    let left = 0.0
+    let top = 0.0
+    let right = 0.0
+    let bottom = 0.0
+    let ink = false
+    let i = 0u64
+    while i < count {
+        let p = 6 * i
+        let x = glyphs[p] + shift
+        let y = glyphs[p + 1]
+        let w = glyphs[p + 2]
+        let h = glyphs[p + 3]
+        let advance = glyphs[p + 4]
+        let kind = glyphs[p + 5]
+        if w < 0.0 || h < 0.0 || !std.f64.is_finite(x) || !std.f64.is_finite(y) ||
+                !std.f64.is_finite(x + w) || !std.f64.is_finite(y + h) || !std.f64.is_finite(advance) {
+            return 0
+        }
+
+        let gap = 0.0
+        if kind == 1.0 && w > 0.0 && h > 0.0 {
+            // CSS Text §7.1 places half the gap on either side of a visible divider.
+            gap = word_spacing / 2.0
+            x += gap
+            if !std.f64.is_finite(x + w) { return 0 }
+        }
+        result[i] = shift + gap
+        if kind == 2.0 {
+            shift -= advance
+        } else {
+            if w > 0.0 && h > 0.0 {
+                if !ink || x < left { left = x }
+                if !ink || y < top { top = y }
+                if !ink || x + w > right { right = x + w }
+                if !ink || y + h > bottom { bottom = y + h }
+                ink = true
+            }
+            if kind == 1.0 {
+                shift += word_spacing
+            } else if kind != 0.0 {
+                return 0
+            }
+        }
+        i += 1
+    }
+    if !std.f64.is_finite(shift) { return 0 }
+    result[count] = shift
+    result[count + 1] = left
+    result[count + 2] = top
+    result[count + 3] = right
+    result[count + 4] = bottom
+    1
+}
+
+fn canvas_text_lower(ch: u16) -> u16 {
+    if ch >= 65 && ch <= 90 { return ch + 32 }
+    ch
+}
+
+fn canvas_language_prefix(language: [u16], rows: [u16], index: u64, size: u64) -> bool {
+    if size == 0 || size > language.len() || (size < language.len() && language[size] != 45) {
+        return false
+    }
+    for i in 0u64..size {
+        if canvas_text_lower(language[i]) != canvas_text_lower(rows[index + i]) {
+            return false
+        }
+    }
+    true
+}
+
+// FontLanguage stores OpenType tag, ISO 639-3 code and BCP 47 tag in
+// 14-code-unit rows. Prefer the most specific complete subtag match.
+@export("starling_canvas_language_utf16")
+pub fn canvas_language(language: [u16], rows: [u16]) -> i32 {
+    if language.len() == 0 || rows.len() == 0 || rows.len() % 14 != 0 || rows.len() > 2147483647 {
+        return 0
+    }
+
+    let best = -1i32
+    let best_size = 0u64
+    let p = 0u64
+    while p < rows.len() {
+        let size = 7u64
+        while size > 0 && rows[p + 6 + size] == 32 {
+            size -= 1
+        }
+        if size > best_size && canvas_language_prefix(language, rows, p + 7, size) {
+            best = p.to_i32() + 1
+            best_size = size
+            if size == language.len() { return best }
+        }
+        if best == -1 && canvas_language_prefix(language, rows, p + 4, 3) {
+            best = p.to_i32() + 1
+        }
+        p += 14
+    }
+    best
+}

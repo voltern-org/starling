@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §4.10.5.1.5. A non-ASCII domain needs UTS #46 processing before
+// checking the labels. Return its offset, or 1 / -1 for a final decision.
+@export("starling_html_email_address")
+pub fn html_email_address(text: [u16]) -> i32 {
+    let size = text.len()
+    let i = 0u64
+    while i < size && text[i] != 64 {
+        let c = text[i]
+        // atext and dot, excluding all ASCII delimiters outside that set.
+        if !(c == 33 || (c >= 35 && c <= 39) || c == 42 || c == 43
+            || (c >= 45 && c <= 57) || c == 61 || c == 63
+            || (c >= 65 && c <= 90) || (c >= 94 && c <= 126)) {
+            return -1
+        }
+        i += 1
+    }
+    if i == 0 || i + 1 >= size || i >= 2147483647 { return -1 }
+    i += 1
+    let start = i
+    let length = 0u64
+    let hyphen = false
+    let valid = true
+    while i < size {
+        let c = text[i]
+        if c > 127 { return start.to_i32() }
+        if c == 46 {
+            if length == 0 || hyphen { valid = false }
+            length = 0
+            hyphen = false
+        } else {
+            hyphen = c == 45
+            if hyphen {
+                if length == 0 { valid = false }
+            } else if !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+                valid = false
+            }
+            length += 1
+            if length > 63 { valid = false }
+        }
+        i += 1
+    }
+    if !valid || length == 0 || hyphen { return -1 }
+    1
+}

@@ -79,6 +79,9 @@ public enum ElementStatePseudoClass
     /// changed without a value change, or of its form or a fieldset that
     /// holds it.</summary>
     Validity,
+
+    /// <summary>A fullscreen element or a shadow host that retargets it.</summary>
+    Fullscreen,
 }
 
 /// <summary>The element may have started or stopped matching

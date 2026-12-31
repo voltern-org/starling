@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// Fullscreen §2. The chain runs from the requesting document to the
+// top-level document. Each entry is 0 (empty), 1 (simple) or 2 (nested).
+// Bit 2 marks an embedding frame that entered fullscreen directly.
+// Replace entries with 0 (keep), 1 (pop one) or 2 (clear the stack).
+@export("starling_fullscreen_exit")
+pub fn fullscreen_exit(mut chain: [i32], flags: i32) -> i32 {
+    if chain.len() == 0 || flags < 0 || flags > 1 {
+        return 2
+    }
+    let i: u64 = 0
+    while i < chain.len() {
+        let entry = chain[i]
+        if entry < 0 || entry > 6 || (entry & 3) == 3 {
+            return 2
+        }
+        i = i + 1
+    }
+    let ascend = true
+    let resize = false
+    i = 0
+    while i < chain.len() {
+        let entry = chain[i]
+        let depth = entry & 3
+        if !ascend || depth == 0 {
+            ascend = false
+            chain[i] = 0
+        } else {
+            let force = i == 0 && flags == 1
+            if force {
+                chain[i] = 2
+            } else {
+                chain[i] = 1
+            }
+            resize = (force || depth == 1) && i + 1 == chain.len()
+            ascend = (force || depth == 1) && (entry & 4) == 0
+        }
+        i = i + 1
+    }
+    if resize {
+        i = 0
+        while i < chain.len() {
+            chain[i] = 2
+            i = i + 1
+        }
+    }
+    return 1
+}

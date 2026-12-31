@@ -238,6 +238,9 @@ public abstract class SerializedValue
     /// index there. The receiver supplies the port that replaces it.</summary>
     public sealed class TransferredPort(int index) : SerializedValue { public int Index { get; } = index; }
 
+    /// <summary>Index into the transferred streams, separate from MessageEvent.ports.</summary>
+    public sealed class TransferredStream(int index) : SerializedValue { public int Index { get; } = index; }
+
     /// <summary>A Media Source Extensions <c>MediaSourceHandle</c> in the transfer list: the receiver's handle,
     /// and the agent cluster key of the sender, which only a receiver in that cluster accepts.</summary>
     public sealed class TransferredMediaSourceHandle(Dom.Media.MediaSourceHandle handle, string agentCluster) : SerializedValue

@@ -36,8 +36,7 @@ public sealed partial class PageInput
         }
     }
 
-    // A control that scrolls only its text, such as an input, scrolls it as the frame paints, from the
-    // same geometry.
+    // Without a measured scrollport the frame resolver scrolls the run when it paints.
     private void RevealTextControlCaret(Element control)
     {
         if (FindTextControl(control) is not { ScrollsAsBox: true } geometry)

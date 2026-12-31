@@ -6,6 +6,7 @@ using Starling.Common;
 using Starling.Common.Diagnostics;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
+using Starling.Css.FontLoading;
 using Starling.Dom;
 using Starling.Layout.Tree;
 using Starling.Net;
@@ -284,9 +285,9 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             var sizes = img.GetAttribute("sizes");
 
             var (selectedUrl, density) = Srcset.Select(
-                srcset, sizes, src, viewportWidthCssPx, fontSizeCssPx, deviceScale);
+                srcset, sizes, src, viewportWidthCssPx, fontSizeCssPx, deviceScale, document.Fonts.Media, dimensions: img);
 
-            if (string.IsNullOrWhiteSpace(selectedUrl))
+            if (string.IsNullOrEmpty(selectedUrl))
             {
                 continue;
             }

@@ -1,5 +1,14 @@
 namespace Starling.Css.Values;
 
+// A single snapshot is shared by descendants. Keep deferred measurements
+// lazy until a property actually uses one of the root's glyph metrics.
+internal sealed record RootFontMetrics(FontMetricLength XHeight, FontMetricLength ZeroAdvance,
+    FontMetricLength CapHeight, FontMetricLength IcAdvance)
+{
+    internal RootFontMetrics(CssResolutionContext context)
+        : this(context.XHeight, context.ZeroAdvance, context.CapHeight, context.IcAdvance) { }
+}
+
 /// <summary>
 /// Inputs needed to resolve relative units (em/rem/lh/rlh/vh/vw/sv*/lv*/dv*/cq*)
 /// and percentages to absolute pixel lengths per CSS Values 4 §6 and §10.
@@ -48,6 +57,8 @@ public sealed record CssResolutionContext(
     internal FontMetricLength LineHeight { get; init; } = new(LineHeightPx);
     public double LineHeightPx { get => LineHeight.Value; init => LineHeight = new(value); }
 
+    internal RootFontMetrics? RootMetrics { get; init; }
+
     internal FontMetricLength RootLineHeight { get; init; } = new(RootLineHeightPx);
     public double RootLineHeightPx { get => RootLineHeight.Value; init => RootLineHeight = new(value); }
 
@@ -90,9 +101,14 @@ public sealed record CssResolutionContext(
 
     public bool HasPercentageBasis => !double.IsNaN(PercentageBasisPx);
 
-    public double ViewportInlinePx => WritingMode.IsHorizontal() ? ViewportWidthPx : ViewportHeightPx;
+    // CSS Values 4 §6.1.2. Descendant writing modes can change the axes
+    // for container units, but vi and vb stay tied to the root.
+    internal bool? RootIsHorizontal { get; init; }
+    internal bool HorizontalViewport => RootIsHorizontal ?? WritingMode.IsHorizontal();
 
-    public double ViewportBlockPx => WritingMode.IsHorizontal() ? ViewportHeightPx : ViewportWidthPx;
+    public double ViewportInlinePx => HorizontalViewport ? ViewportWidthPx : ViewportHeightPx;
+
+    public double ViewportBlockPx => HorizontalViewport ? ViewportHeightPx : ViewportWidthPx;
 
     public double ContainerInlinePx => WritingMode.IsHorizontal() ? ContainerWidthPx : ContainerHeightPx;
 

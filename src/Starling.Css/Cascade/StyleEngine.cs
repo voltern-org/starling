@@ -158,6 +158,7 @@ public sealed partial class StyleEngine
         ElementStatePseudoClass.State => Dependencies.PseudoClassChangeReach("state"),
         ElementStatePseudoClass.PopoverOpen => Dependencies.PseudoClassChangeReach("popover-open"),
         ElementStatePseudoClass.Modal => Dependencies.PseudoClassChangeReach("modal"),
+        ElementStatePseudoClass.Fullscreen => Dependencies.PseudoClassChangeReach("fullscreen"),
         ElementStatePseudoClass.Checked => Dependencies.PseudoClassChangeReach("checked"),
         ElementStatePseudoClass.Open => Dependencies.PseudoClassChangeReach("open"),
         ElementStatePseudoClass.Indeterminate => Dependencies.PseudoClassChangeReach("indeterminate"),
@@ -1596,7 +1597,10 @@ public sealed partial class StyleEngine
     public static RootFontFrame RootFontOf(ComputedStyle frame)
     {
         ArgumentNullException.ThrowIfNull(frame);
-        return new RootFontFrame(frame.LengthContext.FontSizePx, frame.LengthContext.LineHeightPx);
+        return new RootFontFrame(frame.LengthContext.FontSizePx, frame.LengthContext.LineHeightPx)
+        {
+            Metrics = frame.LengthContext.RootMetrics,
+        };
     }
 
     /// <summary>
@@ -2989,11 +2993,6 @@ public sealed partial class StyleEngine
         // font size; everywhere else it uses the root's computed font size.
         var inheritedRootFontPx = parentStyle?.RootFontSizePx ?? 16d;
 
-        // lh in font-size and line-height refers to the parent's line height,
-        // and rlh in the root's font-size and line-height to the initial one.
-        var parentLineHeightPx = parentStyle?.LengthContext.LineHeight ?? CssResolutionContext.Default.LineHeight;
-        var inheritedRootLineHeightPx = parentStyle?.RootLineHeight ?? CssResolutionContext.Default.RootLineHeight;
-
         // Without a lookup every element's container is the viewport.
         var watchContainer = ContainerSizeLookup is not null || ContainerSizeReads is not null;
         var readsContainer = false;
@@ -3005,7 +3004,10 @@ public sealed partial class StyleEngine
             readsContainer = true;
         }
 
-        var fontSizeContext = FontSizeContext(parentStyle?.LengthContext, parentFontPx, inheritedRootFontPx, inheritedRootLineHeightPx, container);
+        var horizontal = parentStyle?.LengthContext.HorizontalViewport
+            ?? values[(int)PropertyId.WritingMode] is not CssKeyword { Name: not "horizontal-tb" };
+        var fontSizeContext = FontSizeContext(parentStyle?.LengthContext, parentFontPx,
+            inheritedRootFontPx, container, horizontal);
         var fontPx = ResolveFontSizeValue(fontSize, parentFontPx, fontSizeContext);
         values[(int)PropertyId.FontSize] = new CssLength(fontPx, CssLengthUnit.Px);
 
@@ -3028,7 +3030,8 @@ public sealed partial class StyleEngine
                 ? new CssNumber(FontAdjustment.ClampSelection(weight.Value, weight: true)) : setting;
         }
         values[(int)PropertyId.FontStretch] = ComputedFontSelection.ComputeWidth(values[(int)PropertyId.FontStretch]);
-        var (ctx, lineHeightCtx) = BuildResolutionContext(fontPx, rootFontPx, parentLineHeightPx, inheritedRootLineHeightPx, values, container);
+        var (ctx, lineHeightCtx) = BuildResolutionContext(fontPx, rootFontPx, fontSizeContext,
+            parentStyle is null, values, container, horizontal);
         if (parentStyle is null)
         {
             // The root's other properties take rlh from its own line height.
@@ -3253,7 +3256,8 @@ public sealed partial class StyleEngine
     /// itself, whose <c>lh</c> is the parent's.
     /// </summary>
     private (CssResolutionContext Lengths, CssResolutionContext LineHeight) BuildResolutionContext(
-        double fontPx, double rootFontPx, FontMetricLength parentLineHeightPx, FontMetricLength rootLineHeightPx, CssValue[] values, (double Width, double Height) container)
+        double fontPx, double rootFontPx, CssResolutionContext fontSizeContext, bool isRoot,
+        CssValue[] values, (double Width, double Height) container, bool horizontal)
     {
         var family = ExtractFontFamily(values);
         var selection = ComputedFontSelection.From(
@@ -3264,10 +3268,12 @@ public sealed partial class StyleEngine
         var measured = deferred is null ? FontMetrics.Resolve(family, fontPx, selection, opticalSize) : null;
         var lineHeightCtx = CssResolutionContext.Default with
         {
+            RootIsHorizontal = horizontal,
             FontSizePx = fontPx,
             RootFontSizePx = rootFontPx,
-            LineHeight = parentLineHeightPx,
-            RootLineHeight = rootLineHeightPx,
+            LineHeight = fontSizeContext.LineHeight,
+            RootLineHeight = fontSizeContext.RootLineHeight,
+            RootMetrics = fontSizeContext.RootMetrics,
             UnadjustedMetrics = measured,
             XHeight = new FontMetricLength(measured, deferred, CssLengthUnit.Ex),
             CapHeight = new FontMetricLength(measured, deferred, CssLengthUnit.Cap),
@@ -3311,6 +3317,12 @@ public sealed partial class StyleEngine
             }
         }
 
+        if (isRoot)
+        {
+            // The root's descendants use the adjusted glyph metrics, even if
+            // their own font stack and size are completely different.
+            lineHeightCtx = lineHeightCtx with { RootMetrics = new RootFontMetrics(lineHeightCtx) };
+        }
         var lineHeight = ResolveLineHeight(values[(int)PropertyId.LineHeight], fontPx, new FontMetricLength(measured, deferred, CssLengthUnit.Lh), lineHeightCtx);
         return (lineHeightCtx with { LineHeight = lineHeight }, lineHeightCtx);
 
@@ -3534,17 +3546,24 @@ public sealed partial class StyleEngine
     // CSS Containment 3 §5.1: cq* units in font-size resolve against the
     // element's query container, like every other property.
     private CssResolutionContext FontSizeContext(CssResolutionContext? parent, double parentFontPx, double rootFontPx,
-        FontMetricLength rootLineHeightPx, (double Width, double Height) container)
-        => CssResolutionContext.Default with
+        (double Width, double Height) container, bool? rootHorizontal = null)
+    {
+        // A root font-affecting property resolves lengths against the
+        // initial font, including its measured normal line height.
+        var initial = parent is null ? InitialFontMetrics(FontMetrics) : null;
+        var lineHeight = parent?.LineHeight ?? new FontMetricLength(null, initial, CssLengthUnit.Lh);
+        var context = CssResolutionContext.Default with
         {
+            RootIsHorizontal = rootHorizontal ?? parent?.HorizontalViewport,
             FontSizePx = parentFontPx,
             RootFontSizePx = rootFontPx,
-            LineHeight = parent?.LineHeight ?? CssResolutionContext.Default.LineHeight,
-            RootLineHeight = rootLineHeightPx,
-            XHeight = parent?.XHeight ?? new FontMetricLength(parentFontPx * 0.5),
-            CapHeight = parent?.CapHeight ?? new FontMetricLength(parentFontPx * 0.7),
-            ZeroAdvance = parent?.ZeroAdvance ?? new FontMetricLength(parentFontPx * 0.5),
-            IcAdvance = parent?.IcAdvance ?? new FontMetricLength(parentFontPx),
+            LineHeight = lineHeight,
+            RootLineHeight = parent?.RootLineHeight ?? lineHeight,
+            RootMetrics = parent?.RootMetrics,
+            XHeight = parent?.XHeight ?? new FontMetricLength(null, initial, CssLengthUnit.Ex),
+            CapHeight = parent?.CapHeight ?? new FontMetricLength(null, initial, CssLengthUnit.Cap),
+            ZeroAdvance = parent?.ZeroAdvance ?? new FontMetricLength(null, initial, CssLengthUnit.Ch),
+            IcAdvance = parent?.IcAdvance ?? new FontMetricLength(null, initial, CssLengthUnit.Ic),
             ViewportWidthPx = _mediaContext.ViewportWidthPx,
             ViewportHeightPx = _mediaContext.ViewportHeightPx,
             SmallViewportWidthPx = _mediaContext.ViewportWidthPx,
@@ -3557,6 +3576,18 @@ public sealed partial class StyleEngine
             ContainerHeightPx = container.Height,
             PercentageBasisPx = parentFontPx,
         };
+        return parent is null ? context with { RootMetrics = new RootFontMetrics(context) } : context;
+    }
+
+    private static Lazy<FontMetrics> InitialFontMetrics(IFontMetricsProvider provider)
+    {
+        var family = ((CssKeyword)PropertyRegistry.InitialValue(PropertyId.FontFamily)).Name;
+        var size = CssResolutionContext.Default.FontSizePx;
+        var selection = Starling.Common.Text.FontSelection.Default;
+        return provider is IDeferredFontMetricsProvider deferred
+            ? deferred.ResolveDeferred(family, size, selection, size)
+            : new Lazy<FontMetrics>(() => provider.Resolve(family, size, selection, size));
+    }
 
     internal static double ResolveFontSizeValue(CssValue value, double parentFontPx, CssResolutionContext ctx)
     {
@@ -4230,7 +4261,6 @@ public sealed partial class StyleEngine
                 identifiers.FontLengths = engine.FontSizeContext(
                     parentStyle?.LengthContext, parentStyle is null ? 16 : ParentFontPx(parentStyle),
                     parentStyle?.RootFontSizePx ?? 16,
-                    parentStyle?.RootLineHeight ?? CssResolutionContext.Default.RootLineHeight,
                     engine.ResolveContainerSize(substitution.Element));
             }
             var value = source.Value is CssPendingSubstitution pending

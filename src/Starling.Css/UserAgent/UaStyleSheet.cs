@@ -17,6 +17,13 @@ public static class UaStyleSheet
         svg * { transform-origin: 0 0; }
         svg image { overflow: hidden; }
 
+        /* HTML §15.4.4. Size containment breaks the feedback loop between
+           an image's selected resource and its automatic source size. */
+        img:is([sizes="auto" i], [sizes^="auto," i]) {
+          contain: size !important;
+          contain-intrinsic-size: 300px 150px;
+        }
+
         /* WHATWG HTML §15.3.8 "Tables". */
         table { display: table; box-sizing: border-box; border-spacing: 2px; text-indent: initial; }
         caption { display: table-caption; text-align: center; }
@@ -120,6 +127,22 @@ public static class UaStyleSheet
           max-height: calc(100% - 6px - 2em);
         }
         ::backdrop { position: fixed; inset: 0; }
+        *|*:not(:root):fullscreen {
+          position: fixed !important;
+          inset: 0 !important;
+          margin: 0 !important;
+          box-sizing: border-box !important;
+          min-width: 0 !important;
+          min-height: 0 !important;
+          max-width: none !important;
+          max-height: none !important;
+          width: 100% !important;
+          height: 100% !important;
+          transform: none !important;
+          object-fit: contain;
+        }
+        iframe:fullscreen { border: none !important; padding: 0 !important; }
+        *|*:not(:root):fullscreen::backdrop { background: black; }
         dialog::backdrop { background: rgba(0, 0, 0, 0.1); }
         [popover]:popover-open:not(dialog)::backdrop { pointer-events: none !important; background-color: transparent; }
         [popover] {

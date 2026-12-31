@@ -1981,6 +1981,7 @@ public sealed partial class StarlingEngine
         bool Near(Element image) => layout.TryGetBoundingClientRect(image, out var rect)
             && ImageFetcher.LiveImages.IsNear(rect.Top, rect.Bottom, 0, viewportHeight);
 
+        images.Layout = layout;
         images.Pump(Fire, Near);
         while (images.HasPendingWork)
         {
@@ -2074,6 +2075,7 @@ public sealed partial class StarlingEngine
         CanvasHost canvasHost, ImageFetcher.LiveImages images, long? lateStartFrameMs, LoopClock clock, Action? workQueued, CancellationToken ct)
     {
         using var _ = StarlingTelemetry.Span("engine", "begin_scripts");
+        images.Layout = layoutHost;
         // A host can supply a separate script-client factory or a document client with other credentials.
         var http = _pageHttpOptions is null ? _httpFactory() : scriptFetcher.CreateRequestScope(_pageHttpOptions) ?? _httpFactory();
 
@@ -2596,30 +2598,25 @@ public sealed partial class StarlingEngine
             return;
         }
 
+        // HTML §13.2.6.4.8. Keep the insertion point through the load or
+        // error event. An unresolvable URL never blocked the parser.
+        var markup = Html.DynamicMarkupInsertion.For(s.Document);
+        using Html.DynamicMarkupInsertion.ParserScriptScope? parserScript =
+            script.Disposition == ScriptDisposition.None && (script.IsInline || script.BaseUrl is not null)
+                ? markup.EnterPageParserScript(script.Element, external: false) : null;
         if (script.Kind == LoadedScriptKind.Failed)
         {
-            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("error"));
+            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("error") { IsTrusted = true });
             return;
         }
 
         var compile = script.Compile ?? throw new InvalidOperationException("A classic script has no compile.");
         var label = compile.Label;
-        var markup = Html.DynamicMarkupInsertion.For(s.Document);
         try
         {
-            // HTML §13.2.6.4.8: a parser-blocking script runs with the insertion
-            // point just after it. Async and defer scripts are external and run
-            // with no insertion point, where document.write does nothing.
-            if (script.Disposition == ScriptDisposition.None)
-            {
-                using var parserScript = markup.EnterPageParserScript(script.Element, external: !script.IsInline);
-                s.Session.RunClassicScript(compile, script.Element, script.MutedErrors);
-            }
-            else
-            {
-                using var external = markup.EnterExternalScript();
-                s.Session.RunClassicScript(compile, script.Element, script.MutedErrors);
-            }
+            using Html.DynamicMarkupInsertion.ExternalScriptScope? external =
+                script.IsInline ? null : markup.EnterExternalScript();
+            s.Session.RunClassicScript(compile, script.Element, script.MutedErrors);
 
             StarlingTelemetry.Counter("engine.script.ok", 1);
         }
@@ -2642,7 +2639,7 @@ public sealed partial class StarlingEngine
         // even when it threw.
         if (!script.IsInline)
         {
-            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("load"));
+            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("load") { IsTrusted = true });
         }
     }
 

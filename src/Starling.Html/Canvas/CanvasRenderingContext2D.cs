@@ -103,6 +103,14 @@ public sealed class CanvasRenderingContext2D : CanvasContext2D, ICanvasElementCo
 
     private protected override Document? FilterDocument => Canvas.OwnerDocument;
 
+    private protected override double? LengthUnit(string unit) =>
+        Canvas.IsConnected ? Host.LengthUnitOf?.Invoke(Canvas, unit) : null;
+
+    private protected override string InheritedLanguage => HtmlLanguage.Resolve(Canvas);
+
+    private protected override bool InheritedRightToLeft =>
+        ElementStyle()?.RightToLeft ?? HtmlDirectionality.IsRightToLeft(Canvas);
+
     // HTML §4.12.5.1.4: style values resolve against the canvas element's
     // computed style while it is connected.
     private protected override CanvasElementStyle? ElementStyle() => Canvas.IsConnected ? Host.StyleOf?.Invoke(Canvas) : null;

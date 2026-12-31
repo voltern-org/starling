@@ -27,6 +27,18 @@ public abstract record NavigationResponseOutcome
 /// navigation response into the document it becomes, no content, or a download.</summary>
 public static class NavigationResponses
 {
+    // Only stream a type that no byte in the response can turn into a download.
+    internal static string? StreamedDocumentType(HttpHeaders headers)
+    {
+        var type = headers.GetLast("Content-Type");
+        return type is null ? null : MimeTypeRecord.Parse(type)?.Essence switch
+        {
+            "text/html" => "text/html",
+            "text/plain" when !MimeSniffing.NeedsBinaryCheck(type) || FetchHeaderRules.HasNoSniff(headers) => "text/plain",
+            _ => null,
+        };
+    }
+
     /// <summary>Classifies a response. 204 and 205 keep the current document, an attachment downloads,
     /// and the computed MIME type, which honours <c>X-Content-Type-Options: nosniff</c>, picks the document.</summary>
     /// <param name="status">The HTTP status, or null for a response that did not come over HTTP.</param>

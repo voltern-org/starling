@@ -952,6 +952,7 @@ public abstract class Node : EventTarget
             (OwnerDocument ?? this as Document)?.ChildListMutated?.Invoke(
                 this, moved, removed, fragPrev, fragNext);
             SlotChangeSignals.ChildrenChanged(this, moved, null);
+            HtmlScriptElements.ChildrenInserted(this);
             foreach (var node in moved)
             {
                 NotifyConnected(node);
@@ -970,6 +971,7 @@ public abstract class Node : EventTarget
         (OwnerDocument ?? this as Document)?.ChildListMutated?.Invoke(
             this, new[] { child }, removed, insertedPrev, insertedNext);
         SlotChangeSignals.ChildrenChanged(this, [child], null);
+        HtmlScriptElements.ChildrenInserted(this);
         NotifyConnected(child);
         return child;
     }
@@ -1287,6 +1289,7 @@ public abstract class Node : EventTarget
             HtmlFocus.Removed(this, popoverDocument);
             HtmlPopover.Removed(this, popoverDocument);
             HtmlDialog.Removed(this, popoverDocument);
+            HtmlFullscreen.Removed(this, popoverDocument);
         }
 
         var removedAffectsLayout = !NeverRenders(this) && !NeverRenders(parent);

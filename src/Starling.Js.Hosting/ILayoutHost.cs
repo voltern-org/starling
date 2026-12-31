@@ -186,6 +186,9 @@ public interface ILayoutHost
     /// <summary>The scheme used to resolve system colors and light-dark().</summary>
     bool UsesDarkColorScheme(Element element) => false;
 
+    /// <summary>The CSS pixels in one length unit at this element, or null without a live style.</summary>
+    double? GetLengthUnit(Element element, string unit) => null;
+
     /// <summary>Computed value for CSS Typed OM, before CSSOM substitutes
     /// used values such as layout dimensions and current colors.</summary>
     string GetTypedComputedProperty(Element element, string propertyName)

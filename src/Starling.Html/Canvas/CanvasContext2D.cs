@@ -50,6 +50,30 @@ public enum CanvasFontKerning
     None,
 }
 
+public enum CanvasFontStretch
+{
+    Normal,
+    UltraCondensed,
+    ExtraCondensed,
+    Condensed,
+    SemiCondensed,
+    SemiExpanded,
+    Expanded,
+    ExtraExpanded,
+    UltraExpanded,
+}
+
+public enum CanvasFontVariantCaps
+{
+    Normal,
+    SmallCaps,
+    AllSmallCaps,
+    PetiteCaps,
+    AllPetiteCaps,
+    Unicase,
+    TitlingCaps,
+}
+
 public enum CanvasTextRendering
 {
     Auto,
@@ -858,6 +882,36 @@ public abstract class CanvasContext2D
         set => _state = _state with { Direction = value };
     }
 
+    public string Lang
+    {
+        get => _state.Lang;
+        set => _state = _state with { Lang = value };
+    }
+
+    public CanvasFontStretch FontStretch
+    {
+        get => _state.Font.Stretch;
+        set => _state = _state with { Font = _state.Font.WithStyles(value, FontVariantCaps) };
+    }
+
+    public CanvasFontVariantCaps FontVariantCaps
+    {
+        get => _state.Font.Variant;
+        set => _state = _state with { Font = _state.Font.WithStyles(FontStretch, value) };
+    }
+
+    public string WordSpacing
+    {
+        get => _state.WordSpacing.Serialized;
+        set
+        {
+            if (CanvasCssSyntax.ParseSpacing(value, _state.Font.Font.SizePx) is { } spacing)
+            {
+                _state = _state with { WordSpacing = spacing };
+            }
+        }
+    }
+
     public string LetterSpacing
     {
         get => _state.LetterSpacing.Serialized;
@@ -1032,9 +1086,13 @@ public abstract class CanvasContext2D
     private (CssColor Current, bool Dark, CssResolutionContext? Lengths) PaintStyle()
         => CanvasCssSyntax.ColorContext(ElementStyle());
 
+    private protected virtual double? LengthUnit(string unit) => null;
+
     private CanvasFontBase FontBase() => ElementStyle() is { } style
-        ? new CanvasFontBase(style.FontSizePx, style.RootFontSizePx)
+        ? new CanvasFontBase(style.FontSizePx, style.RootFontSizePx) { Weight = style.FontWeight, UnitSize = LengthUnit }
         : CanvasFontBase.Default;
+
+    private protected abstract string InheritedLanguage { get; }
 
     private protected virtual bool InheritedRightToLeft => ElementStyle()?.RightToLeft ?? false;
 
@@ -1104,19 +1162,40 @@ public abstract class CanvasContext2D
     // HTML §4.12.5.1.10 "text preparation": ASCII whitespace becomes spaces.
     private PreparedText PrepareText(string text)
     {
-        var chars = text.ToCharArray();
-        for (var i = 0; i < chars.Length; i++)
+        if (text.AsSpan().ContainsAny("\t\n\f\r"))
         {
-            if (chars[i] is '\t' or '\n' or '\f' or '\r')
+            text = string.Create(text.Length, text, static (dst, src) =>
             {
-                chars[i] = ' ';
-            }
+                for (var i = 0; i < src.Length; i++)
+                {
+                    dst[i] = src[i] is '\t' or '\n' or '\f' or '\r' ? ' ' : src[i];
+                }
+            });
         }
 
-        var rightToLeft = RightToLeft();
-        var options = new CanvasTextOptions(rightToLeft, _state.LetterSpacing.Pixels, WordSpacing: 0,
-            Kerning: _state.FontKerning != CanvasFontKerning.None);
-        return new PreparedText(new string(chars), _state.Font.Font, options);
+        var font = _state.Font;
+        var letterSpacing = Spacing(_state.LetterSpacing, font.Font.SizePx);
+        var wordSpacing = Spacing(_state.WordSpacing, font.Font.SizePx);
+        var options = new CanvasTextOptions(RightToLeft(), letterSpacing, wordSpacing, _state.FontKerning != CanvasFontKerning.None)
+        {
+            VariantCaps = font.VariantKeyword,
+            Language = _state.Lang == "inherit" ? InheritedLanguage : _state.Lang,
+        };
+        return new PreparedText(text, font.Font, options);
+    }
+
+    private double Spacing(CanvasSpacingValue spacing, double fontSize)
+    {
+        if (spacing.Relative is not { } length)
+        {
+            return spacing.Pixels;
+        }
+        if (length.Unit is not (CssLengthUnit.Em or CssLengthUnit.Ex or CssLengthUnit.Ch or CssLengthUnit.Cap
+            or CssLengthUnit.Ic or CssLengthUnit.Lh) && LengthUnit(length.Unit.ToCssText()) is { } size)
+        {
+            return length.Value * size;
+        }
+        return spacing.Resolve(fontSize);
     }
 
     private CanvasTextMeasure Measure(PreparedText text) => text.Font.SizePx > 0
@@ -1248,6 +1327,10 @@ public abstract class CanvasContext2D
         public CanvasTextBaseline TextBaseline { get; init; } = CanvasTextBaseline.Alphabetic;
 
         public CanvasDirection Direction { get; init; } = CanvasDirection.Inherit;
+
+        public string Lang { get; init; } = "inherit";
+
+        public CanvasSpacingValue WordSpacing { get; init; } = CanvasSpacingValue.Zero;
 
         public CanvasSpacingValue LetterSpacing { get; init; } = CanvasSpacingValue.Zero;
 

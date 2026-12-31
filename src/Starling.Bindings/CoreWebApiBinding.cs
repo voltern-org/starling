@@ -57,7 +57,7 @@ public static class CoreWebApiBinding
             }
 
             var message = MessagingBinding.Serialize(realm, args[0], transfer, source: null, sameAgentCluster: true);
-            return StructuredClone.Deserialize(target, message.Data, MessagingBinding.Adopt(target, message.Ports));
+            return StructuredClone.Deserialize(target, message, MessagingBinding.Adopt(target, message.Ports));
         }, 1);
     }
 

@@ -265,12 +265,10 @@ public sealed partial class StarlingEngine
                 ClientId = clientId,
             }));
 
-        // A supplied HTML type cannot be overridden by byte sniffing. Other types
-        // still need the shared navigation classifier, including downloads.
         if (isHttp && status is not (204 or 205) && response.Body is not null && !ContentDisposition.IsAttachment(disposition)
-            && headers.GetLast("Content-Type") is { } type && MimeTypeRecord.Parse(type)?.Essence == "text/html")
+            && NavigationResponses.StreamedDocumentType(headers) is { } type)
         {
-            var input = new HtmlDocumentInput(transfer, steps);
+            var input = new HtmlDocumentInput(transfer, steps, type);
             var handedOff = false;
             try
             {

@@ -13,6 +13,7 @@ public static class ResizeObserverBinding
     private sealed class Registry
     {
         public readonly List<ResizeObserver> Live = [];
+        public HtmlImageElements.AutoSizeUpdates? Images;
         public double? LastFrame;
     }
 
@@ -34,13 +35,18 @@ public static class ResizeObserverBinding
         realm.ResizeObserverEntryPrototype = IdlInterfaces.ExistingPrototype(realm, "ResizeObserverEntry");
     }
 
-    internal static void Register(JsRealm realm, ResizeObserver observer) =>
-        Registries.GetOrCreateValue(realm.OwnerRuntime!).Live.Add(observer);
+    internal static void Register(JsRealm realm, ResizeObserver observer)
+    {
+        var registry = Registries.GetOrCreateValue(realm.OwnerRuntime!);
+        registry.Live.Add(observer);
+        registry.Images = HtmlImageElements.ObserveAutoSizes(WindowBinding.AssociatedDocument(realm));
+    }
 
-    /// <summary>True when an observed target has not had its initial
-    /// observation delivered. The pump does not settle while this holds.</summary>
+    /// <summary>True when a target needs its initial observation or an
+    /// image awaits the rendering update to choose a source.</summary>
     public static bool HasUnreported(JsRuntime runtime) =>
-        Registries.TryGetValue(runtime, out var registry) && registry.Live.Exists(o => o.HasUnreported);
+        Registries.TryGetValue(runtime, out var registry)
+        && (registry.Images?.Pending is not null || registry.Live.Exists(o => o.HasUnreported));
 
     /// <summary>
     /// The resize-observer part of HTML "update the rendering" (Resize Observer 1
@@ -113,6 +119,6 @@ public static class ResizeObserverBinding
             runtime.WithActiveVm(() => ErrorReporting.ReportMessage(realm, LoopErrorMessage));
         }
 
-        return delivered;
+        return registry.Images?.Run() == true || delivered;
     }
 }

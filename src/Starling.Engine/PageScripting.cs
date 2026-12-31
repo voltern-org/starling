@@ -263,6 +263,10 @@ public sealed class PageScripting : IDisposable
         }
 
         var before = _document.MutationVersion;
+        if (HtmlActivation.TriggersActivation(evt))
+        {
+            HtmlCloseWatcher.NotifyActivation(_document);
+        }
         target.DispatchEvent(evt);
         return _document.MutationVersion != before;
     }

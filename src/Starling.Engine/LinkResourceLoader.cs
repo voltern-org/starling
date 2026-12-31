@@ -652,7 +652,7 @@ internal sealed class LinkResourceLoader
             && link.OwnerDocument?.Fonts.Media is { } media)
         {
             href = Srcset.Select(sources, link.GetAttribute("imagesizes"), href, media.ViewportWidthPx,
-                initialFontSize, media.Resolution).Url;
+                initialFontSize, media.Resolution, media).Url;
         }
 
         return href is { Length: > 0 } ? link.OwnerDocument?.ResolveUrl(href) : null;

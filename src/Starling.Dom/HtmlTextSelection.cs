@@ -70,29 +70,63 @@ public static partial class HtmlFormControls
     }
 
     // [HTML] "set the selection range": every change from the selection API fires select.
-    private static void SetSelectionRangeFromApi(Element element, int start, int end, string direction)
+    private static void SetSelectionRangeFromApi(Element element, int start, int end, string direction,
+        SelectionWrite write = SelectionWrite.Both)
     {
-        if (ApplySelection(element, start, end, direction))
+        // A focus listener can restore the same range before default pointer placement.
+        element.FormState.SelectionApiVersion++;
+        if (ApplySelection(element, start, end, direction, write))
         {
             NoteSelectionChanged(element, fireSelect: true);
         }
     }
 
+    // HTML §4.10.20. Changing the relevant value can shorten a selection, but does not
+    // move an existing boundary forward when the value grows again.
+    internal static void ClampSelection(Element element)
+    {
+        if ((element.SelectionStart != 0 || element.SelectionEnd != 0) && IsTextControl(element)
+            && ApplySelection(element, element.SelectionStart, element.SelectionEnd, element.SelectionDirection))
+        {
+            NoteSelectionChanged(element, fireSelect: false);
+        }
+    }
+
+    private enum SelectionWrite { Internal, Start, End, Both }
+
+    private static (int Start, int End) OrderedSelection(int length, int start, int end, SelectionWrite write)
+    {
+#if STARLING_BLOOD_ENGINE
+        long result = Starling.Codecs.BloodNative.HtmlSelection(length, start, end, (int)write);
+        if (result >= 0)
+        {
+            return (unchecked((int)result), (int)(result >> 32));
+        }
+#endif
+
+        // Web IDL unsigned long uses the full 32 bits of each signed argument.
+        int s = write is SelectionWrite.Start or SelectionWrite.Both
+            ? (int)Math.Min(unchecked((uint)start), (uint)length) : Math.Clamp(start, 0, length);
+        int e = write is SelectionWrite.End or SelectionWrite.Both
+            ? (int)Math.Min(unchecked((uint)end), (uint)length) : Math.Clamp(end, 0, length);
+        return write == SelectionWrite.Start ? (s, Math.Max(s, e)) : (Math.Min(s, e), e);
+    }
+
     // Returns true when the selection or its direction changed.
-    private static bool ApplySelection(Element element, int start, int end, string direction)
+    private static bool ApplySelection(Element element, int start, int end, string direction,
+        SelectionWrite write = SelectionWrite.Internal)
     {
         if (element.FormStateIfAny is { } state)
         {
             state.CaretAffinity = Editing.CaretAffinity.Downstream;
         }
 
-        var length = EditText(element).Length;
-        var e = Math.Clamp(end, 0, length);
-        var s = Math.Clamp(start, 0, length);
-        if (s > e)
+        if (element.OwnerDocument is { } document && ReferenceEquals(document.FocusedElement, element))
         {
-            s = e;
+            document.Selection.SelectControl(element);
         }
+
+        var (s, e) = OrderedSelection(EditText(element).Length, start, end, write);
 
         var d = direction is "forward" or "backward" ? direction : "none";
         if (element.SelectionStart == s && element.SelectionEnd == e && element.SelectionDirection == d)
@@ -124,6 +158,13 @@ public static partial class HtmlFormControls
                 new Event("select", new EventInit(Bubbles: true)) { IsTrusted = true }));
         }
 
+        // A bubbling, non-composed event inside a shadow tree cannot
+        // notify observers of the document selection.
+        if (element.IsInShadowTree && ReferenceEquals(document.FocusedElement, element))
+        {
+            document.Selection.ScheduleSelectionChange();
+        }
+
         if (!PendingSelectionChange.TryGetValue(element, out _) && document.QueueUserInteractionTask(() =>
             {
                 PendingSelectionChange.Remove(element);
@@ -145,7 +186,7 @@ public static partial class HtmlFormControls
     public static void SetSelectionStart(Element element, int start)
     {
         RequireSelectionApi(element);
-        SetSelectionRangeFromApi(element, start, Math.Max(start, element.SelectionEnd), element.SelectionDirection);
+        SetSelectionRangeFromApi(element, start, element.SelectionEnd, element.SelectionDirection, SelectionWrite.Start);
     }
 
     /// <summary>The selectionEnd setter.</summary>
@@ -153,7 +194,7 @@ public static partial class HtmlFormControls
     public static void SetSelectionEnd(Element element, int end)
     {
         RequireSelectionApi(element);
-        SetSelectionRangeFromApi(element, element.SelectionStart, end, element.SelectionDirection);
+        SetSelectionRangeFromApi(element, element.SelectionStart, end, element.SelectionDirection, SelectionWrite.End);
     }
 
     /// <summary>The selectionDirection setter. A value other than forward or backward is none.</summary>
@@ -169,16 +210,26 @@ public static partial class HtmlFormControls
     public static void SetSelectionRangeChecked(Element element, uint start, uint end, string? direction)
     {
         RequireSelectionApi(element);
-        SetSelectionRangeFromApi(element, Clamp(start), Clamp(end), direction ?? "none");
+        SetSelectionRangeFromApi(element, unchecked((int)start), unchecked((int)end), direction ?? "none");
     }
 
-    private static int Clamp(uint value) => value > int.MaxValue ? int.MaxValue : (int)value;
+    // Return what a user can see, including an incomplete edit or password mask.
+    internal static string SelectedText(Element element)
+    {
+        var text = EditText(element);
+        var (start, end) = OrderedSelection(text.Length, element.SelectionStart, element.SelectionEnd, SelectionWrite.Internal);
+        return IsPasswordField(element)
+            ? new string('•', PasswordMask.Length(text.AsSpan(start, end - start)))
+            : text[start..end];
+    }
 
     /// <summary>select(): selects the whole value. An input type without a selection does nothing.</summary>
     public static void SelectAll(Element element)
     {
-        if (SupportsSelectionApi(element))
+        // Number and email also support select(), without exposing the range IDL attributes.
+        if (IsTextControl(element))
         {
+            HtmlFocus.FocusFromScript(element, new FocusOptions(PreventScroll: true, FocusVisible: null));
             SetSelectionRangeFromApi(element, 0, EditText(element).Length, "none");
         }
     }

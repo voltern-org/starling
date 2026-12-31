@@ -114,9 +114,28 @@ public sealed partial class PageInput
     // The flat-tree ancestors of Hovered when it was hovered, nearest first, to find where a removed one sat.
     private List<Element> _hoveredAncestors = [];
 
-    /// <summary>[HTML] The element being actively pointed at: the target of a primary press until its release, or
-    /// null.</summary>
-    public Element? ActiveElement { get; private set; }
+    private Document? _pointerDocument;
+    private Document? _spaceDocument;
+    private HashSet<string>? _pickerKeys;
+
+    /// <summary>The element currently pressed with the pointer or Space.</summary>
+    public Element? ActiveElement
+    {
+        get => _pointerDocument?.PointerPressed ?? _spaceDocument?.SpacePressed;
+        private set
+        {
+            if (_pointerDocument is not null)
+            {
+                _pointerDocument.PointerPressed = null;
+            }
+
+            _pointerDocument = value?.OwnerDocument;
+            if (_pointerDocument is not null)
+            {
+                _pointerDocument.PointerPressed = value;
+            }
+        }
+    }
 
     /// <summary>The buttons held now, as the DOM <c>MouseEvent.buttons</c> value.</summary>
     public ushort HeldButtons => _heldButtons;
@@ -134,6 +153,10 @@ public sealed partial class PageInput
         }
         else
         {
+            if (HtmlActivation.TriggersActivation(evt))
+            {
+                HtmlCloseWatcher.NotifyActivation(_page().Document);
+            }
             target.DispatchEvent(evt);
         }
     }
@@ -147,6 +170,13 @@ public sealed partial class PageInput
         _pointerPosition = null;
         _clickRun = null;
         ActiveElement = null;
+        if (_spaceDocument is not null)
+        {
+            _spaceDocument.SpacePressed = null;
+            _spaceDocument = null;
+        }
+
+        _pickerKeys?.Clear();
         Hovered = null;
         _hoveredAncestors = [];
         CancelSwitchDrag();
@@ -431,11 +461,13 @@ public sealed partial class PageInput
 
         if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
         {
+            var selectionVersion = target.FormStateIfAny?.SelectionApiVersion ?? 0;
             HtmlFocus.FocusFromPointer(targetDocument, target, Dispatch);
 
             // Select pickers and caret placement read the page's layout, so they serve its document only.
             if (!PressMediaControls(target, pointer) && ReferenceEquals(targetDocument, document)
-                && !PressSelect(target, pointer.Modifiers) && !PressSwitch(target, pointer))
+                && !PressSelect(target, pointer.Modifiers) && !PressSwitch(target, pointer)
+                && selectionVersion == (target.FormStateIfAny?.SelectionApiVersion ?? 0))
             {
                 SelectFromPress(target, pointer.X, pointer.Y, count, (pointer.Modifiers & EventModifiers.Shift) != 0);
             }
@@ -626,6 +658,15 @@ public sealed partial class PageInput
     /// <c>keydown</c>'s listeners, which receives a typed character.</summary>
     public Element? PressKey(string key, EventModifiers modifiers)
     {
+        var receiver = KeyDown(key, modifiers);
+        KeyUp(key, modifiers);
+        return receiver;
+    }
+
+    /// <summary>Dispatches a key press and its default actions. A host can hold the key across calls
+    /// and later release it with <see cref="KeyUp"/>.</summary>
+    public Element? KeyDown(string key, EventModifiers modifiers, bool repeat = false)
+    {
         ArgumentException.ThrowIfNullOrEmpty(key);
 
         // Keys go to the focused document, which is a frame's while its frame element has focus. Pickers and caret
@@ -642,10 +683,12 @@ public sealed partial class PageInput
 
         if (inPage && PickerKey(key, modifiers))
         {
+            (_pickerKeys ??= new(StringComparer.Ordinal)).Add(key);
             return document.FocusedElement;
         }
 
-        var down = KeyboardKeys.Create("keydown", key, modifiers, document.WindowTarget);
+        _pickerKeys?.Remove(key);
+        var down = KeyboardKeys.Create("keydown", key, modifiers, document.WindowTarget, repeat);
         var downTarget = HtmlKeyboard.KeyTarget(document);
         Dispatch(downTarget, down);
         var receiver = document.FocusedElement;
@@ -669,11 +712,34 @@ public sealed partial class PageInput
         }
 
         RevealTextControlCaretAfter(caret);
+        if (key == " ")
+        {
+            _spaceDocument = document.SpacePressed is null ? null : document;
+        }
+
+        return receiver;
+    }
+
+    /// <summary>Dispatches the release at the currently focused element, which can differ
+    /// from the press target after a focus change.</summary>
+    public void KeyUp(string key, EventModifiers modifiers)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        if (_pickerKeys?.Remove(key) == true)
+        {
+            return;
+        }
+
+        var document = HtmlFocus.FocusedDocument(_page().Document);
         var up = KeyboardKeys.Create("keyup", key, modifiers, document.WindowTarget);
         var upTarget = HtmlKeyboard.KeyTarget(document);
         Dispatch(upTarget, up);
         HtmlKeyboard.KeyUp(document, upTarget, up, Dispatch);
-        return receiver;
+        if (key == " " && _spaceDocument is not null)
+        {
+            _spaceDocument.SpacePressed = null;
+            _spaceDocument = null;
+        }
     }
 
     // Control or Meta with C, X or V copies, cuts or pastes.

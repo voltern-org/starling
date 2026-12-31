@@ -828,7 +828,8 @@ public static class SelectorMatcher
             // element as HoveredElement.
             "hover" => context.HoveredElement is not null &&
                 (context.HoveredElement == element || HasAncestor(context.HoveredElement, element)),
-            "active" => context.ActiveElement is { } active && MatchesActive(element, active),
+            "active" => (context.ActiveElement ?? element.OwnerDocument?.PointerPressed ?? element.OwnerDocument?.SpacePressed)
+                is { } active && MatchesActive(element, active),
             "focus" => FocusOf(context, element, out _) is { } focused && HasFocus(element, focused),
             "focus-visible" => FocusOf(context, element, out var visible) == element && visible,
             "focus-within" => FocusOf(context, element, out _) is { } focusedWithin && IsFlatInclusiveAncestor(element, focusedWithin),
@@ -873,9 +874,10 @@ public static class SelectorMatcher
             "visited" => false, // privacy default: never match
             "local-link" => IsLocalLink(element, context),
             "popover-open" => HtmlPopover.IsOpen(element),
-            "modal" => HtmlDialog.IsModal(element),
+            "modal" => HtmlDialog.IsModal(element) || HtmlFullscreen.IsFlagged(element),
+            "fullscreen" => HtmlFullscreen.Matches(element),
             // Stubs that parse but never match until state model lands:
-            "blank" or "autofill" or "fullscreen" or "picture-in-picture" or
+            "blank" or "autofill" or "picture-in-picture" or
             "playing" or "paused" or "muted" or "volume-locked" or "current" or "past" or "future" => false,
             _ => false,
         };

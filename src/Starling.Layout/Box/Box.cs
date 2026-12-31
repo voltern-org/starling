@@ -325,9 +325,16 @@ public abstract class Box
     /// <summary>The height of the lines a textarea's value or placeholder takes, from its last layout.</summary>
     internal double? TextControlHeight;
 
-    /// <summary>The laid-out value of a <c>&lt;textarea&gt;</c>, or null for other boxes and
+    /// <summary>The laid-out value of a text control, or null for other boxes and
     /// before layout.</summary>
     public TextControlLayout? TextControl { get; internal set; }
+
+    // A single-line input clips its own CSS box, but scrolls the editing area at the content edge.
+    internal bool ScrollsInput => Element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input
+        && (TextControl is not null || HtmlFormControls.IsTextControl(input));
+
+    internal bool VerticalInput => Style?.Get(PropertyId.WritingMode) is CssKeyword
+        { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" };
 
     /// <summary>
     /// The constraint space and consumed height of this box's last

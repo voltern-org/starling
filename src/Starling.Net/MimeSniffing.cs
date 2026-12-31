@@ -37,7 +37,7 @@ public static class MimeSniffing
         }
 
         // §7.1 step 3: servers that label every file text/plain send exactly these values.
-        if (contentType is "text/plain" or "text/plain; charset=ISO-8859-1" or "text/plain; charset=iso-8859-1" or "text/plain; charset=UTF-8")
+        if (NeedsBinaryCheck(contentType))
         {
             return HasTextBom(header) || !IsBinary(header) ? supplied : Parse("application/octet-stream");
         }
@@ -54,6 +54,9 @@ public static class MimeSniffing
 
         return supplied;
     }
+
+    internal static bool NeedsBinaryCheck(string? contentType) =>
+        contentType is "text/plain" or "text/plain; charset=ISO-8859-1" or "text/plain; charset=iso-8859-1" or "text/plain; charset=UTF-8";
 
     /// <summary>The audio and video types a navigation shows as a media document: the containers that
     /// Chrome and Firefox both play. Other audio and video types download.</summary>

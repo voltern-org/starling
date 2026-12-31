@@ -30,6 +30,9 @@ public static class BoxCoordinates
     public static bool ScrollsOverflow(ComputedStyle? style)
         => style is not null && (IsScrollKeyword(style.Get(PropertyId.OverflowX)) || IsScrollKeyword(style.Get(PropertyId.OverflowY)));
 
+    internal static bool ScrollsContents(Box.Box box, ComputedStyle? style)
+        => ScrollsOverflow(style) || box.ScrollsInput;
+
     /// <summary>True when either overflow axis is not <c>visible</c>, so the
     /// box clips its content to its border box.</summary>
     public static bool ClipsOverflow(ComputedStyle? style)
@@ -148,7 +151,7 @@ public static class BoxCoordinates
             if (inChain)
             {
                 if (scroll is not null && (!excludeSharedScroll || !ReferenceEquals(parent, ancestor))
-                    && parent.Element is { } scroller && ScrollsOverflow(styleOf(parent)))
+                    && parent.Element is { } scroller && ScrollsContents(parent, styleOf(parent)))
                 {
                     var (ox, oy) = scroll.GetOffset(scroller);
                     map.Translate(-ox, -oy);

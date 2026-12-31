@@ -1015,7 +1015,7 @@ public sealed partial class DisplayListBuilder
 
         (double X, double Y) scroll = default;
         var current = state.Current;
-        if (box.Element is { } scrollElement && _scrollOffsets is { } offsets && BoxCoordinates.ScrollsOverflow(style))
+        if (box.Element is { } scrollElement && _scrollOffsets is { } offsets && BoxCoordinates.ScrollsContents(box, style))
         {
             scroll = offsets(scrollElement);
             if (scroll.X != 0 || scroll.Y != 0)

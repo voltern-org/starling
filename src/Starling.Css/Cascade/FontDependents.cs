@@ -190,7 +190,10 @@ internal sealed record FontDependents(
 /// The root element's font size and line height for one frame, which
 /// <c>rem</c> and <c>rlh</c> resolve against when the root's font animates.
 /// </summary>
-public readonly record struct RootFontFrame(double FontSizePx, double LineHeightPx);
+public readonly record struct RootFontFrame(double FontSizePx, double LineHeightPx)
+{
+    internal RootFontMetrics? Metrics { get; init; }
+}
 
 /// <summary>
 /// Resolves an element's font-dependent values for one frame, when its own
@@ -243,6 +246,7 @@ internal static class FontFrame
             PercentageBasisPx = parentFontPx,
             RootFontSizePx = root?.FontSizePx ?? style.FontSizeContext.RootFontSizePx,
             RootLineHeightPx = root?.LineHeightPx ?? style.FontSizeContext.RootLineHeightPx,
+            RootMetrics = root is { } rootFrame ? rootFrame.Metrics : style.FontSizeContext.RootMetrics,
         };
 
         var fontPx = dependents?.FontSize is { } fontSize
@@ -314,6 +318,7 @@ internal static class FontFrame
             IcAdvancePx = (source?.IcAdvancePx ?? context.IcAdvancePx) * metricScale,
             RootFontSizePx = root?.FontSizePx ?? context.RootFontSizePx,
             RootLineHeightPx = root?.LineHeightPx ?? context.RootLineHeightPx,
+            RootMetrics = root is { } rootFrame ? rootFrame.Metrics : context.RootMetrics,
         };
 
         if (fontPx != context.FontSizePx)
@@ -347,7 +352,12 @@ internal static class FontFrame
         scaled = scaled with { LineHeightPx = StyleEngine.LineHeightPx(lineHeight, fontPx, normalPx, scaled) };
         if (isRoot)
         {
-            scaled = scaled with { RootFontSizePx = fontPx, RootLineHeightPx = scaled.LineHeightPx };
+            scaled = scaled with
+            {
+                RootFontSizePx = fontPx,
+                RootLineHeightPx = scaled.LineHeightPx,
+                RootMetrics = new RootFontMetrics(scaled),
+            };
         }
         if (dependents is null)
         {

@@ -400,6 +400,7 @@ public sealed class DomRange : IAbstractRange
 
         UpdateRanges(list, (node, oldParent, oldIndex), static (range, edit) =>
             range.ShiftForNodeRemoval(edit.node, edit.oldParent, edit.oldIndex));
+        doc.ExistingSelection?.RemovingShadowAncestor(node, oldParent, oldIndex);
     }
 
     private void ShiftForCharacterDataReplace(CharacterData node, int offset, int count, int insertedLength)
@@ -456,6 +457,7 @@ public sealed class DomRange : IAbstractRange
         ArgumentNullException.ThrowIfNull(node);
         ValidateNotDocumentType(node, "setStart");
         ValidateOffset(node, offset, "setStart");
+        Selection?.BeforeRangeEdit(this);
         TrackDocumentOf(node);
 
         // If the new start is after the old end (or in a different tree),
@@ -480,6 +482,7 @@ public sealed class DomRange : IAbstractRange
         ArgumentNullException.ThrowIfNull(node);
         ValidateNotDocumentType(node, "setEnd");
         ValidateOffset(node, offset, "setEnd");
+        Selection?.BeforeRangeEdit(this);
         TrackDocumentOf(node);
 
         // If the new end is before the old start (or in a different tree),
@@ -537,6 +540,7 @@ public sealed class DomRange : IAbstractRange
     /// <summary>§4.6.3 collapse(toStart?). Default is toStart=false (collapse to end).</summary>
     public void Collapse(bool toStart = false)
     {
+        Selection?.BeforeRangeEdit(this);
         if (toStart)
         {
             EndContainer = StartContainer;
@@ -556,6 +560,7 @@ public sealed class DomRange : IAbstractRange
         var parent = node.ParentNode ?? throw DomRangeException.Create("InvalidNodeTypeError",
             "selectNode: node has no parent");
         var index = IndexOf(node);
+        Selection?.BeforeRangeEdit(this);
         TrackDocumentOf(parent);
         StartContainer = parent;
         StartOffset = index;
@@ -572,6 +577,7 @@ public sealed class DomRange : IAbstractRange
             throw DomRangeException.Create("InvalidNodeTypeError", "selectNodeContents: cannot select a doctype node");
         }
 
+        Selection?.BeforeRangeEdit(this);
         TrackDocumentOf(node);
         StartContainer = node;
         StartOffset = 0;
@@ -1397,7 +1403,7 @@ public sealed class DomRange : IAbstractRange
     /// <summary>DOM §4.4 tree order comparison of two boundary points.
     /// Returns &lt;0 if (nodeA, offsetA) is before (nodeB, offsetB),
     /// 0 if equal, &gt;0 if after.</summary>
-    private static int ComparePoints(Node nodeA, int offsetA, Node nodeB, int offsetB)
+    internal static int ComparePoints(Node nodeA, int offsetA, Node nodeB, int offsetB)
     {
         if (ReferenceEquals(nodeA, nodeB))
         {

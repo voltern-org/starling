@@ -181,20 +181,34 @@ internal static partial class ReadableStreamOps
                 return StreamPromises.ResolvedWith(_realm, JsValue.True);
             }
 
-            return StreamPromises.Transform(_realm, _writer.ReadyPromise, _ =>
+            // Submit the read as soon as there is capacity. Waiting on an
+            // already fulfilled ready promise can trigger an extra source pull.
+            var ready = _writer.ReadyPromise;
+            return ready.State == PromiseState.Fulfilled
+                ? Read()
+                : StreamPromises.Transform(_realm, ready, _ => JsValue.Object(Read()));
+        }
+
+        private JsPromise Read()
+        {
+            if (_shuttingDown)
             {
-                var read = StreamPromises.New(_realm);
-                ReadableStreamDefaultReaderRead(_reader, new ReadRequest(
-                    chunk =>
-                    {
-                        _currentWrite = StreamPromises.Transform(_realm,
-                            WritableStreamOps.WritableStreamDefaultWriterWrite(_writer, chunk), null, static _ => JsValue.Undefined);
-                        StreamPromises.Resolve(_realm, read, JsValue.False);
-                    },
-                    () => StreamPromises.Resolve(_realm, read, JsValue.True),
-                    e => StreamPromises.Reject(_realm, read, e)));
-                return JsValue.Object(read);
-            });
+                return StreamPromises.ResolvedWith(_realm, JsValue.True);
+            }
+
+            var read = StreamPromises.New(_realm);
+            ReadableStreamDefaultReaderRead(_reader, new ReadRequest(
+                // A read request can be fulfilled inside controller.enqueue().
+                // Do not reenter the sink from the source's call stack.
+                chunk => _realm.Microtasks.Enqueue(() =>
+                {
+                    _currentWrite = StreamPromises.Transform(_realm,
+                        WritableStreamOps.WritableStreamDefaultWriterWrite(_writer, chunk), null, static _ => JsValue.Undefined);
+                    StreamPromises.Resolve(_realm, read, JsValue.False);
+                }),
+                () => StreamPromises.Resolve(_realm, read, JsValue.True),
+                e => StreamPromises.Reject(_realm, read, e)));
+            return read;
         }
 
         private void IsOrBecomesErrored(bool errored, Func<JsValue> storedError, JsPromise promise, Action<JsValue> action)

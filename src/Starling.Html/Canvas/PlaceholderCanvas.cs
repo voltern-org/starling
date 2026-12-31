@@ -48,24 +48,11 @@ public sealed class PlaceholderCanvas : ICanvasElementContext
         var surface = new OffscreenCanvas(host, size.Width, size.Height)
         {
             FilterDocument = element.OwnerDocument,
-            InheritedLanguage = LanguageOf(element),
+            InheritedLanguage = HtmlLanguage.Resolve(element),
             InheritedRightToLeft = HtmlDirectionality.IsRightToLeft(element),
         };
         surface.AttachPlaceholder(new WeakReference<ICanvasElementContext>(context), post);
         return surface;
-    }
-
-    private static string LanguageOf(Element element)
-    {
-        for (Element? node = element; node is not null; node = node.ParentNode is ShadowRoot shadow ? shadow.Host : node.ParentNode as Element)
-        {
-            if (node.GetAttribute("lang") is { } lang)
-            {
-                return lang;
-            }
-        }
-
-        return "";
     }
 
     // The producer may run in a dedicated worker. Only the placeholder's

@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />
+    <InternalsVisibleTo Include="Starling.Dom" />
   </ItemGroup>
 </Project>

@@ -737,7 +737,12 @@ public sealed class AnimationCompositor
         var isRoot = FlatTree.InheritanceParent(element) is null;
         if (rootFrame is { } root && !isRoot)
         {
-            resolver.LengthContext = baseStyle.LengthContext with { RootFontSizePx = root.FontSizePx, RootLineHeightPx = root.LineHeightPx };
+            resolver.LengthContext = baseStyle.LengthContext with
+            {
+                RootFontSizePx = root.FontSizePx,
+                RootLineHeightPx = root.LineHeightPx,
+                RootMetrics = root.Metrics,
+            };
         }
 
         // The font samples first, so the element's font-relative lengths,

@@ -172,7 +172,7 @@ public sealed class Document : Node
 
     private readonly List<Element> _topLayer = [];
 
-    /// <summary>[CSS Position 4] The top layer: the modal dialogs and open popovers, which render above the rest
+    /// <summary>[CSS Position 4] The top layer: modal dialogs, open popovers and fullscreen elements render above the rest
     /// of the document, in the order they entered it.</summary>
     public IReadOnlyList<Element> TopLayer => _topLayer;
 
@@ -572,12 +572,31 @@ public sealed class Document : Node
             {
                 var old = field;
                 field = value;
+                if (old is not null && ReferenceEquals(old, SpacePressed))
+                {
+                    SpacePressed = null;
+                }
+
+                if (old is not null && ReferenceEquals(old, PointerPressed))
+                {
+                    PointerPressed = null;
+                }
+
+                _selection?.ControlLostFocus();
+                if (value is { Namespace: Element.HtmlNamespace } && HtmlFormControls.IsTextControl(value))
+                {
+                    Selection.SelectControl(value);
+                }
                 NoteFocusChange(old);
                 NoteFocusChange(value);
                 HtmlSelectPicker.FocusLeft(this, old);
             }
         }
     }
+
+    // Selector queries can run inside an input listener before a layout pass.
+    internal Element? SpacePressed { get; set; }
+    internal Element? PointerPressed { get; set; }
 
     // The hosts of the shadow trees around a focused element match :focus too.
     private static void NoteFocusChange(Element? element)
@@ -692,6 +711,8 @@ public sealed class Document : Node
     /// <summary>HTML "prepare the script element" for a connected script whose <c>src</c> is set, or null when no
     /// host runs this document's scripts.</summary>
     internal Action<Element>? ScriptSrcSet { get; set; }
+
+    internal Action<Element>? ScriptChildrenInserted { get; set; }
 
     /// <summary>The host's refresh pragma for a refresh meta element that becomes connected, or null.</summary>
     internal Action<Element>? MetaRefreshInserted { get; set; }
@@ -831,6 +852,8 @@ public sealed class Document : Node
     }
 
     private DomSelection? _selection;
+
+    internal DomSelection? ExistingSelection => _selection;
 
     /// <summary>Selection API §3: the selection associated with this document.
     /// Script reaches it only when the document has a browsing context.</summary>

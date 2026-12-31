@@ -10,13 +10,37 @@ public sealed class MediaQueryParser
     private enum FeatureKind { Unknown, Media, Size, Style, Scroll }
 
     private readonly IReadOnlyList<CssComponentValue> _values;
+    private readonly int _end;
     private int _position;
+    private bool _invalidCondition;
     private FeatureKind _kind = FeatureKind.Media;
 
     public MediaQueryParser(IReadOnlyList<CssComponentValue> values)
     {
         ArgumentNullException.ThrowIfNull(values);
         _values = values;
+        _end = values.Count;
+    }
+
+    // A sizes entry ends with a length and permits only a condition, not a media type.
+    private MediaQueryParser(IReadOnlyList<CssComponentValue> values, int start, int end)
+    {
+        _values = values;
+        _position = start;
+        _end = end;
+    }
+
+    internal static MediaCondition? ParseCondition(IReadOnlyList<CssComponentValue> values, int start, int end)
+    {
+        var parser = new MediaQueryParser(values, start, end);
+        if (parser.Current is not (CssSimpleBlock { StartToken: CssTokenType.LeftParen } or CssFunction)
+            && !parser.PeekIdentEquals("not"))
+        {
+            return null;
+        }
+        var condition = parser.ParseConditionAll();
+        parser.SkipWs();
+        return parser.IsEnd && !parser._invalidCondition ? condition : null;
     }
 
     public static MediaQueryList ParseList(IReadOnlyList<CssComponentValue> values)
@@ -209,6 +233,7 @@ public sealed class MediaQueryParser
         SkipWs();
         if (Current is CssSimpleBlock { StartToken: CssTokenType.LeftParen } block)
         {
+            _invalidCondition |= CssParser.HasInvalidToken(block.Values);
             _position++;
             // It can be either a nested condition or a feature.
             // If the inner content starts with `not`/`(` → nested condition.
@@ -230,12 +255,32 @@ public sealed class MediaQueryParser
         }
 
         // Malformed — consume one token and yield an always-false feature.
+        _invalidCondition = true;
         if (!IsEnd)
         {
             _position++;
         }
 
         return new MediaConditionFeature(new MediaFeatureBoolean("__unknown__"));
+    }
+
+    internal static CssValue? TryParseMath(CssFunction function)
+    {
+        var name = function.Name.ToLowerInvariant();
+        if (!CssValueParser.IsMathFunction(name) || name is "sibling-count" or "sibling-index"
+            || TreeCounting.Contains(function.Values) || CssRandom.Contains(function)
+            || CssValueParser.ContainsSubstitutionFunction(function.Values))
+        {
+            return null;
+        }
+        try
+        {
+            return CalcEvaluator.ParseFunction(name, function.Values);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
     }
 
     private static MediaCondition ParseInsideParens(IReadOnlyList<CssComponentValue> values, FeatureKind kind)
@@ -245,7 +290,7 @@ public sealed class MediaQueryParser
         // A function before a comparison is a threshold, not a nested query.
         if (sub.PeekIdentEquals("not") ||
             sub.Current is CssSimpleBlock { StartToken: CssTokenType.LeftParen } ||
-            sub.Current is CssFunction && !(kind == FeatureKind.Size && sub.LooksLikeRangeContinuation(1)))
+            sub.Current is CssFunction && !(kind is FeatureKind.Size or FeatureKind.Media && sub.LooksLikeRangeContinuation(1)))
         {
             return sub.ParseConditionAll();
         }
@@ -366,12 +411,12 @@ public sealed class MediaQueryParser
     private bool LooksLikeRangeContinuation(int offset)
     {
         var i = _position + offset;
-        while (i < _values.Count && _values[i] is CssTokenValue { Token.Type: CssTokenType.Whitespace })
+        while (i < _end && _values[i] is CssTokenValue { Token.Type: CssTokenType.Whitespace })
         {
             i++;
         }
 
-        if (i >= _values.Count)
+        if (i >= _end)
         {
             return false;
         }
@@ -413,6 +458,12 @@ public sealed class MediaQueryParser
 
     private MediaFeatureValue ParseFeatureValue()
     {
+        if (_kind == FeatureKind.Media && Current is CssFunction math)
+        {
+            _position++;
+            return TryParseMath(math) is { } value
+                ? new ContainerSizeExpression(value) : new MediaFeatureIdent("__unknown__");
+        }
         if (_kind == FeatureKind.Size && Current is CssFunction function && !CssRandom.Contains(function))
         {
             _position++;
@@ -500,7 +551,7 @@ public sealed class MediaQueryParser
     }
 
     private CssComponentValue Current
-        => _position < _values.Count ? _values[_position] : new CssTokenValue(new CssToken(CssTokenType.Eof));
+        => _position < _end ? _values[_position] : new CssTokenValue(new CssToken(CssTokenType.Eof));
 
-    private bool IsEnd => _position >= _values.Count;
+    private bool IsEnd => _position >= _end;
 }
