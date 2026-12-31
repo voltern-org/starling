@@ -340,7 +340,7 @@ internal static class SfntFaces
                     outlines = true;
                     break;
                 case Os2Tag:
-                    os2 = ReadAt(font, record.Offset, Math.Min(record.Length, 88));
+                    os2 = ReadAt(font, record.Offset, Math.Min(record.Length, 90));
                     break;
                 case HeadTag:
                     head = ReadAt(font, record.Offset, Math.Min(record.Length, 46));
