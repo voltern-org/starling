@@ -1,5 +1,5 @@
 Package {
     name: "bridge"
-    ffi: Ffi { symbols: ["font_batch", "font_prepare", "font_release", "font_shape", "font_glyph", "font_outline", "font_script"] }
+    ffi: Ffi { symbols: ["font_batch", "font_prepare_face", "font_release", "font_shape_face", "font_glyph", "font_outline", "font_script"] }
     deps: [Dep { name: "font" }, Dep { name: "font_raster" }, Dep { name: "shape" }]
 }

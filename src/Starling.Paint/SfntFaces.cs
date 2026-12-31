@@ -24,7 +24,7 @@ internal static class SfntFaces
 
     internal readonly record struct Axis(uint Tag, float Min, float Max);
     internal sealed record Face(FontFaceTraits Traits, SfntMetrics Metrics, Axis[] Axes);
-    internal sealed record Entry(Face Face, int? CollectionIndex, string[] Families, string[] LocalNames, byte[] Cmap);
+    internal sealed record Entry(Face Face, int? CollectionIndex, string[] Families, string[] LocalNames, Lazy<byte[]>? Cmap);
 
     public static Face? ReadSingle(byte[] bytes)
     {
@@ -44,7 +44,7 @@ internal static class SfntFaces
 
             var families = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var localNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            byte[] cmap = [];
+            Lazy<byte[]>? cmap = null;
             foreach (var record in records)
             {
                 if (record.Tag == 0x6E616D65 && record.Length <= 1024 * 1024) // name
@@ -53,11 +53,34 @@ internal static class SfntFaces
                 }
                 else if (record.Tag == 0x636D6170 && record.Length <= 1024 * 1024) // cmap
                 {
-                    cmap = ReadAt(font, record.Offset, record.Length) ?? [];
+                    // A collection can have a large character map for each regional face.
+                    // Only system fallback needs the map, after discovery closes the file.
+                    if (font is FileStream file)
+                    {
+                        var path = file.Name;
+                        cmap = new(() => ReadCmap(path, record));
+                    }
+                    else
+                    {
+                        cmap = new(ReadAt(font, record.Offset, record.Length) ?? []);
+                    }
                 }
             }
 
             yield return new Entry(face, directories[i] == 0 ? null : i, [.. families], [.. localNames], cmap);
+        }
+    }
+
+    private static byte[] ReadCmap(string path, TableRecord record)
+    {
+        try
+        {
+            using var file = File.OpenRead(path);
+            return ReadAt(file, record.Offset, record.Length) ?? [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
         }
     }
 
@@ -136,7 +159,8 @@ internal static class SfntFaces
 
         // The directory keeps its table order and checksums. Only the offsets
         // change, because a collection counts them from the file start.
-        var face = new byte[total];
+        // Installed faces live for the process and cross the native boundary on every run.
+        var face = GC.AllocateArray<byte>(total, pinned: true);
         var directory = ReadAt(font, directories[index], headerLength);
         if (directory is null)
         {

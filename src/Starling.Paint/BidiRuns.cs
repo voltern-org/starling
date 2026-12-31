@@ -15,7 +15,8 @@ internal static class BidiRuns
             yield break;
         }
 
-        if (rtl != true && text.AsSpan().IndexOfAnyExceptInRange(' ', '~') < 0)
+        // Printable Latin-1 has no right-to-left characters or direction controls.
+        if (rtl != true && IsLatinLine(text))
         {
             yield return new Run(0, text.Length, false);
             yield break;
@@ -37,6 +38,25 @@ internal static class BidiRuns
                 yield return new Run(range.Start, range.Length, levels[range.Start].IsRtl());
             }
         }
+    }
+
+    private static bool IsLatinLine(ReadOnlySpan<char> text)
+    {
+        var first = text.IndexOfAnyExceptInRange(' ', '~');
+        if (first < 0)
+        {
+            return true;
+        }
+
+        foreach (var c in text[first..])
+        {
+            if (c is < ' ' or (>= '\u007f' and < '\u00a0') or '\u00ad' or > '\u00ff')
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     internal static int[] FragmentOrder(string[] fragments)

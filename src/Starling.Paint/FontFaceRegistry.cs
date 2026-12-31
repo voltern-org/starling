@@ -143,7 +143,7 @@ public sealed partial class FontFaceRegistry : IDisposable
             var decoded = fontBytes.StartsWith("wOFF"u8) ? Woff2Decoder.DecodeWoff1(fontBytes)
                 : Woff2Decoder.IsWoff2(fontBytes) ? Woff2Decoder.Decode(fontBytes) : fontBytes.ToArray();
             return SfntFaces.ReadSingle(decoded) is { } face && BloodFonts.Valid(decoded)
-                ? new DecodedFont(new FontFaceHandle(face, new(decoded), [])) : null;
+                ? new DecodedFont(new FontFaceHandle(face, new(decoded), null)) : null;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException or OverflowException or IndexOutOfRangeException)
         {

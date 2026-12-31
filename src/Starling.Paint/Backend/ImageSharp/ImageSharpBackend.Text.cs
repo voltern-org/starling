@@ -6,6 +6,7 @@ using SixLabors.ImageSharp.Drawing;
 using SixLabors.ImageSharp.Drawing.Processing;
 using Starling.Css.Values;
 using Starling.Layout.Text;
+using Starling.Paint.DisplayList;
 
 namespace Starling.Paint.Backend;
 
@@ -64,6 +65,54 @@ internal sealed partial class ImageSharpBackend
             return false;
         }
 
+        FillMasks(canvas, placed, color);
+        return true;
+    }
+
+    // Layout splits lines into words. Keep their individual origins and paint order in one canvas fill.
+    private int DrawLineMasks(DrawingCanvas canvas, DrawText first, IReadOnlyList<DisplayItem> items,
+        int start, int end, Matrix2D transform, float scale)
+    {
+        var stop = start;
+        var count = 0;
+        while (stop < end && items[stop] is DrawText text && text.BaselineY == first.BaselineY
+            && text.Color == first.Color && Math.Abs(text.X - first.X) <= 2048
+            && text.Shaped is ImageSharpShapedRun run && run.CanReuseAtSize((float)text.FontSize)
+            && count + run.PaintGlyphs.Length <= 256)
+        {
+            count += run.PaintGlyphs.Length;
+            stop++;
+        }
+
+        if (stop - start < 2)
+        {
+            return start;
+        }
+
+        var line = new PlacedGlyph[count];
+        var written = 0;
+        var device = ToCanvasMatrix(transform, scale);
+        var fit = GlyphFitX.ForTranslation(transform, scale);
+        var i = start;
+        for (; i < stop; i++)
+        {
+            var word = (DrawText)items[i];
+            var placed = PlaceGlyphs((ImageSharpShapedRun)word.Shaped!, word.X, word.BaselineY, device, fit, 0, Glyphs, GlyphBatch);
+            if (placed is null)
+            {
+                break;
+            }
+
+            placed.CopyTo(line, written);
+            written += placed.Length;
+        }
+
+        FillMasks(canvas, written == count ? line : line[..written], ToColor(first.Color));
+        return i;
+    }
+
+    private void FillMasks(DrawingCanvas canvas, PlacedGlyph[] placed, Color color)
+    {
         if (placed.Length > 0)
         {
             int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
@@ -79,8 +128,6 @@ internal sealed partial class ImageSharpBackend
             canvas.Fill(new GlyphRunBrush(color, placed, GlyphBatch), new RectanglePolygon(left, top, right - left, bottom - top));
             canvas.Restore();
         }
-
-        return true;
     }
 
     internal static PlacedGlyph[]? PlaceText(ImageSharpShapedRun run, double x, double baselineY,

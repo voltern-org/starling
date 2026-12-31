@@ -5,7 +5,7 @@ using Starling.Css.FontLoading;
 
 namespace Starling.Paint;
 
-internal sealed class FontFaceHandle(SfntFaces.Face source, Lazy<byte[]?> data, byte[] cmap) : IFontFaceCandidate
+internal sealed class FontFaceHandle(SfntFaces.Face source, Lazy<byte[]?> data, Lazy<byte[]>? cmap) : IFontFaceCandidate
 {
     // Blood opens the font for each lookup. Share coverage across sizes.
     private readonly Lazy<ConcurrentDictionary<int, bool>> _coverage = new();
@@ -23,7 +23,7 @@ internal sealed class FontFaceHandle(SfntFaces.Face source, Lazy<byte[]?> data, 
 
     public bool Covers(int codePoint) => UnicodeRange is not { } range || range.Contains(codePoint);
 
-    public bool MayContain(int codePoint) => FontCmapCoverage.MayContain(cmap, codePoint);
+    public bool MayContain(int codePoint) => cmap is null || FontCmapCoverage.MayContain(cmap.Value, codePoint);
 
     public bool HasGlyph(int codePoint) => Covers(codePoint) && Data is { } bytes
         && _coverage.Value.GetOrAdd(codePoint, static (cp, font) => BloodFonts.Glyph(font, cp) > 0, bytes);

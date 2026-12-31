@@ -57,10 +57,10 @@ internal sealed class GlyphMask
     public long Bytes => (Coverage.Length * sizeof(float)) + ((RowSpans.Length + Spans.Length) * sizeof(int)) + 64;
 
     /// <summary>Records the spans of nonzero coverage once <see cref="Coverage"/> is filled in.</summary>
-    public void Seal()
+    public void Seal(List<int> spans)
     {
         var rowSpans = new int[Height + 1];
-        var spans = new List<int>();
+        spans.Clear();
         for (var y = 0; y < Height; y++)
         {
             rowSpans[y] = spans.Count / 2;
@@ -207,6 +207,8 @@ internal sealed class GlyphRasterCache
         }
     }
 
+    private readonly List<int> _spanScratch = [];
+
     private int RenderMisses(ReadOnlySpan<GlyphRasterKey> keys, Span<GlyphMask> masks, GlyphMaskBatch batch, long stamp)
     {
         var first = keys[0];
@@ -218,14 +220,25 @@ internal sealed class GlyphRasterCache
 
         // Each slot changes from (glyph, phase X, phase Y, unused) to (left, top, width, height).
         Span<int> slots = stackalloc int[64 * 4];
+        Span<int> indices = stackalloc int[64];
         var count = 0;
-        foreach (var key in keys)
+        var scanned = 0;
+        for (; scanned < keys.Length && count < indices.Length; scanned++)
         {
-            if (count == 64 || !ReferenceEquals(first.Font, key.Font) || first.Scale != key.Scale || _masks.ContainsKey(key))
+            ref readonly var key = ref keys[scanned];
+            if (!ReferenceEquals(first.Font, key.Font) || first.Scale != key.Scale)
             {
                 break;
             }
 
+            if (scanned != 0 && _masks.TryGetValue(key, out var entry))
+            {
+                entry.LastUse = stamp;
+                masks[scanned] = entry.Mask;
+                continue;
+            }
+
+            indices[count] = scanned;
             slots[count * 4] = key.GlyphId;
             slots[count * 4 + 1] = key.PhaseX;
             slots[count * 4 + 2] = key.PhaseY;
@@ -244,11 +257,12 @@ internal sealed class GlyphRasterCache
             var offset = 0;
             for (var i = 0; i < done; i++)
             {
-                var key = keys[i];
+                var index = indices[i];
+                var key = keys[index];
                 var slot = slots[(i * 4)..];
                 if (slot[3] == 0)
                 {
-                    masks[i] = batch.Add(key, OutlineLocked(key.Outline));
+                    masks[index] = batch.Add(key, OutlineLocked(key.Outline));
                     continue;
                 }
 
@@ -257,7 +271,7 @@ internal sealed class GlyphRasterCache
                 // A repeated glyph can share a mask made earlier in this batch.
                 if (_masks.TryGetValue(key, out var cached))
                 {
-                    masks[i] = cached.Mask;
+                    masks[index] = cached.Mask;
                     continue;
                 }
 
@@ -267,8 +281,8 @@ internal sealed class GlyphRasterCache
                     mask.Coverage[j] = pixels[j] / 255f;
                 }
 
-                mask.Seal();
-                masks[i] = mask;
+                mask.Seal(_spanScratch);
+                masks[index] = mask;
                 Store(key, mask, stamp);
             }
 
@@ -277,7 +291,7 @@ internal sealed class GlyphRasterCache
                 EvictLocked();
             }
 
-            return done;
+            return done == count ? scanned : indices[done];
         }
         finally
         {
@@ -468,9 +482,10 @@ internal sealed class GlyphMaskBatch(GlyphRasterCache cache)
                 }));
             }
 
+            var spans = new List<int>();
             foreach (var (_, mask) in masks)
             {
-                mask.Seal();
+                mask.Seal(spans);
             }
 
             cache.Add(masks);

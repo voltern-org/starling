@@ -25,7 +25,7 @@ index cc8415e..0c80607 100644
 @@ -502,7 +502,7 @@ priv fn rasterize_edges_with_scratch(
          }
      }
- 
+
 -    // Prefix-sum each scanline and apply non-zero winding + gamma-aware alpha LUT -> R8 alpha
 +    // Keep coverage linear so translating or downsampling a shadow preserves its ink.
      let total_px = w * h
@@ -43,7 +43,7 @@ index cc8415e..0c80607 100644
 @@ -532,6 +532,50 @@ priv fn rasterize_edges_with_scratch(
      }
  }
- 
+
 +pub fn rasterize_batch(face: font.Font, size: f32, mut slots: [i32], mut alpha: [u8]) -> i32 {
 +    let scratch = RasterScratch {}
 +    let used = 0u64

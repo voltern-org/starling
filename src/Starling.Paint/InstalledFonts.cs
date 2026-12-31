@@ -20,22 +20,27 @@ internal static class InstalledFonts
 
     public static FontFaceHandle[][] FallbackFamilies => s_system.Value.FallbackFamilies;
 
-    private sealed class Catalog(Dictionary<string, List<FontFaceHandle>> families, Dictionary<string, FontFaceHandle> localNames)
+    private sealed class Catalog
     {
-        public FrozenDictionary<string, FontFaceHandle[]> Families { get; } = families.ToFrozenDictionary(
-            static pair => pair.Key, static pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
+        public FrozenDictionary<string, FontFaceHandle[]> Families { get; }
+        public FrozenDictionary<string, FontFaceHandle> LocalNames { get; }
+        public FontFaceHandle[][] FallbackFamilies { get; }
 
-        public FrozenDictionary<string, FontFaceHandle> LocalNames { get; } = localNames.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+        public Catalog(Dictionary<string, List<FontFaceHandle>> families, Dictionary<string, FontFaceHandle> localNames)
+        {
+            Families = families.ToFrozenDictionary(
+                static pair => pair.Key, static pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
+            LocalNames = localNames.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-        public FontFaceHandle[][] FallbackFamilies => field ??= Families
-            .OrderBy(static pair => pair.Key switch
-            {
-                ".SF Arabic" or "Hiragino Sans GB" or "Segoe UI" or "Roboto" or "Noto Sans" => 0,
-                "Geeza Pro" or "Arial" or "DejaVu Sans" or "Helvetica Neue" => 1,
-                _ => 2,
-            })
-            .ThenBy(static pair => pair.Key, StringComparer.Ordinal)
-            .Select(static pair => pair.Value).ToArray();
+            // Sorting localized family names can change the collection's default Han glyphs.
+            FallbackFamilies = families.Keys.OrderBy(static name => name switch
+                {
+                    ".SF Arabic" or "Hiragino Sans GB" or "Segoe UI" or "Roboto" or "Noto Sans" => 0,
+                    "Geeza Pro" or "Arial" or "DejaVu Sans" or "Helvetica Neue" => 1,
+                    _ => 2,
+                })
+                .Select(name => Families[name]).ToArray();
+        }
     }
 
     private static void Add(Dictionary<string, List<FontFaceHandle>> families, SfntFaces.Entry entry, FontFaceHandle face)

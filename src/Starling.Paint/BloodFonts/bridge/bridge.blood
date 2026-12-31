@@ -23,10 +23,10 @@ pub fn font_glyph(data: [u8], cp: u32) -> i32 {
     if gid < face.glyphs { gid.to_i32() } else { 0 }
 }
 
-@export("font_prepare")
-pub fn font_prepare(data: [u8], axes: [u32], script: u32, flags: u32) -> u64 {
-    let plan = shape.PreparedPlan.new(data, variations(axes), script, flags) catch { _ => return 0 }
-    match std.hot.try_box_new_shared(move plan) {
+@export("font_prepare_face")
+pub fn font_prepare_face(data: [u8]) -> u64 {
+    let face = shape.PreparedFace.new(data) catch { _ => return 0 }
+    match std.hot.try_box_new_shared(move face) {
         .Ok(handle) => handle
         .Err(_) => 0
     }
@@ -34,14 +34,14 @@ pub fn font_prepare(data: [u8], axes: [u32], script: u32, flags: u32) -> u64 {
 
 @export("font_release")
 pub fn font_release(handle: u64) -> i32 {
-    if std.hot.try_box_drop<shape.PreparedPlan>(handle) { 1 } else { 0 }
+    if std.hot.try_box_drop<shape.PreparedFace>(handle) { 1 } else { 0 }
 }
 
-@export("font_shape")
-pub fn font_shape(handle: u64, text: [u32], mut slots: [i32]) -> i32 {
+@export("font_shape_face")
+pub fn font_shape_face(handle: u64, data: [u8], axes: [u32], script: u32, flags: u32, text: [u32], mut slots: [i32]) -> i32 {
     let b = shape.Buffer.new()
     for i in 0..text.len() { b.push(text[i], i.to_u32()) }
-    let result = std.hot.try_with_box_mut<shape.PreparedPlan, bool>(handle) { mut p => p.run(mut b) }
+    let result = std.hot.try_with_box_mut<shape.PreparedFace, bool>(handle) { mut p => p.run(data, variations(axes), script, flags, mut b) }
     let .Some(true) = result else { return 0 }
     if b.info.len() > slots.len() / 5 { return -b.info.len().to_i32() }
     for i in 0..b.info.len() {
