@@ -37,7 +37,9 @@ public static class ColorConversion
 
     private static (double, double, double) HslToSrgbThenXyz(double h, double s, double l)
     {
-        var (r, g, b) = HslToSrgb(h, s, l);
+        // Relative colors can encode extended sRGB in HSL. Gamut mapping
+        // belongs at the output, after any subsequent color conversions.
+        var (r, g, b) = ExtendedHslToSrgb(h, s, l);
         return LinearSrgbToXyzD65(SrgbToLinear(r), SrgbToLinear(g), SrgbToLinear(b));
     }
 
@@ -187,17 +189,17 @@ public static class ColorConversion
     // Bradford D50 -> D65
     public static (double X, double Y, double Z) XyzD50ToXyzD65(double x, double y, double z)
     {
-        var nx = 0.9554734527042182 * x + -0.023098536874261423 * y + 0.0632593086610217 * z;
-        var ny = -0.028369706963208136 * x + 1.0099954580058226 * y + 0.021041398966943008 * z;
-        var nz = 0.012314001688319899 * x + -0.020507696433477912 * y + 1.3303659366080753 * z;
+        var nx = 0.955473421488075 * x - 0.02309845494876471 * y + 0.06325924320057072 * z;
+        var ny = -0.0283697093338637 * x + 1.0099953980813041 * y + 0.021041441191917323 * z;
+        var nz = 0.012314014864481998 * x - 0.020507649298898964 * y + 1.330365926242124 * z;
         return (nx, ny, nz);
     }
 
     public static (double X, double Y, double Z) XyzD65ToXyzD50(double x, double y, double z)
     {
-        var nx = 1.0479298208405488 * x + 0.022946793341019088 * y + -0.05019222954313557 * z;
-        var ny = 0.029627815688159344 * x + 0.990434484573249 * y + -0.01707382502938514 * z;
-        var nz = -0.009243058152591178 * x + 0.015055144896577792 * y + 0.7518742899580008 * z;
+        var nx = 1.0479297925449969 * x + 0.022946870601609652 * y - 0.05019226628920524 * z;
+        var ny = 0.02962780877005599 * x + 0.9904344267538799 * y - 0.017073799063418826 * z;
+        var nz = -0.009243040646204504 * x + 0.015055191490298152 * y + 0.7518742814281371 * z;
         return (nx, ny, nz);
     }
 
@@ -240,29 +242,29 @@ public static class ColorConversion
     {
         // Invert the same XYZ and LMS matrices as XyzD65ToOklab.
         // A mismatch introduces chroma into neutral colors.
-        var l_ = 0.9999999984505199 * L + 0.39633779217376786 * a + 0.2158037580607588 * b;
-        var m_ = 1.0000000088817607 * L - 0.10556134232365634 * a - 0.0638541747717059 * b;
-        var s_ = 1.000000054672411 * L - 0.08948418209496577 * a - 1.291485537864092 * b;
+        var l_ = L + 0.3963377773761749 * a + 0.2158037573099136 * b;
+        var m_ = L - 0.1055613458156586 * a - 0.0638541728258133 * b;
+        var s_ = L - 0.0894841775298119 * a - 1.2914855480194092 * b;
         var l = l_ * l_ * l_;
         var m = m_ * m_ * m_;
         var s = s_ * s_ * s_;
         // LMS → XYZ D65
-        var x = 1.2268798733086537 * l - 0.5578149965257001 * m + 0.2813910501621926 * s;
-        var y = -0.04057576249370204 * l + 1.1122868293376755 * m - 0.07171106663156056 * s;
-        var z = -0.07637294979621581 * l - 0.42149332394028827 * m + 1.58692402441589 * s;
+        var x = 1.2268798758459243 * l - 0.5578149944602171 * m + 0.2813910456659647 * s;
+        var y = -0.0405757452148008 * l + 1.112286803280317 * m - 0.0717110580655164 * s;
+        var z = -0.0763729366746601 * l - 0.4214933324022432 * m + 1.5869240198367816 * s;
         return (x, y, z);
     }
 
     public static (double L, double a, double b) XyzD65ToOklab(double x, double y, double z)
     {
-        var l = 0.8190224432164319 * x + 0.3619062562801221 * y - 0.12887378261216414 * z;
-        var m = 0.0329836671023158 * x + 0.9292868468965546 * y + 0.03614466816999844 * z;
-        var s = 0.048177199566046255 * x + 0.26423952494422764 * y + 0.6335478258136937 * z;
+        var l = 0.819022437996703 * x + 0.3619062600528904 * y - 0.1288737815209879 * z;
+        var m = 0.0329836539323885 * x + 0.9292868615863434 * y + 0.0361446663506424 * z;
+        var s = 0.0481771893596242 * x + 0.2642395317527308 * y + 0.6335478284694309 * z;
         var l_ = Math.Cbrt(l); var m_ = Math.Cbrt(m); var s_ = Math.Cbrt(s);
         return (
-            0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
-            1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
-            0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_);
+            0.210454268309314 * l_ + 0.7936177747023054 * m_ - 0.0040720430116193 * s_,
+            1.9779985324311684 * l_ - 2.42859224204858 * m_ + 0.450593709617411 * s_,
+            0.0259040424655478 * l_ + 0.7827717124575296 * m_ - 0.8086757549230774 * s_);
     }
 
     /// <summary>HSL with h in degrees, s/l in 0..1 → sRGB 0..1.</summary>
@@ -290,9 +292,11 @@ public static class ColorConversion
             return (gray, gray, gray);
         }
         var (r, g, b) = HslToSrgb(h, 1.0, 0.5);
-        r = r * (1 - w - black) + w;
-        g = g * (1 - w - black) + w;
-        b = b * (1 - w - black) + w;
+        // Interpolate between the endpoints directly. Subtracting
+        // whiteness and then adding it back can round a half-byte down.
+        r = (1 - r) * w + r * (1 - black);
+        g = (1 - g) * w + g * (1 - black);
+        b = (1 - b) * w + b * (1 - black);
         return (r, g, b);
     }
 

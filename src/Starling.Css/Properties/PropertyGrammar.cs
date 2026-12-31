@@ -96,6 +96,10 @@ internal static class PropertyGrammar
             keywords.Add("auto");
             keywords.Add("span");
         }
+        else if (type == "single-transition-property")
+        {
+            keywords.Add("none");
+        }
 
         CollectKeywords(node, keywords);
         return Rewrite(node, keywords.ToFrozenSet(StringComparer.OrdinalIgnoreCase));
@@ -601,7 +605,7 @@ internal static class PropertyGrammar
                 return WithoutWhitespace(function.Values) is [var light, CssTokenValue { Token.Type: CssTokenType.Comma }, var dark]
                     && IsColor(light) && IsColor(dark);
             case CssFunction function:
-                return ParsesAs(function, static parsed => TreeCounting.Bind(parsed, null) is CssColor or CssColorMix);
+                return ParsesAs(function, static parsed => TreeCounting.Bind(parsed, null) is CssColor or CssColorExpression);
             default:
                 return false;
         }

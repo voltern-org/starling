@@ -237,8 +237,8 @@ internal sealed partial class InlineLayout
                     }
 
                     var metrics = ResolveInlineBoxMetrics(edge.Box, availableWidth, lines.Count == 0 ? edge.FirstLine : null);
-                    var start = edge.Box.Margin.Left + metrics.Padding.Left + metrics.Border.Left;
-                    if (edge.Box.Margin.Left != 0 || metrics.Padding.Left != 0 || metrics.Border.Left != 0)
+                    var start = InlineEdgeSize(edge.Box, metrics, line.Floats.Axes, start: true, out var decorated);
+                    if (decorated)
                     {
                         RecordInlineEdge(edge.Box);
                     }
@@ -247,7 +247,7 @@ internal sealed partial class InlineLayout
                     pendingStartEdge += start;
                     if (InlineBoxFragments.Clones(edge.Box))
                     {
-                        line.OpenClone(start, metrics.Padding.Right + metrics.Border.Right + edge.Box.Margin.Right);
+                        line.OpenClone(start, InlineEdgeSize(edge.Box, metrics, line.Floats.Axes, start: false, out _));
                     }
 
                     edge.Box.EmptyAnchor = null;
@@ -267,15 +267,15 @@ internal sealed partial class InlineLayout
 
                     line.CloseInlineBox();
 
-                    var end = metrics.Padding.Right + metrics.Border.Right + edge.Box.Margin.Right;
-                    if (edge.Box.Margin.Right != 0 || metrics.Padding.Right != 0 || metrics.Border.Right != 0)
+                    var end = InlineEdgeSize(edge.Box, metrics, line.Floats.Axes, start: false, out var decorated);
+                    if (decorated)
                     {
                         RecordInlineEdge(edge.Box);
                     }
 
                     if (InlineBoxFragments.Clones(edge.Box))
                     {
-                        line.CloseClone(edge.Box.Margin.Left + metrics.Padding.Left + metrics.Border.Left, end);
+                        line.CloseClone(InlineEdgeSize(edge.Box, metrics, line.Floats.Axes, start: true, out _), end);
                     }
 
                     cursorX += end;
@@ -301,11 +301,16 @@ internal sealed partial class InlineLayout
                     var firstFragment = text.Owner.Fragments.Count;
                     LayoutText(text, container.Style,
                         fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, ref pendingStartEdge, ref openWords);
+                    ApplyEmphasis(text.Owner, firstFragment, text.Owner.Fragments.Count, text.Style ?? container.Style, line);
                     if (text.IsFirstLetter && text.Style is { } letterStyle)
                     {
                         text.Owner.FirstLetter = (firstFragment, text.Owner.Fragments.Count, letterStyle);
                     }
 
+                    break;
+                case RubyRun ruby:
+                    LayoutRuby(ruby.Container, availableWidth, fragments, endEdges, runs, runIndex, line, ref cursorX, ref cursorY,
+                        ref currentLineHeight, ref pendingStartEdge, ref openWords);
                     break;
                 case ImageRun image:
                     LayoutImage(image.Box, availableWidth, verticalLines);
@@ -336,7 +341,7 @@ internal sealed partial class InlineLayout
             }
 
             // A line may break on either side of a replaced or atomic inline.
-            if (run is not TextRun)
+            if (run is not (TextRun or RubyRun))
             {
                 openWords = null;
                 line.CollapseBoundary = fragments.Count;
@@ -361,8 +366,9 @@ internal sealed partial class InlineLayout
             owner.FirstLineFragments = index + 1;
         }
 
-        var growth = AlignLinesVertically(lines, aligned, line.Texts, fragments, staticBoxes, normalStrut, firstStrut);
         TrimLineEndSpaces(lines, fragments, placedImages, placedAtomics, line.Floats.Axes);
+        TrimLinePunctuation(fragments);
+        var growth = AlignLinesVertically(lines, aligned, line.Texts, fragments, staticBoxes, normalStrut, firstStrut);
 
         // A line holding only out-of-flow content is zero-height.
         var contentHeight = hasInFlow
@@ -406,6 +412,11 @@ internal sealed partial class InlineLayout
             {
                 container.FirstLine = FirstLineGeometry(firstLine, fragments, aligned);
             }
+        }
+
+        if (line.RubySlots is { } slots)
+        {
+            PositionRuby(slots);
         }
 
         if (!verticalLines && container.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" })
@@ -482,7 +493,7 @@ internal sealed partial class InlineLayout
         ref double currentLineHeight,
         ref double pendingStartEdge,
         ref UnbreakableWords? openWords,
-        int fromSegment = 0, int fromToken = 0)
+        int fromSegment = 0, int fromToken = 0, Hyphenation? continuation = null)
     {
         var line = _lineStates.Peek();
         var firstLine = !run.IsFirstLetter && line.Lines.Count == 0 ? run.Owner.FirstLineStyle : null;
@@ -502,6 +513,32 @@ internal sealed partial class InlineLayout
         var wordSpacing = ResolveSpacing(effectiveStyle, PropertyId.WordSpacing, localFontSize);
         var breakMode = ResolveBreakMode(effectiveStyle, line.IsMinContentProbe);
         var wrapping = LineBreakRules.CharacterWrappingFor(effectiveStyle);
+
+        if (run.WidthAfterSoftHyphen is { } following)
+        {
+            if (ws.Wrap && cursorX + following > LineRight + WrapTolerance
+                && effectiveStyle?.Get(PropertyId.Hyphens) is not CssKeyword { Name: "none" }
+                && (line.ContainerStyle?.Get(PropertyId.HyphenateLimitLines) is not CssNumber limit
+                    || line.ConsecutiveHyphens < limit.Value))
+            {
+                var mark = effectiveStyle?.Get(PropertyId.HyphenateCharacter) is CssString custom
+                    ? custom.Value : DefaultHyphen(localFontSize, localSpec);
+                if (mark.Length > 0)
+                {
+                    var part = ShapeWordPart(mark, localFontSize, localSpec, letterSpacing);
+                    currentLineHeight = Math.Max(currentLineHeight, localLineHeight);
+                    var start = run.Owner.Fragments.Count;
+                    AddFragment(run.Owner, fragments, new TextFragment(mark, cursorX, cursorY, part.Advance,
+                        currentLineHeight, localBaseline, part.Shaped));
+                    line.AddText(run.Owner, start, localBaseline, localLineHeight, includeFallback);
+                }
+                BreakLine(ref cursorY, ref currentLineHeight, line.NormalHeight, hyphenated: true);
+                cursorX = LineLeft;
+                pendingStartEdge = 0;
+                openWords = null;
+            }
+            return;
+        }
 
         var segments = SegmentTokens(run, effectiveStyle, ws, letterSpacing, localFontSize, localSpec, wrapping, containerStyle);
         var firstFragment = run.Owner.Fragments.Count;
@@ -531,19 +568,21 @@ internal sealed partial class InlineLayout
 
             for (var t = s == fromSegment ? fromToken : 0; t < segments[s].Length; t++)
             {
-                if (!LayoutToken(run.Owner, segments[s][t], ws, breakMode, wrapping, firstLine is not null,
-                    localFontSize, localSpec, localLineHeight, localBaseline,
-                    letterSpacing, wordSpacing,
-                    fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, ref pendingStartEdge, ref openWords))
+                do
                 {
-                    // The word did not fit the first line. Shape it and the
-                    // remaining words with the ordinary inherited style.
-                    line.AddText(run.Owner, firstFragment, localBaseline, localLineHeight, includeFallback);
-                    currentLineHeight = line.NormalHeight;
-                    LayoutText(run, containerStyle, fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight,
-                        ref pendingStartEdge, ref openWords, s, t);
-                    return;
+                    if (!LayoutToken(run.Owner, segments[s][t], effectiveStyle, ws, breakMode, wrapping, firstLine is not null,
+                        localFontSize, localSpec, localLineHeight, localBaseline,
+                        letterSpacing, wordSpacing, ref continuation,
+                        fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, ref pendingStartEdge, ref openWords))
+                    {
+                        line.AddText(run.Owner, firstFragment, localBaseline, localLineHeight, includeFallback);
+                        currentLineHeight = line.NormalHeight;
+                        LayoutText(run, containerStyle, fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight,
+                            ref pendingStartEdge, ref openWords, s, t, continuation);
+                        return;
+                    }
                 }
+                while (continuation is not null);
             }
         }
 
@@ -587,6 +626,8 @@ internal sealed partial class InlineLayout
             var tabSize = ws.PreserveSpaces && text.Contains('\t') ? ResolveTabSize(style, fontSize, containerStyle) : 0;
             var justify = style?.Get(PropertyId.TextAlignAll) is CssKeyword { Name: "justify" }
                 || style?.Get(PropertyId.TextAlignLast) is CssKeyword { Name: "justify" };
+            var autospace = AutospaceMode(style?.Get(PropertyId.TextAutospace));
+            var punctuation = FrenchSpacing(run.Owner, autospace);
             ShapedRun? space = null;
             // Unicode line and paragraph separators survive document
             // white-space collapsing, including in a non-wrapping line.
@@ -599,6 +640,10 @@ internal sealed partial class InlineLayout
             {
                 text = MapWhiteSpace(text, text.Length, WhiteSpaceMap.HardBreaks);
             }
+            if ((autospace & 16) != 0)
+            {
+                text = RemoveReplacedSpaces(text, punctuation ? autospace : autospace & ~4, SpacingOrientation(style));
+            }
             if (hardBreaks || ws.PreserveNewlines && text.Contains('\n'))
             {
                 // TextTransforms has already handled carriage returns. Empty
@@ -607,12 +652,12 @@ internal sealed partial class InlineLayout
                 var i = 0;
                 foreach (var range in text.AsSpan().Split('\n'))
                 {
-                    segments[i++] = Tokenize(text[range], ws, tabSize, fontSize, spec, letterSpacing, wrapping, justify, ref space);
+                    segments[i++] = Tokenize(text[range], ws, tabSize, fontSize, spec, letterSpacing, wrapping, justify, punctuation, ref space);
                 }
             }
             else
             {
-                segments = [Tokenize(text, ws, tabSize, fontSize, spec, letterSpacing, wrapping, justify, ref space)];
+                segments = [Tokenize(text, ws, tabSize, fontSize, spec, letterSpacing, wrapping, justify, punctuation, ref space)];
             }
         }
 
@@ -630,6 +675,7 @@ internal sealed partial class InlineLayout
     private bool LayoutToken(
         TextBox owner,
         Token token,
+        ComputedStyle? style,
         WhiteSpaceMode ws,
         BreakMode breakMode,
         CharacterWrapping wrapping,
@@ -640,6 +686,7 @@ internal sealed partial class InlineLayout
         double baseline,
         double letterSpacing,
         double wordSpacing,
+        ref Hyphenation? continuation,
         List<(TextBox Owner, int Index)> fragments,
         List<InlineEdges> endEdges,
         ref double cursorX,
@@ -674,6 +721,11 @@ internal sealed partial class InlineLayout
                 return true;
             }
 
+            if (token.Text[0] == '\u3000')
+            {
+                TrimPunctuation(owner, ref token, style, fragments, fontSize, spec, letterSpacing,
+                    atLineStart, pendingStartEdge == 0, ref cursorX, cursorY);
+            }
             var spaceWidth = token.IsTab
                 ? TabAdvance(cursorX, token.Advance, fontSize, spec)
                 : token.Advance + wordSpacing * token.SpaceCount;
@@ -725,10 +777,27 @@ internal sealed partial class InlineLayout
             return true;
         }
 
+        var plan = continuation;
+        continuation = null;
+        if (plan is not null)
+        {
+            if (plan.Start == plan.Word.Length)
+            {
+                return true;
+            }
+            var suffix = plan.JoinsAt(plan.Start) ? string.Concat("\u200d", plan.Word.AsSpan(plan.Start)) : plan.Word[plan.Start..];
+            token = ShapeWordPart(suffix, fontSize, spec, letterSpacing);
+        }
+        var originalShape = token.Shaped;
+        var punctuation = TrimPunctuation(owner, ref token, style, fragments, fontSize, spec, letterSpacing,
+            atLineStart, pendingStartEdge == 0, ref cursorX, cursorY);
         var width = token.Advance;
+        var replacesSpace = false;
+        var spacing = atLineStart || pendingStartEdge != 0 ? 0
+            : SpacingBefore(fragments, owner, token.Text, style, cursorX, cursorY, out replacesSpace);
         var line = _lineStates.Peek();
         var expanded = lineHeight <= currentLineHeight || !line.Floats.Context.HasShapes
-            || line.TryExpandBand(cursorY, line.UsedHeight(lineHeight), width, ref cursorX);
+            || line.TryExpandBand(cursorY, line.UsedHeight(lineHeight), spacing + width, ref cursorX);
         if (expanded)
         {
             lineOrigin = LineLeft;
@@ -746,7 +815,22 @@ internal sealed partial class InlineLayout
         var followsBreakableSpace = openWords is null && !atLineStart
             && CollapsedSpaceWidthBefore(fragments, cursorX, cursorY).HasValue;
         var mayWrapGroup = ws.Wrap || followsBreakableSpace || openWords is { MayWrapBefore: true } || (retryNowrap && WhiteSpaceMode.Resolve(line.ContainerStyle).Wrap);
-        var overflows = (mayWrapGroup || (retryNowrap && line.Narrowed)) && (!expanded || cursorX + width > LineRight + WrapTolerance);
+        var overflows = (mayWrapGroup || (retryNowrap && line.Narrowed)) && (!expanded || cursorX + spacing + width > LineRight + WrapTolerance);
+
+        var following = plan?.Following ?? token.JoinedBreaks?.Following ?? 0;
+        if (ws.Wrap && (overflows || following > 0 && cursorX + spacing + width + following > LineRight + WrapTolerance))
+        {
+            plan ??= token.JoinedBreaks?.Restart()
+                ?? Hyphenation.Create(owner, line.ContainerStyle, token.Text, token.SoftSource, line.ConsecutiveHyphens);
+            if (plan is not null && HyphenatedPrefix(plan, LineRight - cursorX - spacing, fontSize, spec, letterSpacing,
+                atLineStart && breakMode == BreakMode.None && !line.Narrowed) is { } prefix)
+            {
+                continuation = plan;
+                token = prefix;
+                width = prefix.Advance;
+                overflows = false;
+            }
+        }
 
         // A word that meets the previous one with no space between them, as
         // across adjacent inline boxes, starts a line only where a break
@@ -758,7 +842,7 @@ internal sealed partial class InlineLayout
                 : null;
         if (joinedTo is { } words && overflows)
         {
-            if (!TryMoveWordsToNextLine(words, width, lineHeight, lineOrigin,
+            if (!TryMoveWordsToNextLine(words, spacing + width, lineHeight, lineOrigin,
                 fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, mayWrapGroup, retry: retryNowrap)
                 && ws.Wrap && breakMode != BreakMode.None && contentX > lineOrigin)
             {
@@ -790,13 +874,54 @@ internal sealed partial class InlineLayout
 
         // A token wider than an empty line can use an emergency opportunity.
         var lineHasContent = cursorX - pendingStartEdge > LineLeft + 0.0001;
+        if (!lineHasContent)
+        {
+            spacing = 0;
+            if (!atLineStart && (punctuation & Punctuation.Opening) != 0)
+            {
+                // A punctuation pair no longer shares a line after a wrap.
+                var shape = TrimsOpening(style?.Get(PropertyId.TextSpacingTrim), line)
+                    ? HalfWidthShape(token.Text, width, fontSize, spec, letterSpacing) ?? token.Shaped
+                    : originalShape;
+                width = shape.Advance;
+                token = token with { Advance = width, Shaped = shape };
+            }
+        }
+        else if (spacing != 0)
+        {
+            cursorX += spacing;
+            if (replacesSpace)
+            {
+                var (previous, position) = fragments[^1];
+                var space = previous.Fragments[position];
+                previous.Fragments[position] = space with { Width = space.Width + spacing };
+                spacing = 0;
+            }
+        }
         if ((ws.Wrap || retryNowrap) && !lineHasContent)
         {
             FitLine(width, ref cursorX, ref cursorY);
         }
 
+        if (plan is not null && continuation is null && !lineHasContent && cursorX + width + following > LineRight + WrapTolerance
+            && HyphenatedPrefix(plan, LineRight - cursorX, fontSize, spec, letterSpacing, breakMode == BreakMode.None) is { } shorter)
+        {
+            continuation = plan;
+            token = shorter;
+            width = token.Advance;
+        }
+
         pendingStartEdge = 0;
         _lineStates.Peek().PlaceContent();
+        if (continuation is not null)
+        {
+            AddFragment(owner, fragments, new TextFragment(token.Text, cursorX, cursorY, width, currentLineHeight, baseline, token.Shaped)
+                { LeadingAutospace = spacing });
+            BreakLine(ref cursorY, ref currentLineHeight, lineHeight, hyphenated: true);
+            cursorX = LineLeft;
+            openWords = null;
+            return !firstLine;
+        }
         if (ws.Wrap && breakMode != BreakMode.None && width > line.Right - line.CloneEnd - LineLeft && !lineHasContent)
         {
             LayoutBrokenWord(owner, token.Text, fontSize, spec,
@@ -809,7 +934,8 @@ internal sealed partial class InlineLayout
         }
 
         AddFragment(owner, fragments,
-            new TextFragment(token.Text, cursorX, cursorY, width, currentLineHeight, baseline, token.Shaped));
+            new TextFragment(token.Text, cursorX, cursorY, width, currentLineHeight, baseline, token.Shaped)
+            { LeadingAutospace = spacing });
         cursorX += width;
         openWords = joinedTo is { } joined
             ? joined with { LastWord = token.Text, AfterSpace = false, LineHeight = Math.Max(joined.LineHeight, lineHeight) }
@@ -969,7 +1095,9 @@ internal sealed partial class InlineLayout
         double Advance,
         bool IsSpace,
         bool IsTab,
-        int SpaceCount);
+        int SpaceCount,
+        string? SoftSource = null,
+        Hyphenation? JoinedBreaks = null);
 
     // Most segments fit inline. A large paragraph only keeps its final
     // token array. Return temporary storage even when shaping fails.
@@ -1036,6 +1164,7 @@ internal sealed partial class InlineLayout
         double letterSpacing,
         CharacterWrapping wrapping,
         bool justify,
+        bool punctuation,
         ref ShapedRun? spaceShape)
     {
         if (segment.Length == 0)
@@ -1054,7 +1183,7 @@ internal sealed partial class InlineLayout
         var startOffset = segment.Length - content.Length;
         var shapingLength = ws.CollapseSpaces ? content.TrimEnd(" \t").Length : content.Length;
         ShapedRun? whole = null;
-        if (_measurer is not DefaultTextMeasurer && shapingLength > 0)
+        if (_measurer is not DefaultTextMeasurer && shapingLength > 0 && !segment.Contains('\u00ad'))
         {
             var shapingText = segment.Substring(startOffset, shapingLength);
             whole = _measurer.Shape(shapingText, fontSize, spec).WithLetterSpacing(shapingText, letterSpacing);
@@ -1119,8 +1248,8 @@ internal sealed partial class InlineLayout
             }
 
             // Word: a run of non-space characters up to the next space or
-            // soft wrap opportunity. East Asian opportunities are skipped when
-            // the text cannot wrap, so nowrap and pre keep one token per word.
+            // soft wrap or spacing opportunity. A spacing boundary alone
+            // does not permit a break in a non-wrapping run.
             var wordStart = i;
             while (i < segment.Length && segment[i] != ' ' && segment[i] != '\t' && !Separates(segment[i], ws))
             {
@@ -1147,7 +1276,8 @@ internal sealed partial class InlineLayout
                 {
                     i++;
                     if (LineBreakRules.IsBreakAfterHyphen(segment, i)
-                        || (ws.Wrap && LineBreakRules.IsEastAsianBreak(segment, i, wrapping == CharacterWrapping.KeepAll)))
+                        || (ws.Wrap && LineBreakRules.IsEastAsianBreak(segment, i, wrapping == CharacterWrapping.KeepAll))
+                        || SpacingBoundary(segment, i, punctuation))
                     {
                         break;
                     }
@@ -1155,13 +1285,75 @@ internal sealed partial class InlineLayout
             }
 
             var word = segment[wordStart..i];
-            var wordShaped = sliced?.Slice(wordStart - startOffset, i - startOffset, word)
+            string? softSource = null;
+            if (word.Contains('\u00ad'))
+            {
+                softSource = word;
+                word = word.Replace("\u00ad", "", StringComparison.Ordinal);
+                if (word.Length == 0)
+                {
+                    continue;
+                }
+            }
+            // A fullwidth punctuation mark can carry a negative GPOS
+            // offset from halt. Preserve it when splitting at the mark.
+            var wordShaped = (FullWidthPunctuation(word[0])
+                ? sliced?.SliceWithinWord(wordStart - startOffset, i - startOffset, word)
+                : sliced?.Slice(wordStart - startOffset, i - startOffset, word))
                 ?? (word.Length == shapingLength ? whole : null)
                 ?? _measurer.Shape(word, fontSize, spec).WithLetterSpacing(word, letterSpacing);
-            tokens.Add(new Token(word, wordShaped, wordShaped.Advance, IsSpace: false, IsTab: false, SpaceCount: 0));
+            tokens.Add(new Token(word, wordShaped, wordShaped.Advance, IsSpace: false, IsTab: false, SpaceCount: 0, softSource));
         }
 
         return tokens.ToArray();
+    }
+
+    private Token? HyphenatedPrefix(Hyphenation plan, double available, double size, FontSpec spec, double spacing, bool allowOverflow)
+    {
+        if (_lineStates.Peek().ConsecutiveHyphens >= plan.Limit || plan.Next >= plan.Offsets.Length)
+        {
+            return null;
+        }
+
+        // Include the mark in shaping. A custom mark can contain several
+        // glyphs and can change the kerning of the last visible letter.
+        Token? best = null;
+        var next = plan.Next;
+        var leading = plan.JoinsAt(plan.Start) ? "\u200d" : "";
+        var mark = plan.Mark ?? DefaultHyphen(size, spec);
+        while (next < plan.Offsets.Length)
+        {
+            var end = plan.Offsets[next];
+            var joiner = plan.JoinsAt(end) ? "\u200d" : "";
+            var text = string.Concat(leading, plan.Word.AsSpan(plan.Start, end - plan.Start), joiner, mark);
+            var part = ShapeWordPart(text, size, spec, spacing);
+            if (part.Advance > available + WrapTolerance)
+            {
+                if (best is null && allowOverflow)
+                {
+                    best = part;
+                    next++;
+                }
+                break;
+            }
+            best = part;
+            next++;
+        }
+        if (best is not null)
+        {
+            plan.Start = plan.Offsets[next - 1];
+            plan.Next = next;
+        }
+        return best;
+    }
+
+    private string DefaultHyphen(double size, FontSpec spec)
+        => _measurer.Shape("\u2010", size, spec).FallbackBounds is null ? "\u2010" : "-";
+
+    private Token ShapeWordPart(string text, double size, FontSpec spec, double spacing)
+    {
+        var shaped = _measurer.Shape(text, size, spec).WithLetterSpacing(text, spacing);
+        return new Token(text, shaped, shaped.Advance, false, false, 0);
     }
 
     private static bool Separates(char c, WhiteSpaceMode mode)
@@ -1934,12 +2126,28 @@ internal sealed partial class InlineLayout
     /// and <see cref="Box.Box.Border"/>, which offset a box's content origin:
     /// the content of an inline box shares the line's coordinates.
     /// </summary>
+    private static double InlineEdgeSize(InlineBox box, InlineBoxMetrics metrics, Block.FloatShapeAxes axes, bool start, out bool decorated)
+    {
+        var margin = Side(box.Margin);
+        var padding = Side(metrics.Padding);
+        var border = Side(metrics.Border);
+        decorated = margin != 0 || padding != 0 || border != 0;
+        return margin + padding + border;
+
+        double Side(Edges edges) => axes.Vertical
+            ? start != axes.InlineReversed ? edges.Top : edges.Bottom
+            : start ? edges.Left : edges.Right;
+    }
+
     private InlineBoxMetrics ResolveInlineBoxMetrics(InlineBox box, double containerWidth, ComputedStyle? firstLine)
     {
         var style = firstLine ?? box.Style;
         var basis = Block.IntrinsicSizes.PercentageBasis(containerWidth);
-        box.Margin = new Edges(0, ResolveLength(style, PropertyId.MarginRight, basis) ?? 0,
-            0, ResolveLength(style, PropertyId.MarginLeft, basis) ?? 0);
+        box.Margin = _lineStates.Peek().VerticalLines
+            ? new Edges(ResolveLength(style, PropertyId.MarginTop, basis) ?? 0, 0,
+                ResolveLength(style, PropertyId.MarginBottom, basis) ?? 0, 0)
+            : new Edges(0, ResolveLength(style, PropertyId.MarginRight, basis) ?? 0,
+                0, ResolveLength(style, PropertyId.MarginLeft, basis) ?? 0);
         var fontSize = ResolveFontSize(style);
         var spec = ResolveFontSpec(style);
         var metrics = new InlineBoxMetrics(
@@ -2502,8 +2710,8 @@ internal sealed partial class InlineLayout
             {
                 continue;
             }
-            var left = edge.Box.Margin.Left + metrics.Padding.Left + metrics.Border.Left;
-            var right = edge.Box.Margin.Right + metrics.Padding.Right + metrics.Border.Right;
+            var left = InlineEdgeSize(edge.Box, metrics, axes, start: true, out _);
+            var right = InlineEdgeSize(edge.Box, metrics, axes, start: false, out _);
             if (left == 0 && right == 0)
             {
                 continue;
@@ -2741,6 +2949,7 @@ internal sealed partial class InlineLayout
 
         /// <summary>Text whose placement differs from the strut's.</summary>
         public List<InlineText> Texts { get; } = [];
+        public List<RubyPlacement>? RubySlots { get; set; }
 
         public void OpenInlineBox(LineStrut? box, LineStrut? first)
         {
@@ -2820,6 +3029,7 @@ internal sealed partial class InlineLayout
         public double Width { get; } = width;
 
         public bool IsMinContentProbe { get; set; }
+        public int ConsecutiveHyphens { get; set; }
 
         public bool VerticalLines { get; } = verticalLines;
 
@@ -3264,9 +3474,11 @@ internal sealed partial class InlineLayout
     private readonly record struct AlignedItem(Box.Box Box, int Line, double Height, LineAnchor Anchor, double Offset, double MarginTop);
 
     /// <summary>Closes the current line and starts the next one.</summary>
-    private void BreakLine(ref double cursorY, ref double currentLineHeight, double nextLineHeight, bool forced = false, int floatsBefore = int.MaxValue)
+    private void BreakLine(ref double cursorY, ref double currentLineHeight, double nextLineHeight, bool forced = false,
+        int floatsBefore = int.MaxValue, bool hyphenated = false)
     {
         var line = _lineStates.Peek();
+        line.ConsecutiveHyphens = hyphenated ? line.ConsecutiveHyphens + 1 : 0;
         var growth = line.UsedHeight(currentLineHeight) - currentLineHeight;
         line.Lines.Add(new LineSpan(cursorY, currentLineHeight, line.Left, line.Right, growth, forced));
         if (forced)
@@ -3332,7 +3544,12 @@ internal sealed partial class InlineLayout
         {
             for (var f = text.Start; f < text.End; f++)
             {
-                var i = LineAt(oldLines, text.Owner.Fragments[f].Y);
+                var fragment = text.Owner.Fragments[f];
+                if (fragment.Shaped is null && fragment.Width == 0 && WhiteSpaceMode.IsTrimmableSpace(fragment.Text))
+                {
+                    continue;
+                }
+                var i = LineAt(oldLines, fragment.Y);
                 var (strutHeight, baseline) = i == 0 ? firstStrut : normal;
                 var extent = textExtents![i] ?? new LineVerticalExtent(strutHeight);
                 extent.Include(LineAnchor.Baseline, text.Top, text.Height, baseline);
@@ -3579,6 +3796,13 @@ internal sealed partial class InlineLayout
     /// </summary>
     private static bool TryFindBaseline(Box.Box box, double contentTop, bool last, out double baseline)
     {
+        if (box is InlineBox { EmptyAnchor.Fragments: { Count: > 0 } anchors } && RubyRole(box) == "ruby")
+        {
+            var anchor = last ? anchors[^1] : anchors[0];
+            baseline = contentTop + anchor.Y + anchor.Baseline;
+            return true;
+        }
+
         for (var n = 0; n < box.Children.Count; n++)
         {
             var child = box.Children[last ? box.Children.Count - 1 - n : n];
@@ -3601,7 +3825,7 @@ internal sealed partial class InlineLayout
 
             // Fragments under a non-atomic inline box share its formatting
             // context's coordinates.
-            var childTop = child is InlineBox && child.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }
+            var childTop = child is InlineBox inline && InlineBoxFragments.IsFlowDisplay(inline)
                 ? contentTop
                 : contentTop + child.Frame.Y + child.Border.Top + child.Padding.Top;
             if (TryFindBaseline(child, childTop, last, out baseline))
@@ -4175,6 +4399,7 @@ internal sealed partial class InlineLayout
     private sealed record TextRun(string Text, ComputedStyle? Style, TextBox Owner, bool IsFirstLetter, int SourceOffset = 0) : InlineRun
     {
         public RunTokens? Joined { get; set; }
+        public double? WidthAfterSoftHyphen { get; set; }
     }
     private sealed record ImageRun(ImageBox Box) : InlineRun;
     private sealed record AtomicRun(InlineBox Box) : InlineRun;
@@ -4196,10 +4421,18 @@ internal sealed partial class InlineLayout
     /// line (CSS 2.2 §9.5.1).</summary>
     private sealed record FloatRun(Box.Box Box) : InlineRun;
 
-    private static void Flatten(Box.Box box, List<InlineRun> runs)
+    private static void Flatten(Box.Box box, List<InlineRun> runs, bool inAnnotation = false)
     {
-        foreach (var child in box.Children)
+        if (HasRubyAnnotations(box))
         {
+            runs.Add(new RubyRun(box));
+            return;
+        }
+
+        inAnnotation |= RubyRole(box) is "ruby-text" or "ruby-text-container";
+        for (var childIndex = 0; childIndex < box.Children.Count; childIndex++)
+        {
+            var child = box.Children[childIndex];
             // Block layout places an outside marker.
             if (child is MarkerBox { Position: MarkerPosition.Outside })
             {
@@ -4231,28 +4464,36 @@ internal sealed partial class InlineLayout
                     tb.FirstLetter = null;
                     tb.FirstLineFragments = 0;
                     tb.FirstLineStyle = null;
-                    runs.Add(new TextRun(tb.Text, tb.Style, tb, IsFirstLetter: false));
+                    var text = tb.Text;
+                    if ((inAnnotation || IsIntraRubySpace(box, childIndex, text)) && text.AsSpan().ContainsAny('\r', '\n'))
+                    {
+                        text = NormalizeWhitespace(text);
+                    }
+                    runs.Add(new TextRun(text, tb.Style, tb, IsFirstLetter: false));
                     break;
                 case ImageBox img:
                     runs.Add(new ImageRun(img));
                     break;
                 case InlineBox ib when IsLineBreak(ib):
-                    runs.Add(LineBreakRun.Instance);
+                    if (!inAnnotation)
+                    {
+                        runs.Add(LineBreakRun.Instance);
+                    }
                     break;
                 case InlineBox ib when IsAtomicInline(ib):
                     runs.Add(new AtomicRun(ib));
                     break;
-                case InlineBox ib when ib.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }:
+                case InlineBox ib when InlineBoxFragments.IsFlowDisplay(ib):
                     runs.Add(new InlineBoxEdgeRun(ib, Begin: true));
-                    Flatten(ib, runs);
+                    Flatten(ib, runs, inAnnotation);
                     runs.Add(new InlineBoxEdgeRun(ib, Begin: false));
                     break;
                 case InlineBox ib:
-                    Flatten(ib, runs);
+                    Flatten(ib, runs, inAnnotation);
                     break;
                 default:
                     // Block-in-inline would land here; in v1 we just walk it as a sub-tree.
-                    Flatten(child, runs);
+                    Flatten(child, runs, inAnnotation);
                     break;
             }
         }

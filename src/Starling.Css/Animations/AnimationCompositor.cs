@@ -28,7 +28,7 @@ public sealed class AnimationCompositor
 
     // Per-element cache so re-cascades that produce the same animation list
     // don't restart playback.
-    private readonly Dictionary<Element, IReadOnlyList<AnimationDeclaration>> _lastDecls = new();
+    private readonly Dictionary<(Element Element, string? Pseudo), IReadOnlyList<AnimationDeclaration>> _lastDecls = [];
     // Before-change style per element (CSS Transitions 1 §3): the static
     // cascade last observed, which the next style change transitions from.
     // Weak keys, so a removed element takes its entry with it.
@@ -49,6 +49,14 @@ public sealed class AnimationCompositor
         _animations = animations;
         _transitions = transitions;
         _customFrames = new CustomPropertyFrames(animations, transitions, StaticStyle, FrameFont);
+    }
+
+    // A timeline can span several layouts. Revert uses the engine that
+    // registered the current keyframes and its user and user-agent sheets.
+    internal StyleEngine? Cascade
+    {
+        get => _customFrames.Cascade;
+        set => _customFrames.Cascade = value;
     }
 
     private ComputedStyle? StaticStyle(Element element) => _beforeChange.TryGetValue(element, out var style) ? style : null;
@@ -301,6 +309,7 @@ public sealed class AnimationCompositor
             if ((!IsUndisplayed(before) && DeclaresTimedTransition(staticStyle)) || _transitions.HasActiveTransition(element))
             {
                 var transitionProperty = PhysicalTransitionProperty(staticStyle, staticStyle.Get(PropertyId.TransitionProperty));
+                _transitions.CancelUnmatched(element, transitionProperty);
                 Func<PropertyId, CssValue?> read = p => p == PropertyId.TransitionProperty ? transitionProperty
                     : staticStyle.TryGet(p, out var v) ? v : null;
                 var candidates = TransitionEngine.Candidates(before.Get(PropertyId.TransitionBehavior), staticStyle.Get(PropertyId.TransitionBehavior));
@@ -329,10 +338,10 @@ public sealed class AnimationCompositor
                         {
                             var parent = InheritanceSource(element, null);
                             previous ??= new KeyframeValueResolver();
-                            previous.Reset(element, before, before.CustomProperties, parent);
+                            previous.Reset(Cascade, element, before, before.CustomProperties, parent);
                             previous.Property = prop;
                             current ??= new KeyframeValueResolver();
-                            current.Reset(element, staticStyle, staticStyle.CustomProperties, parent);
+                            current.Reset(Cascade, element, staticStyle, staticStyle.CustomProperties, parent);
                             current.Property = prop;
                             oldVal = _animations.GetEffective(element, prop, previous.Endpoint(oldVal), previous.Resolve) ?? oldVal;
                             newVal = _animations.GetEffective(element, prop, current.Endpoint(newVal), current.Resolve) ?? newVal;
@@ -352,7 +361,7 @@ public sealed class AnimationCompositor
                             if (colors is null)
                             {
                                 colors = new KeyframeValueResolver();
-                                colors.Reset(element, staticStyle, staticStyle.CustomProperties, InheritanceSource(element, null));
+                                colors.Reset(Cascade, element, staticStyle, staticStyle.CustomProperties, InheritanceSource(element, null));
                             }
                             colors.Property = prop;
                             // Keep currentColor in the effect. Its value can change on
@@ -373,17 +382,44 @@ public sealed class AnimationCompositor
 
         // Newly declared or canceled CSS animations enter the effect
         // stack only after comparing the styles for transitions.
-        var decls = hidden ? [] : BuildDeclarations(staticStyle);
-        if (_lastDecls.TryGetValue(element, out var prior) ? !DeclsEqual(prior, decls) : decls.Count > 0)
+        ObserveAnimations(element, null, hidden ? null : staticStyle);
+        if (_lastDecls.Count > 0)
         {
-            _animations.OnAnimationsCascaded(element, decls);
+            if (hidden || staticStyle.Get(PropertyId.Display) is not CssKeyword { Name: "list-item" })
+            {
+                ObserveAnimations(element, "::marker", null);
+            }
+            if (hidden)
+            {
+                ObserveAnimations(element, "::before", null);
+                ObserveAnimations(element, "::after", null);
+            }
+        }
+    }
+
+    private void ObserveAnimations(Element element, string? pseudo, ComputedStyle? style)
+    {
+        var target = (element, pseudo);
+        if (style is null || style.Get(PropertyId.AnimationName) is CssKeyword { Name: "none" })
+        {
+            if (_lastDecls.Remove(target))
+            {
+                _animations.UpdateDeclarations(element, pseudo, null);
+            }
+            return;
+        }
+
+        var decls = BuildDeclarations(style, _animations, element, pseudo);
+        if (_lastDecls.TryGetValue(target, out var prior) ? !DeclsEqual(prior, decls) : decls.Count > 0)
+        {
+            _animations.UpdateDeclarations(element, pseudo, decls);
             if (decls.Count == 0)
             {
-                _lastDecls.Remove(element);
+                _lastDecls.Remove(target);
             }
             else
             {
-                _lastDecls[element] = decls;
+                _lastDecls[target] = decls;
             }
         }
     }
@@ -551,7 +587,7 @@ public sealed class AnimationCompositor
 
         var style = parentFrame is null ? staticStyle : FontFrame.FollowParent(element, staticStyle, parentFrame, root: null);
         var resolver = new KeyframeValueResolver();
-        resolver.Reset(element, style, staticStyle.CustomProperties, InheritanceSource(element, parentFrame));
+        resolver.Reset(Cascade, element, style, staticStyle.CustomProperties, InheritanceSource(element, parentFrame));
         var isRoot = FlatTree.InheritanceParent(element) is null;
         var customProperties = staticStyle.CustomProperties;
         var overrides = new Dictionary<PropertyId, CssValue>();
@@ -647,7 +683,7 @@ public sealed class AnimationCompositor
         if (customFrame is null && !_animations.Document.HasAnimations(element) && !_transitions.HasActiveTransition(element))
         {
             // A style composed while an animation ran no longer acts as if will-change named its properties.
-            return baseStyle.WithAnimatedWillChange(null);
+            return baseStyle.WithAnimatedWillChange(null, baseStyle.NameScopes);
         }
 
         // A frame samples every animated element, so the working state is
@@ -683,7 +719,7 @@ public sealed class AnimationCompositor
         Dictionary<PropertyId, CssValue>? overrides = null;
         var customProperties = customFrame?.CustomProperties ?? baseStyle.CustomProperties;
         var resolver = scratch.Resolver;
-        resolver.Reset(element, baseStyle, customProperties, InheritanceSource(element, parentFrame));
+        resolver.Reset(Cascade, element, baseStyle, customProperties, InheritanceSource(element, parentFrame));
         var animated = scratch.Animated;
         _animations.Document.CollectAnimatedProperties(element, pseudoElement: null, animated);
         var transitioned = _transitions.ActiveProperties(element);
@@ -756,6 +792,7 @@ public sealed class AnimationCompositor
             resolver.CurrentColor = color as CssColor;
         }
 
+        var scopes = baseStyle.NameScopes;
         // Each effect composites over the underlying value: the cascaded
         // value, or the result of the effects before it (Web Animations 1 §5.4).
         foreach (var key in animated)
@@ -771,14 +808,17 @@ public sealed class AnimationCompositor
             }
             var physical = Interpolator.IsSize(prop) ? StyleEngine.PhysicalProperty(baseStyle, prop) : prop;
             resolver.Property = physical;
-            var animVal = baseStyle.TryGet(physical, out var underlying)
-                ? _animations.GetEffective(element, prop, resolver.Endpoint(underlying), resolver.Resolve)
-                : _animations.GetEffective(element, prop, resolver.Resolve);
+            var underlying = baseStyle.TryGet(physical, out var value) ? resolver.Endpoint(value) : null;
+            var animVal = _animations.Document.Sample(element, null, prop, underlying, resolver.Resolve, out var source);
             if (animVal is null)
             {
                 continue;
             }
 
+            if (source is not null && physical is PropertyId.ListStyleType or PropertyId.Content && !ReferenceEquals(underlying, animVal))
+            {
+                scopes = TreeNameScopes.With(scopes, physical, source.RuleScope);
+            }
             (overrides ??= scratch.Overrides)[physical] = Interpolator.SizeResult(animVal);
         }
 
@@ -810,7 +850,7 @@ public sealed class AnimationCompositor
                 : ReferenceEquals(customProperties, baseStyle.CustomProperties)
                     ? baseStyle.WithOverrides(overrides!)
                     : baseStyle.WithFrame(overrides ?? scratch.Overrides, customProperties);
-        return frame.WithAnimatedWillChange(_animations.Document.WillChangeProperties(element));
+        return frame.WithAnimatedWillChange(_animations.Document.WillChangeProperties(element), scopes);
     }
 
     private static VarDependent? VarDependentOf(ComputedStyle style, PropertyId property)
@@ -851,12 +891,17 @@ public sealed class AnimationCompositor
     }
 
     /// <summary>
-    /// Overlays the script animation effects that target the
+    /// Overlays the CSS and script animation effects that target the
     /// <paramref name="pseudo"/> of <paramref name="element"/> onto its
     /// computed <paramref name="pseudoStyle"/>. Returns
     /// <paramref name="pseudoStyle"/> when none applies.
     /// </summary>
     public ComputedStyle SamplePseudoElement(Element element, PseudoElement pseudo, ComputedStyle pseudoStyle)
+        => SamplePseudoElement(element, pseudo, pseudoStyle, StaticStyle(element));
+
+    /// <summary>Samples a pseudo-element while its originating element's
+    /// style is available from the current cascade.</summary>
+    public ComputedStyle SamplePseudoElement(Element element, PseudoElement pseudo, ComputedStyle pseudoStyle, ComputedStyle? origin)
     {
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(pseudoStyle);
@@ -885,9 +930,24 @@ public sealed class AnimationCompositor
             return pseudoStyle;
         }
 
+        if (pseudo is PseudoElement.Before or PseudoElement.After or PseudoElement.Marker)
+        {
+            // Test the static box-generating properties. The animation
+            // itself can set display to none at the end of its effect.
+            var absent = IsUndisplayed(pseudoStyle) || origin is not null && IsUndisplayed(origin)
+                || pseudoStyle.Get(PropertyId.Content) is CssKeyword { Name: "none" }
+                || pseudo == PseudoElement.Marker && origin is not null
+                    && origin.Get(PropertyId.Display) is not CssKeyword { Name: "list-item" };
+            ObserveAnimations(element, selector, absent ? null : pseudoStyle);
+        }
+
         var document = _animations.Document;
+        if (!document.HasAnimations(element))
+        {
+            return pseudoStyle;
+        }
         var resolver = new KeyframeValueResolver();
-        resolver.Reset(element, pseudoStyle, pseudoStyle.CustomProperties, StaticStyle(element));
+        resolver.Reset(Cascade, element, pseudoStyle, pseudoStyle.CustomProperties, origin, pseudo);
         var restricted = PseudoProperties.RestrictedSet(pseudo);
         Dictionary<PropertyId, CssValue>? overrides = null;
         foreach (var key in document.AnimatedProperties(element, selector))
@@ -908,6 +968,16 @@ public sealed class AnimationCompositor
         }
 
         return overrides is null ? pseudoStyle : pseudoStyle.WithOverrides(overrides);
+    }
+
+    /// <summary>Cancels CSS animations when the declaration generating
+    /// <c>::before</c> or <c>::after</c> no longer matches.</summary>
+    public void ForgetGeneratedPseudoElement(Element element, PseudoElement pseudo)
+    {
+        if (_lastDecls.Count != 0 && pseudo is PseudoElement.Before or PseudoElement.After)
+        {
+            ObserveAnimations(element, pseudo == PseudoElement.Before ? "::before" : "::after", null);
+        }
     }
 
     private static bool UsesCurrentColor(PropertyId property) => property is PropertyId.BoxShadow or PropertyId.TextShadow
@@ -953,8 +1023,7 @@ public sealed class AnimationCompositor
     /// because they are live: a keyframe value substitutes the element's
     /// current custom properties, then makes its lengths absolute with the
     /// element's own length context, as the cascade does for a declared value.
-    /// <c>font-size</c> resolves against the parent's font instead, as the
-    /// cascade resolved the declared font size.
+    /// Font-affecting properties use the parent's metrics, as in the cascade.
     /// </summary>
     private sealed class KeyframeValueResolver
     {
@@ -963,6 +1032,8 @@ public sealed class AnimationCompositor
         private static readonly ConditionalWeakTable<CssValue, ComputedKeyframe> Computed = new();
 
         private Element _element = null!;
+        private StyleEngine? _cascade;
+        private PseudoElement? _pseudo;
         private ComputedStyle _style = null!;
         private ComputedStyle? _parent;
         private IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> _customProperties = null!;
@@ -973,9 +1044,12 @@ public sealed class AnimationCompositor
             ResolveEndpoint = Endpoint;
         }
 
-        public void Reset(Element element, ComputedStyle style,
-            IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties, ComputedStyle? parent)
+        public void Reset(StyleEngine? cascade, Element element, ComputedStyle style,
+            IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties, ComputedStyle? parent,
+            PseudoElement? pseudo = null)
         {
+            _cascade = cascade;
+            _pseudo = pseudo;
             _element = element;
             _style = style;
             _parent = parent;
@@ -998,12 +1072,12 @@ public sealed class AnimationCompositor
 
         public CssValue Endpoint(CssValue value)
         {
-            if (value is CssColorMix mix)
+            if (value is CssColorExpression colorExpression)
             {
                 var current = Property == PropertyId.Color
                     ? _parent?.GetColor(PropertyId.Color) ?? CssColor.Black
                     : CurrentColor ?? _style.GetColor(PropertyId.Color);
-                return mix.Compute(LengthContext, current);
+                return colorExpression.Compute(LengthContext, current);
             }
             if (Property is PropertyId.OutlineOffset or PropertyId.OutlineWidth or PropertyId.ColumnRuleWidth
                 or PropertyId.BorderTopWidth or PropertyId.BorderRightWidth or PropertyId.BorderBottomWidth or PropertyId.BorderLeftWidth)
@@ -1017,6 +1091,10 @@ public sealed class AnimationCompositor
             }
             if (Property is PropertyId.TextShadow or PropertyId.BoxShadow)
             {
+                if (Property == PropertyId.TextShadow)
+                {
+                    value = CssShadowShape.ComputedTextShadow(value);
+                }
                 return Interpolator.ShadowEndpoint(value, CurrentColor ?? _style.GetColor(PropertyId.Color));
             }
             if (value is CssKeyword { Name: var name } && (Property == PropertyId.Color || UsesCurrentColor(Property)))
@@ -1032,7 +1110,7 @@ public sealed class AnimationCompositor
                 {
                     return CurrentColor ?? _style.GetColor(PropertyId.Color);
                 }
-                if (SystemColors.TryGet(name, out var color))
+                if (SystemColors.TryGet(name, LengthContext.DarkColorScheme, out var color))
                 {
                     return color;
                 }
@@ -1042,24 +1120,33 @@ public sealed class AnimationCompositor
 
         private CssValue? ResolveValue(CssValue value)
         {
-            if (StyleEngine.ResolveKeyframeValue(value, _customProperties, _element) is not { } substituted)
+            var context = StyleEngine.PropertyContext(Property, LengthContext, _style.FontSizeContext);
+            if (StyleEngine.ResolveKeyframeValue(value, _customProperties, _element, context) is not { } substituted)
             {
                 return null;
             }
 
             // A shared keyframe may inherit a different computed value on
             // every target and frame. Resolve before the keyframe cache.
+            if (substituted is CssKeyword { Name: "revert-layer" or "revert-rule" })
+            {
+                return Endpoint(_style.Get(Property));
+            }
+            if (substituted is CssKeyword { Name: "revert" })
+            {
+                substituted = _cascade?.RevertAnimationOrigin(_element, _pseudo, Property, _style, _parent, _customProperties)
+                    ?? new CssKeyword("unset");
+            }
             if (substituted is CssKeyword { Name: "initial" or "inherit" or "unset" } wide)
             {
                 var inherits = wide.Name == "inherit" || (wide.Name == "unset" && PropertyRegistry.Inherits(Property));
                 return Endpoint(inherits && _parent is not null ? _parent.Get(Property) : PropertyRegistry.InitialValue(Property));
             }
 
-            var context = Property == PropertyId.FontSize ? _style.FontSizeContext : LengthContext;
             substituted = TreeCounting.Bind(substituted, _element);
             if (!ReferenceEquals(substituted, value))
             {
-                return Endpoint(CssCalcResolver.Resolve(substituted, context));
+                return Endpoint(CssCalcResolver.ResolveProperty(Property, substituted, context));
             }
 
             if (Computed.TryGetValue(value, out var cached) && cached.Context.Equals(context))
@@ -1067,7 +1154,7 @@ public sealed class AnimationCompositor
                 return Endpoint(cached.Value);
             }
 
-            var computed = CssCalcResolver.Resolve(value, context);
+            var computed = CssCalcResolver.ResolveProperty(Property, value, context);
             Computed.AddOrUpdate(value, new ComputedKeyframe(context, computed));
             return Endpoint(computed);
         }
@@ -1093,7 +1180,10 @@ public sealed class AnimationCompositor
     /// <see cref="AnimationEngine.Forget"/> + <see cref="TransitionEngine.Forget"/>.</summary>
     public void Forget(Element element)
     {
-        _lastDecls.Remove(element);
+        _lastDecls.Remove((element, null));
+        _lastDecls.Remove((element, "::marker"));
+        _lastDecls.Remove((element, "::before"));
+        _lastDecls.Remove((element, "::after"));
         _beforeChange.Remove(element);
         _customFrames.Forget(element);
     }
@@ -1150,7 +1240,8 @@ public sealed class AnimationCompositor
     // A host can register an element's CSS animations from its laid-out style without a cascade
     // through this compositor, so the animation engine's elements count too.
     private HashSet<Element> TrackedElements()
-        => new(_lastDecls.Keys.Concat(_transitions.ActiveElements).Concat(_animations.CssAnimatedElements), ReferenceEqualityComparer.Instance);
+        => new(_lastDecls.Keys.Select(static key => key.Element).Concat(_transitions.ActiveElements)
+            .Concat(_animations.CssAnimatedElements), ReferenceEqualityComparer.Instance);
 
     private static bool IsUndisplayed(ComputedStyle style)
         => style.Get(PropertyId.Display) is CssKeyword { Name: var display } && display.Equals("none", StringComparison.OrdinalIgnoreCase);
@@ -1187,6 +1278,9 @@ public sealed class AnimationCompositor
     /// skipped.
     /// </summary>
     public static IReadOnlyList<AnimationDeclaration> BuildDeclarations(ComputedStyle style)
+        => BuildDeclarations(style, null, null, null);
+
+    private static IReadOnlyList<AnimationDeclaration> BuildDeclarations(ComputedStyle style, AnimationEngine? animations, Element? owner, string? pseudo)
     {
         var names = AsList(style.Get(PropertyId.AnimationName));
         if (names.Count == 0)
@@ -1203,10 +1297,13 @@ public sealed class AnimationCompositor
         var playStates = AsList(style.Get(PropertyId.AnimationPlayState));
 
         var result = new List<AnimationDeclaration>(names.Count);
+        var scope = style.NameScopes?.Animation;
         for (var i = 0; i < names.Count; i++)
         {
             var name = NameOf(names[i]);
-            if (name is null or "none")
+            // The animation starts when both the declaration and @keyframes
+            // exist. A missing rule still occupies its list position.
+            if (name is null || animations is not null && !animations.CanPlay(owner!, pseudo, name, scope))
             {
                 continue;
             }
@@ -1219,7 +1316,7 @@ public sealed class AnimationCompositor
                 IterationCount(Pick(iterations, i)),
                 Direction(Pick(directions, i)),
                 FillMode(Pick(fills, i)),
-                PlayState(Pick(playStates, i))));
+                PlayState(Pick(playStates, i))) { QuotedName = names[i] is CssString, NameScope = scope });
         }
         return result;
     }
@@ -1279,7 +1376,7 @@ public sealed class AnimationCompositor
 
     private static string? NameOf(CssValue v) => v switch
     {
-        CssKeyword { Name: "none" } => "none",
+        CssKeyword { Name: "none" } => null,
         CssKeyword k => k.Ident,
         CssString s => s.Value,
         _ => null,

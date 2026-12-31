@@ -1,10 +1,128 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Parser;
+using Starling.Css.Properties;
+using Starling.Css.Selectors;
+using Starling.Css.Values;
+using Starling.Dom;
+
 namespace Starling.Css.Cascade;
 
 public sealed partial class StyleEngine
 {
     // Keep a frame's search independent from every other frame's rollbacks.
     internal sealed record Rollback(CascadedValue Winner, CascadedValue[] Competing);
+
+    // The animation origin collapses into the author origin for revert.
+    // Match the two earlier origins only when a keyframe calls for them.
+    // Its custom properties and writing mode still come from the full style.
+    internal CssValue RevertAnimationOrigin(
+        Element element,
+        PseudoElement? pseudo,
+        PropertyId property,
+        ComputedStyle style,
+        ComputedStyle? parent,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
+    {
+        var scratch = MatchScratch.Rent();
+        try
+        {
+            GatherEarlierOrigins(element, pseudo, scratch);
+            var mode = (style.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "horizontal-tb";
+            var direction = (style.Get(PropertyId.Direction) as CssKeyword)?.Name ?? "ltr";
+            MergeLogicalIntoPhysical(scratch.Candidates, LogicalToPhysical(mode, direction));
+            if (scratch.Candidates.TryGetValue(property, out var candidates) && Strongest(candidates) is { } best)
+            {
+                var scope = new ArbitrarySubstitution.Scope(customProperties, element, CustomPropertyRegistrations);
+                return ResolveSpecialKeywords(best, property, parent, scratch.Candidates, ref scope, out _);
+            }
+
+            return DefaultForProperty(property, parent);
+        }
+        finally
+        {
+            MatchScratch.Return(scratch);
+        }
+    }
+
+    internal IReadOnlyList<CssComponentValue> RevertCustomAnimationOrigin(Element element, string name)
+    {
+        var scratch = MatchScratch.Rent();
+        try
+        {
+            GatherEarlierOrigins(element, null, scratch);
+            return scratch.CustomCandidates.TryGetValue(name, out var candidates)
+                ? WinningCustomDeclaration(candidates)
+                : UnsetTokens;
+        }
+        finally
+        {
+            MatchScratch.Return(scratch);
+        }
+    }
+
+    private static IReadOnlyList<CssComponentValue> WinningCustomDeclaration(List<CustomPropertyValue> candidates)
+    {
+        var best = Strongest(candidates);
+        RollbackSearch<CustomPropertyValue>? search = null;
+        while (best is not null && PropertyRegistry.CssWideKeyword(best.Value)
+            is ("revert" or "revert-layer" or "revert-rule") and var revert)
+        {
+            search ??= new RollbackSearch<CustomPropertyValue>(candidates);
+            best = search.Previous(revert);
+        }
+
+        return best?.Value ?? UnsetTokens;
+    }
+
+    private void GatherEarlierOrigins(Element element, PseudoElement? pseudo, MatchScratch scratch)
+    {
+        var context = InteractionContext ?? SelectorMatchContext.Default;
+        if (pseudo is { } target)
+        {
+            context = PseudoContext(context, target, null);
+        }
+        context = context.WithShadowHost((element.GetRootNode(default) as ShadowRoot)?.Host);
+        var matched = MatchedStyleKey.Rent();
+        try
+        {
+            foreach (var sheet in _documentSheets)
+            {
+                if (sheet.Origin != StyleOrigin.Author && _sheetIndexes.TryGetValue(sheet, out var index))
+                {
+                    GatherFromIndexedRules(index, sheet.Origin, element, context, matched, _layerOrders[sheet.Origin],
+                        OwnTreeContextRank, scratch.Entries, scratch.Seen, cache: null);
+                }
+            }
+
+            var order = 0;
+            var restrictions = PseudoProperties.RestrictedSet(pseudo);
+            for (var i = 0; i < matched.Count; i++)
+            {
+                ref readonly var block = ref matched[i];
+                AddDeclarations(element, block.Declarations, block.Origin, inline: false, block.Specificity,
+                    scratch.Candidates, scratch.CustomCandidates, ref order, block.LayerIndex, block.LayerPath,
+                    block.ContextRank, block.ScopeProximity, restrictions);
+            }
+        }
+        finally
+        {
+            MatchedStyleKey.Return(matched);
+        }
+    }
+
+    private static T? Strongest<T>(List<T> candidates) where T : class, ICascadeCandidate<T>
+    {
+        T? best = null;
+        foreach (var candidate in candidates)
+        {
+            if (best is null || candidate.IsStrongerThan(best))
+            {
+                best = candidate;
+            }
+        }
+
+        return best;
+    }
 
     // CSS Cascade 5 §7.3.4–6. A search is needed only when a winning value
     // rolls back, possibly after substitution. Order the candidates once,

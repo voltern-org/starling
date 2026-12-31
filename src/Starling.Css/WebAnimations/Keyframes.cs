@@ -74,11 +74,6 @@ public sealed class KeyframeProperty
             var longhands = new List<KeyframeLonghand>();
             foreach (var parsed in PropertyRegistry.Parse(declarations[0]))
             {
-                if (parsed.Value is CssKeyword { Name: "revert" or "revert-layer" or "revert-rule" })
-                {
-                    continue;
-                }
-
                 longhands.Add(new KeyframeLonghand(parsed.Id, parsed.Value));
             }
 

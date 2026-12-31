@@ -11,7 +11,7 @@ public static class CssValueParser
         return Parse(new ComponentValues(values));
     }
 
-    private static CssValue Parse(ComponentValues values)
+    private static CssValue Parse(ComponentValues values, bool preserveCalculations = false)
     {
         CssValue? first = null;
         List<CssValue>? multiple = null;
@@ -22,7 +22,10 @@ public static class CssValueParser
                 continue;
             }
 
-            var value = ParseComponentValue(values[i]);
+            var value = preserveCalculations && values[i] is CssFunction math && IsMathFunction(math.Name.ToLowerInvariant())
+                && !ContainsSubstitutionFunction(math.Values)
+                ? new CssCalc(CalcEvaluator.ParseFunctionNode(math.Name, math.Values))
+                : ParseComponentValue(values[i]);
             if (first is null)
             {
                 first = value;
@@ -42,7 +45,8 @@ public static class CssValueParser
         return ParseComponents(values);
     }
 
-    internal static List<CssValue> ParseComponents(IReadOnlyList<CssComponentValue> values, bool gridLine = false)
+    internal static List<CssValue> ParseComponents(IReadOnlyList<CssComponentValue> values, bool gridLine = false,
+        bool namedIdentifiers = false, bool preserveCalculations = false)
     {
         var parsed = new List<CssValue>(values.Count);
         for (var i = 0; i < values.Count; i++)
@@ -56,6 +60,17 @@ public static class CssValueParser
                 // A grid line name is case-sensitive, including names that
                 // also denote a color or an escaped slash.
                 parsed.Add(new CssKeyword(ident == "/" ? @"\/" : ident) { Ident = ident });
+            }
+            else if (namedIdentifiers && value is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var name } })
+            {
+                // A property or animation name can also spell a named color.
+                parsed.Add(new CssKeyword(name.ToLowerInvariant()) { Ident = name });
+            }
+            else if (preserveCalculations && value is CssFunction calculation
+                && IsMathFunction(calculation.Name.ToLowerInvariant()) && !ContainsSubstitutionFunction(calculation.Values))
+            {
+                // Specified range boundaries omit literal defaults only.
+                parsed.Add(new CssCalc(CalcEvaluator.ParseFunctionNode(calculation.Name, calculation.Values)));
             }
             else if (value is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
             {
@@ -179,15 +194,27 @@ public static class CssValueParser
                     ? mix.Compute()
                     : new CssFunctionValue(name, []);
             }
-            if (ColorParser.TryParseFunction(name, function.Values, out var color))
+            if (name is "color-layers" or "contrast-color")
             {
-                return color;
+                return ColorParser.TryParseComposition(name, function.Values, out var composition)
+                    ? composition.Compute()
+                    : new CssFunctionValue(name, []);
+            }
+            if (ColorParser.StartsWithFrom(function.Values))
+            {
+                return ColorParser.TryParseRelative(name, function.Values, out var expression)
+                    ? expression.Compute()
+                    : new CssFunctionValue(name, []);
+            }
+            if (ColorParser.TryReadAbsolute(name, function.Values, out var color))
+            {
+                return color.NeedsContext ? new CssCalculatedColor(color) : color.Compute();
             }
         }
 
         var input = new ComponentValues(function.Values);
         int position = 0;
-        var first = Parse(input.ReadArgument(ref position));
+        var first = Parse(input.ReadArgument(ref position), preserveCalculations: name == "palette-mix");
         if (name is "url" or "src" && first is CssString url)
         {
             return new CssUrl(url.Value);
@@ -196,7 +223,7 @@ public static class CssValueParser
         var arguments = new List<CssValue>(1 + input.ArgumentCount(position)) { first };
         while (position <= input.Length)
         {
-            arguments.Add(Parse(input.ReadArgument(ref position)));
+            arguments.Add(Parse(input.ReadArgument(ref position), preserveCalculations: name == "palette-mix"));
         }
 
         return new CssFunctionValue(name, arguments);
@@ -212,7 +239,8 @@ public static class CssValueParser
     internal static bool IsSubstitutionFunction(string name)
         => name.Equals("var", StringComparison.OrdinalIgnoreCase)
             || name.Equals("env", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("attr", StringComparison.OrdinalIgnoreCase);
+            || name.Equals("attr", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("ident", StringComparison.OrdinalIgnoreCase);
 
     internal static bool ContainsSubstitutionFunction(IReadOnlyList<CssComponentValue> values)
     {
@@ -233,7 +261,8 @@ public static class CssValueParser
 
     private static bool IsColorFunction(string name)
         => name is "rgb" or "rgba" or "hsl" or "hsla" or "hwb"
-            or "lab" or "lch" or "oklab" or "oklch" or "color" or "color-mix";
+            or "lab" or "lch" or "oklab" or "oklch" or "color" or "color-mix" or "alpha"
+            or "color-layers" or "contrast-color";
 
     private static CssValue ParseSubstitution(string function, ComponentValues values)
     {

@@ -10,6 +10,53 @@ internal sealed partial class BlockLayout
     internal (double Width, double Height) PositionedReplacedSize(ImageBox image, double width, double height)
         => _inline.ResolveBlockReplacedSize(image, width, height);
 
+    private double? OrthogonalInlineSize(Box.Box box, double blockSize, double? available)
+    {
+        if (box.Style?.Get(PropertyId.WritingMode) is not CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" }
+            || box.Parent?.Style?.Get(PropertyId.WritingMode) is not CssKeyword { Name: "horizontal-tb" }
+            || IsFlexContainer(box.Style) || IsGridContainer(box.Style) || Table.TableLayout.IsTable(box)
+            || box.Style.Get(PropertyId.Height) is not CssKeyword { Name: "auto" }
+            || IntrinsicSizes.ContainedHeight(box) is not null)
+        {
+            return null;
+        }
+
+        // CSS Writing Modes 4 §7.3.1. An indefinite block size can
+        // still have a definite maximum or a finite scrollport.
+        var constraint = available ?? MaxInlineSpace(box.Parent);
+        for (var ancestor = box.Parent.Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if ((Scroll.ScrollOverflowMeasurer.Classify(ancestor) & Scroll.ScrollBoxFlags.ScrollContainer) != 0)
+            {
+                constraint = Math.Min(constraint, ClampedHeight(ancestor, null) ?? MaxInlineSpace(ancestor));
+                break;
+            }
+        }
+        var width = ResolveLength(box.Style, PropertyId.Width, IntrinsicSizes.PercentageBasis(blockSize), _viewport, allowAuto: true);
+        var (min, max) = VerticalIntrinsicInlineSizes(box, ContentBoxSize(box, width, horizontal: true) ?? blockSize);
+        var edges = box.Margin.Vertical + box.Border.Vertical + box.Padding.Vertical;
+#if STARLING_BLOOD_ENGINE
+        Span<double> values = [min, max, constraint, _viewport.Height, edges];
+        if (Starling.Codecs.BloodNative.TryWritingMetrics(values, 0))
+        {
+            return ClampHeight(box, values[0], available);
+        }
+#endif
+        var fit = Math.Min(max, Math.Max(min, Math.Min(constraint, _viewport.Height) - edges));
+        return ClampHeight(box, fit, available);
+
+        double MaxInlineSpace(Box.Box ancestor)
+        {
+            if (ancestor.Style?.Get(PropertyId.MaxHeight) is CssKeyword { Name: "none" })
+            {
+                return _viewport.Height;
+            }
+            var maximum = ResolveHeight(ancestor.Style, PropertyId.MaxHeight, null, _viewport, allowAuto: true);
+            return ContentBoxSize(ancestor, maximum, horizontal: false) is { } maxHeight
+                ? ClampHeight(ancestor, maxHeight, null) : _viewport.Height;
+        }
+    }
+
     internal (double Min, double Max) VerticalIntrinsicInlineSizes(Box.Box box, double availableBlockSize)
     {
         if (box.Kind == BoxKind.AnonymousBlock)
@@ -44,7 +91,8 @@ internal sealed partial class BlockLayout
             else if (child.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "horizontal-tb" })
             {
                 var specifiedWidth = ResolveLength(child.Style, PropertyId.Width, availableBlockSize, _viewport, allowAuto: true);
-                var available = specifiedWidth.HasValue ? availableBlockSize : FitContentWidth(child, availableBlockSize, availableBlockSize);
+                var stretch = Math.Max(0, availableBlockSize - child.Margin.Horizontal - child.Padding.Horizontal - child.Border.Horizontal);
+                var available = specifiedWidth.HasValue ? stretch : FitContentWidth(child, stretch, availableBlockSize);
                 var width = ContentWidth(child, availableBlockSize, availableWidth: available);
                 var naturalHeight = LayoutItem(child, width, null, subgrid: default, measure: true);
                 sizes = (naturalHeight, naturalHeight);
@@ -306,7 +354,8 @@ internal sealed partial class BlockLayout
                     }
                     else
                     {
-                        var natural = specified.HasValue ? widthBasis : FitContentWidth(child, widthBasis, widthBasis);
+                        var stretch = Math.Max(0, widthBasis - margin.Horizontal - child.Padding.Horizontal - child.Border.Horizontal);
+                        var natural = specified.HasValue ? stretch : FitContentWidth(child, stretch, widthBasis);
                         contentWidth = ContentWidth(child, widthBasis, TransferredWidth(child, contentHeight), availableWidth: natural);
                         borderHeight = LayoutAtWidth(child, contentWidth, contentHeight, inlineSize, measure, reuseHeight: false, floats: null);
                     }
@@ -456,6 +505,7 @@ internal sealed partial class BlockLayout
                         Width = f.Height,
                         Height = f.Width,
                         Sideways = true,
+                        Counterclockwise = axes.InlineReversed,
                     };
                 }
             }

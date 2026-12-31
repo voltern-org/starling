@@ -244,6 +244,7 @@ internal sealed partial class InlineLayout
                 var start = _scalars.Count;
                 if (part.Box is TextBox text)
                 {
+                    line.RightEdge -= text.Fragments[part.Index].LeadingAutospace;
                     foreach (var rune in text.Fragments[part.Index].Text.EnumerateRunes())
                     {
                         // Controls affect embedding but never position ink.
@@ -260,7 +261,13 @@ internal sealed partial class InlineLayout
                         && part.Box.Style.Get(PropertyId.UnicodeBidi) is CssKeyword { Name: "embed" or "bidi-override" };
                     Add(!strong ? 0xfffc : part.Box.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" } ? 0x200f : 0x200e, i);
                 }
-                var advance = i + 1 == _parts.Count || line.Edges is not null ? part.Width : _parts[i + 1].X - part.X;
+                var advance = part.Width;
+                if (i + 1 < _parts.Count && line.Edges is null)
+                {
+                    var next = _parts[i + 1];
+                    var gap = next.Box is TextBox following ? following.Fragments[next.Index].LeadingAutospace : 0;
+                    advance = next.X - part.X - gap;
+                }
                 _parts[i] = part with { Start = start, Stop = _scalars.Count, Width = advance };
             }
             if (_scalars.Count != 0)
@@ -379,6 +386,7 @@ internal sealed partial class InlineLayout
                     }
                 }
             }
+            var endEdge = false;
             for (var i = 0; i < length; i++)
             {
                 var part = _parts[visual[i]];
@@ -399,19 +407,34 @@ internal sealed partial class InlineLayout
                 }
                 if (part.Box is TextBox text)
                 {
+                    // CSS Text 4 §8.4.2. The fit test uses logical neighbors.
+                    // Recompute the actual spacing between the visual neighbors.
+                    var gap = 0d;
+                    if (i > 0 && !endEdge && x == part.Line.Cursor && _parts[visual[i - 1]] is { Box: TextBox previous } prior
+                        && prior.Line == part.Line && prior.Start < prior.Stop && part.Start < part.Stop)
+                    {
+                        var left = prior.Pieces?[prior.Piece] ?? previous.Fragments[prior.Index];
+                        var right = part.Pieces?[part.Piece] ?? text.Fragments[part.Index];
+                        var style = part.Index < text.FirstLineFragments ? text.FirstLineStyle ?? text.Style : text.Style;
+                        gap = ScriptSpacing(previous, left.Text, text, right.Text, style,
+                            leftRtl: (levels[prior.Start] & 1) != 0, rightRtl: (levels[part.Start] & 1) != 0);
+                        x += gap;
+                        part.Line.RightEdge += gap;
+                    }
                     if (part.Pieces is { } pieces)
                     {
-                        pieces[part.Piece] = pieces[part.Piece] with { X = x, VisualOrder = i + 1 };
+                        pieces[part.Piece] = pieces[part.Piece] with { X = x, VisualOrder = i + 1, LeadingAutospace = gap };
                     }
                     else
                     {
-                        text.Fragments[part.Index] = text.Fragments[part.Index] with { X = x, VisualOrder = i + 1 };
+                        text.Fragments[part.Index] = text.Fragments[part.Index] with { X = x, VisualOrder = i + 1, LeadingAutospace = gap };
                     }
                 }
                 else
                 {
                     part.Box.Frame = part.Box.Frame with { X = x + part.Box.Margin.Left };
                 }
+                endEdge = advance != part.Width;
                 part.Line.Cursor = x + advance;
             }
         }

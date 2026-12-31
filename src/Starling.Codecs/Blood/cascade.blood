@@ -60,3 +60,122 @@ pub fn css_rollback(mut rows: [i32], current: i32, mode: i32) -> i32 {
     }
     return winner
 }
+
+// CSS Scroll-driven Animations 1 §3. R is a range name, L an offset, N
+// normal. Only a named boundary can consume the next offset. Slots 1–2
+// represent the start, 3–4 the end. Commas separate independent ranges.
+fn css_range_slots(mut kinds: [u8]) -> i32 {
+    let i = 0u64
+    while i < kinds.len() {
+        let slot = 1u8
+        while i < kinds.len() && kinds[i] != 44 {
+            let token = kinds[i]
+            if slot > 3 || (token != 82 && token != 76 && token != 78) {
+                return 2
+            }
+            kinds[i] = slot
+            i += 1
+            if token == 82 && i < kinds.len() && kinds[i] == 76 {
+                kinds[i] = slot + 1
+                i += 1
+            }
+            slot = slot + 2
+        }
+        if slot == 1 || i + 1 == kinds.len() {
+            return 2
+        }
+        i += 1
+    }
+    return 1
+}
+
+// A value fitting both a keyword role and a custom identifier takes the
+// keyword role first. A repeat can name a property or a keyframe instead.
+// 1 name, 2 duration, 3 easing, 4 delay, 5 behavior or iteration count,
+// 6 direction, 7 fill, 8 play state and 9 timeline.
+@export("starling_css_animation_layers")
+pub fn css_animation_layers(mut kinds: [u8], mode: i32) -> i32 {
+    if kinds.len() == 0 || mode < 1 || mode > 3 {
+        return 2
+    }
+    if mode == 3 {
+        return css_range_slots(mut kinds)
+    }
+    let animation = mode == 2
+    let i = 0u64
+    while i < kinds.len() {
+        let start = i
+        let taken: [u8; 10] = [0u8; 10]
+        let optional_timeline = kinds.len()
+        let none = false
+        while i < kinds.len() && kinds[i] != 44 {
+            let token = kinds[i]
+            let slot = 1u64
+            let ident = false
+            if token == 116 || token == 45 {
+                // t or -: the first time is the nonnegative duration.
+                if taken[2] == 0 {
+                    if token == 45 { return 2 }
+                    slot = 2
+                } else {
+                    slot = 4
+                }
+            } else if token == 101 || token == 69 {
+                slot = 3
+                ident = token == 101
+            } else if !animation && token == 98 {
+                slot = 5
+                ident = true
+            } else if !animation && token == 117 {
+                // none cannot be one item of a property list.
+                none = true
+            } else if animation && token == 97 {
+                slot = if taken[2] == 0 { 2 } else { 9 }
+                ident = true
+            } else if animation && (token == 105 || token == 73) {
+                slot = 5
+                ident = token == 105
+            } else if animation && token == 100 {
+                slot = 6
+                ident = true
+            } else if animation && (token == 102 || token == 117) {
+                slot = 7
+                ident = true
+            } else if animation && token == 112 {
+                slot = 8
+                ident = true
+            } else if animation && token == 118 {
+                slot = 9
+            } else if token != 110 && !(animation && (token == 113 || token == 104)) {
+                return 2
+            }
+            if taken[slot] != 0 && ident {
+                slot = 1
+            }
+            if slot == 1 && animation {
+                let can_be_timeline = token == 104 || token == 117
+                if taken[1] == 0 {
+                    if can_be_timeline { optional_timeline = i }
+                } else if taken[9] == 0 {
+                    if can_be_timeline {
+                        slot = 9
+                    } else if optional_timeline < kinds.len() {
+                        kinds[optional_timeline] = 9
+                        taken[9] = 1
+                        taken[1] = 0
+                    }
+                }
+            }
+            if taken[slot] != 0 { return 2 }
+            kinds[i] = slot.to_u8()
+            taken[slot] = 1
+            i += 1
+        }
+        if start == i || i + 1 == kinds.len() ||
+            (none && (start != 0 || i != kinds.len())) {
+            return 2
+        }
+        i += 1
+    }
+    return 1
+}

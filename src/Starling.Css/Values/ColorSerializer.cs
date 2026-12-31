@@ -82,7 +82,17 @@ public static class ColorSerializer
 
     private static void AppendChannels(StringBuilder sb, CssColor color)
     {
-        sb.Append(Channel(color.C1)).Append(' ').Append(Channel(color.C2)).Append(' ').Append(Channel(color.C3));
+        var third = color.C3;
+        if (color.Space is ColorSpace.Lch or ColorSpace.Oklch && double.IsFinite(third))
+        {
+            // Keep six significant digits for hue, including converted angles.
+            third = Math.Round(third, third >= 100 ? 3 : third >= 10 ? 4 : third >= 1 ? 5 : 6, MidpointRounding.AwayFromZero);
+            if (third == 360)
+            {
+                third = 0;
+            }
+        }
+        sb.Append(Channel(color.C1)).Append(' ').Append(Channel(color.C2)).Append(' ').Append(Channel(third));
         AppendAlpha(sb, color.AlphaF);
     }
 
@@ -99,7 +109,7 @@ public static class ColorSerializer
     }
 
     // CSS Values 4 §10.13: an infinite value serializes as a calculation.
-    private static string Channel(double value) => value switch
+    internal static string Channel(double value) => value switch
     {
         double.NaN => "none",
         double.PositiveInfinity => "calc(infinity)",

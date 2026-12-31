@@ -25,15 +25,16 @@ namespace Starling.Css.Animations;
 /// </summary>
 public sealed class AnimationEngine
 {
-    private readonly Dictionary<Element, List<Entry>> _active = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<(Element Element, string? Pseudo), List<Entry>> _active = [];
     private readonly Dictionary<string, KeyframesRule> _keyframes = new(StringComparer.Ordinal);
+    private Dictionary<ShadowRoot, Dictionary<string, KeyframesRule>>? _shadowKeyframes;
     // Pending animation DOM-event facts (animationstart / animationiteration /
     // animationend) recorded by Tick. The embedder drains these after the
     // frame's style pass and dispatches real DOM events at a safe point —
     // never synchronously from inside the style/compose path, because
     // listeners mutate the DOM.
     private readonly List<AnimationEventRecord> _pendingEvents = new();
-    private readonly Func<string, KeyframesRule?> _lookup;
+    private readonly Func<AnimationDeclaration, KeyframesRule?> _lookup;
 
     public AnimationEngine()
         : this(new DocumentAnimations())
@@ -45,7 +46,7 @@ public sealed class AnimationEngine
     {
         ArgumentNullException.ThrowIfNull(document);
         Document = document;
-        _lookup = name => _keyframes.TryGetValue(name, out var rule) ? rule : null;
+        _lookup = declaration => Lookup(declaration.Name, declaration.NameScope);
     }
 
     /// <summary>The document animation state that holds every animation this engine samples.</summary>
@@ -120,7 +121,7 @@ public sealed class AnimationEngine
     }
 
     /// <summary>The elements with at least one CSS animation, however it was cascaded.</summary>
-    internal IEnumerable<Element> CssAnimatedElements => _active.Keys;
+    internal IEnumerable<Element> CssAnimatedElements => _active.Keys.Select(static key => key.Element);
 
     /// <summary>
     /// Register (or replace) a parsed <c>@keyframes</c> rule by name. The
@@ -130,12 +131,69 @@ public sealed class AnimationEngine
     public void RegisterKeyframes(KeyframesRule rule)
         => _keyframes[rule.Name] = rule;
 
+    internal void RegisterKeyframes(KeyframesRule rule, ShadowRoot? scope)
+    {
+        if (scope is null)
+        {
+            RegisterKeyframes(rule);
+            return;
+        }
+        _shadowKeyframes ??= new(ReferenceEqualityComparer.Instance);
+        if (!_shadowKeyframes.TryGetValue(scope, out var table))
+        {
+            _shadowKeyframes.Add(scope, table = new(StringComparer.Ordinal));
+        }
+        table[rule.Name] = rule with { Scope = scope };
+    }
+
     /// <summary>Clear all registered keyframes (e.g. between stylesheet swaps).</summary>
-    public void ClearKeyframes() => _keyframes.Clear();
+    public void ClearKeyframes()
+    {
+        _keyframes.Clear();
+        _shadowKeyframes?.Clear();
+    }
 
     /// <summary>True if a <c>@keyframes</c> rule with the given name is
     /// currently registered. Mostly useful for tests + diagnostics.</summary>
     public bool HasKeyframes(string name) => _keyframes.ContainsKey(name);
+
+    private KeyframesRule? Lookup(string name, ShadowRoot? scope)
+    {
+        if (_shadowKeyframes is { Count: > 0 })
+        {
+            for (var tree = scope; tree is not null; tree = tree.Host.GetRootNode(default) as ShadowRoot)
+            {
+                if (_shadowKeyframes.TryGetValue(tree, out var table) && table.TryGetValue(name, out var rule))
+                {
+                    return rule;
+                }
+            }
+        }
+
+        return GetKeyframes(name);
+    }
+
+    internal bool CanPlay(Element element, string? pseudo, string name, ShadowRoot? scope)
+    {
+        if (Lookup(name, scope) is not null)
+        {
+            return true;
+        }
+
+        // setKeyframes() can leave an existing effect independent of its rule.
+        if (_active.TryGetValue((element, pseudo), out var entries))
+        {
+            foreach (var entry in entries)
+            {
+                if (entry.Animation.AnimationName == name && entry.Animation.NameScope == scope && entry.Animation.HasKeyframes)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Look up a registered <c>@keyframes</c> rule by name; returns
     /// <c>null</c> when no rule by that name exists.</summary>
@@ -145,7 +203,7 @@ public sealed class AnimationEngine
     /// <summary>The CSS animations of <paramref name="element"/>, in <c>animation-name</c> order.</summary>
     public IEnumerable<CssAnimation> CssAnimations(Element element)
     {
-        if (_active.TryGetValue(element, out var list))
+        if (_active.TryGetValue((element, null), out var list))
         {
             foreach (var entry in list)
             {
@@ -163,56 +221,84 @@ public sealed class AnimationEngine
     public void OnAnimationsCascaded(
         Element element,
         IReadOnlyList<AnimationDeclaration>? declarations)
+        => UpdateDeclarations(element, null, declarations);
+
+    internal void UpdateDeclarations(Element element, string? pseudo, IReadOnlyList<AnimationDeclaration>? declarations)
     {
-        _active.TryGetValue(element, out var list);
+        var target = (element, pseudo);
+        _active.TryGetValue(target, out var list);
+        if (list is null && declarations is not { Count: > 0 })
+        {
+            return;
+        }
         var rebuilt = new List<Entry>(declarations?.Count ?? 0);
+        const int matched = -2;
+        Dictionary<(string Name, ShadowRoot? Scope), int>? last = null;
+        int[] previous = [];
+        if (list is not null && declarations is { Count: > 0 })
+        {
+            // CSS Animations 1 §2. Each occurrence owns a separate playback
+            // clock. Consume old occurrences of each name from the end.
+            last = new(list.Count);
+            previous = new int[list.Count];
+            for (var i = 0; i < list.Count; i++)
+            {
+                var animation = list[i].Animation;
+                var key = (animation.AnimationName, animation.NameScope);
+                previous[i] = last.TryGetValue(key, out var index) ? index : -1;
+                last[key] = i;
+            }
+        }
+
         if (declarations is not null)
         {
-            // Match by name so a re-cascade that changes only the duration or
-            // direction keeps playback.
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var d in declarations)
+            for (var i = declarations.Count - 1; i >= 0; i--)
             {
-                if (string.IsNullOrEmpty(d.Name) || d.Name == "none" || !seen.Add(d.Name))
+                var d = declarations[i];
+                if (string.IsNullOrEmpty(d.Name) || !d.QuotedName && d.Name.Equals("none", StringComparison.OrdinalIgnoreCase))
                 {
-                    continue; // duplicates use the first occurrence
+                    continue;
                 }
 
-                var existing = list?.FirstOrDefault(a => a.Animation.AnimationName == d.Name);
-                if (existing is not null)
+                var key = (d.Name, d.NameScope);
+                if (last is not null && last.TryGetValue(key, out var index) && index >= 0)
                 {
-                    existing.Animation.NameIndex = rebuilt.Count;
+                    var existing = list![index];
+                    last[key] = previous[index];
+                    previous[index] = matched;
+                    existing.Animation.NameIndex = i;
                     existing.Animation.UpdateFromStyle(d);
                     rebuilt.Add(existing);
                 }
                 else
                 {
-                    var animation = new CssAnimation(Document, element, d, rebuilt.Count, _lookup);
+                    var animation = new CssAnimation(Document, element, pseudo, d, i, _lookup);
                     var entry = new Entry(animation);
                     animation.Canceling = _ => QueueCancel(entry);
                     rebuilt.Add(entry);
                 }
             }
+            rebuilt.Reverse();
         }
 
         if (list is not null)
         {
-            foreach (var entry in list)
+            for (var i = 0; i < list.Count; i++)
             {
-                if (!rebuilt.Contains(entry))
+                if (previous.Length == 0 || previous[i] != matched)
                 {
-                    entry.Animation.CancelFromStyle();
+                    list[i].Animation.CancelFromStyle();
                 }
             }
         }
 
         if (rebuilt.Count == 0)
         {
-            _active.Remove(element);
+            _active.Remove(target);
         }
         else
         {
-            _active[element] = rebuilt;
+            _active[target] = rebuilt;
         }
     }
 
@@ -336,17 +422,23 @@ public sealed class AnimationEngine
     }
 
     /// <summary>Cancel the CSS animations of <paramref name="element"/> (detached element cleanup).</summary>
-    public void Forget(Element element) => OnAnimationsCascaded(element, null);
+    public void Forget(Element element)
+    {
+        UpdateDeclarations(element, null, null);
+        UpdateDeclarations(element, "::marker", null);
+        UpdateDeclarations(element, "::before", null);
+        UpdateDeclarations(element, "::after", null);
+    }
 
     /// <summary>Cancel every CSS animation and forget the keyframes — for tests.</summary>
     public void Reset()
     {
-        foreach (var element in _active.Keys.ToArray())
+        foreach (var (element, pseudo) in _active.Keys.ToArray())
         {
-            OnAnimationsCascaded(element, null);
+            UpdateDeclarations(element, pseudo, null);
         }
 
-        _keyframes.Clear();
+        ClearKeyframes();
         _pendingEvents.Clear();
     }
 
@@ -363,7 +455,7 @@ public sealed class AnimationEngine
             var activeMs = double.IsInfinity(timing.Iterations) ? double.PositiveInfinity : timing.IterationDurationMs * timing.Iterations;
             var elapsed = Math.Clamp(local - timing.Delay, 0, activeMs);
             _pendingEvents.Add(new AnimationEventRecord(animation.OwningElement!, AnimationEventKind.AnimationCancel,
-                animation.AnimationName, elapsed / 1000.0));
+                animation.AnimationName, elapsed / 1000.0) { Animation = animation, PseudoElement = animation.OwningPseudoElement });
         }
 
         entry.StartFired = false;
@@ -409,7 +501,8 @@ public sealed class AnimationEngine
             // §5: elapsedTime = min(max(-delay, 0), active duration) — zero
             // unless the delay is negative (the head starts mid-animation).
             var startElapsed = Math.Min(Math.Max(-timing.Delay, 0), activeMs);
-            sink.Add(new AnimationEventRecord(element, AnimationEventKind.AnimationStart, animation.AnimationName, startElapsed / 1000.0));
+            sink.Add(new AnimationEventRecord(element, AnimationEventKind.AnimationStart, animation.AnimationName, startElapsed / 1000.0)
+                { Animation = animation, PseudoElement = animation.OwningPseudoElement });
         }
 
         // A tick at/past the end of the active interval reports animationend
@@ -430,14 +523,16 @@ public sealed class AnimationEngine
             if (entry.IterationsFired < boundaries)
             {
                 entry.IterationsFired = boundaries;
-                sink.Add(new AnimationEventRecord(element, AnimationEventKind.AnimationIteration, animation.AnimationName, boundaries * duration / 1000.0));
+                sink.Add(new AnimationEventRecord(element, AnimationEventKind.AnimationIteration, animation.AnimationName, boundaries * duration / 1000.0)
+                    { Animation = animation, PseudoElement = animation.OwningPseudoElement });
             }
         }
 
         if (!entry.EndFired && ended)
         {
             entry.EndFired = true;
-            sink.Add(new AnimationEventRecord(element, AnimationEventKind.AnimationEnd, animation.AnimationName, activeMs / 1000.0));
+            sink.Add(new AnimationEventRecord(element, AnimationEventKind.AnimationEnd, animation.AnimationName, activeMs / 1000.0)
+                { Animation = animation, PseudoElement = animation.OwningPseudoElement });
         }
     }
 }
@@ -455,7 +550,12 @@ public sealed record AnimationDeclaration(
     double IterationCount,
     AnimationDirection Direction,
     AnimationFillMode FillMode,
-    AnimationPlayState PlayState);
+    AnimationPlayState PlayState)
+{
+    // The string "none" names a keyframes rule. The keyword disables it.
+    internal bool QuotedName { get; init; }
+    internal ShadowRoot? NameScope { get; init; }
+}
 
 public enum AnimationDirection { Normal, Reverse, Alternate, AlternateReverse }
 public enum AnimationFillMode { None, Forwards, Backwards, Both }

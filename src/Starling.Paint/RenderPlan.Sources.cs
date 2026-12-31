@@ -182,10 +182,21 @@ public sealed partial class RenderPlan
             DrawBackgroundLayer layer => layer with { Image = FreezeTile(layer.Image) },
             DrawBorderImage border => border with { Regions = border.Regions.ToImmutableArray(), Image = FreezeTile(border.Image) },
             DrawText text => text with { Font = FreezeFont(text.Font) },
-            DrawTextDecoration decoration => decoration with { Font = FreezeFont(decoration.Font) },
-            DrawTextShadow shadow => shadow with { Font = FreezeFont(shadow.Font) },
+            DrawTextDecoration decoration => FreezeDecoration(decoration),
+            DrawTextShadow shadow => shadow with
+            {
+                Font = FreezeFont(shadow.Font),
+                Decorations = shadow.Decorations.Count == 0 ? [] : shadow.Decorations.Select(FreezeDecoration).ToImmutableArray(),
+            },
             _ => item,
         };
+
+        private DrawTextDecoration FreezeDecoration(DrawTextDecoration decoration)
+            => decoration with
+            {
+                Font = FreezeFont(decoration.Font),
+                Ink = decoration.Ink is { } text ? text with { Font = FreezeFont(text.Font) } : null,
+            };
 
         private FontSpec FreezeFont(FontSpec font)
         {

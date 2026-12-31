@@ -7,6 +7,21 @@ namespace starling
 // the result only when every input has passed validation.
 @export("starling_color_mix_f64")
 pub fn color_mix(mut values: [f64], operation: i32) -> i32 {
+    if operation >= 70 && operation <= 77 {
+        return color_absolute(mut values, operation)
+    }
+    if operation == 60 {
+        return color_contrast(mut values)
+    }
+    if operation >= 40 && operation <= 55 {
+        return color_layers(mut values, operation - 40)
+    }
+    if operation >= 30 && operation <= 38 {
+        return color_relative(mut values, operation)
+    }
+    if operation == 20 {
+        return color_gamut(mut values)
+    }
     if operation >= 10 && operation <= 14 {
         return color_mix_rgb(mut values, operation)
     }

@@ -171,8 +171,8 @@ public static class MediaQueryEvaluator
             case "prefers-color-scheme":
                 return k switch
                 {
-                    "dark" => ctx.ColorScheme == ColorScheme.Dark,
-                    "light" => ctx.ColorScheme == ColorScheme.Light,
+                    "dark" => ctx.PagePrefersDark,
+                    "light" => !ctx.PagePrefersDark,
                     _ => null,
                 };
             case "prefers-reduced-motion":

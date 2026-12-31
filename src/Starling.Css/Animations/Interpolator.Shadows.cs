@@ -18,16 +18,7 @@ public static partial class Interpolator
     {
         if (value is CssTextShadow text)
         {
-            CssTextShadowLayer[]? layers = null;
-            for (var i = 0; i < text.Layers.Count; i++)
-            {
-                var layer = text.Layers[i];
-                if (layer.Color is null)
-                {
-                    (layers ??= [.. text.Layers])[i] = layer with { Color = color };
-                }
-            }
-            return layers is null ? text : new CssTextShadow(layers);
+            return text.WithCurrentColor(color);
         }
 
         var box = BoxShadow(value);
@@ -130,14 +121,19 @@ public static partial class Interpolator
         {
             var left = i < a.Layers.Count ? a.Layers[i] : EmptyTextShadow;
             var right = i < b.Layers.Count ? b.Layers[i] : EmptyTextShadow;
-            if (!ShadowColor(left.Color, right.Color, progress, out var color))
+            if (i < a.Layers.Count && i < b.Layers.Count && left.Inset != right.Inset
+                || !ShadowColor(left.Color, right.Color, progress, out var color))
             {
                 return null;
             }
 
-            var result = ShadowGeometry((left.OffsetX, left.OffsetY, left.Blur, 0),
-                (right.OffsetX, right.OffsetY, right.Blur, 0), progress);
-            layers[i] = new CssTextShadowLayer(result.X, result.Y, result.Blur, color);
+            var result = ShadowGeometry((left.OffsetX, left.OffsetY, left.Blur, left.Spread),
+                (right.OffsetX, right.OffsetY, right.Blur, right.Spread), progress);
+            layers[i] = new CssTextShadowLayer(result.X, result.Y, result.Blur, color)
+            {
+                Spread = Math.Max(0, result.Spread),
+                Inset = left.Inset || right.Inset,
+            };
         }
         return new CssTextShadow(layers);
     }

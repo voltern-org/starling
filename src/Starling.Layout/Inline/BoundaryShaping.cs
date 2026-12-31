@@ -13,10 +13,15 @@ internal sealed partial class InlineLayout
     private void ShapeAcrossBoundaries(List<InlineRun> runs, ComputedStyle? container, double width)
     {
         TextRun? previous = null;
+        TextRun? conditional = null;
         List<WordPart>? word = null;
         var rtl = container?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
         foreach (var run in runs)
         {
+            if (run is OutOfFlowRun)
+            {
+                continue;
+            }
             if (run is InlineBoxEdgeRun edge && previous is not null && !BreaksShaping(edge, width))
             {
                 continue;
@@ -24,6 +29,13 @@ internal sealed partial class InlineLayout
             if (run is not TextRun text || text.Owner.IsControlValue || text.Owner.IsPlaceholder || text.Text.Length == 0)
             {
                 previous = null;
+                conditional = null;
+                continue;
+            }
+
+            if (previous is not null && text.Text[0] == '\u00ad' && !text.Text.AsSpan().ContainsAnyExcept('\u00ad'))
+            {
+                conditional = text;
                 continue;
             }
 
@@ -45,6 +57,10 @@ internal sealed partial class InlineLayout
                 {
                     word[^1] = word[^1] with { SkipEnd = 1 };
                 }
+                if (conditional is not null)
+                {
+                    word[^1] = word[^1] with { BreakAfter = conditional };
+                }
                 word.Add(right.Token.Text[0] == '\u200d' ? right with { SkipStart = 1 } : right);
             }
             else if (word is { Count: > 0 })
@@ -53,6 +69,7 @@ internal sealed partial class InlineLayout
                 word.Clear();
             }
             previous = text;
+            conditional = null;
         }
 
         if (word is not null)
@@ -95,7 +112,7 @@ internal sealed partial class InlineLayout
     }
 
     private readonly record struct WordPart(TextRun Run, ComputedStyle? Style, Token[][] Segments, int Segment, int Index,
-        FontSpec Font, double FontSize, double Spacing, int SkipStart = 0, int SkipEnd = 0)
+        FontSpec Font, double FontSize, double Spacing, int SkipStart = 0, int SkipEnd = 0, TextRun? BreakAfter = null)
     {
         public Token Token => Segments[Segment][Index];
         public ReadOnlySpan<char> Content => Token.Text.AsSpan()[SkipStart..^SkipEnd];
@@ -105,7 +122,11 @@ internal sealed partial class InlineLayout
         public bool SameToken(WordPart other)
             => ReferenceEquals(Run, other.Run) && Segment == other.Segment && Index == other.Index;
 
-        public void SetShape(ShapedRun shape)
+        public Token Current => Run.Joined?.Segments[Segment][Index] ?? Token;
+
+        public void SetShape(ShapedRun shape) => SetToken(Token with { Shaped = shape, Advance = shape.Advance });
+
+        public void SetToken(Token token)
         {
             // Cached tokens are independent of neighboring boxes. Keep the
             // joined word local to this pass through the inline subtree.
@@ -114,7 +135,7 @@ internal sealed partial class InlineLayout
             {
                 joined.Segments[Segment] = [.. Segments[Segment]];
             }
-            joined.Segments[Segment][Index] = Token with { Shaped = shape, Advance = shape.Advance };
+            joined.Segments[Segment][Index] = token;
         }
     }
 
@@ -156,6 +177,66 @@ internal sealed partial class InlineLayout
             }
             ShapeRange(parts, start, end, rtl, space && end == parts.Count);
             start = end;
+        }
+        ShareHyphenation(parts);
+    }
+
+    // The dictionary sees the word across inline boxes. The original
+    // fragments still own their glyphs, hit tests, and inline positions.
+    private void ShareHyphenation(List<WordPart> parts)
+    {
+        var manual = parts.Exists(static p => p.Token.SoftSource is not null || p.BreakAfter is not null);
+        if (!manual && parts[0].Style?.Get(PropertyId.Hyphens) is not CssKeyword { Name: "auto" })
+        {
+            return;
+        }
+        var source = new System.Text.StringBuilder();
+        foreach (var part in parts)
+        {
+            source.Append(part.Token.SoftSource ?? part.Token.Text);
+            if (part.BreakAfter is not null)
+            {
+                source.Append('\u00ad');
+            }
+        }
+        var raw = source.ToString();
+        var word = manual ? raw.Replace("\u00ad", "", StringComparison.Ordinal) : raw;
+        var settings = Hyphenation.Create(parts[0].Run.Owner, parts[0].Style, word, manual ? raw : null, 0);
+        var end = word.Length;
+        var remaining = settings?.Offsets.Length ?? 0;
+        var following = 0d;
+        for (var i = parts.Count - 1; i >= 0; i--)
+        {
+            var part = parts[i];
+            var token = part.Current;
+            var start = end - token.Text.Length;
+            var stop = remaining;
+            while (remaining > 0 && settings!.Offsets[remaining - 1] > start)
+            {
+                remaining--;
+            }
+            var offsets = stop == remaining ? [] : settings!.Offsets[remaining..stop];
+            for (var k = 0; k < offsets.Length; k++)
+            {
+                offsets[k] -= start;
+            }
+            var mark = settings?.Mark;
+            if (part.BreakAfter is { } marker && offsets.Length > 0 && offsets[^1] == token.Text.Length)
+            {
+                // A soft hyphen in its own element uses that element's
+                // font, color and text decoration, even across a line.
+                offsets = offsets[..^1];
+                marker.WidthAfterSoftHyphen = following;
+            }
+            var breaks = new Hyphenation(token.Text, offsets, mark, settings?.Limit ?? 0, following);
+            part.SetToken(token with { JoinedBreaks = breaks });
+            following += token.Advance;
+            if (offsets.Length > 0 && i > 0)
+            {
+                var first = string.Concat(token.Text.AsSpan(0, offsets[0]), mark ?? DefaultHyphen(part.FontSize, part.Font));
+                following = Math.Min(following, ShapeWordPart(first, part.FontSize, part.Font, part.Spacing).Advance);
+            }
+            end = start;
         }
     }
 

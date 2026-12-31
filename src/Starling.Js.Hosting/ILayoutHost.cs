@@ -183,6 +183,11 @@ public interface ILayoutHost
     /// has no computed style.</summary>
     string GetComputedProperty(Element element, string propertyName);
 
+    /// <summary>Computed value for CSS Typed OM, before CSSOM substitutes
+    /// used values such as layout dimensions and current colors.</summary>
+    string GetTypedComputedProperty(Element element, string propertyName)
+        => GetComputedProperty(element, propertyName);
+
     /// <summary>Computed value of <paramref name="propertyName"/> on
     /// <paramref name="element"/> before animations and transitions apply,
     /// formatted as <see cref="GetComputedProperty"/> formats it. Default:

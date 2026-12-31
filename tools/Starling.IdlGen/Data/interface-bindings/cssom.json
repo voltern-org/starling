@@ -25,6 +25,7 @@
     { "name": "CSSKeyframeRule", "implementation": "CssomKeyframeRule" },
     { "name": "CSSFontFaceRule", "implementation": "CssomFontFaceRule" },
     { "name": "CSSFontFeatureValuesRule", "implementation": "CssomFontFeatureValuesRule" },
+    { "name": "CSSFontPaletteValuesRule", "implementation": "CssomFontPaletteValuesRule" },
     { "name": "CSSFontFeatureValuesMap", "implementation": "CssomFontFeatureValuesMap" },
     { "name": "CSSCounterStyleRule", "implementation": "CssomCounterStyleRule" },
     { "name": "CSSPropertyRule", "implementation": "CssomPropertyRule" },

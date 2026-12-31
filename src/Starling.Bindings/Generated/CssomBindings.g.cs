@@ -44,6 +44,7 @@ internal static partial class CssomBindings
         InstallCSSKeyframeRule(realm);
         InstallCSSFontFaceRule(realm);
         InstallCSSFontFeatureValuesRule(realm);
+        InstallCSSFontPaletteValuesRule(realm);
         InstallCSSFontFeatureValuesMap(realm);
         InstallCSSCounterStyleRule(realm);
         InstallCSSPropertyRule(realm);
@@ -416,6 +417,19 @@ internal static partial class CssomBindings
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "characterVariant").CharacterVariant));
         IdlInterfaces.Getter(realm, prototype, "styleset", thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "styleset").Styleset));
+    }
+
+    private static void InstallCSSFontPaletteValuesRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFontPaletteValuesRule>(realm, "CSSFontPaletteValuesRule", "CSSRule");
+        IdlInterfaces.Getter(realm, prototype, "name", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontPaletteValuesRule>(realm, thisValue, "CSSFontPaletteValuesRule", "name").Name));
+        IdlInterfaces.Getter(realm, prototype, "fontFamily", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontPaletteValuesRule>(realm, thisValue, "CSSFontPaletteValuesRule", "fontFamily").FontFamily));
+        IdlInterfaces.Getter(realm, prototype, "basePalette", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontPaletteValuesRule>(realm, thisValue, "CSSFontPaletteValuesRule", "basePalette").BasePalette));
+        IdlInterfaces.Getter(realm, prototype, "overrideColors", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontPaletteValuesRule>(realm, thisValue, "CSSFontPaletteValuesRule", "overrideColors").OverrideColors));
     }
 
     private static void InstallCSSFontFeatureValuesMap(JsRealm realm)

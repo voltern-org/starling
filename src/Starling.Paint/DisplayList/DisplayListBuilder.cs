@@ -88,6 +88,8 @@ public sealed partial class DisplayListBuilder
     // blended twice. Null when no canvas rect was supplied or no box donates.
     private Box? _canvasDonor;
 
+    internal bool TransparentCanvas { get; init; }
+
     // The root of this Build pass. Its group is the output surface, which is
     // already isolated (Compositing 1).
     private Box? _root;
@@ -105,10 +107,6 @@ public sealed partial class DisplayListBuilder
     // box that takes part in it is queued as its own plane, not painted into
     // its parent's.
     private ThreeDContext? _threeD;
-
-    // Per line of each inline formatting context, the end of its last ink; a
-    // space before it carries text decorations. Built once per Build call.
-    private readonly Dictionary<Box, Dictionary<(bool Sideways, double Line), double>> _lineInkEnds = new(ReferenceEqualityComparer.Instance);
 
     public DisplayListBuilder() : this(CancellationToken.None) { }
 
@@ -150,13 +148,22 @@ public sealed partial class DisplayListBuilder
         _canvasDonor = null;
         _root = root;
         _unisolatedBlendGroups = 0;
-        _lineInkEnds.Clear();
+        _lineInk.Clear();
+        _decorationInsets?.Clear();
         _fixedBackgroundArea = canvasRect ?? viewport ?? new Rect(0, 0, root.Frame.Width, root.Frame.Height);
         Rect? cull = viewport is { } v
             ? new Rect(v.X - OverdrawMargin, v.Y - OverdrawMargin, v.Width + 2 * OverdrawMargin, v.Height + 2 * OverdrawMargin)
             : null;
         if (canvasRect is { Width: > 0, Height: > 0 } canvas)
         {
+            // CSS Color Adjustment 1 §2.4. The canvas uses the document
+            // element's scheme even if script replaces the html element.
+            if (!TransparentCanvas && IsRootElement(root)
+                && EffectiveStyle(root, styleOverride) is { UsesDarkColorScheme: true } rootStyle)
+            {
+                list.Add(new FillRect(canvas, rootStyle.CanvasColor, FillRectPixelAlignment.Preserve));
+            }
+
             // [Spec] CSS Backgrounds 3 §3.11.1–§3.11.2: the root element's
             // background paints the whole canvas; an <html> root with no
             // background borrows the <body>'s, and the donor does not paint
@@ -1785,6 +1792,7 @@ public sealed partial class DisplayListBuilder
         }
 
         // Canvas bitmaps, video frames and frame documents change after layout, so paint reads them from the element.
+        var style = EffectiveStyle(imageBox, styleOverride);
         var source = imageBox.ContentImage is not null ? imageBox.Source
             : imageBox.Element is { LocalName: "video" } video
             && HtmlVideoFrames.CurrentFrame(video, hasPoster: imageBox.Source is not null) is { } videoFrame
@@ -1793,7 +1801,7 @@ public sealed partial class DisplayListBuilder
             {
                 { } canvas when CanvasElements.IsCanvas(canvas) => CanvasElements.Snapshot(canvas),
                 { LocalName: "iframe" or "object" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH),
-                    OverlayScrollbars is null ? ScrollbarMode.None : ScrollbarMode.Overlay),
+                    OverlayScrollbars is null ? ScrollbarMode.None : ScrollbarMode.Overlay, style?.EmbeddedColorScheme ?? default),
                 _ => null,
             };
         if (source is null && imageBox.ContentImage is null or BackgroundImage.Url or BackgroundImage.None
@@ -1802,7 +1810,6 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        var style = EffectiveStyle(imageBox, styleOverride);
         var fitName = style?.Get(PropertyId.ObjectFit) is CssKeyword fitKeyword ? fitKeyword.Name : "fill";
 
         // CSS Backgrounds 3 §5.3: replaced content is clipped to the curve of
@@ -3005,16 +3012,26 @@ public sealed partial class DisplayListBuilder
         }
 
         // CSS Text Decoration 3 — each styled run shares a decoration and shadow.
-        var decorations = ResolveDecorations(text, style, color, computedSize, styleOverride);
+        var decorations = ResolveDecorations(text, style, color, computedSize, spec, styleOverride);
+        var skipInk = (style?.Get(PropertyId.TextDecorationSkipInk) as CssKeyword)?.Name;
         var shadow = ResolveTextShadow(style);
         var marks = EditingMarks(text);
         // Everything a fragment draws lies within its line box and glyph box grown by one font size
         // and its shadows, so a fragment whose grown box misses the cull rect draws nothing. Skipping it
         // here keeps a frame of a long text run from building items for every line.
         var reach = fontSize;
+        foreach (var decoration in decorations)
+        {
+            reach = Math.Max(reach, Math.Max(decoration.Insets?.Extension ?? 0,
+                decoration.FontSize + Math.Abs(decoration.UnderlineOffset) + 3 * Math.Max(1, decoration.Thickness)));
+        }
+        var textReach = reach;
         foreach (var layer in shadow.Layers)
         {
-            reach = Math.Max(reach, fontSize + Math.Max(Math.Abs(layer.OffsetX), Math.Abs(layer.OffsetY)) + Math.Max(0, layer.Blur));
+            if (!layer.Inset)
+            {
+                reach = Math.Max(reach, textReach + Math.Max(Math.Abs(layer.OffsetX), Math.Abs(layer.OffsetY)) + layer.Spread + layer.Blur);
+            }
         }
 
         for (var index = start; index < end; index++)
@@ -3032,7 +3049,9 @@ public sealed partial class DisplayListBuilder
             var sidewaysTransform = Matrix2D.Identity;
             if (frag.Sideways)
             {
-                sidewaysTransform = new Matrix2D(0, 1, -1, 0, frameX + frag.X + frag.Width, frameY + frag.Y);
+                sidewaysTransform = frag.Counterclockwise
+                    ? new Matrix2D(0, -1, 1, 0, frameX + frag.X, frameY + frag.Y + frag.Height)
+                    : new Matrix2D(0, 1, -1, 0, frameX + frag.X + frag.Width, frameY + frag.Y);
                 runMatrix = currentTransform.Multiply(sidewaysTransform);
                 run = frag with { X = 0, Y = 0, Width = frag.Height, Height = frag.Width };
                 runX = 0;
@@ -3043,7 +3062,8 @@ public sealed partial class DisplayListBuilder
             {
                 var top = Math.Min(run.Y, run.Y + run.Baseline - fontSize);
                 var bottom = Math.Max(run.Y + run.Height, run.Y + run.Baseline + (fontSize * 0.3));
-                var reachBox = TransformedAabb(new Rect(runX + run.X - reach, runY + top - reach, run.Width + (2 * reach), bottom - top + (2 * reach)), runMatrix);
+                var extent = run.Emphasis is { } mark ? reach + Math.Abs(mark.BaselineShift) + mark.Size : reach;
+                var reachBox = TransformedAabb(new Rect(runX + run.X - extent, runY + top - extent, run.Width + (2 * extent), bottom - top + (2 * extent)), runMatrix);
                 list.Ink?.Include(reachBox);
                 if (!Intersects(reachBox, visible))
                 {
@@ -3051,37 +3071,43 @@ public sealed partial class DisplayListBuilder
                 }
             }
 
-            var whitespace = string.IsNullOrWhiteSpace(frag.Text);
-            var hasFollowingInk = whitespace
-                && decorations.Count > 0
-                && run.Width > 0
-                && LineInkEnd(text, frag.Sideways, frag.Sideways ? frag.X : frag.Y)
-                    > (frag.Sideways ? frag.Y : frag.X) + run.Width;
+            // A web font can supply visible outlines even for U+0020.
+            var whitespace = string.IsNullOrWhiteSpace(frag.Text)
+                && (frag.Width == 0 || frag.Text is "" or "\t" || frag.Shaped is not ImageSharpShapedRun { PaintGlyphs.Length: > 0 });
+            var intervals = decorations.Count == 0 ? null : DecorationIntervals(text, frag, style);
 
             if (frag.Sideways)
             {
                 list.Add(new PushTransform(sidewaysTransform));
             }
 
-            EmitFragment(index, run, runX, runY, runMatrix, whitespace, hasFollowingInk);
+            EmitFragment(index, run, runX, runY, runMatrix, whitespace, intervals);
 
             if (frag.Sideways)
             {
                 list.Add(PopTransform.Instance);
             }
+            if (run.Emphasis is { } emphasis)
+            {
+                EmitEmphasis(emphasis, run, runX, runY, sidewaysTransform,
+                    style?.GetColor(PropertyId.TextEmphasisColor) ?? color, shadow, list, currentTransform, cull);
+            }
         }
 
-        void EmitFragment(int index, TextFragment frag, double x, double y, Matrix2D current, bool whitespace, bool hasFollowingInk)
+        void EmitFragment(int index, TextFragment frag, double x, double y, Matrix2D current, bool whitespace,
+            DecorationInterval[]? intervals)
         {
             var selected = marks is null ? null : EmitSelectionHighlight(marks, index, frag, x, y, list, current, cull);
             if (whitespace)
             {
-                // CSS Text 3 §4.1.2: a space at the end of a line is removed,
-                // so only a space with content after it on its line carries the
-                // decorations.
-                if (hasFollowingInk)
+                var decorated = decorations.Count != 0 && intervals is not { Length: 0 } && frag.Width > 0;
+                if (decorated && shadow.Layers.Count != 0)
                 {
-                    EmitDecorations();
+                    EmitGlyphs(color, shadow);
+                }
+                else if (decorated)
+                {
+                    EmitDecorations(TextDecorationLines.Underline | TextDecorationLines.Overline | TextDecorationLines.LineThrough);
                 }
 
                 if (marks is not null)
@@ -3107,11 +3133,6 @@ public sealed partial class DisplayListBuilder
                 EmitClipped(new Rect(right, band.Y, band.Right - right, band.Height), color, shadow);
                 EmitClipped(new Rect(left, band.Y, right - left, band.Height), selected.Style.Foreground ?? color,
                     selected.Style.Pseudo is { } pseudo ? ResolveTextShadow(pseudo) : shadow);
-            }
-
-            if (frag.Width > 0)
-            {
-                EmitDecorations();
             }
 
             if (marks is not null)
@@ -3143,41 +3164,7 @@ public sealed partial class DisplayListBuilder
                     frag.Width,
                     fontSize * 1.3d);
 
-                // text-shadow (CSS Text Decoration 3 §5): paint each layer beneath
-                // the foreground glyphs, back-to-front. Per spec the first listed
-                // layer renders on top, so emit the list in reverse.
-                for (var i = glyphShadow.Layers.Count - 1; i >= 0; i--)
-                {
-                    var layer = glyphShadow.Layers[i];
-                    var layerColor = layer.Color ?? glyphColor;
-                    if (layerColor.A == 0)
-                    {
-                        continue;
-                    }
-
-                    // CSS shadow offsets are physical, so map them back into glyph coordinates.
-                    var (offsetX, offsetY) = frag.Sideways ? (layer.OffsetY, -layer.OffsetX) : (layer.OffsetX, layer.OffsetY);
-                    var shadowBounds = new Rect(
-                        glyphBounds.X + offsetX - layer.Blur,
-                        glyphBounds.Y + offsetY - layer.Blur,
-                        glyphBounds.Width + 2 * layer.Blur,
-                        glyphBounds.Height + 2 * layer.Blur);
-                    Emit(list, new DrawTextShadow
-                    {
-                        Text = frag.Text,
-                        X = x + frag.X,
-                        BaselineY = baselineY,
-                        FontSize = fontSize,
-                        Color = layerColor,
-                        OffsetX = offsetX,
-                        OffsetY = offsetY,
-                        Blur = layer.Blur,
-                        Font = spec,
-                        Shaped = frag.Shaped,
-                    }, shadowBounds, current, cull);
-                }
-
-                Emit(list, new DrawText
+                var textItem = new DrawText
                 {
                     Text = frag.Text,
                     X = x + frag.X,
@@ -3186,79 +3173,96 @@ public sealed partial class DisplayListBuilder
                     Color = glyphColor,
                     Font = spec,
                     Shaped = frag.Shaped,
-                }, glyphBounds, current, cull);
+                };
+                var ink = skipInk == "none" || whitespace ? null : textItem;
+                List<DrawTextDecoration>? shadowLines = null;
+                var hasInset = false;
+                var turns = frag.Sideways ? (frag.Counterclockwise ? -1 : 1) : 0;
+                if (glyphShadow.Layers.Count > 0)
+                {
+                    if (decorations.Count > 0)
+                    {
+                        shadowLines = new List<DrawTextDecoration>(decorations.Count);
+                        EmitDecorations(TextDecorationLines.Underline | TextDecorationLines.Overline | TextDecorationLines.LineThrough,
+                            ink, shadowLines);
+                    }
+                    hasInset = EmitTextShadows(textItem, frag.Width, glyphShadow, false, turns, shadowLines, list, current, cull);
+                }
+
+                // CSS Text Decoration 4 §5. Inset shadows cover the text
+                // and its decorations, including the strikeout.
+                EmitDecorations(TextDecorationLines.Underline | TextDecorationLines.Overline, ink);
+                if (!whitespace)
+                {
+                    Emit(list, textItem, glyphBounds, current, cull);
+                }
+                EmitDecorations(TextDecorationLines.LineThrough);
+                if (hasInset)
+                {
+                    EmitTextShadows(textItem, frag.Width, glyphShadow, true, turns, shadowLines, list, current, cull);
+                }
             }
 
-            void EmitDecorations()
+            void EmitDecorations(TextDecorationLines mask, DrawText? ink = null, List<DrawTextDecoration>? capture = null)
             {
                 var baselineY = Math.Floor(y + frag.Y + 0.5) + frag.Baseline;
-                var glyphBounds = new Rect(x + frag.X, baselineY - fontSize, frag.Width, fontSize * 1.3d);
                 foreach (var decoration in decorations)
                 {
-                    // Decoration position/thickness depend on real font metrics, so
-                    // emit a typed primitive carrying the run geometry + style and
-                    // let the backend resolve exact y-offsets from the resolved
-                    // face (CSS Text Decoration 3 §2). Cull bounds cover the full
-                    // glyph box, which encloses all three line positions.
-                    Emit(list, new DrawTextDecoration
+                    var lines = decoration.Lines & mask;
+                    if (lines == TextDecorationLines.None)
                     {
-                        X = x + frag.X,
-                        Width = frag.Width,
+                        continue;
+                    }
+                    var (offset, width) = decoration.Insets?.Segment(text.Fragments[index]) ?? (0, frag.Width);
+                    if (width <= 0 || !double.IsFinite(width) || !double.IsFinite(offset))
+                    {
+                        continue;
+                    }
+                    var item = new DrawTextDecoration
+                    {
+                        X = x + frag.X + offset,
+                        Width = width,
                         BaselineY = baselineY,
-                        FontSize = fontSize,
+                        FontSize = decoration.FontSize,
                         Color = decoration.Color,
-                        Lines = decoration.Lines,
+                        Lines = lines,
                         Style = decoration.Style,
                         Thickness = decoration.Thickness,
                         UnderlineOffset = decoration.UnderlineOffset,
-                        Font = spec,
-                    }, glyphBounds, current, cull);
-                }
-            }
-        }
-    }
-
-    /// <summary>The greatest inline end of non-whitespace text on the line,
-    /// or negative infinity when the line has none.</summary>
-    private double LineInkEnd(TextBox text, bool sideways, double line)
-    {
-        Box context = text.Parent!;
-        while (context is InlineBox && context.Parent is { } parent
-            && context.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }
-            && !Starling.Layout.Block.BlockLayout.IsOutOfFlow(context.Style))
-        {
-            context = parent;
-        }
-
-        if (!_lineInkEnds.TryGetValue(context, out var ends))
-        {
-            ends = [];
-            Collect(context, ends);
-            _lineInkEnds.Add(context, ends);
-        }
-
-        return ends.TryGetValue((sideways, line), out var end) ? end : double.NegativeInfinity;
-
-        static void Collect(Box box, Dictionary<(bool Sideways, double Line), double> ends)
-        {
-            foreach (var child in box.Children)
-            {
-                if (child is TextBox t)
-                {
-                    foreach (var f in t.Fragments)
+                        AutomaticOffset = decoration.AutomaticOffset,
+                        Position = decoration.Position,
+                        Ink = ink,
+                        SkipIdeographicInk = skipInk == "all",
+                        Font = decoration.Font,
+                    };
+                    if (intervals is null)
                     {
-                        if (!string.IsNullOrWhiteSpace(f.Text))
+                        Add(item);
+                    }
+                    else
+                    {
+                        foreach (var interval in intervals)
                         {
-                            var key = (f.Sideways, f.Sideways ? f.X : f.Y);
-                            var end = f.Sideways ? f.Y + f.Height : f.X + f.Width;
-                            ends[key] = Math.Max(ends.GetValueOrDefault(key, double.NegativeInfinity), end);
+                            var from = interval.Low == 0 ? offset : Math.Max(offset, interval.Low);
+                            var to = interval.High >= frag.Width ? offset + width : Math.Min(offset + width, interval.High);
+                            if (to > from)
+                            {
+                                Add(item with { X = x + frag.X + from, Width = to - from });
+                            }
                         }
                     }
                 }
-                else if (child is InlineBox && child.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }
-                    && !Starling.Layout.Block.BlockLayout.IsOutOfFlow(child.Style))
+
+                void Add(DrawTextDecoration item)
                 {
-                    Collect(child, ends);
+                    if (capture is null)
+                    {
+                        Emit(list, item, item.InkBounds, current, cull);
+                    }
+                    else
+                    {
+                        capture.Add(item);
+                    }
                 }
             }
         }
@@ -3271,7 +3275,12 @@ public sealed partial class DisplayListBuilder
         TextDecorationStyleKind Style,
         CssColor Color,
         double Thickness,
-        double UnderlineOffset);
+        double UnderlineOffset,
+        bool AutomaticOffset,
+        UnderlinePosition Position,
+        FontSpec Font,
+        double FontSize,
+        DecorationInsets? Insets);
 
     /// <summary>
     /// The decorations that apply to <paramref name="text"/>: its own and
@@ -3279,22 +3288,34 @@ public sealed partial class DisplayListBuilder
     /// Decoration 3 §2: a decoration propagates to in-flow descendants, but not
     /// into the content of an atomic inline or an out-of-flow descendant.
     /// </summary>
-    private static List<TextDecoration> ResolveDecorations(TextBox text, ComputedStyle? textStyle, CssColor textColor, double fontSize, Func<Box, ComputedStyle?>? styleOverride)
+    private List<TextDecoration> ResolveDecorations(TextBox text, ComputedStyle? textStyle, CssColor textColor,
+        double fontSize, FontSpec spec, Func<Box, ComputedStyle?>? styleOverride)
     {
         var decorations = new List<TextDecoration>();
-        Add(textStyle, textColor);
+        var skipped = TextDecorationLines.None;
+        if (textStyle is not null)
+        {
+            var owner = text.Parent is { } parent && ReferenceEquals(textStyle, EffectiveStyle(parent, styleOverride)) ? parent : text;
+            Add(owner, textStyle, textColor);
+        }
 
         var previous = textStyle;
+        Box context = text;
         for (var box = text.Parent; box is not null; box = box.Parent)
         {
             // An anonymous block carries its parent's style.
             var style = box.Kind == BoxKind.AnonymousBlock ? null : EffectiveStyle(box, styleOverride);
             if (style is not null && !ReferenceEquals(style, previous))
             {
-                Add(style, style.GetColor(PropertyId.Color));
+                var propagated = context is not (TextBox or InlineBox);
+                Add(propagated ? context : box, style, style.GetColor(PropertyId.Color), propagated);
                 previous = style;
             }
 
+            if (context is TextBox or InlineBox)
+            {
+                context = box;
+            }
             if (style is not null && StopsDecorationPropagation(box, style))
             {
                 break;
@@ -3303,17 +3324,30 @@ public sealed partial class DisplayListBuilder
 
         return decorations;
 
-        void Add(ComputedStyle? style, CssColor color)
+        void Add(Box owner, ComputedStyle style, CssColor color, bool propagated = false)
         {
-            var lines = ResolveDecorationLines(style);
+            var lines = ResolveDecorationLines(style) & ~skipped;
+            skipped |= SkippedLines(style.Get(PropertyId.TextDecorationSkipSelf));
             if (lines != TextDecorationLines.None)
             {
+                // A descendant block establishes a new anonymous inline
+                // decorating box. Its font determines the line metrics.
+                var source = propagated ? EffectiveStyle(owner, styleOverride) ?? style : style;
+                var own = ReferenceEquals(source, textStyle);
+                var font = own ? spec : FontSpec.FromStyle(source);
+                var size = own || source.Get(PropertyId.FontSize) is not CssLength length
+                    ? fontSize : Starling.Layout.Block.BlockLayout.ToPx(length);
                 decorations.Add(new TextDecoration(
                     lines,
                     ResolveDecorationStyle(style),
                     ResolveDecorationColor(style, color),
-                    ResolveDecorationThickness(style, fontSize),
-                    ResolveUnderlineOffset(style, fontSize)));
+                    ResolveDecorationThickness(style, size),
+                    ResolveUnderlineOffset(style, size),
+                    style.Get(PropertyId.TextUnderlineOffset) is CssKeyword { Name: "auto" },
+                    PositionFor(owner, text, style),
+                    font,
+                    size * font.SizeScale,
+                    Insets(owner, style, size)));
             }
         }
     }
@@ -3360,6 +3394,8 @@ public sealed partial class DisplayListBuilder
                 return Math.Max(0.5, Starling.Layout.Block.BlockLayout.ToPx(len));
             case CssPercentage pct:
                 return Math.Max(0.5, fontSize * pct.Value / 100d);
+            case CssCalc calc:
+                return Math.Max(0.5, Starling.Layout.Block.BlockLayout.ResolveCalcPx(calc, fontSize, null) ?? 0);
             default:
                 // `auto` / `from-font`: ~1px at 16px, scaling with font size; the
                 // backend may refine this from the font's underline thickness.
@@ -3373,6 +3409,7 @@ public sealed partial class DisplayListBuilder
             CssLength { Unit: CssLengthUnit.Px } px => px.Value,
             CssLength len => Starling.Layout.Block.BlockLayout.ToPx(len),
             CssPercentage pct => fontSize * pct.Value / 100d,
+            CssCalc calc => Starling.Layout.Block.BlockLayout.ResolveCalcPx(calc, fontSize, null) ?? 0,
             _ => 0d, // auto
         };
 

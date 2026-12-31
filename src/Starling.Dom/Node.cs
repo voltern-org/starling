@@ -1040,7 +1040,7 @@ public abstract class Node : EventTarget
             HtmlStyleElements.Update(styleParent);
         }
 
-        if (child.IsConnectedToDocument && (IsStyleElement(this) || HoldsStyleElement(child)))
+        if (child.IsConnectedToDocument && (IsStyleElement(this) || HoldsStyleInput(child)))
         {
             (OwnerDocument ?? this as Document)?.NotifyStyleSheetsChanged();
             if (child is Element insertedRoot)
@@ -1215,7 +1215,7 @@ public abstract class Node : EventTarget
         var wasConnected = customElementHost is { HasDefinitions: true } && IsConnectedToDocument;
         // HTML §4.2.4, §4.2.6: a link's or style element's sheet leaves the
         // cascade with it, and a style element's sheet follows its children.
-        var removesSheet = IsConnectedToDocument && (HoldsLinkElement(this) || HoldsStyleElement(this) || IsStyleElement(parent));
+        var removesSheet = IsConnectedToDocument && (HoldsLinkElement(this) || HoldsStyleInput(this) || IsStyleElement(parent));
         var frameRemoved = IsConnectedToDocument ? (OwnerDocument ?? this as Document)?.FrameElementRemovedHandlers : null;
 
         // DOM §6.3.3: notify live NodeIterators before the parent link is cleared.
@@ -1417,8 +1417,8 @@ public abstract class Node : EventTarget
             document?.RecordSlotTreeChange(this, node);
         }
 
-        // A moved link or style element changes the order of the document's style sheets.
-        if (document is not null && node.IsConnectedToDocument && (HoldsLinkElement(node) || HoldsStyleElement(node)))
+        // Tree order selects the first valid color scheme and orders the style sheets.
+        if (document is not null && node.IsConnectedToDocument && (HoldsLinkElement(node) || HoldsStyleInput(node)))
         {
             document.NotifyStyleSheetsChanged();
         }
@@ -1606,21 +1606,21 @@ public abstract class Node : EventTarget
         }
     }
 
-    private static bool HoldsStyleElement(Node root)
+    private static bool HoldsStyleInput(Node root)
     {
         if (root is not Element element)
         {
             return false;
         }
 
-        if (IsStyleElement(element))
+        if (IsStyleElement(element) || HtmlMetaElements.IsColorScheme(element))
         {
             return true;
         }
 
         for (var node = element.FirstChild; node is not null; node = node.NextInSubtree(element))
         {
-            if (IsStyleElement(node))
+            if (IsStyleElement(node) || HtmlMetaElements.IsColorScheme(node))
             {
                 return true;
             }

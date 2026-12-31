@@ -102,7 +102,7 @@ internal sealed class ContainerQueryCondition(string? name, MediaCondition? cond
             }
 
             var substituted = new List<CssComponentValue>();
-            if (!ArbitrarySubstitution.TrySubstitute(substitution.Tokens, new ArbitrarySubstitution.MapLookup(style!.CustomProperties), container, substituted))
+            if (!ArbitrarySubstitution.TrySubstitute(substitution.Tokens, new ArbitrarySubstitution.MapLookup(style!.CustomProperties, style.LengthContext), container, substituted))
             {
                 return threshold;
             }
@@ -146,7 +146,7 @@ internal sealed class ContainerQueryCondition(string? name, MediaCondition? cond
         if (CssValueParser.ContainsSubstitutionFunction(expected))
         {
             var substituted = new List<CssComponentValue>();
-            if (!ArbitrarySubstitution.TrySubstitute(expected, new ArbitrarySubstitution.MapLookup(style.CustomProperties), container, substituted))
+            if (!ArbitrarySubstitution.TrySubstitute(expected, new ArbitrarySubstitution.MapLookup(style.CustomProperties, style.LengthContext), container, substituted))
             {
                 return false;
             }

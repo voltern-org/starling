@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Text 4 §6.3.4. NaN represents auto on input. Normalize before
+// deciding how many components the shortest equivalent value needs.
+@export("starling_hyphen_limits")
+pub fn hyphen_limits(mut values: [f64]) -> i32 {
+    if values.len() < 1 || values.len() > 3 {
+        return 0
+    }
+    for i in 0u64..values.len() {
+        let v = values[i]
+        values[i] = if std.f64.is_nan(v) { -1.0 } else { std.f64.max(0.0, std.f64.floor(v + 0.5)) }
+    }
+    if values.len() == 3 && values[1] != values[2] {
+        return 3
+    }
+    if values.len() > 1 && values[1] >= 0.0 {
+        return 2
+    }
+    1
+}
+
+// The bundled hyph-utf8 data has one ASCII pattern per line. Use its
+// original byte offsets for the chains in a two-letter prefix index.
+const HYPH_HEADS: u64 = 784
+
+fn hyph_letter(c: u16) -> u64 {
+    if c == 46 {
+        return 27
+    }
+    if c >= 65 && c <= 90 {
+        return c.to_u64() - 64
+    }
+    if c >= 97 && c <= 122 {
+        return c.to_u64() - 96
+    }
+    0
+}
+
+@export("starling_hyphen_index")
+pub fn hyphen_index(data: [u8], mut index: [u16]) -> i32 {
+    if data.len() > 65535 || index.len() < data.len() + HYPH_HEADS {
+        return 0
+    }
+    for i in 0u64..HYPH_HEADS {
+        index[i] = 0
+    }
+    let prefix = 0u64
+    let digits = 0u64
+    let start = 0u64
+    let section = 0i32
+    let skip = false
+    let patterns = 0i32
+    for i in 0u64..data.len() {
+        let c = data[i]
+        if c == 10 {
+            skip = false
+            if digits == 2 && start > 0 {
+                index[HYPH_HEADS + start] = index[prefix]
+                index[prefix] = start.to_u16()
+                patterns += 1
+            }
+            start = i + 1
+            digits = 0
+            prefix = 0
+            continue
+        }
+        if skip {
+            continue
+        }
+        if c == 37 {
+            skip = true
+        } else if c == 92 {
+            if i + 1 >= data.len() {
+                return 0
+            }
+            if data[i + 1] == 112 {
+                section = 1
+            } else if data[i + 1] == 104 {
+                section = 2
+            }
+            skip = true
+        } else if c == 125 {
+            section = 0
+        } else if section == 2 && index[0] == 0 && c >= 97 && c <= 122 {
+            index[0] = i.to_u16()
+        } else if section == 1 && digits < 2 {
+            let letter = hyph_letter(c.to_u16())
+            if letter > 0 {
+                prefix = prefix * 28 + letter
+                digits += 1
+            }
+        }
+    }
+    if patterns > 0 { 1 } else { 0 }
+}
+
+fn hyph_at(text: [u16], start: u64, length: u64, pos: u64) -> u64 {
+    if pos == 0 || pos == length + 1 {
+        return 27
+    }
+    if pos > length {
+        return 0
+    }
+    hyph_letter(text[start + pos - 1])
+}
+
+// Exception words replace the result of all pattern matches.
+fn hyph_exception(text: [u16], start: u64, length: u64, data: [u8], offset: u64, mut points: [u8]) -> bool {
+    let word = offset
+    let p = 0u64
+    let matches = true
+    for i in offset..data.len() {
+        let c = data[i]
+        if c == 125 {
+            break
+        }
+        if c == 10 {
+            if matches && p == length {
+                let at = start
+                for j in word..i {
+                    if data[j] == 45 {
+                        points[at] = 1
+                    } else if data[j] != 13 {
+                        at += 1
+                    }
+                }
+                return true
+            }
+            word = i + 1
+            p = 0
+            matches = true
+        } else if c != 45 && c != 13 {
+            if p >= length || hyph_letter(c.to_u16()) != hyph_at(text, start, length, p + 1) {
+                matches = false
+            }
+            p += 1
+        }
+    }
+    false
+}
+
+fn hyph_punctuation(c: u16) -> bool {
+    (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96)
+        || (c >= 123 && c <= 126) || (c >= 8216 && c <= 8223) || c == 171 || c == 187
+}
+
+// Match the pattern at this byte offset, then apply its weights at
+// inter-letter boundaries. Positions include a dot on either side.
+fn hyph_apply(text: [u16], start: u64, length: u64, pos: u64, data: [u8], pattern: u64, mut points: [u8]) {
+    let at = pos
+    let end = pattern
+    while end < data.len() {
+        let c = data[end]
+        if c <= 32 || c == 37 {
+            break
+        }
+        if c < 48 || c > 57 {
+            let letter = hyph_letter(c.to_u16())
+            if letter == 0 || letter != hyph_at(text, start, length, at) {
+                return
+            }
+            at += 1
+        }
+        end += 1
+    }
+    at = pos
+    for j in pattern..end {
+        let c = data[j]
+        if c >= 48 && c <= 57 {
+            if at > 1 && at <= length {
+                let boundary = start + at - 1
+                if c - 48 > points[boundary] {
+                    points[boundary] = c - 48
+                }
+            }
+        } else {
+            at += 1
+        }
+    }
+}
+
+// A discretionary hyphen takes precedence over all dictionary matches.
+// Return offsets into the rendered word, with soft hyphens removed.
+@export("starling_hyphen_points")
+pub fn hyphen_points(text: [u16], data: [u8], index: [u16], mut points: [u8], minimum: i32, before: i32, after: i32) -> i32 {
+    if text.len() == 0 || points.len() <= text.len() || minimum < 0 || before < 0 || after < 0 {
+        return 0
+    }
+    for i in 0u64..points.len() {
+        points[i] = 0
+    }
+    let rendered = 0u64
+    for i in 0u64..text.len() {
+        if text[i] == 173 {
+            if rendered > 0 {
+                points[rendered] = 1
+            }
+        } else {
+            rendered += 1
+        }
+    }
+    if rendered < text.len() || data.len() == 0 {
+        points[rendered] = 0
+        return 1
+    }
+    if data.len() > 65535 || index.len() < data.len() + HYPH_HEADS {
+        return 0
+    }
+    let start = 0u64
+    let stop = rendered
+    while start < stop && hyph_punctuation(text[start]) {
+        start += 1
+    }
+    while start < stop && hyph_punctuation(text[stop - 1]) {
+        stop -= 1
+    }
+    let length = stop - start
+    if length < 2 || length < minimum.to_u64() || length < before.to_u64() + after.to_u64() {
+        return 1
+    }
+    for i in start..stop {
+        let c = hyph_letter(text[i])
+        if c == 0 || c == 27 {
+            return 1
+        }
+    }
+    if index[0] == 0 || !hyph_exception(text, start, length, data, index[0].to_u64(), mut points) {
+        for pos in 0u64..(length + 1) {
+            let key = hyph_at(text, start, length, pos) * 28 + hyph_at(text, start, length, pos + 1)
+            let pattern = index[key].to_u64()
+            while pattern != 0 {
+                if pattern >= data.len() {
+                    return 0
+                }
+                hyph_apply(text, start, length, pos, data, pattern, mut points)
+                let next = index[HYPH_HEADS + pattern].to_u64()
+                if next >= pattern {
+                    return 0
+                }
+                pattern = next
+            }
+        }
+    }
+    for i in 1u64..length {
+        if i < before.to_u64() || length - i < after.to_u64() {
+            points[start + i] = 0
+        } else {
+            points[start + i] = points[start + i] & 1
+        }
+    }
+    1
+}

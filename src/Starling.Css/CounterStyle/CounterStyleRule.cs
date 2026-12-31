@@ -7,22 +7,22 @@ namespace Starling.Css.CounterStyle;
 public enum CounterSystem
 {
     /// <summary>Cycles through the symbols repeatedly (§2.1).</summary>
-    Cyclic,
+    Cyclic = 0,
 
     /// <summary>Runs through the symbols once, then falls back (§2.2).</summary>
-    Fixed,
+    Fixed = 1,
 
     /// <summary>Symbolic numbering: 1→a, 2→b, …, n→nth symbol repeated (§2.3).</summary>
-    Symbolic,
+    Symbolic = 2,
 
     /// <summary>Bijective base-N alphabetic numbering (§2.4).</summary>
-    Alphabetic,
+    Alphabetic = 3,
 
     /// <summary>Positional base-N numbering (§2.5).</summary>
-    Numeric,
+    Numeric = 4,
 
     /// <summary>Sign-value notation from value/symbol weights (§2.6).</summary>
-    Additive,
+    Additive = 5,
 
     /// <summary>Inherits another style's algorithm and descriptors (§3.1).</summary>
     Extends,
@@ -33,6 +33,14 @@ public enum CounterSystem
 /// the symbol used to represent that weight (CSS Counter Styles 3 §3.1.4).
 /// </summary>
 public readonly record struct AdditiveSymbol(int Weight, string Symbol);
+
+// Special predefined algorithms retain their behavior through extends.
+internal enum CounterNumbering
+{
+    Standard,
+    Ethiopic = 7,
+    NkoOrdinal = 8,
+}
 
 /// <summary>
 /// A parsed <c>@counter-style</c> at-rule (CSS Counter Styles 3 §3). Holds the
@@ -45,6 +53,8 @@ public sealed record CounterStyleRule
     public required string Name { get; init; }
 
     public CounterSystem System { get; init; } = CounterSystem.Symbolic;
+
+    internal CounterNumbering Numbering { get; init; }
 
     /// <summary>For <c>fixed</c>: the integer the first symbol represents
     /// (§3.1.1). Defaults to 1.</summary>
@@ -62,17 +72,38 @@ public sealed record CounterStyleRule
 
     /// <summary>The <c>negative</c> descriptor prefix (§3.2). Defaults to the
     /// hyphen-minus "-".</summary>
-    public string NegativePrefix { get; init; } = "-";
+    public string NegativePrefix
+    {
+        get => _negativePrefix ?? "-";
+        init => _negativePrefix = value;
+    }
+
+    private readonly string? _negativePrefix;
+    internal bool HasNegative => _negativePrefix is not null || NegativeSuffix.Length != 0;
 
     /// <summary>The <c>negative</c> descriptor suffix (§3.2). Defaults to "".</summary>
     public string NegativeSuffix { get; init; } = "";
 
     /// <summary>The <c>prefix</c> descriptor (§3.3). Defaults to "".</summary>
-    public string Prefix { get; init; } = "";
+    public string Prefix
+    {
+        get => _prefix ?? "";
+        init => _prefix = value;
+    }
+
+    private readonly string? _prefix;
+    internal bool HasPrefix => _prefix is not null;
 
     /// <summary>The <c>suffix</c> descriptor (§3.3). Defaults to ". " for most
     /// predefined styles; "" for symbolic glyph styles.</summary>
-    public string Suffix { get; init; } = ". ";
+    public string Suffix
+    {
+        get => _suffix ?? ". ";
+        init => _suffix = value;
+    }
+
+    private readonly string? _suffix;
+    internal bool HasSuffix => _suffix is not null;
 
     /// <summary>The <c>range</c> descriptor's lower bound, null = auto (§3.4).</summary>
     public int? RangeLow { get; init; }
@@ -84,6 +115,8 @@ public sealed record CounterStyleRule
     /// so the resolver knows whether to honor the bounds (§3.4).</summary>
     public bool HasExplicitRange { get; init; }
 
+    internal bool HasRangeDescriptor { get; init; }
+
     /// <summary>The full <c>range</c> descriptor as one or more
     /// comma-separated <c>[low high]</c> segments (§3.4). A null bound is
     /// open-ended (<c>infinite</c>). A value is in range if it falls within any
@@ -92,7 +125,14 @@ public sealed record CounterStyleRule
     public IReadOnlyList<(int? Low, int? High)> RangeSegments { get; init; } = [];
 
     /// <summary>The <c>pad</c> descriptor's minimum length (§3.5). 0 = no pad.</summary>
-    public int PadLength { get; init; }
+    public int PadLength
+    {
+        get => _padLength ?? 0;
+        init => _padLength = value;
+    }
+
+    private readonly int? _padLength;
+    internal bool HasPad => _padLength is not null;
 
     /// <summary>The <c>pad</c> descriptor's pad symbol (§3.5).</summary>
     public string PadSymbol { get; init; } = "";

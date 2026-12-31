@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// The low byte holds text-autospace in grammar order. The upper byte
+// holds text-spacing-trim. The two special shorthands set both halves.
+@export("starling_css_text_spacing")
+pub fn css_text_spacing(name: [u16]) -> i32 {
+    if css_name_is(name, "ideograph-alpha") {
+        return 1
+    }
+    if css_name_is(name, "ideograph-numeric") {
+        return 2
+    }
+    if css_name_is(name, "punctuation") {
+        return 4
+    }
+    if css_name_is(name, "insert") {
+        return 8
+    }
+    if css_name_is(name, "replace") {
+        return 16
+    }
+    if css_name_is(name, "no-autospace") {
+        return 32
+    }
+    if css_name_is(name, "normal") {
+        return 128
+    }
+    if css_name_is(name, "space-all") {
+        return 256
+    }
+    if css_name_is(name, "space-first") {
+        return 512
+    }
+    if css_name_is(name, "trim-start") {
+        return 768
+    }
+    if css_name_is(name, "trim-both") {
+        return 1024
+    }
+    if css_name_is(name, "trim-all") {
+        return 1280
+    }
+    if css_name_is(name, "none") {
+        return 288
+    }
+    if css_name_is(name, "auto") {
+        return 1600
+    }
+    -1
+}
+
+fn spacing_bits(changes: [i32], code: i32) -> i32 {
+    let low = 0u64
+    let high = changes.len()
+    while low + 1 < high {
+        let mid = (low + high) / 2
+        if changes[mid] / 256 <= code {
+            low = mid
+        } else {
+            high = mid
+        }
+    }
+    changes[low] % 256
+}
+
+// CSS Text 4 §8.4.1. Ideographs, other letters and decimal digits
+// participate in spacing. Punctuation with Han script extensions does not.
+fn spacing_kind(changes: [i32], code: i32, orientation: i32) -> i32 {
+    let bits = spacing_bits(changes, code)
+    let category = bits % 16
+    if category >= 4 && category <= 8 {
+        return 0
+    }
+    if (code >= 12353 && code <= 12543) || (code >= 12736 && code <= 12799) || bits / 16 % 2 == 1 {
+        return 1
+    }
+    if orientation == 1 || (orientation == 2 && bits >= 128) || bits / 64 % 2 == 1 {
+        return 0
+    }
+    if category == 2 {
+        return 3
+    }
+    if (category == 1 || category == 3) && bits / 32 % 2 == 0 {
+        return 2
+    }
+    0
+}
+
+// Bits 0..4 hold the requested classes, bit 5 marks a space to
+// replace. The next two pairs of bits select the orientation of each unit.
+// Results: 1 no adjustment, 2 inter-script, 3 narrow space, 4 normal space.
+@export("starling_spacing_pair")
+pub fn spacing_pair(left: i32, right: i32, mode: i32, changes: [i32]) -> i32 {
+    if left < 0 || right < 0 || left > 1114111 || right > 1114111 || mode < 0 || mode >= 1024
+        || changes.len() == 0 || changes[0] != 0 {
+        return 0
+    }
+    if mode / 32 % 2 == 1 && mode / 16 % 2 == 0 {
+        return 1
+    }
+    if mode / 4 % 2 == 1 && spacing_bits(changes, left) % 16 != 9 && spacing_bits(changes, right) % 16 != 9 {
+        if right == 58 || left == 171 || right == 187 {
+            return 4
+        }
+        if right == 59 || right == 33 || right == 63 {
+            if left != 59 && left != 33 && left != 63 {
+                return 3
+            }
+        }
+    }
+    let a = spacing_kind(changes, left, mode / 64 % 4)
+    let b = spacing_kind(changes, right, mode / 256 % 4)
+    if a == 1 || b == 1 {
+        if (a + b == 3 && mode % 2 == 1) || (a + b == 4 && mode / 2 % 2 == 1) {
+            return 2
+        }
+    }
+    1
+}
+
+// CSS Text 4 §8.6.3. The low three bits distinguish fullwidth opens,
+// closes, middle dots, ideographic space and other open/close brackets.
+// The upper bits mark characters eligible to hang at either line edge.
+fn punctuation_kind(code: i32, language: i32, changes: [i32]) -> i32 {
+    if code == -1 {
+        return 0
+    }
+    let bits = spacing_bits(changes, code)
+    let category = bits % 16
+    let wide = (code >= 12288 && code <= 12351) || bits / 64 % 2 == 1
+    let kind = 0i32
+    if code == 12288 {
+        kind = 4
+    } else if code == 8216 || code == 8220 {
+        kind = 1
+    } else if code == 8217 || code == 8221 {
+        kind = 2
+    } else if category == 4 {
+        kind = if wide { 1 } else { 5 }
+    } else if category == 5 {
+        kind = if wide { 2 } else { 6 }
+    } else if code == 183 || code == 8231 || code == 12539 {
+        kind = 3
+    } else if code == 65306 || code == 65307 {
+        kind = if language == 1 { 2 } else { 3 }
+    } else if code == 12289 || code == 12290 || code == 65292 || code == 65294 {
+        kind = if language == 2 { 3 } else { 2 }
+    }
+    if category == 6 || category == 7 || code == 34 || code == 39 {
+        kind += 24
+    } else if category == 4 || code == 12288 {
+        kind += 8
+    } else if category == 5 {
+        kind += 16
+    }
+    if code == 44 || code == 46 || code == 1548 || code == 1748 || code == 12289 || code == 12290
+        || code == 65292 || code == 65294 || (code >= 65104 && code <= 65106) || code == 65377 || code == 65380 {
+        kind += 32
+    }
+    kind
+}
+
+// The two low bits select the dot/colon convention. If the following
+// font is larger (bit 2), trim the smaller close in a close-open pair.
+// Bit 3 marks a narrow closing quote, which keeps its natural advance.
+@export("starling_punctuation_pair")
+pub fn punctuation_pair(left: i32, right: i32, mode: i32, changes: [i32]) -> i32 {
+    if left < -1 || left > 1114111 || right < -1 || right > 1114111 || mode < 0 || mode > 14
+        || mode % 4 == 3 || changes.len() == 0 || changes[0] != 0 {
+        return 0
+    }
+    let a = punctuation_kind(left, mode % 4, changes)
+    let b = punctuation_kind(right, mode % 4, changes)
+    // Chinese typography treats quotation marks as fullwidth brackets.
+    let before = if mode >= 8 && mode % 4 == 0 && (left == 8217 || left == 8221) { 6 } else { a % 8 }
+    let larger = mode % 8 >= 4
+    let after = b % 8
+    let out = 1i32
+    if before == 2 && (after == 2 || after == 3 || after == 4 || after == 6 || (after == 1 && larger)) {
+        out += 2
+    }
+    if after == 1 && (before == 1 || before == 3 || before == 4 || before == 5 || (before == 2 && !larger)) {
+        out += 4
+    }
+    if after == 1 { out += 8 }
+    if after == 2 { out += 16 }
+    if after == 3 { out += 32 }
+    if b / 8 % 2 == 1 { out += 64 }
+    if b / 16 % 2 == 1 { out += 128 }
+    if b >= 32 { out += 256 }
+    out
+}

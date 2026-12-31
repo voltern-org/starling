@@ -217,7 +217,7 @@ internal static class FontFrame
             taken.Remove(PropertyId.FontSizeAdjust, out adjustment);
             if (taken.Count > 0)
             {
-                style = style.WithFrame(taken, style.CustomProperties);
+                style = style.WithFrame(taken, style.CustomProperties, parentFrame);
             }
         }
 
@@ -292,7 +292,7 @@ internal static class FontFrame
         var metricScale = scale;
         var sizeScale = context.FontSizeScale;
         var adjustment = overrides.TryGetValue(PropertyId.FontSizeAdjust, out var sample)
-            ? sample : ResolveAdjustment(style, fontPx, root, isRoot);
+            ? sample : ResolveAdjustment(style, fontSizeContext);
         if (adjustment is not null)
         {
             source = context.FontMetricsForAdjustment;
@@ -358,7 +358,8 @@ internal static class FontFrame
         {
             if (property != PropertyId.FontSizeAdjust)
             {
-                overrides[property] = CssCalcResolver.Resolve(specified, scaled);
+                var basis = StyleEngine.PropertyContext(property, scaled, fontSizeContext);
+                overrides[property] = CssCalcResolver.ResolveProperty(property, specified, basis);
             }
         }
 
@@ -374,9 +375,9 @@ internal static class FontFrame
         return scaled;
     }
 
-    // Font-relative lengths in the adjustment itself use the unadjusted
-    // font. Resolving them with the other lengths would create a cycle.
-    private static CssValue? ResolveAdjustment(ComputedStyle style, double fontPx, RootFontFrame? root, bool isRoot)
+    // Adjustment uses the parent's frame metrics before selecting the
+    // current element's face and applying its requested ratio.
+    private static CssValue? ResolveAdjustment(ComputedStyle style, CssResolutionContext fontSizeContext)
     {
         if (style.FontDependents is not { Lengths.Count: > 0 } dependents
             || style.Get(PropertyId.FontSizeAdjust) is CssKeyword { Name: "none" })
@@ -387,19 +388,7 @@ internal static class FontFrame
         {
             if (property == PropertyId.FontSizeAdjust)
             {
-                var context = style.LengthContext;
-                var metrics = context.FontMetricsForAdjustment;
-                var ratio = context.FontSizeForAdjustment > 0 ? fontPx / context.FontSizeForAdjustment : 0;
-                return CssCalcResolver.Resolve(specified, context with
-                {
-                    FontSizePx = fontPx,
-                    RootFontSizePx = isRoot ? fontPx : root?.FontSizePx ?? context.RootFontSizePx,
-                    RootLineHeightPx = root?.LineHeightPx ?? context.RootLineHeightPx,
-                    XHeightPx = metrics.XHeightPx * ratio,
-                    CapHeightPx = metrics.CapHeightPx * ratio,
-                    ZeroAdvancePx = metrics.ZeroAdvancePx * ratio,
-                    IcAdvancePx = metrics.IcAdvancePx * ratio,
-                });
+                return CssCalcResolver.Resolve(specified, StyleEngine.PropertyContext(property, style.LengthContext, fontSizeContext));
             }
         }
         return null;

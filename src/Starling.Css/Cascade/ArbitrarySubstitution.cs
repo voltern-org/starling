@@ -10,8 +10,8 @@ using Starling.Dom;
 namespace Starling.Css.Cascade;
 
 /// <summary>
-/// Computed-value-time substitution of <c>var()</c>, <c>env()</c> and
-/// <c>attr()</c> (CSS Variables 1 §3, CSS Values 5 §8.7 and appendix A). Each
+/// Computed-value-time substitution of <c>var()</c>, <c>env()</c>,
+/// <c>attr()</c> and <c>ident()</c> (CSS Variables 1 §3, CSS Values 5 §8 and appendix A). Each
 /// function is replaced by tokens, and only then is the declaration parsed with
 /// the grammar of its property.
 /// </summary>
@@ -58,7 +58,8 @@ internal static partial class ArbitrarySubstitution
         scope.Memo ??= new Dictionary<IReadOnlyList<CssComponentValue>, Outcome>(ReferenceEqualityComparer.Instance);
         if (!scope.Memo.TryGetValue(pending.Values, out var outcome))
         {
-            outcome = Substitute(pending.Property, pending.Values, new MapLookup(scope.CustomProperties), scope.Element);
+            var lookup = new MapLookup(scope.CustomProperties, scope.LengthsFor(pending.Longhand), scope.Identifiers);
+            outcome = Substitute(pending.Property, pending.Values, lookup, scope.Element);
             scope.Memo[pending.Values] = outcome;
         }
 
@@ -70,24 +71,33 @@ internal static partial class ArbitrarySubstitution
     internal static CssValue? Resolve(
         CssPendingSubstitution pending,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
-        Element element)
-        => ValueFor(Substitute(pending.Property, pending.Values, new MapLookup(customProperties), element), pending, element);
+        Element element,
+        CssResolutionContext? lengths = null)
+        => ValueFor(Substitute(pending.Property, pending.Values, new MapLookup(customProperties, lengths), element), pending, element);
 
     /// <summary>Resolves one value for an animation frame.</summary>
     internal static CssValue? ResolveForFrame(
         CssPendingSubstitution pending,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
-        Element element)
+        Element element,
+        CssResolutionContext? lengths = null)
     {
         var substituted = new List<CssComponentValue>(pending.Values.Count);
-        return TrySubstitute(pending.Values, new MapLookup(customProperties), element, substituted)
+        return TrySubstitute(pending.Values, new MapLookup(customProperties, lengths), element, substituted)
             ? ValueFor(Cached(s_frameParsed, ref s_frameParsedCount, MaxCachedFrameDeclarations, pending.Property, substituted), pending, element)
             : null;
     }
 
     // Different declaration bases can share the same substituted token cache.
     private static CssValue? ValueFor(Outcome outcome, CssPendingSubstitution pending, Element element)
-        => outcome.ValueFor(pending.Longhand) is { } value ? ComputedUrls.Resolve(value, element, pending.BaseUrl) : null;
+    {
+        if (outcome.ValueFor(pending.Longhand) is not { } value
+            || pending.Longhand == PropertyId.ViewTransitionName && !pending.UserAgent && PropertyRegistry.ReservedTransitionName(value))
+        {
+            return null;
+        }
+        return ComputedUrls.Resolve(value, element, pending.BaseUrl);
+    }
 
     private static Outcome Substitute<TLookup>(
         string property,
@@ -142,7 +152,9 @@ internal static partial class ArbitrarySubstitution
         PropertyDeclaration[] declarations;
         try
         {
-            declarations = [.. PropertyRegistry.Parse(new CssDeclaration(property, substituted))];
+            // Cache the origin-independent parse. ValueFor applies the
+            // reserved UA namespace to each declaration on retrieval.
+            declarations = [.. PropertyRegistry.ParseForOrigin(new CssDeclaration(property, substituted), userAgent: true)];
         }
         catch (FormatException)
         {
@@ -280,6 +292,10 @@ internal static partial class ArbitrarySubstitution
         AttributeExpansion? expansion)
         where TLookup : ICustomPropertyLookup
     {
+        if (reference.Name.Equals("ident", StringComparison.OrdinalIgnoreCase))
+        {
+            return TrySubstituteIdentifier(reference, customProperties, element, output, ref budget, depth, expansion);
+        }
         var start = output.Count;
         var budgetAtStart = budget;
         var attribute = reference.Name.Equals("attr", StringComparison.OrdinalIgnoreCase);
@@ -291,7 +307,7 @@ internal static partial class ArbitrarySubstitution
         }
         else if (reference.Name.Equals("var", StringComparison.OrdinalIgnoreCase))
         {
-            valid = VariableName(reference.Values) is { } name
+            valid = ResolveVariableName(reference.Values, customProperties, element, ref budget, depth, expansion, ref attribute) is { } name
                 && customProperties.TryGetValue(name, out var value)
                 && TrySubstitute(value, customProperties, element, output, ref budget, depth, expansion);
         }
@@ -401,12 +417,19 @@ internal static partial class ArbitrarySubstitution
     /// <summary>The custom properties a <c>var()</c> reads.</summary>
     internal interface ICustomPropertyLookup
     {
+        IdentifierContext? Identifiers => null;
+        CssResolutionContext? Lengths => Identifiers?.Lengths;
+
         bool TryGetValue(string name, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out IReadOnlyList<CssComponentValue> value);
     }
 
     /// <summary>The computed custom properties of an element.</summary>
-    internal readonly struct MapLookup(IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> map) : ICustomPropertyLookup
+    internal readonly struct MapLookup(IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> map,
+        CssResolutionContext? lengths = null, IdentifierContext? identifiers = null) : ICustomPropertyLookup
     {
+        public IdentifierContext? Identifiers { get; } = identifiers;
+        public CssResolutionContext? Lengths { get; } = lengths;
+
         public bool TryGetValue(string name, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out IReadOnlyList<CssComponentValue> value)
             => map.TryGetValue(name, out value);
     }
@@ -417,8 +440,14 @@ internal static partial class ArbitrarySubstitution
     /// among the longhands of a declaration.
     /// </summary>
     internal struct Scope(IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
-        Element element, IReadOnlyDictionary<string, CustomPropertyRegistration> registrations)
+        Element element, IReadOnlyDictionary<string, CustomPropertyRegistration> registrations, IdentifierContext? identifiers = null)
     {
+        internal IdentifierContext? Identifiers { get; } = identifiers;
+
+        internal readonly CssResolutionContext? LengthsFor(PropertyId target)
+            => Identifiers is { Lengths: { } lengths, FontLengths: { } fontLengths }
+                ? StyleEngine.PropertyContext(target, lengths, fontLengths) : null;
+
         public IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> CustomProperties { get; } = customProperties;
 
         public Element Element { get; } = element;
@@ -432,6 +461,9 @@ internal static partial class ArbitrarySubstitution
     // dependency edges for registered properties with a length syntax.
     private sealed class RegisteredLengthLookup(Scope scope, PropertyId target) : ICustomPropertyLookup
     {
+        public IdentifierContext? Identifiers => scope.Identifiers;
+        public CssResolutionContext? Lengths => scope.LengthsFor(target);
+
         internal bool Cyclic { get; private set; }
 
         public bool TryGetValue(string name, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out IReadOnlyList<CssComponentValue> value)

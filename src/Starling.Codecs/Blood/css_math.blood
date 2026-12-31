@@ -1,12 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
 namespace starling
 
+// CSS Values 5 §9.4. A cache key may have one name ('n'), element
+// scope ('e') and one of property ('p'), index ('i') and UA ('u').
+// Auto ('a') implies element + index. Fixed ('f') needs a number ('v').
+@export("starling_css_random_key_u8")
+pub fn css_random_key(kinds: [u8]) -> i32 {
+    if kinds.len() == 1 && kinds[0] == 97 {
+        return 10
+    }
+    if kinds.len() == 2 && kinds[0] == 102 && kinds[1] == 118 {
+        return 32
+    }
+    if kinds.len() == 0 || kinds.len() > 3 {
+        return -1
+    }
+    let flags = 0i32
+    for i in 0u64..kinds.len() {
+        let kind = kinds[i]
+        if kind == 110 && (flags & 1) == 0 {
+            flags += 1
+        } else if kind == 101 && (flags & 2) == 0 {
+            flags += 2
+        } else if (flags & 28) != 0 {
+            return -1
+        } else if kind == 112 {
+            flags += 4
+        } else if kind == 105 {
+            flags += 8
+        } else if kind == 117 {
+            flags += 16
+        } else {
+            return -1
+        }
+    }
+    flags
+}
+
 // CSS Values §10.4–5. The caller converts dimensions to common units
 // and uses radians at this boundary. Return 0 for a managed retry.
 @export("starling_css_math_f64")
 pub fn css_math(function: i32, values: [f64], mut result: [f64]) -> i32 {
     let n = values.len()
-    if result.len() != 1 || n == 0 || function < 1 || function > 19 {
+    if result.len() != 1 || n == 0 || function < 1 || function > 20 {
         return 0
     }
     for i in 0u64..n {
@@ -17,7 +53,38 @@ pub fn css_math(function: i32, values: [f64], mut result: [f64]) -> i32 {
 
     let x = values[0]
     let y: f64 = 0.0
-    if function >= 14 {
+    if function == 20 {
+        // CSS Values 5 §9.3. Use the same base fraction for continuous
+        // and stepped ranges. Exactly 1 maps to its predecessor.
+        if (n != 3 && n != 4) || x < 0.0 || x > 1.0 {
+            return 0
+        }
+        let base = std.f64.min(x, 0.9999999999999999)
+        let minimum = values[1]
+        let maximum = std.f64.max(minimum, values[2])
+        let width = maximum - minimum
+        let step = if n == 4 { values[3] } else { 0.0 }
+        if width == 0.0 {
+            y = minimum
+        } else if step <= 0.0 || !std.f64.is_finite(width / step) {
+            y = minimum + base * width
+        } else {
+            let epsilon = step / 1000.0
+            if epsilon == 0.0 {
+                return 0
+            }
+            let last = std.f64.floor(width / step)
+            if std.f64.abs(minimum + last * step - maximum) > epsilon
+                && std.f64.abs(minimum + (last + 1.0) * step - maximum) <= epsilon {
+                last += 1.0
+            }
+            let index = std.f64.min(last, std.f64.floor(base * (last + 1.0)))
+            y = minimum + index * step
+            if index == last && std.f64.abs(y - maximum) <= epsilon {
+                y = maximum
+            }
+        }
+    } else if function >= 14 {
         // CSS Values 4 §10.3. 14 and 15 are mod() and rem(). 16–19
         // round to nearest, up, down and toward zero, respectively.
         if n != 2 || values[1] == 0.0 {

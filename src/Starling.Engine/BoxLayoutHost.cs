@@ -1121,7 +1121,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         var data = Starling.Layout.Inline.TextTransforms.Apply(text.Data, box.Style, _sourceIndexScratch);
         var cursor = 0;
         var fragments = box.Fragments;
-        var lineY = double.NaN;
+        var linePosition = double.NaN;
         var lineIndex = -1;
         var map = _geometry.ToViewport(box);
         for (var i = 0; i < fragments.Count; i++)
@@ -1142,24 +1142,26 @@ internal sealed class BoxLayoutHost : ILayoutHost
             }
 
             // CSS Text 3 §4.1.2: a space that ends a line is removed.
-            var wrapsAfter = i + 1 < fragments.Count && fragments[i + 1].Y != fragment.Y;
+            var position = fragment.Sideways ? fragment.X : fragment.Y;
+            var wrapsAfter = i + 1 < fragments.Count && (fragment.Sideways ? fragments[i + 1].X : fragments[i + 1].Y) != position;
             if (first < 0 || (wrapsAfter && string.IsNullOrWhiteSpace(fragment.Text)))
             {
                 continue;
             }
 
-            var placed = new BoxHitTester.PlacedFragment(fragment.X, fragment.Y, fragment.Width, fragment.Height, fragment.Text, fragment.Shaped);
+            var placed = LogicalFragment(fragment);
             var (left, right) = SelectionModel.SubFragmentBounds(placed, first, last);
             var rect = BoxGeometry.ToViewportRect(map.MapBounds(ContentArea(box, fragment, left, right - left)));
-            if (lineIndex >= 0 && lineY.Equals(fragment.Y))
+            if (lineIndex >= 0 && linePosition.Equals(position))
             {
                 var line = rects[lineIndex];
                 var l = Math.Min(line.Left, rect.Left);
-                rects[lineIndex] = new ViewportRect(l, line.Y, Math.Max(line.Right, rect.Right) - l, Math.Max(line.Height, rect.Height));
+                var t = Math.Min(line.Top, rect.Top);
+                rects[lineIndex] = new ViewportRect(l, t, Math.Max(line.Right, rect.Right) - l, Math.Max(line.Bottom, rect.Bottom) - t);
                 continue;
             }
 
-            lineY = fragment.Y;
+            linePosition = position;
             lineIndex = rects.Count;
             rects.Add(rect);
         }
@@ -1205,16 +1207,29 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // A zero-width rect at the boundary before the fragment's code unit charOffset.
     private ViewportRect CaretRect(TextBox box, TextFragment fragment, int charOffset)
     {
-        var placed = new BoxHitTester.PlacedFragment(fragment.X, fragment.Y, fragment.Width, fragment.Height, fragment.Text, fragment.Shaped);
+        var placed = LogicalFragment(fragment);
         var local = ContentArea(box, fragment, SelectionModel.XAt(placed, charOffset), 0);
         return BoxGeometry.ToViewportRect(_geometry.ToViewport(box).MapBounds(local));
     }
 
-    // The font's content area around the fragment's baseline, or the fragment when the box has none.
-    private static Rect ContentArea(TextBox box, TextFragment fragment, double x, double width) =>
-        box.ContentAreaHeight > 0
-            ? new Rect(fragment.X + x, fragment.Y + fragment.Baseline - box.ContentAreaAscent, width, box.ContentAreaHeight)
-            : new Rect(fragment.X + x, fragment.Y, width, fragment.Height);
+    private static BoxHitTester.PlacedFragment LogicalFragment(TextFragment fragment) => fragment.Sideways
+        ? new(fragment.Y, fragment.X, fragment.Height, fragment.Width, fragment.Text, fragment.Shaped)
+        : new(fragment.X, fragment.Y, fragment.Width, fragment.Height, fragment.Text, fragment.Shaped);
+
+    // Pen coordinates stay in the shaping axis. Project the selected
+    // interval and font content area using the same rotation as the glyphs.
+    private static Rect ContentArea(TextBox box, TextFragment fragment, double x, double width)
+    {
+        var offset = box.ContentAreaHeight > 0 ? fragment.Baseline - box.ContentAreaAscent : 0;
+        var height = box.ContentAreaHeight > 0 ? box.ContentAreaHeight : fragment.Sideways ? fragment.Width : fragment.Height;
+        if (fragment.Counterclockwise)
+        {
+            return new Rect(fragment.X + offset, fragment.Y + fragment.Height - x - width, height, width);
+        }
+        return fragment.Sideways
+            ? new Rect(fragment.X + fragment.Width - offset - height, fragment.Y + x, height, width)
+            : new Rect(fragment.X + x, fragment.Y + offset, width, height);
+    }
 
     // A stale layout counts as moved geometry until a read lays it out again.
     public GeometryVersion GeometryVersion
@@ -1463,14 +1478,19 @@ internal sealed class BoxLayoutHost : ILayoutHost
     }
 
     public bool TryGetBoxSizes(Element element, out BoxSizes sizes)
+        => TryGetBoxSizes(element, out sizes, out _);
+
+    internal bool TryGetBoxSizes(Element element, out BoxSizes sizes, out FrameColorScheme scheme)
     {
         EnsureFresh("resize-observer");
         if (!BoxByElement.TryGetValue(element, out var box))
         {
             sizes = default;
+            scheme = default;
             return false;
         }
 
+        scheme = box.Style?.EmbeddedColorScheme ?? default;
         // Resize Observer 1 §3.3.1: a non-replaced inline box has an empty content
         // rect. Atomic inlines share the box kind and have a size.
         if (box.Kind == BoxKind.Inline
@@ -1803,6 +1823,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public string GetComputedProperty(Element element, string propertyName)
         => ComputedProperty(element, propertyName, includeAnimations: true);
 
+    public string GetTypedComputedProperty(Element element, string propertyName)
+        => ComputedProperty(element, propertyName, includeAnimations: true, typed: true);
+
     public string GetBaseComputedProperty(Element element, string propertyName)
         => ComputedProperty(element, propertyName, includeAnimations: false);
 
@@ -1914,7 +1937,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return true;
     }
 
-    private string ComputedProperty(Element element, string propertyName, bool includeAnimations)
+    private string ComputedProperty(Element element, string propertyName, bool includeAnimations, bool typed = false)
     {
         if (string.IsNullOrEmpty(propertyName))
         {
@@ -1970,6 +1993,11 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 var compositor = AnimationTimeline.For(document).Compositor;
                 var inheritance = compositor.ObserveStyle(element, computed, _cascadeCache);
                 computed = compositor.SampleWithParent(element, frameBase, inheritance);
+            }
+
+            if (typed)
+            {
+                return UsedLineHeight(computed, propertyName, typed: true) ?? computed.GetPropertyValue(propertyName);
             }
 
             if (includeAnimations && hasBox && (UsedSize(box!, computed, propertyName)
@@ -2175,7 +2203,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
     // [Spec] CSSOM 9: line-height resolves to normal or to its used value. A
     // number or a percentage scales the font size.
-    private static string? UsedLineHeight(ComputedStyle style, string propertyName)
+    private static string? UsedLineHeight(ComputedStyle style, string propertyName, bool typed = false)
     {
         if (!propertyName.Equals("line-height", StringComparison.OrdinalIgnoreCase))
         {
@@ -2184,7 +2212,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         double? factor = style.Get(PropertyId.LineHeight) switch
         {
-            CssNumber number => number.Value,
+            // Percentages compute to a length. A unitless multiplier
+            // remains a number until the used value is requested.
+            CssNumber number when !typed => number.Value,
             CssPercentage percentage => percentage.Value / 100,
             _ => null,
         };
@@ -2270,7 +2300,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             }
             if (pseudo is not null && element.OwnerDocument is { } document)
             {
-                pseudo = AnimationTimeline.For(document).Compositor.SamplePseudoElement(element, kind, pseudo);
+                pseudo = AnimationTimeline.For(document).Compositor.SamplePseudoElement(element, kind, pseudo, elementStyle);
             }
 
             if (pseudo is null)

@@ -43,6 +43,24 @@ public static class UaStyleSheet
         q::before { content: open-quote; }
         q::after { content: close-quote; }
 
+        /* CSS Ruby 1, Appendix A.1. */
+        ruby { display: ruby; }
+        rbc { display: ruby-base-container; }
+        rtc { display: ruby-text-container; }
+        rb { display: ruby-base; white-space: nowrap; }
+        rt { display: ruby-text; }
+        ruby, rb, rt, rbc, rtc { unicode-bidi: isolate; }
+        rtc, rt {
+          font-variant-east-asian: ruby;
+          text-emphasis: none;
+          white-space: nowrap;
+          line-height: 1;
+        }
+        rtc, :not(rtc) > rt { font-size: 50%; }
+        rtc:lang(zh), rt:lang(zh) { ruby-align: center; }
+        rtc:lang(zh-TW), :not(rtc) > rt:lang(zh-TW),
+        rtc:lang(zh-Hanb), :not(rtc) > rt:lang(zh-Hanb) { font-size: 30%; }
+
         /* WHATWG HTML §15.3.1 "Hidden elements": when the scripting flag is
            enabled the UA sheet applies `noscript { display: none !important; }`.
            Starling's engine always runs JavaScript (scripting enabled), and the
@@ -155,8 +173,8 @@ public static class UaStyleSheet
           border-width: 1px 0 0 0;
         }
         /* HTML §15.3.4 phrasing content. */
-        :link { color: #0000ee; }
-        :visited { color: #551a8b; }
+        :link { color: LinkText; }
+        :visited { color: VisitedText; }
         :any-link { text-decoration: underline; cursor: pointer; }
         u, ins { text-decoration: underline; }
         s, strike, del { text-decoration: line-through; }
@@ -167,7 +185,7 @@ public static class UaStyleSheet
         sub { vertical-align: sub; }
         sup { vertical-align: super; }
         sub, sup { line-height: normal; font-size: smaller; }
-        mark { background: yellow; color: black; }
+        mark { background-color: Mark; color: MarkText; }
 
         /* HTML §15.3.13: <details>/<summary> defaults. Each is block-level, and
            a closed <details> renders only its <summary> child — every other
@@ -204,6 +222,7 @@ public static class UaStyleSheet
         /* A plaintext-only editing host keeps the line feeds that Enter inserts, as in Chrome. */
         [contenteditable="plaintext-only" i] { white-space: pre-wrap; }
         tt, code, kbd, samp { font-family: monospace; }
+        listing, plaintext, pre, xmp, tt, code, kbd, samp { text-autospace: no-autospace; }
 
         /* Form controls. Real browsers render these as platform-native widgets;
            we approximate with CSS so an unstyled `<input>`/`<button>` shows up
@@ -212,11 +231,11 @@ public static class UaStyleSheet
           display: inline-block;
           font-family: sans-serif;
           font-size: 10pt;
-          color: black;
-          background-color: white;
+          color: FieldText;
+          background-color: Field;
           /* Chrome's edges. With appearance:auto the painter draws an inset
              or outset border as a 1px native frame. */
-          border: 2px inset #767676;
+          border: 2px inset ButtonBorder;
           padding: 1px 2px;
           margin: 0;
           appearance: auto;
@@ -238,8 +257,11 @@ public static class UaStyleSheet
         input[type=image i] { overflow-clip-margin: content-box !important; }
         /* CSS Pseudo 4 §4.3 leaves the placeholder's look to the UA. Chrome's muted gray. */
         ::placeholder { color: #757575; }
+        button, input[type="submit"], input[type="button"], input[type="reset"], input[type="color"] {
+          color: ButtonText;
+          background-color: ButtonFace;
+        }
         button, input[type="submit"], input[type="button"], input[type="reset"] {
-          background-color: #efefef;
           border-style: outset;
           padding: 1px 6px;
           text-align: center;
@@ -253,7 +275,7 @@ public static class UaStyleSheet
         }
         input[type="range"] { margin: 2px; }
         input[type="color"], input[type="checkbox"], input[type="radio"], select, textarea {
-          border: 1px solid #767676;
+          border: 1px solid ButtonBorder;
         }
         input[type="color"] {
           width: 50px;

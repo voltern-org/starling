@@ -485,13 +485,14 @@ public static class WindowBinding
     // selector, or names a pseudo-element without a computed style here, has
     // no declarations. The legacy one-colon form names the CSS 2
     // pseudo-elements only.
-    internal static ComputedStyleDeclaration ComputedStyle(JsRealm realm, Element element, string pseudoElement)
+    internal static ComputedStyleDeclaration ComputedStyle(JsRealm realm, Element element, string pseudoElement, bool typed = false)
     {
         if (!pseudoElement.StartsWith(':'))
         {
             return new ComputedStyleDeclaration(
                 () => HasComputedStyle(realm, element),
-                name => StyleHost(realm, element)?.GetComputedProperty(element, name) ?? string.Empty,
+                name => (typed ? StyleHost(realm, element)?.GetTypedComputedProperty(element, name)
+                    : StyleHost(realm, element)?.GetComputedProperty(element, name)) ?? string.Empty,
                 () => StyleHost(realm, element)?.GetComputedCustomPropertyNames(element) ?? []);
         }
 
@@ -867,6 +868,9 @@ public static class WindowBinding
 
         ReportMediaQueryChanges(runtime);
     }
+
+    internal static bool HasMediaQueries(JsRuntime runtime)
+        => RealmParts.TryGetValue(runtime.Realm, out var parts) && parts.Viewport.HasMediaQueries;
 
     /// <summary>CSSOM View "evaluate media queries and report changes": fires
     /// <c>change</c> at each MediaQueryList whose result flipped since the last report.</summary>

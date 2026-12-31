@@ -1,3 +1,5 @@
+using Starling.Css.Properties;
+
 namespace Starling.Css.Values;
 
 /// <summary>
@@ -8,15 +10,26 @@ namespace Starling.Css.Values;
 /// </summary>
 public static class CssCalcResolver
 {
+    internal static CssValue ResolveProperty(PropertyId property, CssValue value, CssResolutionContext ctx)
+    {
+        var resolved = Resolve(value, ctx, SystemColors.AppliesTo(property));
+        return property == PropertyId.TextShadow ? CssShadowShape.ComputedTextShadow(resolved) : resolved;
+    }
+
     /// <summary>Resolve any <see cref="CssValue"/> into a fully-evaluated form.
     /// Returns the input unchanged when no resolution is needed. When
     /// <see cref="CssResolutionContext.HasPercentageBasis"/> is false,
     /// percentages are preserved symbolically.</summary>
     public static CssValue Resolve(CssValue value, CssResolutionContext ctx)
+        => Resolve(value, ctx, resolveColors: false);
+
+    private static CssValue Resolve(CssValue value, CssResolutionContext ctx, bool resolveColors)
         => Computed(value switch
         {
             CssCalc calc => ResolveCalc(calc, ctx),
-            CssColorMix mix => mix.Compute(ctx),
+            CssColorExpression expression => expression.Compute(ctx),
+            CssKeyword keyword when resolveColors && SystemColors.TryGet(keyword.Name, ctx.DarkColorScheme, out var system)
+                => system,
             CssCalcSize size => new CssCalcSize(Resolve(size.Basis, ctx), Resolve(size.Calculation, ctx)),
             CssLength { Unit: CssLengthUnit.Px } len => len,
             CssLength len => new CssLength(ToPx(len.Value, len.Unit, ctx), CssLengthUnit.Px),
@@ -24,11 +37,12 @@ public static class CssCalcResolver
             CssPercentage pct => ctx.HasPercentageBasis
                 ? new CssLength(pct.Value / 100.0 * ctx.PercentageBasisPx, CssLengthUnit.Px)
                 : pct,
-            CssValueList list => ResolveEach(list, list.Values, ctx),
-            CssFunctionValue { Name: "light-dark", Arguments: [var light, var dark] } => Resolve(ctx.DarkColorScheme ? dark : light, ctx),
+            CssValueList list => ResolveEach(list, list.Values, ctx, resolveColors),
+            CssFunctionValue { Name: "light-dark", Arguments: [var light, var dark] }
+                => Resolve(ctx.DarkColorScheme ? dark : light, ctx, resolveColors),
             CssFunctionValue { Name: "cross-fade" } fade => CssBackground.ComputeCrossFade(
-                (CssFunctionValue)ResolveEach(fade, fade.Arguments, ctx)),
-            CssFunctionValue fn => ResolveEach(fn, fn.Arguments, ctx),
+                (CssFunctionValue)ResolveEach(fade, fade.Arguments, ctx, resolveColors: true)),
+            CssFunctionValue fn => ResolveEach(fn, fn.Arguments, ctx, resolveColors),
             CssPathShape path => CssPathData.Absolute(path),
             CssClipPath clip => ResolveClipPath(clip, ctx),
             CssShapeOutside shape => ResolveShapeOutside(shape, ctx),
@@ -97,13 +111,13 @@ public static class CssCalcResolver
             : NodeToValue(node);
     }
 
-    private static CssValue ResolveEach(CssValue parent, IReadOnlyList<CssValue> values, CssResolutionContext ctx)
+    private static CssValue ResolveEach(CssValue parent, IReadOnlyList<CssValue> values, CssResolutionContext ctx, bool resolveColors)
     {
         CssValue[]? changed = null;
         for (int i = 0; i < values.Count; i++)
         {
             var original = values[i];
-            var resolved = Resolve(original, ctx);
+            var resolved = Resolve(original, ctx, resolveColors);
             if (changed is null && !ReferenceEquals(original, resolved))
             {
                 changed = CopyPrefix(values, i);
@@ -151,6 +165,40 @@ public static class CssCalcResolver
                 return UsesUnit(calc.Expression, matches);
             case CssCalcSize size:
                 return UsesUnit(size.Basis, matches) || UsesUnit(size.Calculation, matches);
+            case CssCalculatedColor { Color: var color }:
+                return color.First.Calculation is { } first && UsesUnit(first, matches)
+                    || color.Second.Calculation is { } second && UsesUnit(second, matches)
+                    || color.Third.Calculation is { } third && UsesUnit(third, matches)
+                    || color.Alpha.Calculation is { } alpha && UsesUnit(alpha, matches);
+            case CssRelativeColor relative:
+                foreach (var channel in relative.Channels)
+                {
+                    if (channel.Node is { } expression && UsesUnit(expression, matches))
+                    {
+                        return true;
+                    }
+                }
+                return UsesUnit(relative.Origin, matches);
+            case CssColorMix mix:
+                foreach (var item in mix.Items)
+                {
+                    if (UsesUnit(item.Color, matches) || item.Weight is { } weight && UsesUnit(weight, matches))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            case CssColorLayers layers:
+                foreach (var layer in layers.Layers)
+                {
+                    if (UsesUnit(layer.Color, matches))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            case CssContrastColor contrast:
+                return UsesUnit(contrast.Background, matches);
             case CssValueList list:
                 foreach (var v in list.Values)
                 {
@@ -376,6 +424,10 @@ public static class CssCalcResolver
         {
             var sum = lA.Value + (op == CalcOperator.Add ? 1 : -1) * rA.Value;
             return new CalcAngle(sum, CssAngleUnit.Degrees);
+        }
+        if (op is CalcOperator.Add or CalcOperator.Subtract && left is CalcTime lT && right is CalcTime rT)
+        {
+            return CalcEvaluator.AddTimes(op, lT, rT);
         }
         if (op is CalcOperator.Add or CalcOperator.Subtract && left is CalcResolution lR && right is CalcResolution rR)
         {

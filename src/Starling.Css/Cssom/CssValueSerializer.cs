@@ -30,6 +30,12 @@ public static class CssValueSerializer
         ArgumentNullException.ThrowIfNull(property);
         ArgumentNullException.ThrowIfNull(value);
         var canonical = Canonicalize(value);
+        if (property == "color-scheme" && canonical is not null)
+        {
+            var components = new Parser.CssParser(value).ParseComponentValueList();
+            return Values.CssValueParser.ContainsSubstitutionFunction(components) ? value.Trim()
+                : ColorFunctionSerializer.Scheme(Values.CssValueParser.ParseComponents(components, namedIdentifiers: true));
+        }
         if (canonical is not null && property is "background-image" or "border-image-source" or "list-style-image" or "mask-image"
             && canonical.StartsWith("image(", StringComparison.OrdinalIgnoreCase)
             && canonical.EndsWith(')') && SpecifiedColor(canonical[6..^1]) is { } imageColor)
@@ -68,6 +74,34 @@ public static class CssValueSerializer
         return SpecifiedColor(value) ?? canonical;
     }
 
+    internal static string TransitionName(Values.CssKeyword name) => name.Name is "none" or "auto" or "match-element"
+        ? name.Name : SelectorSerializer.SerializeIdent(name.Ident);
+
+    internal static string ContainerName(Values.CssValue value)
+    {
+        if (value is Values.CssKeyword name)
+        {
+            return name.Name == "none" || Properties.PropertyRegistry.IsCssWideKeyword(name.Name)
+                ? name.Name : SelectorSerializer.SerializeIdent(name.Ident);
+        }
+        var text = new StringBuilder();
+        if (value is Values.CssValueList list)
+        {
+            foreach (var item in list.Values)
+            {
+                if (item is Values.CssKeyword keyword)
+                {
+                    if (text.Length != 0)
+                    {
+                        text.Append(' ');
+                    }
+                    text.Append(SelectorSerializer.SerializeIdent(keyword.Ident));
+                }
+            }
+        }
+        return text.ToString();
+    }
+
     internal static void AppendSquareBlock(StringBuilder builder, IReadOnlyList<Values.CssValue> names, Action<StringBuilder, Values.CssValue> appendValue)
     {
         builder.Append('[');
@@ -94,6 +128,11 @@ public static class CssValueSerializer
     private static string? SpecifiedColor(string value)
     {
         var components = new Parser.CssParser(value).ParseComponentValueList();
+        if (Values.CssValueParser.ContainsSubstitutionFunction(components))
+        {
+            // Pending substitution preserves the authored token stream.
+            return value.Trim();
+        }
         Parser.CssComponentValue? single = null;
         for (var i = 0; i < components.Count; i++)
         {
@@ -115,17 +154,29 @@ public static class CssValueSerializer
     {
         switch (single)
         {
+            case Parser.CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var keyword } }
+                when Values.SystemColors.TryGet(keyword, out _):
+                return keyword.ToLowerInvariant();
             case Parser.CssFunction function when function.Name.Equals("color-mix", StringComparison.OrdinalIgnoreCase)
                 && Values.ColorParser.TryParseMix(function.Values, out var mix):
-                return ColorMixSerializer.Serialize(mix);
+                return ColorFunctionSerializer.Serialize(mix);
+            case Parser.CssFunction function when function.Name.ToLowerInvariant() is "color-layers" or "contrast-color"
+                && Values.ColorParser.TryParseComposition(function.Name.ToLowerInvariant(), function.Values, out var composition):
+                return ColorFunctionSerializer.SerializeComposition(composition, computed: false);
+            case Parser.CssFunction function when function.Name.Equals("light-dark", StringComparison.OrdinalIgnoreCase)
+                && !Values.CssValueParser.ContainsSubstitutionFunction(function.Values):
+                return ColorFunctionSerializer.LightDark(function.Values);
+            case Parser.CssFunction function when Values.ColorParser.StartsWithFrom(function.Values)
+                && Values.ColorParser.TryParseRelative(function.Name.ToLowerInvariant(), function.Values, out var relative):
+                return ColorFunctionSerializer.Serialize(relative);
             case Parser.CssTokenValue { Token: { Type: CssTokenType.Hash, Value: var hex } }
                 when Values.ColorParser.TryParseHex(hex, out var hexColor):
                 return hexColor.ToString();
             case Parser.CssFunction function when function.Name.ToLowerInvariant() is
                     "rgb" or "rgba" or "hsl" or "hsla" or "hwb" or "lab" or "lch" or "oklab" or "oklch" or "color"
                 && !ContainsFrom(function)
-                && Values.ColorParser.TryParseFunction(function.Name, function.Values, out var color):
-                return color.ToString();
+                && Values.ColorParser.TryReadAbsolute(function.Name.ToLowerInvariant(), function.Values, out var color):
+                return ColorFunctionSerializer.Serialize(color);
             default:
                 return null;
         }
@@ -147,6 +198,7 @@ public static class CssValueSerializer
         var sb = new StringBuilder(Math.Min(value.Length, 4096));
         var any = false;
         var pendingWhitespace = false;
+        var identifier = false;
         var depth = 0;
 
         while (true)
@@ -155,6 +207,7 @@ public static class CssValueSerializer
             switch (t.Type)
             {
                 case CssTokenType.Function or CssTokenType.LeftParen or CssTokenType.LeftSquare or CssTokenType.LeftBrace:
+                    identifier |= t.Type == CssTokenType.Function && t.Value.Equals("ident", StringComparison.OrdinalIgnoreCase);
                     depth++;
                     break;
                 case CssTokenType.RightParen or CssTokenType.RightSquare or CssTokenType.RightBrace when depth > 0:
@@ -170,6 +223,12 @@ public static class CssValueSerializer
                         return null;
                     }
 
+                    // CSS Values 5 §8.8 preserves the <declaration-value>
+                    // until computed-value time, including its whitespace.
+                    if (identifier && depth == 0)
+                    {
+                        return value.Trim();
+                    }
                     if (depth > 0)
                     {
                         AppendOpenBlockEnds(sb, value);
@@ -265,6 +324,9 @@ public static class CssValueSerializer
                 {
                     sb.Append(token.Unit);
                 }
+                break;
+            case CssTokenType.Ident when custom:
+                sb.Append(SelectorSerializer.SerializeIdent(token.Value));
                 break;
             case CssTokenType.String when custom:
                 AppendCustomString(sb, token.Value);

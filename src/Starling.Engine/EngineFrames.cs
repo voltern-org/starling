@@ -78,7 +78,7 @@ public sealed partial class StarlingEngine
             _rasterScale = rasterScale;
             _http = http;
             _depth = depth;
-            _host = new FrameSurfaceHost(Paint, ContentVersion);
+            _host = new FrameSurfaceHost(Paint, ContentVersion) { PaintWithColorScheme = Paint };
         }
 
         /// <summary>Paints the frames of <paramref name="document"/> and loads the style
@@ -346,6 +346,9 @@ public sealed partial class StarlingEngine
         }
 
         private DocumentImage? Paint(Element element, int width, int height, ScrollbarMode scrollbars)
+            => Paint(element, width, height, scrollbars, default);
+
+        private DocumentImage? Paint(Element element, int width, int height, ScrollbarMode scrollbars, FrameColorScheme scheme)
         {
             if (Frame(element) is not { } frame)
             {
@@ -355,7 +358,7 @@ public sealed partial class StarlingEngine
             // A frame that navigated after load paints before its resources arrive.
             // Their arrival changes the frame's version, which repaints it.
             _ = frame.LoadAsync(CancellationToken.None);
-            return frame.Paint(width, height, scrollbars);
+            return frame.Paint(width, height, scrollbars, scheme);
         }
 
         private IEnumerable<Element> Containers(Document document)
@@ -437,11 +440,12 @@ public sealed partial class StarlingEngine
             private Task? _load;
             private Action? _resourcesReady;
             private int _loadedCount;
-            private (int Version, int Width, int Height, ScrollbarMode Scrollbars, DocumentImage Image)? _painted;
+            private (int Version, int Width, int Height, ScrollbarMode Scrollbars, FrameColorScheme Scheme, DocumentImage Image)? _painted;
 
             // The layout of the container document, once the frame has a window.
             private BoxLayoutHost? _container;
             private (int Width, int Height) _viewport;
+            private bool _prefersDark;
 
             // The container's boxes are being painted, so its layout must not run.
             private bool _painting;
@@ -476,6 +480,7 @@ public sealed partial class StarlingEngine
                 _fontFaces = new FontFaceFetcher(engine._loggerFactory, owner._http, client);
                 // CSS 2 section 10.3.2: a replaced element without a size is 300px by 150px.
                 _viewport = (AttributeSize(element, "width", 300), AttributeSize(element, "height", 150));
+                _prefersDark = owner._options.PreferredColorScheme == Css.Media.ColorScheme.Dark;
                 Live = _images.AttachLive(document,
                     new ImageSourceContext(_viewport.Width, owner._options.FontSize, owner._options.DeviceScaleFactor, Media()),
                     () => engine.EnumerateAuthorSheets(document, _stylesheets), honorLazy: false, owner._options.WorkQueued);
@@ -498,9 +503,10 @@ public sealed partial class StarlingEngine
             // without a box keeps its last size.
             private (int Width, int Height) Viewport()
             {
-                if (!_painting && _container is { } container && container.TryGetBoxSizes(Element, out var box))
+                if (!_painting && _container is { } container && container.TryGetBoxSizes(Element, out var box, out var scheme))
                 {
                     _viewport = ((int)Math.Ceiling(box.ContentWidth), (int)Math.Ceiling(box.ContentHeight));
+                    _prefersDark = scheme.PrefersDark;
                 }
 
                 return _viewport;
@@ -519,13 +525,16 @@ public sealed partial class StarlingEngine
                 var (width, height) = Viewport();
                 var (version, time) = Css.Animations.AnimationTimeline.For(Document).Animations.ScriptLayoutInputs;
                 return new HeldLayoutInputs(version, time, _images.Version, _webFonts.Version,
-                    new FrameLayoutInputs(width, height, Document.StyleSheetVersion, Volatile.Read(ref _loadedCount)));
+                    new FrameLayoutInputs(width, height, Document.StyleSheetVersion, Volatile.Read(ref _loadedCount), _prefersDark));
             }
 
             private Starling.Css.Media.MediaContext Media()
             {
                 var (width, height) = Viewport();
-                var media = _owner._options.MediaFor(new LayoutSize(width, height));
+                var media = _owner._options.MediaFor(new LayoutSize(width, height)) with
+                {
+                    ColorScheme = _prefersDark ? Css.Media.ColorScheme.Dark : Css.Media.ColorScheme.Light,
+                };
                 Document.Fonts.Media = media;
                 return media;
             }
@@ -689,29 +698,29 @@ public sealed partial class StarlingEngine
             /// <summary>The document laid out with the frame's content box as its viewport, with the
             /// scrollbars of <paramref name="scrollbars"/>. A frame that has not changed since its last
             /// paint in the same mode reuses that paint.</summary>
-            public DocumentImage Paint(int width, int height, ScrollbarMode scrollbars)
+            public DocumentImage Paint(int width, int height, ScrollbarMode scrollbars, FrameColorScheme scheme)
             {
                 var version = ContentVersion;
                 if (_painted is { } painted && painted.Version == version && painted.Width == width && painted.Height == height
-                    && painted.Scrollbars == scrollbars)
+                    && painted.Scrollbars == scrollbars && painted.Scheme == scheme)
                 {
                     return painted.Image;
                 }
 
                 using var span = StarlingTelemetry.Span("engine", "paint_frame");
                 _viewport = (width, height);
+                _prefersDark = scheme.PrefersDark;
                 _painting = true;
                 try
                 {
                     var (root, _) = _layout.MaterializeForPaint();
                     var scroll = _scrollState.Root;
                     var painter = _owner._engine._layout.Renderer;
-                    var plan = painter.PlanViewport(
+                    var image = painter.PlanEmbeddedDocument(
                         root, new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, width, height), _owner._rasterScale,
-                        _images, _webFonts, _scrollState, null, null, null, null, scrollbars, null, null);
-                    var image = new DocumentImage(plan, painter.CreateBitmapDevice());
+                        _images, _webFonts, _scrollState, scrollbars, scheme.UsesDark);
                     _painted?.Image.Dispose();
-                    _painted = (ContentVersion, width, height, scrollbars, image);
+                    _painted = (ContentVersion, width, height, scrollbars, scheme, image);
                     return image;
                 }
                 finally

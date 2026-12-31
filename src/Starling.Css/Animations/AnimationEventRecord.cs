@@ -36,6 +36,9 @@ public readonly struct AnimationEventRecord
     /// <summary>Spec <c>elapsedTime</c> in seconds — excludes the delay phase.</summary>
     public readonly double ElapsedSeconds;
 
+    internal string? PseudoElement { get; init; }
+    internal WebAnimations.WebAnimation? Animation { get; init; }
+
     public AnimationEventRecord(Element element, AnimationEventKind kind, string name, double elapsedSeconds)
     {
         Element = element;

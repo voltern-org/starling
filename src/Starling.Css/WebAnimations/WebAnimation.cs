@@ -48,7 +48,7 @@ public class WebAnimation
     public DocumentAnimations Home { get; }
 
     /// <summary>Position in the global animation list (Web Animations 1 §5.4.2).</summary>
-    public long Sequence { get; }
+    public long Sequence { get; private protected set; }
 
     public string Id { get; set; } = string.Empty;
 

@@ -118,6 +118,10 @@ public sealed class WebEventLoop
         return taken;
     }
 
+    /// <summary>The CSSOM View "evaluate media queries and report changes"
+    /// step. It runs before animations and their events.</summary>
+    public Action? EvaluateMediaQueries { get; set; }
+
     /// <summary>The HTML "update animations and send events" step of each
     /// frame, run with the frame time before the animation frame callbacks.
     /// Null when nothing animates.</summary>
@@ -458,8 +462,14 @@ public sealed class WebEventLoop
             RunTimedOutIdleCallbacks();
         }
 
-        // HTML "update the rendering": update animations and send events, then
-        // run the fullscreen steps, then the animation frame callbacks.
+        // HTML "update the rendering" steps 10 and 11 precede the
+        // fullscreen steps and animation frame callbacks.
+        if (EvaluateMediaQueries is { } evaluateMediaQueries)
+        {
+            evaluateMediaQueries();
+            DrainMicrotasks();
+        }
+
         if (UpdateAnimations is { } updateAnimations)
         {
             updateAnimations(nowMs);

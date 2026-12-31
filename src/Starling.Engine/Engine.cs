@@ -1529,7 +1529,7 @@ public sealed partial class StarlingEngine
         // session sees DOM and viewport changes but not other media features,
         // so any media change starts a new session and a full rebuild.
         page.Document.RecordLayoutMutations = true;
-        var media = options.MediaFor(page.Style.MediaContext);
+        var media = options.MediaFor(page.Style.MediaContext).ForDocument(page.Document);
         var mediaChanged = media != page.Style.MediaContext;
         if (mediaChanged)
         {

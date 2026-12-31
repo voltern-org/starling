@@ -106,16 +106,7 @@ internal static class CalculationText
             var node = CalcEvaluator.ParseFunctionNode(name, function.Values);
             // A nested math evaluation can still depend on the element.
             // Preserve its explicit calc() until the arguments resolve.
-            if (node is CalcFunction inner && (name != "calc" || TreeCounting.IsTreeCounting(inner.Name)))
-            {
-                Append(text, node, nested: false);
-            }
-            else
-            {
-                text.Append("calc(");
-                Append(text, node, nested: false);
-                text.Append(')');
-            }
+            AppendCalculation(text, node, explicitCalculation: name == "calc");
         }
 
         return true;
@@ -128,10 +119,28 @@ internal static class CalculationText
         return text.ToString();
     }
 
+    internal static void AppendColorChannel(StringBuilder text, CalcNode calculation)
+        => AppendCalculation(text, calculation);
+
+    internal static void AppendCalculation(StringBuilder text, CalcNode calculation, bool explicitCalculation = false)
+    {
+        if (calculation is CalcFunction inner && (!explicitCalculation || TreeCounting.IsTreeCounting(inner.Name)))
+        {
+            Append(text, calculation, nested: false);
+            return;
+        }
+        text.Append("calc(");
+        Append(text, calculation, nested: false);
+        text.Append(')');
+    }
+
     private static void Append(StringBuilder text, CalcNode node, bool nested)
     {
         switch (node)
         {
+            case CalcColorChannel channel:
+                text.Append(channel.Name);
+                break;
             case CalcBinary binary:
                 if (nested)
                 {
@@ -146,7 +155,7 @@ internal static class CalculationText
                     right = new CalcPercentage(-percent.Value);
                     op = CalcOperator.Add;
                 }
-                else if (op == CalcOperator.Subtract && left is CalcFunction && right is CalcNumber offset)
+                else if (op == CalcOperator.Subtract && left is CalcFunction or CalcColorChannel && right is CalcNumber offset)
                 {
                     right = new CalcNumber(-offset.Value);
                     op = CalcOperator.Add;

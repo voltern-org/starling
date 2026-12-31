@@ -272,6 +272,31 @@ public sealed class TransitionEngine
     /// <summary>True when <paramref name="element"/> has a running transition.</summary>
     public bool HasActiveTransition(Element element) => _byElement.ContainsKey(element);
 
+    // CSS Transitions 1 §3: removing a property from the list cancels a
+    // running transition even if its endpoint did not change. A duration
+    // change alone leaves it running.
+    internal void CancelUnmatched(Element element, CssValue declared)
+    {
+        if (!_byElement.TryGetValue(element, out var properties))
+        {
+            return;
+        }
+
+        for (var i = 0; i < properties.Count;)
+        {
+            var property = properties[i];
+            if (MatchingLayerIndex(property, declared) >= 0)
+            {
+                i++;
+                continue;
+            }
+
+            // Cancel removes this item and shifts the next one into place.
+            var key = (element, property);
+            Cancel(key, _active[key]);
+        }
+    }
+
     /// <summary>True when a running transition still advances: playing, not
     /// paused or finished.</summary>
     public bool HasInFlight
@@ -418,7 +443,7 @@ public sealed class TransitionEngine
             _ => Math.Min(Math.Max((t.CurrentTime ?? 0) - timing.Delay, 0), duration),
         };
         _pendingEvents.Add(new AnimationEventRecord(
-            t.OwningElement!, kind, t.TransitionProperty, elapsedMs / 1000.0));
+            t.OwningElement!, kind, t.TransitionProperty, elapsedMs / 1000.0) { Animation = t });
     }
 
     private static CssValue? Sample(CssTransition t, Func<CssValue, CssValue?>? resolve)

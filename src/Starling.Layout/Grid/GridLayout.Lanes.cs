@@ -49,9 +49,16 @@ internal sealed partial class GridLayout
     // the running end of each track, so an item's position is known before
     // measuring the item that follows it.
     private double LayoutLanes(Box.Box container, ComputedStyle style, List<Box.Box> items,
-        double containerWidth, double? explicitHeight, SubgridTracks subgrid, bool vertical, bool reverseX, bool reverseY)
+        double containerWidth, double? explicitHeight, SubgridTracks subgrid, bool vertical, bool reverseX, bool reverseY,
+        TrackContributions? collect)
     {
         var direction = LaneDirection.Read(style);
+        if (subgrid.HorizontalStack is { } stackHorizontal)
+        {
+            // Grid 3 §3.2. A regular grid sharing the parent's stacking
+            // axis becomes a lanes container, including in orthogonal flow.
+            direction = direction with { Rows = stackHorizontal != vertical };
+        }
         var horizontal = direction.Rows == vertical;
         var trackReversed = horizontal ? reverseX : reverseY;
         var stackReversed = horizontal ? reverseY : reverseX;
@@ -66,6 +73,10 @@ internal sealed partial class GridLayout
         var trackContent = direction.Rows ? PropertyId.AlignContent : PropertyId.JustifyContent;
         var stackContent = direction.Rows ? PropertyId.JustifyContent : PropertyId.AlignContent;
         var parent = horizontal ? subgrid.Columns : subgrid.Rows;
+        if (parent is { } parentTracks && style.Get(trackGapId) is CssKeyword { Name: "normal" })
+        {
+            trackGap = parentTracks.NominalGap;
+        }
         var template = style.Get(direction.Rows ? PropertyId.GridTemplateRows : PropertyId.GridTemplateColumns);
         var definitions = ParseTrackDefs(template,
             new(container, horizontal, availableTracks, items, direction.Rows, availableStack), trackGap, out var repeats);
@@ -73,6 +84,14 @@ internal sealed partial class GridLayout
         var explicitTracks = parent?.Count ?? Math.Max(definitions.Count, (direction.Rows ? areas?.Rows : areas?.Columns) ?? 0);
         var names = ReadLineNames(template, repeats, parent, areas, direction.Rows);
         var specs = ResolvePlacements(items, explicitTracks, names, direction.Rows, parent.HasValue, out var origin);
+        if (collect is not null)
+        {
+            if (collect.Horizontal == horizontal)
+            {
+                CollectLanes(collect, specs, items, availableStack, trackGap, names, origin);
+            }
+            return 0;
+        }
         var count = origin + explicitTracks;
         foreach (var spec in specs)
         {
@@ -102,8 +121,8 @@ internal sealed partial class GridLayout
             CollapseUnusedLanes(tracks, specs, direction.TrackReverse);
             var stretch = IsStretchContent(style, trackContent);
             sizes = emptyHeight && !horizontal
-                ? SizeTracks(tracks, new double[count], null, availableTracks, trackGap, stretch)
-                : SizeLanes(tracks, specs, items, horizontal, availableTracks, availableStack, trackGap, stretch);
+                ? SizeTracks(tracks, null, availableTracks, trackGap, stretch)
+                : SizeLanes(tracks, specs, items, horizontal, availableTracks, availableStack, trackGap, stretch, names, origin);
             positions = TrackPositions(sizes, tracks, trackGap, out trackExtent);
             DistributeContent(positions, tracks, availableTracks, trackExtent, style, trackContent, trackReversed, direction.TrackReverse);
         }

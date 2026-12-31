@@ -148,7 +148,7 @@ public static class KeyframesParser
         {
             if (component is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } })
             {
-                return ident;
+                return Cssom.AnimationText.Reserved(ident) ? string.Empty : ident;
             }
 
             if (component is CssTokenValue { Token: { Type: CssTokenType.String, Value: var quoted } })

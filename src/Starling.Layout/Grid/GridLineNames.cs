@@ -9,7 +9,13 @@ namespace Starling.Layout.Grid;
 
 internal sealed class GridLineNames
 {
-    private readonly Dictionary<string, List<int>> _lines = new(StringComparer.Ordinal);
+    private readonly record struct NamedLine(int Number, bool Authored) : IComparable<NamedLine>
+    {
+        public int CompareTo(NamedLine other) => Number.CompareTo(other.Number);
+    }
+
+    private readonly Dictionary<string, List<NamedLine>> _lines = new(StringComparer.Ordinal);
+    private List<(string Name, int Start, int End)>? _areas;
 
     public static bool IsSubgrid(CssValue? value) => value is CssKeyword { Name: "subgrid" }
         or CssValueList { Values: [CssKeyword { Name: "subgrid" }, ..] };
@@ -106,10 +112,28 @@ internal sealed class GridLineNames
         GridLineNames? local = null;
         foreach (var (name, lines) in _lines)
         {
-            var index = lines.BinarySearch(start + 1);
-            for (var i = index < 0 ? ~index : index; i < lines.Count && lines[i] <= start + trackCount + 1; i++)
+            var index = lines.BinarySearch(new NamedLine(start + 1, false));
+            for (var i = index < 0 ? ~index : index; i < lines.Count && lines[i].Number <= start + trackCount + 1; i++)
             {
-                (local ??= new GridLineNames()).Add(name, lines[i] - start);
+                if (lines[i].Authored)
+                {
+                    (local ??= new GridLineNames()).Add(name, lines[i].Number - start);
+                }
+            }
+        }
+
+        // CSS Grid 2 §9. Implicit names follow the intersection of the
+        // area with the subgrid, even when neither edge is inherited.
+        if (_areas is not null)
+        {
+            foreach (var area in _areas)
+            {
+                var first = Math.Max(0, area.Start - start);
+                var end = Math.Min(trackCount, area.End - start);
+                if (end > first)
+                {
+                    (local ??= new GridLineNames()).AddArea(area.Name, first, end);
+                }
             }
         }
 
@@ -148,39 +172,51 @@ internal sealed class GridLineNames
         return autoLines == 0 ? 0 : (lineCount - fixedLines) / autoLines;
     }
 
-    public void Add(string name, int line)
+    public void AddArea(string name, int start, int end)
     {
+        (_areas ??= []).Add((name, start, end));
+        Add(name + "-start", start + 1, authored: false);
+        Add(name + "-end", end + 1, authored: false);
+    }
+
+    private void Add(string name, int line, bool authored = true)
+    {
+        var entry = new NamedLine(line, authored);
         if (!_lines.TryGetValue(name, out var lines))
         {
-            _lines.Add(name, [line]);
+            _lines.Add(name, [entry]);
             return;
         }
 
         // Implicit area edges can precede explicitly named lines.
-        var index = lines.BinarySearch(line);
+        var index = lines.BinarySearch(entry);
         if (index < 0)
         {
-            lines.Insert(~index, line);
+            lines.Insert(~index, entry);
+        }
+        else if (authored)
+        {
+            lines[index] = entry;
         }
     }
 
     public int? FirstEdge(string name, bool isStart)
     {
-        return _lines.TryGetValue(name + (isStart ? "-start" : "-end"), out var lines) ? lines[0] : null;
+        return _lines.TryGetValue(name + (isStart ? "-start" : "-end"), out var lines) ? lines[0].Number : null;
     }
 
     public static int Resolve(GridLineNames? names, string name, int ordinal, int explicitTracks)
     {
-        List<int>? lines = null;
+        List<NamedLine>? lines = null;
         names?._lines.TryGetValue(name, out lines);
         if (lines is not null && ordinal > 0 && ordinal <= lines.Count)
         {
-            return lines[ordinal - 1];
+            return lines[ordinal - 1].Number;
         }
 
         if (lines is not null && ordinal < 0 && ordinal >= -lines.Count)
         {
-            return lines[lines.Count + ordinal];
+            return lines[lines.Count + ordinal].Number;
         }
 
         // Implicit lines on the side of the search all have the requested name.
@@ -194,7 +230,7 @@ internal sealed class GridLineNames
         if (names is not null && names._lines.TryGetValue(name, out var lines))
         {
             // The anchor is a track index. Line names use one-based CSS lines.
-            var index = lines.BinarySearch(anchor + 1);
+            var index = lines.BinarySearch(new NamedLine(anchor + 1, false));
             var first = index < 0 ? ~index : index;
             if (forward)
             {
@@ -206,7 +242,7 @@ internal sealed class GridLineNames
                 var available = lines.Count - first;
                 if (count <= available)
                 {
-                    return lines[first + count - 1] - 1;
+                    return lines[first + count - 1].Number - 1;
                 }
 
                 count -= available;
@@ -215,7 +251,7 @@ internal sealed class GridLineNames
             {
                 if (count <= first)
                 {
-                    return lines[first - count] - 1;
+                    return lines[first - count].Number - 1;
                 }
 
                 count -= first;

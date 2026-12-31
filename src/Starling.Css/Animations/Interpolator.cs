@@ -71,6 +71,10 @@ public static partial class Interpolator
     /// </summary>
     public static CssValue Interpolate(PropertyId property, CssValue from, CssValue to, double progress)
     {
+        if (property == PropertyId.FontPalette)
+        {
+            return CssFontPalette.Interpolate(from, to, progress);
+        }
         if (property is PropertyId.LetterSpacing or PropertyId.WordSpacing)
         {
             return CombineSpacing(from, to, progress) ?? Discrete(from, to, progress);
@@ -383,7 +387,7 @@ public static partial class Interpolator
         PropertyId.FlexGrow or PropertyId.FlexShrink or PropertyId.Order or PropertyId.ZIndex => true,
         PropertyId.ColumnCount or PropertyId.Orphans or PropertyId.Widows => true,
         PropertyId.FontWeight or PropertyId.TabSize or PropertyId.ShapeImageThreshold => true,
-        PropertyId.FontStretch or PropertyId.FontSizeAdjust or PropertyId.FontVariationSettings => true,
+        PropertyId.FontStretch or PropertyId.FontSizeAdjust or PropertyId.FontVariationSettings or PropertyId.FontPalette => true,
         PropertyId.Opacity => true,
         PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows => true,
         _ when IsIntrinsicSize(property) => true,

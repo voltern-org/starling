@@ -273,7 +273,7 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue ElementComputedStyleMap(JsRealm realm, Element self, JsObject wrapper) =>
         IdlInterfaces.Wrap(realm, ComputedStyleMaps.GetValue(wrapper, _ => StylePropertyMapReadOnly.ForComputedStyle(
-            WindowBinding.ComputedStyle(realm, self, pseudoElement: string.Empty))));
+            WindowBinding.ComputedStyle(realm, self, pseudoElement: string.Empty, typed: true))));
 
     private static partial JsValue ElementAnimate(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.Animate(realm, self, args);
     private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.GetElementAnimations(realm, self, args);

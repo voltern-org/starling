@@ -143,6 +143,7 @@ public abstract class CssomRule
                     && CssomKeyframesRule.NameOf(at.Prelude) is { } keyframesName => new CssomKeyframesRule(at, keyframesName),
                 "font-face" when context != CssomRuleContext.StyleRule && at.Prelude.Count == 0 => new CssomFontFaceRule(at),
                 "font-feature-values" when context != CssomRuleContext.StyleRule => CssomFontFeatureValuesRule.TryCreate(at),
+                "font-palette-values" when context != CssomRuleContext.StyleRule => CssomFontPaletteValuesRule.TryCreate(at),
                 "counter-style" when context != CssomRuleContext.StyleRule => CssomCounterStyleRule.TryCreate(at),
                 "page" when context != CssomRuleContext.StyleRule && CssomPageRule.SelectorTextOf(at.Prelude) is { } pageSelector =>
                     new CssomPageRule(at, pageSelector),
@@ -641,8 +642,7 @@ public sealed class CssomKeyframesRule : CssomRule
     // CSS Animations 1 §3: `none` and the CSS-wide keywords are not valid
     // <custom-ident> names.
     private static bool NeedsString(string name) =>
-        name.Length == 0 || name.Equals("none", StringComparison.OrdinalIgnoreCase) || name.Equals("default", StringComparison.OrdinalIgnoreCase)
-        || Properties.PropertyRegistry.IsCssWideKeyword(name)
+        AnimationText.Reserved(name)
         || CssTokenizer.Tokenize(name).Where(t => t.Type != CssTokenType.Eof).ToList() is not [{ Type: CssTokenType.Ident } ident]
         || ident.Value != name;
 

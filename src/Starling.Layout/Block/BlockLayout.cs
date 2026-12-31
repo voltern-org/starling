@@ -600,9 +600,16 @@ internal sealed partial class BlockLayout
     // A size-contained box contributes as if empty (css-contain-2 §3.2).
     internal void LayoutShrinkToFitBox(Box.Box child, double containerWidth, double? containerHeight)
     {
-        var explicitHeight = ClampedHeight(child, containerHeight);
+        var explicitHeight = ClampedHeight(child, containerHeight)
+            ?? OrthogonalInlineSize(child, containerWidth, containerHeight);
+        var orthogonal = explicitHeight is { } inlineSize
+            && child.Parent?.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "horizontal-tb" }
+            && child.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" }
+            && child.Style.Get(PropertyId.Width) is CssKeyword { Name: "auto" }
+            && !IsFlexContainer(child.Style) && !IsGridContainer(child.Style) && !Table.TableLayout.IsTable(child)
+            ? LayoutVerticalItem(child, inlineSize, null, containerWidth, measure: true) : (double?)null;
         var preferred = TransferredWidth(child, explicitHeight) ?? IntrinsicSizes.ContainedWidth(child)
-            ?? AutoFitContentWidth(child, containerWidth);
+            ?? orthogonal ?? AutoFitContentWidth(child, containerWidth);
         var width = ContentWidth(child, containerWidth, preferred);
         var height = LayoutAtWidth(child, width, explicitHeight, containerHeight, measure: false, reuseHeight: false, floats: null);
         child.Frame = new Rect(0, 0, width + child.Padding.Horizontal + child.Border.Horizontal, height);
@@ -864,7 +871,8 @@ internal sealed partial class BlockLayout
         // Height first: a definite height plus a preferred aspect ratio can
         // transfer into an auto width (css-sizing-4 §5), so the width
         // resolution below needs it.
-        var explicitHeight = ClampedHeight(child, containerHeight);
+        var explicitHeight = ClampedHeight(child, containerHeight)
+            ?? OrthogonalInlineSize(child, containerWidth, containerHeight);
         var preferredWidth = TransferredWidth(child, explicitHeight);
         if (preferredWidth is null && explicitHeight is { } inlineSize
             && child.Parent?.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "horizontal-tb" }

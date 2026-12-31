@@ -19,22 +19,17 @@ public static class TextTransforms
 {
     private static readonly SearchValues<char> LineControls = SearchValues.Create("\r\v\f\u0085");
 
+    internal static ReadOnlySpan<char> PrimaryLanguage(Element? element)
+    {
+        var language = element is null ? string.Empty : HtmlLanguage.Resolve(element);
+        var separator = language.IndexOf('-');
+        return separator < 0 ? language.AsSpan() : language.AsSpan(0, separator);
+    }
+
     internal static bool UsesTurkicCase(Element? element)
     {
-        while (element is not null)
-        {
-            var language = element.GetAttributeNS("http://www.w3.org/XML/1998/namespace", "lang") ?? element.GetAttribute("lang");
-            if (language is not null)
-            {
-                var separator = language.IndexOf('-');
-                var primary = separator < 0 ? language.AsSpan() : language.AsSpan(0, separator);
-                return primary.Equals("tr", StringComparison.OrdinalIgnoreCase) || primary.Equals("az", StringComparison.OrdinalIgnoreCase);
-            }
-
-            element = element.ParentNode is ShadowRoot shadow ? shadow.Host : element.ParentElement;
-        }
-
-        return false;
+        var language = PrimaryLanguage(element);
+        return language.Equals("tr", StringComparison.OrdinalIgnoreCase) || language.Equals("az", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static string ApplyToRun(string text, ComputedStyle? style, TextBox run, bool keepLength)

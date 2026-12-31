@@ -141,7 +141,7 @@ internal static class TreeCounting
         {
             case CssUnsubstitutedColor { Function: var color } when Contains(color.Values):
                 var channels = BindTokens(color.Values, outsideScope ? null : element);
-                return ColorParser.TryParseFunction(color.Name, channels, out var resolved) ? resolved : value;
+                return CssValueParser.ParseComponentValue(color with { Values = channels });
             case CssCalc calc:
                 var expression = Bind(calc.Expression, element, outsideScope);
                 return ReferenceEquals(expression, calc.Expression) ? calc : CalcEvaluator.ToCssValue(expression);

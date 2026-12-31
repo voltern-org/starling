@@ -13,7 +13,7 @@ namespace Starling.Css.Cascade;
 /// </summary>
 /// <param name="Properties">Properties whose winning declaration holds <c>var()</c>, with the names it reads.</param>
 /// <param name="Inherited">Properties taken from a parent whose value reads a custom property.</param>
-/// <param name="DeclaredCustomProperties">The element's declared custom properties when one of them holds <c>var()</c>; null otherwise.</param>
+/// <param name="DeclaredCustomProperties">The element's declared custom properties when one can change or mask an inherited animation.</param>
 internal sealed record VarDependents(
     IReadOnlyList<VarDependent> Properties,
     IReadOnlyList<PropertyId> Inherited,

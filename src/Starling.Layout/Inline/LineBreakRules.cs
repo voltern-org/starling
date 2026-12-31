@@ -43,7 +43,7 @@ internal static class LineBreakRules
 
     /// <summary>
     /// True when a soft wrap is allowed at <paramref name="index"/>, just after
-    /// a U+002D HYPHEN-MINUS (UAX #14 class HY). It is allowed before a letter.
+    /// a U+002D HYPHEN-MINUS or a U+2010 HYPHEN. It is allowed before a letter.
     /// Before a digit, LB25 (HY × NU) keeps a minus sign with its number, but
     /// the tailoring browsers use allows the break when a letter or digit
     /// precedes the hyphen, as in "ABC-123". Other characters get no break,
@@ -52,7 +52,7 @@ internal static class LineBreakRules
     /// </summary>
     public static bool IsBreakAfterHyphen(ReadOnlySpan<char> text, int index)
     {
-        if (index >= text.Length || text[index - 1] != '-')
+        if (index <= 0 || index >= text.Length || text[index - 1] is not ('-' or '\u2010'))
         {
             return false;
         }

@@ -32,7 +32,7 @@ public static partial class GrammarGenerator
         ["text-justify"] = "css-text-3",
         ["font-size-adjust"] = "css-fonts-5",
         ["object-fit"] = "css-images",
-        ["animation-duration"] = "css-animations",
+        ["animation-duration"] = "css-animations-2",
         ["background-clip"] = "css-backgrounds-4",
         ["text-overflow"] = "css-overflow",
         ["text-decoration-line"] = "css-text-decor-4",
@@ -60,6 +60,7 @@ public static partial class GrammarGenerator
         ["display"] = "-webkit-box | -webkit-inline-box",
         // CSS Text 3 §6.4 specifies a legacy alias for inter-character.
         ["text-justify"] = "distribute",
+        ["ruby-overhang"] = "none",
         // CSS UI 4 §3.4. Inset uses the outline thickness as the offset.
         ["outline-offset"] = "inset",
         // Browsers accept path() in addition to SVG 2 §9.3.2's string syntax.
@@ -79,7 +80,12 @@ public static partial class GrammarGenerator
         // CSS Text 4 §6.3 limits are non-negative in the current grammar.
         ["hyphenate-limit-chars"] = "[ auto | <integer [0,∞]> ]{1,3}",
         ["hyphenate-limit-lines"] = "no-limit | <integer [0,∞]>",
+        // CSS Text 4 §8.5. The size cascades independently of text-spacing.
+        ["text-autospace-size"] = "<number [0,∞]>",
+        ["view-transition-name"] = "none | auto | match-element | <custom-ident>",
+        ["text-spacing"] = "none | auto | <spacing-trim> || [ normal | <autospace> ]",
         // CSS Text Decoration 4 and CSSWG resolutions #8403 and #1198.
+        ["text-shadow"] = "none | [ <color>? && [ <length>{2} [ <length [0,∞]> <length [0,∞]>? ]? ] && inset? ]#",
         ["text-decoration-inset"] = "<length-percentage>{1,2} | auto",
         ["text-emphasis-position"] = "auto | [ over | under ] && [ right | left ]?",
         // CSS Grid 3 renamed flow-tolerance and added explicit lane controls.
@@ -112,7 +118,7 @@ public static partial class GrammarGenerator
         // CSS 2.1 §9.9.1, without the CSS 2 `inherit` alternative.
         ["z-index"] = "auto | <integer>",
         // CSS Cascade 5 §3.2: all takes only the CSS-wide keywords.
-        ["all"] = "initial | inherit | unset | revert | revert-layer",
+        ["all"] = "initial | inherit | unset | revert | revert-layer | revert-rule",
         // Compatibility §5.3: -webkit-mask is the mask shorthand.
         ["-webkit-mask"] = "<mask-layer>#",
     };
@@ -120,6 +126,12 @@ public static partial class GrammarGenerator
     // Type definitions missing or incomplete in the snapshot.
     private static readonly Dictionary<string, string> MissingTypes = new(StringComparer.Ordinal)
     {
+        ["image"] = "<url> | <image()> | <image-set()> | <cross-fade()> | <element()> | <gradient> | <light-dark()>",
+        ["light-dark()"] = "light-dark( [ <image> | none ] , [ <image> | none ] )",
+        ["palette-identifier"] = "<dashed-ident>",
+        ["palette-mix()"] = "palette-mix( [ <color-interpolation-method> , ]? [ [ normal | light | dark | <palette-identifier> | <palette-mix()> ] && <percentage [0,100]>? ]# )",
+        // CSS Animations 2 §4.9. Each component takes a single layer.
+        ["single-animation"] = "[ auto | <time [0s,∞]> ] || <easing-function> || <time> || <single-animation-iteration-count> || <single-animation-direction> || <single-animation-fill-mode> || <single-animation-play-state> || [ none | <keyframes-name> ] || <single-animation-timeline>",
         // CSS Grid 3 extends the inside and legacy display types.
         ["display-inside"] = "flow | flow-root | table | flex | grid | grid-lanes | ruby",
         ["display-legacy"] = "inline-block | inline-table | inline-flex | inline-grid | inline-grid-lanes",
@@ -147,7 +159,7 @@ public static partial class GrammarGenerator
     };
 
     // The at-rules whose descriptors the CSSOM validates.
-    private static readonly string[] DescriptorRules = ["@font-face", "@page"];
+    private static readonly string[] DescriptorRules = ["@font-face", "@font-palette-values", "@page"];
 
     // Descriptor grammars that replace or add to webref's. CSS Fonts 4 §4.4:
     // font-stretch is a legacy alias of font-width.

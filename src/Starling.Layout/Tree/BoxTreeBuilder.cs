@@ -1289,7 +1289,10 @@ internal sealed class BoxTreeBuilder
     }
 
     private static bool IsNonAtomicInline(Box.Box box)
-        => box is InlineBox && box.Style is { } style && DisplayKeyword(style) == "inline";
+        => box is InlineBox && box.Style is { } style && IsInlineFlowOrRuby(DisplayKeyword(style));
+
+    private static bool IsInlineFlowOrRuby(string display)
+        => display is "inline" or "ruby" or "ruby-base" or "ruby-text" or "ruby-base-container" or "ruby-text-container";
 
     /// <summary>True for an in-flow, non-floating block container or
     /// block-level replaced box, such as <c>&lt;img style="display:block"&gt;</c>
@@ -1376,7 +1379,8 @@ internal sealed class BoxTreeBuilder
     private static bool IsFloatBox(Box.Box box) => box is not TextBox && Block.BlockLayout.IsFloat(box.Style);
 
     private static bool IsBlockLevelDisplay(string display)
-        => display is not ("none" or "contents") && !display.StartsWith("inline", StringComparison.Ordinal);
+        => display is not ("none" or "contents") && !IsInlineFlowOrRuby(display)
+            && !display.StartsWith("inline", StringComparison.Ordinal);
 
     private static readonly FrozenSet<string> ReplacedTags =
         new[] { "img", "svg", "iframe", "video", "canvas" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
@@ -1397,7 +1401,7 @@ internal sealed class BoxTreeBuilder
 
     // CSS Display 3 §2.7: flex/grid items, floats and out-of-flow boxes are blockified.
     internal static bool IsInlineLevelBox(string display, ComputedStyle style, bool blockifyChildren)
-        => display is "inline" or "inline-block" or "inline-flex" or "inline-grid" or "inline-grid-lanes"
+        => (IsInlineFlowOrRuby(display) || display is "inline-block" or "inline-flex" or "inline-grid" or "inline-grid-lanes")
             && !blockifyChildren && !Block.BlockLayout.IsOutOfFlow(style) && !Block.BlockLayout.IsFloat(style);
 
     private static string DisplayKeyword(ComputedStyle style)
@@ -2057,10 +2061,11 @@ internal sealed class BoxTreeBuilder
         var pseudoStyle = _style.ComputeGeneratedPseudoElement(element, pseudo, elementStyle);
         if (pseudoStyle is null)
         {
+            _style.Compositor.ForgetGeneratedPseudoElement(element, pseudo);
             return null;
         }
 
-        pseudoStyle = _style.Compositor.SamplePseudoElement(element, pseudo, pseudoStyle);
+        pseudoStyle = _style.Compositor.SamplePseudoElement(element, pseudo, pseudoStyle, elementStyle);
         var display = DisplayKeyword(pseudoStyle);
         if (display == "none")
         {
@@ -2099,7 +2104,7 @@ internal sealed class BoxTreeBuilder
                     any = true;
                     break;
                 case CssFunctionValue { Name: var name } function when name.Equals("counter", StringComparison.OrdinalIgnoreCase) || name.Equals("counters", StringComparison.OrdinalIgnoreCase):
-                    if (CounterText(function) is { } counter)
+                    if (CounterText(function, style) is { } counter)
                     {
                         sb.Append(counter);
                         any = true;
@@ -2120,7 +2125,7 @@ internal sealed class BoxTreeBuilder
 
     /// <summary>CSS Lists 3 §4.3: the text of <c>counter(name, style?)</c> or
     /// <c>counters(name, separator, style?)</c>, or null when malformed.</summary>
-    private string? CounterText(CssFunctionValue function)
+    private string? CounterText(CssFunctionValue function, ComputedStyle style)
     {
         var args = new List<CssValue>();
         foreach (var argument in function.Arguments)
@@ -2156,24 +2161,21 @@ internal sealed class BoxTreeBuilder
             return string.Empty;
         }
 
+        var resolver = _style.CounterStylesFor(style, PropertyId.Content);
         if (!nested)
         {
-            return CounterRepresentation(styleName, _counters.Value(name));
+            return resolver.RenderRepresentation(styleName, _counters.Value(name));
         }
 
         var values = _counters.Values(name);
         var pieces = new string[values.Count];
         for (var i = 0; i < values.Count; i++)
         {
-            pieces[i] = CounterRepresentation(styleName, values[i]);
+            pieces[i] = resolver.RenderRepresentation(styleName, values[i]);
         }
 
         return string.Join(separator, pieces);
     }
-
-    // counter() renders the representation and sign without the style's prefix and suffix.
-    private string CounterRepresentation(string styleName, int value)
-        => _style.CounterStyles.RenderRepresentation(styleName, value);
 
     private static bool IsBulletStyle(string styleName)
         => styleName.ToLowerInvariant() is "disc" or "circle" or "square";
@@ -2283,7 +2285,7 @@ internal sealed class BoxTreeBuilder
     private (ComputedStyle Style, MarkerContent Content)? ResolveMarker(Element element, ComputedStyle style)
     {
         var markerStyle = _style.ComputeMarkerPseudoElement(element, style);
-        markerStyle = _style.Compositor.SamplePseudoElement(element, PseudoElement.Marker, markerStyle);
+        markerStyle = _style.Compositor.SamplePseudoElement(element, PseudoElement.Marker, markerStyle, style);
         var content = markerStyle.Get(PropertyId.Content) switch
         {
             CssKeyword { Name: "normal" } => ImageMarker(markerStyle) ?? TypeMarker(markerStyle),
@@ -2300,8 +2302,8 @@ internal sealed class BoxTreeBuilder
         CssString symbol => new MarkerContent.Text(symbol.Value),
         CssKeyword { Name: var name } when name.Equals("none", StringComparison.OrdinalIgnoreCase) => null,
         // A bullet does not read the counter, so a page of bullet lists needs no recount.
-        CssKeyword keyword when IsBulletStyle(keyword.Name) => ListMarker.Render(keyword.Name, 0, _style.CounterStyles),
-        CssKeyword keyword => ListMarker.Render(keyword.Name, _counters.Value(ListItemCounter), _style.CounterStyles),
+        CssKeyword keyword when IsBulletStyle(keyword.Name) => ListMarker.Render(keyword.Name, 0, _style.CounterStylesFor(style, PropertyId.ListStyleType)),
+        CssKeyword keyword => ListMarker.Render(keyword.Name, _counters.Value(ListItemCounter), _style.CounterStylesFor(style, PropertyId.ListStyleType)),
         _ => new MarkerContent.Symbol(MarkerSymbol.Disc),
     };
 

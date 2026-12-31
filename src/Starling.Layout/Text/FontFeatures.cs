@@ -83,6 +83,17 @@ internal static class FontFeatures
         return spec with { Features = Freeze(tags, out _) };
     }
 
+    internal static FontSpec ForEmphasis(FontSpec spec)
+    {
+        var tags = new SortedDictionary<uint, uint>();
+        foreach (var feature in spec.Features)
+        {
+            tags[feature.Tag] = feature.Index;
+        }
+        tags[Tag("ruby")] = 1;
+        return spec with { Features = Freeze(tags, out _) };
+    }
+
     internal static ImmutableArray<FontFeature> ApplyDefaults(CssValue defaults,
         ImmutableArray<FontFeature> properties, out bool disableKerning)
     {

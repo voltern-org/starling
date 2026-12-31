@@ -147,8 +147,11 @@ public static class InlineBoxFragments
     public static bool Clones(InlineBox box)
         => box.Style?.Get(PropertyId.BoxDecorationBreak) is CssKeyword { Name: "clone" };
 
+    internal static bool IsFlowDisplay(InlineBox box) => box.Style?.Get(PropertyId.Display) is CssKeyword
+        { Name: "inline" or "ruby" or "ruby-base" or "ruby-text" or "ruby-base-container" or "ruby-text-container" };
+
     private static bool IsFlowInline(InlineBox box) =>
-        box.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" } && box.Frame.Height == 0 && !Block.BlockLayout.IsOutOfFlow(box.Style);
+        IsFlowDisplay(box) && box.Frame.Height == 0 && !Block.BlockLayout.IsOutOfFlow(box.Style);
 
     /// <summary>One line's share of the box. <see cref="TrimmedRight"/> excludes
     /// collapsible white space at the end of the line.</summary>
@@ -190,6 +193,19 @@ public static class InlineBoxFragments
 
     private static void CollectLineExtents(Box.Box box, List<LineExtent> lines)
     {
+        if (box is InlineBox { EmptyAnchor: { } anchor })
+        {
+            foreach (var fragment in anchor.Fragments)
+            {
+                AddToLine(lines, fragment, collapses: false);
+            }
+            if (box.Style?.Get(PropertyId.Display) is CssKeyword { Name: "ruby" })
+            {
+                // The anchor already accounts for the widest level.
+                return;
+            }
+        }
+
         foreach (var child in box.Children)
         {
             switch (child)
@@ -205,14 +221,6 @@ public static class InlineBoxFragments
                 case InlineBox nested when IsFlowInline(nested):
                     CollectLineExtents(nested, lines);
                     break;
-            }
-        }
-
-        if (box is InlineBox { EmptyAnchor: { } anchor })
-        {
-            foreach (var fragment in anchor.Fragments)
-            {
-                AddToLine(lines, fragment, collapses: false);
             }
         }
     }

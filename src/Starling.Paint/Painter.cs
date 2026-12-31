@@ -210,16 +210,39 @@ public sealed class Painter : PageLayout
         else
         {
             paintOrder?.ForgetPaintOrder();
-            list = new DisplayListBuilder { Editing = editing, OverlayScrollbars = bars }.Build(
-                root, viewport, styleOverride, images,
-                scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
-                canvasRect: viewport,
-                stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
+            list = BuildViewport(root, viewport, images, scrollState, styleOverride, editing, bars, transparent: false);
         }
 
         AddOverlay(list, overlay);
         return RenderPlan.Create(list, viewport, scale, webFonts, damage, damageBase);
     }
+
+    /// <summary>Plans a frame over its embedding element. Different used color
+    /// schemes require the embedded document's own opaque canvas.</summary>
+    public DocumentImage PlanEmbeddedDocument(
+        Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
+        FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
+        ScrollbarMode scrollbars, bool embeddingDark)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        // CSS Color Adjustment 1 §2.4. Both the scene and its raster device
+        // must preserve transparency when the schemes match.
+        bool transparent = (root.Style?.UsesDarkColorScheme == true) == embeddingDark;
+        var list = BuildViewport(root, viewport, images, scrollState, null, null,
+            OverlayScrollbarState(scrollbars, scrollState), transparent);
+        var plan = RenderPlan.Create(list, viewport, scale, webFonts, null, null);
+        return new DocumentImage(plan, transparent ? CreateTransparentBitmapDevice() : CreateBitmapDevice());
+    }
+
+    private static PaintList BuildViewport(
+        Starling.Layout.Box.BlockBox root, LayoutRect viewport, IImageResolver? images,
+        Starling.Layout.Scroll.ScrollStateStore? scrollState, Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride,
+        EditingPaint? editing, Starling.Layout.Scroll.ScrollStateStore? bars, bool transparent)
+        => new DisplayListBuilder { Editing = editing, OverlayScrollbars = bars, TransparentCanvas = transparent }.Build(
+            root, viewport, styleOverride, images,
+            scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
+            canvasRect: viewport,
+            stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
 
     internal PaintCaches CachesFor(FontFaceRegistry? webFonts)
     {
@@ -730,7 +753,7 @@ public class PageLayout
                 shadowSheets.Add((sheet, scope));
             }
         });
-        return style.HasSheets(media, fontMetrics, documentSheets, shadowSheets);
+        return style.HasSheets(media.ForDocument(document), fontMetrics, documentSheets, shadowSheets);
     }
 
     /// <summary>The media features a layout of <paramref name="viewport"/> evaluates <c>@media</c> against.</summary>
@@ -765,7 +788,7 @@ public class PageLayout
             includeUserAgentStyleSheet: true,
             loggerFactory: loggerFactory,
             timeline: GetAnimationTimeline(document));
-        style.MediaContext = media;
+        style.MediaContext = media.ForDocument(document);
 
         if (defaultFontSize is > 0)
         {
@@ -791,6 +814,7 @@ public class PageLayout
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(style);
         style.ClearAuthorStyleSheets();
+        style.MediaContext = style.MediaContext.ForDocument(document);
         AddAuthorStylesheets(document, scope: null, externalStylesheet, (sheet, scope) => AddScoped(style, sheet, scope));
     }
 

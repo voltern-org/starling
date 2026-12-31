@@ -33,7 +33,22 @@ internal sealed partial class ImageSharpBackend
             return;
         }
 
-        // A rotated, skewed or stretched run, or one with color glyphs, goes through the text renderer. Its
+        // A quarter turn cannot use the horizontal mask cache. Keep the
+        // glyphs and offsets prepared across inline and script boundaries.
+        if (!_useWebGpu && toDevice.M12 != 0 && toDevice.M21 != 0
+            && Math.Abs(toDevice.M11) < GlyphFitX.ZeroTolerance && Math.Abs(toDevice.M22) < GlyphFitX.ZeroTolerance)
+        {
+            var brush = Brushes.Solid(color);
+            var support = ImageSharpFontLookup.BaselineTextOptions(run.Font, spec.DisableKerning).ColorFontSupport;
+            foreach (var glyph in run.PaintGlyphs)
+            {
+                var options = GlyphMaskSource.Options(run, glyph, x + offsetX, baselineY, support);
+                canvas.DrawText(glyph.GlyphId, options, brush, null);
+            }
+            return;
+        }
+
+        // Other transforms and color glyphs go through the text renderer. Its
         // glyph cache reuses an outline built at one sub-pixel position at every other, so it is cleared before
         // each run to keep the run's pixels independent of what was drawn before it.
         _textCache.Clear();

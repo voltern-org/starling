@@ -60,6 +60,12 @@ public static class TextGeometrySource
     /// <summary>Returns only glyphs with ink. A null registry selects installed fonts only.</summary>
     /// <exception cref="NotSupportedException">A face uses color or bitmap glyphs.</exception>
     public static ReadOnlySpan<PositionedGlyph> GetGlyphs(DrawText text, FontFaceRegistry? webFonts)
+        => GetGlyphs(text, webFonts, decorations: false);
+
+    internal static ReadOnlySpan<PositionedGlyph> GetDecorationGlyphs(DrawText text)
+        => GetGlyphs(text, null, decorations: true);
+
+    private static ReadOnlySpan<PositionedGlyph> GetGlyphs(DrawText text, FontFaceRegistry? webFonts, bool decorations)
     {
         ArgumentNullException.ThrowIfNull(text);
         if (string.IsNullOrEmpty(text.Text) || text.FontSize == 0)
@@ -76,6 +82,10 @@ public static class TextGeometrySource
         var prepared = text.Shaped as ImageSharpShapedRun;
         if (prepared?.CanReuseAtSize(size) != true)
         {
+            if (decorations)
+            {
+                return [];
+            }
             prepared = null;
         }
 
@@ -97,6 +107,10 @@ public static class TextGeometrySource
             {
                 if (s_faceChecks.IsColored(face))
                 {
+                    if (decorations)
+                    {
+                        return [];
+                    }
                     throw new NotSupportedException("Solid text outlines cannot represent color or bitmap glyphs.");
                 }
             }

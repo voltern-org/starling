@@ -731,7 +731,8 @@ public class Element : Node
             d.ResourceAttributeChanged?.Invoke(this, attrName);
             // HTML §4.2.4, §4.2.6: a style or link sheet's media list follows
             // its media attribute.
-            if (attrName == "media" && LocalName is "style" or "link")
+            if (attrName == "media" && LocalName is "style" or "link"
+                || changed && attribute.Namespace is null && HtmlMetaElements.ChangesColorScheme(this, attrName, oldValue))
             {
                 d.NotifyStyleSheetsChanged();
             }

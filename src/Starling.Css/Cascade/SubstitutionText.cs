@@ -74,6 +74,12 @@ internal static class SubstitutionText
             name++;
         }
 
+        // A dynamically constructed name is available only from the
+        // substituted tokens. Replaying its fallback would change the result.
+        if (name < close && tokens[name].Type is CssTokenType.Function or CssTokenType.LeftBrace)
+        {
+            return false;
+        }
         if (name < close && tokens[name].Type == CssTokenType.Ident
             && values.TryGetValue(tokens[name].Value, out var value) && value is not null)
         {

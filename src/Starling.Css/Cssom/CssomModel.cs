@@ -99,7 +99,8 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
 
         // A system font has a shorthand name, but its UA-selected
         // longhands have no separate specified serialization.
-        public string Text => Source.Intact && Source.Name == "font" && PropertyRegistry.IsSystemFontKeyword(Source.Text)
+        public string Text => Source.Declaration.PendingShorthand is not null
+            || Source.Intact && Source.Name == "font" && PropertyRegistry.IsSystemFontKeyword(Source.Text)
             ? string.Empty : Longhand.Text;
 
         public bool Important => Source.Declaration.Important;
@@ -220,6 +221,12 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             var sb = new StringBuilder();
             foreach (var written in _written)
             {
+                if (written.Declaration.PendingShorthand is { } shorthand)
+                {
+                    // Distinguish a piece of one shorthand from an authored
+                    // longhand with the same substitution text.
+                    sb.Append('[').Append(shorthand).Append(']');
+                }
                 AppendDeclaration(sb, DeclaredName(written.Declaration), SourceOf(written).Text, written.Declaration.Important);
             }
 
@@ -307,10 +314,31 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             text = SerializeComponentValues(declared, normalized);
         }
         text = PropertyRegistry.CssWideKeyword(declaration.Value) ?? CalculationText.Specified(declaration.Value) ?? text;
+        if (name is "animation-name" or "transition-property" or "animation-timeline" or "animation-range-start" or "animation-range-end"
+            && PropertyRegistry.TryGetPropertyId(name, out var animation)
+            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } layer and not CssPendingSubstitution
+            && !PropertyRegistry.IsCssWideKeyword(text))
+        {
+            text = AnimationText.Serialize(animation, layer);
+        }
         if (name is "grid-template-rows" or "grid-template-columns" or "grid-auto-rows" or "grid-auto-columns"
             && !CssValueParser.ContainsSubstitutionFunction(declaration.Value))
         {
             text = ShorthandSerializer.GridTracks(text, declaration.Value);
+        }
+        if (name == "font-palette" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } palette and not CssPendingSubstitution)
+        {
+            text = CssFontPalette.Serialize(palette);
+        }
+        if (name == "view-transition-name" && !PropertyRegistry.IsCssWideKeyword(text)
+            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssKeyword transitionName)
+        {
+            text = CssValueSerializer.TransitionName(transitionName);
+        }
+        if (name == "container-name" && !PropertyRegistry.IsCssWideKeyword(text)
+            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } names and not CssPendingSubstitution)
+        {
+            text = CssValueSerializer.ContainerName(names);
         }
         if (name == "grid-template-areas" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssGridAreas areas)
         {
@@ -329,7 +357,13 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         {
             text = keyword.Name;
         }
-        else if (name is "text-indent" or "white-space-trim" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssValueList ordered)
+        else if (name == "hyphenate-limit-chars" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssValueList limits
+            && !text.Contains('('))
+        {
+            text = ValueText(CssHyphenationLimits.Specified(limits));
+        }
+        else if (name is "text-indent" or "white-space-trim" or "text-autospace"
+            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssValueList ordered)
         {
             text = ValueText(ordered);
         }
@@ -339,6 +373,16 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } variant and not CssPendingSubstitution)
         {
             text = ValueText(variant);
+        }
+        else if ((name is "ruby-align" or "ruby-position" or "ruby-merge" or "ruby-overhang"
+            || name == "display" && text.Contains("ruby", StringComparison.OrdinalIgnoreCase))
+            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } ruby and not CssPendingSubstitution)
+        {
+            text = Cascade.ComputedStyle.ToCssText(ruby);
+        }
+        else if (name == "text-shadow")
+        {
+            text = ShadowText.Specified(declaration.Value) ?? text;
         }
         else if (name == "text-decoration-inset" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } inset and not CssPendingSubstitution)
         {
@@ -396,6 +440,8 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
                 {
                     PropertyId.TextDecorationColor or PropertyId.TextEmphasisColor when colorName is not null => colorName,
                     PropertyId.FontFamily when value is not CssPendingSubstitution => FontFamilyValueParser.Serialize(value),
+                    PropertyId.ContainerName when value is not CssPendingSubstitution => CssValueSerializer.ContainerName(value),
+                    _ when AnimationText.Handles(id) && value is not CssPendingSubstitution => AnimationText.Serialize(id, value),
                     _ => ValueText(value),
                 };
                 longhands.Add(new Longhand(LonghandNames[(int)id], id, value, specified, Reset: false));
@@ -422,6 +468,10 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         if (name == "white-space" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
         {
             text = ShorthandSerializer.WhiteSpace(longhands[0].Text, longhands[1].Text, longhands[2].Text);
+        }
+        if (name == "text-spacing" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
+        {
+            text = ShorthandSerializer.TextSpacing(longhands[0].Text, longhands[1].Text);
         }
 
         if (name is "grid-row" or "grid-column" or "grid-area" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
@@ -468,6 +518,17 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         if (name == "transition" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
         {
             text = ShorthandSerializer.Transition(longhands[0].Text, longhands[1].Text, longhands[2].Text, longhands[3].Text, longhands[4].Text);
+        }
+
+        if (name is "animation" or "animation-range" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text)
+            && longhands[0].Value is not CssPendingSubstitution)
+        {
+            var parts = new string[longhands.Count];
+            for (var i = 0; i < longhands.Count; i++)
+            {
+                parts[i] = longhands[i].Text;
+            }
+            text = ShorthandSerializer.AnimationLayers(parts, range: name == "animation-range");
         }
 
         if (name != "flex" || longhands.Count != 3 || PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
@@ -934,6 +995,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
 
         if (place >= 0 && replaced == 1 && !outranked && sources[place] is var same
             && same.Name == incoming.Name && same.Text == incoming.Text
+            && same.Declaration.PendingShorthand == written.Declaration.PendingShorthand
             && same.Declaration.BaseUrl == written.Declaration.BaseUrl
             && same.Declaration.Important == written.Declaration.Important)
         {
@@ -1055,6 +1117,13 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         {
             if (targets.Contains(longhand.Name))
             {
+                continue;
+            }
+
+            if (longhand.Value is CssPendingSubstitution pending)
+            {
+                var remaining = source.Declaration with { Name = longhand.Name, PendingShorthand = pending.Property };
+                rest.Add(new Written(remaining, source.Text));
                 continue;
             }
 

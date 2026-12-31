@@ -207,7 +207,8 @@ public abstract class Box
                 continue;
             }
 
-            if (Block.BlockLayout.IsOutOfFlow(child.Style))
+            if (Block.BlockLayout.IsOutOfFlow(child.Style)
+                || child.Style?.Get(PropertyId.Display) is CssKeyword { Name: "ruby-text" or "ruby-text-container" })
             {
                 continue;
             }
@@ -603,8 +604,11 @@ public readonly record struct TextFragment(
     Text.ShapedRun? Shaped = null)
 {
     public bool Sideways { get; init; }
+    internal bool Counterclockwise { get; init; }
+    internal Inline.InlineLayout.EmphasisMark? Emphasis { get; init; }
     internal int ColumnIndex { get; init; }
     internal int VisualOrder { get; init; }
+    internal double LeadingAutospace { get; init; }
 }
 
 /// <summary>The border box and slice position of a block continuation.</summary>

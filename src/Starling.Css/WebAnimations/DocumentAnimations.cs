@@ -201,7 +201,12 @@ public sealed class DocumentAnimations
     /// they apply at the transition origin.
     /// </summary>
     public CssValue? Sample(Element element, string? pseudoElement, AnimatedProperty property, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
+        => Sample(element, pseudoElement, property, underlying, resolve, out _);
+
+    internal CssValue? Sample(Element element, string? pseudoElement, AnimatedProperty property, CssValue? underlying,
+        Func<CssValue, CssValue?>? resolve, out CssAnimationEffect? source)
     {
+        source = null;
         if (!_byTarget.TryGetValue(element, out var list))
         {
             return null;
@@ -219,6 +224,7 @@ public sealed class DocumentAnimations
 
             if (effect.Sample(property, current, resolve) is { } value)
             {
+                source = effect as CssAnimationEffect;
                 result = value;
                 if (current is not null)
                 {
@@ -480,6 +486,10 @@ public sealed class DocumentAnimations
 
     private void OnAnimationChanged(WebAnimation animation, bool countsAsChange)
     {
+        if (animation is CssAnimation css)
+        {
+            css.RegisterIfFree();
+        }
         if (countsAsChange)
         {
             ChangeVersion++;
@@ -633,13 +643,29 @@ public sealed class DocumentAnimations
                 case (CssAnimation { OwningElement: { } a } ca, CssAnimation { OwningElement: { } b } cb):
                     {
                         var tree = TreeOrder(a, b);
-                        return tree != 0 ? tree : ca.NameIndex.CompareTo(cb.NameIndex);
+                        if (tree != 0)
+                        {
+                            return tree;
+                        }
+                        var pseudo = PseudoOrder(ca.OwningPseudoElement).CompareTo(PseudoOrder(cb.OwningPseudoElement));
+                        return pseudo != 0 ? pseudo : ca.NameIndex.CompareTo(cb.NameIndex);
                     }
 
                 default:
                     return x.Sequence.CompareTo(y.Sequence);
             }
         }
+
+        // The owner, including its generated pseudo, determines order.
+        // Script can change an effect's target independently.
+        private static int PseudoOrder(string? selector) => selector switch
+        {
+            null => 0,
+            "::marker" => 1,
+            "::before" => 2,
+            "::after" => 4,
+            _ => 3,
+        };
 
         private static int Rank(WebAnimation animation) => animation switch
         {

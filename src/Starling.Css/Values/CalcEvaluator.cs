@@ -32,7 +32,15 @@ public static partial class CalcEvaluator
     public static CalcNode ParseFunctionNode(string name, IReadOnlyList<CssComponentValue> values)
         => ParseFunctionNode(name, values, MathScope.Normal);
 
-    private enum MathScope { Normal, SizeBasis, SizeCalculation }
+    internal static CalcNode ParseColorChannel(CssFunction function, string channels)
+        => ParseFunctionNode(function.Name, function.Values, new MathScope(false, channels));
+
+    private readonly record struct MathScope(bool AllowsSize, string? ColorChannels)
+    {
+        public static MathScope Normal => default;
+        public static MathScope SizeBasis => default;
+        public static MathScope SizeCalculation => new(true, null);
+    }
 
     internal static CssCalcSize ParseSize(ComponentValues input)
     {
@@ -402,7 +410,10 @@ public static partial class CalcEvaluator
         return item switch
         {
             CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } } when ident.Equals("size", StringComparison.OrdinalIgnoreCase)
-                => s.Scope == MathScope.SizeCalculation ? new CalcSizeReference() : throw new FormatException("Unexpected size keyword."),
+                => s.Scope.AllowsSize ? new CalcSizeReference() : throw new FormatException("Unexpected size keyword."),
+            CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var channel } }
+                when s.Scope.ColorChannels is { } names && CalcColorChannel.Get(channel, names) is { } reference
+                => reference,
             CssTokenValue tv => TokenToNode(tv.Token),
             CssFunction f when !CssValueParser.IsMathFunction(f.Name.ToLowerInvariant())
                 => throw new FormatException("Invalid function in math expression."),
@@ -548,13 +559,7 @@ public static partial class CalcEvaluator
         if (op is CalcOperator.Add or CalcOperator.Subtract
             && left is CalcTime lT && right is CalcTime rT)
         {
-            if (lT.Unit == rT.Unit)
-            {
-                return new CalcTime(op == CalcOperator.Add ? lT.Value + rT.Value : lT.Value - rT.Value, lT.Unit);
-            }
-
-            var t = lT.InSeconds() + (op == CalcOperator.Add ? 1 : -1) * rT.InSeconds();
-            return new CalcTime(t, CssTimeUnit.Seconds);
+            return AddTimes(op, lT, rT);
         }
         // frequency + frequency: preserve the unit when both match, else fold to hertz.
         if (op is CalcOperator.Add or CalcOperator.Subtract
@@ -575,6 +580,11 @@ public static partial class CalcEvaluator
 
         return new CalcBinary(op, left, right, resultType);
     }
+
+    internal static CalcTime AddTimes(CalcOperator op, CalcTime left, CalcTime right)
+        => left.Unit == right.Unit
+            ? new CalcTime(op == CalcOperator.Add ? left.Value + right.Value : left.Value - right.Value, left.Unit)
+            : new CalcTime(left.InSeconds() + (op == CalcOperator.Add ? right.InSeconds() : -right.InSeconds()), CssTimeUnit.Seconds);
 
     internal static CalcResolution AddResolutions(CalcOperator op, CalcResolution left, CalcResolution right)
         => new(left.InDppx() + (op == CalcOperator.Add ? right.InDppx() : -right.InDppx()), CssResolutionUnit.Dppx);

@@ -205,7 +205,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
         var next = 0;
         List<Font>? faces = null;
         var origins = new float[metrics.Length];
-        var pen = 0f;
+        var pen = 0d;
         var hidden = 0f;
         int[]? sourceIndices = metrics.Length < text.Length && metrics.Length < text.AsSpan().TrimEnd(' ').Length
             ? new int[metrics.Length] : null;
@@ -224,12 +224,12 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             {
                 sourceIndices[i] = gm.StringIndex;
             }
-            glyphs[i] = new ShapedGlyph((uint)gm.CodePoint.Value, pen, 0f);
+            glyphs[i] = new ShapedGlyph((uint)gm.CodePoint.Value, (float)pen, 0f);
             if (letterSpacing != 0 && (uint)gm.StringIndex < text.Length && ShapedRun.IsBidiControl(text[gm.StringIndex]))
             {
                 // Tracking in the shaper includes invisible direction marks.
                 hidden += gm.Advance.Width;
-                origins[i] = pen;
+                origins[i] = (float)pen;
                 continue;
             }
             pen += gm.Advance.Width;
@@ -257,7 +257,16 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             paintGlyphs[next++] = new PaintGlyph(i, gm.GlyphId, face, origins[i], gm.Bounds.Y - offset.Y);
         }
 
-        return new ImageSharpShapedRun(text, font, glyphs, measured.Advance.Width - hidden, faces?.ToArray() ?? [font], paintGlyphs, origins, disableKerning, letterSpacing, rightToLeft)
+        // Each single-precision pen addition can lose up to half a unit in the last place.
+        // Preserve the shaper's width when it differs from the sum by more than that bound.
+        var advance = measured.Advance.Width - hidden;
+        if (advance is > 0 and < float.MaxValue &&
+            Math.Abs(advance - pen) <= (MathF.BitIncrement(advance) - advance) * (0.5d * metrics.Length))
+        {
+            advance = (float)pen;
+        }
+
+        return new ImageSharpShapedRun(text, font, glyphs, advance, faces?.ToArray() ?? [font], paintGlyphs, origins, disableKerning, letterSpacing, rightToLeft)
         {
             DirectionalOverride = directionalOverride,
             GlyphsInSourceOrder = sourceIndices is null,
@@ -330,7 +339,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
                 }
                 index.AsSpan(0, count).CopyTo(order);
                 order[count..].Fill(-1);
-                for (var i = 0; i < trailing; i++)
+                for (var i = 0; i < count; i++)
                 {
                     rank[index[i]] = i;
                 }
@@ -348,6 +357,13 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             var after = i + 1 == rank.Length ? -1 : rank[i + 1];
             var reversed = after == rank[i] - 1 && after >= 0 || before == rank[i] + 1;
             var forward = before == rank[i] - 1 && before >= 0 || after == rank[i] + 1;
+            if (!forward && !reversed && before >= 0 && after >= 0)
+            {
+                // A separator between two number runs can stand alone.
+                // Its neighbors reverse as groups, leaving a gap on each side.
+                reversed = before > rank[i] && after < rank[i];
+                forward = before < rank[i] && after > rank[i];
+            }
             levels[i] = reversed || (!forward && rightToLeft) ? 1 : 0;
         }
     }

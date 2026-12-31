@@ -4,13 +4,13 @@ using Starling.Css.Parser;
 namespace Starling.Css.Values;
 
 /// <summary>A color-mix() that still needs a style-dependent color or weight.</summary>
-internal sealed record CssColorMix(ColorSpace Space, HueInterpolationMethod Hue, CssColorMix.Item[] Items) : CssValue
+internal sealed record CssColorMix(ColorSpace Space, HueInterpolationMethod Hue, CssColorMix.Item[] Items) : CssColorExpression
 {
     internal readonly record struct Item(CssValue Color, CssValue? Weight, CssComponentValue ColorToken, CssComponentValue? WeightToken);
 
     // Preserve an unresolved currentcolor through inheritance. Choosing a
     // color scheme and computing percentages happen before that substitution.
-    internal CssValue Compute(CssResolutionContext? context = null, CssColor? currentColor = null)
+    internal override CssValue Compute(CssResolutionContext? context = null, CssColor? currentColor = null)
     {
         if (context is { HasPercentageBasis: true })
         {
@@ -22,18 +22,7 @@ internal sealed record CssColorMix(ColorSpace Space, HueInterpolationMethod Hue,
         for (int i = 0; i < Items.Length; i++)
         {
             ref readonly var item = ref Items[i];
-            var color = item.Color;
-            if (color is CssFunctionValue && context is not null)
-            {
-                color = CssCalcResolver.Resolve(color, context);
-            }
-            color = color switch
-            {
-                CssKeyword { Name: "currentcolor" } when currentColor is not null => currentColor,
-                CssKeyword keyword when SystemColors.TryGet(keyword.Name, out var system) => system,
-                CssColorMix nested => nested.Compute(context, currentColor),
-                _ => color,
-            };
+            var color = ResolveColor(item.Color, context, currentColor);
             var weight = item.Weight is CssCalc calc && context is not null ? CssCalcResolver.Resolve(calc, context) : item.Weight;
             if (color is not CssColor || weight is CssCalc)
             {
@@ -58,13 +47,19 @@ internal sealed record CssColorMix(ColorSpace Space, HueInterpolationMethod Hue,
             var color = (CssColor)colors[i].Color;
             var item = inputs[(5 * i)..];
             (item[0], item[1], item[2]) = ColorParser.InterpolationComponents(Space, color);
-            item[3] = color.AlphaF == 1 && color.A != 255 ? color.A / 255d : Math.Clamp(color.AlphaF, 0, 1);
+            item[3] = Math.Clamp(Alpha(color), 0, 1);
             item[4] = colors[i].Weight is CssPercentage weight
                 ? double.IsNaN(weight.Value) ? 0 : Math.Clamp(weight.Value / 100, 0, 1)
                 : double.NaN;
         }
 
         Interpolate(inputs, Space, Hue);
+        // Clamp the final lightness only. Converted inputs may be outside
+        // the target range during interpolation.
+        if (Space is ColorSpace.Lab or ColorSpace.Lch or ColorSpace.Oklab or ColorSpace.Oklch)
+        {
+            inputs[0] = Math.Clamp(inputs[0], 0, Space is ColorSpace.Lab or ColorSpace.Lch ? 100 : 1);
+        }
         var result = CssColor.FromComponents(Space, inputs[0], inputs[1], inputs[2], inputs[3]);
         return Space is ColorSpace.Hsl or ColorSpace.Hwb ? result with { IsColorFunction = true } : result;
     }

@@ -40,7 +40,8 @@ internal static class ShorthandSerializer
             "text-wrap" => v[1] == "auto" ? v[0] : v[0] == "wrap" ? v[1] : $"{v[0]} {v[1]}",
             "white-space" => WhiteSpace(v[0], v[1], v[2]),
             "text-align" => TextAlign(v[0], v[1]),
-            "grid-row-gap" or "grid-column-gap" => v[0],
+            "text-spacing" => TextSpacing(v[0], v[1]),
+            "grid-row-gap" or "grid-column-gap" or "color-adjust" => v[0],
             "page-break-before" or "page-break-after" or "page-break-inside" => PageBreak(shorthand, v[0]),
             "border-top" or "border-right" or "border-bottom" or "border-left" or "border-inline-start" or "border-inline-end"
                 or "border-block-start" or "border-block-end" or "outline" or "flex" or "flex-flow" => string.Join(' ', v),
@@ -64,7 +65,7 @@ internal static class ShorthandSerializer
             "background-position" => BackgroundPosition(v[0], v[1]),
             "mask" or "-webkit-mask" => Mask(v),
             "transition" => Layers(v, Transition, "all"),
-            "animation" => Layers(v, Animation, "none"),
+            "animation" or "animation-range" => AnimationLayers(v, range: shorthand == "animation-range"),
             "grid-row" or "grid-column" => GridLines(v[0], v[1]),
             "grid-area" => GridArea(v),
             "grid-template" => GridTemplate(v[0], v[1], v[2]),
@@ -102,6 +103,8 @@ internal static class ShorthandSerializer
 
         switch (shorthand)
         {
+            case "animation" or "animation-range":
+                return AnimationLayers(v, range: shorthand == "animation-range");
             case "font":
                 return Font(longhands, v);
             case "font-variant":
@@ -117,6 +120,8 @@ internal static class ShorthandSerializer
                 return WhiteSpace(v[0], v[1], v[2]);
             case "text-align":
                 return TextAlign(v[0], v[1]);
+            case "text-spacing":
+                return TextSpacing(v[0], v[1]);
             case "margin" or "padding" or "inset" or "border-width" or "border-style" or "border-color"
                 or "scroll-margin" or "scroll-padding":
                 return Sides(v[0], v[1], v[2], v[3]);
@@ -125,7 +130,7 @@ internal static class ShorthandSerializer
                 or "border-inline-width" or "border-inline-style" or "border-inline-color"
                 or "border-block-width" or "border-block-style" or "border-block-color" or "contain-intrinsic-size":
                 return v[0] == v[1] ? v[0] : $"{v[0]} {v[1]}";
-            case "grid-row-gap" or "grid-column-gap":
+            case "grid-row-gap" or "grid-column-gap" or "color-adjust":
                 return v[0];
             case "page-break-before" or "page-break-after" or "page-break-inside":
                 return PageBreak(shorthand, v[0]);
@@ -367,6 +372,16 @@ internal static class ShorthandSerializer
 
     // CSS Fragmentation 3 §3.1: a legacy page-break shorthand has a value only
     // for the break values it can name, and names page as always.
+    internal static string TextSpacing(string trim, string autospace) => (trim, autospace) switch
+    {
+        ("auto", "auto") => "auto",
+        ("auto", _) or (_, "auto") => string.Empty,
+        ("space-all", "no-autospace") => "none",
+        ("normal", _) => autospace,
+        (_, "normal") => trim,
+        _ => $"{trim} {autospace}",
+    };
+
     private static string TextAlign(string all, string last) => (all, last) switch
     {
         ("justify", "justify") => "justify-all",
@@ -838,24 +853,75 @@ internal static class ShorthandSerializer
         }
     }
 
+    internal static string AnimationLayers(string[] values, bool range)
+    {
+        if (range)
+        {
+            return Layers(values, AnimationRange, "normal");
+        }
+
+        // The range boundaries are reset-only subproperties.
+        return values[9] == "normal" && values[10] == "normal" ? Layers(values, Animation, "none") : string.Empty;
+    }
+
+    private static IEnumerable<string> AnimationRange(Func<int, string> layer)
+    {
+        var start = layer(0);
+        var end = layer(1);
+        yield return start;
+        var separator = start.IndexOf(' ');
+        var first = separator < 0 ? start : start[..separator];
+        if (first is "cover" or "contain" or "entry" or "exit" or "entry-crossing" or "exit-crossing"
+            ? end != first
+            : end is not ("normal" or "100%"))
+        {
+            yield return end;
+        }
+    }
+
     // Longhand order: name, duration, timing function, delay, iteration count,
-    // direction, fill mode, play state. The name comes last.
+    // direction, fill mode, play state, timeline, range start and range end.
     private static IEnumerable<string> Animation(Func<int, string> layer)
     {
-        if (layer(1) != "0s" || layer(3) != "0s")
+        var name = layer(0);
+        if (layer(1) is not ("0s" or "auto") || layer(3) != "0s")
         {
             yield return layer(1);
         }
 
-        foreach (var (index, initial) in new[] { (2, "ease"), (3, "0s"), (4, "1"), (5, "normal"), (6, "none"), (7, "running") })
+        var key = name.ToLowerInvariant();
+        if (layer(2) != "ease" || key is "ease" or "ease-in" or "ease-out" or "ease-in-out" or "linear" or "step-end" or "step-start")
         {
-            if (layer(index) != initial)
-            {
-                yield return layer(index);
-            }
+            yield return layer(2);
         }
-
-        yield return layer(0);
+        if (layer(3) != "0s")
+        {
+            yield return layer(3);
+        }
+        if (layer(4) != "1" || key == "infinite")
+        {
+            yield return layer(4);
+        }
+        if (layer(5) != "normal" || key is "normal" or "reverse" or "alternate" or "alternate-reverse")
+        {
+            yield return layer(5);
+        }
+        if (layer(6) != "none" || key is "forwards" or "backwards" or "both")
+        {
+            yield return layer(6);
+        }
+        if (layer(7) != "running" || key is "running" or "paused")
+        {
+            yield return layer(7);
+        }
+        if (name != "none")
+        {
+            yield return name;
+        }
+        if (layer(8) != "auto")
+        {
+            yield return layer(8);
+        }
     }
 
     // The first longhand sets the number of layers; shorter lists repeat.
@@ -918,10 +984,27 @@ internal static class ShorthandSerializer
         var layers = new List<string>();
         var depth = 0;
         var start = 0;
+        var quote = '\0';
         for (var i = 0; i < value.Length; i++)
         {
+            if (value[i] == '\\')
+            {
+                i++;
+                continue;
+            }
+            if (quote != '\0')
+            {
+                if (value[i] == quote)
+                {
+                    quote = '\0';
+                }
+                continue;
+            }
             switch (value[i])
             {
+                case '\'' or '"':
+                    quote = value[i];
+                    break;
                 case '(':
                     depth++;
                     break;

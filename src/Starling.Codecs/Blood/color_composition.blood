@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Color 5 contrast-color(). Compare WCAG contrast ratios with
+// black and white on the solid sRGB background. A tie chooses white.
+fn color_contrast(mut rgb: [f64]) -> i32 {
+    if rgb.len() != 3 || !gamut_unit(rgb[0]) || !gamut_unit(rgb[1]) || !gamut_unit(rgb[2]) {
+        return 0
+    }
+    let relative = 0.2126 * contrast_linear(rgb[0]) + 0.7152 * contrast_linear(rgb[1]) + 0.0722 * contrast_linear(rgb[2])
+    let channel = if (relative + 0.05) * (relative + 0.05) > 0.0525 { 0.0 } else { 1.0 }
+    rgb[0] = channel
+    rgb[1] = channel
+    rgb[2] = channel
+    return 1
+}
+
+fn contrast_linear(value: f64) -> f64 {
+    if value <= 0.04045 {
+        return value / 12.92
+    }
+    return std.f64.pow((value + 0.055) / 1.055, 2.4)
+}
+
+// CSS Color 6 §3. Each quadruple is straight sRGB and alpha. Start at
+// the bottom layer and accumulate source-over in reverse list order.
+// The result replaces only the first quadruple.
+fn color_layers(mut layers: [f64], mode: i32) -> i32 {
+    if layers.len() == 0 || layers.len() % 4 != 0 || mode < 0 || mode > 15 {
+        return 0
+    }
+    let index = 0u64
+    while index < layers.len() {
+        if !gamut_unit(layers[index]) {
+            return 0
+        }
+        index += 1
+    }
+
+    let r = 0.0f64
+    let g = 0.0f64
+    let b = 0.0f64
+    let alpha = 0.0f64
+    while index > 0 {
+        index -= 4
+        let a = layers[index + 3]
+        if a > 0.0 {
+            let sr = layers[index]
+            let sg = layers[index + 1]
+            let sb = layers[index + 2]
+            if alpha == 0.0 {
+                r = sr
+                g = sg
+                b = sb
+                alpha = a
+            } else {
+                let mix = color_blend(mode, sr, sg, sb, r, g, b)
+                // Interpolate before premultiplication. White over white
+                // must stay exactly one for a later color-burn operation.
+                let covered = alpha
+                let back = alpha * (1.0 - a)
+                alpha = a + back
+                r = gamut_clamp((a * (sr * (1.0 - covered) + mix.0 * covered) + r * back) / alpha)
+                g = gamut_clamp((a * (sg * (1.0 - covered) + mix.1 * covered) + g * back) / alpha)
+                b = gamut_clamp((a * (sb * (1.0 - covered) + mix.2 * covered) + b * back) / alpha)
+            }
+        }
+    }
+
+    layers[0] = r
+    layers[1] = g
+    layers[2] = b
+    layers[3] = alpha
+    return 1
+}
+
+// Compositing and Blending 1 §10. Separable modes act on one channel.
+fn color_blend_separable(mode: i32, s: f64, d: f64) -> f64 {
+    if mode == 0 { return s }
+    if mode == 1 { return s * d }
+    if mode == 2 { return s + d - s * d }
+    if mode == 3 || mode == 8 {
+        if mode == 3 && d <= 0.5 || mode == 8 && s <= 0.5 {
+            return 2.0 * s * d
+        }
+        return 1.0 - 2.0 * (1.0 - s) * (1.0 - d)
+    }
+    if mode == 4 { return std.f64.min(s, d) }
+    if mode == 5 { return std.f64.max(s, d) }
+    if mode == 6 {
+        if d == 0.0 { return 0.0 }
+        if s == 1.0 { return 1.0 }
+        return std.f64.min(1.0, d / (1.0 - s))
+    }
+    if mode == 7 {
+        if d == 1.0 { return 1.0 }
+        if s == 0.0 { return 0.0 }
+        return 1.0 - std.f64.min(1.0, (1.0 - d) / s)
+    }
+    if mode == 9 {
+        if s <= 0.5 {
+            return d - (1.0 - 2.0 * s) * d * (1.0 - d)
+        }
+        let curve = if d <= 0.25 { ((16.0 * d - 12.0) * d + 4.0) * d } else { std.f64.sqrt(d) }
+        return d + (2.0 * s - 1.0) * (curve - d)
+    }
+    if mode == 10 { return std.f64.abs(s - d) }
+    return s + d - 2.0 * s * d
+}
+
+fn blend_saturation(r: f64, g: f64, b: f64) -> f64 {
+    return std.f64.max(r, std.f64.max(g, b)) - std.f64.min(r, std.f64.min(g, b))
+}
+
+fn color_blend(mode: i32, sr: f64, sg: f64, sb: f64, dr: f64, dg: f64, db: f64) -> (f64, f64, f64) {
+    if mode < 12 {
+        return (color_blend_separable(mode, sr, dr), color_blend_separable(mode, sg, dg), color_blend_separable(mode, sb, db))
+    }
+    // Hue and color borrow source chromaticity. Saturation and
+    // luminosity borrow backdrop chromaticity.
+    let from_source = mode == 12 || mode == 14
+    let r = if from_source { sr } else { dr }
+    let g = if from_source { sg } else { dg }
+    let b = if from_source { sb } else { db }
+    if mode == 12 || mode == 13 {
+        let current = blend_saturation(r, g, b)
+        let target = if mode == 12 { blend_saturation(dr, dg, db) } else { blend_saturation(sr, sg, sb) }
+        let low = std.f64.min(r, std.f64.min(g, b))
+        if current == 0.0 {
+            r = 0.0
+            g = 0.0
+            b = 0.0
+        } else {
+            r = (r - low) / current * target
+            g = (g - low) / current * target
+            b = (b - low) / current * target
+        }
+    }
+
+    // Restore the requested luminosity, reducing chroma if a channel
+    // would leave the gamut. The max-min span cannot exceed one.
+    let lum = if mode == 15 { 0.30 * sr + 0.59 * sg + 0.11 * sb } else { 0.30 * dr + 0.59 * dg + 0.11 * db }
+    let shift = lum - (0.30 * r + 0.59 * g + 0.11 * b)
+    r += shift
+    g += shift
+    b += shift
+    let low = std.f64.min(r, std.f64.min(g, b))
+    let high = std.f64.max(r, std.f64.max(g, b))
+    let scale = 1.0f64
+    if low < 0.0 {
+        scale = lum / (lum - low)
+    } else if high > 1.0 {
+        scale = (1.0 - lum) / (high - lum)
+    }
+    return (lum + (r - lum) * scale, lum + (g - lum) * scale, lum + (b - lum) * scale)
+}

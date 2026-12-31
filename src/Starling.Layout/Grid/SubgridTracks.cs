@@ -5,7 +5,8 @@ internal readonly record struct SubgridTracks
 {
     public ParentTrackSpan? Columns { get; init; }
     public ParentTrackSpan? Rows { get; init; }
-    public bool IsStandalone => Columns is null && Rows is null;
+    public bool? HorizontalStack { get; init; }
+    public bool IsStandalone => Columns is null && Rows is null && HorizontalStack is null;
 }
 
 internal readonly record struct ParentTrackSpan(double[] Positions, double[] Sizes, int Start, int Count)

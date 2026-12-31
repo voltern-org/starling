@@ -250,6 +250,10 @@ public sealed class ComputedStyle
     // needs the inherited used value to resolve that keyword.
     internal CssColor? InheritedCurrentColor { get; init; }
 
+    // CSS Display 3 §2.7. Inline flow descendants carry this constraint
+    // through to their own children, even across display:contents.
+    internal bool InlinifiesChildren { get; init; }
+
     /// <summary>The px value of <c>1rem</c> for this element's descendants:
     /// the root element's computed font size.</summary>
     internal double RootFontSizePx { get; init; } = 16d;
@@ -261,11 +265,28 @@ public sealed class ComputedStyle
     /// element's relative lengths. Keyframe values compute against it.</summary>
     internal CssResolutionContext LengthContext { get; init; } = CssResolutionContext.Default;
 
+    /// <summary>The scheme chosen from the supported schemes and the media preference.</summary>
+    public bool UsesDarkColorScheme => LengthContext.DarkColorScheme;
+
+    /// <summary>CSS Color Adjustment 1 §2.1. An embedding element with a
+    /// normal scheme passes the page preference on to its child.</summary>
+    public Dom.FrameColorScheme EmbeddedColorScheme => new(UsesDarkColorScheme,
+        Get(PropertyId.ColorScheme) is CssKeyword { Name: "normal" } ? LengthContext.PagePrefersDark : UsesDarkColorScheme);
+
+    /// <summary>The surface behind the root element's background.</summary>
+    public CssColor CanvasColor => SystemColors.CanvasColor(UsesDarkColorScheme);
+
     /// <summary>Scale for glyphs after font-size-adjust. The computed font-size and em units retain their original size.</summary>
     public double FontSizeScale => LengthContext.FontSizeScale;
 
+    /// <summary>The text-autospace-size multiplier applied to the current font's CJK advance.</summary>
+    public double TextAutospacePx => Get(PropertyId.TextAutospaceSize) is CssNumber size
+        ? Math.Max(0, size.Value) * LengthContext.IcAdvancePx : 0;
+
     /// <summary>Named OpenType settings for the families in the font stack.</summary>
     public ImmutableArray<FontAlternate> NamedAlternates { get; internal init; } = [];
+
+    internal TreeNameScopes? NameScopes { get; init; }
 
     /// <summary>The context that resolved <c>font-size</c>: the parent's
     /// font and line height, with percentages of the parent's font size.</summary>
@@ -327,9 +348,9 @@ public sealed class ComputedStyle
 
     /// <summary>This style for an element whose animations target
     /// <paramref name="properties"/> while current or in effect, or none when null.</summary>
-    internal ComputedStyle WithAnimatedWillChange(PropertyId[]? properties)
+    internal ComputedStyle WithAnimatedWillChange(PropertyId[]? properties, TreeNameScopes? scopes)
     {
-        if (properties is null && AnimatedWillChange is null)
+        if (properties is null && AnimatedWillChange is null && NameScopes == scopes)
         {
             return this;
         }
@@ -337,6 +358,8 @@ public sealed class ComputedStyle
         return new ComputedStyle((_values, _frame), CustomProperties, _resolution)
         {
             NamedAlternates = NamedAlternates,
+            NameScopes = scopes,
+            InlinifiesChildren = InlinifiesChildren,
             InheritedCurrentColor = InheritedCurrentColor,
             RootFontSizePx = RootFontSizePx,
             RootLineHeight = RootLineHeight,
@@ -353,7 +376,7 @@ public sealed class ComputedStyle
     /// <summary>The registered custom properties the cascade computed this style with.</summary>
     internal IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> Registrations { get; init; } = NoRegistrations;
 
-    private static readonly IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> NoRegistrations =
+    internal static readonly IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> NoRegistrations =
         new Dictionary<string, PropertiesValues.CustomPropertyRegistration>(StringComparer.Ordinal);
 
     public CssValue Get(PropertyId property)
@@ -410,6 +433,7 @@ public sealed class ComputedStyle
     {
         ArgumentNullException.ThrowIfNull(other);
         return (property != PropertyId.Color || InheritedCurrentColor == other.InheritedCurrentColor)
+            && ReferenceEquals(NameScopes?.For(property), other.NameScopes?.For(property))
             && CssValueEquality.DeepEquals(Get(property), other.Get(property));
     }
 
@@ -441,7 +465,7 @@ public sealed class ComputedStyle
             return true;
         }
 
-        if (other is null || InheritedCurrentColor != other.InheritedCurrentColor
+        if (other is null || InheritedCurrentColor != other.InheritedCurrentColor || NameScopes != other.NameScopes
             || !NamedAlternates.AsSpan().SequenceEqual(other.NamedAlternates.AsSpan()))
         {
             return false;
@@ -468,7 +492,8 @@ public sealed class ComputedStyle
             return true;
         }
 
-        return RootFontSizePx.Equals(other.RootFontSizePx)
+        return InlinifiesChildren == other.InlinifiesChildren
+            && RootFontSizePx.Equals(other.RootFontSizePx)
             && RootLineHeight.Equals(other.RootLineHeight)
             && Equals(LengthContext, other.LengthContext)
             && Equals(FontSizeContext, other.FontSizeContext)
@@ -598,6 +623,8 @@ public sealed class ComputedStyle
         return new ComputedStyle(Merge(overrides), CustomProperties, _resolution)
         {
             NamedAlternates = NamedAlternates,
+            NameScopes = NameScopes,
+            InlinifiesChildren = InlinifiesChildren,
             InheritedCurrentColor = InheritedCurrentColor,
             RootFontSizePx = RootFontSizePx,
             RootLineHeight = RootLineHeight,
@@ -619,8 +646,9 @@ public sealed class ComputedStyle
     /// </summary>
     internal ComputedStyle WithFrame(
         IReadOnlyDictionary<PropertyId, CssValue> overrides,
-        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
-        => WithFrameFont(overrides, LengthContext, FontSizeContext, customProperties);
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
+        ComputedStyle? inheritedFrom = null)
+        => WithFrameFont(overrides, LengthContext, FontSizeContext, customProperties, inheritedFrom);
 
     /// <summary>
     /// <see cref="WithOverrides"/> for a frame whose font differs from the
@@ -632,11 +660,14 @@ public sealed class ComputedStyle
         IReadOnlyDictionary<PropertyId, CssValue> overrides,
         CssResolutionContext lengthContext,
         CssResolutionContext fontSizeContext,
-        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
+        ComputedStyle? inheritedFrom = null)
     {
         return new ComputedStyle(Merge(overrides), customProperties, _resolution)
         {
             NamedAlternates = NamedAlternates,
+            NameScopes = inheritedFrom is null ? NameScopes : TreeNameScopes.Follow(NameScopes, inheritedFrom.NameScopes, overrides),
+            InlinifiesChildren = InlinifiesChildren,
             InheritedCurrentColor = InheritedCurrentColor,
             RootFontSizePx = RootFontSizePx,
             RootLineHeight = RootLineHeight,
@@ -676,6 +707,8 @@ public sealed class ComputedStyle
         return new ComputedStyle(values, CustomProperties, _resolution)
         {
             NamedAlternates = NamedAlternates,
+            NameScopes = NameScopes,
+            InlinifiesChildren = InlinifiesChildren,
             InheritedCurrentColor = InheritedCurrentColor,
             RootFontSizePx = RootFontSizePx,
             RootLineHeight = RootLineHeight,
@@ -712,10 +745,10 @@ public sealed class ComputedStyle
     private CssValue UsedColor(PropertyId property)
     {
         var value = Get(property);
-        if (value is CssColorMix mix)
+        if (value is CssColorExpression colorExpression)
         {
             var current = property == PropertyId.Color ? InheritedCurrentColor ?? CssColor.Black : GetColor(PropertyId.Color);
-            return mix.Compute(currentColor: current);
+            return colorExpression.Compute(currentColor: current);
         }
         if (value is CssKeyword { Name: var name })
         {
@@ -746,11 +779,32 @@ public sealed class ComputedStyle
         }
 
         property = StyleEngine.PhysicalProperty(this, property);
-        return SerializePropertyValue(property, Get(property));
+        var value = Get(property);
+        return SerializePropertyValue(property, PropertyRegistry.IsColorProperty(property) ? WithSystemColors(value) : value);
     }
 
     private string SerializePropertyValue(PropertyId property, CssValue value)
     {
+        if (property == PropertyId.FontPalette)
+        {
+            return CssFontPalette.Serialize(value);
+        }
+        if (property == PropertyId.ViewTransitionName && value is CssKeyword transitionName)
+        {
+            return CssValueSerializer.TransitionName(transitionName);
+        }
+        if (property == PropertyId.ContainerName)
+        {
+            return CssValueSerializer.ContainerName(value);
+        }
+        if (property == PropertyId.Container && PropertyRegistry.TryGetLonghands("container", out var container))
+        {
+            return ShorthandSerializer.Serialize("container", container, id => SerializePropertyValue(id, Get(id)));
+        }
+        if (property == PropertyId.ColorScheme)
+        {
+            return ColorFunctionSerializer.Scheme(value is CssValueList list ? list.Values : [value]);
+        }
         if (value is CssLength { Value: not 0 })
         {
             foreach (var (width, style) in LineWidths)
@@ -762,6 +816,10 @@ public sealed class ComputedStyle
             }
         }
 
+        if (property == PropertyId.TextSpacing)
+        {
+            return ShorthandSerializer.TextSpacing(ToCssText(Get(PropertyId.TextSpacingTrim)), ToCssText(Get(PropertyId.TextAutospace)));
+        }
         if (property == PropertyId.TextEmphasis)
         {
             var mark = CssomDeclarationBlock.ValueText(Get(PropertyId.TextEmphasisStyle));
@@ -826,12 +884,18 @@ public sealed class ComputedStyle
             return Animations.TimingFunction.ComputedText(value);
         }
 
+        if (AnimationText.Handles(property))
+        {
+            return AnimationText.Serialize(property, value, resolveAuto: property == PropertyId.AnimationDuration
+                && Get(PropertyId.AnimationTimeline) is CssKeyword { Name: "auto" });
+        }
+
         if (property is PropertyId.FontFamily && value is CssValueList or CssString or CssKeyword)
         {
             return FontFamilyValueParser.Serialize(value);
         }
 
-        if (property is PropertyId.FontFeatureSettings or PropertyId.FontVariationSettings or PropertyId.FontLanguageOverride
+        if (property is PropertyId.HyphenateCharacter or PropertyId.FontFeatureSettings or PropertyId.FontVariationSettings or PropertyId.FontLanguageOverride
             or PropertyId.FontVariantAlternates or PropertyId.TextEmphasisStyle)
         {
             return CssomDeclarationBlock.ValueText(value);
@@ -902,6 +966,8 @@ public sealed class ComputedStyle
                 "inline-grid" => "grid",
                 "inline-grid-lanes" => "grid-lanes",
                 "inline-table" => "table",
+                "ruby" => "block ruby",
+                "ruby-base" or "ruby-text" or "ruby-base-container" or "ruby-text-container" => "block",
                 _ => display.Name,
             };
         }
@@ -1268,8 +1334,8 @@ public sealed class ComputedStyle
         {
             case CssKeyword { Name: var name } when name.Equals("currentcolor", StringComparison.OrdinalIgnoreCase):
                 return color;
-            case CssColorMix mix when color is CssColor current:
-                return mix.Compute(currentColor: current);
+            case CssColorExpression colorExpression when color is CssColor current:
+                return colorExpression.Compute(currentColor: current);
             case CssFunctionValue { Name: "image" or "cross-fade" or "image-set" or "-webkit-image-set"
                 or "linear-gradient" or "radial-gradient" or "conic-gradient"
                 or "repeating-linear-gradient" or "repeating-radial-gradient" or "repeating-conic-gradient" } image:
@@ -1297,20 +1363,40 @@ public sealed class ComputedStyle
                 }
 
                 return items is null ? value : new CssValueList(items);
-            case CssTextShadow shadow when color is CssColor used && shadow.Layers.Any(static layer => layer.Color is null):
-                return new CssTextShadow([.. shadow.Layers.Select(layer => layer with { Color = layer.Color ?? used })]);
+            case CssTextShadow shadow when color is CssColor used:
+                return shadow.WithCurrentColor(used);
             default:
                 return value;
         }
     }
 
-    // [Spec] CSS Text Decoration 3 5: each layer serializes as its color, then
-    // its offsets and blur. A layer without a color takes currentcolor.
+    // Preserve the three-length serialization when spread is zero.
     private static string TextShadowToCssText(CssTextShadow shadow)
-        => shadow.Layers.Count == 0
-            ? "none"
-            : string.Join(", ", shadow.Layers.Select(static layer => string.Create(CultureInfo.InvariantCulture,
-                $"{(layer.Color is { } color ? color.ToString() : "currentcolor")} {layer.OffsetX}px {layer.OffsetY}px {layer.Blur}px")));
+    {
+        if (shadow.Layers.Count == 0)
+        {
+            return "none";
+        }
+        var text = new StringBuilder();
+        foreach (var layer in shadow.Layers)
+        {
+            if (text.Length > 0)
+            {
+                text.Append(", ");
+            }
+            text.Append(layer.Color?.ToString() ?? "currentcolor")
+                .Append(CultureInfo.InvariantCulture, $" {layer.OffsetX}px {layer.OffsetY}px {layer.Blur}px");
+            if (layer.Spread != 0)
+            {
+                text.Append(CultureInfo.InvariantCulture, $" {layer.Spread}px");
+            }
+            if (layer.Inset)
+            {
+                text.Append(" inset");
+            }
+        }
+        return text.ToString();
+    }
 
     public static string ToCssText(CssValue value)
         => value switch
@@ -1327,6 +1413,10 @@ public sealed class ComputedStyle
                     $"calc({parts.Percent}% {(parts.Px < 0 ? "-" : "+")} {Math.Abs(parts.Px)}px)"),
             CssDimension dimension => CssNumber.WithUnit(dimension.Value, dimension.Unit),
             CssColor color => color.ToString(),
+            CssCalculatedColor calculated => ColorFunctionSerializer.Serialize(calculated.Color),
+            CssRelativeColor relative => ColorFunctionSerializer.Serialize(relative, computed: true),
+            CssColorMix mix => ColorFunctionSerializer.Serialize(mix, computed: true),
+            CssColorLayers or CssContrastColor => ColorFunctionSerializer.SerializeComposition((CssColorExpression)value, computed: true),
             CssString text => text.Value,
             CssUrl url => $"url({Selectors.SelectorSerializer.SerializeString(url.Value)})",
             CssValueList or CssFunctionValue => SerializeCompound(value),

@@ -74,6 +74,15 @@ public sealed class GlyphMaskSource
     public sealed record Masks(PositionedMask[] Items) : Glyphs;
     public sealed record Images(GlyphImage[] Items) : Glyphs;
 
+    internal static RichGlyphOptions Options(ImageSharpShapedRun run, PaintGlyph glyph, double x, double baselineY, ColorFontSupport support)
+        => new()
+        {
+            Font = run.Faces[glyph.Face],
+            ColorFontSupport = support,
+            TextBaseline = TextBaseline.Alphabetic,
+            Origin = new Vector2((float)x + glyph.X, (float)baselineY + glyph.Y),
+        };
+
     /// <summary>The foreground transform controls grid fitting even when drawing into a local mask.</summary>
     public Glyphs GetGlyphs(DrawText text, FontFaceRegistry? webFonts, Matrix2D transform, Matrix2D foreground, float scale, double offsetX)
     {
@@ -94,13 +103,7 @@ public sealed class GlyphMaskSource
             for (var i = 0; i < images.Length; i++)
             {
                 var glyph = run.PaintGlyphs[i];
-                var options = new RichGlyphOptions
-                {
-                    Font = run.Faces[glyph.Face],
-                    ColorFontSupport = colorSupport,
-                    TextBaseline = TextBaseline.Alphabetic,
-                    Origin = new Vector2((float)(text.X + offsetX) + glyph.X, (float)text.BaselineY + glyph.Y),
-                };
+                var options = Options(run, glyph, text.X + offsetX, text.BaselineY, colorSupport);
                 images[i] = new GlyphImage(glyph.GlyphId, options, toDevice, brush);
             }
 

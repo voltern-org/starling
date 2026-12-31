@@ -88,7 +88,7 @@ public static partial class ColorParser
                 }
 
                 var value = CssValueParser.ParseComponentValue(color);
-                if (!IsMixColor(value))
+                if (!CssColorExpression.IsColor(value))
                 {
                     return false;
                 }
@@ -136,14 +136,6 @@ public static partial class ColorParser
         => item is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var name } }
             && name.Equals(keyword, StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsMixColor(CssValue value) => value switch
-    {
-        CssColor or CssColorMix or CssKeyword { Name: "currentcolor" } => true,
-        CssKeyword keyword => SystemColors.TryGet(keyword.Name, out _),
-        CssFunctionValue { Name: "light-dark", Arguments: [var light, var dark] } => IsMixColor(light) && IsMixColor(dark),
-        _ => false,
-    };
-
     private static bool TryInterpolationSpace(string name, out ColorSpace space)
     {
         switch (name.ToLowerInvariant())
@@ -172,26 +164,19 @@ public static partial class ColorParser
             return (c1, c2, c3);
         }
 
+        if (target is ColorSpace.Hsl or ColorSpace.Hwb or ColorSpace.Lch or ColorSpace.Oklch)
+        {
+            RemovePowerlessHue(color.Space, ref c1, ref c2, ref c3);
+        }
         var (x, y, z) = ColorConversion.ToXyzD65(color.Space, NotNaN(c1), NotNaN(c2), NotNaN(c3));
         var (a, b, c) = XyzToSpace(target, x, y, z);
         // Dividing by the distance to black or white can magnify a
         // roundoff error in a neutral's RGB components into full saturation.
-        if (target == ColorSpace.Hsl && (b <= 0.00001 || Achromatic(color.Space, c1, c2, c3)))
+        if (target == ColorSpace.Hsl && Achromatic(color.Space, c1, c2, c3))
         {
-            (a, b) = (double.NaN, Math.Min(0, b));
+            b = 0;
         }
-        else if (target == ColorSpace.Hwb && b + c >= 0.99999)
-        {
-            a = double.NaN;
-            if (b + c < 1)
-            {
-                (b, c) = (b / (b + c), c / (b + c));
-            }
-        }
-        else if (target == ColorSpace.Lch && b <= 0.0015 || target == ColorSpace.Oklch && b <= 0.000004)
-        {
-            (b, c) = (Math.Min(0, b), double.NaN);
-        }
+        RemovePowerlessHue(target, ref a, ref b, ref c);
 
         if (!double.IsNaN(c1) && !double.IsNaN(c2) && !double.IsNaN(c3))
         {
@@ -219,6 +204,42 @@ public static partial class ColorParser
             _ => missingSet,
         };
         return (Missing(to[0]) ? double.NaN : a, Missing(to[1]) ? double.NaN : b, Missing(to[2]) ? double.NaN : c);
+    }
+
+    // CSS Color 4 §4.4.1. A hue written in the same space is retained.
+    // At either side of a conversion, remove it and avoid amplifying
+    // nearly neutral channels in later arithmetic.
+    private static void RemovePowerlessHue(ColorSpace space, ref double a, ref double b, ref double c)
+    {
+        if (space == ColorSpace.Hsl && NotNaN(b) <= 0.00001)
+        {
+            a = double.NaN;
+            b = Math.Min(0, b);
+        }
+        else if (space == ColorSpace.Hwb)
+        {
+            double sum = NotNaN(b) + NotNaN(c);
+            if (sum >= 0.99999 - 1e-15)
+            {
+                a = double.NaN;
+                if (sum < 1)
+                {
+                    if (double.IsNaN(c))
+                    {
+                        b = 1;
+                    }
+                    else
+                    {
+                        c = 1 - NotNaN(b);
+                    }
+                }
+            }
+        }
+        else if (space == ColorSpace.Lch && NotNaN(b) <= 0.0015 || space == ColorSpace.Oklch && NotNaN(b) <= 0.000004)
+        {
+            b = Math.Min(0, b);
+            c = double.NaN;
+        }
     }
 
     private static bool Achromatic(ColorSpace space, double a, double b, double c) => space switch

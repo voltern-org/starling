@@ -28,7 +28,8 @@ internal static class CustomPropertyCascade
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited,
         Dictionary<string, IReadOnlyList<CssComponentValue>> declared,
         IReadOnlyDictionary<string, CustomPropertyRegistration> registrations,
-        Element element)
+        Element element,
+        ArbitrarySubstitution.IdentifierContext? identifiers = null)
     {
         if (registrations.Count == 0 && AreFinal(declared))
         {
@@ -91,7 +92,7 @@ internal static class CustomPropertyCascade
                 unresolved.Remove(name);
             }
 
-            var resolver = new Resolver(inherited, inherited, own, unresolved, registrations, element);
+            var resolver = new Resolver(inherited, inherited, own, unresolved, registrations, element, identifiers);
             foreach (var name in order)
             {
                 resolver.Resolve(name);
@@ -251,7 +252,7 @@ internal static class CustomPropertyCascade
         return flat;
     }
 
-    private static IReadOnlyList<CssComponentValue>? ResolveKeyword(
+    internal static IReadOnlyList<CssComponentValue>? ResolveKeyword(
         string keyword,
         string name,
         CustomPropertyRegistration? registration,
@@ -439,8 +440,10 @@ internal static class CustomPropertyCascade
         Dictionary<string, IReadOnlyList<CssComponentValue>?> own,
         HashSet<string> unresolved,
         IReadOnlyDictionary<string, CustomPropertyRegistration> registrations,
-        Element element) : ArbitrarySubstitution.ICustomPropertyLookup
+        Element element, ArbitrarySubstitution.IdentifierContext? identifiers = null) : ArbitrarySubstitution.ICustomPropertyLookup
     {
+        public ArbitrarySubstitution.IdentifierContext? Identifiers { get; } = identifiers;
+
         // The static dependency graph cannot see through attribute text.
         // Include only active substitutions when looking for dynamic cycles.
         private readonly List<string> _active = [];

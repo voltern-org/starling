@@ -328,15 +328,19 @@ public sealed record CssFunctionValue(string Name, IReadOnlyList<CssValue> Argum
 public sealed record CssValueList(IReadOnlyList<CssValue> Values) : CssValue;
 
 /// <summary>
-/// A single <c>text-shadow</c> layer (CSS Text Decoration 3 §5):
-/// <c>&lt;color&gt;? &amp;&amp; [&lt;length&gt;{2,3}]</c> — an X/Y offset, an optional
-/// non-negative blur radius (defaults to 0), and an optional color (defaults to
-/// <c>currentColor</c>, signalled by <see cref="Color"/> being <c>null</c>).
-/// Offsets and blur are stored in CSS px (resolved at parse time when authored
-/// in absolute units; em/percent are left at face value for the painter to
-/// approximate).
+/// One text shadow in CSS pixels. A missing color means currentcolor.
 /// </summary>
-public sealed record CssTextShadowLayer(double OffsetX, double OffsetY, double Blur, CssColor? Color);
+public sealed record CssTextShadowLayer(double OffsetX, double OffsetY, double Blur, CssColor? Color)
+{
+    public double Spread { get; init; }
+
+    public bool Inset { get; init; }
+
+    internal CssColorExpression? Expression { get; init; }
+
+    public CssColor ResolveColor(CssColor currentColor)
+        => Color ?? Expression?.Compute(currentColor: currentColor) as CssColor ?? currentColor;
+}
 
 /// <summary>
 /// A typed <c>text-shadow</c> value — an ordered list of shadow layers painted
@@ -346,13 +350,27 @@ public sealed record CssTextShadowLayer(double OffsetX, double OffsetY, double B
 public sealed record CssTextShadow(IReadOnlyList<CssTextShadowLayer> Layers) : CssValue
 {
     public static CssTextShadow None { get; } = new([]);
+
+    internal CssTextShadow WithCurrentColor(CssColor color)
+    {
+        CssTextShadowLayer[]? layers = null;
+        for (var i = 0; i < Layers.Count; i++)
+        {
+            var layer = Layers[i];
+            if (layer.Color is null)
+            {
+                (layers ??= [.. Layers])[i] = layer with { Color = layer.ResolveColor(color), Expression = null };
+            }
+        }
+        return layers is null ? this : new CssTextShadow(layers);
+    }
 }
 
 public sealed record CssVarReference(string Name, CssValue? Fallback) : CssValue;
 
 /// <summary>
 /// The pending-substitution value of one longhand set by a declaration whose
-/// value contains <c>var()</c>, <c>env()</c> or <c>attr()</c> (CSS Variables 1
+/// value contains an arbitrary substitution function (CSS Variables 1
 /// §3, §3.7). <see cref="Property"/> is the declared property name, lowercase,
 /// and <see cref="Values"/> its unparsed tokens; every longhand of one
 /// declaration shares the same list. The cascade substitutes the tokens at
@@ -364,6 +382,8 @@ public sealed record CssPendingSubstitution(
     Properties.PropertyId Longhand) : CssValue
 {
     internal Starling.Url.Url? BaseUrl { get; init; }
+
+    internal bool UserAgent { get; init; }
 }
 
 /// <summary>

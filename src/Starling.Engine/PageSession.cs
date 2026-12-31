@@ -1120,7 +1120,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private void Relayout()
     {
         var old = RequirePage();
-        old.Style.MediaContext = _options.MediaFor(old.Style.MediaContext);
+        old.Style.MediaContext = _options.MediaFor(old.Style.MediaContext).ForDocument(old.Document);
         old.Document.Fonts.Media = old.Style.MediaContext;
         old.Style.InteractionContext = InteractionContext(old.Document, old.Style.InteractionContext?.HoveredElement);
         _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: false);

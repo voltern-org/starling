@@ -68,7 +68,10 @@ public static partial class PropertyRegistry
         or PropertyId.InsetBlockEnd or PropertyId.InlineSize or PropertyId.BlockSize or PropertyId.MinInlineSize
         or PropertyId.MinBlockSize or PropertyId.MaxInlineSize or PropertyId.MaxBlockSize or PropertyId.WritingMode
         or PropertyId.TextOrientation or PropertyId.UnicodeBidi or PropertyId.TextAlignLast
+        or PropertyId.TextCombineUpright
         or PropertyId.TextAlignAll or PropertyId.TextJustify
+        or PropertyId.TextAutospace or PropertyId.TextAutospaceSize or PropertyId.TextSpacingTrim
+        or PropertyId.TextSpacing or PropertyId.HangingPunctuation
         or PropertyId.HyphenateCharacter or PropertyId.HyphenateLimitChars or PropertyId.HyphenateLimitLines
         or PropertyId.VerticalAlign or PropertyId.BaselineSource or PropertyId.TextIndent or PropertyId.WordSpacing
         or PropertyId.LetterSpacing or PropertyId.TextWrap or PropertyId.TextWrapMode or PropertyId.TextWrapStyle or PropertyId.WordBreak or PropertyId.OverflowWrap
@@ -81,6 +84,7 @@ public static partial class PropertyRegistry
         or PropertyId.FontVariantNumeric or PropertyId.FontVariantEastAsian or PropertyId.FontVariantPosition
         or PropertyId.FontVariantEmoji or PropertyId.FontLanguageOverride
         or PropertyId.TextEmphasis or PropertyId.TextEmphasisStyle or PropertyId.TextEmphasisPosition or PropertyId.TextEmphasisSkip
+        or PropertyId.RubyAlign or PropertyId.RubyMerge or PropertyId.RubyPosition or PropertyId.RubyOverhang
             => PropertyChange.Layout,
         PropertyId.ZIndex or PropertyId.BorderTopStyle or PropertyId.BorderRightStyle or PropertyId.BorderBottomStyle
         or PropertyId.BorderLeftStyle or PropertyId.BorderTopColor or PropertyId.BorderRightColor
@@ -90,6 +94,7 @@ public static partial class PropertyRegistry
         or PropertyId.BackgroundPositionX or PropertyId.BackgroundPositionY or PropertyId.BackgroundSize
         or PropertyId.BackgroundRepeat or PropertyId.BackgroundAttachment or PropertyId.BackgroundOrigin
         or PropertyId.BackgroundClip or PropertyId.Opacity or PropertyId.Visibility or PropertyId.TextDecoration
+        or PropertyId.ViewTransitionName or PropertyId.FontPalette
         or PropertyId.ColumnRuleWidth or PropertyId.ColumnRuleStyle or PropertyId.ColumnRuleColor
         or PropertyId.ObjectFit or PropertyId.ObjectPosition or PropertyId.Transform or PropertyId.TransformOrigin
         or PropertyId.TransformBox or PropertyId.Translate or PropertyId.Scale or PropertyId.Rotate
@@ -99,6 +104,7 @@ public static partial class PropertyRegistry
         or PropertyId.MaskSize or PropertyId.MaskRepeat or PropertyId.MaskClip or PropertyId.MaskOrigin
         or PropertyId.MaskComposite or PropertyId.MaskMode or PropertyId.WillChange or PropertyId.Isolation
         or PropertyId.ScrollbarColor or PropertyId.AccentColor or PropertyId.CaretColor or PropertyId.ColorScheme
+        or PropertyId.PrintColorAdjust or PropertyId.ForcedColorAdjust
         or PropertyId.OutlineWidth or PropertyId.OutlineStyle or PropertyId.OutlineColor or PropertyId.OutlineOffset
         or PropertyId.Resize or PropertyId.BorderInlineStartStyle or PropertyId.BorderInlineEndStyle
         or PropertyId.BorderBlockStartStyle or PropertyId.BorderBlockEndStyle or PropertyId.BorderInlineStartColor

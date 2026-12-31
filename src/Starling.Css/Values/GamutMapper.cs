@@ -1,7 +1,7 @@
 namespace Starling.Css.Values;
 
 /// <summary>
-/// CSS Color 4 §13.1 — gamut mapping by chroma reduction in Oklch.
+/// CSS Color 4 §14.2 — gamut mapping by chroma reduction in Oklch.
 /// Binary-searches the largest Oklch chroma such that the clipped sRGB result
 /// is within the JND (just-noticeable-difference) in Oklab from the
 /// reduced-chroma target.
@@ -10,8 +10,11 @@ public static class GamutMapper
 {
     private const double JustNoticeableDifference = 0.02;
     private const double Epsilon = 0.0001;
+    // Near a gamut edge, a small change in chroma can move a channel
+    // across the half-byte rounding threshold.
+    private const double ChromaTolerance = 0.000001;
 
-    /// <summary>Map an arbitrary-space color to in-gamut linear sRGB components 0..1.</summary>
+    /// <summary>Map an arbitrary-space color to in-gamut sRGB components 0..1.</summary>
     public static (double R, double G, double B) MapToSrgb(ColorSpace sourceSpace, double c1, double c2, double c3)
     {
         // Skip work if the source is already in sRGB and obviously in gamut.
@@ -29,84 +32,81 @@ public static class GamutMapper
 
         // Convert origin to Oklch for chroma reduction.
         var (oL, oA, oB) = ColorConversion.XyzD65ToOklab(x, y, z);
-        var oC = Math.Sqrt(oA * oA + oB * oB);
-        var oH = Math.Atan2(oB, oA);
-
-        // Lightness rails per spec.
-        if (oL >= 1.0)
+#if STARLING_BLOOD_ENGINE
+        Span<double> channels = stackalloc double[] { oL, oA, oB };
+        if (Starling.Codecs.BloodNative.TryColorMix(channels, 20))
+        {
+            return (channels[0], channels[1], channels[2]);
+        }
+#endif
+        if (oL >= 1 - Epsilon)
         {
             return (1, 1, 1);
         }
-
-        if (oL <= 0.0)
+        if (oL <= Epsilon)
         {
             return (0, 0, 0);
         }
-
-        var min = 0.0;
-        var max = oC;
-        var minInGamut = true;
-        var clipped = ClipFromOklch(oL, oC, oH);
-
-        while (max - min > Epsilon)
+        double chroma = double.Hypot(oA, oB);
+        if (!double.IsFinite(chroma) || !double.IsFinite(oL))
         {
-            var chroma = (min + max) / 2.0;
-            var current = FromOklch(oL, chroma, oH);
-            if (minInGamut && InUnitRange(current.R, current.G, current.B))
-            {
-                min = chroma;
-                continue;
-            }
-            clipped = (
-                Math.Clamp(current.R, 0, 1),
-                Math.Clamp(current.G, 0, 1),
-                Math.Clamp(current.B, 0, 1));
-            var e = DeltaEOk(clipped, oL, chroma, oH);
-            if (e < JustNoticeableDifference)
-            {
-                if (JustNoticeableDifference - e < Epsilon)
-                {
-                    return clipped;
-                }
+            return (Math.Clamp(r, 0, 1), Math.Clamp(g, 0, 1), Math.Clamp(b, 0, 1));
+        }
 
-                minInGamut = false;
-                min = chroma;
+        // CSS Color 4 §14.2.2. Scale the a,b vector at fixed hue. Work
+        // in linear sRGB until the final transfer to the output channels.
+        double minimum = 0;
+        double maximum = chroma;
+        double sample = chroma;
+        bool inside = true;
+        bool initial = true;
+        (double R, double G, double B) clipped = default;
+        while (initial || maximum - minimum > ChromaTolerance)
+        {
+            double ratio = initial ? 1 : sample / chroma;
+            double a = oA * ratio;
+            double bChannel = oB * ratio;
+            var (sx, sy, sz) = ColorConversion.OklabToXyzD65(oL, a, bChannel);
+            var (lr, lg, lb) = ColorConversion.XyzD65ToLinearSrgb(sx, sy, sz);
+            bool inGamut = lr is >= 0 and <= 1 && lg is >= 0 and <= 1 && lb is >= 0 and <= 1;
+            if (!initial && inside && inGamut)
+            {
+                minimum = sample;
             }
             else
             {
-                max = chroma;
+                clipped = (Math.Clamp(lr, 0, 1), Math.Clamp(lg, 0, 1), Math.Clamp(lb, 0, 1));
+                if (inGamut)
+                {
+                    break;
+                }
+                var (xc, yc, zc) = ColorConversion.LinearSrgbToXyzD65(clipped.R, clipped.G, clipped.B);
+                var (lc, ac, bc) = ColorConversion.XyzD65ToOklab(xc, yc, zc);
+                double dl = lc - oL;
+                double da = ac - a;
+                double db = bc - bChannel;
+                double difference = Math.Sqrt(dl * dl + da * da + db * db);
+                if (difference < JustNoticeableDifference)
+                {
+                    if (initial || JustNoticeableDifference - difference < ChromaTolerance)
+                    {
+                        break;
+                    }
+                    minimum = sample;
+                    inside = false;
+                }
+                else
+                {
+                    maximum = sample;
+                }
             }
+            initial = false;
+            sample = minimum + (maximum - minimum) / 2;
         }
-        return clipped;
-    }
 
-    private static (double R, double G, double B) FromOklch(double L, double C, double hRad)
-    {
-        var a = C * Math.Cos(hRad);
-        var b = C * Math.Sin(hRad);
-        var (x, y, z) = ColorConversion.OklabToXyzD65(L, a, b);
-        return ColorConversion.XyzD65ToSrgb(x, y, z);
-    }
-
-    private static (double R, double G, double B) ClipFromOklch(double L, double C, double hRad)
-    {
-        var (r, g, b) = FromOklch(L, C, hRad);
-        return (Math.Clamp(r, 0, 1), Math.Clamp(g, 0, 1), Math.Clamp(b, 0, 1));
-    }
-
-    private static double DeltaEOk((double R, double G, double B) clipped, double targetL, double targetC, double targetH)
-    {
-        var (xc, yc, zc) = ColorConversion.LinearSrgbToXyzD65(
-            ColorConversion.SrgbToLinear(clipped.R),
-            ColorConversion.SrgbToLinear(clipped.G),
-            ColorConversion.SrgbToLinear(clipped.B));
-        var (lc, ac, bc) = ColorConversion.XyzD65ToOklab(xc, yc, zc);
-        var ta = targetC * Math.Cos(targetH);
-        var tb = targetC * Math.Sin(targetH);
-        var dL = lc - targetL;
-        var dA = ac - ta;
-        var dB = bc - tb;
-        return Math.Sqrt(dL * dL + dA * dA + dB * dB);
+        return (ColorConversion.LinearToSrgb(clipped.R),
+            ColorConversion.LinearToSrgb(clipped.G),
+            ColorConversion.LinearToSrgb(clipped.B));
     }
 
     private static bool InUnitRange(double a, double b, double c)

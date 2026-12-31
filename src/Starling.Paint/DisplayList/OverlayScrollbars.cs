@@ -52,13 +52,17 @@ public sealed record ScrollbarStyle
 
     // Fainter than the thumb, so a thumb over it stays visible.
     private static readonly CssColor s_defaultTrack = new(128, 128, 128, 48);
+    private static readonly CssColor s_darkThumb = new(218, 218, 218, 180);
+    private static readonly CssColor s_darkTrack = new(218, 218, 218, 48);
+    private readonly bool _dark;
 
-    private ScrollbarStyle(ScrollbarThickness thickness, ScrollbarColor color, ScrollbarAxes axes, ScrollbarSide verticalSide)
+    private ScrollbarStyle(ScrollbarThickness thickness, ScrollbarColor color, ScrollbarAxes axes, ScrollbarSide verticalSide, bool dark)
     {
         Thickness = thickness;
         Color = color;
         Axes = axes;
         VerticalSide = verticalSide;
+        _dark = dark;
     }
 
     public ScrollbarThickness Thickness { get; }
@@ -72,7 +76,7 @@ public sealed record ScrollbarStyle
     /// <summary>The thumb and track thickness in CSS px.</summary>
     public double ThicknessPx => Thickness is ScrollbarThickness.Thin ? ThinThickness : AutoThickness;
 
-    public CssColor ThumbColor => Color is ScrollbarColor.Custom custom ? custom.Thumb : s_defaultThumb;
+    public CssColor ThumbColor => Color is ScrollbarColor.Custom custom ? custom.Thumb : _dark ? s_darkThumb : s_defaultThumb;
 
     /// <summary>Whether the track of the horizontal bar paints, when that bar shows.</summary>
     public bool PaintsHorizontalTrack => TrackColor(Axes.Horizontal) is not null;
@@ -113,7 +117,7 @@ public sealed record ScrollbarStyle
     internal CssColor? TrackColor(ScrollbarVisibility visibility) => Color switch
     {
         ScrollbarColor.Custom custom => custom.Track,
-        _ when visibility is ScrollbarVisibility.Always => s_defaultTrack,
+        _ when visibility is ScrollbarVisibility.Always => _dark ? s_darkTrack : s_defaultTrack,
         _ => null,
     };
 
@@ -154,7 +158,7 @@ public sealed record ScrollbarStyle
             color = new ScrollbarColor.Custom(thumb, track);
         }
 
-        return new ScrollbarStyle(thickness, color, axes, verticalSide);
+        return new ScrollbarStyle(thickness, color, axes, verticalSide, style.UsesDarkColorScheme);
     }
 
     private static CssColor? ColorOf(ComputedStyle style, CssValue value) => value switch

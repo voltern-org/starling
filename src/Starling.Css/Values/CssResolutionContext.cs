@@ -29,6 +29,7 @@ public sealed record CssResolutionContext(
 {
     internal double? SizePx { get; init; }
     internal bool DarkColorScheme { get; init; }
+    internal bool PagePrefersDark { get; init; }
     internal double FontSizeScale { get; init; } = 1;
     internal FontMetrics? UnadjustedMetrics { get; init; }
     internal double MetricSizePx { get; init; }

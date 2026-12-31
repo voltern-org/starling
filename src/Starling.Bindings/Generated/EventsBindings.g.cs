@@ -59,6 +59,8 @@ internal static partial class EventsBindings
             JsValue.Number(IdlMarshal.Receiver<AnimationEvent>(realm, thisValue, "AnimationEvent", "elapsedTime").ElapsedTime));
         IdlInterfaces.Getter(realm, prototype, "pseudoElement", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<AnimationEvent>(realm, thisValue, "AnimationEvent", "pseudoElement").PseudoElement));
+        IdlInterfaces.Getter(realm, prototype, "animation", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<AnimationEvent>(realm, thisValue, "AnimationEvent", "animation").Animation));
     }
 
     private static void InstallTransitionEvent(JsRealm realm)
@@ -70,6 +72,8 @@ internal static partial class EventsBindings
             JsValue.Number(IdlMarshal.Receiver<TransitionEvent>(realm, thisValue, "TransitionEvent", "elapsedTime").ElapsedTime));
         IdlInterfaces.Getter(realm, prototype, "pseudoElement", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<TransitionEvent>(realm, thisValue, "TransitionEvent", "pseudoElement").PseudoElement));
+        IdlInterfaces.Getter(realm, prototype, "animation", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<TransitionEvent>(realm, thisValue, "TransitionEvent", "animation").Animation));
     }
 
     private static void InstallUIEvent(JsRealm realm)

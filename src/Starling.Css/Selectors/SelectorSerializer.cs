@@ -350,6 +350,18 @@ public static class SelectorSerializer
             return ident;
         }
 
+#if STARLING_BLOOD_ENGINE
+        // At most four UTF-16 units per character (backslash, two hex
+        // digits and a space). Keep long names on the growing buffer.
+        if (ident.Length <= 128)
+        {
+            Span<char> escaped = stackalloc char[4 * ident.Length];
+            if (Starling.Codecs.BloodNative.SerializeIdent(ident, escaped) is { } length)
+            {
+                return new string(escaped[..length]);
+            }
+        }
+#endif
         var sb = new StringBuilder(ident.Length + 2);
         AppendIdent(sb, ident);
         return sb.ToString();

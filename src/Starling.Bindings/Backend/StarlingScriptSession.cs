@@ -78,6 +78,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     // The last frame time a frame window ran its animation frame callbacks at.
     private long _lastFrameMs = -1;
     private bool _renderedFrame;
+    private (int Sheets, int HostLayout) _reportedMediaInputs;
 
     // Live-phase clock tracking on a stepped clock. The host drives PumpFrame with a
     // cumulative "ms since it began driving" stopwatch; the loop's clock moves by the
@@ -198,6 +199,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // WebEventLoop clock; PumpOnce and PumpFrame advance it.
         TimersBinding.Install(_runtime, _loop, "Window");
         AnimationFrameBinding.Install(_runtime, _loop);
+        _loop.EvaluateMediaQueries = EvaluateMediaQueries;
         _animationClock = WebAnimationsBinding.AttachFrameClock(_runtime, _document, _loop);
         _loop.Paint = now =>
         {
@@ -1274,9 +1276,26 @@ internal sealed class StarlingScriptSession : IScriptSession
         || Observers.ResizeObserverBinding.HasUnreported(_runtime)
         || _frames.Exists(static frame => frame.HasOtherWork);
 
+    // Page metadata and the frame element's size or color scheme change
+    // media queries without a window resize. A listener can itself edit
+    // metadata, so record these inputs before dispatching its event.
+    private (int Sheets, int HostLayout) MediaInputs
+        => (_document.StyleSheetVersion, _parent?._document.LayoutInvalidationVersion ?? 0);
+
+    private bool MediaQueriesPending => _reportedMediaInputs != MediaInputs && WindowBinding.HasMediaQueries(_runtime);
+
+    private void EvaluateMediaQueries()
+    {
+        if (MediaQueriesPending)
+        {
+            _reportedMediaInputs = MediaInputs;
+            _runtime.WithActiveVm(() => WindowBinding.ReportMediaQueryChanges(_runtime));
+        }
+    }
+
     // A pending idle callback is clock work: a frame runs it.
     private bool HasClockWork =>
-        _loop.PendingTimerCount > 0 || _loop.PendingAnimationFrameCount > 0 || _loop.PendingIdleCallbackCount > 0
+        _loop.PendingTimerCount > 0 || _loop.PendingAnimationFrameCount > 0 || _loop.PendingIdleCallbackCount > 0 || MediaQueriesPending
         || _frames.Exists(static frame => frame.HasClockWork);
 
     public long ClockMilliseconds => _loop.NowMilliseconds;
@@ -1345,7 +1364,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         switch (_clock)
         {
             case LoopClock.Stepped:
-                var frameDue = now > _lastFrameMs && (_loop.PendingAnimationFrameCount > 0 || _loop.PendingIdleCallbackCount > 0);
+                var frameDue = now > _lastFrameMs && (_loop.PendingAnimationFrameCount > 0 || _loop.PendingIdleCallbackCount > 0 || MediaQueriesPending);
                 if (timerDue || frameDue)
                 {
                     RunFrameAt(now);

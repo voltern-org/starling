@@ -8,6 +8,7 @@
     <InternalsVisibleTo Include="Starling.Paint" />
     <InternalsVisibleTo Include="Starling.Engine" />
     <InternalsVisibleTo Include="Starling.Layout.Tests" />
+    <EmbeddedResource Include="Inline/hyph-en-us.tex" LogicalName="Starling.Layout.hyph-en-us.tex" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />

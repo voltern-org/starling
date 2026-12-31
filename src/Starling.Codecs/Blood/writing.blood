@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Writing Modes 4 §7.3. A block container in an orthogonal flow
+// shrink-fits its inline dimension. The viewport caps the available
+// space, but does not cap the minimum unbreakable contribution.
+@export("starling_writing_metrics_f64")
+pub fn writing_metrics(mut values: [f64], operation: i32) -> i32 {
+    if operation == 0 && values.len() == 5 {
+        let minimum = values[0]
+        let maximum = values[1]
+        let available = values[2]
+        let viewport = values[3]
+        let edges = values[4]
+        if !(minimum >= 0.0 && maximum >= minimum && available >= 0.0 && viewport >= 0.0) {
+            return 0
+        }
+        let constraint = std.f64.min(available, viewport) - edges
+        values[0] = std.f64.min(maximum, std.f64.max(minimum, constraint))
+        return 1
+    }
+    0
+}

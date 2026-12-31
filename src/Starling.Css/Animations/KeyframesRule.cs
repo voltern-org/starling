@@ -9,7 +9,10 @@ namespace Starling.Css.Animations;
 /// </summary>
 public sealed record KeyframesRule(
     string Name,
-    IReadOnlyList<Keyframe> Frames);
+    IReadOnlyList<Keyframe> Frames)
+{
+    internal Starling.Dom.ShadowRoot? Scope { get; init; }
+}
 
 /// <summary>
 /// A single keyframe — an offset in [0,1] and the declarations applied at

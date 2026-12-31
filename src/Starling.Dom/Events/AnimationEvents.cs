@@ -7,6 +7,8 @@ public class AnimationEvent : Event
 {
     public AnimationEvent(string type, EventInit init = default) : base(type, init) { }
     public string AnimationName { get; init; } = string.Empty;
+    /// <summary>The originating CSS animation, or null for an event created without one.</summary>
+    public object? Animation { get; internal init; }
     public double ElapsedTime { get; init; }
     public string PseudoElement { get; init; } = string.Empty;
 }
@@ -18,6 +20,8 @@ public class TransitionEvent : Event
 {
     public TransitionEvent(string type, EventInit init = default) : base(type, init) { }
     public string PropertyName { get; init; } = string.Empty;
+    /// <summary>The originating CSS transition, or null for an event created without one.</summary>
+    public object? Animation { get; internal init; }
     public double ElapsedTime { get; init; }
     public string PseudoElement { get; init; } = string.Empty;
 }

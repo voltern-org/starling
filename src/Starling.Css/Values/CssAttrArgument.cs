@@ -31,6 +31,10 @@ internal readonly record struct CssAttrArgument(string? Prefix, string Name, str
                             return false;
                         }
                     }
+                    if (fn.Name.Equals("ident", StringComparison.OrdinalIgnoreCase) && IdentifierArgument(fn.Values) is null)
+                    {
+                        return false;
+                    }
                     if (!ValidReferences(fn.Values))
                     {
                         return false;
@@ -41,6 +45,35 @@ internal readonly record struct CssAttrArgument(string? Prefix, string Name, str
             }
         }
         return true;
+    }
+
+    // CSS Values 5 §8.8. One nonempty <declaration-value> is required.
+    // A single pair of argument braces protects commas from the outer function.
+    internal static IReadOnlyList<CssComponentValue>? IdentifierArgument(IReadOnlyList<CssComponentValue> input)
+    {
+        var values = new ComponentValues(input);
+        if (values.ArgumentCount() != 1 || !ValidArgument(values, allowEmpty: false))
+        {
+            return null;
+        }
+        for (var i = 0; i < values.Length; i++)
+        {
+            if (values[i] is CssSimpleBlock { StartToken: CssTokenType.LeftBrace } block)
+            {
+                input = block.Values;
+                break;
+            }
+        }
+        var any = false;
+        for (var i = 0; i < input.Count; i++)
+        {
+            if (input[i] is CssTokenValue { Token: { Type: CssTokenType.Semicolon } or { Type: CssTokenType.Delim, Delimiter: '!' } })
+            {
+                return null;
+            }
+            any |= input[i] is not CssTokenValue { Token.Type: CssTokenType.Whitespace };
+        }
+        return any ? input : null;
     }
 
     private static bool ValidArgument(ComponentValues values, bool allowEmpty)

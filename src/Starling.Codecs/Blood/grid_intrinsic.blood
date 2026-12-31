@@ -1,0 +1,360 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Grid 2 §12.4–5. Nine fields per track: sizing functions (min, max),
+// arguments, base size, growth limit (-1 if unbounded), planned increase,
+// per-item increase, infinitely-growable flag. Kinds match GridLayout.SizeKind.
+const GI_TRACK: u64 = 9
+const GI_ITEM: u64 = 7
+const GI_FIXED: f64 = 0.0
+const GI_FLEX: f64 = 1.0
+const GI_AUTO: f64 = 2.0
+const GI_MIN: f64 = 3.0
+const GI_MAX: f64 = 4.0
+const GI_FIT: f64 = 5.0
+const GI_COLLAPSED: f64 = 6.0
+
+fn gi_size(tracks: [f64], t: u64, phase: i32) -> f64 {
+    if phase >= 4 && tracks[t + 5] >= 0.0 {
+        return tracks[t + 5]
+    }
+    tracks[t + 4]
+}
+
+fn gi_affected(tracks: [f64], t: u64, phase: i32, flexible: bool) -> bool {
+    let lo = tracks[t]
+    let hi = tracks[t + 1]
+    if (hi == GI_FLEX) != flexible || hi == GI_COLLAPSED { return false }
+    if phase == 0 { return lo != GI_FIXED }
+    if phase == 1 { return lo == GI_MIN || lo == GI_MAX }
+    if phase == 2 { return lo == GI_AUTO || lo == GI_MAX }
+    if phase == 3 { return lo == GI_MAX }
+    if phase == 4 { return hi >= GI_AUTO }
+    hi == GI_AUTO || hi == GI_MAX || hi == GI_FIT
+}
+
+// Available increase in the current distribution round. Rounds 0 and
+// 1 honor the growth limits of affected and other tracks, respectively.
+// Round 2 favors matching intrinsic maxima beyond their growth limits.
+// Round 3 can grow any affected base if all preferred tracks froze.
+fn gi_room(tracks: [f64], t: u64, phase: i32, flexible: bool, round: i32, space: f64) -> f64 {
+    let affected = gi_affected(tracks, t, phase, flexible)
+    if (round == 1) == affected { return 0.0 }
+    let hi = tracks[t + 1]
+    let at = gi_size(tracks, t, phase) + tracks[t + 7]
+    if round < 2 {
+        let limit = tracks[t + 5]
+        let room = space
+        if limit >= 0.0 && (phase < 4 || tracks[t + 8] == 0.0) {
+            room = std.f64.min(room, limit - at)
+        }
+        if hi == GI_FIT {
+            room = std.f64.min(room, tracks[t + 3] - at)
+        }
+        return room
+    }
+    if round == 2 {
+        if hi < GI_AUTO || ((phase == 2 || phase == 3) && hi == GI_MIN) {
+            return 0.0
+        }
+        if hi == GI_FIT {
+            return tracks[t + 3] - at
+        }
+    }
+    space
+}
+
+fn gi_fill(mut tracks: [f64], start: u64, end: u64, phase: i32, flexible: bool, round: i32, extra: f64) -> f64 {
+    let space = extra
+    let size = (end - start) / GI_TRACK
+    // Each iteration either exhausts the request or reaches a limit.
+    for _ in 0u64..size {
+        if space <= 0.0 { break }
+        let count = 0.0f64
+        let factors = 0.0f64
+        let t = start
+        while t < end {
+            if gi_room(tracks, t, phase, flexible, round, space) > 0.0 {
+                count += 1.0
+                if flexible { factors += tracks[t + 3] }
+            }
+            t += GI_TRACK
+        }
+        if count == 0.0 { break }
+        let residual = std.f64.max(0.0, 1.0 - factors) / count
+        let assigned = 0.0f64
+        let froze = false
+        t = start
+        while t < end {
+            let room = gi_room(tracks, t, phase, flexible, round, space)
+            if room > 0.0 {
+                let share = residual
+                if flexible { share += tracks[t + 3] / std.f64.max(1.0, factors) }
+                let requested = space * share
+                let amount = std.f64.min(room, requested)
+                tracks[t + 7] += amount
+                assigned += amount
+                froze = froze || amount < requested
+            }
+            t += GI_TRACK
+        }
+        if !froze { return 0.0 }
+        if assigned <= 0.0 { break }
+        space -= assigned
+    }
+    space
+}
+
+// Item fields: first/last candidate, span, minimum, min-content,
+// max-content, minimum without the automatic content-based floor.
+fn gi_accommodate(mut tracks: [f64], items: [f64], i: u64, start: u64, span: u64,
+    gap: f64, constraint: i32, phase: i32, flexible: bool) {
+    let end = start + span * GI_TRACK
+    let occupied = gap * (span - 1).to_f64()
+    let limited = occupied
+    let fixed = true
+    let has_flex = false
+    let has_auto = false
+    let affected = false
+    let t = start
+    while t < end {
+        let hi = tracks[t + 1]
+        if hi == GI_COLLAPSED { return }
+        has_flex = has_flex || hi == GI_FLEX
+        has_auto = has_auto || tracks[t] == GI_AUTO
+        fixed = fixed && (hi == GI_FIXED || hi == GI_FIT)
+        limited += tracks[t + 3]
+        occupied += gi_size(tracks, t, phase)
+        affected = affected || gi_affected(tracks, t, phase, flexible)
+        tracks[t + 7] = 0.0
+        t += GI_TRACK
+    }
+    if !affected || has_flex != flexible { return }
+    let minimum = if has_auto && (!has_flex || span == 1) { items[i + 3] } else { items[i + 6] }
+    let contribution = if phase == 1 || phase == 4 { items[i + 4] } else { items[i + 5] }
+    if phase == 0 || phase == 2 {
+        if phase == 0 {
+            contribution = if constraint == 0 { minimum } else { items[i + 4] }
+        }
+        if fixed { contribution = std.f64.min(contribution, limited) }
+        contribution = std.f64.max(minimum, contribution)
+    }
+
+    let space = contribution - occupied
+    let round = 0i32
+    while space > 0.0 && round < 4 {
+        if !(round == 1 && flexible) && !(round == 3 && phase >= 4) {
+            space = gi_fill(mut tracks, start, end, phase, flexible, round, space)
+        }
+        round += 1
+    }
+    t = start
+    while t < end {
+        if tracks[t + 7] > 0.0 || gi_affected(tracks, t, phase, flexible) {
+            tracks[t + 6] = std.f64.max(tracks[t + 6], tracks[t + 7])
+        }
+        t += GI_TRACK
+    }
+}
+
+fn gi_group(mut tracks: [f64], items: [f64], begin: u64, end: u64, gap: f64, constraint: i32, flexible: bool) {
+    let phase = 0i32
+    while phase < 6 {
+        if phase == 2 && constraint != 2 {
+            phase += 1
+            continue
+        }
+        if flexible && phase >= 4 { break }
+        let i = begin
+        while i < end {
+            let first = items[i].to_u64()
+            let last = items[i + 1].to_u64() + 1
+            let span = items[i + 2].to_u64()
+            for pos in first..last {
+                gi_accommodate(mut tracks, items, i, pos * GI_TRACK, span, gap, constraint, phase, flexible)
+            }
+            i += GI_ITEM
+        }
+        // Publish one maximum incurred increase for each track only after
+        // every item in this span group has seen the same input sizes.
+        let t = 0u64
+        while t < tracks.len() {
+            let inc = tracks[t + 6]
+            if inc >= 0.0 {
+                if phase < 4 {
+                    tracks[t + 4] += inc
+                } else {
+                    if tracks[t + 5] < 0.0 && phase == 4 { tracks[t + 8] = 1.0 }
+                    tracks[t + 5] = gi_size(tracks, t, phase) + inc
+                }
+                tracks[t + 6] = -1.0
+            }
+            if phase == 3 && tracks[t + 5] >= 0.0 {
+                tracks[t + 5] = std.f64.max(tracks[t + 5], tracks[t + 4])
+            }
+            if phase == 5 { tracks[t + 8] = 0.0 }
+            t += GI_TRACK
+        }
+        phase += 1
+    }
+}
+
+// A non-spanning item sets one base and one limit directly (§12.5.2).
+fn gi_single(mut tracks: [f64], items: [f64], i: u64, constraint: i32) {
+    let first = items[i].to_u64()
+    let last = items[i + 1].to_u64() + 1
+    for pos in first..last {
+        let t = pos * GI_TRACK
+        let lo = tracks[t]
+        let hi = tracks[t + 1]
+        if hi == GI_FLEX || hi == GI_COLLAPSED { continue }
+        let basis = tracks[t + 4]
+        if lo == GI_AUTO {
+            let minimum = items[i + 3]
+            if constraint != 0 {
+                let limited = items[i + 4]
+                if hi == GI_FIXED || hi == GI_FIT { limited = std.f64.min(limited, tracks[t + 3]) }
+                minimum = std.f64.max(minimum, limited)
+            }
+            basis = std.f64.max(basis, minimum)
+        } else if lo == GI_MIN {
+            basis = std.f64.max(basis, items[i + 4])
+        } else if lo == GI_MAX {
+            basis = std.f64.max(basis, items[i + 5])
+        }
+        let limit = tracks[t + 5]
+        if hi != GI_FIXED {
+            let target = if hi == GI_MIN { items[i + 4] } else { items[i + 5] }
+            if hi == GI_FIT { target = std.f64.min(target, tracks[t + 3]) }
+            limit = std.f64.max(limit, target)
+        }
+        tracks[t + 4] = basis
+        tracks[t + 5] = std.f64.max(limit, basis)
+    }
+}
+
+// CSS Grid 2 §12.7.1. Each restart lowers the hypothetical fraction and
+// freezes at least one additional track. The previous fraction therefore
+// identifies the frozen tracks without mutating per-track state.
+fn gi_item_fraction(tracks: [f64], start: u64, span: u64, space: f64, floor: f64) -> f64 {
+    let end = start + span * GI_TRACK
+    let upper = -1.0f64
+    for _ in 0u64..span {
+        let leftover = space
+        let factors = 0.0f64
+        let required = 0.0f64
+        let t = start
+        while t < end {
+            let hi = tracks[t + 1]
+            if hi == GI_COLLAPSED { return floor }
+            if hi != GI_FLEX {
+                leftover -= tracks[t + 5]
+            } else {
+                let factor = tracks[t + 3]
+                let basis = tracks[t + 4]
+                if factor == 0.0 || (upper >= 0.0 && basis / factor > upper) {
+                    leftover -= basis
+                } else {
+                    factors += factor
+                    required = std.f64.max(required, basis / factor)
+                }
+            }
+            t += GI_TRACK
+        }
+        if factors == 0.0 { return floor }
+        upper = leftover / std.f64.max(1.0, factors)
+        if upper <= floor { return floor }
+        if upper >= required { return upper }
+    }
+    floor
+}
+
+fn gi_fraction(tracks: [f64], items: [f64], gap: f64) -> f64 {
+    let fraction = 0.0f64
+    let t = 0u64
+    while t < tracks.len() {
+        if tracks[t + 1] == GI_FLEX {
+            fraction = std.f64.max(fraction, tracks[t + 4] / std.f64.max(1.0, tracks[t + 3]))
+        }
+        t += GI_TRACK
+    }
+    let i = 0u64
+    while i < items.len() {
+        let first = items[i].to_u64()
+        let last = items[i + 1].to_u64() + 1
+        let span = items[i + 2].to_u64()
+        let space = items[i + 5] - gap * (items[i + 2] - 1.0)
+        for pos in first..last {
+            fraction = gi_item_fraction(tracks, pos * GI_TRACK, span, space, fraction)
+        }
+        i += GI_ITEM
+    }
+    fraction
+}
+
+@export("starling_grid_intrinsic_f64")
+pub fn grid_intrinsic(mut tracks: [f64], items: [f64], gap: f64, constraint: i32) -> i32 {
+    if tracks.len() == 0 || tracks.len() % GI_TRACK != 0 || items.len() == 0 || items.len() % GI_ITEM != 0
+        || !std.f64.is_finite(gap) || gap < 0.0 || constraint < 0 || constraint > 2 {
+        return 0
+    }
+    let count = tracks.len() / GI_TRACK
+    let flexible = false
+    let t = 0u64
+    while t < tracks.len() {
+        let lo = tracks[t]
+        let hi = tracks[t + 1]
+        if !std.f64.is_finite(lo) || !std.f64.is_finite(hi) || lo < 0.0 || hi < 0.0
+            || lo > GI_COLLAPSED || hi > GI_COLLAPSED || std.f64.floor(lo) != lo || std.f64.floor(hi) != hi
+            || !std.f64.is_finite(tracks[t + 2]) || !std.f64.is_finite(tracks[t + 3]) {
+            return 0
+        }
+        flexible = flexible || hi == GI_FLEX
+        let basis = if lo == GI_FIXED { tracks[t + 2] } else { 0.0 }
+        tracks[t + 4] = basis
+        tracks[t + 5] = if hi == GI_FIXED { std.f64.max(basis, tracks[t + 3]) } else { -1.0 }
+        tracks[t + 6] = -1.0
+        tracks[t + 7] = 0.0
+        tracks[t + 8] = 0.0
+        t += GI_TRACK
+    }
+    let i = 0u64
+    let previous = 1.0f64
+    while i < items.len() {
+        let first = items[i]
+        let last = items[i + 1]
+        let span = items[i + 2]
+        if !std.f64.is_finite(first) || !std.f64.is_finite(last) || !std.f64.is_finite(span)
+            || first != std.f64.floor(first) || last != std.f64.floor(last) || span != std.f64.floor(span)
+            || first < 0.0 || last < first || span < previous || last + span > count.to_f64()
+            || !std.f64.is_finite(items[i + 3]) || !std.f64.is_finite(items[i + 4])
+            || !std.f64.is_finite(items[i + 5]) || !std.f64.is_finite(items[i + 6]) {
+            return 0
+        }
+        previous = span
+        i += GI_ITEM
+    }
+    i = 0
+    while i < items.len() && items[i + 2] == 1.0 {
+        gi_single(mut tracks, items, i, constraint)
+        i += GI_ITEM
+    }
+    while i < items.len() {
+        let begin = i
+        let span = items[i + 2]
+        while i < items.len() && items[i + 2] == span { i += GI_ITEM }
+        gi_group(mut tracks, items, begin, i, gap, constraint, false)
+    }
+    if flexible { gi_group(mut tracks, items, 0, items.len(), gap, constraint, true) }
+    t = 0
+    while t < tracks.len() {
+        tracks[t + 5] = std.f64.max(tracks[t + 4], tracks[t + 5])
+        t += GI_TRACK
+    }
+    // The first planned increase is dead after the last group. Return
+    // the grid's indefinite flex fraction in its place.
+    if flexible && constraint == 2 {
+        tracks[6] = gi_fraction(tracks, items, gap)
+    }
+    1
+}

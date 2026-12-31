@@ -60,6 +60,10 @@ public sealed record CssDeclaration(
     IReadOnlyList<CssComponentValue> Value,
     bool Important = false)
 {
+    /// <summary>After a CSSOM edit removes one pending longhand, the
+    /// remaining longhands still parse their shared shorthand at computation.</summary>
+    internal string? PendingShorthand { get; init; }
+
     /// <summary>The base for URLs when the declaration was parsed. An
     /// edited inline style can have declarations with different bases.</summary>
     internal Starling.Url.Url? BaseUrl { get; init; }

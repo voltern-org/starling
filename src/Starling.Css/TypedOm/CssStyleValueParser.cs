@@ -87,8 +87,8 @@ internal static class CssStyleValueParser
             {
                 case CssTokenValue { Token: { Type: CssTokenType.Ident } token }:
                     // CSS Typed OM 1 § 5.1: a color keyword other than currentcolor is a color, not a keyword.
-                    bool color = ColorProperties.Contains(property) && !token.Value.Equals("currentcolor", StringComparison.OrdinalIgnoreCase)
-                        && !Properties.PropertyRegistry.IsCssWideKeyword(token.Value);
+                    bool color = ColorProperties.Contains(property)
+                        && (NamedColors.TryGet(token.Value, out _) || SystemColors.TryGet(token.Value, out _));
                     return color ? new CssPropertyStyleValue(property, text) : new CssKeywordValue(token.Value);
                 case CssTokenValue or CssFunction when Numeric(items[0]) is { } numeric:
                     return numeric;

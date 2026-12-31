@@ -62,6 +62,7 @@ public static partial class PropertyRegistry
         ["-webkit-order"] = "order",
         ["-webkit-perspective"] = "perspective",
         ["-webkit-perspective-origin"] = "perspective-origin",
+        ["-webkit-print-color-adjust"] = "print-color-adjust",
         ["-webkit-transform-origin"] = "transform-origin",
         ["-webkit-transform-style"] = "transform-style",
         ["-webkit-transform"] = "transform",
@@ -91,6 +92,7 @@ public static partial class PropertyRegistry
         PropertyId.FontStyle,
         PropertyId.FontVariationSettings,
         PropertyId.FontFeatureSettings,
+        PropertyId.FontPalette,
         PropertyId.FontKerning,
         PropertyId.FontOpticalSizing,
         PropertyId.FontSynthesisWeight,
@@ -114,6 +116,11 @@ public static partial class PropertyRegistry
         PropertyId.TextAlignAll,
         PropertyId.TextAlignLast,
         PropertyId.TextJustify,
+        PropertyId.TextAutospace,
+        PropertyId.TextAutospaceSize,
+        PropertyId.TextSpacingTrim,
+        PropertyId.TextSpacing,
+        PropertyId.HangingPunctuation,
         PropertyId.TextDecorationSkip,
         PropertyId.TextDecorationSkipBox,
         PropertyId.TextDecorationSkipSpaces,
@@ -124,11 +131,16 @@ public static partial class PropertyRegistry
         PropertyId.TextEmphasisStyle,
         PropertyId.TextEmphasisColor,
         PropertyId.TextEmphasisPosition,
+        PropertyId.RubyAlign,
+        PropertyId.RubyMerge,
+        PropertyId.RubyPosition,
+        PropertyId.RubyOverhang,
         PropertyId.TextEmphasisSkip,
         PropertyId.TextShadow,
         PropertyId.TextTransform,
         PropertyId.TextIndent,
         PropertyId.TextOrientation,
+        PropertyId.TextCombineUpright,
         PropertyId.WhiteSpace,
         PropertyId.WhiteSpaceCollapse,
         PropertyId.TextWrap,
@@ -152,6 +164,8 @@ public static partial class PropertyRegistry
         PropertyId.CaretColor,
         PropertyId.AccentColor,
         PropertyId.ColorScheme,
+        PropertyId.PrintColorAdjust,
+        PropertyId.ForcedColorAdjust,
         // CSS Scrollbars 1 §2: scrollbar-color is inherited. §3: scrollbar-width is not.
         PropertyId.ScrollbarColor,
         // CSS Lists 3 §2: list-style-* are inherited so a marker type set on
@@ -240,6 +254,13 @@ public static partial class PropertyRegistry
     public static bool AffectsLayout(PropertyId id) => ChangeOf(id) is PropertyChange.Layout or PropertyChange.BoxTree;
 
     public static IEnumerable<PropertyDeclaration> Parse(CssDeclaration declaration)
+        => ParseForOrigin(declaration, userAgent: false);
+
+    // CSS View Transitions 2 reserves the -ua- prefix for UA rules.
+    internal static bool ReservedTransitionName(CssValue value)
+        => value is CssKeyword keyword && keyword.Ident.StartsWith("-ua-", StringComparison.OrdinalIgnoreCase);
+
+    internal static IEnumerable<PropertyDeclaration> ParseForOrigin(CssDeclaration declaration, bool userAgent)
     {
         ArgumentNullException.ThrowIfNull(declaration);
         if (declaration.Name.StartsWith("--", StringComparison.Ordinal))
@@ -263,7 +284,11 @@ public static partial class PropertyRegistry
             {
                 yield return new PropertyDeclaration(
                     longhand,
-                    new CssPendingSubstitution(name, declaration.Value, longhand) { BaseUrl = declaration.BaseUrl },
+                    new CssPendingSubstitution(declaration.PendingShorthand ?? name, declaration.Value, longhand)
+                    {
+                        BaseUrl = declaration.BaseUrl,
+                        UserAgent = userAgent,
+                    },
                     declaration.Important);
             }
 
@@ -304,7 +329,18 @@ public static partial class PropertyRegistry
         var values = name == "font-family"
             ? FontFamilyValueParser.Parse(declaration.Value)
             : CssValueParser.ParseComponents(declaration.Value,
-                gridLine: name is "grid-row" or "grid-column" or "grid-area" || GridPlacement.IsLine(name));
+                gridLine: name is "grid-row" or "grid-column" or "grid-area" || GridPlacement.IsLine(name),
+                namedIdentifiers: name is "transition" or "transition-property" or "animation" or "animation-name" or "animation-timeline" or "color-scheme"
+                    or "view-transition-name" or "container-name" or "container",
+                preserveCalculations: name is "animation-range" or "animation-range-start" or "animation-range-end");
+        if (name == "view-transition-name" && !userAgent && values is [var transition] && ReservedTransitionName(transition))
+        {
+            yield break;
+        }
+        if (name == "animation-name" && values.Exists(static value => value is CssString { Value.Length: 0 }))
+        {
+            yield break;
+        }
         foreach (var parsed in Expand(name, values, declaration.Important))
         {
             yield return name == "font" && parsed.Id == PropertyId.FontFamily
@@ -383,7 +419,7 @@ public static partial class PropertyRegistry
             PropertyId.BorderTopStyle or PropertyId.BorderRightStyle or PropertyId.BorderBottomStyle or PropertyId.BorderLeftStyle => new CssKeyword("none"),
             PropertyId.BorderTopColor or PropertyId.BorderRightColor or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor => new CssKeyword("currentColor"),
             PropertyId.BorderTopLeftRadius or PropertyId.BorderTopRightRadius or PropertyId.BorderBottomRightRadius or PropertyId.BorderBottomLeftRadius => CssLength.Zero,
-            PropertyId.Color => CssColor.Black,
+            PropertyId.Color => new CssKeyword("canvastext"),
             PropertyId.BackgroundColor => CssColor.Transparent,
             PropertyId.BackgroundImage => new CssKeyword("none"),
             // CSS Backgrounds 4 §3 — background-position-x/y longhands, initial 0%.
@@ -396,6 +432,7 @@ public static partial class PropertyRegistry
             PropertyId.BackgroundClip => new CssKeyword("border-box"),
             PropertyId.Opacity => new CssNumber(1),
             PropertyId.Visibility => new CssKeyword("visible"),
+            PropertyId.ViewTransitionName => new CssKeyword("none"),
             PropertyId.FontFamily => new CssKeyword("serif"),
             PropertyId.FontSize => new CssLength(16, CssLengthUnit.Px),
             PropertyId.FontStretch => new CssKeyword("normal"),
@@ -410,11 +447,15 @@ public static partial class PropertyRegistry
                 or PropertyId.FontVariantEmoji or PropertyId.FontLanguageOverride => new CssKeyword("normal"),
             // CSS Fonts 4 §6.11 (font-feature-settings) / §9.5 (size-adjust).
             PropertyId.FontFeatureSettings => new CssKeyword("normal"),
+            PropertyId.FontPalette => new CssKeyword("normal"),
             PropertyId.SizeAdjust => new CssPercentage(100),
             PropertyId.FontWeight => new CssNumber(400),
             PropertyId.LineHeight => new CssKeyword("normal"),
             PropertyId.TextAlign or PropertyId.TextAlignAll => new CssKeyword("start"),
             PropertyId.TextAlignLast or PropertyId.TextJustify => new CssKeyword("auto"),
+            PropertyId.TextAutospace or PropertyId.TextSpacingTrim or PropertyId.TextSpacing => new CssKeyword("normal"),
+            PropertyId.TextAutospaceSize => new CssNumber(0.125),
+            PropertyId.HangingPunctuation => new CssKeyword("none"),
             PropertyId.TextDecoration => new CssKeyword("none"),
             PropertyId.TextDecorationLine => new CssKeyword("none"),
             PropertyId.TextDecorationStyle => new CssKeyword("solid"),
@@ -427,6 +468,10 @@ public static partial class PropertyRegistry
             PropertyId.TextEmphasis or PropertyId.TextEmphasisStyle => new CssKeyword("none"),
             PropertyId.TextEmphasisColor => new CssKeyword("currentColor"),
             PropertyId.TextEmphasisPosition => new CssKeyword("auto"),
+            PropertyId.RubyAlign => new CssKeyword("space-around"),
+            PropertyId.RubyMerge => new CssKeyword("separate"),
+            PropertyId.RubyPosition => new CssKeyword("alternate"),
+            PropertyId.RubyOverhang => new CssKeyword("auto"),
             PropertyId.TextEmphasisSkip => new CssValueList([new CssKeyword("spaces"), new CssKeyword("punctuation")]),
             PropertyId.TextUnderlineOffset => new CssKeyword("auto"),
             PropertyId.TextUnderlinePosition => new CssKeyword("auto"),
@@ -450,6 +495,7 @@ public static partial class PropertyRegistry
             PropertyId.Direction => new CssKeyword("ltr"),
             PropertyId.WritingMode => new CssKeyword("horizontal-tb"),
             PropertyId.TextOrientation => new CssKeyword("mixed"),
+            PropertyId.TextCombineUpright => new CssKeyword("none"),
             PropertyId.UnicodeBidi => new CssKeyword("normal"),
             // CSS Inline 3 §3/§4 — vertical-align (initial baseline) + baseline-source.
             PropertyId.VerticalAlign => new CssKeyword("baseline"),
@@ -549,6 +595,8 @@ public static partial class PropertyRegistry
             // Forms / UI
             PropertyId.AccentColor or PropertyId.CaretColor => new CssKeyword("auto"),
             PropertyId.ColorScheme => new CssKeyword("normal"),
+            PropertyId.PrintColorAdjust => new CssKeyword("economy"),
+            PropertyId.ForcedColorAdjust => new CssKeyword("auto"),
             PropertyId.Appearance => new CssKeyword("none"),
             PropertyId.PointerEvents => new CssKeyword("auto"),
             PropertyId.UserSelect => new CssKeyword("auto"),
@@ -583,7 +631,8 @@ public static partial class PropertyRegistry
 
             // Animations
             PropertyId.AnimationName => new CssKeyword("none"),
-            PropertyId.AnimationDuration or PropertyId.AnimationDelay => new CssDimension(0, "s"),
+            PropertyId.AnimationDuration => new CssKeyword("auto"),
+            PropertyId.AnimationDelay => new CssDimension(0, "s"),
             PropertyId.AnimationTimingFunction => new CssKeyword("ease"),
             PropertyId.AnimationIterationCount => new CssNumber(1),
             PropertyId.AnimationDirection => new CssKeyword("normal"),
@@ -716,6 +765,11 @@ public static partial class PropertyRegistry
                     }
                 }
 
+                break;
+            // CSS Color Adjustment 1 §4.1. This shorthand only changes
+            // print hints and leaves forced-color-adjust alone.
+            case "color-adjust":
+                yield return new PropertyDeclaration(PropertyId.PrintColorAdjust, values[0], important);
                 break;
             // CSS Fragmentation 3 §3.1: the page-break properties are legacy
             // shorthands of the break properties, and always stands for page.
@@ -1388,10 +1442,15 @@ public static partial class PropertyRegistry
 
                 break;
 
-            // ---- Text shadow (CSS Text Decoration 3 §5) ----
+            case "ruby-position" when values is [var side, CssKeyword { Name: "alternate" } alternate]:
+                yield return new PropertyDeclaration(PropertyId.RubyPosition, new CssValueList([alternate, side]), important);
+                break;
+            case "ruby-overhang" when values is [CssKeyword { Name: "none" }]:
+                yield return new PropertyDeclaration(PropertyId.RubyOverhang, new CssKeyword("spaces"), important);
+                break;
             case "text-shadow":
                 yield return new PropertyDeclaration(PropertyId.TextShadow,
-                    values is [var wide] && IsCssWideKeyword(wide) ? wide : ParseTextShadow(values), important);
+                    values is [var wide] && IsCssWideKeyword(wide) ? wide : CssShadowShape.SpecifiedTextShadow(values), important);
                 break;
 
             case "text-align" when values is [CssKeyword alignment]:
@@ -1403,6 +1462,24 @@ public static partial class PropertyRegistry
 
             case "text-justify" when values is [CssKeyword { Name: "distribute" }]:
                 yield return new PropertyDeclaration(PropertyId.TextJustify, new CssKeyword("inter-character"), important);
+                break;
+
+            case "text-spacing":
+                var spacing = CssTextSpacing.Expand(values);
+                yield return new PropertyDeclaration(PropertyId.TextSpacingTrim, spacing.Trim, important);
+                yield return new PropertyDeclaration(PropertyId.TextAutospace, spacing.Autospace, important);
+                break;
+
+            case "text-autospace" when values.Count > 1:
+                yield return new PropertyDeclaration(PropertyId.TextAutospace, CssTextSpacing.Expand(values).Autospace, important);
+                break;
+
+            case "hanging-punctuation" when values.Count > 1:
+                yield return new PropertyDeclaration(PropertyId.HangingPunctuation, new CssValueList(values), important);
+                break;
+
+            case "text-combine-upright" when values is [CssKeyword { Name: "digits" }, _]:
+                yield return new PropertyDeclaration(PropertyId.TextCombineUpright, new CssValueList(values), important);
                 break;
 
             // CSS Text 3 §8.1 permits any order but computes the length first.
@@ -1434,15 +1511,15 @@ public static partial class PropertyRegistry
                 break;
 
             // ---- Transition / Animation shorthands ----
-            case "transition":
-                foreach (var item in ExpandTransition(values, important))
+            case "transition" or "animation":
+                foreach (var item in ExpandLayers(values, important, name == "animation"))
                 {
                     yield return item;
                 }
 
                 break;
-            case "animation":
-                foreach (var item in ExpandAnimation(values, important))
+            case "animation-range":
+                foreach (var item in ExpandAnimationRange(values, important))
                 {
                     yield return item;
                 }
@@ -1473,6 +1550,8 @@ public static partial class PropertyRegistry
                         ("inline", "grid-lanes") => "inline-grid-lanes",
                         ("block", "table") => "table",
                         ("inline", "table") => "inline-table",
+                        ("inline", "ruby") => "ruby",
+                        ("block", "ruby") => "block ruby",
                         _ => null,
                     };
                     if (normalized is not null)
@@ -1655,12 +1734,8 @@ public static partial class PropertyRegistry
     private static bool IsCssWideKeyword(CssValue value)
         => value is CssKeyword { Name: "inherit" or "initial" or "unset" or "revert" or "revert-layer" or "revert-rule" };
 
-    private static bool IsBlendModeKeyword(CssValue value) => value is CssKeyword
-    {
-        Name: "normal" or "multiply" or "screen" or "overlay" or "darken" or "lighten" or "color-dodge"
-            or "color-burn" or "hard-light" or "soft-light" or "difference" or "exclusion" or "hue"
-            or "saturation" or "color" or "luminosity",
-    };
+    private static bool IsBlendModeKeyword(CssValue value)
+        => value is CssKeyword keyword && ColorLayerBlend.Parse(keyword.Name) is not null;
 
     // True when the value is a statically-negative length / number / percentage.
     // calc() and keywords are not statically negative, so they pass.
@@ -2424,66 +2499,6 @@ public static partial class PropertyRegistry
         yield return new PropertyDeclaration(PropertyId.TextDecorationColor, color ?? InitialValue(PropertyId.TextDecorationColor), important);
     }
 
-    /// <summary>
-    /// Parse the <c>text-shadow</c> value into a typed <see cref="CssTextShadow"/>
-    /// (CSS Text Decoration 3 §5). Grammar per layer:
-    /// <c>none | [ &lt;color&gt;? &amp;&amp; &lt;length&gt;{2,3} ]#</c>. Layers are
-    /// comma separated; within a layer the optional color may lead or trail the
-    /// two/three lengths (offset-x, offset-y, [blur]). Absolute-unit lengths are
-    /// resolved to px; relative units keep their face value (best-effort, no
-    /// computed-style context is available at parse time). Malformed layers are
-    /// dropped.
-    /// </summary>
-    private static CssTextShadow ParseTextShadow(List<CssValue> values)
-    {
-        if (values.Count == 1 && values[0] is CssKeyword { Name: "none" })
-        {
-            return CssTextShadow.None;
-        }
-
-        var layers = new List<CssTextShadowLayer>();
-        foreach (var layer in SplitTopLevelCommas(values))
-        {
-            CssColor? color = null;
-            var lengths = new List<double>(3);
-            var malformed = false;
-            foreach (var v in layer)
-            {
-                switch (v)
-                {
-                    case CssLength len:
-                        lengths.Add(len.Unit.IsAbsolute() ? len.Unit.AbsoluteToPx(len.Value) : len.Value);
-                        break;
-                    case CssNumber num:
-                        // Tolerate unit-less zero (and other bare numbers) as px.
-                        lengths.Add(num.Value);
-                        break;
-                    case CssColor c:
-                        color = c;
-                        break;
-                    case CssKeyword { Name: "currentColor" or "currentcolor" }:
-                        color = null; // currentColor is the default; the painter substitutes.
-                        break;
-                    default:
-                        malformed = true;
-                        break;
-                }
-            }
-
-            if (malformed || lengths.Count is < 2 or > 3)
-            {
-                continue;
-            }
-
-            var offsetX = lengths[0];
-            var offsetY = lengths[1];
-            var blur = lengths.Count == 3 ? Math.Max(0, lengths[2]) : 0d;
-            layers.Add(new CssTextShadowLayer(offsetX, offsetY, blur, color));
-        }
-
-        return layers.Count == 0 ? CssTextShadow.None : new CssTextShadow(layers);
-    }
-
     private static int IndentOrder(CssValue value) => value switch
     {
         CssKeyword { Name: "hanging" } => 1,
@@ -2625,209 +2640,6 @@ public static partial class PropertyRegistry
             or "lower-roman" or "upper-roman" or "lower-greek"
             or "armenian" or "georgian" or "none";
 
-    private static IEnumerable<PropertyDeclaration> ExpandTransition(List<CssValue> values, bool important)
-    {
-        // One layer per top-level comma. A component a layer omits takes its
-        // initial value, so `transition: 1s` resets transition-property to `all`
-        // (CSS Transitions 1 §2.5).
-        if (values is [var wide] && IsCssWideKeyword(wide))
-        {
-            yield return new PropertyDeclaration(PropertyId.TransitionProperty, wide, important);
-            yield return new PropertyDeclaration(PropertyId.TransitionDuration, wide, important);
-            yield return new PropertyDeclaration(PropertyId.TransitionDelay, wide, important);
-            yield return new PropertyDeclaration(PropertyId.TransitionTimingFunction, wide, important);
-            yield return new PropertyDeclaration(PropertyId.TransitionBehavior, wide, important);
-            yield break;
-        }
-
-        var properties = new List<CssValue>();
-        var durations = new List<CssValue>();
-        var delays = new List<CssValue>();
-        var timings = new List<CssValue>();
-        var behaviors = new List<CssValue>();
-
-        foreach (var layer in SplitTopLevelCommas(values))
-        {
-            CssValue? property = null, duration = null, delay = null, timing = null, behavior = null;
-            foreach (var v in layer)
-            {
-                if (v is CssTime || v is CssDimension { Unit: "s" or "ms" })
-                {
-                    if (duration is null)
-                    {
-                        duration = v;
-                    }
-                    else
-                    {
-                        delay ??= v;
-                    }
-                }
-                else if (v is CssKeyword k && IsTimingFunctionKeyword(k.Name))
-                {
-                    timing ??= v;
-                }
-                else if (v is CssFunctionValue f && IsTimingFunctionName(f.Name))
-                {
-                    timing ??= v;
-                }
-                else if (v is CssKeyword { Name: "normal" or "allow-discrete" } && behavior is null)
-                {
-                    behavior = v;
-                }
-                else if (v is CssKeyword)
-                {
-                    property ??= v;
-                }
-            }
-
-            if (properties.Count > 0)
-            {
-                // The longhand lists retain layer boundaries for CSSOM.
-                var comma = new CssKeyword("");
-                properties.Add(comma);
-                durations.Add(comma);
-                delays.Add(comma);
-                timings.Add(comma);
-                behaviors.Add(comma);
-            }
-
-            properties.Add(property ?? new CssKeyword("all"));
-            durations.Add(duration ?? new CssTime(0, CssTimeUnit.Seconds));
-            delays.Add(delay ?? new CssTime(0, CssTimeUnit.Seconds));
-            timings.Add(timing ?? new CssKeyword("ease"));
-            behaviors.Add(behavior ?? new CssKeyword("normal"));
-        }
-
-        if (properties.Count == 0)
-        {
-            yield break;
-        }
-
-        yield return Emit(PropertyId.TransitionProperty, properties, important);
-        yield return Emit(PropertyId.TransitionDuration, durations, important);
-        yield return Emit(PropertyId.TransitionDelay, delays, important);
-        yield return Emit(PropertyId.TransitionTimingFunction, timings, important);
-        yield return Emit(PropertyId.TransitionBehavior, behaviors, important);
-
-        static PropertyDeclaration Emit(PropertyId id, List<CssValue> layers, bool important)
-            => new(id, layers.Count == 1 ? layers[0] : new CssValueList(layers), important);
-    }
-
-    private static IEnumerable<PropertyDeclaration> ExpandAnimation(List<CssValue> values, bool important)
-    {
-        // Split on top-level commas. The value parser emits empty-name keywords
-        // for separator commas (verified by probe). Each segment is one layer
-        // per CSS Animations 1 §4.1.
-        var layers = SplitTopLevelCommas(values);
-
-        // Collect per-layer values for each Animation* longhand.
-        var names = new List<CssValue>();
-        var durations = new List<CssValue>();
-        var delays = new List<CssValue>();
-        var timings = new List<CssValue>();
-        var iterations = new List<CssValue>();
-        var directions = new List<CssValue>();
-        var fills = new List<CssValue>();
-        var playStates = new List<CssValue>();
-
-        foreach (var layer in layers)
-        {
-            CssValue? name = null;
-            CssValue? duration = null, delay = null, timing = null, iteration = null;
-            CssValue? direction = null, fill = null, playState = null;
-
-            foreach (var v in layer)
-            {
-                if (v is CssTime || v is CssDimension { Unit: "s" or "ms" })
-                {
-                    if (duration is null)
-                    {
-                        duration = v;
-                    }
-                    else
-                    {
-                        delay ??= v;
-                    }
-                }
-                else if (v is CssNumber)
-                {
-                    iteration ??= v;
-                }
-                else if (v is CssKeyword k)
-                {
-                    if (k.Name is "infinite")
-                    {
-                        iteration ??= v;
-                    }
-                    else if (IsTimingFunctionKeyword(k.Name))
-                    {
-                        timing ??= v;
-                    }
-                    else if (k.Name is "normal" or "reverse" or "alternate" or "alternate-reverse")
-                    {
-                        direction ??= v;
-                    }
-                    else if (k.Name is "forwards" or "backwards" or "both")
-                    {
-                        fill ??= v;
-                    }
-                    else if (k.Name is "none")
-                    {
-                        // Ambiguous: name "none" or fill-mode "none". Per spec
-                        // §4.1 the first encountered keyword that fits an
-                        // un-set slot wins; prefer fill-mode if not yet set,
-                        // else name.
-                        if (fill is null)
-                        {
-                            fill = v;
-                        }
-                        else
-                        {
-                            name ??= v;
-                        }
-                    }
-                    else if (k.Name is "running" or "paused")
-                    {
-                        playState ??= v;
-                    }
-                    else
-                    {
-                        name ??= v;
-                    }
-                }
-                else if (v is CssFunctionValue f && IsTimingFunctionName(f.Name))
-                {
-                    timing ??= v;
-                }
-            }
-
-            names.Add(name ?? new CssKeyword("none"));
-            durations.Add(duration ?? new CssTime(0, CssTimeUnit.Seconds));
-            delays.Add(delay ?? new CssTime(0, CssTimeUnit.Seconds));
-            timings.Add(timing ?? new CssKeyword("ease"));
-            iterations.Add(iteration ?? new CssNumber(1));
-            directions.Add(direction ?? new CssKeyword("normal"));
-            fills.Add(fill ?? new CssKeyword("none"));
-            playStates.Add(playState ?? new CssKeyword("running"));
-        }
-
-        if (names.Count == 0)
-        {
-            yield break;
-        }
-
-        yield return Emit(PropertyId.AnimationName, names, important);
-        yield return Emit(PropertyId.AnimationDuration, durations, important);
-        yield return Emit(PropertyId.AnimationDelay, delays, important);
-        yield return Emit(PropertyId.AnimationTimingFunction, timings, important);
-        yield return Emit(PropertyId.AnimationIterationCount, iterations, important);
-        yield return Emit(PropertyId.AnimationDirection, directions, important);
-        yield return Emit(PropertyId.AnimationFillMode, fills, important);
-        yield return Emit(PropertyId.AnimationPlayState, playStates, important);
-
-        static PropertyDeclaration Emit(PropertyId id, List<CssValue> layers, bool important)
-            => new(id, layers.Count == 1 ? layers[0] : new CssValueList(layers), important);
-    }
 
     private static List<List<CssValue>> SplitTopLevelCommas(List<CssValue> values)
     {
@@ -2910,6 +2722,7 @@ public static partial class PropertyRegistry
         ["gap"] = [PropertyId.RowGap, PropertyId.ColumnGap],
         ["grid-gap"] = [PropertyId.RowGap, PropertyId.ColumnGap],
         ["grid-row-gap"] = [PropertyId.RowGap],
+        ["color-adjust"] = [PropertyId.PrintColorAdjust],
         ["page-break-before"] = [PropertyId.BreakBefore],
         ["page-break-after"] = [PropertyId.BreakAfter],
         ["page-break-inside"] = [PropertyId.BreakInside],
@@ -2989,16 +2802,19 @@ public static partial class PropertyRegistry
         ["text-wrap"] = [PropertyId.TextWrapMode, PropertyId.TextWrapStyle],
         ["white-space"] = [PropertyId.WhiteSpaceCollapse, PropertyId.TextWrapMode, PropertyId.WhiteSpaceTrim],
         ["text-align"] = [PropertyId.TextAlignAll, PropertyId.TextAlignLast],
+        ["text-spacing"] = [PropertyId.TextSpacingTrim, PropertyId.TextAutospace],
         ["text-decoration"] = [PropertyId.TextDecorationLine, PropertyId.TextDecorationThickness, PropertyId.TextDecorationStyle, PropertyId.TextDecorationColor],
         ["text-decoration-skip"] = [PropertyId.TextDecorationSkipSelf, PropertyId.TextDecorationSkipBox, PropertyId.TextDecorationSkipSpaces, PropertyId.TextDecorationSkipInk],
         ["text-emphasis"] = [PropertyId.TextEmphasisStyle, PropertyId.TextEmphasisColor],
         ["list-style"] = [PropertyId.ListStyleType, PropertyId.ListStylePosition, PropertyId.ListStyleImage],
         ["transition"] = [PropertyId.TransitionProperty, PropertyId.TransitionDuration, PropertyId.TransitionTimingFunction, PropertyId.TransitionDelay, PropertyId.TransitionBehavior],
+        ["animation-range"] = [PropertyId.AnimationRangeStart, PropertyId.AnimationRangeEnd],
         ["animation"] =
         [
             PropertyId.AnimationName, PropertyId.AnimationDuration, PropertyId.AnimationTimingFunction,
             PropertyId.AnimationDelay, PropertyId.AnimationIterationCount, PropertyId.AnimationDirection,
-            PropertyId.AnimationFillMode, PropertyId.AnimationPlayState,
+            PropertyId.AnimationFillMode, PropertyId.AnimationPlayState, PropertyId.AnimationTimeline,
+            PropertyId.AnimationRangeStart, PropertyId.AnimationRangeEnd,
         ],
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
@@ -3011,7 +2827,7 @@ public static partial class PropertyRegistry
     private static readonly FrozenSet<string> LegacyShorthands =
         new[]
         {
-            "grid-gap", "grid-row-gap", "grid-column-gap", "-webkit-mask",
+            "grid-gap", "grid-row-gap", "grid-column-gap", "-webkit-mask", "color-adjust",
             "page-break-before", "page-break-after", "page-break-inside",
         }.ToFrozenSet(StringComparer.Ordinal);
 
@@ -3071,7 +2887,7 @@ public static partial class PropertyRegistry
     ];
 
     private static bool IsColorLike(CssValue value)
-        => value is CssColor or CssColorMix or CssUnsubstitutedColor or CssKeyword { Name: "currentColor" or "currentcolor" or "transparent" }
+        => value is CssColor or CssColorExpression or CssUnsubstitutedColor or CssKeyword { Name: "currentColor" or "currentcolor" or "transparent" }
             or CssFunctionValue { Name: "rgb" or "rgba" or "hsl" or "hsla" or "hwb" or "lab" or "lch" or "oklab" or "oklch" or "color" or "light-dark" }
             || (value is CssKeyword { Name: var keyword } && SystemColors.TryGet(keyword, out _));
 

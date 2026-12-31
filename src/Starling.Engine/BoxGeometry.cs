@@ -21,8 +21,8 @@ internal readonly record struct LayoutPoint(double X, double Y);
 internal readonly record struct HeldLayoutInputs(int ScriptChangeVersion, double? TimeMs, int ImageVersion, int FontVersion, FrameLayoutInputs Frame = default);
 
 /// <summary>What the held layout of a frame's document read besides the DOM, its images and its fonts: the
-/// frame's content box, which is the layout viewport, and the style sheets that have arrived.</summary>
-internal readonly record struct FrameLayoutInputs(int Width, int Height, int StyleSheetVersion, int LoadedCount);
+/// frame's viewport, its preferred color scheme and the style sheets that have arrived.</summary>
+internal readonly record struct FrameLayoutInputs(int Width, int Height, int StyleSheetVersion, int LoadedCount, bool PrefersDark);
 
 /// <summary>
 /// Maps boxes of the laid-out tree to the coordinate spaces script reads:

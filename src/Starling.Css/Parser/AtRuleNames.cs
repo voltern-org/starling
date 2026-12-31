@@ -8,7 +8,7 @@ internal static class AtRuleNames
     internal static readonly FrozenSet<string> TopLevelBlocks = FrozenSet.ToFrozenSet(
     [
         "media", "supports", "container", "layer", "scope", "starting-style",
-        "keyframes", "-webkit-keyframes", "font-face", "font-feature-values", "property", "counter-style",
+        "keyframes", "-webkit-keyframes", "font-face", "font-feature-values", "font-palette-values", "property", "counter-style",
         "view-transition", "page",
     ], StringComparer.OrdinalIgnoreCase);
 

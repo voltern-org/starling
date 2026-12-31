@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Counter Styles 3 §3.1.6. The descending weights become their
+// repetition counts in place. Zero needs a dedicated zero-weight symbol.
+fn css_additive_symbols(mut slots: [i32], count: u64, magnitude: i64) -> i32 {
+    if count > slots.len() {
+        return -1
+    }
+    let remaining = magnitude
+    let repetitions = 0i64
+    let previous = 2147483648i64
+    let i = 0u64
+    while i < count {
+        let weight = slots[i].to_i64()
+        if weight < 0 || weight >= previous {
+            return -1
+        }
+        previous = weight
+        let copies = 0i64
+        if weight > 0 {
+            copies = remaining / weight
+            remaining %= weight
+        } else if magnitude == 0 {
+            copies = 1
+        }
+        repetitions += copies
+        if repetitions > 4096 {
+            return -1
+        }
+        slots[i] = copies.to_i32()
+        i += 1
+    }
+    if remaining != 0 || repetitions == 0 {
+        return -1
+    }
+    return count.to_i32()
+}
+
+// CSS Counter Styles 3 §7.2. Read pairs of decimal digits from the most
+// significant group. The first nine symbols are units, then tens, then
+// the separators for hundreds and ten thousands.
+fn css_ethiopic_symbols(mut slots: [i32], magnitude: i64) -> i32 {
+    if magnitude == 0 || slots.len() < 30 {
+        return -1
+    }
+    let divisor = 100000000i64
+    let group = 4i32
+    let used = 0u64
+    while divisor > 0 {
+        let pair = (magnitude / divisor % 100).to_i32()
+        let odd = group % 2 == 1
+        if pair > 0 || used > 0 {
+            if pair > 1 || (pair == 1 && (magnitude == 1 || (used > 0 && !odd))) {
+                if pair >= 10 {
+                    slots[used] = 8 + pair / 10
+                    slots[used + 1] = 1
+                    used += 2
+                }
+                if pair % 10 > 0 {
+                    slots[used] = pair % 10 - 1
+                    slots[used + 1] = 1
+                    used += 2
+                }
+            }
+            if group > 0 && (!odd || pair != 0) {
+                slots[used] = 19 - group % 2
+                slots[used + 1] = 1
+                used += 2
+            }
+        }
+        divisor /= 100
+        group -= 1
+    }
+    return used.to_i32()
+}
+
+// CSS Counter Styles 3 §3.1.1–6. System numbers follow CounterSystem,
+// with 7 for Ethiopic and 8 for N'Ko ordinal.
+// Write (symbol index, repetitions) pairs for cyclic through numeric.
+// Additive takes a vector of weights. Return the number of occupied
+// slots, or -1 when the value needs a fallback counter style.
+@export("starling_css_counter_symbols")
+pub fn css_counter_symbols(mut slots: [i32], system: i32, value: i32, count: i32, first: i32) -> i32 {
+    if count < 1 || system < 0 || system == 6 || system > 8 {
+        return -1
+    }
+    let n = count.to_i64()
+    let v = value.to_i64()
+    if system >= 2 && v < 0 {
+        v = -v
+    }
+    if system == 5 {
+        return css_additive_symbols(mut slots, count.to_u64(), v)
+    }
+    if system == 7 {
+        if count != 20 {
+            return -1
+        }
+        return css_ethiopic_symbols(mut slots, v)
+    }
+    let final_digit = v % 10
+    if system == 8 {
+        if count != 12 {
+            return -1
+        }
+        n = 10
+    }
+    if slots.len() < 2 {
+        return -1
+    }
+    if system == 0 {
+        slots[0] = (((v - 1) % n + n) % n).to_i32()
+        slots[1] = 1
+        return 2
+    }
+    if system == 1 {
+        let index = v - first.to_i64()
+        if index < 0 || index >= n {
+            return -1
+        }
+        slots[0] = index.to_i32()
+        slots[1] = 1
+        return 2
+    }
+    if system == 2 {
+        if v < 1 || (v - 1) / n >= 4096 {
+            return -1
+        }
+        slots[0] = ((v - 1) % n).to_i32()
+        slots[1] = ((v - 1) / n + 1).to_i32()
+        return 2
+    }
+    if count < 2 || (system == 3 && v == 0) {
+        return -1
+    }
+    // Alphabetic is bijective, numeric has a zero digit.
+    let used = 0u64
+    while v > 0 || used == 0 {
+        if used + 2 > slots.len() {
+            return -1
+        }
+        if system == 3 {
+            v -= 1
+        }
+        slots[used] = (v % n).to_i32()
+        slots[used + 1] = 1
+        used += 2
+        v /= n
+    }
+    let start = 0u64
+    let end = used - 2
+    while start < end {
+        let digit = slots[start]
+        slots[start] = slots[end]
+        slots[end] = digit
+        start += 2
+        end -= 2
+    }
+    // §7.3. N'Ko places its combining dot above a final 1, below otherwise.
+    if system == 8 {
+        if used + 2 > slots.len() {
+            return -1
+        }
+        slots[used] = 11
+        if final_digit == 1 {
+            slots[used] = 10
+        }
+        slots[used + 1] = 1
+        used += 2
+    }
+    return used.to_i32()
+}
+
+// CSS Counter Styles 3 §3 and §4. Each pair is (token kind, integer
+// value). Replace kinds with source indices in canonical descriptor order.
+// Kind 1 is a symbol or name, 2 an integer, 3 a comma, 4 infinite, 5 auto,
+// 6 a simple system, 7 fixed, 8 extends. In symbols(), 9 and 10 denote
+// systems requiring respectively one and two symbols.
+@export("starling_css_counter_descriptor")
+pub fn css_counter_descriptor(mut parts: [i32], descriptor: i32) -> i32 {
+    if parts.len() == 0 || parts.len() % 2 != 0 || parts.len() > 2147483647 {
+        return -1
+    }
+    let n = parts.len() / 2
+    let head = parts[0]
+    if descriptor == 1 {
+        // system
+        if n == 1 {
+            if head != 6 && head != 7 {
+                return -1
+            }
+        } else if n != 2 || !((head == 7 && parts[2] == 2) || (head == 8 && parts[2] == 1)) {
+            return -1
+        }
+    } else if descriptor == 3 || descriptor == 7 || (descriptor == 6 && !(n == 1 && head == 5)) {
+        // additive-symbols, pad and range
+        if n % 3 != 2 || (descriptor == 7 && n != 2) {
+            return -1
+        }
+        let previous = 2147483648i64
+        let i = 0u64
+        while i < n {
+            let at = i * 2
+            let left = parts[at]
+            let right = parts[at + 2]
+            let reverse = false
+            if descriptor == 6 {
+                if (left != 2 && left != 4) || (right != 2 && right != 4) ||
+                    (left == 2 && right == 2 && parts[at + 1] > parts[at + 3]) {
+                    return -1
+                }
+            } else {
+                let number = parts[at + 1]
+                if left == 1 && right == 2 {
+                    reverse = true
+                    number = parts[at + 3]
+                } else if left != 2 || right != 1 {
+                    return -1
+                }
+                if number < 0 || number.to_i64() >= previous {
+                    return -1
+                }
+                previous = number.to_i64()
+            }
+            if reverse {
+                parts[at] = (i + 1).to_i32()
+                parts[at + 2] = i.to_i32()
+            } else {
+                parts[at] = i.to_i32()
+                parts[at + 2] = (i + 1).to_i32()
+            }
+            if i + 2 < n {
+                if parts[at + 4] != 3 {
+                    return -1
+                }
+                parts[at + 4] = (i + 2).to_i32()
+            }
+            i += 3
+        }
+        return n.to_i32()
+    } else if descriptor != 6 {
+        // symbols, negative, prefix or suffix, name and symbols()
+        let first = 0u64
+        if descriptor == 9 && (head == 9 || head == 10) {
+            if n < 2 || (head == 10 && n < 3) {
+                return -1
+            }
+            first = 1
+        } else if descriptor == 4 {
+            if n > 2 {
+                return -1
+            }
+        } else if descriptor == 5 || descriptor == 8 {
+            if n != 1 {
+                return -1
+            }
+        } else if descriptor != 2 && descriptor != 9 {
+            return -1
+        }
+        let j = first
+        while j < n {
+            if parts[2 * j] != 1 {
+                return -1
+            }
+            j += 1
+        }
+    }
+    let k = 0u64
+    while k < n {
+        parts[2 * k] = k.to_i32()
+        k += 1
+    }
+    return n.to_i32()
+}

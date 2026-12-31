@@ -50,109 +50,58 @@ internal sealed partial class GridLayout
     }
 
     private double[] SizeLanes(TrackDef[] tracks, AxisSpec[] specs, List<Box.Box> items, bool horizontal,
-        double? available, double? stack, double gap, bool stretch)
+        double? available, double? stack, double gap, bool stretch, GridLineNames? names = null, int origin = 0)
     {
-        var maxima = new double[tracks.Length];
-        if (Array.TrueForAll(tracks, static t => t.MinKind == SizeKind.Px && t.MaxKind == SizeKind.Px))
+        TrackContributions? projected = null;
+        if (items.Count != 0 && HasIntrinsicTrack(tracks, 0, tracks.Length))
         {
-            return SizeTracks(tracks, maxima, null, available, gap, stretch);
+            projected = new TrackContributions(horizontal, tracks.Length, NeedIntrinsicMinima(tracks, available));
+            CollectLanes(projected, specs, items, stack, gap, names, origin);
         }
+        return SizeTracks(tracks, projected, available, gap, stretch,
+            minimum: horizontal && available == 0 && _probeContainer.HasValue);
+    }
 
-        // §3.4: an auto-placed item contributes at every possible start.
-        // Only the largest contribution for a given span can affect sizing.
-        var outer = new (double Max, double Min)[items.Count];
-        Dictionary<int, (double Max, double Min)>? automatic = null;
+    private void CollectLanes(TrackContributions result, AxisSpec[] specs, List<Box.Box> items, double? stack,
+        double gap, GridLineNames? names, int origin)
+    {
+        var horizontal = result.Horizontal;
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
             ResolveBoxModel(item);
             var widthBasis = horizontal ? null : stack;
             item.Margin = ResolveMargins(item, widthBasis);
+            var axes = SubgridAxes(item);
+            var inherited = new SubgridTracks { HorizontalStack = StackingAxis(item, horizontal, axes) };
             var explicitHeight = _block.ClampedHeight(item, horizontal ? stack : null);
-            var width = LaneWidth(item, widthBasis, explicitHeight, stretch: false, subgrid: false);
-            if (horizontal)
+            var width = horizontal && axes.Columns ? IntrinsicSizes.ProbeWidth
+                : LaneWidth(item, widthBasis, explicitHeight, stretch: false, subgrid: false, inherited);
+            if (horizontal ? axes.Columns : axes.Rows)
+            {
+                var child = MeasureSubgrid(item, specs[i], horizontal, result.NeedMinima, names, origin, gap, width,
+                    horizontalStack: inherited.HorizontalStack);
+                result.Project(child, specs[i].Start);
+            }
+            else if (horizontal)
             {
                 var outside = item.Margin.Horizontal + item.Border.Horizontal + item.Padding.Horizontal;
                 var specified = BlockLayout.ContentBoxSize(item,
                     BlockLayout.ResolveLength(item.Style, PropertyId.Width, null, _viewport, allowAuto: true), horizontal: true);
-                var minimum = available.HasValue ? MinimumContentWidth(item, specified, width) : 0;
-                outer[i] = (width + outside, minimum + outside);
+                AddWidth(result, specs[i], item, specified, width, outside);
             }
             else
             {
-                var height = explicitHeight ?? LaneNaturalHeight(item, width, null, default);
+                var height = explicitHeight ?? LaneNaturalHeight(item, width, null, inherited);
                 var outside = item.Margin.Vertical + item.Border.Vertical + item.Padding.Vertical;
-                var minimum = available.HasValue ? MinimumContentHeight(item, height, explicitHeight.HasValue) : 0;
-                outer[i] = (height + outside, minimum + outside);
-            }
-
-            if (specs[i].Start is null)
-            {
-                automatic ??= [];
-                var span = specs[i].Span;
-                automatic.TryGetValue(span, out var largest);
-                automatic[span] = (Math.Max(largest.Max, outer[i].Max), Math.Max(largest.Min, outer[i].Min));
-            }
-        }
-
-        var minima = available.HasValue ? new double[tracks.Length] : null;
-        for (var pass = 0; pass < 2; pass++)
-        {
-            var flexible = pass == 1;
-            for (var i = 0; i < items.Count; i++)
-            {
-                if (specs[i].Start is { } start)
-                {
-                    Contribute(start, specs[i].Span, outer[i], flexible);
-                }
-            }
-
-            if (automatic is not null)
-            {
-                foreach (var (span, size) in automatic)
-                {
-                    // A span crossing a collapsed track cannot receive an
-                    // automatic item, so it cannot affect intrinsic sizes.
-                    var active = 0;
-                    for (var t = 0; t < tracks.Length; t++)
-                    {
-                        active = tracks[t].Collapsed ? 0 : active + 1;
-                        if (active >= span)
-                        {
-                            Contribute(t + 1 - span, span, size, flexible);
-                        }
-                    }
-                }
-            }
-        }
-
-        return SizeTracks(tracks, maxima, minima, available, gap, stretch);
-
-        void Contribute(int start, int span, (double Max, double Min) size, bool flexible)
-        {
-            if (SpansFlexible(tracks, start, span) != flexible)
-            {
-                return;
-            }
-
-            if (flexible)
-            {
-                DistributeToFlexible(maxima, null, tracks, start, span, size.Max, gap);
-                if (minima is not null)
-                {
-                    DistributeToFlexible(minima, maxima, tracks, start, span, size.Min, gap);
-                }
-            }
-            else
-            {
-                DistributeContribution(maxima, tracks, start, span, size.Max, gap);
-                if (minima is not null)
-                {
-                    DistributeContribution(minima, tracks, start, span, size.Min, gap);
-                }
+                AddHeight(result, specs[i], item, height, explicitHeight.HasValue, outside);
             }
         }
     }
+
+    private static bool? StackingAxis(Box.Box item, bool horizontal, (bool Columns, bool Rows) axes)
+        => (horizontal ? axes.Rows : axes.Columns) && item.Style?.Get(PropertyId.Display) is CssKeyword { Name: "grid" or "inline-grid" }
+            ? !horizontal : null;
 
     private void SizeLaneItem(Box.Box item, ComputedStyle style, ref LaneItem placed, PositioningAxis axis, bool horizontal,
         LaneDirection direction, bool stackReversed, double? stack, double trackGap, bool autoPlaced)
@@ -180,6 +129,7 @@ internal sealed partial class GridLayout
             };
             placed.Subgrid = horizontal ? new SubgridTracks { Columns = parent } : new SubgridTracks { Rows = parent };
         }
+        placed.Subgrid = placed.Subgrid with { HorizontalStack = StackingAxis(item, horizontal, axes) };
 
         var alignment = ResolveAlignment(style, item, !direction.Rows, horizontal, axis.Reversed, direction.TrackReverse);
         placed.StackAlignment = ResolveAlignment(style, item, direction.Rows, !horizontal, stackReversed,
@@ -191,7 +141,7 @@ internal sealed partial class GridLayout
 
         var cellHeight = horizontal ? stack : cell;
         var fixedHeight = _block.ClampedHeight(item, cellHeight);
-        if (!horizontal && stretch && (subgrid || fixedHeight is null))
+        if (!horizontal && stretch && (subgrid || (fixedHeight is null && !HasIntrinsicHeight(item))))
         {
             var fill = Math.Max(0, cell - item.Padding.Vertical - item.Border.Vertical - item.Margin.Vertical);
             fixedHeight = subgrid ? fill : _block.ClampHeight(item, fill, cell);

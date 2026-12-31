@@ -132,9 +132,8 @@ public class KeyframeEffect : AnimationEffect
         }
     }
 
-    /// <summary>The pseudo-element selector, such as <c>::before</c>, or null.
-    /// Starling samples effects on elements only, so an effect with a
-    /// pseudo-element target does not change any computed style.</summary>
+    /// <summary>The pseudo-element selector, such as <c>::before</c>, or
+    /// null for an effect on the element itself.</summary>
     public string? PseudoElement
     {
         get => _pseudoElement;
@@ -254,6 +253,16 @@ public class KeyframeEffect : AnimationEffect
             var frame = keyframes[i];
             if (FindValue(frame, property, resolve) is { } value)
             {
+                // A direct sampler with no cascade resolver can still
+                // cross the animation layer to the underlying style.
+                if (resolve is null && value is CssKeyword { Name: "revert-layer" or "revert-rule" or "revert" } rollback)
+                {
+                    if (underlying is null || rollback.Name == "revert")
+                    {
+                        continue;
+                    }
+                    value = underlying;
+                }
                 frames.Add((frame.ComputedOffset, frame.Easing, frame.Composite ?? Composite, value));
             }
         }
