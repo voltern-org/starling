@@ -250,8 +250,7 @@ public static class StackingOrder
         {
             // An anonymous block's children are not flex or grid items.
             var itemsStack = parent.Kind is not BoxKind.AnonymousBlock
-                && styleOf(parent) is { } parentStyle
-                && parentStyle.Get(PropertyId.Display) is CssKeyword { Name: "flex" or "inline-flex" or "grid" or "inline-grid" };
+                && Tree.BoxTreeBuilder.EstablishesFlexOrGridItems(styleOf(parent));
             var children = itemsStack ? BoxOrder.OrderModified(parent.Children, styleOf) : parent.Children;
             foreach (var child in children)
             {

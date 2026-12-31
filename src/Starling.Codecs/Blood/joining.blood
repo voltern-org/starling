@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// Each Unicode change point packs the scalar in the upper bits and
+// joining behavior in the low three bits. Transparent marks do not
+// participate in the connection.
+fn joining_type(changes: [i32], code: i32) -> i32 {
+    let left = 0u64
+    let right = changes.len()
+    while left + 1 < right {
+        let mid = (left + right) / 2
+        if changes[mid] / 8 <= code {
+            left = mid
+        } else {
+            right = mid
+        }
+    }
+    changes[left] % 8
+}
+
+// Return the first and last effective joining types in logical order.
+// Bit 6 denotes a cursive word, including one whose final letter does
+// not connect to a subsequent character.
+@export("starling_joining_edges")
+pub fn joining_edges(text: [u16], changes: [i32]) -> i32 {
+    if changes.len() == 0 || changes[0] != 0 {
+        return 0
+    }
+    let first = -1i32
+    let last = 0i32
+    let cursive = 0i32
+    let i = 0u64
+    while i < text.len() {
+        let code = text[i].to_i32()
+        i += 1
+        if code >= 55296 && code < 56320 && i < text.len() {
+            let low = text[i].to_i32()
+            if low >= 56320 && low < 57344 {
+                code = 65536 + (code - 55296) * 1024 + low - 56320
+                i += 1
+            }
+        }
+        let kind = joining_type(changes, code)
+        if kind != 4 {
+            if first < 0 {
+                first = kind
+            }
+            last = kind
+            if kind > 0 && code != 8205 {
+                cursive = 64
+            }
+        }
+    }
+    if first < 0 {
+        return 1
+    }
+    first + last * 8 + cursive + 1
+}

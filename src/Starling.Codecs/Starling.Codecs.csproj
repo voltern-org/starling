@@ -4,13 +4,23 @@
     <!--
       Starling.Codecs is the designated interop seam for the engine.
       LibraryImport / GeneratedComInterface source generators are permitted
-      here. AGENTS.md names the only other place, the libwasmtime calls in
-      Starling.Bindings.
+      here, including the optional Blood engine library.
       AllowUnsafeBlocks is needed for the fixed-pointer copies in the native
       decode paths.
     -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(StarlingBloodEngineLibrary)' != ''">
+    <DefineConstants>$(DefineConstants);STARLING_BLOOD_ENGINE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(StarlingBloodEngineLibrary)' != ''">
+    <InternalsVisibleTo Include="Starling.Css" />
+    <InternalsVisibleTo Include="Starling.Dom" />
+    <InternalsVisibleTo Include="Starling.Layout" />
+    <InternalsVisibleTo Include="Starling.Html" />
+    <None Include="$(StarlingBloodEngineLibrary)" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../Starling.Paint/Blood/Blood-LICENSE.txt" Link="Blood-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Starling.Paint" />
     <InternalsVisibleTo Include="Starling.Codecs.Tests" />

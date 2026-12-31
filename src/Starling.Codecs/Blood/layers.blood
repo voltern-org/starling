@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Cascade 5 §6.4.2. Whitespace can surround a name, never a period.
+// Input kinds are identifier (1), period (2), comma (3) and whitespace (4).
+// Mode 1 accepts a single name. Mode 2 accepts the @layer statement list.
+@export("starling_css_layer_names")
+pub fn css_layer_names(kinds: [u8], mode: i32) -> i32 {
+    let names = 0i32
+    let at = 0u64
+    while at < kinds.len() && kinds[at] == 4 {
+        at += 1
+    }
+    while at < kinds.len() {
+        if kinds[at] != 1 {
+            return -1
+        }
+        names += 1
+        at += 1
+        while at < kinds.len() && kinds[at] == 2 {
+            at += 1
+            if at == kinds.len() || kinds[at] != 1 {
+                return -1
+            }
+            at += 1
+        }
+        while at < kinds.len() && kinds[at] == 4 {
+            at += 1
+        }
+        if at == kinds.len() {
+            return names
+        }
+        if mode != 2 || kinds[at] != 3 {
+            return -1
+        }
+        at += 1
+        while at < kinds.len() && kinds[at] == 4 {
+            at += 1
+        }
+    }
+    -1
+}

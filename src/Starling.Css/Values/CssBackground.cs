@@ -34,6 +34,8 @@ public readonly record struct LinearLengthPercentage
 
     public double Percent { get; }
 
+    internal bool IsLength => _kind == Kind.Length;
+
     public static LinearLengthPercentage Length(double px) => new(px, 0, Kind.Length);
 
     public static LinearLengthPercentage Percentage(double percent) => new(0, percent, Kind.Percentage);
@@ -731,8 +733,9 @@ public static class CssBackground
                 return true;
             }
 
-            // CSS Backgrounds 3 §3.9: negative sizes are invalid.
-            if (TryLength(value, out var length) && length.Px >= 0 && length.Percent >= 0)
+            // A negative term in calc() can combine with a positive percentage.
+            // Clamp the sum after the positioning area supplies the basis.
+            if (TryLength(value, out var length) && (value is CssCalc || (length.Px >= 0 && length.Percent >= 0)))
             {
                 axis = new(length);
                 return true;

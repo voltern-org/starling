@@ -23,7 +23,7 @@ public static class SpecificityCalculator
             result += simples[i] switch
             {
                 IdSelector => new Specificity(1, 0, 0),
-                ClassSelector or AttributeSelector => new Specificity(0, 1, 0),
+                ClassSelector or ClassPrefixSelector or AttributeSelector => new Specificity(0, 1, 0),
                 PseudoClassSelector { Name: "where" } => Specificity.Zero,
                 PseudoClassSelector pc when IsSpecificityReplacingPseudo(pc.Name) => MaxArg(pc),
                 // nth-child/nth-last-child can carry NthArgument with an "of S" tail; its specificity adds.
@@ -35,8 +35,9 @@ public static class SpecificityCalculator
                 PseudoClassSelector => new Specificity(0, 1, 0),
                 // CSS Shadow 1 §3.2.4: a pseudo-element plus its argument.
                 SlottedSelector slotted => new Specificity(0, 0, 1) + Calculate(slotted.Argument),
+                NamedPseudoElementSelector { Argument: null, Classes.Count: 0 } => Specificity.Zero,
                 TypeSelector or PseudoElementSelector => new Specificity(0, 0, 1),
-                UniversalSelector => Specificity.Zero,
+                UniversalSelector or NestingSelector => Specificity.Zero,
                 _ => Specificity.Zero,
             };
         }
@@ -56,6 +57,12 @@ public static class SpecificityCalculator
         var selectors = list.Selectors;
         for (var i = 0; i < selectors.Count; i++)
         {
+            // An implicit :is() for a nested rule can hold the parent's
+            // pseudo-element selectors. They cannot contribute to its match.
+            if (selectors[i].TargetPseudoElement is not null)
+            {
+                continue;
+            }
             var specificity = Calculate(selectors[i]);
             if (specificity.CompareTo(max) > 0)
             {

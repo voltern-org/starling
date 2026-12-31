@@ -4,8 +4,10 @@ namespace Starling.Css.Selectors;
 
 public sealed class SelectorIndex<T>
 {
-    private readonly Dictionary<string, List<SelectorIndexEntry<T>>> _ids = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<SelectorIndexEntry<T>>> _classes = new(StringComparer.Ordinal);
+    // Include the candidates needed in quirks mode. The matcher checks
+    // the document mode and limits case folding to ASCII.
+    private readonly Dictionary<string, List<SelectorIndexEntry<T>>> _ids = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<SelectorIndexEntry<T>>> _classes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<SelectorIndexEntry<T>>> _attributes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<SelectorIndexEntry<T>>> _tags = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<SelectorIndexEntry<T>> _universal = [];
@@ -181,6 +183,9 @@ public sealed class SelectorIndex<T>
                 case ClassSelector cls when best.Kind > BucketKind.Class:
                     best = new Bucket(BucketKind.Class, cls.ClassName);
                     break;
+                case ClassPrefixSelector when best.Kind > BucketKind.Attribute:
+                    best = new Bucket(BucketKind.Attribute, "class");
+                    break;
                 case AttributeSelector attr when best.Kind > BucketKind.Attribute:
                     best = new Bucket(BucketKind.Attribute, attr.Name);
                     break;
@@ -204,6 +209,20 @@ public sealed class SelectorIndex<T>
             if (simples[i] is PseudoClassSelector { Name: "is" or "where" or "matches", Argument: SelectorList list })
             {
                 found |= TryAddSelectorListBuckets(list, buckets);
+            }
+            else if (simples[i] is PseudoClassSelector { Name: "heading" })
+            {
+                // An offset can give any heading a computed level up to nine.
+                // Keep the default rules out of the universal bucket.
+                foreach (var tag in (ReadOnlySpan<string>)["h1", "h2", "h3", "h4", "h5", "h6"])
+                {
+                    var bucket = new Bucket(BucketKind.Tag, tag);
+                    if (!buckets.Contains(bucket))
+                    {
+                        buckets.Add(bucket);
+                    }
+                }
+                found = true;
             }
         }
         return found;

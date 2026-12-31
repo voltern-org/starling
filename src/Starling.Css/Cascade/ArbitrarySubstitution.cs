@@ -52,7 +52,7 @@ internal static class ArbitrarySubstitution
             scope.Memo[pending.Values] = outcome;
         }
 
-        return outcome.ValueFor(pending.Longhand);
+        return ValueFor(outcome, pending, scope.Element);
     }
 
     /// <summary>Resolves one value outside a cascade, as
@@ -61,7 +61,7 @@ internal static class ArbitrarySubstitution
         CssPendingSubstitution pending,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
         Element element)
-        => Substitute(pending.Property, pending.Values, new MapLookup(customProperties), element).ValueFor(pending.Longhand);
+        => ValueFor(Substitute(pending.Property, pending.Values, new MapLookup(customProperties), element), pending, element);
 
     /// <summary>Resolves one value for an animation frame.</summary>
     internal static CssValue? ResolveForFrame(
@@ -71,9 +71,13 @@ internal static class ArbitrarySubstitution
     {
         var substituted = new List<CssComponentValue>(pending.Values.Count);
         return TrySubstitute(pending.Values, new MapLookup(customProperties), element, substituted)
-            ? Cached(s_frameParsed, ref s_frameParsedCount, MaxCachedFrameDeclarations, pending.Property, substituted).ValueFor(pending.Longhand)
+            ? ValueFor(Cached(s_frameParsed, ref s_frameParsedCount, MaxCachedFrameDeclarations, pending.Property, substituted), pending, element)
             : null;
     }
+
+    // Different declaration bases can share the same substituted token cache.
+    private static CssValue? ValueFor(Outcome outcome, CssPendingSubstitution pending, Element element)
+        => outcome.ValueFor(pending.Longhand) is { } value ? ComputedUrls.Resolve(value, element, pending.BaseUrl) : null;
 
     private static Outcome Substitute(
         string property,

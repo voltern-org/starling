@@ -22,12 +22,16 @@ public static class FontSourceSupport
     public static bool IsSupported(UrlFontSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
-        var formatSupported = source.Format
-            is FontSourceFormat.Unset
-            or FontSourceFormat.TrueType
-            or FontSourceFormat.OpenType
-            or FontSourceFormat.Woff
-            or FontSourceFormat.Woff2;
-        return formatSupported && (source.Technologies & ~SupportedTechnologies) == 0;
+        return IsSupportedFormat(source.Format) && IsSupportedTechnology(source.Technologies);
     }
+
+    internal static bool IsSupportedFormat(FontSourceFormat format) => format
+        is FontSourceFormat.Unset
+        or FontSourceFormat.TrueType
+        or FontSourceFormat.OpenType
+        or FontSourceFormat.Woff
+        or FontSourceFormat.Woff2;
+
+    internal static bool IsSupportedTechnology(FontSourceTechnologies technologies)
+        => (technologies & ~SupportedTechnologies) == 0;
 }

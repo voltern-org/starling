@@ -13,10 +13,8 @@ public sealed record StyleSheet(
     /// The cascade evaluates it against the current media context.</summary>
     public string? Media { get; init; }
 
-    /// <summary>The URL the sheet was fetched from, which relative URLs in a
-    /// registered <c>&lt;url&gt;</c> or <c>&lt;image&gt;</c> custom property
-    /// resolve against; null for a sheet in the document, whose URLs resolve
-    /// against the document base URL.</summary>
+    /// <summary>The base for relative URLs in this sheet. A null value
+    /// uses the document base URL.</summary>
     public Starling.Url.Url? BaseUrl { get; init; }
 
     /// <summary>The element that owns the sheet, such as its
@@ -60,7 +58,12 @@ public sealed record AtRule(
 public sealed record CssDeclaration(
     string Name,
     IReadOnlyList<CssComponentValue> Value,
-    bool Important = false);
+    bool Important = false)
+{
+    /// <summary>The base for URLs when the declaration was parsed. An
+    /// edited inline style can have declarations with different bases.</summary>
+    internal Starling.Url.Url? BaseUrl { get; init; }
+}
 
 /// <summary>
 /// A declaration value whose serialization is its source text (CSS Variables 1

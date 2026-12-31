@@ -359,7 +359,10 @@ public sealed record CssVarReference(string Name, CssValue? Fallback) : CssValue
 public sealed record CssPendingSubstitution(
     string Property,
     IReadOnlyList<Parser.CssComponentValue> Values,
-    Properties.PropertyId Longhand) : CssValue;
+    Properties.PropertyId Longhand) : CssValue
+{
+    internal Starling.Url.Url? BaseUrl { get; init; }
+}
 
 /// <summary>
 /// A math function whose arguments contain <c>var()</c>, <c>env()</c> or
@@ -399,6 +402,29 @@ public sealed record CssAttrReference(string AttrName, string? TypeOrUnit, CssVa
 /// </summary>
 public sealed record CssCalc(CalcNode Expression) : CssValue
 {
+    // A mixed sum has the same components in either authored order. Keep
+    // its percentage unresolved until layout supplies the basis.
+    internal bool TryLengthPercentage(out (double Px, double Percent) components)
+    {
+        if (Expression is CalcBinary { Op: CalcOperator.Add or CalcOperator.Subtract } sum)
+        {
+            var sign = sum.Op == CalcOperator.Add ? 1 : -1;
+            if (sum.Left is CalcPercentage a && sum.Right is CalcLength { Unit: CssLengthUnit.Px } b)
+            {
+                components = (sign * b.Value, a.Value);
+                return true;
+            }
+            if (sum.Left is CalcLength { Unit: CssLengthUnit.Px } c && sum.Right is CalcPercentage d)
+            {
+                components = (c.Value, sign * d.Value);
+                return true;
+            }
+        }
+
+        components = default;
+        return false;
+    }
+
     public override string ToString() => Expression is CalcBinary or CalcNegate ? "calc" + Expression : "calc(" + Expression + ")";
 
     public CssValue Resolve(CssResolutionContext ctx) => CssCalcResolver.Resolve(this, ctx);

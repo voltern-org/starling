@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Text Decoration 4 §2. The first four values give the canonical
+// order within text-decoration-line. The others classify singletons.
+@export("starling_css_text_decoration")
+pub fn css_text_decoration(name: [u16]) -> i32 {
+    if css_name_is(name, "underline") {
+        return 1
+    }
+    if css_name_is(name, "overline") {
+        return 2
+    }
+    if css_name_is(name, "line-through") {
+        return 3
+    }
+    if css_name_is(name, "blink") {
+        return 4
+    }
+    if css_name_is(name, "none") {
+        return 5
+    }
+    if css_name_is(name, "spelling-error") {
+        return 6
+    }
+    if css_name_is(name, "grammar-error") {
+        return 7
+    }
+    if css_name_is(name, "solid") || css_name_is(name, "double") || css_name_is(name, "dotted")
+        || css_name_is(name, "dashed") || css_name_is(name, "wavy") {
+        return 8
+    }
+    if css_name_is(name, "auto") || css_name_is(name, "from-font") || css_name_is(name, "thin")
+        || css_name_is(name, "medium") || css_name_is(name, "thick") {
+        return 9
+    }
+    -1
+}

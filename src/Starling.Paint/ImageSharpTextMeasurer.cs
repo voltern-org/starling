@@ -153,6 +153,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
     public ShapedRun Shape(string text, double fontSize, FontSpec spec)
     {
         ArgumentNullException.ThrowIfNull(text);
+        fontSize *= spec.SizeScale;
         if (text.Length == 0 || fontSize <= 0)
         {
             return new GlyphShapedRun(Array.Empty<ShapedGlyph>(), 0d);
@@ -165,7 +166,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             return hit;
         }
 
-        var shaped = ShapeRun(text, GetFont(size, spec), spec.DisableKerning, 0);
+        var shaped = ShapeRun(text, GetFont(size, spec), spec.DisableKerning, 0, spec.RightToLeft);
         _shapeCache.Add(key, shaped);
         return shaped;
     }
@@ -175,9 +176,11 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
     /// and the glyph ids and origins paint draws, so glyph-mask paint never lays the text out again. The run
     /// does not keep the SixLabors text block, which costs several times the glyph data.
     /// </summary>
-    internal static ImageSharpShapedRun ShapeRun(string text, Font font, bool disableKerning, double letterSpacing)
+    internal static ImageSharpShapedRun ShapeRun(string text, Font font, bool disableKerning, double letterSpacing,
+        bool? rightToLeft = null, bool suppressOptionalLigatures = false)
     {
-        var options = ImageSharpFontLookup.BaselineTextOptions(font, disableKerning);
+        var options = ImageSharpFontLookup.BaselineTextOptions(font, disableKerning, suppressOptionalLigatures || letterSpacing != 0);
+        options.TextDirection = ImageSharpShapedRun.Direction(rightToLeft);
         options.Tracking += (float)(letterSpacing / font.Size);
         var textBlock = new TextBlock(text, options);
         var measured = textBlock.Measure(-1);
@@ -198,11 +201,23 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
         List<Font>? faces = null;
         var origins = new float[metrics.Length];
         var pen = 0f;
-        var inSourceOrder = true;
+        int[]? sourceIndices = metrics.Length < text.Length && metrics.Length < text.AsSpan().TrimEnd(' ').Length
+            ? new int[metrics.Length] : null;
         for (var i = 0; i < metrics.Length; i++)
         {
             var gm = metrics[i];
-            inSourceOrder &= gm.StringIndex == i;
+            if (gm.StringIndex != i && sourceIndices is null)
+            {
+                sourceIndices = new int[metrics.Length];
+                for (var k = 0; k < i; k++)
+                {
+                    sourceIndices[k] = k;
+                }
+            }
+            if (sourceIndices is not null)
+            {
+                sourceIndices[i] = gm.StringIndex;
+            }
             glyphs[i] = new ShapedGlyph((uint)gm.CodePoint.Value, pen, 0f);
             pen += gm.Advance.Width;
             var offset = GlyphInkOffset(gm.Font, gm.GlyphId, options.ColorFontSupport);
@@ -229,9 +244,10 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             paintGlyphs[next++] = new PaintGlyph(i, gm.GlyphId, face, origins[i], gm.Bounds.Y - offset.Y);
         }
 
-        return new ImageSharpShapedRun(text, font, glyphs, measured.Advance.Width, faces?.ToArray() ?? [font], paintGlyphs, origins, disableKerning, letterSpacing)
+        return new ImageSharpShapedRun(text, font, glyphs, measured.Advance.Width, faces?.ToArray() ?? [font], paintGlyphs, origins, disableKerning, letterSpacing, rightToLeft)
         {
-            GlyphsInSourceOrder = inSourceOrder,
+            GlyphsInSourceOrder = sourceIndices is null,
+            SourceIndices = sourceIndices,
         };
     }
 
@@ -298,6 +314,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
     public double NormalLineHeight(double fontSize, FontSpec spec)
     {
+        fontSize *= spec.SizeScale;
         if (fontSize <= 0)
         {
             return 0;
@@ -310,6 +327,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
     public double Baseline(double fontSize, FontSpec spec)
     {
+        fontSize *= spec.SizeScale;
         if (fontSize <= 0)
         {
             return 0;
@@ -323,6 +341,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
     public double Baseline(double fontSize, FontSpec spec, double lineHeight)
     {
+        fontSize *= spec.SizeScale;
         if (fontSize <= 0)
         {
             return Math.Floor(lineHeight / 2);
@@ -335,6 +354,11 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
     public CharWidths? CharWidths(double fontSize, FontSpec spec)
     {
+        fontSize *= spec.SizeScale;
+        if (fontSize <= 0)
+        {
+            return new CharWidths(0, 0);
+        }
         var metrics = GetFont((float)fontSize, spec).FontMetrics;
         if (!metrics.TryGetTableData(Tag.Parse("OS/2"), out var os2) || os2.Length < 4
             || !metrics.TryGetTableData(Tag.Parse("head"), out var head) || head.Length < 44)
@@ -356,6 +380,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
     public double XHeight(double fontSize, FontSpec spec)
     {
+        fontSize *= spec.SizeScale;
         if (fontSize <= 0)
         {
             return 0;
@@ -372,6 +397,35 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
         var bounds = TextMeasurer.MeasureBounds("x", ImageSharpFontLookup.BaselineTextOptions(font));
         return bounds.Height > 0 ? Math.Ceiling(-bounds.Top) : fontSize * 0.5;
+    }
+
+    internal (double Cap, double IcWidth, double IcHeight) FontUnitMetrics(double fontSize, FontSpec spec)
+    {
+        fontSize *= spec.SizeScale;
+        if (fontSize <= 0)
+        {
+            return (0, 0, 0);
+        }
+
+        var font = GetFont((float)fontSize, spec);
+        var metrics = font.FontMetrics;
+        var scale = fontSize / metrics.UnitsPerEm;
+        var cap = metrics.CapHeight * scale;
+        if (cap <= 0)
+        {
+            var bounds = TextMeasurer.MeasureBounds("H", ImageSharpFontLookup.BaselineTextOptions(font));
+            cap = bounds.Height > 0 ? Math.Ceiling(-bounds.Top) : fontSize * 0.7;
+        }
+
+        // CSS Values 4 §6.1.1. Without the water ideograph, assume one em.
+        if (!metrics.TryGetGlyphMetrics(new SixLabors.Fonts.Unicode.CodePoint(0x6c34),
+            TextAttributes.None, TextDecorations.None, LayoutMode.HorizontalTopBottom,
+            ColorFontSupport.None, null, out var water) || water.GlyphId == 0)
+        {
+            return (cap, fontSize, fontSize);
+        }
+
+        return (cap, water.AdvanceWidth * scale, water.AdvanceHeight > 0 ? water.AdvanceHeight * scale : fontSize);
     }
 
     // SixLabors.Fonts exposes ascender/descender/line-gap in font design units
@@ -435,15 +489,24 @@ internal sealed class ImageSharpShapedRun : ShapedRun
 {
     private TextBlock? _textBlock;
     private readonly bool _disableKerning;
+    private readonly bool? _rightToLeft;
+
+    internal static TextDirection Direction(bool? rightToLeft) => rightToLeft switch
+    {
+        true => TextDirection.RightToLeft,
+        false => TextDirection.LeftToRight,
+        null => TextDirection.Auto,
+    };
 
     public ImageSharpShapedRun(string text, Font font, ShapedGlyph[] glyphs, double advance,
-        Font[] faces, PaintGlyph[] paintGlyphs, float[] origins, bool disableKerning, double letterSpacing)
+        Font[] faces, PaintGlyph[] paintGlyphs, float[] origins, bool disableKerning, double letterSpacing, bool? rightToLeft = null)
         : base(glyphs, advance)
     {
         Origins = origins;
         Text = text;
         Font = font;
         _disableKerning = disableKerning;
+        _rightToLeft = rightToLeft;
         LetterSpacing = letterSpacing;
         Faces = faces;
         PaintGlyphs = paintGlyphs;
@@ -478,7 +541,8 @@ internal sealed class ImageSharpShapedRun : ShapedRun
 
     private TextBlock CreateTextBlock()
     {
-        var options = ImageSharpFontLookup.BaselineTextOptions(Font, _disableKerning);
+        var options = ImageSharpFontLookup.BaselineTextOptions(Font, _disableKerning, LetterSpacing != 0);
+        options.TextDirection = Direction(_rightToLeft);
         options.Tracking += (float)(LetterSpacing / Font.Size);
         var block = new TextBlock(Text, options);
         return Interlocked.CompareExchange(ref _textBlock, block, null) ?? block;
@@ -486,7 +550,31 @@ internal sealed class ImageSharpShapedRun : ShapedRun
 
     public override ShapedRun WithLetterSpacing(string text, double spacing) => spacing == 0
         ? this
-        : ImageSharpTextMeasurer.ShapeRun(Text, Font, _disableKerning, LetterSpacing + spacing);
+        : ImageSharpTextMeasurer.ShapeRun(Text, Font, _disableKerning, LetterSpacing + spacing, _rightToLeft);
+
+    internal override ShapedRun WithoutOptionalLigatures()
+        => LetterSpacing != 0 ? this
+            : ImageSharpTextMeasurer.ShapeRun(Text, Font, _disableKerning, LetterSpacing, _rightToLeft, suppressOptionalLigatures: true);
+
+    internal override ShapedRun WithJustification(ReadOnlySpan<float> offsets, double extra)
+    {
+        var origins = new float[Origins.Length];
+        for (var i = 0; i < origins.Length; i++)
+        {
+            origins[i] = Origins[i] + offsets[i];
+        }
+        var ink = new PaintGlyph[PaintGlyphs.Length];
+        for (var i = 0; i < ink.Length; i++)
+        {
+            var glyph = PaintGlyphs[i];
+            ink[i] = glyph with { X = glyph.X + offsets[glyph.GlyphIndex] };
+        }
+        return new ImageSharpShapedRun(Text, Font, JustifiedGlyphs(offsets), Advance + extra, Faces, ink, origins, _disableKerning, LetterSpacing, _rightToLeft)
+        {
+            SourceIndices = SourceIndices,
+            GlyphsInSourceOrder = GlyphsInSourceOrder,
+        };
+    }
 
     /// <summary>The run can be drawn as shaped when the draw size matches the
     /// font this run was shaped with.</summary>
@@ -502,6 +590,12 @@ internal sealed class ImageSharpShapedRun : ShapedRun
         => Slice(startGlyph, endGlyph, null);
 
     internal override ShapedRun Slice(int startGlyph, int endGlyph, string? sliceText)
+        => Slice(startGlyph, endGlyph, sliceText, withinWord: false);
+
+    internal override ShapedRun SliceWithinWord(int startGlyph, int endGlyph, string text)
+        => Slice(startGlyph, endGlyph, text, withinWord: true);
+
+    private ImageSharpShapedRun Slice(int startGlyph, int endGlyph, string? sliceText, bool withinWord)
     {
         var (glyphs, advance) = SliceGlyphs(Glyphs, Advance, startGlyph, endGlyph);
         if (sliceText is null)
@@ -511,8 +605,10 @@ internal sealed class ImageSharpShapedRun : ShapedRun
             sliceText = Text.Substring(start, length);
         }
 
-        // A slice draws as its own text would, without kerning against the previous glyph.
-        var startX = startGlyph < Origins.Length ? Origins[startGlyph] : 0f;
+        // Adjacent fragments within a word keep the shaping offset of the
+        // first glyph. A new word starts at its own origin.
+        var startX = withinWord && startGlyph < Glyphs.Length ? Glyphs[startGlyph].X
+            : startGlyph < Origins.Length ? Origins[startGlyph] : 0f;
         var sourceOrigins = Origins.AsSpan()[Math.Min(startGlyph, Origins.Length)..Math.Min(endGlyph, Origins.Length)];
         var origins = sourceOrigins.IsEmpty ? [] : new float[sourceOrigins.Length];
         for (var i = 0; i < origins.Length; i++)
@@ -529,7 +625,7 @@ internal sealed class ImageSharpShapedRun : ShapedRun
             paintGlyphs[i] = glyph with { GlyphIndex = glyph.GlyphIndex - startGlyph, X = glyph.X - startX };
         }
 
-        return new ImageSharpShapedRun(sliceText, Font, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning, LetterSpacing);
+        return new ImageSharpShapedRun(sliceText, Font, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning, LetterSpacing, _rightToLeft);
     }
 
     // ShapeRun emits ink in increasing glyph-index order, omitting spaces and joiners.

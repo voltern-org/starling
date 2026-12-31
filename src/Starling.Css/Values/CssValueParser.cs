@@ -71,6 +71,21 @@ public static class CssValueParser
         var items = new List<CssValue>(block.Values.Count);
         for (int i = 0; i < block.Values.Count; i++)
         {
+            // Grid line names are custom identifiers even when they spell
+            // a named color. Whitespace separates names within the group.
+            if (block.StartToken == CssTokenType.LeftSquare && block.Values[i] is CssTokenValue component)
+            {
+                if (component.Token.Type == CssTokenType.Whitespace)
+                {
+                    continue;
+                }
+                if (component.Token.Type == CssTokenType.Ident)
+                {
+                    var ident = component.Token.Value;
+                    items.Add(new CssKeyword(ident.ToLowerInvariant()) { Ident = ident });
+                    continue;
+                }
+            }
             items.Add(ParseComponentValue(block.Values[i]));
         }
 
@@ -174,6 +189,7 @@ public static class CssValueParser
 
     internal static bool IsMathFunction(string name)
         => name is "calc" or "min" or "max" or "clamp" or "round" or "mod" or "rem"
+            or "sibling-count" or "sibling-index"
             or "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2"
             or "sqrt" or "pow" or "hypot" or "log" or "exp"
             or "abs" or "sign";

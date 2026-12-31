@@ -16,6 +16,12 @@ public enum BoxKind : byte
     AnonymousBlock,
 }
 
+// A display: contents origin has no box. Record the generating element
+// directly so an ancestor's pseudo-element cannot claim its descendant's box.
+internal sealed record GeneratedPseudo(Element Origin, Css.Selectors.PseudoElement Kind);
+
+internal sealed record FirstLineFragment(Rect Bounds, ComputedStyle Style);
+
 /// <summary>
 /// A box in the layout tree. Frame is in the parent's content-edge coordinate
 /// space; the painter walks the tree and applies parent translations.
@@ -73,7 +79,7 @@ public abstract class Box
             "table-row" or "table-row-group" or "table-header-group" or "table-footer-group"
                 or "table-column" or "table-column-group" or "ruby-base" or "ruby-text"
                 or "ruby-base-container" or "ruby-text-container" => false,
-            _ => Kind != BoxKind.Inline || display is "inline-block" or "inline-grid" or "inline-flex" or "inline-table",
+            _ => Kind != BoxKind.Inline || display is "inline-block" or "inline-grid" or "inline-grid-lanes" or "inline-flex" or "inline-table",
         };
     }
 
@@ -111,9 +117,12 @@ public abstract class Box
     public bool IsInlineSplitPiece { get; internal set; }
 
     /// <summary>The pseudo-element this box was generated for, or null for an element or anonymous box.</summary>
-    internal Css.Selectors.PseudoElement? GeneratedFor { get; set; }
+    internal Css.Selectors.PseudoElement? GeneratedFor => Generated?.Kind;
 
-    internal Inline.FirstLetterRule? FirstLetterRule { get; set; }
+    internal GeneratedPseudo? Generated { get; set; }
+
+    internal Inline.FirstTextRules? FirstTextRules { get; set; }
+    internal FirstLineFragment? FirstLine { get; set; }
 
     /// <summary>
     /// True for a <c>position: fixed</c> box whose containing block is the
@@ -169,12 +178,18 @@ public abstract class Box
     }
 
     internal Grid.GridLayout.PositioningTracks? GridPositioningTracks;
+    internal Flex.FlexLineEdge FlexLine;
 
     // Distance from the top or left border. Non-atomic inline descendants share
     // the enclosing block's content coordinates with their text fragments.
     internal double? TextBaseline(bool last, bool horizontalAxis)
     {
         var origin = horizontalAxis ? Border.Left + Padding.Left : Border.Top + Padding.Top;
+        if (Kind != BoxKind.AnonymousBlock && Block.BlockLayout.IsFlexContainer(Style))
+        {
+            return origin + Flex.FlexLayout.ContainerBaseline(this, last, horizontalAxis);
+        }
+
         for (var i = 0; i < Children.Count; i++)
         {
             var child = Children[last ? Children.Count - 1 - i : i];
@@ -192,10 +207,24 @@ public abstract class Box
                 continue;
             }
 
-            if (!Block.BlockLayout.IsOutOfFlow(child.Style) && child.TextBaseline(last, horizontalAxis) is { } baseline)
+            if (Block.BlockLayout.IsOutOfFlow(child.Style))
+            {
+                continue;
+            }
+
+            // An atomic inline contributes the baseline of its line, including
+            // its bottom margin when it has no in-flow line box (CSS 2 §10.8.1).
+            var atomic = child is InlineBox { Metrics: null }
+                || child is ImageBox && child.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" or "inline-block" };
+            if (child.TextBaseline(atomic || last, horizontalAxis) is { } baseline)
             {
                 var offset = horizontalAxis ? child.Frame.X : child.Frame.Y;
                 return origin + (child is InlineBox { Metrics: not null } ? 0 : offset) + baseline;
+            }
+
+            if (atomic)
+            {
+                return origin + (horizontalAxis ? child.Frame.X + child.Frame.Width / 2 : child.Frame.Bottom + child.Margin.Bottom);
             }
         }
 
@@ -475,6 +504,7 @@ public sealed class TextBox : Box
 
     internal Range FirstLetterSource { get; set; }
     internal int FirstLineFragments { get; set; }
+    internal ComputedStyle? FirstLineStyle { get; set; }
 
     /// <summary>Returns null if no formatted line or letter changes the text transform.</summary>
     public string? GetPseudoTransformedText(StyleEngine styles) => Inline.InlineLayout.PseudoTransformedText(this, styles);

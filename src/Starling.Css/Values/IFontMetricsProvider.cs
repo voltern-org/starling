@@ -13,7 +13,11 @@ public sealed record FontMetrics(
     double CapHeightPx,
     double ZeroAdvancePx,
     double IcAdvancePx,
-    double NormalLineHeightPx);
+    double NormalLineHeightPx)
+{
+    /// <summary>The vertical advance of U+6C34 for font-size-adjust: ic-height.</summary>
+    public double IcHeightPx { get; init; } = IcAdvancePx;
+}
 
 /// <summary>
 /// Provides glyph metrics for the cascaded font specification. It takes only

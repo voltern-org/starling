@@ -67,6 +67,7 @@ public static class ResizeObserverBinding
         }
 
         registry.LastFrame = frameTime;
+        host?.SnapshotIntrinsicSizes();
         var dpr = realm.GlobalObject.Get("devicePixelRatio") is { IsNumber: true } v && v.AsNumber > 0 ? v.AsNumber : 1;
         BoxSizes Measure(Element target) => host is not null && host.TryGetBoxSizes(target, out var sizes) ? sizes : default;
 

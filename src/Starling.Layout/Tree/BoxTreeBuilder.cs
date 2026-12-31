@@ -162,11 +162,11 @@ internal sealed class BoxTreeBuilder
             _elementMap[root] = rootBox;
         }
 
-        SetFirstLetterRule(rootBox, root, DisplayKeyword(rootStyle));
+        SetFirstTextRules(rootBox, root, DisplayKeyword(rootStyle));
         rootBox.Hints = StackingContextResolver.Resolve(rootBox, rootStyle, isRoot: true);
         _counters = new CounterScopes();
         ApplyCounters(root, rootStyle, DisplayKeyword(rootStyle));
-        _counters.EnterChildren();
+        _counters.EnterChildren(root, rootStyle);
         BuildChildren(root, rootStyle, rootBox, EstablishesFlexOrGridItems(rootStyle), cache);
         WrapInlinesInAnonymousBlocks(rootBox);
         foreach (var element in document.TopLayer)
@@ -425,7 +425,7 @@ internal sealed class BoxTreeBuilder
 
         var usesBefore = _counters.Uses;
         ApplyCounters(element, elementStyle, display);
-        _counters.EnterChildren();
+        _counters.EnterChildren(element, elementStyle);
         try
         {
             BuildElementBoxes(element, elementStyle, display, parentBox, blockifyChildren, cache);
@@ -453,7 +453,11 @@ internal sealed class BoxTreeBuilder
         element.OwnerDocument?.NoteBoxBuilt(element);
         if (display == "contents")
         {
+            // CSS Display 3 §2.5. The element contributes its pseudo-elements
+            // to the parent box on either side of its children.
+            AppendPseudoElement(element, elementStyle, parentBox, PseudoElement.Before, cache);
             BuildChildren(element, elementStyle, parentBox, blockifyChildren, cache);
+            AppendPseudoElement(element, elementStyle, parentBox, PseudoElement.After, cache);
             return;
         }
         switch (ReplacedTag(element))
@@ -482,7 +486,7 @@ internal sealed class BoxTreeBuilder
         Box.Box box = IsInlineLevelBox(display, elementStyle, blockifyChildren)
             ? new InlineBox(elementStyle, element)
             : new BlockBox(elementStyle, element);
-        SetFirstLetterRule(box, element, display);
+        SetFirstTextRules(box, element, display);
         box.Hints = StackingContextResolver.Resolve(box, elementStyle);
         if (_elementMap is not null)
         {
@@ -517,12 +521,17 @@ internal sealed class BoxTreeBuilder
         }
     }
 
-    private void SetFirstLetterRule(Box.Box box, Element element, string display)
+    private void SetFirstTextRules(Box.Box box, Element element, string display)
     {
-        if (display is "block" or "flow-root" or "list-item" or "inline-block" or "table-cell" or "table-caption"
-            && _style.HasPseudoElementRule(element, PseudoElement.FirstLetter, authorOnly: false))
+        if (display is not ("block" or "flow-root" or "list-item" or "inline-block" or "table-cell" or "table-caption"))
         {
-            box.FirstLetterRule = new Inline.FirstLetterRule(_style, element);
+            return;
+        }
+        var line = _style.HasFirstLineRules && _style.HasPseudoElementRule(element, PseudoElement.FirstLine, authorOnly: false);
+        var letter = _style.HasFirstLetterRules && _style.HasPseudoElementRule(element, PseudoElement.FirstLetter, authorOnly: false);
+        if (line || letter)
+        {
+            box.FirstTextRules = new Inline.FirstTextRules(_style, element, line, letter);
         }
     }
 
@@ -869,7 +878,7 @@ internal sealed class BoxTreeBuilder
 
     /// <summary>The marker among <paramref name="box"/>'s children: its first
     /// child, or the first child of its first anonymous block.</summary>
-    private static MarkerBox? ExistingMarker(Box.Box box) => box.Children switch
+    internal static MarkerBox? ExistingMarker(Box.Box box) => box.Children switch
     {
         [MarkerBox marker, ..] => marker,
         [{ Kind: BoxKind.AnonymousBlock, Children: [MarkerBox marker, ..] }, ..] => marker,
@@ -1365,7 +1374,7 @@ internal sealed class BoxTreeBuilder
 
     // CSS Display 3 §2.7: flex/grid items, floats and out-of-flow boxes are blockified.
     internal static bool IsInlineLevelBox(string display, ComputedStyle style, bool blockifyChildren)
-        => display is "inline" or "inline-block" or "inline-flex" or "inline-grid"
+        => display is "inline" or "inline-block" or "inline-flex" or "inline-grid" or "inline-grid-lanes"
             && !blockifyChildren && !Block.BlockLayout.IsOutOfFlow(style) && !Block.BlockLayout.IsFloat(style);
 
     private static string DisplayKeyword(ComputedStyle style)
@@ -1376,11 +1385,7 @@ internal sealed class BoxTreeBuilder
     /// context, whose in-flow children become blockified flex/grid items.
     /// </summary>
     internal static bool EstablishesFlexOrGridItems(ComputedStyle? style)
-        => style?.Get(PropertyId.Display) is CssKeyword k
-            && (k.Name.Equals("flex", StringComparison.OrdinalIgnoreCase)
-                || k.Name.Equals("inline-flex", StringComparison.OrdinalIgnoreCase)
-                || k.Name.Equals("grid", StringComparison.OrdinalIgnoreCase)
-                || k.Name.Equals("inline-grid", StringComparison.OrdinalIgnoreCase));
+        => Block.BlockLayout.IsFlexContainer(style) || Block.BlockLayout.IsGridContainer(style);
 
     /// <summary>
     /// Build an <c>&lt;img&gt;</c> as an <see cref="ImageBox"/> when the
@@ -1908,12 +1913,12 @@ internal sealed class BoxTreeBuilder
         // Empty strings still generate a box per spec, but contribute no
         // fragment, so we keep the TextBox.
         var display = DisplayKeyword(pseudoStyle);
-        Box.Box generated = display is "inline" or "inline-block" or "inline-flex" or "inline-grid" && !EstablishesFlexOrGridItems(elementStyle)
+        Box.Box generated = IsInlineLevelBox(display, pseudoStyle, EstablishesFlexOrGridItems(box.Style))
             ? new InlineBox(pseudoStyle, element: null)
             : new BlockBox(pseudoStyle, element: null);
         // Pseudo boxes establish stacking contexts like element boxes.
         generated.Hints = StackingContextResolver.Resolve(generated, pseudoStyle);
-        generated.GeneratedFor = pseudo;
+        generated.Generated = new GeneratedPseudo(element, pseudo);
         generated.AppendChild(new TextBox(text, pseudoStyle));
         box.AppendChild(generated);
     }
@@ -1937,16 +1942,15 @@ internal sealed class BoxTreeBuilder
         }
 
         ApplyCounters(element: null, pseudoStyle, display);
-        return (pseudoStyle, ContentText(pseudoStyle.Get(PropertyId.Content)));
+        return (pseudoStyle, ContentText(pseudoStyle.Get(PropertyId.Content), pseudoStyle));
     }
 
     /// <summary>
     /// The rendered string of a computed <c>content</c> value, or null for
     /// <c>none</c>, <c>normal</c> and content with no text part. Strings,
-    /// resolved <c>attr()</c>, <c>counter()</c> and <c>counters()</c> render;
-    /// quotes and images contribute nothing.
+    /// resolved <c>attr()</c>, counters and quotation marks contribute text.
     /// </summary>
-    private string? ContentText(CssValue content)
+    private string? ContentText(CssValue content, ComputedStyle style)
     {
         IReadOnlyList<CssValue> parts = content is CssValueList list ? list.Values : [content];
         var sb = new System.Text.StringBuilder();
@@ -1955,6 +1959,13 @@ internal sealed class BoxTreeBuilder
         {
             switch (part)
             {
+                case CssKeyword { Name: "/" }:
+                    // The rest is alternative text for speech.
+                    return any ? sb.ToString() : null;
+                case CssKeyword keyword when QuotationMarks.Action(keyword.Name) is { } action:
+                    _counters.AppendQuote(sb, style.Get(PropertyId.Quotes), action);
+                    any = true;
+                    break;
                 case CssString text:
                     sb.Append(text.Value);
                     any = true;
@@ -2138,12 +2149,12 @@ internal sealed class BoxTreeBuilder
     private (ComputedStyle Style, MarkerContent Content)? ResolveMarker(Element element, ComputedStyle style)
     {
         var markerStyle = _style.ComputeMarkerPseudoElement(element, style);
-        markerStyle = StyleEngine.LimitToMarkerProperties(_style.Compositor.SamplePseudoElement(element, PseudoElement.Marker, markerStyle), style);
+        markerStyle = _style.Compositor.SamplePseudoElement(element, PseudoElement.Marker, markerStyle);
         var content = markerStyle.Get(PropertyId.Content) switch
         {
             CssKeyword { Name: "normal" } => ImageMarker(markerStyle) ?? TypeMarker(markerStyle),
             CssKeyword { Name: "none" } => null,
-            var value => ContentText(value) is { } text ? new MarkerContent.Text(text) : null,
+            var value => ContentText(value, markerStyle) is { } text ? new MarkerContent.Text(text) : null,
         };
 
         return content is null ? null : (markerStyle, content);
@@ -2230,7 +2241,7 @@ internal sealed class BoxTreeBuilder
         var cache = new CascadeCache();
         _counters = new CounterScopes();
         ApplyCounters(root, rootStyle, DisplayKeyword(rootStyle));
-        _counters.EnterChildren();
+        _counters.EnterChildren(root, rootStyle);
         if (!RecountChildren(root, live, cache, changed))
         {
             return false;
@@ -2290,11 +2301,19 @@ internal sealed class BoxTreeBuilder
         }
 
         ApplyCounters(element, style, display);
-        _counters.EnterChildren();
+        _counters.EnterChildren(element, style);
         try
         {
             if (display == "contents")
             {
+                // The counter walk has no local box to update for these
+                // pseudo-elements. Rebuild their containing box instead.
+                if (_style.HasPseudoElementRule(element, PseudoElement.Before, authorOnly: false)
+                    || _style.HasPseudoElementRule(element, PseudoElement.After, authorOnly: false))
+                {
+                    return false;
+                }
+
                 return RecountChildren(element, live, cache, changed);
             }
 
@@ -2395,7 +2414,7 @@ internal sealed class BoxTreeBuilder
     {
         foreach (var child in box.Children)
         {
-            if (child.GeneratedFor == pseudo)
+            if (child.Generated is { } generated && generated.Kind == pseudo && generated.Origin == box.Element)
             {
                 return child;
             }
@@ -2404,7 +2423,7 @@ internal sealed class BoxTreeBuilder
             {
                 foreach (var grandchild in child.Children)
                 {
-                    if (grandchild.GeneratedFor == pseudo)
+                    if (grandchild.Generated is { } nested && nested.Kind == pseudo && nested.Origin == box.Element)
                     {
                         return grandchild;
                     }

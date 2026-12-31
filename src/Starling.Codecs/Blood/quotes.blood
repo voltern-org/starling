@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Content 3 §2.5. The low bit closes a quote and bit 1 suppresses
+// output. The upper word returns the depth, the lower word the index
+// plus two (one for no glyph, zero for a failed call).
+@export("starling_quote_step")
+pub fn quote_step(depth: i32, action: i32, pairs: i32) -> i64 {
+    if depth < 0 || pairs < 0 || pairs > 1073741823 || action < 0 || action > 3 {
+        return 0
+    }
+    let closing = action == 1 || action == 3
+    if closing && depth == 0 {
+        return 1
+    }
+    let level = depth
+    let next = depth
+    if closing {
+        next -= 1
+        level = next
+    } else if next < 2147483647 {
+        next += 1
+    }
+    let index = 1
+    if action < 2 && pairs != 0 {
+        if level >= pairs {
+            level = pairs - 1
+        }
+        index = level * 2 + action + 2
+    }
+    next.to_i64() * 4294967296i64 + index.to_i64()
+}
+
+// The shared CLDR table has sorted ASCII keys padded with spaces,
+// followed by four UTF-16 quotation marks. Match whole subtags only.
+@export("starling_quote_language")
+pub fn quote_language(language: [u16], rows: [u16], width: i32) -> i32 {
+    if width <= 4 || rows.len() > 2147483647 || rows.len() % width.to_u64() != 0 {
+        return 0
+    }
+    let stride = width.to_u64()
+    let key = stride - 4
+    let end = language.len()
+    if end > key {
+        end = key
+        while end != 0 && language[end] != 45 {
+            end -= 1
+        }
+    }
+    while end != 0 {
+        let low = 0u64
+        let high = rows.len() / stride
+        while low < high {
+            let mid = (low + high) / 2
+            let offset = mid * stride
+            let order = 0i32
+            for i in 0u64..key {
+                let ch = 32u16
+                if i < end {
+                    ch = language[i]
+                    if ch >= 65 && ch <= 90 {
+                        ch += 32
+                    }
+                }
+                order = ch.to_i32() - rows[offset + i].to_i32()
+                if order != 0 {
+                    break
+                }
+            }
+            if order == 0 {
+                return (offset + key).to_i32() + 1
+            }
+            if order < 0 {
+                high = mid
+            } else {
+                low = mid + 1
+            }
+        }
+        end -= 1
+        while end != 0 && language[end] != 45 {
+            end -= 1
+        }
+    }
+    -1
+}

@@ -532,8 +532,9 @@ internal sealed class PositionLayout
         // Lay the contents out at the used width in the formatting context the
         // box establishes (block, flex or grid) for its natural height.
         var contentWidth = System.Math.Max(0, usedWidth - box.Padding.Horizontal - box.Border.Horizontal);
+        var verticalEdges = box.Padding.Vertical + box.Border.Vertical;
         var contentHeight = definiteHeight is { } outerHeight
-            ? System.Math.Max(0, outerHeight - box.Padding.Vertical - box.Border.Vertical)
+            ? _block.ClampHeight(box, System.Math.Max(0, outerHeight - verticalEdges), cbDocRect.Height)
             : (double?)null;
         var naturalHeight = _block.LayoutItem(box, contentWidth, contentHeight, subgrid: default);
 
@@ -541,32 +542,29 @@ internal sealed class PositionLayout
         // its height from the intrinsic ratio at the used width, NOT from the
         // content height or the insets. Without this, an absolutely-positioned
         // image (e.g. the hero's decorative "echo" birds) collapsed to h=0.
-        double? replacedHeight = null;
         if (box is Box.ImageBox img && heightResolved is null)
         {
             var iw = img.IntrinsicWidth > 0 ? img.IntrinsicWidth : 1;
             var ih = img.IntrinsicHeight > 0 ? img.IntrinsicHeight : 1;
             var replacedContentW = System.Math.Max(0, usedWidth - box.Padding.Horizontal - box.Border.Horizontal);
-            var replacedContentH = img.Natural == Box.NaturalDimensions.None ? ih : replacedContentW * (ih / iw);
-            replacedHeight = replacedContentH + box.Padding.Vertical + box.Border.Vertical;
+            naturalHeight = img.Natural == Box.NaturalDimensions.None ? ih : replacedContentW * (ih / iw);
         }
 
-        // CSS 2.1 §10.6.4 — when height is `auto` but BOTH top and bottom are
-        // specified, the used height is derived from the insets (cb height minus
-        // top/bottom), exactly like the width axis derives width from left/right.
-        // Only when at most one vertical inset is set does auto height shrink-wrap
-        // to the content. Without this, an inset-sized overlay (e.g. a glow with
-        // `inset: -56px`) collapsed to its zero content height and never painted.
-        var heightExplicit = heightResolved ?? replacedHeight ?? (bothVerticalInsets
-            ? (double?)null
-            : naturalHeight + box.Padding.Vertical + box.Border.Vertical);
+        // CSS 2.1 §10.7. Resolve anchoring and auto margins at the constrained
+        // height, including when the insets supplied the tentative height.
+        var constrainedHeight = contentHeight ?? _block.ClampHeight(box, naturalHeight, cbDocRect.Height);
+        if (contentHeight is null && constrainedHeight != naturalHeight
+            && (BlockLayout.IsFlexContainer(box.Style) || BlockLayout.IsGridContainer(box.Style)))
+        {
+            _block.LayoutItem(box, contentWidth, constrainedHeight, subgrid: default);
+        }
 
         var (top, _, usedHeight, marginTop, marginBottom) = ResolveAxis(
             startInset: props.Top,
             endInset: props.Bottom,
             cbStart: cbDocRect.Y,
             cbExtent: cbDocRect.Height,
-            explicitSize: heightExplicit,
+            explicitSize: constrainedHeight + verticalEdges,
             startMargin: box.Margin.Top,
             endMargin: box.Margin.Bottom,
             startMarginAuto: IsAutoMargin(box, PropertyId.MarginTop),

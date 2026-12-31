@@ -16,6 +16,7 @@
     { "name": "CSSContainerRule", "implementation": "CssomContainerRule" },
     { "name": "CSSLayerBlockRule", "implementation": "CssomLayerBlockRule" },
     { "name": "CSSLayerStatementRule", "implementation": "CssomLayerStatementRule" },
+    { "name": "CSSScopeRule", "implementation": "CssomScopeRule" },
     { "name": "CSSStartingStyleRule", "implementation": "CssomStartingStyleRule" },
     { "name": "CSSImportRule", "implementation": "CssomImportRule" },
     { "name": "CSSNamespaceRule", "implementation": "CssomNamespaceRule" },

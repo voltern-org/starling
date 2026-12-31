@@ -204,6 +204,10 @@ public sealed class ComputedStyle
 
     public IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> CustomProperties { get; }
 
+    // CSS Color 4 §14.5: currentcolor computes to itself. Only color itself
+    // needs the inherited used value to resolve that keyword.
+    internal CssColor? InheritedCurrentColor { get; init; }
+
     /// <summary>The px value of <c>1rem</c> for this element's descendants:
     /// the root element's computed font size.</summary>
     internal double RootFontSizePx { get; init; } = 16d;
@@ -214,6 +218,9 @@ public sealed class ComputedStyle
     /// <summary>The fonts, viewport and container that resolved this
     /// element's relative lengths. Keyframe values compute against it.</summary>
     internal CssResolutionContext LengthContext { get; init; } = CssResolutionContext.Default;
+
+    /// <summary>Scale for glyphs after font-size-adjust. The computed font-size and em units retain their original size.</summary>
+    public double FontSizeScale => LengthContext.FontSizeScale;
 
     /// <summary>The context that resolved <c>font-size</c>: the parent's
     /// font and line height, with percentages of the parent's font size.</summary>
@@ -284,6 +291,7 @@ public sealed class ComputedStyle
 
         return new ComputedStyle((_values, _frame), CustomProperties, _resolution)
         {
+            InheritedCurrentColor = InheritedCurrentColor,
             RootFontSizePx = RootFontSizePx,
             RootLineHeight = RootLineHeight,
             LengthContext = LengthContext,
@@ -304,6 +312,40 @@ public sealed class ComputedStyle
 
     public CssValue Get(PropertyId property)
     {
+        if (property == PropertyId.TextAlign)
+        {
+            var align = Get(PropertyId.TextAlignAll);
+            return align is CssKeyword { Name: "justify" } && Get(PropertyId.TextAlignLast) is CssKeyword { Name: "justify" }
+                ? new CssKeyword("justify-all") : align;
+        }
+        if (property == PropertyId.WhiteSpace
+            && Get(PropertyId.WhiteSpaceCollapse) is CssKeyword collapse
+            && Get(PropertyId.TextWrapMode) is CssKeyword wrap)
+        {
+            var trim = Get(PropertyId.WhiteSpaceTrim);
+            if (trim is CssKeyword { Name: "none" } && PropertyRegistry.WhiteSpaceKeyword(collapse.Name, wrap.Name) is { } legacy)
+            {
+                return legacy;
+            }
+            var values = new List<CssValue>(3);
+            if (collapse.Name != "collapse")
+            {
+                values.Add(collapse);
+            }
+            if (wrap.Name != "wrap")
+            {
+                values.Add(wrap);
+            }
+            if (trim is CssValueList edges)
+            {
+                values.AddRange(edges.Values);
+            }
+            else if (trim is not CssKeyword { Name: "none" })
+            {
+                values.Add(trim);
+            }
+            return values.Count == 1 ? values[0] : new CssValueList(values);
+        }
         if (property == PropertyId.TextWrap)
         {
             var mode = Get(PropertyId.TextWrapMode);
@@ -321,7 +363,8 @@ public sealed class ComputedStyle
     public bool SameValue(PropertyId property, ComputedStyle other)
     {
         ArgumentNullException.ThrowIfNull(other);
-        return CssValueEquality.DeepEquals(Get(property), other.Get(property));
+        return (property != PropertyId.Color || InheritedCurrentColor == other.InheritedCurrentColor)
+            && CssValueEquality.DeepEquals(Get(property), other.Get(property));
     }
 
     private CssValue FrameGet(PropertyId property)
@@ -352,7 +395,7 @@ public sealed class ComputedStyle
             return true;
         }
 
-        if (other is null)
+        if (other is null || InheritedCurrentColor != other.InheritedCurrentColor)
         {
             return false;
         }
@@ -507,6 +550,7 @@ public sealed class ComputedStyle
 
         return new ComputedStyle(Merge(overrides), CustomProperties, _resolution)
         {
+            InheritedCurrentColor = InheritedCurrentColor,
             RootFontSizePx = RootFontSizePx,
             RootLineHeight = RootLineHeight,
             LengthContext = LengthContext,
@@ -544,6 +588,7 @@ public sealed class ComputedStyle
     {
         return new ComputedStyle(Merge(overrides), customProperties, _resolution)
         {
+            InheritedCurrentColor = InheritedCurrentColor,
             RootFontSizePx = RootFontSizePx,
             RootLineHeight = RootLineHeight,
             LengthContext = lengthContext,
@@ -579,7 +624,14 @@ public sealed class ComputedStyle
                 : PropertyRegistry.InitialValue(id);
         }
 
-        return new ComputedStyle(values, CustomProperties, _resolution) { RootFontSizePx = RootFontSizePx, RootLineHeight = RootLineHeight, LengthContext = LengthContext, FontSizeContext = FontSizeContext };
+        return new ComputedStyle(values, CustomProperties, _resolution)
+        {
+            InheritedCurrentColor = InheritedCurrentColor,
+            RootFontSizePx = RootFontSizePx,
+            RootLineHeight = RootLineHeight,
+            LengthContext = LengthContext,
+            FontSizeContext = FontSizeContext,
+        };
     }
 
     /// <summary>Layout-time used-value resolution. Resolves any remaining
@@ -605,7 +657,24 @@ public sealed class ComputedStyle
         => Get(property) as CssLength ?? CssLength.Zero;
 
     public CssColor GetColor(PropertyId property)
-        => Get(property) as CssColor ?? CssColor.Black;
+        => UsedColor(property) as CssColor ?? CssColor.Black;
+
+    private CssValue UsedColor(PropertyId property)
+    {
+        var value = Get(property);
+        if (value is CssKeyword { Name: var name })
+        {
+            if (name.Equals("currentcolor", StringComparison.OrdinalIgnoreCase))
+            {
+                return property == PropertyId.Color ? InheritedCurrentColor ?? CssColor.Black : UsedColor(PropertyId.Color);
+            }
+            if (SystemColors.TryGet(name, out var color))
+            {
+                return color;
+            }
+        }
+        return value;
+    }
 
     public string GetPropertyValue(string name)
     {
@@ -625,16 +694,40 @@ public sealed class ComputedStyle
         return SerializePropertyValue(property, Get(property));
     }
 
-    private static string SerializePropertyValue(PropertyId property, CssValue value)
+    private string SerializePropertyValue(PropertyId property, CssValue value)
     {
-        if (property is PropertyId.Content)
+        if (property == PropertyId.TextDecoration && PropertyRegistry.TryGetLonghands("text-decoration", out var longhands))
+        {
+            // Keep the initial currentcolor keyword until the shorthand
+            // has omitted its default components.
+            return ShorthandSerializer.Serialize("text-decoration", longhands, id => ToCssText(WithSystemColors(Get(id))));
+        }
+
+        if (property == PropertyId.GridLanesDirection
+            && value is CssValueList { Values: [CssKeyword direction, CssKeyword { Name: "track-reverse" }, CssKeyword { Name: "fill-reverse" }] })
+        {
+            return $"{direction.Name} fill-reverse track-reverse";
+        }
+
+        if (property is PropertyId.Content or PropertyId.GridTemplateAreas or PropertyId.Quotes)
         {
             return ContentText(value);
+        }
+
+        if (property is PropertyId.AnimationTimingFunction or PropertyId.TransitionTimingFunction)
+        {
+            return Animations.TimingFunction.ComputedText(value);
         }
 
         if (property is PropertyId.FontFamily && value is CssValueList or CssString or CssKeyword)
         {
             return FontFamilyValueParser.Serialize(value);
+        }
+
+        if (property is PropertyId.FontFeatureSettings or PropertyId.FontVariationSettings or PropertyId.FontLanguageOverride
+            or PropertyId.FontVariantAlternates)
+        {
+            return CssomDeclarationBlock.ValueText(value);
         }
 
         // Compositing 1 §3.4.3: one comma-separated entry per layer.
@@ -691,6 +784,21 @@ public sealed class ComputedStyle
         }
 
         property = StyleEngine.PhysicalProperty(this, property);
+        // CSS Display 3 §2.7. A flex or grid item is blockified even when
+        // querying a pseudo-element that did not generate a box.
+        if (property == PropertyId.Display && IsFlexOrGridItem(parentBox) && Get(property) is CssKeyword display)
+        {
+            return display.Name switch
+            {
+                "inline" or "inline-block" or "run-in" => "block",
+                "inline-flex" => "flex",
+                "inline-grid" => "grid",
+                "inline-grid-lanes" => "grid-lanes",
+                "inline-table" => "table",
+                _ => display.Name,
+            };
+        }
+
         if (TryGetResolvedBackgroundValue(property) is { } background)
         {
             return background;
@@ -705,7 +813,7 @@ public sealed class ComputedStyle
         // in a color or a shadow, and the auto of caret-color and outline-color
         // use the color property. A system color resolves to its color.
         var value = Get(property);
-        var color = WithSystemColors(Get(PropertyId.Color));
+        var color = UsedColor(PropertyId.Color);
         if (property is PropertyId.CaretColor or PropertyId.OutlineColor && value is CssKeyword { Name: var keyword }
             && keyword.Equals("auto", StringComparison.OrdinalIgnoreCase))
         {
@@ -833,7 +941,7 @@ public sealed class ComputedStyle
     private bool IsFlexOrGridItem(ComputedStyle? parentBox)
         => Get(PropertyId.Display) is not CssKeyword { Name: "none" or "contents" }
            && Get(PropertyId.Position) is not CssKeyword { Name: "absolute" or "fixed" }
-           && parentBox?.Get(PropertyId.Display) is CssKeyword { Name: "flex" or "inline-flex" or "grid" or "inline-grid" };
+           && parentBox?.Get(PropertyId.Display) is CssKeyword { Name: "flex" or "inline-flex" or "grid" or "inline-grid" or "grid-lanes" or "inline-grid-lanes" };
 
     // -----------------------------------------------------------------
     // Custom-property serialization (CSS Syntax §8.1)
@@ -938,6 +1046,9 @@ public sealed class ComputedStyle
                     AppendValue(builder, item);
                 }
                 break;
+            case CssFunctionValue { Name: nameof(CssTokenType.LeftSquare) } group:
+                CssValueSerializer.AppendSquareBlock(builder, group.Arguments, AppendValue);
+                break;
             case CssFunctionValue function:
                 builder.Append(function.Name).Append('(');
                 for (var i = 0; i < function.Arguments.Count; i++)
@@ -971,7 +1082,8 @@ public sealed class ComputedStyle
                 builder.Append(CultureInfo.InvariantCulture, $"{dimension.Value}{dimension.Unit}");
                 break;
             case CssUrl url:
-                builder.Append("url(").Append(url.Value).Append(')');
+                Selectors.SelectorSerializer.AppendString(builder.Append("url("), url.Value);
+                builder.Append(')');
                 break;
             default:
                 builder.Append(ToCssText(value));
@@ -1077,10 +1189,15 @@ public sealed class ComputedStyle
             CssNumber number => number.Value.ToString(CultureInfo.InvariantCulture),
             CssPercentage percentage => percentage.ToString(),
             CssLength length => length.ToString(),
+            // CSS Values §10.13 sorts percentages before dimensions.
+            CssCalc sum when sum.TryLengthPercentage(out var parts) => parts.Px == 0
+                ? CssNumber.WithUnit(parts.Percent, "%")
+                : string.Create(CultureInfo.InvariantCulture,
+                    $"calc({parts.Percent}% {(parts.Px < 0 ? "-" : "+")} {Math.Abs(parts.Px)}px)"),
             CssDimension dimension => CssNumber.WithUnit(dimension.Value, dimension.Unit),
             CssColor color => color.ToString(),
             CssString text => text.Value,
-            CssUrl url => $"url({url.Value})",
+            CssUrl url => $"url({Selectors.SelectorSerializer.SerializeString(url.Value)})",
             CssValueList or CssFunctionValue => SerializeCompound(value),
             CssVarReference variable => variable.Fallback is null ? $"var({variable.Name})" : SerializeCompound(variable),
             CssPendingSubstitution pending => SerializeComponents(pending.Values, comments: false),

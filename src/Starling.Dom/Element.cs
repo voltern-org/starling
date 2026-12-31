@@ -421,6 +421,12 @@ public class Element : Node
         return _attributes?.GetNamedItem(name)?.Value;
     }
 
+    // The style attribute can be parsed after the document base changes.
+    // A new write replaces the previous declaration block even for equal text.
+    internal Url.Url? InlineStyleBaseUrl { get; private set; }
+
+    internal int InlineStyleVersion { get; private set; }
+
     public void SetAttribute(string name, string value)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -708,9 +714,15 @@ public class Element : Node
                 ReferenceEquals(attribute.OwnerElement, this) ? attribute.Value : null);
         }
 
-        // DOM "change an attribute" handles a set to the same value like any
-        // other change. Rendering cannot change, so invalidation skips it.
-        var changed = oldValue is null || !ReferenceEquals(attribute.OwnerElement, this)
+        // A style write can change URL resolution even for equal text.
+        var styleWrite = attribute is { Namespace: null, LocalName: "style" };
+        if (styleWrite)
+        {
+            InlineStyleVersion++;
+            InlineStyleBaseUrl = ReferenceEquals(attribute.OwnerElement, this) ? OwnerDocument?.BaseUrl : null;
+        }
+
+        var changed = styleWrite || oldValue is null || !ReferenceEquals(attribute.OwnerElement, this)
             || !string.Equals(attribute.Value, oldValue, StringComparison.Ordinal);
         if (OwnerDocument is { } d)
         {

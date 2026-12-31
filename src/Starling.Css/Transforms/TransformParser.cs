@@ -28,6 +28,12 @@ public static class TransformParser
             return true;
         }
 
+        // Check the shape and units of each transform before the target
+        // element is known. The declaration keeps its unresolved numbers.
+        if (property is PropertyId.Transform or PropertyId.Scale or PropertyId.Rotate or PropertyId.Translate or PropertyId.Perspective)
+        {
+            value = TreeCounting.Bind(value, null);
+        }
         return property switch
         {
             PropertyId.Transform => IsNone(value) || TryParseList(value, out _),

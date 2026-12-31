@@ -51,7 +51,8 @@ internal static class PropertyGrammar
             return false;
         }
 
-        return new Matcher(input, new Budget(), property).MatchAll(compiled.Node);
+        return OpenTypeSettings.ValidTags(property, input)
+            && new Matcher(input, new Budget(), property).MatchAll(compiled.Node);
     }
 
     /// <summary>True when <paramref name="value"/> matches the grammar of
@@ -62,7 +63,8 @@ internal static class PropertyGrammar
     {
         var grammar = s_descriptors.GetOrAdd(atRule + " " + descriptor, static key =>
             PropertyGrammars.Descriptors.TryGetValue(key, out var definition) ? WithCustomIdents(ValueGrammar.Parse(definition)) : null);
-        return grammar is not null && new Matcher(WithoutWhitespace(value), new Budget(), descriptor).MatchAll(grammar);
+        return grammar is not null && !TreeCounting.Contains(value) && OpenTypeSettings.ValidTags(descriptor, value)
+            && new Matcher(WithoutWhitespace(value), new Budget(), descriptor).MatchAll(grammar);
     }
 
     /// <summary>The name of every property with a grammar.</summary>
@@ -82,11 +84,19 @@ internal static class PropertyGrammar
 
     private static GrammarNode? CompileType(string name)
         => s_types.GetOrAdd(name, static type =>
-            PropertyGrammars.Types.TryGetValue(type, out var definition) ? WithCustomIdents(ValueGrammar.Parse(definition)) : null);
+            PropertyGrammars.Types.TryGetValue(type, out var definition) ? WithCustomIdents(ValueGrammar.Parse(definition), type) : null);
 
-    private static GrammarNode WithCustomIdents(GrammarNode node)
+    private static GrammarNode WithCustomIdents(GrammarNode node, string? type = null)
     {
         var keywords = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (type == "line-names")
+        {
+            // CSS Grid 2 §7.2: the grid-line keywords are reserved even
+            // inside a track list's bracketed line names.
+            keywords.Add("auto");
+            keywords.Add("span");
+        }
+
         CollectKeywords(node, keywords);
         return Rewrite(node, keywords.ToFrozenSet(StringComparer.OrdinalIgnoreCase));
     }
@@ -235,6 +245,7 @@ internal static class PropertyGrammar
                         && input[position] is CssFunction { Name: var name } candidate
                         && name.Equals(function.Name, StringComparison.OrdinalIgnoreCase)
                         && MatchesWhole(function.Arguments, candidate.Values)
+                        && (function.Name is not ("linear" or "steps") || Animations.TimingFunction.ValidStops(candidate))
                         && next(position + 1);
 
                 case BlockNode block:
@@ -265,7 +276,9 @@ internal static class PropertyGrammar
                     return MatchUnordered(anyOf.Items, 0, position, requireAll: false, next);
 
                 case RepeatNode repeat:
-                    return MatchRepeat(repeat, 0, position, next);
+                    return repeat.Max > 32 && input.Count - position > 32
+                        ? MatchLongRepeat(repeat, position, next)
+                        : MatchRepeat(repeat, 0, position, next);
 
                 case NonEmptyNode nonEmpty:
                     {
@@ -343,19 +356,7 @@ internal static class PropertyGrammar
         {
             if (count < repeat.Max)
             {
-                var start = position;
-                if (repeat.CommaSeparated && count > 0)
-                {
-                    if (position < input.Count && input[position] is CssTokenValue { Token.Type: CssTokenType.Comma })
-                    {
-                        start++;
-                    }
-                    else
-                    {
-                        start = -1;
-                    }
-                }
-
+                var start = RepeatStart(repeat, count, position);
                 if (start >= 0
                     && Match(repeat.Item, start, end => end > position && MatchRepeat(repeat, count + 1, end, next)))
                 {
@@ -364,6 +365,88 @@ internal static class PropertyGrammar
             }
 
             return count >= repeat.Min && next(position);
+        }
+
+        private int RepeatStart(RepeatNode repeat, int count, int position)
+        {
+            if (!repeat.CommaSeparated || count == 0)
+            {
+                return position;
+            }
+
+            return position < input.Count && input[position] is CssTokenValue { Token.Type: CssTokenType.Comma }
+                ? position + 1 : -1;
+        }
+
+        // A repeated group can hold many matcher frames for each item.
+        // Keep the alternatives on an explicit stack for long lists. Try
+        // longer matches first, then backtrack to the enclosing sequence.
+        private bool MatchLongRepeat(RepeatNode repeat, int position, Func<int, bool> next)
+        {
+            var states = new List<(int Position, int Count, bool Accept)> { (position, 0, false) };
+            var seen = new HashSet<(int Position, int Count)>();
+            var count = 0;
+            var exhausted = false;
+            Func<int, bool> collect = Collect;
+            while (states.Count > 0)
+            {
+                var state = states[^1];
+                states.RemoveAt(states.Count - 1);
+                position = state.Position;
+                count = state.Count;
+                if (state.Accept)
+                {
+                    if (next(position))
+                    {
+                        return true;
+                    }
+                    continue;
+                }
+
+                // Counts above the minimum are equivalent for an unbounded
+                // repeat, except that a zero count needs no leading comma.
+                var key = repeat.Max == int.MaxValue ? Math.Min(count, Math.Max(1, repeat.Min)) : count;
+                if (!seen.Add((position, key)))
+                {
+                    continue;
+                }
+
+                if (count >= repeat.Min)
+                {
+                    states.Add((position, count, true));
+                }
+
+                var start = RepeatStart(repeat, count, position);
+                if (count < repeat.Max && start >= 0 && start < input.Count)
+                {
+                    var first = states.Count;
+                    Match(repeat.Item, start, collect);
+                    if (exhausted)
+                    {
+                        return false;
+                    }
+                    if (states.Count > first + 1)
+                    {
+                        states.Reverse(first, states.Count - first);
+                    }
+                }
+            }
+
+            return false;
+
+            bool Collect(int end)
+            {
+                if (end > position)
+                {
+                    if (!budget.Spend())
+                    {
+                        exhausted = true;
+                        return true;
+                    }
+                    states.Add((end, count + 1, false));
+                }
+                return false;
+            }
         }
 
         private bool MatchType(TypeNode type, int position, Func<int, bool> next)
@@ -543,7 +626,7 @@ internal static class PropertyGrammar
 
     private static bool IsTransformFunction(CssComponentValue value)
         => value is CssFunction function
-            && ParsesAs(function, static parsed => parsed is CssFunctionValue fn && TransformParser.TryParseFunction(fn, out _));
+            && ParsesAs(function, static parsed => TreeCounting.Bind(parsed, null) is CssFunctionValue fn && TransformParser.TryParseFunction(fn, out _));
 
     private static bool IsBasicShape(CssComponentValue value)
         => value is CssFunction function
@@ -628,9 +711,7 @@ internal static class PropertyGrammar
     }
 
     private static bool IsMathFunction(string name)
-        => name.ToLowerInvariant() is "calc" or "min" or "max" or "clamp" or "round" or "mod" or "rem"
-            or "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2"
-            or "sqrt" or "pow" or "hypot" or "log" or "exp" or "abs" or "sign";
+        => CssValueParser.IsMathFunction(name.ToLowerInvariant());
 
     private static NumericType CalcType(CssFunction function)
     {

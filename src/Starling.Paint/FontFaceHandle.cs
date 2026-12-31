@@ -2,6 +2,7 @@
 using SixLabors.Fonts;
 using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
+using Starling.Layout.Text;
 
 namespace Starling.Paint;
 
@@ -15,14 +16,17 @@ internal sealed class FontFaceHandle : IFontFaceCandidate
 {
     private readonly Lazy<LoadedFamily?> _family;
 
-    private FontFaceHandle(FontFaceTraits traits, UnicodeRangeSet? unicodeRange, Func<FontFamily?> load)
+    private FontFaceHandle(FontFaceTraits traits, UnicodeRangeSet? unicodeRange, Func<FontFamily?> load, FontFaceSettings settings = default)
     {
         Traits = traits;
         UnicodeRange = unicodeRange;
+        Defaults = settings == default ? null : new FontFaceDefaults(settings);
         _family = new Lazy<LoadedFamily?>(() => Load(load), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     public FontFaceTraits Traits { get; }
+
+    internal FontFaceDefaults? Defaults { get; }
 
     /// <summary>The code points the face may draw; null covers all.</summary>
     public UnicodeRangeSet? UnicodeRange { get; }
@@ -36,12 +40,12 @@ internal sealed class FontFaceHandle : IFontFaceCandidate
         });
 
     /// <summary>A family whose font data the registry already decoded.</summary>
-    public static FontFaceHandle FromFamily(FontFaceTraits traits, UnicodeRangeSet? unicodeRange, FontFamily family) =>
-        new(traits, unicodeRange, () => family);
+    public static FontFaceHandle FromFamily(FontFaceTraits traits, UnicodeRangeSet? unicodeRange, FontFamily family, FontFaceSettings settings = default) =>
+        new(traits, unicodeRange, () => family, settings);
 
     /// <summary>A single-face font file.</summary>
-    public static FontFaceHandle FromFile(FontFaceTraits traits, UnicodeRangeSet? unicodeRange, string path) =>
-        new(traits, unicodeRange, () => new FontCollection().Add(path));
+    public static FontFaceHandle FromFile(FontFaceTraits traits, UnicodeRangeSet? unicodeRange, string path, FontFaceSettings settings = default) =>
+        new(traits, unicodeRange, () => new FontCollection().Add(path), settings);
 
     /// <summary>Face <paramref name="index"/> of a font collection file.</summary>
     public static FontFaceHandle FromCollectionFile(FontFaceTraits traits, string path, int index) =>

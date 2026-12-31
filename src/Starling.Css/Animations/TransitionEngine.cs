@@ -123,7 +123,7 @@ public sealed class TransitionEngine
         var fromValue = prior is null ? previousValue : Sample(prior.Transition) ?? previousValue;
 
         if (!TryReadLayer(property, readProperty, out var layer)
-            || !Interpolator.CanInterpolate(property, fromValue, newValue))
+            || (!layer.AllowDiscrete && !Interpolator.CanInterpolate(property, fromValue, newValue)))
         {
             if (prior is not null)
             {
@@ -411,7 +411,42 @@ public sealed class TransitionEngine
     private static CssValue? Sample(CssTransition t)
         => t.Effect is KeyframeEffect effect ? effect.Sample(t.Property, underlying: null, resolve: null) : null;
 
-    private readonly record struct TransitionLayer(double DurationMs, double DelayMs, TimingFunction TimingFunction);
+    private readonly record struct TransitionLayer(double DurationMs, double DelayMs, TimingFunction TimingFunction, bool AllowDiscrete);
+
+    // CSS Transitions 2 §2.5 allows discrete pairs, including discrete
+    // fallbacks on continuous properties. Non-animatable properties stay out.
+    private static bool Transitionable(PropertyId id) => id is not (
+        PropertyId.TransitionProperty or PropertyId.TransitionDuration or PropertyId.TransitionTimingFunction
+        or PropertyId.TransitionDelay or PropertyId.TransitionBehavior or PropertyId.AnimationName
+        or PropertyId.AnimationDuration or PropertyId.AnimationTimingFunction or PropertyId.AnimationDelay
+        or PropertyId.AnimationIterationCount or PropertyId.AnimationDirection or PropertyId.AnimationFillMode
+        or PropertyId.AnimationPlayState or PropertyId.AnimationComposition or PropertyId.AnimationTimeline
+        or PropertyId.AnimationRangeStart or PropertyId.AnimationRangeEnd or PropertyId.ScrollTimelineName
+        or PropertyId.ScrollTimelineAxis or PropertyId.ViewTimelineName or PropertyId.ViewTimelineAxis
+        or PropertyId.ViewTimelineInset or PropertyId.TimelineScope or PropertyId.Direction or PropertyId.WritingMode
+        or PropertyId.TextOrientation or PropertyId.UnicodeBidi or PropertyId.WillChange or PropertyId.Contain
+        or PropertyId.Container or PropertyId.ContainerType or PropertyId.ContainerName);
+
+    private static readonly PropertyId[] WithDiscrete = Array.FindAll(Enum.GetValues<PropertyId>(), Transitionable);
+
+    internal static IReadOnlyList<PropertyId> Candidates(CssValue before, CssValue after)
+        => AnyDiscrete(after) || AnyDiscrete(before) ? WithDiscrete : Interpolator.AnimatableProperties;
+
+    private static bool AnyDiscrete(CssValue value)
+    {
+        if (value is CssValueList list)
+        {
+            foreach (var item in list.Values)
+            {
+                if (item is CssKeyword { Name: "allow-discrete" })
+                {
+                    return true;
+                }
+            }
+        }
+
+        return value is CssKeyword { Name: "allow-discrete" };
+    }
 
     /// <summary>
     /// Finds the timing that applies to <paramref name="property"/>: the last
@@ -424,7 +459,7 @@ public sealed class TransitionEngine
         AnimatedProperty property, Func<PropertyId, CssValue?> readProperty, out TransitionLayer layer)
     {
         layer = default;
-        if (property is AnimatedProperty.Standard { Id: var id } && !Interpolator.IsAnimatable(id))
+        if (property is AnimatedProperty.Standard { Id: var id } && !Transitionable(id))
         {
             return false;
         }
@@ -445,7 +480,8 @@ public sealed class TransitionEngine
         layer = new TransitionLayer(
             duration,
             delay,
-            TimingFunction.FromCss(LayerValue(readProperty(PropertyId.TransitionTimingFunction), index)));
+            TimingFunction.FromCss(LayerValue(readProperty(PropertyId.TransitionTimingFunction), index)),
+            LayerValue(readProperty(PropertyId.TransitionBehavior), index) is CssKeyword { Name: "allow-discrete" });
         return true;
     }
 

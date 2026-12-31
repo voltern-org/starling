@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Starling.Bindings.Observers;
 using Starling.Css.Cssom;
+using Starling.Css.Parser;
 using Starling.Css.Selectors;
 using Starling.Css.Tokenizer;
 using Starling.Dom;
@@ -494,27 +495,44 @@ public static class WindowBinding
                 () => StyleHost(realm, element)?.GetComputedCustomPropertyNames(element) ?? []);
         }
 
-        // The tokenizer resolves escapes, so `:bef\ore` names ::before.
-        var (name, legacyForm) = CssTokenizer.Tokenize(pseudoElement) switch
-        {
-            [{ Type: CssTokenType.Colon }, { Type: CssTokenType.Colon }, { Type: CssTokenType.Ident, Value: var ident }, { Type: CssTokenType.Eof }] => (ident, false),
-            [{ Type: CssTokenType.Colon }, { Type: CssTokenType.Ident, Value: var ident }, { Type: CssTokenType.Eof }] => (ident, true),
-            _ => (string.Empty, false),
-        };
-        var kind = PseudoElementHelpers.FromName(name);
-        var legacy = kind is PseudoElement.Before or PseudoElement.After or PseudoElement.FirstLine or PseudoElement.FirstLetter;
-        if (kind is not (PseudoElement.Before or PseudoElement.After or PseudoElement.Marker
-                or PseudoElement.Placeholder or PseudoElement.Backdrop or PseudoElement.FileSelectorButton)
-            || (legacyForm && !legacy))
+        if (ParseComputedPseudo(pseudoElement) is not { } pseudo)
         {
             return ComputedStyleDeclaration.Empty();
         }
 
-        var cssName = kind.ToCssName();
+        var argument = (pseudo as NamedPseudoElementSelector)?.Argument;
         return new ComputedStyleDeclaration(
             () => HasComputedStyle(realm, element),
-            property => StyleHost(realm, element)?.GetComputedPseudoProperty(element, cssName, property) ?? string.Empty,
+            property => StyleHost(realm, element)?.GetComputedPseudoProperty(element, pseudo.Name, argument, property) ?? string.Empty,
             () => []);
+    }
+
+    private static PseudoElementSelector? ParseComputedPseudo(string text)
+    {
+        var values = new CssParser(text).ParseComponentValueList();
+        // A selector list admits trailing whitespace. A pseudo-element
+        // query must consist of just the pseudo-element selector.
+        if (values is not [CssTokenValue { Token.Type: CssTokenType.Colon }, CssTokenValue { Token.Type: CssTokenType.Ident }]
+            and not [CssTokenValue { Token.Type: CssTokenType.Colon }, CssTokenValue { Token.Type: CssTokenType.Colon },
+                CssTokenValue { Token.Type: CssTokenType.Ident } or CssFunction])
+        {
+            return null;
+        }
+
+        try
+        {
+            // The selector parser handles legacy colons, escapes, argument
+            // syntax and implicit function closure at the end of the input.
+            var selectors = SelectorParser.ParseSelectorList(values).Selectors;
+            return selectors is [{ Parts: [{ Compound.SimpleSelectors: [PseudoElementSelector pseudo] }] }]
+                && pseudo.Kind is not (PseudoElement.Unknown or PseudoElement.Part or PseudoElement.Slotted)
+                && pseudo is not NamedPseudoElementSelector { Argument: null } and not NamedPseudoElementSelector { Classes.Count: > 0 }
+                    ? pseudo : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
     }
 
     // The layout of the element's own document computes its style, also for a

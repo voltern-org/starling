@@ -26,7 +26,7 @@ internal sealed partial class ImageSharpBackend
     {
         var run = shaped is ImageSharpShapedRun prepared && prepared.CanReuseAtSize(size)
             ? prepared
-            : ImageSharpTextMeasurer.ShapeRun(text, ResolveFont(spec, size), spec.DisableKerning, shaped?.LetterSpacing ?? 0);
+            : ImageSharpTextMeasurer.ShapeRun(text, ResolveFont(spec, size), spec.DisableKerning, shaped?.LetterSpacing ?? 0, spec.RightToLeft);
         // WebGPU accepts built-in brushes only. GlyphRunBrush needs a CPU pixel buffer.
         if (!_useWebGpu && TryDrawGlyphMasks(canvas, run, x, baselineY, toDevice, color, fit, offsetX))
         {
@@ -150,6 +150,13 @@ internal sealed partial class ImageSharpBackend
                 placed[next++] = new PlacedGlyph(origins[i].X + mask.Left, origins[i].Y + mask.Top, mask);
             }
 
+            // Compositing partially covered pixels rounds each blend.
+            // For an RTL sequence use the same order as separate text
+            // boxes. Keep marks and mixed-direction runs in shaper order.
+            if (placed.Length > 1 && run.SourceIndices is { } indices && IsReversed(indices))
+            {
+                Array.Reverse(placed);
+            }
             return placed;
         }
         finally
@@ -158,6 +165,19 @@ internal sealed partial class ImageSharpBackend
             ArrayPool<GlyphMask>.Shared.Return(masks, clearArray: true);
             ArrayPool<(int X, int Y)>.Shared.Return(origins);
         }
+    }
+
+    private static bool IsReversed(ReadOnlySpan<int> indices)
+    {
+        for (var i = 1; i < indices.Length; i++)
+        {
+            if (indices[i - 1] <= indices[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // Offscreen glyph masks use the foreground's device grid. A layer can

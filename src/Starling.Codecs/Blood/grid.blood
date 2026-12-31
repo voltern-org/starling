@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Grid 2 §12.6–8, definite available space. A non-negative factor
+// denotes a flexible track. -1 is inflexible, -2 can stretch after flex,
+// and -3 marks a flexible track frozen at its base size.
+@export("starling_grid_distribute_f64")
+pub fn grid_distribute(mut sizes: [f64], limits: [f64], mut factors: [f64], space: f64) -> i32 {
+    let n = sizes.len()
+    if limits.len() != n || factors.len() != n {
+        return 0
+    }
+
+    let epsilon: f64 = 0.000000001
+    let free = space
+    // Maximize inflexible tracks. Each pass either spends the available
+    // space or reaches at least one growth limit.
+    while free > epsilon {
+        let count: f64 = 0.0
+        for i in 0u64..n {
+            if factors[i] < 0.0 && sizes[i] < limits[i] - epsilon {
+                count += 1.0
+            }
+        }
+        if count == 0.0 {
+            break
+        }
+
+        let share = free / count
+        let distributed: f64 = 0.0
+        for i in 0u64..n {
+            if factors[i] < 0.0 && sizes[i] < limits[i] - epsilon {
+                let room = limits[i] - sizes[i]
+                let growth = if share < room { share } else { room }
+                sizes[i] += growth
+                distributed += growth
+            }
+        }
+        free -= distributed
+        if distributed <= epsilon {
+            break
+        }
+    }
+
+    if free <= epsilon {
+        return 1
+    }
+
+    // The flex fraction includes base sizes. Recalculate it without
+    // tracks that would end up smaller than their base sizes.
+    let flexible_space = free
+    let stretch_count: f64 = 0.0
+    for i in 0u64..n {
+        if factors[i] >= 0.0 {
+            flexible_space += sizes[i]
+        } else if factors[i] == -2.0 {
+            stretch_count += 1.0
+        }
+    }
+    loop {
+        let total: f64 = 0.0
+        let reserved: f64 = 0.0
+        for i in 0u64..n {
+            if factors[i] >= 0.0 {
+                total += factors[i]
+            } else if factors[i] == -3.0 {
+                reserved += sizes[i]
+            }
+        }
+        if total <= 0.0 {
+            break
+        }
+        let fraction = (flexible_space - reserved) / (if total > 1.0 { total } else { 1.0 })
+        let unit = if fraction < 0.0 { 0.0 } else { fraction }
+        let froze = false
+        for i in 0u64..n {
+            if factors[i] >= 0.0 && sizes[i] > factors[i] * unit + epsilon {
+                factors[i] = -3.0
+                froze = true
+            }
+        }
+        if !froze {
+            for i in 0u64..n {
+                if factors[i] >= 0.0 {
+                    let target = factors[i] * unit
+                    if target > sizes[i] {
+                        free -= target - sizes[i]
+                        sizes[i] = target
+                    }
+                }
+            }
+            break
+        }
+    }
+
+    // A sum of flex factors below one can leave space for auto tracks.
+    if stretch_count > 0.0 && free > epsilon {
+        let share = free / stretch_count
+        for i in 0u64..n {
+            if factors[i] == -2.0 {
+                sizes[i] += share
+            }
+        }
+    }
+    1
+}
+
+// CSS Grid 3 §4.4. The cursor is a distance from the fill start. Return a
+// one-based index into ends so zero always signals an unavailable result.
+@export("starling_grid_lane_start_f64")
+pub fn grid_lane_start(ends: [f64], span: i32, cursor: i32, reverse: i32, tolerance: f64) -> i32 {
+    let n = ends.len()
+    if n > 2147483647 || span < 1 || cursor < 0 || !(tolerance >= 0.0) {
+        return 0
+    }
+    let width = span.to_u64()
+    if width > n || cursor.to_u64() > n {
+        return 0
+    }
+
+    // Each possible span contains exactly one of these pivot tracks. Grow
+    // from each pivot toward the lower neighbor. This reaches a full span
+    // at the smallest possible maximum and visits O(n) tracks in total.
+    let best: f64 = 0.0
+    let pivot = width - 1
+    while pivot < n {
+        let left = pivot
+        let right = pivot + 1
+        let peak = ends[pivot]
+        while right - left < width {
+            if right == n || (left > 0 && ends[left - 1] < ends[right]) {
+                left -= 1
+                if ends[left] > peak {
+                    peak = ends[left]
+                }
+            } else {
+                if ends[right] > peak {
+                    peak = ends[right]
+                }
+                right += 1
+            }
+        }
+        if pivot == width - 1 || peak < best {
+            best = peak
+        }
+        pivot += width
+    }
+
+    // Every window in a run below the threshold is a possible placement.
+    // Prefer the first one at or after the cursor, then wrap to the start.
+    let maximum = best + tolerance
+    let run: u64 = 0
+    let first: i32 = 0
+    for offset in 0u64..n {
+        let index = if reverse != 0 { n - 1 - offset } else { offset }
+        if ends[index] <= maximum {
+            run += 1
+            if run >= width {
+                let start = offset + 1 - width
+                let position = if reverse != 0 { index + 1 } else { start + 1 }
+                if start >= cursor.to_u64() {
+                    return position.to_i32()
+                }
+                if first == 0 {
+                    first = position.to_i32()
+                }
+            }
+        } else {
+            run = 0
+        }
+    }
+    first
+}
+
+// CSS Grid 2 §7.2.3.2 and Grid 3 §3.1.1. Space excludes non-repeated
+// tracks and their gutters. -1 requests the largest provisional size of
+// the track at this offset in each copy of the repeated track list.
+@export("starling_grid_auto_repeat_f64")
+pub fn grid_auto_repeat(body: [f64], measured: [f64], space: f64, gap: f64, minimum: i32, limit: i32) -> i32 {
+    let n = body.len()
+    if n == 0 || limit < 1 || !std.f64.is_finite(space) || !std.f64.is_finite(gap) || gap < 0.0 {
+        return 0
+    }
+    if measured.len() % n != 0 {
+        return 0
+    }
+
+    let total: f64 = 0.0
+    for i in 0u64..n {
+        let breadth = body[i]
+        if breadth == -1.0 {
+            if measured.len() == 0 {
+                return 0
+            }
+            let j = i
+            while j < measured.len() {
+                let candidate = measured[j]
+                if !std.f64.is_finite(candidate) || candidate < 0.0 {
+                    return 0
+                }
+                if candidate > breadth {
+                    breadth = candidate
+                }
+                j += n
+            }
+        } else if !std.f64.is_finite(breadth) || breadth < 0.0 {
+            return 0
+        }
+        total += std.f64.max(breadth, 1.0)
+    }
+
+    let quotient = space / (total + gap * n.to_f64())
+    let epsilon: f64 = 0.000000001
+    let count = if minimum != 0 { -std.f64.floor(-quotient + epsilon) } else { std.f64.floor(quotient + epsilon) }
+    if count <= 1.0 {
+        return 1
+    }
+    if count >= limit.to_f64() {
+        return limit
+    }
+    count.to_i32()
+}

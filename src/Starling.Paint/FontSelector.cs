@@ -76,12 +76,13 @@ internal sealed class FontSelector
         // CSS Fonts 4 §5.2: the primary face must cover the space character.
         var primary = candidates.FirstOrDefault(face => face.Covers(' ') && face.TryGetFamily(out _, out _))
             ?? LastResort(spec.Selection);
+        spec = primary.Defaults?.Apply(spec) ?? spec;
         var font = Instantiate(primary, spec, size);
 
         // Resolving an installed family can read every face in a system font
         // collection. A primary face with all requested glyphs needs none of
         // those later families. Materialize the fallback list on its first use.
-        ImageSharpFontLookup.SetFallback(font, new FaceChainFallback(() =>
+        ImageSharpFontLookup.SetShaping(font, spec, new FaceChainFallback(() =>
         {
             var faces = candidates.ToList();
             faces.Remove(primary);
@@ -254,6 +255,7 @@ internal sealed class FontSelector
             values["ital"] = 1f;
         }
 
+        face.Defaults?.ApplyVariations(values);
         foreach (var variation in spec.Variations)
         {
             values[variation.Tag] = variation.Value;

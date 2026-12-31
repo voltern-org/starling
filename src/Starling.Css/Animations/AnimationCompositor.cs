@@ -39,7 +39,7 @@ public sealed class AnimationCompositor
     private readonly ConditionalWeakTable<ComputedStyle, ComputedStyle> _composedFrom = new();
 
     // Sample's results for the clock and animations they were sampled at.
-    private readonly Dictionary<Element, (ComputedStyle Base, ComputedStyle Frame)> _samples = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Element, (ComputedStyle Base, ComputedStyle? Parent, ComputedStyle Frame)> _samples = new(ReferenceEqualityComparer.Instance);
     private (double Now, int Version) _samplesAt = (double.NaN, -1);
 
     public AnimationCompositor(AnimationEngine animations, TransitionEngine transitions)
@@ -222,6 +222,42 @@ public sealed class AnimationCompositor
 
     /// <summary>Updates CSS animations and transitions from the static cascade
     /// before a frame or a computed-style read samples the element.</summary>
+    /// <returns>The current static inheritance parent, when cached.</returns>
+    public ComputedStyle? ObserveStyle(Element element, ComputedStyle staticStyle, CascadeCache cache)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(staticStyle);
+        ArgumentNullException.ThrowIfNull(cache);
+
+        // A cascade-only style query can reach the child before layout sees
+        // its parent. Apply changed ancestors from the root down, as in layout.
+        ComputedStyle? inherited = null;
+        List<(Element Element, ComputedStyle Style)>? changed = null;
+        var current = element;
+        while (FlatTree.InheritanceParent(current) is { } parent && cache.TryGet(parent, out var style))
+        {
+            inherited ??= style;
+            if (ReferenceEquals(StaticStyle(parent), style))
+            {
+                break;
+            }
+            (changed ??= []).Add((parent, style));
+            current = parent;
+        }
+        if (changed is not null)
+        {
+            for (var i = changed.Count - 1; i >= 0; i--)
+            {
+                ObserveStyle(changed[i].Element, changed[i].Style);
+            }
+        }
+
+        ObserveStyle(element, staticStyle);
+        return inherited;
+    }
+
+    /// <summary>Updates CSS animations and transitions from the static cascade
+    /// before a frame or a computed-style read samples the element.</summary>
     public void ObserveStyle(Element element, ComputedStyle staticStyle)
     {
         ArgumentNullException.ThrowIfNull(element);
@@ -252,20 +288,37 @@ public sealed class AnimationCompositor
         }
         else if (!ReferenceEquals(before, staticStyle))
         {
-            if (DeclaresTimedTransition(staticStyle) || _transitions.HasActiveTransition(element))
+            // An unrendered element has no before-change style for a new
+            // transition. Existing exit transitions can still reverse.
+            if ((!IsUndisplayed(before) && DeclaresTimedTransition(staticStyle)) || _transitions.HasActiveTransition(element))
             {
                 var transitionProperty = PhysicalTransitionProperty(staticStyle, staticStyle.Get(PropertyId.TransitionProperty));
                 Func<PropertyId, CssValue?> read = p => p == PropertyId.TransitionProperty ? transitionProperty
                     : staticStyle.TryGet(p, out var v) ? v : null;
-                foreach (var prop in Interpolator.AnimatableProperties)
+                var candidates = TransitionEngine.Candidates(before.Get(PropertyId.TransitionBehavior), staticStyle.Get(PropertyId.TransitionBehavior));
+                foreach (var prop in candidates)
                 {
                     if (before.TryGet(prop, out var oldVal) && staticStyle.TryGet(prop, out var newVal)
                         && !ReferenceEquals(oldVal, newVal))
                     {
+                        if (FollowsAncestorTransition(element, before, staticStyle, prop))
+                        {
+                            continue;
+                        }
+
                         if (AllowsKeywords(staticStyle, prop))
                         {
                             oldVal = Interpolator.SizeEndpoint(oldVal);
                             newVal = Interpolator.SizeEndpoint(newVal);
+                        }
+                        else if (prop is PropertyId.BoxShadow or PropertyId.TextShadow)
+                        {
+                            if (CssValueEquality.DeepEquals(oldVal, newVal))
+                            {
+                                continue;
+                            }
+                            oldVal = Interpolator.ShadowEndpoint(oldVal, before.GetColor(PropertyId.Color));
+                            newVal = Interpolator.ShadowEndpoint(newVal, staticStyle.GetColor(PropertyId.Color));
                         }
 
                         _transitions.OnValueChanged(element, prop, oldVal, newVal, read);
@@ -280,6 +333,66 @@ public sealed class AnimationCompositor
             {
                 ForgetUndisplayedDescendants(element);
             }
+        }
+    }
+
+    // CSS Transitions §3. A value that follows an ancestor's running
+    // transition already changes with each frame. A changed declaration
+    // still gets its own transition toward the parent's after-change value.
+    private bool FollowsAncestorTransition(Element element, ComputedStyle before, ComputedStyle after, PropertyId property)
+    {
+        if (_transitions.ActiveCount == 0 || _transitions.GetTransition(element, property) is not null)
+        {
+            return false;
+        }
+
+        if (before.Inherited?.Contains(property) != true || after.Inherited?.Contains(property) != true)
+        {
+            if (before.FontDependents is not { FontSize: { } oldSize } oldFont
+                || after.FontDependents is not { FontSize: { } newSize } newFont
+                || !CssValueEquality.DeepEquals(oldSize, newSize)
+                || Specified(newFont, property) is not { } value
+                || !CssValueEquality.DeepEquals(value, Specified(oldFont, property)))
+            {
+                return false;
+            }
+
+            property = PropertyId.FontSize;
+        }
+
+        while (FlatTree.InheritanceParent(element) is { } parent)
+        {
+            if (_transitions.GetTransition(parent, property) is not null)
+            {
+                return true;
+            }
+
+            if (StaticStyle(parent)?.Inherited?.Contains(property) != true)
+            {
+                break;
+            }
+            element = parent;
+        }
+        return false;
+
+        static CssValue? Specified(FontDependents font, PropertyId id)
+        {
+            if (id == PropertyId.FontSize)
+            {
+                return font.FontSize;
+            }
+            if (id == PropertyId.LineHeight)
+            {
+                return font.LineHeight;
+            }
+            for (var i = 0; i < font.Lengths.Count; i++)
+            {
+                if (font.Lengths[i].Key == id)
+                {
+                    return font.Lengths[i].Value;
+                }
+            }
+            return null;
         }
     }
 
@@ -301,7 +414,7 @@ public sealed class AnimationCompositor
         // Overlay the animation and transition samples. A transition
         // applies at the transition origin and wins (§3.2).
         var followed = FontFrame.FollowParent(element, staticStyle, parentFrame, rootFrame);
-        var composed = Overlay(element, followed, rootFrame);
+        var composed = Overlay(element, followed, parentFrame, rootFrame);
         if (!ReferenceEquals(composed, followed))
         {
             _composedFrom.AddOrUpdate(composed, followed);
@@ -326,6 +439,10 @@ public sealed class AnimationCompositor
     /// with mid-tween values; this entry point has no such hazard.
     /// </summary>
     public ComputedStyle Sample(Element element, ComputedStyle baseStyle)
+        => SampleWithParent(element, baseStyle, inheritanceSource: null);
+
+    /// <summary>Samples with the current inheritance parent for a cascade-only style query.</summary>
+    public ComputedStyle SampleWithParent(Element element, ComputedStyle baseStyle, ComputedStyle? inheritanceSource)
     {
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(baseStyle);
@@ -341,7 +458,8 @@ public sealed class AnimationCompositor
             AddElementsAnimating(static _ => true, _passesOn);
             _samplesAt = at;
         }
-        else if (_samples.TryGetValue(element, out var sample) && ReferenceEquals(sample.Base, baseStyle))
+        else if (_samples.TryGetValue(element, out var sample) && ReferenceEquals(sample.Base, baseStyle)
+            && ReferenceEquals(sample.Parent, inheritanceSource))
         {
             return sample.Frame;
         }
@@ -352,8 +470,8 @@ public sealed class AnimationCompositor
         var underlying = _composedFrom.TryGetValue(baseStyle, out var from) ? from : baseStyle;
         var parentFrame = ParentFrame(element);
         var followed = parentFrame is null ? underlying : FontFrame.FollowParent(element, underlying, parentFrame, root: null);
-        var frame = Overlay(element, followed, rootFrame: null);
-        _samples[element] = (baseStyle, frame);
+        var frame = Overlay(element, followed, parentFrame ?? inheritanceSource, rootFrame: null);
+        _samples[element] = (baseStyle, inheritanceSource, frame);
         return frame;
     }
 
@@ -371,25 +489,35 @@ public sealed class AnimationCompositor
         var animated = new List<AnimatedProperty>();
         _animations.Document.CollectAnimatedProperties(element, pseudoElement: null, animated);
         var font = AnimatedProperty.For(PropertyId.FontSize);
+        var ratio = AnimatedProperty.For(PropertyId.FontSizeAdjust);
         var lineHeight = AnimatedProperty.For(PropertyId.LineHeight);
-        if (parentFrame is null && !animated.Contains(font) && !animated.Contains(lineHeight)
-            && !transitioned.Contains(font) && !transitioned.Contains(lineHeight))
+        if (parentFrame is null && !animated.Contains(font) && !animated.Contains(ratio) && !animated.Contains(lineHeight)
+            && !transitioned.Contains(font) && !transitioned.Contains(ratio) && !transitioned.Contains(lineHeight))
         {
             return null;
         }
 
         var style = parentFrame is null ? staticStyle : FontFrame.FollowParent(element, staticStyle, parentFrame, root: null);
         var resolver = new KeyframeValueResolver();
-        resolver.Reset(element, style, staticStyle.CustomProperties);
+        resolver.Reset(element, style, staticStyle.CustomProperties, InheritanceSource(element, parentFrame));
         var isRoot = FlatTree.InheritanceParent(element) is null;
         var customProperties = staticStyle.CustomProperties;
         var overrides = new Dictionary<PropertyId, CssValue>();
         var context = style.LengthContext;
         var fontSize = SampleFirst(element, PropertyId.FontSize, style, resolver, animated, transitioned);
         var fontPx = fontSize is CssLength { Unit: CssLengthUnit.Px } px ? px.Value : style.LengthContext.FontSizePx;
-        resolver.LengthContext = style.LengthContext;
+        var adjustment = SampleFirst(element, PropertyId.FontSizeAdjust, style, resolver, animated, transitioned);
+        if (adjustment is not null)
+        {
+            overrides[PropertyId.FontSizeAdjust] = adjustment;
+        }
+        if (fontSize is not null || adjustment is not null)
+        {
+            context = FontFrame.Resolve(element, style, fontPx, style.FontSizeContext, parentFrame: null, animatedLineHeight: null, overrides, root: null, isRoot, ref customProperties);
+            resolver.LengthContext = context;
+        }
         var animatedLineHeight = SampleFirst(element, PropertyId.LineHeight, style, resolver, animated, transitioned);
-        if (fontSize is not null || animatedLineHeight is not null)
+        if (animatedLineHeight is not null)
         {
             context = FontFrame.Resolve(element, style, fontPx, style.FontSizeContext, parentFrame: null, animatedLineHeight, overrides, root: null, isRoot, ref customProperties);
         }
@@ -426,7 +554,7 @@ public sealed class AnimationCompositor
         if ((grandFrame is not null || _passesOn.Contains(parent)) && StaticStyle(parent) is { } parentStatic)
         {
             var followed = grandFrame is null ? parentStatic : FontFrame.FollowParent(parent, parentStatic, grandFrame, root: null);
-            var composed = Overlay(parent, followed, rootFrame: null);
+            var composed = Overlay(parent, followed, grandFrame, rootFrame: null);
             frame = ReferenceEquals(composed, parentStatic) ? null : composed;
         }
 
@@ -458,7 +586,10 @@ public sealed class AnimationCompositor
         }
     }
 
-    private ComputedStyle Overlay(Element element, ComputedStyle baseStyle, RootFontFrame? rootFrame)
+    private ComputedStyle? InheritanceSource(Element element, ComputedStyle? parentFrame)
+        => parentFrame ?? (FlatTree.InheritanceParent(element) is { } parent ? StaticStyle(parent) : null);
+
+    private ComputedStyle Overlay(Element element, ComputedStyle baseStyle, ComputedStyle? parentFrame, RootFontFrame? rootFrame)
     {
         var customFrame = _customFrames.For(element);
         if (customFrame is null && !_animations.Document.HasAnimations(element) && !_transitions.HasActiveTransition(element))
@@ -473,7 +604,7 @@ public sealed class AnimationCompositor
         _scratch = null;
         try
         {
-            return Overlay(element, baseStyle, rootFrame, customFrame, scratch);
+            return Overlay(element, baseStyle, parentFrame, rootFrame, customFrame, scratch);
         }
         finally
         {
@@ -494,12 +625,13 @@ public sealed class AnimationCompositor
         public KeyframeValueResolver Resolver { get; } = new();
     }
 
-    private ComputedStyle Overlay(Element element, ComputedStyle baseStyle, RootFontFrame? rootFrame, CustomPropertyFrame? customFrame, OverlayScratch scratch)
+    private ComputedStyle Overlay(Element element, ComputedStyle baseStyle, ComputedStyle? parentFrame, RootFontFrame? rootFrame,
+        CustomPropertyFrame? customFrame, OverlayScratch scratch)
     {
         Dictionary<PropertyId, CssValue>? overrides = null;
         var customProperties = customFrame?.CustomProperties ?? baseStyle.CustomProperties;
         var resolver = scratch.Resolver;
-        resolver.Reset(element, baseStyle, customProperties);
+        resolver.Reset(element, baseStyle, customProperties, InheritanceSource(element, parentFrame));
         var animated = scratch.Animated;
         _animations.Document.CollectAnimatedProperties(element, pseudoElement: null, animated);
         var transitioned = _transitions.ActiveProperties(element);
@@ -512,11 +644,17 @@ public sealed class AnimationCompositor
         // The font samples first, so the element's font-relative lengths,
         // static or in keyframes, resolve against the font this frame paints with.
         var fontSize = SampleFirst(element, PropertyId.FontSize, baseStyle, resolver, animated, transitioned) ?? FrameValue(customFrame, PropertyId.FontSize);
+        var adjustment = SampleFirst(element, PropertyId.FontSizeAdjust, baseStyle, resolver, animated, transitioned) ?? FrameValue(customFrame, PropertyId.FontSizeAdjust);
+        var fontPx = fontSize is CssLength { Unit: CssLengthUnit.Px } size ? size.Value : baseStyle.LengthContext.FontSizePx;
         CssResolutionContext? lengthContext = null;
-        if (fontSize is CssLength { Unit: CssLengthUnit.Px } fontPx)
+        if (fontSize is CssLength { Unit: CssLengthUnit.Px } || adjustment is not null)
         {
             overrides = scratch.Overrides;
-            lengthContext = FontFrame.Resolve(element, baseStyle, fontPx.Value, baseStyle.FontSizeContext, parentFrame: null, animatedLineHeight: null, overrides, rootFrame, isRoot, ref customProperties);
+            if (adjustment is not null)
+            {
+                overrides[PropertyId.FontSizeAdjust] = adjustment;
+            }
+            lengthContext = FontFrame.Resolve(element, baseStyle, fontPx, baseStyle.FontSizeContext, parentFrame: null, animatedLineHeight: null, overrides, rootFrame, isRoot, ref customProperties);
             resolver.LengthContext = lengthContext;
         }
 
@@ -524,8 +662,7 @@ public sealed class AnimationCompositor
         if (lineHeight is not null)
         {
             overrides ??= scratch.Overrides;
-            var fontPxValue = fontSize is CssLength { Unit: CssLengthUnit.Px } f ? f.Value : baseStyle.LengthContext.FontSizePx;
-            lengthContext = FontFrame.Resolve(element, baseStyle, fontPxValue, baseStyle.FontSizeContext, parentFrame: null, lineHeight, overrides, rootFrame, isRoot, ref customProperties);
+            lengthContext = FontFrame.Resolve(element, baseStyle, fontPx, baseStyle.FontSizeContext, parentFrame: null, lineHeight, overrides, rootFrame, isRoot, ref customProperties);
             overrides[PropertyId.LineHeight] = lineHeight;
             resolver.LengthContext = lengthContext;
         }
@@ -544,7 +681,7 @@ public sealed class AnimationCompositor
         {
             foreach (var (prop, value) in customFrame.Values)
             {
-                if (prop is PropertyId.FontSize or PropertyId.LineHeight)
+                if (prop is PropertyId.FontSize or PropertyId.FontSizeAdjust or PropertyId.LineHeight)
                 {
                     continue;
                 }
@@ -561,7 +698,7 @@ public sealed class AnimationCompositor
         // value, or the result of the effects before it (Web Animations 1 §5.4).
         foreach (var key in animated)
         {
-            if (key is not AnimatedProperty.Standard { Id: var prop } || prop is PropertyId.FontSize or PropertyId.LineHeight or PropertyId.InterpolateSize)
+            if (key is not AnimatedProperty.Standard { Id: var prop } || prop is PropertyId.FontSize or PropertyId.FontSizeAdjust or PropertyId.LineHeight or PropertyId.InterpolateSize)
             {
                 continue;
             }
@@ -581,7 +718,7 @@ public sealed class AnimationCompositor
 
         for (var i = 0; i < transitioned.Count; i++)
         {
-            if (transitioned[i] is not AnimatedProperty.Standard { Id: var prop } || prop is PropertyId.FontSize or PropertyId.LineHeight)
+            if (transitioned[i] is not AnimatedProperty.Standard { Id: var prop } || prop is PropertyId.FontSize or PropertyId.FontSizeAdjust or PropertyId.LineHeight)
             {
                 continue;
             }
@@ -657,6 +794,19 @@ public sealed class AnimationCompositor
             PseudoElement.Before => "::before",
             PseudoElement.After => "::after",
             PseudoElement.Marker => "::marker",
+            PseudoElement.FirstLine => "::first-line",
+            PseudoElement.FirstLetter => "::first-letter",
+            PseudoElement.Selection => "::selection",
+            PseudoElement.GrammarError => "::grammar-error",
+            PseudoElement.SpellingError => "::spelling-error",
+            PseudoElement.TargetText => "::target-text",
+            PseudoElement.SearchText => "::search-text",
+            PseudoElement.Placeholder => "::placeholder",
+            PseudoElement.Backdrop => "::backdrop",
+            PseudoElement.FileSelectorButton => "::file-selector-button",
+            PseudoElement.DetailsContent => "::details-content",
+            PseudoElement.PickerIcon => "::picker-icon",
+            PseudoElement.Checkmark => "::checkmark",
             _ => null,
         };
         if (selector is null)
@@ -665,11 +815,14 @@ public sealed class AnimationCompositor
         }
 
         var document = _animations.Document;
-        var resolver = new KeyframeValueResolver(element, pseudoStyle, pseudoStyle.CustomProperties);
+        var resolver = new KeyframeValueResolver();
+        resolver.Reset(element, pseudoStyle, pseudoStyle.CustomProperties, StaticStyle(element));
+        var restricted = PseudoProperties.RestrictedSet(pseudo);
         Dictionary<PropertyId, CssValue>? overrides = null;
         foreach (var key in document.AnimatedProperties(element, selector))
         {
-            if (key is not AnimatedProperty.Standard { Id: var prop } || prop == PropertyId.InterpolateSize)
+            if (key is not AnimatedProperty.Standard { Id: var prop } || prop == PropertyId.InterpolateSize
+                || (restricted != PseudoProperties.Set.None && !PseudoProperties.Allows(restricted, prop)))
             {
                 continue;
             }
@@ -737,21 +890,17 @@ public sealed class AnimationCompositor
 
         private Element _element = null!;
         private ComputedStyle _style = null!;
+        private ComputedStyle? _parent;
         private IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> _customProperties = null!;
 
         public KeyframeValueResolver() => Resolve = ResolveValue;
 
-        /// <summary>A resolver whose references read <paramref name="customProperties"/>, the element's custom properties for the frame.</summary>
-        public KeyframeValueResolver(
-            Element element, ComputedStyle style, IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
-            : this()
-            => Reset(element, style, customProperties);
-
-        /// <summary>Points the resolver at <paramref name="element"/>'s frame, as the constructor that takes them does.</summary>
-        public void Reset(Element element, ComputedStyle style, IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
+        public void Reset(Element element, ComputedStyle style,
+            IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties, ComputedStyle? parent)
         {
             _element = element;
             _style = style;
+            _parent = parent;
             _customProperties = customProperties;
             LengthContext = style.LengthContext;
             Property = default;
@@ -764,7 +913,19 @@ public sealed class AnimationCompositor
 
         public Func<CssValue, CssValue?> Resolve { get; }
 
-        public CssValue Endpoint(CssValue value) => AllowsKeywords(_style, Property) ? Interpolator.SizeEndpoint(value) : value;
+        public CssValue Endpoint(CssValue value)
+        {
+            if (Property is PropertyId.FontWeight or PropertyId.FontStretch or PropertyId.FontSizeAdjust
+                or PropertyId.FontVariationSettings or PropertyId.FontFeatureSettings)
+            {
+                return Interpolator.FontEndpoint(Property, value, LengthContext, _parent?.Get(PropertyId.FontWeight));
+            }
+            if (Property is PropertyId.TextShadow or PropertyId.BoxShadow)
+            {
+                return Interpolator.ShadowEndpoint(value, _style.GetColor(PropertyId.Color));
+            }
+            return AllowsKeywords(_style, Property) ? Interpolator.SizeEndpoint(value) : value;
+        }
 
         private CssValue? ResolveValue(CssValue value)
         {
@@ -773,12 +934,16 @@ public sealed class AnimationCompositor
                 return null;
             }
 
-            if (Interpolator.IsSize(Property) && substituted is CssKeyword { Name: "initial" or "unset" })
+            // A shared keyframe may inherit a different computed value on
+            // every target and frame. Resolve before the keyframe cache.
+            if (substituted is CssKeyword { Name: "initial" or "inherit" or "unset" } wide)
             {
-                return Endpoint(PropertyRegistry.InitialValue(Property));
+                var inherits = wide.Name == "inherit" || (wide.Name == "unset" && PropertyRegistry.Inherits(Property));
+                return Endpoint(inherits && _parent is not null ? _parent.Get(Property) : PropertyRegistry.InitialValue(Property));
             }
 
             var context = Property == PropertyId.FontSize ? _style.FontSizeContext : LengthContext;
+            substituted = TreeCounting.Bind(substituted, _element);
             if (!ReferenceEquals(substituted, value))
             {
                 return Endpoint(CssCalcResolver.Resolve(substituted, context));

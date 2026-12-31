@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../Starling.Codecs/Blood/Engine.props" Condition="'$(StarlingBloodEngineLibrary)' != ''" />
   <PropertyGroup>
     <IsPackable>false</IsPackable>
   </PropertyGroup>

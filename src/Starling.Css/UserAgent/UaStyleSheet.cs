@@ -6,7 +6,7 @@ public static class UaStyleSheet
 {
     public const string Source = """
         html, body, div, section, article, main, header, footer, nav, aside,
-        p, h1, h2, h3, h4, h5, h6, hgroup, blockquote, pre, address, figure, figcaption,
+        p, :heading, hgroup, blockquote, pre, address, figure, figcaption,
         listing, plaintext, xmp, search, dialog,
         ul, ol, menu, dir, li, dl, dt, dd, form, fieldset, legend {
           display: block;
@@ -38,6 +38,10 @@ public static class UaStyleSheet
 
         /* CSS Shadow 1 §4.1.1: a slot generates no box of its own. */
         slot { display: contents; }
+
+        /* HTML §15.3.4, phrasing content. */
+        q::before { content: open-quote; }
+        q::after { content: close-quote; }
 
         /* WHATWG HTML §15.3.1 "Hidden elements": when the scripting flag is
            enabled the UA sheet applies `noscript { display: none !important; }`.
@@ -112,12 +116,14 @@ public static class UaStyleSheet
           color: CanvasText;
           background-color: Canvas;
         }
-        h1 { display: block; font-size: 2em; margin: 0.67em 0; font-weight: 700; }
-        h2 { display: block; font-size: 1.5em; margin: 0.83em 0; font-weight: 700; }
-        h3 { display: block; font-size: 1.17em; margin: 1em 0; font-weight: 700; }
-        h4 { display: block; margin: 1.33em 0; font-weight: 700; }
-        h5 { display: block; font-size: 0.83em; margin: 1.67em 0; font-weight: 700; }
-        h6 { display: block; font-size: 0.67em; margin: 2.33em 0; font-weight: 700; }
+        /* HTML §15.3.6 uses the computed heading level for size and spacing. */
+        :heading { font-weight: 700; }
+        :heading(1) { font-size: 2em; margin-block: 0.67em; }
+        :heading(2) { font-size: 1.5em; margin-block: 0.83em; }
+        :heading(3) { font-size: 1.17em; margin-block: 1em; }
+        :heading(4) { font-size: 1em; margin-block: 1.33em; }
+        :heading(5) { font-size: 0.83em; margin-block: 1.67em; }
+        :heading(6, 7, 8, 9) { font-size: 0.67em; margin-block: 2.33em; }
         /* HTML §15.3.7 lists. list-style-type inherits, so setting it on the
            container reaches every <li> descendant. */
         dir, dl, menu, ol, ul { margin-top: 1em; margin-bottom: 1em; }
@@ -130,6 +136,8 @@ public static class UaStyleSheet
         :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: circle; }
         :is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: square; }
         li { display: list-item; }
+        /* CSS Lists 3 §3.1.1 isolates the marker from the item's text. */
+        ::marker { unicode-bidi: isolate; text-transform: none; text-indent: initial; font-variant-numeric: tabular-nums; }
         ol[type="1"], li[type="1"] { list-style-type: decimal; }
         ol[type=a s], li[type=a s] { list-style-type: lower-alpha; }
         ol[type=A s], li[type=A s] { list-style-type: upper-alpha; }
@@ -176,9 +184,21 @@ public static class UaStyleSheet
            as `<font color>`, as presentational hints. */
         center { display: block; text-align: center; }
         /* HTML §15.3.5 bidirectional text. */
-        [dir]:dir(ltr), bdi:dir(ltr) { direction: ltr; }
+        [dir]:dir(ltr), bdi:dir(ltr), input[type=tel i]:dir(ltr) { direction: ltr; }
         [dir]:dir(rtl), bdi:dir(rtl) { direction: rtl; }
-        bdi, output, [dir] { unicode-bidi: isolate; }
+        address, blockquote, center, div, figure, figcaption, footer, form, header, hr,
+        legend, listing, main, p, plaintext, pre, summary, xmp, article, aside,
+        :heading, hgroup, nav, search, section, table, caption, colgroup, col, thead,
+        tbody, tfoot, tr, td, th, dir, dd, dl, dt, menu, ol, ul, li, bdi, output,
+        [dir=ltr i], [dir=rtl i], [dir=auto i] { unicode-bidi: isolate; }
+        bdo, bdo[dir] { unicode-bidi: isolate-override; }
+        /* An absent or unknown input type is in the Text state. */
+        input[dir=auto i]:not([type=hidden i], [type=password i], [type=date i],
+            [type=month i], [type=week i], [type=time i], [type=datetime-local i],
+            [type=number i], [type=range i], [type=color i], [type=checkbox i],
+            [type=radio i], [type=file i], [type=submit i], [type=image i],
+            [type=reset i], [type=button i]),
+        textarea[dir=auto i], pre[dir=auto i] { unicode-bidi: plaintext; }
         font { display: inline; }
         nobr { white-space: nowrap; }
         /* A plaintext-only editing host keeps the line feeds that Enter inserts, as in Chrome. */

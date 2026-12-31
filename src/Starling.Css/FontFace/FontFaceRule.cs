@@ -1,4 +1,5 @@
 using Starling.Css.FontLoading;
+using Starling.Css.Values;
 
 namespace Starling.Css.FontFace;
 
@@ -27,6 +28,37 @@ public sealed record FontFaceRule(
 
     /// <summary>The <c>font-display</c> descriptor.</summary>
     public FontDisplay Display { get; init; }
+
+    public FontFaceSettings Settings { get; init; }
+}
+
+/// <summary>OpenType defaults for a single selected font face.</summary>
+public readonly record struct FontFaceSettings
+{
+    // Preserve canonical strings for cheap value equality when the font
+    // set changes. Only the selected face needs typed settings.
+    private readonly string? _features;
+    private readonly string? _variations;
+
+    internal FontFaceSettings(string? features, string? variations, string? languageOverride)
+    {
+        _features = features is null or "normal" or "" ? null : features;
+        _variations = variations is null or "normal" or "" ? null : variations;
+        LanguageOverride = languageOverride;
+    }
+
+    public CssValue? Features => Parse(_features);
+    public CssValue? Variations => Parse(_variations);
+    public string? LanguageOverride { get; }
+
+    public static FontFaceSettings From(FontLoading.FontFace face)
+    {
+        ArgumentNullException.ThrowIfNull(face);
+        return new FontFaceSettings(face.FeatureSettings, face.VariationSettings, null);
+    }
+
+    private static CssValue? Parse(string? value) =>
+        value is not null && FontValueReader.Parse(value) is { } items ? CssValueParser.Parse(items) : null;
 }
 
 /// <summary>The <c>font-display</c> descriptor (CSS Fonts 4 §4.9).</summary>

@@ -11,16 +11,36 @@ using Starling.Layout.Box;
 
 namespace Starling.Layout.Inline;
 
-internal sealed class FirstLetterRule(StyleEngine styles, Element origin)
+internal sealed class FirstTextRules(StyleEngine styles, Element origin, bool line, bool letter)
 {
     private ComputedStyle? _inherited;
     private ComputedStyle? _resolved;
 
-    public ComputedStyle Resolve(ComputedStyle inherited)
+    public bool HasLine { get; } = line;
+    public bool HasLetter { get; } = letter;
+
+    public ComputedStyle ResolveLine(ComputedStyle inherited)
+        => Resolve(PseudoElement.FirstLine, inherited);
+
+    private ComputedStyle Resolve(PseudoElement pseudo, ComputedStyle inherited)
+        => styles.ComputePseudoElement(origin, pseudo, inherited) is { } style
+            ? styles.Compositor.SamplePseudoElement(origin, pseudo, style) : inherited;
+
+    public ComputedStyle ResolveInline(InlineBox box, ComputedStyle inherited)
+    {
+        if (box.Generated is { } generated)
+        {
+            return styles.ComputePseudoElement(generated.Origin, generated.Kind, inherited) is { } style
+                ? styles.Compositor.SamplePseudoElement(generated.Origin, generated.Kind, style) : inherited;
+        }
+        return box.Element is { } element ? styles.ComputeFirstLineChild(element, inherited) : inherited;
+    }
+
+    public ComputedStyle ResolveLetter(ComputedStyle inherited)
     {
         if (!ReferenceEquals(inherited, _inherited))
         {
-            _resolved = styles.ComputePseudoElement(origin, PseudoElement.FirstLetter, inherited)!;
+            _resolved = Resolve(PseudoElement.FirstLetter, inherited);
             _inherited = inherited;
         }
 
@@ -30,22 +50,73 @@ internal sealed class FirstLetterRule(StyleEngine styles, Element origin)
 
 internal sealed partial class InlineLayout
 {
-    private static void ApplyFirstLetter(Box.Box container, List<InlineRun> runs)
+    private static ComputedStyle? ApplyFirstTextRules(Box.Box container, List<InlineRun> runs)
     {
-        List<FirstLetterRule>? rules = null;
+        List<FirstTextRules>? rules = null;
+        var hasLetter = false;
         for (Box.Box? box = container; box is not null; box = FirstLineParent(box))
         {
-            if (box.FirstLetterRule is { } rule)
+            if (box.FirstTextRules is { } rule)
             {
                 (rules ??= []).Add(rule);
+                hasLetter |= rule.HasLetter;
             }
         }
 
         if (rules is null)
         {
-            return;
+            return null;
         }
+        ComputedStyle? line = null;
+        if (container.Style is { } style)
+        {
+            for (var i = rules.Count - 1; i >= 0; i--)
+            {
+                if (rules[i].HasLine)
+                {
+                    line = rules[i].ResolveLine(line ?? style);
+                }
+            }
+            if (line is not null)
+            {
+                ApplyFirstLine(runs, rules[0], line);
+            }
+        }
+        if (hasLetter)
+        {
+            ApplyFirstLetter(runs, rules);
+        }
+        return line;
+    }
 
+    // CSS Pseudo 4 §2.1.3. Inline descendants inherit through the first
+    // line. Their ordinary computed style remains available after wrapping.
+    private static void ApplyFirstLine(List<InlineRun> runs, FirstTextRules rule, ComputedStyle line)
+    {
+        Stack<ComputedStyle>? parents = null;
+        for (var i = 0; i < runs.Count; i++)
+        {
+            switch (runs[i])
+            {
+                case LineBreakRun:
+                    return;
+                case InlineBoxEdgeRun { Begin: true } edge:
+                    (parents ??= new()).Push(line);
+                    line = rule.ResolveInline(edge.Box, line);
+                    runs[i] = edge with { FirstLine = line };
+                    break;
+                case InlineBoxEdgeRun { Begin: false }:
+                    line = parents!.Pop();
+                    break;
+                case TextRun { Owner.IsControlValue: false, Owner.IsPlaceholder: false } text:
+                    text.Owner.FirstLineStyle = line;
+                    break;
+            }
+        }
+    }
+
+    private static void ApplyFirstLetter(List<InlineRun> runs, List<FirstTextRules> rules)
+    {
         var range = FindFirstLetter(runs);
         if (range is not { } letter)
         {
@@ -70,14 +141,18 @@ internal sealed partial class InlineLayout
 
             // CSS Pseudo 4 §2.2.3: nested pseudo-elements inherit from the
             // enclosing inline, then from the outermost first letter inward.
+            style = text.Owner.FirstLineStyle ?? style;
             for (var r = rules.Count - 1; r >= 0; r--)
             {
-                style = rules[r].Resolve(style);
+                if (rules[r].HasLetter)
+                {
+                    style = rules[r].ResolveLetter(style);
+                }
             }
 
             var start = i == letter.Start.Run ? letter.Start.Offset : 0;
             var end = i == letter.End.Run ? letter.End.Offset : text.Text.Length;
-            text.Owner.FirstLetterSource = start..end;
+            text.Owner.FirstLetterSource = (text.SourceOffset + start)..(text.SourceOffset + end);
             runs[i] = text with { Text = text.Text[start..end], Style = style, IsFirstLetter = true };
             if (end < text.Text.Length)
             {
@@ -99,25 +174,7 @@ internal sealed partial class InlineLayout
             return null;
         }
 
-        var line = normal;
-        if (box.FirstLineFragments > 0 && styles.HasFirstLineRules)
-        {
-            var container = box.Parent;
-            while (container is InlineBox inline && !IsAtomicInline(inline))
-            {
-                container = inline.Parent;
-            }
-
-            for (; container is not null; container = FirstLineParent(container))
-            {
-                if (container.Element is { } origin && styles.HasPseudoElementRule(origin, PseudoElement.FirstLine, authorOnly: false))
-                {
-                    line = styles.ComputePseudoElement(origin, PseudoElement.FirstLine, normal) ?? normal;
-                    break;
-                }
-            }
-        }
-
+        var line = box.FirstLineFragments > 0 && styles.HasFirstLineRules ? box.FirstLineStyle ?? normal : normal;
         var letter = box.FirstLetter?.Style ?? line;
         var transform = normal.Get(PropertyId.TextTransform);
         var lineChanges = !Equals(line.Get(PropertyId.TextTransform), transform);
@@ -135,7 +192,7 @@ internal sealed partial class InlineLayout
         if (lineChanges)
         {
             var indices = new List<int>();
-            var rendered = TextTransforms.Apply(source[end..], normal, indices);
+            var rendered = TextTransforms.Apply(source[end..], line, indices);
             var cursor = 0;
             for (var i = box.FirstLetter?.End ?? 0; i < box.FirstLineFragments; i++)
             {
@@ -169,15 +226,7 @@ internal sealed partial class InlineLayout
             return null;
         }
 
-        foreach (var child in parent.Children)
-        {
-            if (child is not MarkerBox && !BlockLayout.IsFloat(child.Style) && !BlockLayout.IsOutOfFlow(child.Style))
-            {
-                return ReferenceEquals(child, box) ? parent : null;
-            }
-        }
-
-        return null;
+        return IsBlockEdge(parent, box, reverse: false) ? parent : null;
     }
 
     private readonly record struct TextRunPosition(int Run, int Offset);

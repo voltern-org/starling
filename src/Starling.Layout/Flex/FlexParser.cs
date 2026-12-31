@@ -20,10 +20,8 @@ internal static class FlexParser
         var direction = Keyword(style, PropertyId.FlexDirection, "row");
         var row = direction is "row" or "row-reverse";
         var reverse = direction is "row-reverse" or "column-reverse";
-        var writingMode = Keyword(style, PropertyId.WritingMode, "horizontal-tb");
+        var (writingMode, inlineReversed, blockReversed) = FlowAxes(style);
         var horizontal = writingMode == "horizontal-tb";
-        var inlineReversed = (Keyword(style, PropertyId.Direction, "ltr") == "rtl") ^ (writingMode == "sideways-lr");
-        var blockReversed = writingMode is "vertical-rl" or "sideways-rl";
 
         var wrapping = style?.Get(PropertyId.FlexWrap);
         var wrap = wrapping switch
@@ -46,7 +44,7 @@ internal static class FlexParser
         var logicalStart = reverse ? JustifyContent.FlexEnd : JustifyContent.FlexStart;
         var justify = Keyword(style, PropertyId.JustifyContent, "flex-start") switch
         {
-            "flex-end" => JustifyContent.FlexEnd,
+            "flow-end" or "flex-end" => JustifyContent.FlexEnd,
             "start" => logicalStart,
             "end" => reverse ? JustifyContent.FlexStart : JustifyContent.FlexEnd,
             "left" when hasLeftEdge => leftAtEnd ? JustifyContent.FlexEnd : JustifyContent.FlexStart,
@@ -68,8 +66,8 @@ internal static class FlexParser
         // start/end fallback (CSS Box Alignment §9.3).
         var contentAlign = Keyword(style, PropertyId.AlignContent, "normal") switch
         {
-            "flex-start" => AlignContent.FlexStart,
-            "flex-end" => AlignContent.FlexEnd,
+            "flow-start" or "flex-start" => AlignContent.FlexStart,
+            "flow-end" or "flex-end" => AlignContent.FlexEnd,
             "start" or "baseline" or "first baseline" => AlignContent.Start,
             "end" or "last baseline" => AlignContent.End,
             "center" => AlignContent.Center,
@@ -100,6 +98,7 @@ internal static class FlexParser
             row ? columnGap : rowGap, row ? rowGap : columnGap)
         {
             BalanceLines = balance ? (int)Math.Clamp(NumberOr(style, PropertyId.FlexLineCount, 1), 1, int.MaxValue) : 0,
+            VerticalWriting = !horizontal,
         };
     }
 
@@ -108,14 +107,13 @@ internal static class FlexParser
         var grow = NumberOrZero(style, PropertyId.FlexGrow);
         // CSS Flex §7.2: flex-shrink's initial value is 1.
         var shrink = NumberOr(style, PropertyId.FlexShrink, fallback: 1);
-        var basis = ParseBasis(style);
         // `order` may be negative (CSS Flexbox §5.4).
         var order = style?.Get(PropertyId.Order) is CssNumber orderNumber ? (int)Math.Round(orderNumber.Value) : 0;
         // `align-self: auto` (the initial) defers to the container's
         // align-items at layout time (CSS Flexbox §8.3).
         var self = Keyword(style, PropertyId.AlignSelf, "auto");
         FlexAlignment<AlignItems>? alignSelf = self == "auto" ? null : MapAlignItems(style, PropertyId.AlignSelf, self);
-        return new FlexItemProps(grow, Math.Max(0, shrink), basis, order, alignSelf);
+        return new FlexItemProps(grow, Math.Max(0, shrink), order, alignSelf);
     }
 
     /// <summary>Map an align-items/align-self keyword to its enum value;
@@ -125,10 +123,12 @@ internal static class FlexParser
     {
         var align = keyword switch
         {
-            "flex-start" => AlignItems.FlexStart,
-            "flex-end" => AlignItems.FlexEnd,
-            "start" or "self-start" => AlignItems.Start,
-            "end" or "self-end" => AlignItems.End,
+            "flow-start" or "flex-start" => AlignItems.FlexStart,
+            "flow-end" or "flex-end" => AlignItems.FlexEnd,
+            "start" => AlignItems.Start,
+            "end" => AlignItems.End,
+            "self-start" => AlignItems.SelfStart,
+            "self-end" => AlignItems.SelfEnd,
             "center" => AlignItems.Center,
             "baseline" or "first baseline" => AlignItems.Baseline,
             "last baseline" => AlignItems.LastBaseline,
@@ -137,33 +137,22 @@ internal static class FlexParser
         return new(align, IsSafe(style, id) ? AlignItems.Start : align);
     }
 
+    public static bool SelfStartIsCrossEnd(ComputedStyle? style, FlexAxes axes)
+    {
+        var (mode, inlineReversed, blockReversed) = FlowAxes(style);
+        var inlineIsCross = (mode == "horizontal-tb") != axes.MainIsHorizontal;
+        return (inlineIsCross ? inlineReversed : blockReversed) != axes.CrossIsReversed;
+    }
+
+    private static (string Mode, bool InlineReversed, bool BlockReversed) FlowAxes(ComputedStyle? style)
+    {
+        var mode = Keyword(style, PropertyId.WritingMode, "horizontal-tb");
+        var rtl = style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
+        return (mode, rtl ^ (mode == "sideways-lr"), mode is "vertical-rl" or "sideways-rl");
+    }
+
     private static bool IsSafe(ComputedStyle? style, PropertyId id)
         => style?.Get(id) is CssValueList { Values: [CssKeyword { Name: "safe" }, _] };
-
-    /// <summary>
-    /// Resolve a child's <c>flex-basis</c> to a fixed pixel length, or
-    /// <c>null</c> to mean "fall back to the child's main-size property,
-    /// then to its content size" (CSS Flex §9.2 step 3).
-    /// </summary>
-    private static double? ParseBasis(ComputedStyle? style)
-    {
-        if (style is null)
-        {
-            return null;
-        }
-
-        var value = style.Get(PropertyId.FlexBasis);
-        return value switch
-        {
-            CssKeyword { Name: "auto" } => null,
-            CssKeyword { Name: "content" } => null,
-            CssLength len => BlockLayout.ToPx(len),
-            CssNumber n => n.Value,
-            // Percentages and calc() need the container's main size, so
-            // FlexLayout.ResolveBasis resolves them at layout time.
-            _ => null,
-        };
-    }
 
     private static double ResolveGap(ComputedStyle? style, PropertyId id, double basis, Size? viewport)
     {

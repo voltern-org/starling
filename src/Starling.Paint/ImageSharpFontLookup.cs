@@ -1,8 +1,11 @@
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using SixLabors.Fonts;
+using SixLabors.Fonts.Tables.AdvancedTypographic;
+using Starling.Layout.Text;
 
 namespace Starling.Paint;
 
@@ -14,9 +17,21 @@ namespace Starling.Paint;
 /// </summary>
 internal static class ImageSharpFontLookup
 {
-    // The fallback chain of each font FontSelector created. A font lives in
-    // the selector's cache, so the entry lives as long as the font is used.
-    private static readonly ConditionalWeakTable<Font, IFontFallbackResolver> s_fallbacks = new();
+    // The selector caches each font by request and size. Retain its shaping
+    // options for the same lifetime, including when paint reshapes a slice.
+    private sealed record Shaping(IFontFallbackResolver Fallback, Tag[]? Features, Tag[]? SpacedFeatures, CultureInfo? Language,
+        bool ExplicitForms, bool DisableKerning);
+    private static readonly ConditionalWeakTable<Font, Shaping> s_shaping = new();
+
+    // The engine also runs with invariant globalization. Only language
+    // identifiers are needed to select an OpenType language system.
+    private sealed class ShapingCulture(FontLanguage language) : CultureInfo(string.Empty)
+    {
+        public override string Name => language.Name;
+        public override string ThreeLetterISOLanguageName => language.IsoCode;
+        public override string TwoLetterISOLanguageName =>
+            language.Name.StartsWith("zh-", StringComparison.Ordinal) ? "zh" : language.Name;
+    }
 
     private static readonly ConditionalWeakTable<Font, StrongBox<float>> s_syntheticBold = new();
 
@@ -28,15 +43,28 @@ internal static class ImageSharpFontLookup
     /// its family list, then from an installed font chosen per code point by
     /// <see cref="SystemFallback"/>.
     /// </summary>
-    public static TextOptions BaselineTextOptions(Font font, bool disableKerning = false)
+    public static TextOptions BaselineTextOptions(Font font, bool disableKerning = false, bool suppressOptionalLigatures = false)
     {
+        s_shaping.TryGetValue(font, out var shaping);
         var options = new TextOptions(font)
         {
             TextBaseline = TextBaseline.Alphabetic,
-            FontFallbackResolver = FallbackFor(font),
+            FontFallbackResolver = shaping?.Fallback ?? SystemFallback,
+            Culture = shaping?.Language,
             Tracking = SyntheticBoldTracking(font),
         };
-        if (disableKerning)
+        if ((suppressOptionalLigatures ? shaping?.SpacedFeatures : shaping?.Features) is { } features)
+        {
+            options.FeatureTags = features;
+        }
+        // The shaper disables automatic liga, clig and calt for tracked
+        // text. A nonzero subpixel value selects that path without changing
+        // any representable glyph advance. Explicit tags still apply.
+        if ((suppressOptionalLigatures || shaping is { ExplicitForms: true }) && options.Tracking == 0)
+        {
+            options.Tracking = float.Epsilon;
+        }
+        if (disableKerning || shaping is { DisableKerning: true })
         {
             options.KerningMode = KerningMode.None;
         }
@@ -52,11 +80,50 @@ internal static class ImageSharpFontLookup
 
     /// <summary>The fallback for code points <paramref name="font"/> lacks.</summary>
     public static IFontFallbackResolver? FallbackFor(Font font) =>
-        s_fallbacks.TryGetValue(font, out var fallback) ? fallback : SystemFallback;
+        s_shaping.TryGetValue(font, out var shaping) ? shaping.Fallback : SystemFallback;
 
-    /// <summary>Records the fallback chain <see cref="FontSelector"/> built
-    /// for <paramref name="font"/>.</summary>
-    internal static void SetFallback(Font font, IFontFallbackResolver fallback) => s_fallbacks.AddOrUpdate(font, fallback);
+    internal static void SetShaping(Font font, FontSpec spec, IFontFallbackResolver fallback)
+    {
+        var explicitForms = false;
+        List<Tag>? features = null;
+        Tag[]? spacedFeatures = null;
+        if (!spec.Features.IsEmpty)
+        {
+            var defaults = new List<Tag>(3)
+            {
+                KnownFeatureTags.ContextualAlternates, KnownFeatureTags.ContextualLigatures, KnownFeatureTags.Ligatures,
+            };
+            foreach (var feature in spec.Features)
+            {
+                Tag tag = feature.Tag;
+                if (defaults.Remove(tag) && !feature.Enabled)
+                {
+                    explicitForms = true;
+                }
+                if (feature.Enabled && tag != KnownFeatureTags.Kerning)
+                {
+                    (features ??= []).Add(tag);
+                }
+            }
+
+            // Tracking and inter-character justification retain explicit
+            // feature requests, including ligatures requested by the author.
+            spacedFeatures = features?.ToArray();
+            if (explicitForms && defaults.Count > 0)
+            {
+                (features ??= []).AddRange(defaults);
+            }
+        }
+
+        CultureInfo? language = null;
+        if (spec.LanguageOverride is { } culture)
+        {
+            language = culture.Name.Length == 0 ? CultureInfo.InvariantCulture : new ShapingCulture(culture);
+        }
+
+        var unspacedFeatures = explicitForms ? features?.ToArray() : spacedFeatures;
+        s_shaping.AddOrUpdate(font, new Shaping(fallback, unspacedFeatures, spacedFeatures, language, explicitForms, spec.DisableKerning));
+    }
 
     /// <summary>
     /// Per-code-point fallback to an installed font, or <c>null</c> when the

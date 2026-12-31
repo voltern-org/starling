@@ -38,6 +38,8 @@ internal static class ShorthandSerializer
                 or "border-block-width" or "border-block-style" or "border-block-color" or "contain-intrinsic-size" =>
                 v[0] == v[1] ? v[0] : $"{v[0]} {v[1]}",
             "text-wrap" => v[1] == "auto" ? v[0] : v[0] == "wrap" ? v[1] : $"{v[0]} {v[1]}",
+            "white-space" => WhiteSpace(v[0], v[1], v[2]),
+            "text-align" => TextAlign(v[0], v[1]),
             "grid-row-gap" or "grid-column-gap" => v[0],
             "page-break-before" or "page-break-after" or "page-break-inside" => PageBreak(shorthand, v[0]),
             "border-top" or "border-right" or "border-bottom" or "border-left" or "border-inline-start" or "border-inline-end"
@@ -55,7 +57,9 @@ internal static class ShorthandSerializer
                 var (width, count) => $"{width} {count}",
             },
             "list-style" => $"{v[1]} {v[2]} {v[0]}",
-            "font" => Font(v),
+            "font" => Font(longhands, v),
+            "font-variant" => FontVariant(v),
+            "font-synthesis" => FontSynthesis(v),
             "background" => Background(v),
             "background-position" => BackgroundPosition(v[0], v[1]),
             "mask" or "-webkit-mask" => Mask(v),
@@ -64,20 +68,12 @@ internal static class ShorthandSerializer
             "grid-row" or "grid-column" => GridLines(v[0], v[1]),
             "grid-area" => GridArea(v),
             "grid-template" => GridTemplate(v[0], v[1], v[2]),
+            "grid-lanes" => GridLanes(v[0], v[1], v[2], v[3]),
             "grid" => Grid(v),
             "scroll-timeline" or "view-timeline" => v[1] == "block" ? v[0] : $"{v[0]} {v[1]}",
             "container" => v[1] == "normal" ? v[0] : $"{v[0]} / {v[1]}",
             "marker" => v[0] == v[1] && v[0] == v[2] ? v[0] : string.Empty,
 
-            // Longhand order: weight, style.
-            "font-synthesis" => (v[0], v[1]) switch
-            {
-                ("auto", "auto") => "weight style",
-                ("auto", "none") => "weight",
-                ("none", "auto") => "style",
-                ("none", "none") => "none",
-                _ => string.Empty,
-            },
             "text-decoration" => NonInitial(longhands, v),
             _ => string.Empty,
         };
@@ -104,13 +100,25 @@ internal static class ShorthandSerializer
 
         switch (shorthand)
         {
+            case "font":
+                return Font(longhands, v);
+            case "font-variant":
+                return FontVariant(v);
+            case "font-synthesis":
+                return FontSynthesis(v);
+            case "text-decoration":
+                return NonInitial(longhands, v);
+            case "white-space":
+                return WhiteSpace(v[0], v[1], v[2]);
+            case "text-align":
+                return TextAlign(v[0], v[1]);
             case "margin" or "padding" or "inset" or "border-width" or "border-style" or "border-color"
                 or "scroll-margin" or "scroll-padding":
                 return Sides(v[0], v[1], v[2], v[3]);
             case "overflow" or "gap" or "grid-gap" or "place-items" or "place-content" or "place-self" or "overscroll-behavior"
                 or "margin-inline" or "margin-block" or "padding-inline" or "padding-block" or "inset-inline" or "inset-block"
                 or "border-inline-width" or "border-inline-style" or "border-inline-color"
-                or "border-block-width" or "border-block-style" or "border-block-color":
+                or "border-block-width" or "border-block-style" or "border-block-color" or "contain-intrinsic-size":
                 return v[0] == v[1] ? v[0] : $"{v[0]} {v[1]}";
             case "grid-row-gap" or "grid-column-gap":
                 return v[0];
@@ -142,6 +150,8 @@ internal static class ShorthandSerializer
                 return GridLines(v[0], v[1]);
             case "grid-area":
                 return GridArea(v);
+            case "grid-lanes":
+                return GridLanes(v[0], v[1], v[2], v[3]);
             default:
                 return string.Empty;
         }
@@ -348,6 +358,29 @@ internal static class ShorthandSerializer
 
     // CSS Fragmentation 3 §3.1: a legacy page-break shorthand has a value only
     // for the break values it can name, and names page as always.
+    private static string TextAlign(string all, string last) => (all, last) switch
+    {
+        ("justify", "justify") => "justify-all",
+        ("match-parent", "match-parent") => "match-parent",
+        (not "match-parent", "auto") => all,
+        _ => string.Empty,
+    };
+
+    internal static string WhiteSpace(string collapse, string wrap, string trim)
+    {
+        if (trim == "none" && PropertyRegistry.WhiteSpaceKeyword(collapse, wrap) is { } legacy)
+        {
+            return legacy.Name;
+        }
+
+        var text = collapse == "collapse" ? string.Empty : collapse;
+        if (wrap != "wrap")
+        {
+            text = text.Length == 0 ? wrap : $"{text} {wrap}";
+        }
+        return trim == "none" ? text : text.Length == 0 ? trim : $"{text} {trim}";
+    }
+
     private static string PageBreak(string shorthand, string value) => value switch
     {
         "auto" or "avoid" => value,
@@ -400,13 +433,90 @@ internal static class ShorthandSerializer
         return h == v ? h : $"{h} / {v}";
     }
 
-    // Longhand order: style, weight, stretch, size, line-height, family.
-    private static string Font(string[] v)
+    private static string FontSynthesis(string[] v)
     {
+        var parts = new List<string>(4);
+        if (v[0] == "auto")
+        {
+            parts.Add("weight");
+        }
+        if (v[1] != "none")
+        {
+            parts.Add(v[1] == "auto" ? "style" : v[1]);
+        }
+        if (v[2] == "auto")
+        {
+            parts.Add("small-caps");
+        }
+        if (v[3] == "auto")
+        {
+            parts.Add("position");
+        }
+
+        return parts.Count == 0 ? "none" : string.Join(' ', parts);
+    }
+
+    private static string FontVariant(string[] v)
+    {
+        var parts = new List<string>(v.Length);
+        foreach (var part in v)
+        {
+            if (part != "normal")
+            {
+                parts.Add(part);
+            }
+        }
+
+        // Only the standalone value none can disable all ligatures.
+        if (v[0] == "none" && parts.Count > 1)
+        {
+            return string.Empty;
+        }
+
+        return parts.Count == 0 ? "normal" : string.Join(' ', parts);
+    }
+
+    // Longhand order: style, weight, stretch, size, line-height, family,
+    // caps, then properties which the shorthand can only reset.
+    private static string Font(IReadOnlyList<PropertyId> longhands, string[] v)
+    {
+        if (v[6] is not ("normal" or "small-caps") || !AllInitial(longhands, v, 7, v.Length - 7))
+        {
+            return string.Empty;
+        }
+
+        var stretch = v[2].AsSpan();
+        if (stretch.StartsWith("calc(", StringComparison.Ordinal) && stretch[^1] == ')')
+        {
+            stretch = stretch[5..^1];
+        }
+        var width = stretch switch
+        {
+            "50%" or "ultra-condensed" => "ultra-condensed",
+            "62.5%" or "extra-condensed" => "extra-condensed",
+            "75%" or "condensed" => "condensed",
+            "87.5%" or "semi-condensed" => "semi-condensed",
+            "100%" or "normal" => "normal",
+            "112.5%" or "semi-expanded" => "semi-expanded",
+            "125%" or "expanded" => "expanded",
+            "150%" or "extra-expanded" => "extra-expanded",
+            "200%" or "ultra-expanded" => "ultra-expanded",
+            _ => null,
+        };
+        if (width is null)
+        {
+            return string.Empty;
+        }
+
         var parts = new List<string>(6);
         if (v[0] != "normal")
         {
             parts.Add(v[0]);
+        }
+
+        if (v[6] != "normal")
+        {
+            parts.Add(v[6]);
         }
 
         if (v[1] is not ("normal" or "400"))
@@ -414,9 +524,9 @@ internal static class ShorthandSerializer
             parts.Add(v[1]);
         }
 
-        if (v[2] is not ("normal" or "100%"))
+        if (width != "normal")
         {
-            parts.Add(v[2]);
+            parts.Add(width);
         }
 
         parts.Add(v[4] == "normal" ? v[3] : $"{v[3]} / {v[4]}");
@@ -455,6 +565,24 @@ internal static class ShorthandSerializer
         }
 
         return string.Join(", ", layers);
+    }
+
+    internal static string GridLanes(string rows, string columns, string areas, string direction)
+    {
+        var byRow = direction == "row" || direction.StartsWith("row ", StringComparison.Ordinal);
+        var tracks = byRow ? rows : columns;
+        var result = tracks == "none" ? direction : $"{tracks} {direction}";
+        if (areas == "none")
+        {
+            return result;
+        }
+
+        if (byRow)
+        {
+            areas = areas.Replace("\" \"", " ", StringComparison.Ordinal);
+        }
+
+        return $"{areas} {result}";
     }
 
     private static string GridTemplate(string rows, string columns, string areas) => areas == "none"
@@ -521,10 +649,13 @@ internal static class ShorthandSerializer
         return parts.Count == 0 ? "none" : string.Join(' ', parts);
     }
 
-    // Longhand order: property, duration, timing function, delay.
+    internal static string Transition(string property, string duration, string timing, string delay, string behavior)
+        => Layers([property, duration, timing, delay, behavior], Transition, "all");
+
+    // Longhand order: property, duration, timing function, delay, behavior.
     private static IEnumerable<string> Transition(Func<int, string> layer)
     {
-        var (property, duration, timing, delay) = (layer(0), layer(1), layer(2), layer(3));
+        var (property, duration, timing, delay, behavior) = (layer(0), layer(1), layer(2), layer(3), layer(4));
         if (property != "all")
         {
             yield return property;
@@ -543,6 +674,11 @@ internal static class ShorthandSerializer
         if (delay != "0s")
         {
             yield return delay;
+        }
+
+        if (behavior != "normal")
+        {
+            yield return behavior;
         }
     }
 

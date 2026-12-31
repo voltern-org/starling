@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+fn css_name_prefix(name: [u16], prefix: str) -> bool {
+    if name.len() < prefix.len() {
+        return false
+    }
+    for i in 0u64..prefix.len() {
+        if name[i] != prefix.byte(i).to_u16() {
+            return false
+        }
+    }
+    true
+}
+
+fn css_name_is(name: [u16], spelling: str) -> bool {
+    name.len() == spelling.len() && css_name_prefix(name, spelling)
+}

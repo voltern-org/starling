@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Text;
+using Starling.Css.Cssom;
+using Starling.Css.Selectors;
 using Starling.Css.Tokenizer;
 using Starling.Css.Values;
 
@@ -18,7 +21,7 @@ internal sealed class GridLineNames
             return null;
         }
 
-        var names = parent is { LineNames: { } inherited } span ? inherited.Slice(span.Start, span.Count) : null;
+        var names = parent is { LineNames: { } inherited } span ? inherited.Slice(span.Start - span.ExplicitStart, span.Count) : null;
         if (!ContainsNames(template))
         {
             return names;
@@ -32,8 +35,70 @@ internal sealed class GridLineNames
             autoRepeats = SubgridAutoRepeats(list, lastLine);
         }
 
-        names.Read(template!, autoRepeats, lastSubgridLine, ref line);
+        Read(template!, autoRepeats, lastSubgridLine, ref line, names, null);
         return names;
+    }
+
+    // Grid 2 §7.2.6. The placement index deduplicates names and includes
+    // names inherited from the parent or implied by areas. Revisit the
+    // authored groups only on a resolved-value read to retain their order.
+    public static string ResolvedTrackList(CssValue template, GridLayout.PositioningAxis axis)
+    {
+        if (axis.Sizes.Length == 0)
+        {
+            return "none";
+        }
+
+        List<string>?[]? authored = null;
+        if ((axis.IsSubgrid || !IsSubgrid(template)) && ContainsNames(template))
+        {
+            var lineCount = axis.ExplicitTracks + 1;
+            var repeats = axis.IsSubgrid && template is CssValueList list
+                ? SubgridAutoRepeats(list, lineCount) : axis.AutoRepeats;
+            var line = 1;
+            authored = new List<string>?[lineCount];
+            Read(template, repeats, axis.IsSubgrid ? lineCount : null, ref line, null, authored);
+        }
+
+        var result = new StringBuilder();
+        if (axis.IsSubgrid)
+        {
+            result.Append("subgrid");
+        }
+
+        for (var i = 0; i <= axis.Sizes.Length; i++)
+        {
+            var index = i - axis.ExplicitStart;
+            var names = authored is not null && (uint)index < (uint)authored.Length ? authored[index] : null;
+            if (axis.IsSubgrid || names is not null)
+            {
+                result.Append(result.Length == 0 ? "[" : " [");
+                if (names is not null)
+                {
+                    for (var j = 0; j < names.Count; j++)
+                    {
+                        if (j > 0)
+                        {
+                            result.Append(' ');
+                        }
+                        result.Append(SelectorSerializer.SerializeIdent(names[j]));
+                    }
+                }
+                result.Append(']');
+            }
+
+            if (!axis.IsSubgrid && i < axis.Sizes.Length)
+            {
+                if (result.Length > 0)
+                {
+                    result.Append(' ');
+                }
+                // CSSOM §6.7.2 limits a serialized number to six decimals.
+                result.Append(CssValueSerializer.SerializeNumber(Math.Round(axis.Sizes[i], 6))).Append("px");
+            }
+        }
+
+        return result.ToString();
     }
 
     private GridLineNames? Slice(int start, int trackCount)
@@ -171,9 +236,10 @@ internal sealed class GridLineNames
         _ => false,
     };
 
-    private void Read(CssValue value, int autoRepeats, int? lastSubgridLine, ref int line)
+    private static void Read(CssValue value, int autoRepeats, int? lastSubgridLine, ref int line,
+        GridLineNames? index, List<string>?[]? authored)
     {
-        var lastLine = lastSubgridLine ?? GridLayout.TrackLimit + 1;
+        var lastLine = lastSubgridLine ?? authored?.Length ?? GridLayout.TrackLimit + 1;
         if (line > lastLine)
         {
             return;
@@ -186,7 +252,7 @@ internal sealed class GridLineNames
             case CssValueList list:
                 foreach (var item in list.Values)
                 {
-                    Read(item, autoRepeats, lastSubgridLine, ref line);
+                    Read(item, autoRepeats, lastSubgridLine, ref line, index, authored);
                 }
 
                 break;
@@ -195,7 +261,11 @@ internal sealed class GridLineNames
                 {
                     if (item is CssKeyword keyword && !string.IsNullOrWhiteSpace(keyword.Ident))
                     {
-                        Add(keyword.Ident, line);
+                        index?.Add(keyword.Ident, line);
+                        if (authored is not null)
+                        {
+                            (authored[line - 1] ??= []).Add(keyword.Ident);
+                        }
                     }
                 }
 
@@ -213,7 +283,7 @@ internal sealed class GridLineNames
                 {
                     for (var j = 1; j < repeat.Arguments.Count; j++)
                     {
-                        Read(repeat.Arguments[j], autoRepeats, lastSubgridLine, ref line);
+                        Read(repeat.Arguments[j], autoRepeats, lastSubgridLine, ref line, index, authored);
                     }
                 }
 

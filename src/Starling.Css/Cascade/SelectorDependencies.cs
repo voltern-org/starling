@@ -102,6 +102,9 @@ internal sealed partial class SelectorDependencies
     /// <summary>Whether a selector uses <c>::slotted()</c>.</summary>
     public bool UsesSlotted { get; private set; }
 
+    /// <summary>Whether a slot's match reads the state of assigned elements.</summary>
+    public bool UsesHasSlottedFilter { get; private set; }
+
     // Pseudo-classes after ::part(), which test the part element itself.
     private readonly HashSet<string> _partPseudoClasses = new(StringComparer.Ordinal);
 
@@ -121,6 +124,10 @@ internal sealed partial class SelectorDependencies
             if (complex.TargetPseudoElement is { } pseudo)
             {
                 _pseudoElements |= 1u << (int)pseudo;
+                if (complex.FinalPseudoElement is { } target)
+                {
+                    _pseudoElements |= 1u << (int)target;
+                }
             }
         }
 
@@ -148,6 +155,7 @@ internal sealed partial class SelectorDependencies
         UsesEmpty |= other.UsesEmpty;
         UsesParts |= other.UsesParts;
         UsesSlotted |= other.UsesSlotted;
+        UsesHasSlottedFilter |= other.UsesHasSlottedFilter;
         _partPseudoClasses.UnionWith(other._partPseudoClasses);
         _usesFormValidity |= other._usesFormValidity;
         _usesFormValue |= other._usesFormValue;
@@ -195,6 +203,12 @@ internal sealed partial class SelectorDependencies
         {
             return Reach(_hasAttributeNames.Contains(name) || _hasPseudoClasses.Contains(name),
                 _siblingAttributeNames.Contains(name) || _siblingPseudoClasses.Contains(name));
+        }
+
+        if (name is "headingoffset" or "headingreset")
+        {
+            return Reach(_hasAttributeNames.Contains(name) || _hasPseudoClasses.Contains("heading"),
+                _siblingAttributeNames.Contains(name) || _siblingPseudoClasses.Contains("heading"));
         }
 
         if (!string.Equals(name, "class", StringComparison.Ordinal))
@@ -732,6 +746,13 @@ internal sealed partial class SelectorDependencies
                     Add(c.ClassName, has is not null, sibling, _hasClassNames, _siblingClassNames);
                     IndexKey(_classKeys, c.ClassName, complex, partIndex, has, subjectContext);
                     break;
+                case ClassPrefixSelector:
+                    // A class prefix can match many tokens. A write to
+                    // class must invalidate even after the last one goes.
+                    _attributeNames.Add("class");
+                    Add("class", has is not null, sibling, _hasAttributeNames, _siblingAttributeNames);
+                    IndexKey(_attributeKeys, "class", complex, partIndex, has, subjectContext);
+                    break;
                 case IdSelector id:
                     Add(id.Id, has is not null, sibling, _hasIds, _siblingIds);
                     IndexKey(_idKeys, id.Id, complex, partIndex, has, subjectContext);
@@ -759,6 +780,10 @@ internal sealed partial class SelectorDependencies
                     Add(pseudo.Name, has is not null, sibling, _hasPseudoClasses, _siblingPseudoClasses);
                     switch (pseudo.Argument)
                     {
+                        case SelectorList nested when pseudo.Name == "has-slotted":
+                            UsesHasSlottedFilter = true;
+                            Walk(nested, has, hasArgument: false, sibling, subjectContext: false, sameElementTests: []);
+                            break;
                         case SelectorList nested when pseudo.Name == "has":
                             _nestedHas |= has is not null;
                             var dependency = new HasDependency(narrowed, AnchorReachOf(complex, partIndex, subjectContext, sibling));

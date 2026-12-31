@@ -28,6 +28,13 @@ public sealed record CssResolutionContext(
     WritingMode WritingMode = WritingMode.HorizontalTb)
 {
     internal double? SizePx { get; init; }
+    internal double FontSizeScale { get; init; } = 1;
+    internal FontMetrics? UnadjustedMetrics { get; init; }
+    internal double MetricSizePx { get; init; }
+    internal double FontSizeForAdjustment => MetricSizePx > 0 ? MetricSizePx : FontSizePx;
+
+    internal FontMetrics FontMetricsForAdjustment => UnadjustedMetrics ?? XHeight.DeferredMetrics
+        ?? new FontMetrics(XHeightPx, CapHeightPx, ZeroAdvancePx, IcAdvancePx, LineHeightPx);
 
     internal FontMetricLength LineHeight { get; init; } = new(LineHeightPx);
     public double LineHeightPx { get => LineHeight.Value; init => LineHeight = new(value); }
@@ -101,6 +108,7 @@ internal readonly struct FontMetricLength : IEquatable<FontMetricLength>
     }
 
     public double Value => _metrics is null ? _pixels : Read(_metrics.Value, _unit);
+    internal FontMetrics? DeferredMetrics => _metrics?.Value;
 
     private static double Read(FontMetrics metrics, CssLengthUnit unit) => unit switch
     {

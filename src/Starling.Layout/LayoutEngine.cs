@@ -249,7 +249,7 @@ public sealed class LayoutEngine
         BlockLayout block;
         using (StarlingTelemetry.Span("layout", "block"))
         {
-            block = new BlockLayout(_measurer, viewport, _style.HasFirstLetterRules, _abort);
+            block = new BlockLayout(_measurer, viewport, _style.HasFirstLetterRules || _style.HasFirstLineRules, _abort);
             block.Layout(root);
         }
 

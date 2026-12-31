@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+fn justification_separator(code: i32) -> bool {
+    code == 32 || code == 160 || code == 4961 || code == 65792
+        || code == 65793 || code == 66463 || code == 67871
+}
+
+// CSS Text 3 §6.4. Each unit carries a scalar (-1 for atomic inlines)
+// and flags. The two low bits select the method on the unit, the next
+// two on the nearest common ancestor with its predecessor. Bit 4 marks
+// an ideograph. Methods are auto, none, inter-word and inter-character.
+@export("starling_justify_steps")
+pub fn justify_steps(units: [i32], mut steps: [i32], changes: [i32]) -> i32 {
+    if units.len() != steps.len() || units.len() % 2 != 0 || units.len() > 2147483646
+        || changes.len() == 0 || changes[0] != 0 {
+        return 0
+    }
+    let previous = -2i32
+    let was_cursive = false
+    let was_wide = false
+    let count = 0i32
+    let i = 0u64
+    while i < units.len() {
+        let code = units[i]
+        let flags = units[i + 1]
+        if flags < 0 || flags >= 32 || code < -1 || code > 1114111 {
+            return 0
+        }
+        // Directional controls reorder text but have no typographic width.
+        if code == 1564 || code == 8206 || code == 8207
+            || (code >= 8234 && code <= 8238) || (code >= 8294 && code <= 8297) {
+            steps[i] = count
+            steps[i + 1] = count
+            i += 2
+            continue
+        }
+        let method = flags % 4
+        let between = flags / 4 % 4
+        let wide = flags >= 16
+        let cursive = code >= 768 && joining_type(changes, code) % 4 != 0
+        if previous != -2 {
+            if between == 3 && !(previous == -1 && code == -1) && !(was_cursive && cursive) {
+                count += 1
+            } else if between == 0 && (was_wide || wide) && !justification_separator(previous)
+                && !justification_separator(code) {
+                count += 1
+            }
+        }
+        steps[i] = count
+        if previous != -2 && i + 2 < units.len() && (method == 0 || method == 2) && justification_separator(code) {
+            count += 1
+        }
+        steps[i + 1] = count
+        was_wide = wide
+        was_cursive = cursive
+        previous = code
+        i += 2
+    }
+    count + 1
+}

@@ -197,6 +197,9 @@ internal static class LineBreakRules
         return c;
     }
 
+    internal static bool IsIdeographic(int codePoint)
+        => codePoint >= FirstEastAsian && Classify(codePoint) == BreakClass.Ideographic;
+
     private static BreakClass Classify(int codePoint)
     {
         if (codePoint >= FirstEastAsian && FindRange(codePoint) is { } range)

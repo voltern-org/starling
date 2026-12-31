@@ -77,6 +77,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     // The last frame time a frame window ran its animation frame callbacks at.
     private long _lastFrameMs = -1;
+    private bool _renderedFrame;
 
     // Live-phase clock tracking on a stepped clock. The host drives PumpFrame with a
     // cumulative "ms since it began driving" stopwatch; the loop's clock moves by the
@@ -198,7 +199,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         TimersBinding.Install(_runtime, _loop, "Window");
         AnimationFrameBinding.Install(_runtime, _loop);
         _animationClock = WebAnimationsBinding.AttachFrameClock(_runtime, _document, _loop);
-        _loop.Paint = now => Html.MediaCapture.MediaStreamTrack.PaintFrames(_document, now);
+        _loop.Paint = now =>
+        {
+            _renderedFrame = true;
+            _options.LayoutHost?.SnapshotIntrinsicSizes();
+            Html.MediaCapture.MediaStreamTrack.PaintFrames(_document, now);
+        };
         MessagingBinding.Install(_runtime);
         WorkerBinding.Install(_runtime, options.Http, _document, options.WindowState.IndexedDb, owner: null);
         ServiceWorkerBinding.Install(_runtime, _document, options.WindowState, options.Http);
@@ -1131,7 +1137,10 @@ internal sealed class StarlingScriptSession : IScriptSession
             && (unreported || (_loop.PendingTimerCount == 0 && _loop.PendingAnimationFrameCount == 0
                 && _loop.PendingIdleCallbackCount == 0));
         _options.LayoutHost?.SnapshotScrollQueries();
-        if (Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling))
+        // A pending first animation frame runs before the initial resize
+        // notifications in the same rendering step.
+        if ((_renderedFrame || _clock != LoopClock.Stepped || _loop.PendingAnimationFrameCount == 0)
+            && Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling))
         {
             return true;
         }

@@ -134,7 +134,7 @@ public static class AccessibilityTreeBuilder
             case "h4":
             case "h5":
             case "h6":
-                return AccessibilityRole.Heading;
+                return element.Namespace == Element.HtmlNamespace ? AccessibilityRole.Heading : null;
             case "a":
                 return element.HasAttribute("href") ? AccessibilityRole.Link : null;
             case "button":
@@ -339,10 +339,9 @@ public static class AccessibilityTreeBuilder
 
     private static int HeadingLevel(Element element)
     {
-        var n = element.LocalName;
-        if (n.Length == 2 && n[0] == 'h' && n[1] is >= '1' and <= '6')
+        if (HtmlHeading.Level(element) is > 0 and var headingLevel)
         {
-            return n[1] - '0';
+            return headingLevel;
         }
         // role="heading" — honour aria-level when present.
         var level = element.GetAttribute("aria-level");

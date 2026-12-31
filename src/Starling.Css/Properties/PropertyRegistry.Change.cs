@@ -33,7 +33,7 @@ public static partial class PropertyRegistry
         PropertyId.Display or PropertyId.Position or PropertyId.Float or PropertyId.OverflowX or PropertyId.OverflowY
         or PropertyId.TextTransform or PropertyId.WhiteSpace or PropertyId.ColumnCount or PropertyId.ColumnWidth
         or PropertyId.ColumnSpan or PropertyId.Contain or PropertyId.ContentVisibility or PropertyId.ContainerType
-        or PropertyId.Appearance or PropertyId.WhiteSpaceCollapse or PropertyId.Content or PropertyId.ListStyleType
+        or PropertyId.Appearance or PropertyId.WhiteSpaceCollapse or PropertyId.WhiteSpaceTrim or PropertyId.Content or PropertyId.ListStyleType
         or PropertyId.ListStylePosition or PropertyId.ListStyleImage or PropertyId.Quotes or PropertyId.CounterReset
         or PropertyId.CounterIncrement or PropertyId.CounterSet
             => PropertyChange.BoxTree,
@@ -52,6 +52,7 @@ public static partial class PropertyRegistry
         or PropertyId.JustifySelf or PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows
         or PropertyId.GridTemplateAreas or PropertyId.GridAutoColumns or PropertyId.GridAutoRows
         or PropertyId.GridAutoFlow or PropertyId.GridColumnStart or PropertyId.GridColumnEnd
+        or PropertyId.FitTolerance or PropertyId.GridLanesDirection or PropertyId.GridLanesPack
         or PropertyId.GridRowStart or PropertyId.GridRowEnd or PropertyId.RowGap or PropertyId.ColumnGap
         or PropertyId.Orphans or PropertyId.Widows
         or PropertyId.ColumnFill or PropertyId.BreakBefore or PropertyId.BreakAfter or PropertyId.BreakInside or PropertyId.AspectRatio or PropertyId.ContainIntrinsicWidth
@@ -67,12 +68,17 @@ public static partial class PropertyRegistry
         or PropertyId.InsetBlockEnd or PropertyId.InlineSize or PropertyId.BlockSize or PropertyId.MinInlineSize
         or PropertyId.MinBlockSize or PropertyId.MaxInlineSize or PropertyId.MaxBlockSize or PropertyId.WritingMode
         or PropertyId.TextOrientation or PropertyId.UnicodeBidi or PropertyId.TextAlignLast
+        or PropertyId.TextAlignAll or PropertyId.TextJustify
         or PropertyId.VerticalAlign or PropertyId.BaselineSource or PropertyId.TextIndent or PropertyId.WordSpacing
         or PropertyId.LetterSpacing or PropertyId.TextWrap or PropertyId.TextWrapMode or PropertyId.TextWrapStyle or PropertyId.WordBreak or PropertyId.OverflowWrap
         or PropertyId.Hyphens or PropertyId.TabSize or PropertyId.LineBreak or PropertyId.AnchorName
         or PropertyId.PositionAnchor or PropertyId.PositionArea or PropertyId.AnchorScope or PropertyId.LineClamp
         or PropertyId.BoxOrient or PropertyId.FontOpticalSizing or PropertyId.TableLayout or PropertyId.BorderSpacing or PropertyId.CaptionSide or PropertyId.BorderCollapse
         or PropertyId.BoxDecorationBreak or PropertyId.FontSynthesisWeight or PropertyId.FontSynthesisStyle
+        or PropertyId.FontSynthesisSmallCaps or PropertyId.FontSynthesisPosition or PropertyId.FontSizeAdjust
+        or PropertyId.FontVariantLigatures or PropertyId.FontVariantCaps or PropertyId.FontVariantAlternates
+        or PropertyId.FontVariantNumeric or PropertyId.FontVariantEastAsian or PropertyId.FontVariantPosition
+        or PropertyId.FontVariantEmoji or PropertyId.FontLanguageOverride
             => PropertyChange.Layout,
         PropertyId.ZIndex or PropertyId.BorderTopStyle or PropertyId.BorderRightStyle or PropertyId.BorderBottomStyle
         or PropertyId.BorderLeftStyle or PropertyId.BorderTopColor or PropertyId.BorderRightColor

@@ -26,6 +26,9 @@ public static partial class GrammarGenerator
         ["text-decoration"] = "css-text-decor-4",
         ["text-shadow"] = "css-text-decor-4",
         ["text-underline-position"] = "css-text-decor-4",
+        ["white-space"] = "css-text-4",
+        ["text-justify"] = "css-text-3",
+        ["font-size-adjust"] = "css-fonts-5",
         ["object-fit"] = "css-images",
         ["animation-duration"] = "css-animations",
         ["background-clip"] = "css-backgrounds-4",
@@ -53,6 +56,10 @@ public static partial class GrammarGenerator
         ["max-height"] = "stretch | fit-content | -webkit-fill-available",
         // Compatibility §5.1: the legacy flexible box display values.
         ["display"] = "-webkit-box | -webkit-inline-box",
+        // CSS Text 3 §6.4 specifies a legacy alias for inter-character.
+        ["text-justify"] = "distribute",
+        // CSS UI 4 §3.4. Inset uses the outline thickness as the offset.
+        ["outline-offset"] = "inset",
         // Browsers accept path() in addition to SVG 2 §9.3.2's string syntax.
         ["d"] = "path( <string> )",
     };
@@ -67,8 +74,16 @@ public static partial class GrammarGenerator
     // Grammars the snapshot lacks, or that Chrome and Firefox narrow.
     private static readonly Dictionary<string, string> Missing = new(StringComparer.Ordinal)
     {
+        // CSS Grid 3 renamed flow-tolerance and added explicit lane controls.
+        ["fit-tolerance"] = "normal | <length-percentage [0,∞]> | infinite",
+        ["grid-lanes"] = "<string> || <'grid-template-columns'> || <'grid-lanes-direction'>",
+        ["grid-lanes-direction"] = "normal | [ row | column ] [ fill-reverse || track-reverse ]?",
+        ["grid-lanes-pack"] = "normal | dense",
         // CSS Fonts 4 §2.4: font-stretch is the legacy name of font-width.
-        ["font-stretch"] = "normal | <percentage [0,∞]> | ultra-condensed | extra-condensed | condensed | semi-condensed | semi-expanded | expanded | extra-expanded | ultra-expanded",
+        ["font-stretch"] = "<'font-width'>",
+        ["font-width"] = "normal | <percentage [0,∞]> | ultra-condensed | extra-condensed | condensed | semi-condensed | semi-expanded | expanded | extra-expanded | ultra-expanded",
+        // CSS Fonts 4 §2.8.5 also allows oblique-only in the shorthand.
+        ["font-synthesis"] = "none | [ weight || [ style | oblique-only ] || small-caps || position ]",
         // CSS Fonts 5 §4.7: the size-adjust descriptor, accepted as a property.
         ["size-adjust"] = "<percentage [0,∞]>",
         // Compatibility §5.4: -webkit-box-orient.
@@ -94,9 +109,19 @@ public static partial class GrammarGenerator
         ["-webkit-mask"] = "<mask-layer>#",
     };
 
-    // Type definitions the snapshot gives only in prose.
+    // Type definitions missing or incomplete in the snapshot.
     private static readonly Dictionary<string, string> MissingTypes = new(StringComparer.Ordinal)
     {
+        // CSS Grid 3 extends the inside and legacy display types.
+        ["display-inside"] = "flow | flow-root | table | flex | grid | grid-lanes | ruby",
+        ["display-legacy"] = "inline-block | inline-table | inline-flex | inline-grid | inline-grid-lanes",
+        // CSS Transitions 2 §2.6 adds the behavior of discrete transitions.
+        ["single-transition"] = "[ none | <single-transition-property> ] || <time> || <easing-function> || <time> || <transition-behavior-value>",
+        // CSS Grid 3 §3.1.1 permits intrinsic track sizes inside auto-repeat.
+        ["auto-repeat"] = "repeat( [ auto-fill | auto-fit ] , [ <line-names>? <track-size> ]+ <line-names>? )",
+        // CSS Box Alignment 3 §4.1 keeps the flex-* names as legacy aliases.
+        ["content-position"] = "center | start | end | flex-start | flex-end | flow-start | flow-end",
+        ["self-position"] = "center | start | end | self-start | self-end | flex-start | flex-end | flow-start | flow-end",
         // CSS Counter Styles 3 §3: any <custom-ident> but none.
         ["counter-style-name"] = "<custom-ident>",
         // CSS Lists 3 §4.1: any <custom-ident> but none.
@@ -117,12 +142,11 @@ public static partial class GrammarGenerator
     private static readonly string[] DescriptorRules = ["@font-face", "@page"];
 
     // Descriptor grammars that replace or add to webref's. CSS Fonts 4 §4.4:
-    // font-stretch is a legacy alias of font-width, and the engine parses
-    // font-width values as font-stretch.
+    // font-stretch is a legacy alias of font-width.
     private static readonly Dictionary<string, string> DescriptorOverrides = new(StringComparer.Ordinal)
     {
-        ["@font-face font-stretch"] = "auto | <'font-stretch'>{1,2}",
-        ["@font-face font-width"] = "auto | <'font-stretch'>{1,2}",
+        ["@font-face font-stretch"] = "auto | <'font-width'>{1,2}",
+        ["@font-face font-width"] = "auto | <'font-width'>{1,2}",
     };
 
     // Matched by the engine's own parsers, so their definitions are not emitted.

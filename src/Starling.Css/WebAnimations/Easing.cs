@@ -229,7 +229,7 @@ public sealed record Easing(TimingFunction Function, string Text)
         _ => "end",
     };
 
-    private static string Serialize(LinearEasingFunction function)
+    internal static string Serialize(LinearEasingFunction function)
     {
         var text = new StringBuilder("linear(");
         var first = true;
@@ -241,7 +241,8 @@ public sealed record Easing(TimingFunction Function, string Text)
             }
 
             first = false;
-            text.Append(Number(output)).Append(' ').Append(Number(input * 100)).Append('%');
+            var percent = Math.Round(input * 100, 6, MidpointRounding.AwayFromZero);
+            text.Append(Number(output)).Append(' ').Append(Number(percent)).Append('%');
         }
 
         return text.Append(')').ToString();

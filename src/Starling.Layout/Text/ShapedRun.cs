@@ -57,6 +57,31 @@ public abstract class ShapedRun
     /// <summary>Whether the glyphs follow their source characters in logical order.</summary>
     internal bool GlyphsInSourceOrder { get; init; } = true;
 
+    // Needed only for ligatures, combining marks and reordered glyphs.
+    internal int[]? SourceIndices { get; init; }
+
+    internal virtual ShapedRun WithoutOptionalLigatures() => this;
+
+    // Justification moves shaped glyphs as a unit with their combining marks.
+    // The input is a visual offset for each glyph, independent of text order.
+    internal virtual ShapedRun WithJustification(ReadOnlySpan<float> offsets, double extra)
+        => new GlyphShapedRun(JustifiedGlyphs(offsets), Advance + extra)
+        {
+            LetterSpacing = LetterSpacing,
+            GlyphsInSourceOrder = GlyphsInSourceOrder,
+            SourceIndices = SourceIndices,
+        };
+
+    internal ShapedGlyph[] JustifiedGlyphs(ReadOnlySpan<float> offsets)
+    {
+        var glyphs = new ShapedGlyph[Glyphs.Length];
+        for (var i = 0; i < glyphs.Length; i++)
+        {
+            glyphs[i] = Glyphs[i] with { X = Glyphs[i].X + offsets[i] };
+        }
+        return glyphs;
+    }
+
     /// <summary>
     /// Whether the paint backend can reuse this run's pre-shaped data to draw at
     /// <paramref name="fontSize"/> without re-shaping. The backend asks the run
@@ -116,6 +141,9 @@ public abstract class ShapedRun
     // that retain it can reuse it along with the sliced glyphs.
     internal virtual ShapedRun Slice(int startGlyph, int endGlyph, string? sliceText)
         => Slice(startGlyph, endGlyph);
+
+    internal virtual ShapedRun SliceWithinWord(int startGlyph, int endGlyph, string text)
+        => Slice(startGlyph, endGlyph, text);
 
     /// <summary>
     /// Slices the backend-neutral glyph data shared by all shaped-run

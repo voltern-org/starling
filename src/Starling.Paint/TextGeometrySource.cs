@@ -16,7 +16,7 @@ public static class TextGeometrySource
 
     // Keep neither the document's font selector nor layout's prepared runs alive.
     private static readonly ConditionalWeakTable<object, object> s_identities = new();
-    private readonly record struct RunKey(object Source, string Text, float Size, bool DisableKerning, double Spacing);
+    private readonly record struct RunKey(object Source, string Text, float Size, bool DisableKerning, double Spacing, bool? RightToLeft);
     private readonly record struct GlyphKey(object Face, float Size, ushort GlyphId);
     private sealed record Geometry(ClipShape.Polygon Outline, Rect Bounds, int Points);
     private static readonly Lock s_gate = new();
@@ -81,7 +81,7 @@ public static class TextGeometrySource
 
         var font = prepared?.Font ?? FontSelector.For(webFonts).Resolve(text.Font, size);
         var source = s_identities.GetOrCreateValue((object?)prepared ?? font);
-        var key = new RunKey(source, text.Text, size, text.Font.DisableKerning, text.Shaped?.LetterSpacing ?? 0);
+        var key = new RunKey(source, text.Text, size, text.Font.DisableKerning, text.Shaped?.LetterSpacing ?? 0, text.Font.RightToLeft);
         lock (s_gate)
         {
             if (s_runs.TryGetValue(key, out var cached))
@@ -90,7 +90,7 @@ public static class TextGeometrySource
             }
         }
 
-        var run = prepared ?? ImageSharpTextMeasurer.ShapeRun(text.Text, font, key.DisableKerning, key.Spacing);
+        var run = prepared ?? ImageSharpTextMeasurer.ShapeRun(text.Text, font, key.DisableKerning, key.Spacing, key.RightToLeft);
         if (run.PaintGlyphs.Length != 0)
         {
             foreach (var face in run.Faces)

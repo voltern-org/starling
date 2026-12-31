@@ -1266,6 +1266,22 @@ public sealed partial class DisplayListBuilder
         {
             EmitInlineBoxDecorations(box, inlineMetrics, frameX, frameY, activeList, current, cull, inlineStyle, images);
         }
+
+        if (selfVisible && box.FirstLine is { } line && HasBackground(line.Style) && OpacityOf(line.Style) is > 0 and var opacity)
+        {
+            var bounds = new Rect(frameX + box.Border.Left + box.Padding.Left + line.Bounds.X,
+                frameY + box.Border.Top + box.Padding.Top + line.Bounds.Y, line.Bounds.Width, line.Bounds.Height);
+            if (opacity < 1)
+            {
+                activeList.Add(new PushFilter(bounds, [new FilterFunction(FilterFunctionKind.Opacity, opacity)]));
+            }
+            EmitBackground(box, line.Style, new BackgroundBoxes(bounds, Edges.Zero, Edges.Zero, CornerRadii.None),
+                bounds, activeList, current, cull, images, text: null);
+            if (opacity < 1)
+            {
+                activeList.Add(PopFilter.Instance);
+            }
+        }
     }
 
     private void EmitBlockFragmentDecorations(Box box, IReadOnlyList<BlockFragment> fragments,
@@ -1651,10 +1667,11 @@ public sealed partial class DisplayListBuilder
                     _ => 16d,
                 };
                 var spec = FontSpec.FromStyle(style);
+                fontSize *= spec.SizeScale;
                 for (var index = start; index < end; index++)
                 {
                     var frag = textBox.Fragments[index];
-                    if (frag.Text.Length == 0 || string.IsNullOrWhiteSpace(frag.Text))
+                    if (fontSize <= 0 || frag.Text.Length == 0 || string.IsNullOrWhiteSpace(frag.Text))
                     {
                         continue;
                     }
@@ -2883,7 +2900,21 @@ public sealed partial class DisplayListBuilder
         for (var start = 0; start < text.Fragments.Count;)
         {
             var style = FragmentStyle(text, start, baseStyle, out var end);
-            EmitStyledTextFragments(text, start, end, style, x, y, list, current, cull, styleOverride);
+            var line = start < text.FirstLineFragments && text.FirstLineStyle is not null ? FirstLineOf(text) : null;
+            var opacity = line is null ? 1 : OpacityOf(line.Style);
+            if (opacity > 0)
+            {
+                if (opacity < 1 && line is not null)
+                {
+                    var bounds = line.Bounds with { X = x + line.Bounds.X, Y = y + line.Bounds.Y };
+                    list.Add(new PushFilter(bounds, [new FilterFunction(FilterFunctionKind.Opacity, opacity)]));
+                }
+                EmitStyledTextFragments(text, start, end, style, x, y, list, current, cull, styleOverride);
+                if (opacity < 1)
+                {
+                    list.Add(PopFilter.Instance);
+                }
+            }
             start = end;
         }
 
@@ -2898,8 +2929,18 @@ public sealed partial class DisplayListBuilder
         }
     }
 
-    // A DOM text node keeps one box for selection and hit testing. Its initial
-    // letter can use a different style for a contiguous range of fragments.
+    private static FirstLineFragment? FirstLineOf(TextBox text)
+    {
+        var box = text.Parent;
+        while (box is InlineBox { Metrics: not null })
+        {
+            box = box.Parent;
+        }
+        return box?.FirstLine;
+    }
+
+    // A DOM text node keeps one box for selection and hit testing. Its first
+    // letter and first line can each style a contiguous range of fragments.
     private static ComputedStyle? FragmentStyle(TextBox text, int start, ComputedStyle? baseStyle, out int end)
     {
         if (text.FirstLetter is { } letter && start < letter.End)
@@ -2907,11 +2948,17 @@ public sealed partial class DisplayListBuilder
             if (start < letter.Start)
             {
                 end = letter.Start;
-                return baseStyle;
+                return text.FirstLineStyle ?? baseStyle;
             }
 
             end = letter.End;
             return letter.Style;
+        }
+
+        if (start < text.FirstLineFragments && text.FirstLineStyle is { } firstLine)
+        {
+            end = text.FirstLineFragments;
+            return firstLine;
         }
 
         end = text.Fragments.Count;
@@ -2928,6 +2975,11 @@ public sealed partial class DisplayListBuilder
             _ => 16d,
         };
         var spec = FontSpec.FromStyle(style);
+        fontSize *= spec.SizeScale;
+        if (fontSize <= 0)
+        {
+            return;
+        }
 
         // CSS Text Decoration 3 — each styled run shares a decoration and shadow.
         var decorations = ResolveDecorations(text, style, color, fontSize, styleOverride);

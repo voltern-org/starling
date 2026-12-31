@@ -307,19 +307,8 @@ internal static class PresentationalHints
     /// <summary>HTML §2.3.4.4 rules for parsing non-negative integers.</summary>
     internal static int? NonNegativeInteger(string value)
     {
-        var text = value.AsSpan().TrimStart(" \t\n\f\r");
-        if (text.Length > 0 && text[0] == '+')
-        {
-            text = text[1..];
-        }
-
-        var digits = 0;
-        while (digits < text.Length && char.IsAsciiDigit(text[digits]))
-        {
-            digits++;
-        }
-
-        return digits > 0 && int.TryParse(text[..digits], NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null;
+        var magnitude = SelectorInteger.ParseHtml(value);
+        return magnitude is >= 0 and <= int.MaxValue ? (int)magnitude : null;
     }
 
     /// <summary>HTML §2.3.4.6 rules for parsing dimension values, as a CSS

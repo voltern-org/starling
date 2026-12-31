@@ -342,7 +342,10 @@ internal sealed class FontFaceFetcher : IDisposable
 
     private static bool TryAddLocal(CssFontFace face, LocalFontSource local, FontFaceRegistry registry)
     {
-        var descriptors = new WebFontFace(face.FamilyName, DeclaredFontFaceTraits.Of(face.Traits), face.UnicodeRanges, FontFaceParser.ParseDisplay(face.Display));
+        var descriptors = new WebFontFace(face.FamilyName, DeclaredFontFaceTraits.Of(face.Traits), face.UnicodeRanges, FontFaceParser.ParseDisplay(face.Display))
+        {
+            Settings = FontFaceSettings.From(face),
+        };
         if (!registry.TryAddLocal(descriptors, local.Name))
         {
             return false;
@@ -427,7 +430,7 @@ internal sealed class FontFaceFetcher : IDisposable
     }
 
     private static WebFontFace Descriptors(FontFaceRule rule) =>
-        new(rule.FamilyName, rule.Declared, rule.UnicodeRange, rule.Display);
+        new(rule.FamilyName, rule.Declared, rule.UnicodeRange, rule.Display) { Settings = rule.Settings };
 
     private static bool IsSupported(UrlFontSource source) => FontSourceSupport.IsSupported(source);
 

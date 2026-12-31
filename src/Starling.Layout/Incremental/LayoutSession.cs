@@ -785,7 +785,10 @@ public sealed class LayoutSession
             // An element that matched again with an equal style changes boxes
             // only through its pseudo-elements.
             var rematchedOnly = change == PropertyChange.BoxTree && styles.TryGet(element, out var now) && ReferenceEquals(before, now);
-            if (change == PropertyChange.BoxTree && (!rematchedOnly || MayGenerate(element)))
+            // A display: contents box is absent from the map, even if it
+            // generated pseudo-elements that no longer match a rule.
+            if (change == PropertyChange.BoxTree && (!rematchedOnly
+                || before.Get(PropertyId.Display) is CssKeyword { Name: "contents" } || MayGenerate(element)))
             {
                 roots.Add(element);
             }
@@ -898,7 +901,7 @@ public sealed class LayoutSession
     // control's label or placeholder, or a top-layer element and its backdrop.
     private static bool HoldsRuleDerivedBoxes(Element element, Box.Box box)
     {
-        if (box.FirstLetterRule is not null || box.InTopLayer || element.LocalName == "input" || BoxTreeBuilder.ShowsControlLabel(element))
+        if (box.FirstTextRules is not null || box.InTopLayer || element.LocalName == "input" || BoxTreeBuilder.ShowsControlLabel(element))
         {
             return true;
         }
@@ -1187,7 +1190,7 @@ public sealed class LayoutSession
     {
         if (_elementMap.TryGetValue(element, out var box))
         {
-            if (box.FirstLetterRule is not null)
+            if (box.FirstTextRules is not null)
             {
                 return true;
             }
@@ -1226,9 +1229,8 @@ public sealed class LayoutSession
             return null;
         }
 
-        var markerStyle = StyleEngine.LimitToMarkerProperties(
-            _style.Compositor.SamplePseudoElement(element, Css.Selectors.PseudoElement.Marker, _style.ComputeMarkerPseudoElement(element, after)),
-            after);
+        var markerStyle = _style.Compositor.SamplePseudoElement(
+            element, Css.Selectors.PseudoElement.Marker, _style.ComputeMarkerPseudoElement(element, after));
         foreach (var property in PropertyRegistry.All)
         {
             if (!Equals(before.Get(property), markerStyle.Get(property)) && PropertyRegistry.ChangeOf(property) > change)
@@ -1596,7 +1598,7 @@ public sealed class LayoutSession
 
             if (!_elementMap.TryGetValue(element, out var box) || box.Element != element || box.IsInlineSplitPiece
                 || !IsAttached(box) || box.Style is not { } before || !styles.TryGet(element, out var cascade)
-                || box.FirstLetterRule is not null || box is TextBox)
+                || box.FirstTextRules is not null || box is TextBox)
             {
                 return false;
             }
@@ -1810,7 +1812,7 @@ public sealed class LayoutSession
     {
         using var _ = StarlingTelemetry.Span("layout", "incremental.verify");
         var reference = new BoxTreeBuilder(_style, _images, nowMs).Build(document, new CascadeCache());
-        var block = new BlockLayout(measurer, viewport, _style.HasFirstLetterRules, abort, incremental: false);
+        var block = new BlockLayout(measurer, viewport, _style.HasFirstLetterRules || _style.HasFirstLineRules, abort, incremental: false);
         block.Layout(reference);
         // Same sticky mode as the produced tree: with a store attached, sticky
         // frames stay natural on both sides (the reference pass re-records
@@ -1860,7 +1862,7 @@ public sealed class LayoutSession
     {
         GeometryVersion++;
         var root = _root!;
-        var block = new BlockLayout(measurer, viewport, _style.HasFirstLetterRules, abort, incremental) { RelaidScrollerSink = scrollSink };
+        var block = new BlockLayout(measurer, viewport, _style.HasFirstLetterRules || _style.HasFirstLineRules, abort, incremental) { RelaidScrollerSink = scrollSink };
         block.Layout(root);
         var positioning = new PositionLayout(block, viewport, ScrollState);
         positioning.LayoutPositioned(root);

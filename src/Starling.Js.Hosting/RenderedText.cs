@@ -69,7 +69,7 @@ public static class RenderedText
 
     private readonly record struct BoxStyle(string Display, bool Visible, WhiteSpace WhiteSpace, string TextTransform, bool Blockified)
     {
-        public bool IsFlexOrGrid => Display is "flex" or "inline-flex" or "grid" or "inline-grid";
+        public bool IsFlexOrGrid => Display is "flex" or "inline-flex" or "grid" or "inline-grid" or "grid-lanes" or "inline-grid-lanes";
 
         public bool IsTableInternal => Display is "table" or "inline-table" or "table-row-group" or "table-header-group"
             or "table-footer-group" or "table-row" or "table-column" or "table-column-group";
@@ -335,7 +335,7 @@ public static class RenderedText
                 || display is "block" or "list-item" or "flex" or "grid" or "table" or "flow-root" or "table-caption";
             var tablePart = display is "table-cell" or "table-row";
             var atomic = !blockLevel && !tablePart
-                && (display is "inline-block" or "inline-flex" or "inline-grid" or "inline-table" or "inline-flow-root"
+                && (display is "inline-block" or "inline-flex" or "inline-grid" or "inline-grid-lanes" or "inline-table" or "inline-flow-root"
                     || (isHtml && element.LocalName is "img" or "input" or "textarea" or "canvas" or "video" or "audio"
                         or "iframe" or "object" or "embed" or "meter" or "progress" or "select" or "button")
                     || (element.Namespace == SvgNamespace && element.LocalName == "svg"));

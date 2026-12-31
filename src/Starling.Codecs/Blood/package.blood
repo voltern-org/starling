@@ -1,0 +1,39 @@
+Package {
+    name: "starling"
+    toolchain: "0.0.28"
+    ffi: Ffi {
+        symbols: [
+            "starling_animation_sample_f64",
+            "starling_attribute_value",
+            "starling_bidi_first_strong",
+            "starling_class_prefix",
+            "starling_css_declaration_recovery",
+            "starling_css_font_adjust",
+            "starling_css_font_features",
+            "starling_css_font_language",
+            "starling_css_font_variant",
+            "starling_css_layer_names",
+            "starling_css_math_f64",
+            "starling_css_opentype_tag",
+            "starling_css_pseudo_properties",
+            "starling_css_supports_condition",
+            "starling_css_text_decoration",
+            "starling_flex_baselines_f64",
+            "starling_flex_lengths_f64",
+            "starling_flex_prepare_f64",
+            "starling_grid_auto_repeat_f64",
+            "starling_grid_distribute_f64",
+            "starling_grid_lane_start_f64",
+            "starling_joining_edges",
+            "starling_justify_steps",
+            "starling_language_matches",
+            "starling_language_valid",
+            "starling_named_pseudo",
+            "starling_quote_language",
+            "starling_quote_step",
+            "starling_selector_integer",
+            "starling_shape_breaks",
+            "starling_trim_edge"
+        ]
+    }
+}

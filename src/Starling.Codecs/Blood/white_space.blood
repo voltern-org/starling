@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Text 4 §3.3. Scan toward the content. A block discards only up to
+// the last segment break. An inline discards the entire white-space edge.
+// Mode 0 preserves segment breaks, 1 trims them, 2 is a block edge.
+@export("starling_trim_edge")
+pub fn trim_edge(text: [u16], reverse: i32, mode: i32) -> i32 {
+    if text.len() >= 2147483647 || mode < 0 || mode > 2 {
+        return 0
+    }
+    let discard = 0i32
+    for i in 0u64..text.len() {
+        let at = i
+        if reverse != 0 {
+            at = text.len() - i - 1
+        }
+        let c = text[at]
+        let line = c == 10 || c == 13
+        if c != 32 && c != 9 && (mode == 0 || !line) {
+            return discard + 1
+        }
+        if mode != 2 || line {
+            discard = i.to_i32() + 1
+        }
+    }
+    // A negative count continues the scan into the adjacent text node.
+    -(discard + 1)
+}

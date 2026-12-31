@@ -24,8 +24,20 @@ public sealed class SelectorMatchContext
     public Element? TargetElement { get; init; }
     /// <summary>The :scope reference element (Selectors 4 §13.4). If null, the document element acts as scope.</summary>
     public Element? ScopeElement { get; init; }
+    // An ownerless sheet adopted by a document has a non-element root.
+    // It can anchor combinators without matching the document element.
+    internal Document? ScopeDocument { get; init; }
+    internal Node? ScopeNode => (Node?)ScopeElement ?? ScopeDocument;
     /// <summary>Target pseudo-element being matched against, or null for the originating element.</summary>
     public PseudoElement? PseudoElement { get; init; }
+    /// <summary>The decoded name of a highlight, picker or view transition.</summary>
+    public string? PseudoElementArgument { get; init; }
+    /// <summary>The classes of a named view transition.</summary>
+    public IReadOnlyList<string>? PseudoElementClasses { get; init; }
+    /// <summary>Whether the view transition pseudo-element is its parent's only child.</summary>
+    public bool PseudoElementIsOnlyChild { get; init; }
+    /// <summary>Whether the search result is the current match.</summary>
+    public bool PseudoElementIsCurrent { get; init; }
     /// <summary>Document URL for :local-link resolution.</summary>
     public Uri? DocumentUrl { get; init; }
     /// <summary>Set of href strings considered visited. Default privacy stance: empty/null.</summary>
@@ -48,28 +60,37 @@ public sealed class SelectorMatchContext
             FocusVisible = FocusVisible,
             TargetElement = TargetElement,
             ScopeElement = ScopeElement,
+            ScopeDocument = ScopeDocument,
             PseudoElement = PseudoElement,
+            PseudoElementArgument = PseudoElementArgument,
+            PseudoElementClasses = PseudoElementClasses,
+            PseudoElementIsOnlyChild = PseudoElementIsOnlyChild,
+            PseudoElementIsCurrent = PseudoElementIsCurrent,
             DocumentUrl = DocumentUrl,
             VisitedHrefs = VisitedHrefs,
             ShadowHost = shadowHost,
             HasDepth = HasDepth,
-            _hasMatchCache = _hasMatchCache,
         };
 
-    internal SelectorMatchContext WithScope(Element? scope, bool enterHas = false) => new()
+    internal SelectorMatchContext WithScope(Node? scope, bool enterHas = false) => new()
     {
         HoveredElement = HoveredElement,
         ActiveElement = ActiveElement,
         FocusedElement = FocusedElement,
         FocusVisible = FocusVisible,
         TargetElement = TargetElement,
-        ScopeElement = scope,
+        ScopeElement = scope as Element,
+        ScopeDocument = scope as Document,
         PseudoElement = PseudoElement,
+        PseudoElementArgument = PseudoElementArgument,
+        PseudoElementClasses = PseudoElementClasses,
+        PseudoElementIsOnlyChild = PseudoElementIsOnlyChild,
+        PseudoElementIsCurrent = PseudoElementIsCurrent,
         DocumentUrl = DocumentUrl,
         VisitedHrefs = VisitedHrefs,
         ShadowHost = ShadowHost,
         HasDepth = enterHas ? HasDepth + 1 : HasDepth,
-        _hasMatchCache = ReferenceEquals(scope, ScopeElement) ? _hasMatchCache : null,
+        _hasMatchCache = ReferenceEquals(scope, ScopeNode) ? _hasMatchCache : null,
     };
 
     /// <summary>A copy that matches elements, for a selector whose pseudo-element target already matched.</summary>
@@ -81,6 +102,9 @@ public sealed class SelectorMatchContext
         FocusVisible = FocusVisible,
         TargetElement = TargetElement,
         ScopeElement = ScopeElement,
+        ScopeDocument = ScopeDocument,
+        PseudoElementIsOnlyChild = PseudoElementIsOnlyChild,
+        PseudoElementIsCurrent = PseudoElementIsCurrent,
         DocumentUrl = DocumentUrl,
         VisitedHrefs = VisitedHrefs,
         ShadowHost = ShadowHost,
@@ -98,7 +122,12 @@ public sealed class SelectorMatchContext
         FocusVisible = FocusVisible,
         TargetElement = TargetElement,
         ScopeElement = ScopeElement,
+        ScopeDocument = ScopeDocument,
         PseudoElement = PseudoElement,
+        PseudoElementArgument = PseudoElementArgument,
+        PseudoElementClasses = PseudoElementClasses,
+        PseudoElementIsOnlyChild = PseudoElementIsOnlyChild,
+        PseudoElementIsCurrent = PseudoElementIsCurrent,
         DocumentUrl = DocumentUrl,
         VisitedHrefs = VisitedHrefs,
         ShadowHost = ShadowHost,
@@ -217,7 +246,8 @@ public static class SelectorMatcher
         var target = selector.TargetPseudoElement;
         if (context.PseudoElement is { } requested)
         {
-            if (target != requested)
+            if (target != requested || selector.FinalPseudoElement != requested
+                || !MatchesPseudoElementName(selector.RightmostCompound, context))
             {
                 return SelectorMatchResult.NoMatch;
             }
@@ -237,6 +267,36 @@ public static class SelectorMatcher
         return MatchesFrom(selector, selector.Parts.Count - 1, element, context)
             ? SelectorMatchResult.ForPseudo(target)
             : SelectorMatchResult.NoMatch;
+    }
+
+    private static bool MatchesPseudoElementName(CompoundSelector compound, SelectorMatchContext context)
+    {
+        var selectors = compound.SimpleSelectors;
+        for (var i = selectors.Count - 1; i >= 0; i--)
+        {
+            if (selectors[i] is not PseudoElementSelector pseudo)
+            {
+                continue;
+            }
+            if (pseudo is not NamedPseudoElementSelector named)
+            {
+                return true;
+            }
+            if (context.PseudoElementArgument is not { } argument)
+            {
+                return false;
+            }
+            if (named.Kind == PseudoElement.Picker)
+            {
+                return AsciiCase.EqualsIgnoreCase(argument, named.Argument);
+            }
+            if (named.Argument is not null && argument != named.Argument)
+            {
+                return false;
+            }
+            return named.Classes.Count == 0 || (context.PseudoElementClasses is { } classes && ContainsAll(classes, named.Classes));
+        }
+        return true;
     }
 
     private static bool MatchesFrom(
@@ -267,6 +327,24 @@ public static class SelectorMatcher
         IReadOnlyCollection<string>? partNames,
         SelectorMatchContext context)
     {
+        var target = selector.FinalPseudoElement;
+        if (target is PseudoElement.Part or PseudoElement.Slotted)
+        {
+            target = null;
+        }
+        if (context.PseudoElement != target)
+        {
+            return false;
+        }
+        if (target is not null)
+        {
+            if (!MatchesPseudoElementName(selector.RightmostCompound, context))
+            {
+                return false;
+            }
+            context = context.ForOriginatingElement();
+        }
+
         var compound = selector.RightmostCompound.SimpleSelectors;
         var subjectContext = context.WithShadowHost(null);
         var featureless = ReferenceEquals(originating, context.ShadowHost);
@@ -278,7 +356,11 @@ public static class SelectorMatcher
             if (pseudo is not null)
             {
                 // Pseudo-classes after the pseudo-element test its subject.
-                if (!MatchesSimple(simple, subject, subjectContext))
+                if (simple is PseudoElementSelector following)
+                {
+                    pseudo = following;
+                }
+                else if (simple is not PseudoClassSelector state || !MatchesPseudoState(pseudo.Kind, state, subject, subjectContext))
                 {
                     return false;
                 }
@@ -305,7 +387,7 @@ public static class SelectorMatcher
 
             if (featureless)
             {
-                if (simple is not PseudoClassSelector { Name: "host" or "host-context" or "has" })
+                if (simple is not (NestingSelector or PseudoClassSelector { Name: "host" or "host-context" or "scope" or "is" or "where" or "matches" or "has" }))
                 {
                     return false;
                 }
@@ -362,19 +444,20 @@ public static class SelectorMatcher
         switch (part.CombinatorFromPrevious)
         {
             case SelectorCombinator.Child:
-                return ParentInTree(element, context) is { } parent &&
-                    MatchesFrom(selector, partIndex - 1, parent, context);
+                return ParentInTree(element, context) is { } parent
+                    ? MatchesFrom(selector, partIndex - 1, parent, context)
+                    : MatchesScopeDocument(element, selector, partIndex, context);
             case SelectorCombinator.Descendant:
-                for (var ancestor = ParentInTree(element, context);
-                     ancestor is not null;
-                     ancestor = ReferenceEquals(ancestor, context.ShadowHost) ? null : ParentInTree(ancestor, context))
+                var top = element;
+                while (!ReferenceEquals(top, context.ShadowHost) && ParentInTree(top, context) is { } ancestor)
                 {
                     if (MatchesFrom(selector, partIndex - 1, ancestor, context))
                     {
                         return true;
                     }
+                    top = ancestor;
                 }
-                return false;
+                return MatchesScopeDocument(top, selector, partIndex, context);
             case SelectorCombinator.NextSibling:
                 return PreviousElementSibling(element) is { } sibling &&
                     MatchesFrom(selector, partIndex - 1, sibling, context);
@@ -391,6 +474,30 @@ public static class SelectorMatcher
             default:
                 return false;
         }
+    }
+
+    private static bool MatchesScopeDocument(Element top, ComplexSelector selector, int partIndex, SelectorMatchContext context)
+        => context.ScopeDocument is { } document && ReferenceEquals(top.ParentNode, document) && partIndex == 1
+            && NamesScopeDocument(selector.Parts[0].Compound);
+
+    // A virtual root has no element features. Only a reference to the
+    // scoping root, optionally through a logical selector, can name it.
+    private static bool NamesScopeDocument(CompoundSelector compound)
+    {
+        foreach (var simple in compound.SimpleSelectors)
+        {
+            if (simple is NestingSelector or PseudoClassSelector { Name: "scope" })
+            {
+                continue;
+            }
+            if (simple is PseudoClassSelector { Name: "is" or "where" or "matches", Argument: SelectorList list }
+                && list.Selectors.Any(static item => item.Parts.Count == 1 && NamesScopeDocument(item.RightmostCompound)))
+            {
+                continue;
+            }
+            return false;
+        }
+        return compound.SimpleSelectors.Count != 0;
     }
 
     public static bool Matches(CompoundSelector selector, Element element, SelectorMatchContext? context = null)
@@ -414,19 +521,29 @@ public static class SelectorMatcher
         // arguments by the same rule.
         var featureless = ReferenceEquals(element, context.ShadowHost);
         var namesHost = false;
+        PseudoElementSelector? target = null;
         for (var i = 0; i < simples.Count; i++)
         {
             var simple = simples[i];
             // Pseudo-element selectors are filtered at the ComplexSelector level via MatchWithResult.
             // They don't add a per-element constraint, so they pass here as long as they're terminal.
-            if (simple is PseudoElementSelector)
+            if (simple is PseudoElementSelector pseudo)
             {
+                target = pseudo;
+                continue;
+            }
+            if (target is not null && simple is PseudoClassSelector after)
+            {
+                if (!MatchesPseudoState(target.Kind, after, element, context))
+                {
+                    return false;
+                }
                 continue;
             }
 
             if (featureless)
             {
-                if (simple is not PseudoClassSelector { Name: "host" or "host-context" or "scope" or "is" or "where" or "matches" or "has" })
+                if (simple is not (NestingSelector or PseudoClassSelector { Name: "host" or "host-context" or "scope" or "is" or "where" or "matches" or "has" }))
                 {
                     return false;
                 }
@@ -443,20 +560,77 @@ public static class SelectorMatcher
         return !featureless || namesHost;
     }
 
+    // Transition and search pseudo-classes describe the generated subject,
+    // independent of the originating element's siblings and state.
+    private static bool MatchesPseudoState(PseudoElement target, PseudoClassSelector pseudo, Element element,
+        SelectorMatchContext context) => target switch
+    {
+        PseudoElement.SearchText => context.PseudoElementIsCurrent == (pseudo.Name == "current"),
+        _ when target.IsNamedViewTransition() => context.PseudoElementIsOnlyChild,
+        _ => MatchesPseudoClass(pseudo, element, context),
+    };
+
     private static bool MatchesSimple(SimpleSelector selector, Element element, SelectorMatchContext context)
         => selector switch
         {
             TypeSelector type => MatchesType(type, element),
             UniversalSelector universal => MatchesUniversal(universal, element),
-            IdSelector id => element.Id.Equals(id.Id, StringComparison.Ordinal),
-            // HasToken skips Contains's argument check: a class name with whitespace
-            // simply matches no token.
-            ClassSelector @class => element.ClassesForMatching?.HasToken(@class.ClassName) == true,
+            NestingSelector => ReferenceEquals(ScopeElement(context, element), element),
+            IdSelector id => element.OwnerDocument?.Mode == QuirksMode.Quirks
+                ? AsciiCase.EqualsIgnoreCase(element.Id, id.Id)
+                : element.Id.Equals(id.Id, StringComparison.Ordinal),
+            ClassSelector @class => MatchesClass(element, @class.ClassName),
+            ClassPrefixSelector prefix => MatchesClassPrefix(element.ClassName, prefix.Prefix,
+                element.OwnerDocument?.Mode == QuirksMode.Quirks),
             AttributeSelector attribute => MatchesAttribute(attribute, element),
             PseudoClassSelector pseudo => MatchesPseudoClass(pseudo, element, context),
             PseudoElementSelector => true, // handled at complex-selector level
             _ => false,
         };
+
+    private static bool MatchesClass(Element element, string name)
+    {
+        if (element.ClassesForMatching is not { } classes)
+        {
+            return false;
+        }
+
+        if (element.OwnerDocument?.Mode != QuirksMode.Quirks)
+        {
+            // HasToken permits an escaped space in the selector. It
+            // simply matches no class token.
+            return classes.HasToken(name);
+        }
+
+        foreach (var token in classes)
+        {
+            if (AsciiCase.EqualsIgnoreCase(token, name))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool MatchesClassPrefix(ReadOnlySpan<char> classes, ReadOnlySpan<char> prefix, bool quirks)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.ClassPrefix(classes, prefix, quirks) is { } matches)
+        {
+            return matches;
+        }
+#endif
+        foreach (var range in classes.SplitAny(" \t\n\f\r"))
+        {
+            var token = classes[range];
+            if (token.Length > prefix.Length && token[prefix.Length] != '-'
+                && (quirks ? AsciiCase.StartsWithIgnoreCase(token, prefix) : token.StartsWith(prefix)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static bool MatchesType(TypeSelector selector, Element element)
     {
@@ -524,6 +698,12 @@ public static class SelectorMatcher
             AttributeValueCase.Sensitive => false,
             _ => htmlDefaultInsensitive,
         };
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.AttributeValue(actual, expected, (int)selector.Operator, ignoreCase) is { } matches)
+        {
+            return matches;
+        }
+#endif
         // Selectors 4 §6.3: `i` and the HTML default compare ASCII case-insensitively.
         if (ignoreCase)
         {
@@ -558,7 +738,7 @@ public static class SelectorMatcher
         int start = 0;
         for (int i = 0; i < value.Length; i++)
         {
-            if (!char.IsWhiteSpace(value[i]))
+            if (value[i] is not (' ' or '\t' or '\n' or '\r' or '\f'))
             {
                 continue;
             }
@@ -598,7 +778,8 @@ public static class SelectorMatcher
             "is" or "where" or "matches" => selector.Argument is SelectorList list && Matches(list, element, context),
             "not" => selector.Argument is SelectorList listN && !Matches(listN, element, context),
             "has" => MatchesHas(selector.Argument, element, context),
-            "lang" => selector.Argument is string lang && MatchesLanguage(element, lang),
+            "has-slotted" => MatchesHasSlotted(element, selector.Argument as SelectorList, context),
+            "lang" => LanguageRange.Matches(element, selector.Argument),
             "dir" => selector.Argument is string dir && MatchesDirection(element, dir),
             "heading" => MatchesHeading(selector.Argument, element),
             // An element is :hover when the pointer is over it OR any of its
@@ -661,7 +842,45 @@ public static class SelectorMatcher
 
     // Selectors 4 §14.1: without a scoping root, :scope is the root element.
     private static Element? ScopeElement(SelectorMatchContext context, Element element)
-        => context.ScopeElement ?? element.OwnerDocument?.DocumentElement;
+        => context.ScopeDocument is null ? context.ScopeElement ?? element.OwnerDocument?.DocumentElement : null;
+
+    // CSS Shadow 1 §3.2.5. The slot's own fallback is not an assignment.
+    // A nested assigned slot, however, contributes its flattened fallback.
+    private static bool MatchesHasSlotted(Element slot, SelectorList? filter, SelectorMatchContext context)
+    {
+        if (!FlatTree.IsSlotElement(slot) || slot.GetRootNode(default) is not ShadowRoot root)
+        {
+            return false;
+        }
+
+        var nodes = root.AssignedNodes(slot);
+        if (nodes.Count == 0)
+        {
+            return false;
+        }
+
+        var outside = filter is null ? context : context.WithShadowHost(null);
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (node is Element nested && FlatTree.IsSlotElement(nested) && nested.IsInShadowTree)
+            {
+                var flattened = nested.AssignedNodes(new AssignedNodesOptions(Flatten: true));
+                for (var j = 0; j < flattened.Count; j++)
+                {
+                    if (filter is null || (flattened[j] is Element item && Matches(filter, item, outside)))
+                    {
+                        return true;
+                    }
+                }
+            }
+            else if (filter is null || (node is Element item && Matches(filter, item, outside)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static bool MatchesOutside(SelectorList list, Element element, SelectorMatchContext context)
         => Matches(list, element, context.WithShadowHost(null));
@@ -705,7 +924,7 @@ public static class SelectorMatcher
         }
 
         // Only matching siblings on the counting side contribute to the index.
-        if (element.ParentNode is null || !Matches(ofSelector, element, context))
+        if (!Matches(ofSelector, element, context))
         {
             return false;
         }
@@ -756,7 +975,7 @@ public static class SelectorMatcher
 
             // Only pseudo-classes can observe the :has() depth.
             var searchContext = NeedsHasScope(selector)
-                ? scoped ??= context.WithScope(context.ScopeElement, enterHas: true)
+                ? scoped ??= context.WithScope(context.ScopeNode, enterHas: true)
                 : context;
             if (MatchesRelative(selector, anchor, searchContext))
             {
@@ -903,159 +1122,18 @@ public static class SelectorMatcher
         return true;
     }
 
-    /// <summary>:heading and :heading(&lt;list&gt;) (Selectors 5 §heading). Bare :heading matches any
-    /// h1–h6. The functional form matches only when the element's heading level appears in the list.</summary>
-    private static bool MatchesHeading(object? argument, Element element)
+    // Bare :heading tests only the HTML element name. :heading() uses the
+    // computed level after applying the element's and its ancestors' offsets.
+    private static bool MatchesHeading(object? argument, Element element) => argument switch
     {
-        var level = HeadingLevel(element);
-        if (level == 0)
-        {
-            return false;
-        }
-
-        // Bare :heading (no argument) matches any heading element.
-        if (argument is null)
-        {
-            return true;
-        }
-
-        if (argument is HeadingArgument heading)
-        {
-            if (!heading.IsValid)
-            {
-                return false;
-            }
-
-            return heading.Levels.Contains(level);
-        }
-
-        return false;
-    }
-
-    /// <summary>The heading level (1–6) for an h1–h6 element, or 0 for non-headings.</summary>
-    private static int HeadingLevel(Element element)
-    {
-        var name = element.LocalName;
-        if (name.Length != 2 || (name[0] != 'h' && name[0] != 'H'))
-        {
-            return 0;
-        }
-
-        var digit = name[1];
-        if (digit is >= '1' and <= '6')
-        {
-            return digit - '0';
-        }
-
-        return 0;
-    }
-
-    private static bool MatchesLanguage(Element element, string language)
-    {
-        for (Element? current = element; current is not null; current = ParentElement(current))
-        {
-            var actual = current.GetAttribute("lang");
-            if (actual is null)
-            {
-                continue;
-            }
-
-            return actual.Equals(language, StringComparison.OrdinalIgnoreCase) ||
-                actual.StartsWith(language + "-", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return false;
-    }
+        null => HtmlHeading.Rank(element) != 0,
+        HeadingArgument { IsValid: true } heading =>
+            HtmlHeading.Level(element) is > 0 and var level && heading.Levels.Contains(level),
+        _ => false,
+    };
 
     private static bool MatchesDirection(Element element, string direction)
-        => ResolveDirectionality(element).Equals(direction, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>The directionality of an element ("ltr" or "rtl") per the HTML standard
-    /// (https://html.spec.whatwg.org/multipage/dom.html#the-directionality). Drives <c>:dir()</c>.
-    /// An invalid <c>dir</c> value is ignored (inherit); <c>dir=auto</c> (and a bare <c>bdi</c>)
-    /// uses the first strong bidi character of the relevant text, defaulting to ltr.</summary>
-    private static string ResolveDirectionality(Element element)
-    {
-        for (Element? current = element; current is not null; current = ParentElement(current))
-        {
-            var attr = current.GetAttribute("dir");
-
-            if (attr is not null)
-            {
-                if (attr.Equals("ltr", StringComparison.OrdinalIgnoreCase))
-                {
-                    return "ltr";
-                }
-
-                if (attr.Equals("rtl", StringComparison.OrdinalIgnoreCase))
-                {
-                    return "rtl";
-                }
-
-                if (attr.Equals("auto", StringComparison.OrdinalIgnoreCase))
-                {
-                    return AutoDirectionality(current);
-                }
-            }
-
-            // No dir attribute, or an invalid value (e.g. "foo"): a <bdi> with no valid dir
-            // defaults to auto (HTML directionality); any other element inherits — keep walking up.
-            if (current.LocalName.Equals("bdi", StringComparison.OrdinalIgnoreCase))
-            {
-                return AutoDirectionality(current);
-            }
-        }
-
-        // The default directionality of the document is ltr.
-        return "ltr";
-    }
-
-    /// <summary>Directionality for <c>dir=auto</c>: the first strong directional character of the
-    /// element's contributing text, defaulting to ltr when there is none.</summary>
-    private static string AutoDirectionality(Element element)
-    {
-        var text = AutoDirectionalityText(element);
-        foreach (var ch in text)
-        {
-            if (Starling.Common.Text.BidiStrong.IsRightToLeft(ch) is { } rightToLeft)
-            {
-                return rightToLeft ? "rtl" : "ltr";
-            }
-        }
-        return "ltr";
-    }
-
-    /// <summary>The text that feeds <c>dir=auto</c>. For auto-directionality form-associated inputs
-    /// and textarea this is the control's value; for any other element it is its text content.</summary>
-    private static string AutoDirectionalityText(Element element)
-    {
-        if (element.LocalName.Equals("input", StringComparison.OrdinalIgnoreCase))
-        {
-            // Only "auto-directionality form-associated" input types use the value for dir=auto.
-            // Other types (date, number, checkbox, radio, …) do not, so they contribute no text.
-            return UsesValueForAutoDir(element)
-                ? element.InputValue ?? element.GetAttribute("value") ?? string.Empty
-                : string.Empty;
-        }
-        if (element.LocalName.Equals("textarea", StringComparison.OrdinalIgnoreCase))
-        {
-            return element.InputValue ?? element.TextContent;
-        }
-
-        return element.TextContent;
-    }
-
-    private static bool UsesValueForAutoDir(Element input)
-    {
-        var type = (input.GetAttribute("type") ?? "text").Trim();
-        // HTML "auto-directionality form-associated" input states (the default/missing state is Text).
-        return type.Length == 0 || type.ToLowerInvariant() switch
-        {
-            "hidden" or "text" or "search" or "tel" or "url" or "email" or "password" or
-            "submit" or "reset" or "button" => true,
-            _ => false,
-        };
-    }
+        => AsciiCase.EqualsIgnoreCase(direction, HtmlDirectionality.IsRightToLeft(element) ? "rtl" : "ltr");
 
     private static bool CanBeDisabled(Element element)
         => element.IsFormAssociatedCustomElement || element is

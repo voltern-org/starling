@@ -18,7 +18,7 @@ namespace Starling.Css.Values;
 /// percentage units is preserved as a tree to be resolved at used-value time
 /// by the style engine.
 /// </remarks>
-public static class CalcEvaluator
+public static partial class CalcEvaluator
 {
     /// <summary>Parse a calc()/min()/max()/etc. function call into a CssValue.
     /// Returns a literal <see cref="CssLength"/>/<see cref="CssNumber"/>/etc.
@@ -71,6 +71,18 @@ public static class CalcEvaluator
     {
         var lower = name.ToLowerInvariant();
         var input = new ComponentValues(values);
+        if (lower is "sibling-index" or "sibling-count")
+        {
+            for (var i = 0; i < input.Length; i++)
+            {
+                if (input[i] is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
+                {
+                    throw new FormatException($"{lower}() takes no arguments.");
+                }
+            }
+            return new CalcFunction(lower, [], NumericType.Number);
+        }
+
         int position = 0;
         string strategy = "nearest";
         if (lower == "round" && input.Length > 0 && input[0] is CssTokenValue { Token.Type: CssTokenType.Ident } token
@@ -81,8 +93,12 @@ public static class CalcEvaluator
         }
 
         int count = input.ArgumentCount(position);
-        if (lower == "calc" && count == 1)
+        if (lower == "calc")
         {
+            if (count != 1)
+            {
+                throw new FormatException("calc() requires one expression.");
+            }
             return ParseExpression(input, scope);
         }
 
@@ -161,7 +177,7 @@ public static class CalcEvaluator
             var lo = GetAbsoluteValue(args[0]);
             var v = GetAbsoluteValue(args[1]);
             var hi = GetAbsoluteValue(args[2]);
-            var clamped = Math.Min(Math.Max(v, lo), hi);
+            var clamped = Math.Max(lo, Math.Min(v, hi));
             return MakeLiteral(clamped, GetPreferredUnit(args), args[1].Type);
         }
         return new CalcFunction("clamp", args, args[1].Type);
@@ -245,78 +261,20 @@ public static class CalcEvaluator
             return name switch
             {
                 "abs" => new CalcNumber(Math.Abs(n.Value)),
-                "sign" => new CalcNumber(Math.Sign(n.Value)),
+                "sign" => new CalcNumber(Sign(n.Value)),
                 _ => new CalcFunction(name, args, args[0].Type),
             };
         }
         if (IsAbsoluteLiteral(args[0]))
         {
             var v = GetAbsoluteValue(args[0]);
-            return name == "abs" ? MakeLiteral(Math.Abs(v), GetPreferredUnit(args), args[0].Type) : new CalcNumber(Math.Sign(v));
+            return name == "abs" ? MakeLiteral(Math.Abs(v), GetPreferredUnit(args), args[0].Type) : new CalcNumber(Sign(v));
         }
         return new CalcFunction(name, args, name == "sign" ? NumericType.Number : args[0].Type);
     }
 
-    private static CalcNode MathFunc(string name, CalcNode[] args)
-    {
-        if (Array.TrueForAll(args, static a => a is CalcNumber))
-        {
-            double first = ((CalcNumber)args[0]).Value;
-            double Second() => ((CalcNumber)args[1]).Value;
-            double v = name switch
-            {
-                "sin" => Math.Sin(first),
-                "cos" => Math.Cos(first),
-                "tan" => Math.Tan(first),
-                "asin" => Math.Asin(first),
-                "acos" => Math.Acos(first),
-                "atan" => Math.Atan(first),
-                "atan2" => Math.Atan2(first, Second()),
-                "sqrt" => Math.Sqrt(first),
-                "exp" => Math.Exp(first),
-                "log" => args.Length > 1 ? Math.Log(first) / Math.Log(Second()) : Math.Log(first),
-                "pow" => Math.Pow(first, Second()),
-                "hypot" => Hypot(args),
-                _ => double.NaN,
-            };
-            // asin/acos/atan/atan2 produce angles in radians per spec.
-            if (name is "asin" or "acos" or "atan" or "atan2")
-            {
-                return new CalcAngle(v * 180.0 / Math.PI, CssAngleUnit.Degrees);
-            }
-
-            return new CalcNumber(v);
-        }
-        // sin/cos/tan accept angles too — fold if all-angle.
-        if (name is "sin" or "cos" or "tan" && args.Length == 1 && args[0] is CalcAngle ang)
-        {
-            var rad = ang.Value * Math.PI / 180.0 * UnitScale(ang.Unit);
-            double v = name switch { "sin" => Math.Sin(rad), "cos" => Math.Cos(rad), _ => Math.Tan(rad) };
-            return new CalcNumber(v);
-        }
-        return new CalcFunction(name, args, NumericType.Number);
-    }
-
-    private static double Hypot(ReadOnlySpan<CalcNode> args)
-    {
-        double sum = 0;
-        foreach (var arg in args)
-        {
-            double x = ((CalcNumber)arg).Value;
-            sum += x * x;
-        }
-
-        return Math.Sqrt(sum);
-    }
-
-    private static double UnitScale(CssAngleUnit unit) => unit switch
-    {
-        CssAngleUnit.Degrees => 1.0,
-        CssAngleUnit.Gradians => 0.9,
-        CssAngleUnit.Radians => 180.0 / Math.PI,
-        CssAngleUnit.Turns => 360.0,
-        _ => 1.0,
-    };
+    // CSS sign() preserves signed zeros and NaN.
+    internal static double Sign(double value) => value > 0 ? 1 : value < 0 ? -1 : value;
 
     // ----------- Expression parsing -----------
 
@@ -327,9 +285,9 @@ public static class CalcEvaluator
     {
         var stream = new Stream(values, scope);
         var result = ParseAdditive(ref stream);
-        if (scope != MathScope.Normal && stream.Peek() is not null)
+        if (stream.Peek() is not null)
         {
-            throw new FormatException("Unexpected token in calc-size().");
+            throw new FormatException("Unexpected token in math expression.");
         }
 
         return Reduce(result);
@@ -395,7 +353,7 @@ public static class CalcEvaluator
 
     private static CalcNode ParseMultiplicative(ref Stream s)
     {
-        var left = ParseUnary(ref s);
+        var left = ParsePrimary(ref s);
         while (true)
         {
             var peek = s.Peek();
@@ -410,7 +368,7 @@ public static class CalcEvaluator
             }
 
             s.Read();
-            var right = ParseUnary(ref s);
+            var right = ParsePrimary(ref s);
             var op = tv.Token.Delimiter == '*' ? CalcOperator.Multiply : CalcOperator.Divide;
             var resultType = CombineMultiplicativeType(left.Type, right.Type, op);
             left = new CalcBinary(op, left, right, resultType);
@@ -418,21 +376,8 @@ public static class CalcEvaluator
         return left;
     }
 
-    // A run of signs is read in a loop because its length comes from the page.
-    // Two negations cancel, so the run reduces to at most one negate node.
-    private static CalcNode ParseUnary(ref Stream s)
-    {
-        bool negate = false;
-        while (s.Peek() is CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '-' or '+' } sign })
-        {
-            s.Read();
-            negate ^= sign.Delimiter == '-';
-        }
-
-        var operand = ParsePrimary(ref s);
-        return negate ? new CalcNegate(operand) : operand;
-    }
-
+    // A sign belongs to its number token. CSS math has no free unary
+    // +/- operator, including before another function or a parenthesis.
     private static CalcNode ParsePrimary(ref Stream s)
     {
         var item = s.Read();
@@ -440,18 +385,13 @@ public static class CalcEvaluator
         {
             CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } } when ident.Equals("size", StringComparison.OrdinalIgnoreCase)
                 => s.Scope == MathScope.SizeCalculation ? new CalcSizeReference() : throw new FormatException("Unexpected size keyword."),
-            CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var keyword } } when s.Scope != MathScope.Normal
-                && keyword.ToLowerInvariant() is not ("pi" or "e" or "nan" or "infinity" or "-infinity")
-                => throw new FormatException("Invalid keyword in calc-size()."),
             CssTokenValue tv => TokenToNode(tv.Token),
-            CssFunction f when f.Name.Equals("calc-size", StringComparison.OrdinalIgnoreCase)
-                || s.Scope != MathScope.Normal && !CssValueParser.IsMathFunction(f.Name.ToLowerInvariant())
+            CssFunction f when !CssValueParser.IsMathFunction(f.Name.ToLowerInvariant())
                 => throw new FormatException("Invalid function in math expression."),
             CssFunction f => ParseFunctionNode(f.Name, f.Values, s.Scope),
             CssSimpleBlock b when b.StartToken == CssTokenType.LeftParen
                 => ParseExpression(new ComponentValues(b.Values), s.Scope),
-            _ when s.Scope != MathScope.Normal => throw new FormatException("Missing term in calc-size()."),
-            _ => new CalcNumber(0),
+            _ => throw new FormatException("Missing term in math expression."),
         };
     }
 
@@ -462,7 +402,7 @@ public static class CalcEvaluator
             CssTokenType.Percentage => new CalcPercentage(token.Number),
             CssTokenType.Dimension => DimensionToNode(token.Number, token.Unit),
             CssTokenType.Ident => IdentToNode(token.Value),
-            _ => new CalcNumber(0),
+            _ => throw new FormatException("Expected a number, dimension, or percentage."),
         };
 
     private static CalcNumber IdentToNode(string ident)
@@ -473,7 +413,7 @@ public static class CalcEvaluator
             "infinity" => new CalcNumber(double.PositiveInfinity),
             "-infinity" => new CalcNumber(double.NegativeInfinity),
             "nan" => new CalcNumber(double.NaN),
-            _ => new CalcNumber(0),
+            _ => throw new FormatException("Invalid keyword in math expression."),
         };
 
     private static CalcNode DimensionToNode(double value, string unit)
@@ -496,7 +436,7 @@ public static class CalcEvaluator
             "dpi" => new CalcResolution(value, CssResolutionUnit.Dpi),
             "dpcm" => new CalcResolution(value, CssResolutionUnit.Dpcm),
             "dppx" or "x" => new CalcResolution(value, CssResolutionUnit.Dppx),
-            _ => new CalcNumber(value),
+            _ => throw new FormatException("Invalid unit in math expression."),
         };
     }
 
@@ -619,8 +559,15 @@ public static class CalcEvaluator
             CalcTime x => new CalcTime(x.Value * s, x.Unit),
             CalcFrequency x => new CalcFrequency(x.Value * s, x.Unit),
             CalcResolution x => new CalcResolution(x.Value * s, x.Unit),
+            CalcBinary { Op: CalcOperator.Multiply } product when IsLiteral(product.Left)
+                => product with { Left = ScaleNode(product.Left, s) },
+            CalcBinary { Op: CalcOperator.Multiply } product when IsLiteral(product.Right)
+                => product with { Right = ScaleNode(product.Right, s) },
             _ => new CalcBinary(CalcOperator.Multiply, n, new CalcNumber(s), n.Type),
         };
+
+    private static bool IsLiteral(CalcNode node)
+        => node is CalcNumber or CalcLength or CalcPercentage or CalcAngle or CalcTime or CalcFrequency or CalcResolution;
 
     // ----------- Type system (Values 4 §10.2) -----------
 
@@ -711,7 +658,7 @@ public static class CalcEvaluator
         _ => false,
     };
 
-    private static double GetAbsoluteValue(CalcNode n) => n switch
+    internal static double GetAbsoluteValue(CalcNode n) => n switch
     {
         CalcNumber x => x.Value,
         CalcLength l => l.Unit.AbsoluteToPx(l.Value),

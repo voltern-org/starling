@@ -28,6 +28,8 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
     // anchor walk can start subtree walks, so it has its own stack.
     private readonly Stack<Node> _walk = new();
     private readonly Stack<Node> _anchorWalk = new();
+    private HashSet<Element>? _slotHosts;
+    private HashSet<Element>? _automaticDirections;
     private bool _document;
 
     /// <summary>Whether a selector or style reads attributes through <c>attr()</c>.</summary>
@@ -73,6 +75,7 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
                 CarriedState(removed.Child, removed.Parent);
                 break;
             case TextChange { Text: var text, WasEmpty: var wasEmpty }:
+                DirectionFromText(text.ParentNode);
                 if (text.ParentNode is Element holder && dependencies.UsesEmpty && wasEmpty != (text.Data.Length == 0))
                 {
                     Key(holder, SelectorKeyKind.PseudoClass, "empty");
@@ -182,6 +185,11 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
         if (_document)
         {
             return;
+        }
+
+        if (dependencies.UsesHasSlottedFilter)
+        {
+            SlotQueries(element.ParentNode);
         }
 
         if (kind == SelectorKeyKind.PseudoClass && dependencies.TestsPartState(name) && element.HasAttribute("part"))
@@ -482,17 +490,27 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
             case "exportparts" when dependencies.UsesParts && element.ShadowRoot is { } exporting:
                 Parts(exporting);
                 break;
-            case "lang" or "dir" or "contenteditable":
-                // Descendants inherit language, direction and editability.
-                if (dependencies.UsesPseudoClass("lang") || dependencies.UsesPseudoClass("dir")
-                    || dependencies.UsesPseudoClass("read-only") || dependencies.UsesPseudoClass("read-write"))
-                {
-                    counter.SubtreeFallback();
-                    Subtree(element);
-                }
-
+            case "dir":
+                // Setting or removing dir also changes whether this text
+                // contributes to an ancestor's automatic direction.
+                DirectionFromText(element.ParentNode);
+                InheritedState(element, ["dir"]);
+                break;
+            case "lang":
+                InheritedState(element, [name]);
+                break;
+            case "contenteditable":
+                InheritedState(element, ["read-only", "read-write"]);
+                break;
+            case "headingoffset" or "headingreset":
+                InheritedState(element, ["heading"]);
                 break;
             default:
+                if (name is "type" or "value" && element is { Namespace: Element.HtmlNamespace, LocalName: "input" }
+                    && (name == "type" || HtmlDirectionality.UsesAutomatic(element)))
+                {
+                    InheritedState(element, ["dir"]);
+                }
                 if (SelectorDependencies.IsPseudoClassAttribute(name))
                 {
                     FormAttribute(element);
@@ -502,6 +520,69 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
         }
 
         Key(element, SelectorKeyKind.Attribute, name);
+    }
+
+    // The nearest independent direction boundary consumes the text.
+    // A light subtree can also contribute to a slot with dir=auto.
+    private void DirectionFromText(Node? parent)
+    {
+        if (!dependencies.UsesPseudoClass("dir"))
+        {
+            return;
+        }
+        for (var element = parent as Element; element is not null; element = element.ParentNode as Element)
+        {
+            if (element.ShadowRoot is not null && (_slotHosts ??= []).Add(element))
+            {
+                counter.SubtreeFallback();
+                Subtree(element);
+            }
+            if (HtmlDirectionality.UsesAutomatic(element))
+            {
+                if ((_automaticDirections ??= []).Add(element))
+                {
+                    InheritedState(element, ["dir"]);
+                }
+                break;
+            }
+            if (HtmlDirectionality.ExcludesText(element))
+            {
+                break;
+            }
+        }
+    }
+
+    private void InheritedState(Element element, ReadOnlySpan<string> names)
+    {
+        var used = false;
+        var anchors = false;
+        var siblings = false;
+        foreach (var name in names)
+        {
+            used |= dependencies.UsesPseudoClass(name);
+            anchors |= dependencies.InHas(SelectorKeyKind.PseudoClass, name);
+            siblings |= dependencies.InSibling(SelectorKeyKind.PseudoClass, name);
+        }
+        if (!used)
+        {
+            return;
+        }
+
+        // The subtree already includes descendant anchors and their siblings.
+        // Ancestors and siblings of the changed element can lie outside it.
+        if (anchors)
+        {
+            HasAnchors(element, includeSubtree: false);
+        }
+        counter.SubtreeFallback();
+        if (siblings)
+        {
+            ParentSubtree(element);
+        }
+        else
+        {
+            Subtree(element);
+        }
     }
 
     // A form control attribute can change the control's own pseudo-classes,
@@ -619,6 +700,10 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
                 {
                     Key(element, SelectorKeyKind.PseudoClass, pseudo);
                 }
+                if (HtmlDirectionality.UsesAutomatic(element))
+                {
+                    InheritedState(element, ["dir"]);
+                }
 
                 break;
             default:
@@ -652,11 +737,32 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
         }
     }
 
+    // Assigned elements and their siblings live outside the slot's tree.
+    // A change can reach several slots through flattening, including the
+    // fallback of a nested slot. Visit each affected host only once per batch.
+    private void SlotQueries(Node? changed)
+    {
+        for (var node = changed; node is not null; node = node.ParentNode)
+        {
+            if (node is Element { ShadowRoot: not null } host && (_slotHosts ??= []).Add(host))
+            {
+                counter.SubtreeFallback();
+                Subtree(host);
+            }
+        }
+    }
+
     // A child list change can flip :empty on the parent, the position of every
     // sibling, and :has() matches of the parent, its ancestors, and, when a
     // :has() argument reads siblings, the earlier siblings of any of them.
     private void ChildList(Node parent)
     {
+        DirectionFromText(parent);
+        if (dependencies.UsesPseudoClass("has-slotted"))
+        {
+            SlotQueries(parent);
+        }
+
         if (dependencies.UsesHas)
         {
             HasAnchors(parent, includeSubtree: false);
@@ -673,13 +779,19 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
             }
         }
 
-        if (dependencies.UsesStructure)
+        var treeCounting = Values.TreeCounting.Observed(parent);
+        if (dependencies.UsesStructure || treeCounting)
         {
             for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
             {
                 if (child is not Element sibling)
                 {
                     continue;
+                }
+
+                if (treeCounting)
+                {
+                    Mark(sibling);
                 }
 
                 switch (dependencies.StructuralReach(sibling))

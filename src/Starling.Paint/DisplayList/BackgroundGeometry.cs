@@ -51,8 +51,8 @@ internal static class BackgroundGeometry
             case BackgroundSize.Explicit(var w, var h):
                 widthAuto = w.IsAuto;
                 heightAuto = h.IsAuto;
-                var specifiedWidth = w.Length?.Resolve(areaWidth);
-                var specifiedHeight = h.Length?.Resolve(areaHeight);
+                double? specifiedWidth = w.Length is { } x ? Math.Max(0, x.Resolve(areaWidth)) : null;
+                double? specifiedHeight = h.Length is { } y ? Math.Max(0, y.Resolve(areaHeight)) : null;
                 (width, height) = (specifiedWidth, specifiedHeight) switch
                 {
                     ({ } sw, { } sh) => (sw, sh),

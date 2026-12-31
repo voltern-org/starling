@@ -15,8 +15,8 @@ public static partial class PropertyRegistry
         Enum.GetValues<PropertyId>().ToFrozenDictionary(ToCssName, id => id, StringComparer.OrdinalIgnoreCase);
 
     // Compatibility Standard §3.4.1 legacy name aliases and §3.4.4 property
-    // mappings whose target the engine implements, and the -webkit-line-clamp
-    // legacy name of CSS Overflow 4 §4.2. -webkit-mask parses as its own
+    // mappings whose target the engine implements, plus the legacy names
+    // in CSS Overflow 4 §4.2 and CSS Fonts 4 §2.3. -webkit-mask parses as its own
     // shorthand. Any other -webkit- name is unknown.
     private static readonly FrozenDictionary<string, string> LegacyAliases = new Dictionary<string, string>
     {
@@ -72,9 +72,10 @@ public static partial class PropertyRegistry
         ["-webkit-transition"] = "transition",
         ["-webkit-box-orient"] = "box-orient",
         ["-webkit-line-clamp"] = "line-clamp",
+        ["font-stretch"] = "font-width",
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>The property that a legacy <c>-webkit-</c> alias names, or
+    /// <summary>The property that a legacy alias names, or
     /// <paramref name="name"/> itself when it is not an alias.</summary>
     public static string Unalias(string name)
         => LegacyAliases.TryGetValue(name, out var target) ? target : name;
@@ -94,12 +95,25 @@ public static partial class PropertyRegistry
         PropertyId.FontOpticalSizing,
         PropertyId.FontSynthesisWeight,
         PropertyId.FontSynthesisStyle,
+        PropertyId.FontSynthesisSmallCaps,
+        PropertyId.FontSynthesisPosition,
+        PropertyId.FontSizeAdjust,
+        PropertyId.FontVariantLigatures,
+        PropertyId.FontVariantCaps,
+        PropertyId.FontVariantAlternates,
+        PropertyId.FontVariantNumeric,
+        PropertyId.FontVariantEastAsian,
+        PropertyId.FontVariantPosition,
+        PropertyId.FontVariantEmoji,
+        PropertyId.FontLanguageOverride,
         PropertyId.FontWeight,
         PropertyId.LineHeight,
         PropertyId.Orphans,
         PropertyId.Widows,
         PropertyId.TextAlign,
+        PropertyId.TextAlignAll,
         PropertyId.TextAlignLast,
+        PropertyId.TextJustify,
         PropertyId.TextDecoration,
         PropertyId.TextShadow,
         PropertyId.TextTransform,
@@ -235,7 +249,7 @@ public static partial class PropertyRegistry
             {
                 yield return new PropertyDeclaration(
                     longhand,
-                    new CssPendingSubstitution(name, declaration.Value, longhand),
+                    new CssPendingSubstitution(name, declaration.Value, longhand) { BaseUrl = declaration.BaseUrl },
                     declaration.Important);
             }
 
@@ -246,6 +260,16 @@ public static partial class PropertyRegistry
         // grammar makes the declaration invalid.
         if (!PropertyGrammar.Matches(name, declaration.Value))
         {
+            yield break;
+        }
+
+        if (name is "font-variant" || name.StartsWith("font-variant-", StringComparison.Ordinal))
+        {
+            foreach (var parsed in ExpandVariant(name, declaration))
+            {
+                yield return parsed;
+            }
+
             yield break;
         }
 
@@ -354,14 +378,19 @@ public static partial class PropertyRegistry
             PropertyId.FontStyle => new CssKeyword("normal"),
             PropertyId.FontVariationSettings => new CssKeyword("normal"),
             PropertyId.FontOpticalSizing or PropertyId.FontKerning => new CssKeyword("auto"),
-            PropertyId.FontSynthesisWeight or PropertyId.FontSynthesisStyle => new CssKeyword("auto"),
+            PropertyId.FontSynthesisWeight or PropertyId.FontSynthesisStyle
+                or PropertyId.FontSynthesisSmallCaps or PropertyId.FontSynthesisPosition => new CssKeyword("auto"),
+            PropertyId.FontSizeAdjust => new CssKeyword("none"),
+            PropertyId.FontVariantLigatures or PropertyId.FontVariantCaps or PropertyId.FontVariantAlternates
+                or PropertyId.FontVariantNumeric or PropertyId.FontVariantEastAsian or PropertyId.FontVariantPosition
+                or PropertyId.FontVariantEmoji or PropertyId.FontLanguageOverride => new CssKeyword("normal"),
             // CSS Fonts 4 §6.11 (font-feature-settings) / §9.5 (size-adjust).
             PropertyId.FontFeatureSettings => new CssKeyword("normal"),
             PropertyId.SizeAdjust => new CssPercentage(100),
             PropertyId.FontWeight => new CssNumber(400),
             PropertyId.LineHeight => new CssKeyword("normal"),
-            PropertyId.TextAlign => new CssKeyword("start"),
-            PropertyId.TextAlignLast => new CssKeyword("auto"),
+            PropertyId.TextAlign or PropertyId.TextAlignAll => new CssKeyword("start"),
+            PropertyId.TextAlignLast or PropertyId.TextJustify => new CssKeyword("auto"),
             PropertyId.TextDecoration => new CssKeyword("none"),
             PropertyId.TextDecorationLine => new CssKeyword("none"),
             PropertyId.TextDecorationStyle => new CssKeyword("solid"),
@@ -374,6 +403,7 @@ public static partial class PropertyRegistry
             PropertyId.TextIndent => CssLength.Zero,
             PropertyId.WhiteSpace => new CssKeyword("normal"),
             PropertyId.WhiteSpaceCollapse => new CssKeyword("collapse"),
+            PropertyId.WhiteSpaceTrim => new CssKeyword("none"),
             PropertyId.TextWrap or PropertyId.TextWrapMode => new CssKeyword("wrap"),
             PropertyId.TextWrapStyle => new CssKeyword("auto"),
             PropertyId.WordBreak => new CssKeyword("normal"),
@@ -410,6 +440,7 @@ public static partial class PropertyRegistry
             PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows or PropertyId.GridTemplateAreas => new CssKeyword("none"),
             PropertyId.GridAutoColumns or PropertyId.GridAutoRows => new CssKeyword("auto"),
             PropertyId.GridAutoFlow => new CssKeyword("row"),
+            PropertyId.FitTolerance or PropertyId.GridLanesDirection or PropertyId.GridLanesPack => new CssKeyword("normal"),
             PropertyId.GridColumnStart or PropertyId.GridColumnEnd or PropertyId.GridRowStart or PropertyId.GridRowEnd => new CssKeyword("auto"),
 
             // Gap
@@ -595,7 +626,7 @@ public static partial class PropertyRegistry
         }
 
         // [Spec] CSS Cascade 5 §7.3: a CSS-wide keyword on a shorthand applies to each of its longhands.
-        if (values is [var keyword] && IsCssWideKeyword(keyword) && TryGetShorthandLonghands(name, out var longhands))
+        if (values is [var keyword] && IsCssWideKeyword(keyword) && ShorthandLonghands.TryGetValue(name, out var longhands))
         {
             foreach (var longhand in longhands)
             {
@@ -611,14 +642,11 @@ public static partial class PropertyRegistry
         }
     }
 
-    private static bool TryGetShorthandLonghands(string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out PropertyId[]? longhands)
-        => ShorthandLonghands.TryGetValue(name, out longhands) || LonghandsWithOwnShorthand.TryGetValue(name, out longhands);
-
     // The longhands a declaration of `name` sets, for a value that is parsed
     // only after substitution.
     private static bool TryGetDeclaredLonghands(string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out PropertyId[]? longhands)
     {
-        if (TryGetShorthandLonghands(name, out longhands))
+        if (ShorthandLonghands.TryGetValue(name, out longhands))
         {
             return true;
         }
@@ -636,15 +664,6 @@ public static partial class PropertyRegistry
     // One cached array per property, so a pending longhand declaration
     // allocates no list of its own.
     private static readonly PropertyId[][] SingleLonghands = [.. All.Select(static id => new[] { id })];
-
-    // Properties that are longhands in their own right but also set other
-    // longhands.
-    private static readonly FrozenDictionary<string, PropertyId[]> LonghandsWithOwnShorthand =
-        new Dictionary<string, PropertyId[]>(StringComparer.Ordinal)
-        {
-            // CSS Text 4 §3: white-space sets white-space-collapse and text-wrap.
-            ["white-space"] = [PropertyId.WhiteSpace, PropertyId.WhiteSpaceCollapse, PropertyId.TextWrapMode],
-        }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static IEnumerable<PropertyDeclaration> ExpandSwitch(
         string name,
@@ -837,12 +856,23 @@ public static partial class PropertyRegistry
                 yield return new PropertyDeclaration(PropertyId.ViewTimelineName, values[0], important);
                 yield return new PropertyDeclaration(PropertyId.ViewTimelineAxis, values.Count > 1 ? values[1] : new CssKeyword("block"), important);
                 break;
-            // CSS Sizing 4 §4 — `contain-intrinsic-size: [ none | <length> ]{1,2}`
-            // sets width then height (one value applies to both).
+            // CSS Sizing 4 §5.2. Each axis has its own optional auto keyword.
             case "contain-intrinsic-size":
-                yield return new PropertyDeclaration(PropertyId.ContainIntrinsicWidth, values[0], important);
-                yield return new PropertyDeclaration(PropertyId.ContainIntrinsicHeight, values.Count > 1 ? values[1] : values[0], important);
-                break;
+                {
+                    var index = 0;
+                    var width = ReadAxis();
+                    var height = index < values.Count ? ReadAxis() : width;
+                    yield return new PropertyDeclaration(PropertyId.ContainIntrinsicWidth, width, important);
+                    yield return new PropertyDeclaration(PropertyId.ContainIntrinsicHeight, height, important);
+                    break;
+
+                    CssValue ReadAxis()
+                    {
+                        var value = values[index++];
+                        return value is CssKeyword { Name: "auto" } && index < values.Count
+                            ? new CssValueList([value, values[index++]]) : value;
+                    }
+                }
             // CSS Multicol 1 §7.1 — `columns: <'column-width'> || <'column-count'>`.
             // Each component is `auto` or a length (width) / integer (count).
             case "columns":
@@ -937,15 +967,36 @@ public static partial class PropertyRegistry
 
                 break;
 
-            // CSS Fonts 4 §2.8: none | [ weight || style || small-caps || position ].
-            // Starling has no small-caps or position synthesis to switch.
             case "font-synthesis":
-                if (ParseFontSynthesis(values) is var (weight, style))
                 {
-                    yield return new PropertyDeclaration(PropertyId.FontSynthesisWeight, new CssKeyword(weight ? "auto" : "none"), important);
-                    yield return new PropertyDeclaration(PropertyId.FontSynthesisStyle, new CssKeyword(style ? "auto" : "none"), important);
-                }
+                    // The grammar has already checked mutually exclusive keywords.
+                    var weight = "none";
+                    var style = "none";
+                    var smallCaps = "none";
+                    var position = "none";
+                    foreach (var value in values)
+                    {
+                        switch (value)
+                        {
+                            case CssKeyword { Name: "weight" }: weight = "auto"; break;
+                            case CssKeyword { Name: "style" }: style = "auto"; break;
+                            case CssKeyword { Name: "oblique-only" }: style = "oblique-only"; break;
+                            case CssKeyword { Name: "small-caps" }: smallCaps = "auto"; break;
+                            case CssKeyword { Name: "position" }: position = "auto"; break;
+                        }
+                    }
 
+                    yield return new PropertyDeclaration(PropertyId.FontSynthesisWeight, new CssKeyword(weight), important);
+                    yield return new PropertyDeclaration(PropertyId.FontSynthesisStyle, new CssKeyword(style), important);
+                    yield return new PropertyDeclaration(PropertyId.FontSynthesisSmallCaps, new CssKeyword(smallCaps), important);
+                    yield return new PropertyDeclaration(PropertyId.FontSynthesisPosition, new CssKeyword(position), important);
+                    break;
+                }
+            case "font-size-adjust" when values is [CssKeyword { Name: "ex-height" }, var adjustment]:
+                yield return new PropertyDeclaration(PropertyId.FontSizeAdjust, adjustment, important);
+                break;
+            case "font-language-override" when values is [CssString language]:
+                yield return new PropertyDeclaration(PropertyId.FontLanguageOverride, OpenTypeSettings.Language(language), important);
                 break;
 
             // ---- Gap shorthands ----
@@ -984,6 +1035,12 @@ public static partial class PropertyRegistry
                 }
 
                 break;
+            case "grid-lanes":
+                foreach (var item in ExpandGridLanes(values, important))
+                {
+                    yield return item;
+                }
+                break;
             case "grid":
                 foreach (var item in ExpandGrid(values, important))
                 {
@@ -1020,18 +1077,24 @@ public static partial class PropertyRegistry
                 yield return new PropertyDeclaration(PropertyId.MarkerEnd, values[0], important);
                 break;
 
-            // ---- Place-* shorthands ----
-            case "place-items":
-                yield return new PropertyDeclaration(PropertyId.AlignItems, values[0], important);
-                yield return new PropertyDeclaration(PropertyId.JustifyItems, values.Count > 1 ? values[1] : values[0], important);
+            case "align-content" or "align-self" or "align-items"
+                or "justify-content" or "justify-self" or "justify-items":
+                yield return new PropertyDeclaration(Names[name], AlignmentValue(values, 0, values.Count), important);
                 break;
-            case "place-content":
-                yield return new PropertyDeclaration(PropertyId.AlignContent, values[0], important);
-                yield return new PropertyDeclaration(PropertyId.JustifyContent, values.Count > 1 ? values[1] : values[0], important);
-                break;
-            case "place-self":
-                yield return new PropertyDeclaration(PropertyId.AlignSelf, values[0], important);
-                yield return new PropertyDeclaration(PropertyId.JustifySelf, values.Count > 1 ? values[1] : values[0], important);
+            case "place-content" or "place-items" or "place-self":
+                {
+                    // CSS Align §5.2, §6.4 and §7.4. A position can include
+                    // an overflow modifier or a baseline preference.
+                    var split = values.Count > 1 && (values[0] is CssKeyword { Name: "safe" or "unsafe" or "first" or "last" }
+                        || values[0] is CssKeyword { Name: "baseline" } && values[1] is CssKeyword { Name: "first" or "last" }) ? 2 : 1;
+                    var align = AlignmentValue(values, 0, split);
+                    var justify = split < values.Count ? AlignmentValue(values, split, values.Count)
+                        : name == "place-content" && values[0] is CssKeyword { Name: "first" or "last" or "baseline" }
+                            ? new CssKeyword("start") : align;
+                    var ids = ShorthandLonghands[name];
+                    yield return new PropertyDeclaration(ids[0], align, important);
+                    yield return new PropertyDeclaration(ids[1], justify, important);
+                }
                 break;
 
             // ---- Logical: margin/padding 2-value shorthands ----
@@ -1250,6 +1313,9 @@ public static partial class PropertyRegistry
                 yield return new PropertyDeclaration(PropertyId.TextWrapMode, wrapMode, important);
                 yield return new PropertyDeclaration(PropertyId.TextWrapStyle, wrapStyle, important);
                 break;
+            case "text-decoration-line" when values.Count > 1:
+                yield return new PropertyDeclaration(PropertyId.TextDecorationLine, CssTextDecoration.OrderedLines(values), important);
+                break;
             case "text-decoration":
                 foreach (var item in ExpandTextDecoration(values, important))
                 {
@@ -1260,13 +1326,32 @@ public static partial class PropertyRegistry
 
             // ---- Text shadow (CSS Text Decoration 3 §5) ----
             case "text-shadow":
-                yield return new PropertyDeclaration(PropertyId.TextShadow, ParseTextShadow(values), important);
+                yield return new PropertyDeclaration(PropertyId.TextShadow,
+                    values is [var wide] && IsCssWideKeyword(wide) ? wide : ParseTextShadow(values), important);
                 break;
 
-            // ---- white-space shorthand (CSS Text 4 §3) ----
-            // Sets the white-space-collapse + text-wrap longhands from the legacy
-            // single keyword, while preserving the `white-space` value itself so
-            // existing consumers (and serialization) still see it.
+            case "text-align" when values is [CssKeyword alignment]:
+                var all = alignment.Name == "justify-all" ? new CssKeyword("justify") : alignment;
+                var last = alignment.Name is "justify-all" or "match-parent" ? all : InitialValue(PropertyId.TextAlignLast);
+                yield return new PropertyDeclaration(PropertyId.TextAlignAll, all, important);
+                yield return new PropertyDeclaration(PropertyId.TextAlignLast, last, important);
+                break;
+
+            case "text-justify" when values is [CssKeyword { Name: "distribute" }]:
+                yield return new PropertyDeclaration(PropertyId.TextJustify, new CssKeyword("inter-character"), important);
+                break;
+
+            // CSS Text 3 §8.1 permits any order but computes the length first.
+            case "text-indent" when values.Count > 1:
+                values.Sort(static (a, b) => IndentOrder(a).CompareTo(IndentOrder(b)));
+                yield return new PropertyDeclaration(PropertyId.TextIndent, new CssValueList(values), important);
+                break;
+
+            case "white-space-trim" when values.Count > 1:
+                values.Sort(static (a, b) => TrimOrder(a).CompareTo(TrimOrder(b)));
+                yield return new PropertyDeclaration(PropertyId.WhiteSpaceTrim, new CssValueList(values), important);
+                break;
+
             case "white-space":
                 foreach (var item in ExpandWhiteSpace(values, important))
                 {
@@ -1320,6 +1405,8 @@ public static partial class PropertyRegistry
                         ("inline", "flex") => "inline-flex",
                         ("block", "grid") => "grid",
                         ("inline", "grid") => "inline-grid",
+                        ("block", "grid-lanes") => "grid-lanes",
+                        ("inline", "grid-lanes") => "inline-grid-lanes",
                         ("block", "table") => "table",
                         ("inline", "table") => "inline-table",
                         _ => null,
@@ -1446,6 +1533,26 @@ public static partial class PropertyRegistry
         }
     }
 
+    private static CssValue AlignmentValue(List<CssValue> values, int start, int end)
+    {
+        // CSS Align §4.1 defines flex-start and flex-end as legacy aliases.
+        // Limit this mapping to positions so custom identifiers keep their names.
+        var position = values[end - 1] switch
+        {
+            CssKeyword { Name: "flex-start" } => new CssKeyword("flow-start"),
+            CssKeyword { Name: "flex-end" } => new CssKeyword("flow-end"),
+            var other => other,
+        };
+        if (start == end - 1)
+        {
+            return position;
+        }
+
+        return values[start] is CssKeyword { Name: "baseline" }
+            ? new CssValueList([position, values[start]])
+            : new CssValueList([values[start], position]);
+    }
+
     // Per-property value validation. Permissive by default (returns true): only
     // properties with an explicit rule reject values, so adding a rule never
     // changes behavior for any other property. CSS-wide keywords always pass.
@@ -1468,7 +1575,9 @@ public static partial class PropertyRegistry
             // CSS Fonts 4 §7.9: auto | none.
             PropertyId.FontOpticalSizing => value is CssKeyword { Name: "auto" or "none" },
             // CSS Fonts 4 §2.8: auto | none.
-            PropertyId.FontSynthesisWeight or PropertyId.FontSynthesisStyle => value is CssKeyword { Name: "auto" or "none" },
+            PropertyId.FontSynthesisWeight or PropertyId.FontSynthesisSmallCaps
+                or PropertyId.FontSynthesisPosition => value is CssKeyword { Name: "auto" or "none" },
+            PropertyId.FontSynthesisStyle => value is CssKeyword { Name: "auto" or "none" or "oblique-only" },
             // CSS Box Model 3 §4 and SVG 2 §7: padding and radii must be non-negative.
             PropertyId.R or PropertyId.Rx or PropertyId.Ry
                 or PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom or PropertyId.PaddingLeft
@@ -1556,82 +1665,85 @@ public static partial class PropertyRegistry
 
     private static IEnumerable<PropertyDeclaration> ExpandFont(List<CssValue> values, bool important)
     {
-        // System font keywords (§4.8.1): set all longhands from UA metrics. We
-        // don't have per-system metrics, so emit a sensible default so the
-        // shorthand isn't a no-op.
-        if (values.Count == 1 && values[0] is CssKeyword sys && IsSystemFontKeyword(sys.Name))
+        CssValue? style = null, weight = null, stretch = null, caps = null, lineHeight = null;
+        CssValue size, family;
+        if (values is [CssKeyword system] && IsSystemFontKeyword(system.Name))
         {
-            yield return new PropertyDeclaration(PropertyId.FontStyle, new CssKeyword("normal"), important);
-            yield return new PropertyDeclaration(PropertyId.FontWeight, new CssKeyword("normal"), important);
-            yield return new PropertyDeclaration(PropertyId.FontSize, new CssKeyword("medium"), important);
-            yield return new PropertyDeclaration(PropertyId.LineHeight, new CssKeyword("normal"), important);
-            yield return new PropertyDeclaration(PropertyId.FontFamily, new CssKeyword("sans-serif"), important);
-            yield return new PropertyDeclaration(PropertyId.FontKerning, InitialValue(PropertyId.FontKerning), important);
-            yield return new PropertyDeclaration(PropertyId.FontFeatureSettings, InitialValue(PropertyId.FontFeatureSettings), important);
-            yield break;
+            // Use the default UI metrics until the host supplies system fonts.
+            size = new CssKeyword("medium");
+            family = new CssKeyword("sans-serif");
         }
-
-        // font-size is required and is the pivot: everything before it is the
-        // optional style/variant/weight/stretch run; everything after is the
-        // optional `/ line-height` then the required font-family.
-        var sizeIdx = values.FindIndex(IsFontSizeValue);
-        if (sizeIdx < 0)
+        else
         {
-            yield break; // no font-size → invalid shorthand, dropped.
-        }
-
-        CssValue? style = null, weight = null, stretch = null;
-        for (var i = 0; i < sizeIdx; i++)
-        {
-            switch (values[i])
+            // The required font-size separates the optional style controls
+            // from the optional line-height and required family list.
+            var sizeIndex = values.FindIndex(IsFontSizeValue);
+            if (sizeIndex < 0)
             {
-                case CssKeyword { Name: "italic" or "oblique" } sv: style = sv; break;
-                case CssKeyword { Name: "bold" or "bolder" or "lighter" } wv: weight = wv; break;
-                case CssNumber wn: weight = wn; break; // numeric font-weight
-                case CssKeyword k when IsFontStretchKeyword(k.Name): stretch = k; break;
-                    // `normal`, `small-caps` (variant) etc. fall through (defaults).
+                yield break;
             }
+
+            for (var i = 0; i < sizeIndex; i++)
+            {
+                switch (values[i])
+                {
+                    case CssKeyword { Name: "italic" or "oblique" or "left" or "right" } slant:
+                        style = i + 1 < sizeIndex && values[i + 1] is CssAngle or CssCalc { Expression.Type: NumericType.Angle }
+                            ? new CssValueList([slant, values[++i]]) : slant;
+                        break;
+                    case CssKeyword { Name: "small-caps" } variant: caps = variant; break;
+                    case CssKeyword { Name: "bold" or "bolder" or "lighter" } bold: weight = bold; break;
+                    case CssNumber or CssCalc { Expression.Type: NumericType.Number }: weight = values[i]; break;
+                    case CssKeyword k when IsFontStretchKeyword(k.Name): stretch = k; break;
+                }
+            }
+
+            size = values[sizeIndex] is CssNumber { Value: 0 } ? CssLength.Zero : values[sizeIndex];
+            var index = sizeIndex + 1;
+            if (index + 1 < values.Count && values[index] is CssKeyword { Name: "/" })
+            {
+                lineHeight = values[index + 1];
+                index += 2;
+            }
+
+            if (index >= values.Count)
+            {
+                yield break;
+            }
+
+            family = index == values.Count - 1 ? values[index] : new CssValueList(values.GetRange(index, values.Count - index));
         }
 
-        var idx = sizeIdx + 1;
-        CssValue? lineHeight = null;
-        if (idx < values.Count && values[idx] is CssKeyword { Name: "/" })
+        // CSS Fonts 4 §3.10 also resets the feature controls that the
+        // shorthand cannot express, including every other font variant.
+        foreach (var id in ShorthandLonghands["font"])
         {
-            idx++;
-            if (idx < values.Count) { lineHeight = values[idx]; idx++; }
+            var value = id switch
+            {
+                PropertyId.FontStyle => style,
+                PropertyId.FontWeight => weight ?? new CssKeyword("normal"),
+                PropertyId.FontStretch => stretch,
+                PropertyId.FontVariantCaps => caps,
+                PropertyId.FontSize => size,
+                PropertyId.LineHeight => lineHeight,
+                PropertyId.FontFamily => family,
+                _ => null,
+            };
+            yield return new PropertyDeclaration(id, value ?? InitialValue(id), important);
         }
-
-        var familyValues = values.Skip(idx).ToList();
-        if (familyValues.Count == 0)
-        {
-            yield break; // font-family is required.
-        }
-
-        yield return new PropertyDeclaration(PropertyId.FontStyle, style ?? new CssKeyword("normal"), important);
-        yield return new PropertyDeclaration(PropertyId.FontWeight, weight ?? new CssKeyword("normal"), important);
-        if (stretch is not null)
-        {
-            yield return new PropertyDeclaration(PropertyId.FontStretch, stretch, important);
-        }
-
-        yield return new PropertyDeclaration(PropertyId.FontSize, values[sizeIdx], important);
-        yield return new PropertyDeclaration(PropertyId.LineHeight, lineHeight ?? new CssKeyword("normal"), important);
-        yield return new PropertyDeclaration(PropertyId.FontFamily,
-            familyValues.Count == 1 ? familyValues[0] : new CssValueList(familyValues), important);
-        yield return new PropertyDeclaration(PropertyId.FontKerning, InitialValue(PropertyId.FontKerning), important);
-        yield return new PropertyDeclaration(PropertyId.FontFeatureSettings, InitialValue(PropertyId.FontFeatureSettings), important);
     }
 
     private static bool IsFontSizeValue(CssValue v)
-        => v is CssLength or CssDimension or CssPercentage
+        => v is CssLength or CssDimension or CssPercentage or CssNumber { Value: 0 }
+            or CssCalc { Expression.Type: NumericType.Length or NumericType.Percentage or NumericType.LengthPercentage }
             || (v is CssKeyword k && (k.Name is "xx-small" or "x-small" or "small" or "medium"
-                or "large" or "x-large" or "xx-large" or "xxx-large" or "smaller" or "larger"));
+                or "large" or "x-large" or "xx-large" or "xxx-large" or "smaller" or "larger" or "math"));
 
     private static bool IsFontStretchKeyword(string name)
         => name is "ultra-condensed" or "extra-condensed" or "condensed" or "semi-condensed"
             or "semi-expanded" or "expanded" or "extra-expanded" or "ultra-expanded";
 
-    private static bool IsSystemFontKeyword(string name)
+    internal static bool IsSystemFontKeyword(string name)
         => name is "caption" or "icon" or "menu" or "message-box" or "small-caption" or "status-bar";
 
     private static IEnumerable<PropertyDeclaration> ExpandBackground(List<CssValue> values, bool important)
@@ -2223,42 +2335,39 @@ public static partial class PropertyRegistry
     private static IEnumerable<PropertyDeclaration> ExpandTextDecoration(List<CssValue> values, bool important)
     {
         List<CssValue>? lines = null;
-        foreach (var v in values)
+        CssValue? thickness = null, style = null, color = null;
+        foreach (var value in values)
         {
-            if (v is CssKeyword k)
+            var component = value is CssKeyword keyword ? CssTextDecoration.Component(keyword.Name) : -1;
+            switch (component)
             {
-                if (k.Name is "none" or "underline" or "overline" or "line-through" or "blink")
-                {
-                    (lines ??= []).Add(v);
-                }
-                else if (k.Name is "solid" or "double" or "dotted" or "dashed" or "wavy")
-                {
-                    yield return new PropertyDeclaration(PropertyId.TextDecorationStyle, v, important);
-                }
-                else if (IsColorLike(v))
-                {
-                    yield return new PropertyDeclaration(PropertyId.TextDecorationColor, v, important);
-                }
-                else
-                {
-                    (lines ??= []).Add(v);
-                }
-            }
-            else if (IsColorLike(v))
-            {
-                yield return new PropertyDeclaration(PropertyId.TextDecorationColor, v, important);
-            }
-            else if (v is CssLength or CssPercentage)
-            {
-                yield return new PropertyDeclaration(PropertyId.TextDecorationThickness, v, important);
+                case >= 1 and <= 7:
+                    (lines ??= []).Add(value);
+                    break;
+                case 8:
+                    style = value;
+                    break;
+                case 9:
+                    thickness = value;
+                    break;
+                default:
+                    if (value is CssLength or CssPercentage or CssCalc or CssNumber)
+                    {
+                        thickness = value is CssNumber { Value: 0 } ? CssLength.Zero : value;
+                    }
+                    else
+                    {
+                        color = value;
+                    }
+                    break;
             }
         }
 
-        if (lines is { } decorations)
-        {
-            yield return new PropertyDeclaration(PropertyId.TextDecorationLine,
-                decorations.Count == 1 ? decorations[0] : new CssValueList(decorations), important);
-        }
+        yield return new PropertyDeclaration(PropertyId.TextDecorationLine,
+            lines is null ? InitialValue(PropertyId.TextDecorationLine) : CssTextDecoration.OrderedLines(lines), important);
+        yield return new PropertyDeclaration(PropertyId.TextDecorationThickness, thickness ?? InitialValue(PropertyId.TextDecorationThickness), important);
+        yield return new PropertyDeclaration(PropertyId.TextDecorationStyle, style ?? InitialValue(PropertyId.TextDecorationStyle), important);
+        yield return new PropertyDeclaration(PropertyId.TextDecorationColor, color ?? InitialValue(PropertyId.TextDecorationColor), important);
     }
 
     /// <summary>
@@ -2321,33 +2430,85 @@ public static partial class PropertyRegistry
         return layers.Count == 0 ? CssTextShadow.None : new CssTextShadow(layers);
     }
 
+    private static int IndentOrder(CssValue value) => value switch
+    {
+        CssKeyword { Name: "hanging" } => 1,
+        CssKeyword { Name: "each-line" } => 2,
+        _ => 0,
+    };
+
+    private static int TrimOrder(CssValue value) => value switch
+    {
+        CssKeyword { Name: "discard-before" } => 0,
+        CssKeyword { Name: "discard-after" } => 1,
+        _ => 2,
+    };
+
+    // CSS Text 4 §3: single-keyword forms also reset white-space-trim.
     private static IEnumerable<PropertyDeclaration> ExpandWhiteSpace(List<CssValue> values, bool important)
     {
-        // CSS Text 4 §3 maps the legacy `white-space` keyword onto the
-        // white-space-collapse + text-wrap longhands. We emit those longhands
-        // and keep the shorthand keyword for serialization.
-        var keyword = values[0] is CssKeyword k ? k.Name.ToLowerInvariant() : "normal";
-
-        // Pass values like `normal` / global keywords (inherit/initial/unset)
-        // through to the white-space longhand untouched.
-        yield return new PropertyDeclaration(PropertyId.WhiteSpace, values[0], important);
-
-        (string collapse, string wrap)? mapped = keyword switch
+        var collapse = "collapse";
+        var wrap = "wrap";
+        List<CssValue>? edges = null;
+        foreach (var value in values)
         {
-            "normal" => ("collapse", "wrap"),
-            "nowrap" => ("collapse", "nowrap"),
-            "pre" => ("preserve", "nowrap"),
-            "pre-wrap" => ("preserve", "wrap"),
-            "pre-line" => ("preserve-breaks", "wrap"),
-            "break-spaces" => ("break-spaces", "wrap"),
-            _ => null,
-        };
-        if (mapped is { } m)
-        {
-            yield return new PropertyDeclaration(PropertyId.WhiteSpaceCollapse, new CssKeyword(m.collapse), important);
-            yield return new PropertyDeclaration(PropertyId.TextWrapMode, new CssKeyword(m.wrap), important);
+            if (value is not CssKeyword keyword)
+            {
+                yield break;
+            }
+            switch (keyword.Name)
+            {
+                case "pre":
+                    collapse = "preserve";
+                    wrap = "nowrap";
+                    break;
+                case "pre-wrap":
+                    collapse = "preserve";
+                    break;
+                case "pre-line":
+                    collapse = "preserve-breaks";
+                    break;
+                case "nowrap":
+                    wrap = "nowrap";
+                    break;
+                case "normal" or "wrap" or "none":
+                    break;
+                case "discard-before" or "discard-after" or "discard-inner":
+                    (edges ??= []).Add(keyword);
+                    break;
+                default:
+                    collapse = keyword.Name;
+                    break;
+            }
         }
+        edges?.Sort(static (a, b) => TrimOrder(a).CompareTo(TrimOrder(b)));
+        CssValue trim = edges switch
+        {
+            null => InitialValue(PropertyId.WhiteSpaceTrim),
+            [var edge] => edge,
+            _ => new CssValueList(edges),
+        };
+        // Retain the typed keyword for consumers of the original property ID.
+        if (edges is null && WhiteSpaceKeyword(collapse, wrap) is { } legacy)
+        {
+            yield return new PropertyDeclaration(PropertyId.WhiteSpace, legacy, important);
+        }
+        yield return new PropertyDeclaration(PropertyId.WhiteSpaceCollapse, new CssKeyword(collapse), important);
+        yield return new PropertyDeclaration(PropertyId.TextWrapMode, new CssKeyword(wrap), important);
+        yield return new PropertyDeclaration(PropertyId.WhiteSpaceTrim, trim, important);
     }
+
+    internal static CssKeyword? WhiteSpaceKeyword(string collapse, string wrap) => (collapse, wrap) switch
+    {
+        ("collapse", "wrap") => (CssKeyword)InitialValue(PropertyId.WhiteSpace),
+        ("collapse", "nowrap") => new CssKeyword("nowrap"),
+        ("preserve", "nowrap") => new CssKeyword("pre"),
+        ("preserve", "wrap") => new CssKeyword("pre-wrap"),
+        ("preserve-breaks", "wrap") => new CssKeyword("pre-line"),
+        ("break-spaces", "wrap") => new CssKeyword("break-spaces"),
+        _ => null,
+    };
+
     private static IEnumerable<PropertyDeclaration> ExpandListStyle(List<CssValue> values, bool important)
     {
         // CSS Lists 3 §2.5 — list-style: <list-style-type> || <list-style-position> || <list-style-image>
@@ -2421,6 +2582,7 @@ public static partial class PropertyRegistry
             yield return new PropertyDeclaration(PropertyId.TransitionDuration, wide, important);
             yield return new PropertyDeclaration(PropertyId.TransitionDelay, wide, important);
             yield return new PropertyDeclaration(PropertyId.TransitionTimingFunction, wide, important);
+            yield return new PropertyDeclaration(PropertyId.TransitionBehavior, wide, important);
             yield break;
         }
 
@@ -2428,10 +2590,11 @@ public static partial class PropertyRegistry
         var durations = new List<CssValue>();
         var delays = new List<CssValue>();
         var timings = new List<CssValue>();
+        var behaviors = new List<CssValue>();
 
         foreach (var layer in SplitTopLevelCommas(values))
         {
-            CssValue? property = null, duration = null, delay = null, timing = null;
+            CssValue? property = null, duration = null, delay = null, timing = null, behavior = null;
             foreach (var v in layer)
             {
                 if (v is CssTime || v is CssDimension { Unit: "s" or "ms" })
@@ -2453,16 +2616,32 @@ public static partial class PropertyRegistry
                 {
                     timing ??= v;
                 }
+                else if (v is CssKeyword { Name: "normal" or "allow-discrete" } && behavior is null)
+                {
+                    behavior = v;
+                }
                 else if (v is CssKeyword)
                 {
                     property ??= v;
                 }
             }
 
+            if (properties.Count > 0)
+            {
+                // The longhand lists retain layer boundaries for CSSOM.
+                var comma = new CssKeyword("");
+                properties.Add(comma);
+                durations.Add(comma);
+                delays.Add(comma);
+                timings.Add(comma);
+                behaviors.Add(comma);
+            }
+
             properties.Add(property ?? new CssKeyword("all"));
             durations.Add(duration ?? new CssTime(0, CssTimeUnit.Seconds));
             delays.Add(delay ?? new CssTime(0, CssTimeUnit.Seconds));
             timings.Add(timing ?? new CssKeyword("ease"));
+            behaviors.Add(behavior ?? new CssKeyword("normal"));
         }
 
         if (properties.Count == 0)
@@ -2474,6 +2653,7 @@ public static partial class PropertyRegistry
         yield return Emit(PropertyId.TransitionDuration, durations, important);
         yield return Emit(PropertyId.TransitionDelay, delays, important);
         yield return Emit(PropertyId.TransitionTimingFunction, timings, important);
+        yield return Emit(PropertyId.TransitionBehavior, behaviors, important);
 
         static PropertyDeclaration Emit(PropertyId id, List<CssValue> layers, bool important)
             => new(id, layers.Count == 1 ? layers[0] : new CssValueList(layers), important);
@@ -2682,6 +2862,7 @@ public static partial class PropertyRegistry
         ["grid-column-gap"] = [PropertyId.ColumnGap],
         ["container"] = [PropertyId.ContainerName, PropertyId.ContainerType],
         ["grid-template"] = [PropertyId.GridTemplateRows, PropertyId.GridTemplateColumns, PropertyId.GridTemplateAreas],
+        ["grid-lanes"] = [PropertyId.GridTemplateRows, PropertyId.GridTemplateColumns, PropertyId.GridTemplateAreas, PropertyId.GridLanesDirection],
         ["grid"] =
         [
             PropertyId.GridTemplateRows, PropertyId.GridTemplateColumns, PropertyId.GridTemplateAreas,
@@ -2733,16 +2914,30 @@ public static partial class PropertyRegistry
         ["mask"] = [PropertyId.MaskImage, PropertyId.MaskMode, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat, PropertyId.MaskOrigin, PropertyId.MaskClip, PropertyId.MaskComposite],
         // CSS Masking 1: -webkit-mask is an alias for mask.
         ["-webkit-mask"] = [PropertyId.MaskImage, PropertyId.MaskMode, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat, PropertyId.MaskOrigin, PropertyId.MaskClip, PropertyId.MaskComposite],
-        ["font-synthesis"] = [PropertyId.FontSynthesisWeight, PropertyId.FontSynthesisStyle],
-        ["font"] = [PropertyId.FontStyle, PropertyId.FontWeight, PropertyId.FontStretch, PropertyId.FontSize, PropertyId.LineHeight, PropertyId.FontFamily, PropertyId.FontKerning, PropertyId.FontFeatureSettings],
+        ["font-synthesis"] = [PropertyId.FontSynthesisWeight, PropertyId.FontSynthesisStyle, PropertyId.FontSynthesisSmallCaps, PropertyId.FontSynthesisPosition],
+        ["font-variant"] =
+        [
+            PropertyId.FontVariantLigatures, PropertyId.FontVariantCaps, PropertyId.FontVariantAlternates, PropertyId.FontVariantNumeric,
+            PropertyId.FontVariantEastAsian, PropertyId.FontVariantPosition, PropertyId.FontVariantEmoji,
+        ],
+        ["font"] =
+        [
+            PropertyId.FontStyle, PropertyId.FontWeight, PropertyId.FontStretch, PropertyId.FontSize, PropertyId.LineHeight,
+            PropertyId.FontFamily, PropertyId.FontVariantCaps, PropertyId.FontKerning, PropertyId.FontFeatureSettings,
+            PropertyId.FontSizeAdjust, PropertyId.FontVariantLigatures, PropertyId.FontVariantAlternates, PropertyId.FontVariantNumeric,
+            PropertyId.FontVariantEastAsian, PropertyId.FontVariantPosition, PropertyId.FontVariantEmoji,
+            PropertyId.FontLanguageOverride, PropertyId.FontOpticalSizing, PropertyId.FontVariationSettings,
+        ],
         ["scroll-timeline"] = [PropertyId.ScrollTimelineName, PropertyId.ScrollTimelineAxis],
         ["view-timeline"] = [PropertyId.ViewTimelineName, PropertyId.ViewTimelineAxis],
         ["columns"] = [PropertyId.ColumnWidth, PropertyId.ColumnCount],
         ["column-rule"] = [PropertyId.ColumnRuleColor, PropertyId.ColumnRuleStyle, PropertyId.ColumnRuleWidth],
         ["text-wrap"] = [PropertyId.TextWrapMode, PropertyId.TextWrapStyle],
-        ["text-decoration"] = [PropertyId.TextDecorationLine, PropertyId.TextDecorationStyle, PropertyId.TextDecorationColor, PropertyId.TextDecorationThickness],
+        ["white-space"] = [PropertyId.WhiteSpaceCollapse, PropertyId.TextWrapMode, PropertyId.WhiteSpaceTrim],
+        ["text-align"] = [PropertyId.TextAlignAll, PropertyId.TextAlignLast],
+        ["text-decoration"] = [PropertyId.TextDecorationLine, PropertyId.TextDecorationThickness, PropertyId.TextDecorationStyle, PropertyId.TextDecorationColor],
         ["list-style"] = [PropertyId.ListStyleType, PropertyId.ListStylePosition, PropertyId.ListStyleImage],
-        ["transition"] = [PropertyId.TransitionProperty, PropertyId.TransitionDuration, PropertyId.TransitionTimingFunction, PropertyId.TransitionDelay],
+        ["transition"] = [PropertyId.TransitionProperty, PropertyId.TransitionDuration, PropertyId.TransitionTimingFunction, PropertyId.TransitionDelay, PropertyId.TransitionBehavior],
         ["animation"] =
         [
             PropertyId.AnimationName, PropertyId.AnimationDuration, PropertyId.AnimationTimingFunction,
@@ -2790,7 +2985,7 @@ public static partial class PropertyRegistry
             || text.Equals("revert-layer", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Every property name that <see cref="Parse"/> accepts: the
-    /// longhands, the shorthands and the legacy <c>-webkit-</c> aliases.</summary>
+    /// longhands, the shorthands and the legacy aliases.</summary>
     public static IReadOnlyList<string> SupportedNames { get; } =
     [
         .. LonghandNames,
@@ -2805,27 +3000,13 @@ public static partial class PropertyRegistry
     private static bool IsBorderStyle(CssValue value)
         => value is CssKeyword { Name: "none" or "hidden" or "dotted" or "dashed" or "solid" or "double" or "groove" or "ridge" or "inset" or "outset" };
 
-    private static (bool Weight, bool Style)? ParseFontSynthesis(IReadOnlyList<CssValue> values)
-    {
-        if (values is [CssKeyword { Name: "none" }])
-        {
-            return (false, false);
-        }
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var value in values)
-        {
-            if (value is not CssKeyword { Name: "weight" or "style" or "small-caps" or "position" } keyword || !seen.Add(keyword.Name))
-            {
-                return null;
-            }
-        }
-
-        return seen.Count == 0 ? null : (seen.Contains("weight"), seen.Contains("style"));
-    }
-
     private static string ToCssName(PropertyId id)
     {
+        if (id == PropertyId.FontStretch)
+        {
+            return "font-width";
+        }
+
         var name = id.ToString();
         var chars = new List<char>(name.Length + 4);
         for (var i = 0; i < name.Length; i++)

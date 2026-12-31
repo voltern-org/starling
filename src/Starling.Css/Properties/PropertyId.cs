@@ -401,4 +401,26 @@ public enum PropertyId
 
     // SVG 2 §9.3.2 path data.
     D,
+
+    WhiteSpaceTrim,
+    FitTolerance,
+    GridLanesDirection,
+    GridLanesPack,
+
+    // CSS Fonts 4 §3, §6 and §7.
+    FontSizeAdjust,
+    FontVariantLigatures,
+    FontVariantCaps,
+    FontVariantAlternates,
+    FontVariantNumeric,
+    FontVariantEastAsian,
+    FontVariantPosition,
+    FontVariantEmoji,
+    FontSynthesisSmallCaps,
+    FontSynthesisPosition,
+    FontLanguageOverride,
+
+    // CSS Text 3 §6.
+    TextAlignAll,
+    TextJustify,
 }

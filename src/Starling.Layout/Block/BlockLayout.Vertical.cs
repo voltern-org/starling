@@ -22,7 +22,7 @@ internal sealed partial class BlockLayout
             return (minimum, IntrinsicSizes.ContentExtent(box, maxContent: true));
         }
 
-        double min = 0, max = 0;
+        double min = 0, max = 0, leftFloats = 0, rightFloats = 0;
         foreach (var child in box.Children)
         {
             if (IsOutOfFlow(child.Style))
@@ -56,10 +56,27 @@ internal sealed partial class BlockLayout
 
             var edges = child.Margin.Vertical + child.Border.Vertical + child.Padding.Vertical;
             min = Math.Max(min, sizes.Min + edges);
-            max = Math.Max(max, sizes.Max + edges);
+            var contribution = sizes.Max + edges;
+            // At max-content consecutive floats fit on one line until a
+            // matching clear. At min-content each can take a separate line.
+            var side = GetFloatSide(child.Style);
+            var clear = GetClearSide(child.Style);
+            if (side is null || clear == "both" || clear == "left" && leftFloats > 0 || clear == "right" && rightFloats > 0)
+            {
+                leftFloats = rightFloats = 0;
+            }
+
+            if (side is not null)
+            {
+                ref var run = ref (side == "left" ? ref leftFloats : ref rightFloats);
+                run += contribution;
+                contribution = leftFloats + rightFloats;
+            }
+
+            max = Math.Max(max, contribution);
         }
 
-        return (min, max);
+        return (min, Math.Max(min, max));
     }
 
     internal double LayoutVerticalItem(Box.Box box, double inlineSize, double? blockSize, double availableBlockSize, bool measure)

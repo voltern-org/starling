@@ -35,6 +35,7 @@ internal static partial class CssomBindings
         InstallCSSContainerRule(realm);
         InstallCSSLayerBlockRule(realm);
         InstallCSSLayerStatementRule(realm);
+        InstallCSSScopeRule(realm);
         InstallCSSStartingStyleRule(realm);
         InstallCSSImportRule(realm);
         InstallCSSNamespaceRule(realm);
@@ -296,6 +297,15 @@ internal static partial class CssomBindings
         var prototype = IdlInterfaces.Define<CssomLayerStatementRule>(realm, "CSSLayerStatementRule", "CSSRule");
         IdlInterfaces.Getter(realm, prototype, "nameList", thisValue =>
             CSSLayerStatementRuleNameList(realm, IdlMarshal.Receiver<CssomLayerStatementRule>(realm, thisValue, "CSSLayerStatementRule", "nameList"), thisValue.AsObject));
+    }
+
+    private static void InstallCSSScopeRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomScopeRule>(realm, "CSSScopeRule", "CSSGroupingRule");
+        IdlInterfaces.Getter(realm, prototype, "start", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomScopeRule>(realm, thisValue, "CSSScopeRule", "start").Start));
+        IdlInterfaces.Getter(realm, prototype, "end", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomScopeRule>(realm, thisValue, "CSSScopeRule", "end").End));
     }
 
     private static void InstallCSSStartingStyleRule(JsRealm realm)

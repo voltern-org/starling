@@ -268,11 +268,13 @@ public static class CssCalcResolver
         return name switch
         {
             "min" or "max" => Literal(Extreme(args, name == "min"), PreferredUnit(args), args[0].Type),
-            "clamp" => Literal(Math.Clamp(GetValue(args[1]), GetValue(args[0]), GetValue(args[2])), PreferredUnit(args), args[1].Type),
+            "clamp" => Literal(Math.Max(GetValue(args[0]), Math.Min(GetValue(args[1]), GetValue(args[2]))), PreferredUnit(args), args[1].Type),
             "mod" => DoMod(GetValue(args[0]), GetValue(args[1]), PreferredUnit(args), args[0].Type, true),
             "rem" => DoMod(GetValue(args[0]), GetValue(args[1]), PreferredUnit(args), args[0].Type, false),
             "abs" => Literal(Math.Abs(GetValue(args[0])), PreferredUnit(args), args[0].Type),
-            "sign" => Literal(Math.Sign(GetValue(args[0])), default, NumericType.Number),
+            "sign" => Literal(CalcEvaluator.Sign(GetValue(args[0])), default, NumericType.Number),
+            "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2"
+                or "sqrt" or "exp" or "log" or "pow" or "hypot" => CalcEvaluator.FoldMath(name, args),
             "round" => Literal(CalcEvaluator.Round(GetValue(args[0]), GetValue(args[1]), round ? f.Name.AsSpan(6) : "nearest"),
                 PreferredUnit(args), args[0].Type),
             _ => changed is null ? f : f with { Arguments = changed },

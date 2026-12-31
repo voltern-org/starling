@@ -14,6 +14,41 @@ public enum TextDecorationLine
 /// <summary>Reads <c>text-decoration-line</c> values.</summary>
 public static class CssTextDecoration
 {
+    internal static int Component(string name)
+    {
+#if STARLING_BLOOD_ENGINE
+        var native = Starling.Codecs.BloodNative.CssTextDecoration(name);
+        if (native != 0)
+        {
+            return native;
+        }
+#endif
+        return name switch
+        {
+            "underline" => 1,
+            "overline" => 2,
+            "line-through" => 3,
+            "blink" => 4,
+            "none" => 5,
+            "spelling-error" => 6,
+            "grammar-error" => 7,
+            "solid" or "double" or "dotted" or "dashed" or "wavy" => 8,
+            "auto" or "from-font" or "thin" or "medium" or "thick" => 9,
+            _ => -1,
+        };
+    }
+
+    internal static CssValue OrderedLines(List<CssValue> lines)
+    {
+        if (lines.Count == 1)
+        {
+            return lines[0];
+        }
+
+        lines.Sort(static (a, b) => Component(((CssKeyword)a).Name).CompareTo(Component(((CssKeyword)b).Name)));
+        return new CssValueList(lines);
+    }
+
     /// <summary>The lines a keyword or keyword list names; other values name none.</summary>
     public static TextDecorationLine Lines(CssValue? value)
     {

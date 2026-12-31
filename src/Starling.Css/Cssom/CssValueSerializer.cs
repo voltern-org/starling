@@ -30,7 +30,11 @@ public static class CssValueSerializer
         ArgumentNullException.ThrowIfNull(property);
         ArgumentNullException.ThrowIfNull(value);
         var canonical = Canonicalize(value);
-        if (canonical == "0" && property is "x" or "y" or "cx" or "cy" or "r" or "rx" or "ry")
+        if (canonical is not null && property is "transition-timing-function" or "animation-timing-function")
+        {
+            return Animations.TimingFunction.SpecifiedText(canonical);
+        }
+        if (canonical == "0" && property is "x" or "y" or "cx" or "cy" or "r" or "rx" or "ry" or "fit-tolerance")
         {
             return "0px";
         }
@@ -55,6 +59,29 @@ public static class CssValueSerializer
         }
 
         return SpecifiedColor(value) ?? canonical;
+    }
+
+    internal static void AppendSquareBlock(StringBuilder builder, IReadOnlyList<Values.CssValue> names, Action<StringBuilder, Values.CssValue> appendValue)
+    {
+        builder.Append('[');
+        for (var i = 0; i < names.Count; i++)
+        {
+            if (i > 0)
+            {
+                builder.Append(' ');
+            }
+
+            if (names[i] is Values.CssKeyword keyword)
+            {
+                builder.Append(SelectorSerializer.SerializeIdent(keyword.Ident));
+            }
+            else
+            {
+                appendValue(builder, names[i]);
+            }
+        }
+
+        builder.Append(']');
     }
 
     private static string? SpecifiedColor(string value)

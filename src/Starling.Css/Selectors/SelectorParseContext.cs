@@ -8,8 +8,7 @@ namespace Starling.Css.Selectors;
 /// <summary>What the rules around a selector declare that its parse needs.</summary>
 public sealed record SelectorParseContext
 {
-    /// <summary>A context that declares no namespace prefix and gives
-    /// <c>&amp;</c> no meaning.</summary>
+    /// <summary>A context with no namespace prefix or parent style rule.</summary>
     public static SelectorParseContext Default { get; } = new();
 
     /// <summary>CSS Namespaces 3 §3: each prefix a sheet's <c>@namespace</c>
@@ -18,8 +17,8 @@ public sealed record SelectorParseContext
     public IReadOnlyDictionary<string, string> Namespaces { get; init; } = FrozenDictionary<string, string>.Empty;
 
     /// <summary>What <c>&amp;</c> stands for: the parent selectors inside a
-    /// nested style rule, <c>:where(:scope)</c> inside <c>@scope</c>; null
-    /// where <c>&amp;</c> is not a selector.</summary>
+    /// nested style rule, <c>:where(:scope)</c> inside <c>@scope</c>, or null
+    /// at the top level where only an explicit <c>&amp;</c> refers to the scope.</summary>
     public SimpleSelector? Nesting { get; init; }
 
     /// <summary>CSS Cascade 6 §2.5: whether an explicit <c>:scope</c>, like
@@ -28,6 +27,9 @@ public sealed record SelectorParseContext
     /// directly inside <c>@scope</c>.</summary>
     public bool ScopeAnchors { get; init; }
 
+    internal SelectorParseContext InScope()
+        => this with { Nesting = NestingSelector.Instance, ScopeAnchors = true };
+
     /// <summary>CSS Namespaces 3 §3: the context of a sheet's top-level
     /// style rules, with the prefixes its <c>@namespace</c> rules declare.</summary>
     internal static SelectorParseContext ForRules(IReadOnlyList<CssRule> rules)
@@ -35,9 +37,25 @@ public sealed record SelectorParseContext
         Dictionary<string, string>? namespaces = null;
         foreach (var rule in rules)
         {
-            if (rule is not AtRule { Name: var name } at || !name.Equals("namespace", StringComparison.OrdinalIgnoreCase))
+            // Namespaces precede style and grouping rules. A wrapped
+            // import still occupies the position of its @import.
+            if (rule is AtRule { FromImport: true })
             {
                 continue;
+            }
+            if (rule is not AtRule { HasBlock: false, Name: var name } at)
+            {
+                break;
+            }
+            if (name.Equals("import", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("layer", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("charset", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (!name.Equals("namespace", StringComparison.OrdinalIgnoreCase))
+            {
+                break;
             }
 
             string? prefix = null;

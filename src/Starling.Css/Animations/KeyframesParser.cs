@@ -78,7 +78,8 @@ public static class KeyframesParser
                     {
                         foreach (var longhand in PropertyRegistry.Parse(decl))
                         {
-                            longhands.Add(new KeyframeDeclaration(PropertyRegistry.Name(longhand.Id), longhand.Value));
+                            var computed = Cascade.ComputedUrls.Resolve(longhand.Value, element: null, decl.BaseUrl);
+                            longhands.Add(new KeyframeDeclaration(PropertyRegistry.Name(longhand.Id), computed));
                         }
                     }
                     catch (FormatException)

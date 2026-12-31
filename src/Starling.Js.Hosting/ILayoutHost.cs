@@ -199,11 +199,19 @@ public interface ILayoutHost
     /// <summary>Sample scroll query containers after animation callbacks and before resize observations.</summary>
     bool SnapshotScrollQueries() => false;
 
+    /// <summary>Record intrinsic sizes after animation callbacks and before resize observations.</summary>
+    void SnapshotIntrinsicSizes() { }
+
     /// <summary>Computed value of <paramref name="propertyName"/> on the
     /// <paramref name="pseudoElement"/> (<c>"before"</c>, <c>"after"</c> or
     /// <c>"marker"</c>) of <paramref name="element"/>, formatted as
     /// <see cref="GetComputedProperty"/> formats it. Default: empty.</summary>
     string GetComputedPseudoProperty(Element element, string pseudoElement, string propertyName) => string.Empty;
+
+    /// <summary>Reads a pseudo-element property with its decoded argument,
+    /// such as the name in <c>::highlight(name)</c>.</summary>
+    string GetComputedPseudoProperty(Element element, string pseudoElement, string? argument, string propertyName)
+        => argument is null ? GetComputedPseudoProperty(element, pseudoElement, propertyName) : string.Empty;
 
     /// <summary>The names of the custom properties with a computed value on
     /// <paramref name="element"/>, in no particular order. Default: empty.</summary>

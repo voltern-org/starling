@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Cascade;
+using Starling.Css.Properties;
+using Starling.Css.Values;
+using Starling.Dom;
+
 namespace Starling.Layout.Tree;
 
 /// <summary>
@@ -12,12 +17,13 @@ internal sealed class CounterScopes
     // Each name's nested instances, innermost last.
     private readonly Dictionary<string, List<int>> _instances = new(StringComparer.Ordinal);
 
-    // Per open parent, the names its children created.
-    private readonly Stack<List<string>> _created = new();
+    private readonly record struct Scope(List<string> Created, Element? QuoteOrigin, int RestoreDepth);
+    private readonly Stack<Scope> _scopes = new();
+    private int _quoteDepth;
 
     public CounterScopes()
     {
-        _created.Push([]);
+        _scopes.Push(new([], null, -1));
     }
 
     /// <summary>True once a value was read, so the output depends on the counters.</summary>
@@ -26,11 +32,47 @@ internal sealed class CounterScopes
     /// <summary>How many times a counter was created, changed or read.</summary>
     public int Uses { get; private set; }
 
-    public void EnterChildren() => _created.Push([]);
+    public void EnterChildren(Element element, ComputedStyle style)
+    {
+        // Style containment lets the subtree see the incoming depth. Its
+        // own changes to the depth stay local to this scope.
+        var restore = ContainsStyle(style.Get(PropertyId.Contain))
+            || style.Get(PropertyId.ContentVisibility) is CssKeyword { Name: "auto" or "hidden" };
+        var origin = style.Get(PropertyId.Quotes) is CssKeyword { Name: "match-parent" }
+            ? _scopes.Peek().QuoteOrigin ?? element : element;
+        _scopes.Push(new([], origin, restore ? _quoteDepth : -1));
+    }
+
+    private static bool ContainsStyle(CssValue value)
+    {
+        if (value is CssValueList list)
+        {
+            foreach (var part in list.Values)
+            {
+                if (part is CssKeyword { Name: "style" })
+                {
+                    return true;
+                }
+            }
+        }
+        return value is CssKeyword { Name: "style" or "strict" or "content" };
+    }
+
+    public void AppendQuote(System.Text.StringBuilder text, CssValue quotes, QuoteAction action)
+    {
+        Uses++;
+        WasRead = true;
+        QuotationMarks.Append(text, _scopes.Peek().QuoteOrigin!, quotes, action, ref _quoteDepth);
+    }
 
     public void ExitChildren()
     {
-        foreach (var name in _created.Pop())
+        var scope = _scopes.Pop();
+        if (scope.RestoreDepth >= 0)
+        {
+            _quoteDepth = scope.RestoreDepth;
+        }
+        foreach (var name in scope.Created)
         {
             var stack = _instances[name];
             stack.RemoveAt(stack.Count - 1);
@@ -41,7 +83,7 @@ internal sealed class CounterScopes
     public void Reset(string name, int value)
     {
         Uses++;
-        var created = _created.Peek();
+        var created = _scopes.Peek().Created;
         if (!_instances.TryGetValue(name, out var stack))
         {
             stack = [];

@@ -214,7 +214,10 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
     // Null when the import is ignored.
     private async Task<ImportResult?> LoadOneAsync(AtRule rule, StarlingUrl sheetUrl, IReadOnlyList<string> ancestors, int depth, CancellationToken ct)
     {
-        if (depth > MaxDepth || !ImportRuleParser.TryParse(rule, out var import))
+        // CSS Cascade 6 §2.1. An unsupported import must not fetch the
+        // resource, even when another link already loaded the same URL.
+        if (depth > MaxDepth || !ImportRuleParser.TryParse(rule, out var import)
+            || import.SupportsCondition is { } condition && !Cascade.SupportsEvaluator.EvaluateImport(condition))
         {
             return null;
         }

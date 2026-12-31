@@ -252,7 +252,7 @@ public sealed class CssomRuleList
             }
 
             return context != CssomRuleContext.StyleRule || rule is CssomStyleRule or CssomNestedDeclarations
-                or CssomConditionRule or CssomLayerBlockRule or CssomLayerStatementRule or CssomStartingStyleRule;
+                or CssomConditionRule or CssomLayerBlockRule or CssomLayerStatementRule or CssomStartingStyleRule or CssomScopeRule;
         }
 
         var before = exposed.Take(index).ToList();

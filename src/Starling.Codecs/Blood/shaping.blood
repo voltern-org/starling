@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// Map ascending UTF-16 boundaries to glyph indices, one pass in logical
+// order. A cluster spanning two fragments belongs to the first one.
+// Reordering within a fragment is fine. Interleaved fragments require
+// separate shaping, so validate the entire run before writing offsets.
+@export("starling_shape_breaks")
+pub fn shape_breaks(clusters: [i32], mut offsets: [i32], rtl: i32) -> i32 {
+    let count = clusters.len()
+    if count > 2147483647 || offsets.len() < 2 || offsets[0] != 0 {
+        return 2
+    }
+    let length = offsets[offsets.len() - 1]
+    for i in 1u64..offsets.len() {
+        if offsets[i] <= offsets[i - 1] {
+            return 2
+        }
+    }
+
+    let part = 0u64
+    for i in 0u64..count {
+        let at = if rtl != 0 { count - i - 1 } else { i }
+        let source = clusters[at]
+        if source < offsets[part] || source >= length {
+            return 2
+        }
+        while offsets[part + 1] <= source {
+            part += 1
+        }
+    }
+
+    let glyph = 0u64
+    for part in 0u64..offsets.len() {
+        while glyph < count {
+            let at = if rtl != 0 { count - glyph - 1 } else { glyph }
+            if clusters[at] >= offsets[part] {
+                break
+            }
+            glyph += 1
+        }
+        offsets[part] = if rtl != 0 { (count - glyph).to_i32() } else { glyph.to_i32() }
+    }
+    1
+}

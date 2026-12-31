@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// OpenType tags are four ASCII bytes in network order.
+fn ot_tag(tag: str) -> i64 {
+    let value = 0i64
+    for i in 0u64..4u64 {
+        value = value * 256 + tag.byte(i).to_i64()
+    }
+    value
+}
+
+fn ot_pair(first: str, second: str) -> i64 {
+    ot_tag(first) + ot_tag(second) * 4294967296i64
+}
+
+// CSS Fonts 4 §7. An OpenType tag uses exactly four printable ASCII
+// bytes. A shorter language-system name is padded with trailing spaces.
+@export("starling_css_opentype_tag")
+pub fn css_opentype_tag(tag: [u16], language: i32) -> i32 {
+    if tag.len() == 0 || tag.len() > 4 || (language == 0 && tag.len() != 4) {
+        return -1
+    }
+    let value = 0i32
+    for i in 0u64..4u64 {
+        let c = if i < tag.len() { tag[i] } else { 32u16 }
+        if c < 32 || c > 126 {
+            return -1
+        }
+        value = value * 256 + c.to_i32()
+    }
+    value
+}
+
+// CSS Fonts 4 §7. Each mutually exclusive grammar group occupies one
+// position. A keyword may request two OpenType features. Named alternates
+// require an @font-feature-values lookup, and negative forms add no tags.
+fn font_variant_component(name: [u16]) -> (i32, i64) {
+    if css_name_is(name, "common-ligatures") {
+        return (1, ot_pair("liga", "clig"))
+    }
+    if css_name_is(name, "no-common-ligatures") {
+        return (1, -1i64)
+    }
+    if css_name_is(name, "discretionary-ligatures") {
+        return (2, ot_tag("dlig"))
+    }
+    if css_name_is(name, "no-discretionary-ligatures") {
+        return (2, -1i64)
+    }
+    if css_name_is(name, "historical-ligatures") {
+        return (3, ot_tag("hlig"))
+    }
+    if css_name_is(name, "no-historical-ligatures") {
+        return (3, -1i64)
+    }
+    if css_name_is(name, "contextual") {
+        return (4, ot_tag("calt"))
+    }
+    if css_name_is(name, "no-contextual") {
+        return (4, -1i64)
+    }
+    if css_name_is(name, "small-caps") {
+        return (5, ot_tag("smcp"))
+    }
+    if css_name_is(name, "all-small-caps") {
+        return (5, ot_pair("smcp", "c2sc"))
+    }
+    if css_name_is(name, "petite-caps") {
+        return (5, ot_tag("pcap"))
+    }
+    if css_name_is(name, "all-petite-caps") {
+        return (5, ot_pair("pcap", "c2pc"))
+    }
+    if css_name_is(name, "unicase") {
+        return (5, ot_tag("unic"))
+    }
+    if css_name_is(name, "titling-caps") {
+        return (5, ot_tag("titl"))
+    }
+    if css_name_is(name, "stylistic") {
+        return (6, -1i64)
+    }
+    if css_name_is(name, "historical-forms") {
+        return (7, ot_tag("hist"))
+    }
+    if css_name_is(name, "styleset") {
+        return (8, -1i64)
+    }
+    if css_name_is(name, "character-variant") {
+        return (9, -1i64)
+    }
+    if css_name_is(name, "swash") {
+        return (10, -1i64)
+    }
+    if css_name_is(name, "ornaments") {
+        return (11, -1i64)
+    }
+    if css_name_is(name, "annotation") {
+        return (12, -1i64)
+    }
+    if css_name_is(name, "lining-nums") {
+        return (13, ot_tag("lnum"))
+    }
+    if css_name_is(name, "oldstyle-nums") {
+        return (13, ot_tag("onum"))
+    }
+    if css_name_is(name, "proportional-nums") {
+        return (14, ot_tag("pnum"))
+    }
+    if css_name_is(name, "tabular-nums") {
+        return (14, ot_tag("tnum"))
+    }
+    if css_name_is(name, "diagonal-fractions") {
+        return (15, ot_tag("frac"))
+    }
+    if css_name_is(name, "stacked-fractions") {
+        return (15, ot_tag("afrc"))
+    }
+    if css_name_is(name, "ordinal") {
+        return (16, ot_tag("ordn"))
+    }
+    if css_name_is(name, "slashed-zero") {
+        return (17, ot_tag("zero"))
+    }
+    if css_name_is(name, "jis78") {
+        return (18, ot_tag("jp78"))
+    }
+    if css_name_is(name, "jis83") {
+        return (18, ot_tag("jp83"))
+    }
+    if css_name_is(name, "jis90") {
+        return (18, ot_tag("jp90"))
+    }
+    if css_name_is(name, "jis04") {
+        return (18, ot_tag("jp04"))
+    }
+    if css_name_is(name, "simplified") {
+        return (18, ot_tag("smpl"))
+    }
+    if css_name_is(name, "traditional") {
+        return (18, ot_tag("trad"))
+    }
+    if css_name_is(name, "full-width") {
+        return (19, ot_tag("fwid"))
+    }
+    if css_name_is(name, "proportional-width") {
+        return (19, ot_tag("pwid"))
+    }
+    if css_name_is(name, "ruby") {
+        return (20, ot_tag("ruby"))
+    }
+    if css_name_is(name, "sub") {
+        return (21, ot_tag("subs"))
+    }
+    if css_name_is(name, "super") {
+        return (21, ot_tag("sups"))
+    }
+    if css_name_is(name, "text") {
+        return (22, -1i64)
+    }
+    if css_name_is(name, "emoji") {
+        return (22, -1i64)
+    }
+    if css_name_is(name, "unicode") {
+        return (22, -1i64)
+    }
+    (-1, -1i64)
+}
+
+@export("starling_css_font_variant")
+pub fn css_font_variant(name: [u16]) -> i32 {
+    font_variant_component(name).0
+}
+
+@export("starling_css_font_features")
+pub fn css_font_features(name: [u16]) -> i64 {
+    font_variant_component(name).1
+}
+
+// CSS Fonts 5 §3.4. Convert (font size, actual metric, requested ratio)
+// into the computed ratio and the scale for glyphs and metric units.
+// NaN requests from-font. A negative result denotes a missing metric.
+@export("starling_css_font_adjust")
+pub fn css_font_adjust(mut values: [f64], mode: i32) -> i32 {
+    if mode == 0 && values.len() == 3 {
+        let size = values[0]
+        let metric = values[1]
+        let ratio = values[2]
+        let actual = if size > 0.0 && metric > 0.0 { metric / size } else { -1.0 }
+        if std.f64.is_nan(ratio) {
+            ratio = actual
+        } else {
+            ratio = std.f64.max(0.0, ratio)
+        }
+        let scale = if actual > 0.0 { ratio / actual } else { 1.0 }
+        if !std.f64.is_finite(ratio) || !std.f64.is_finite(scale) {
+            return 0
+        }
+        values[0] = ratio
+        values[1] = scale
+        return 1
+    }
+    if values.len() != 1 || (mode != 1 && mode != 2) {
+        return 0
+    }
+    // A calculation can exceed the font-weight or font-width range.
+    let value = values[0]
+    if std.f64.is_nan(value) {
+        value = 0.0
+    }
+    if mode == 1 {
+        value = std.f64.min(1000.0, std.f64.max(1.0, value))
+        // Drop binary round-off next to a decimal weight.
+        let rounded = std.f64.floor(value * 1e9 + 0.5) / 1e9
+        if std.f64.abs(rounded - value) <= value * 2.220446049250313e-16 {
+            value = rounded
+        }
+    } else {
+        value = std.f64.max(0.0, value)
+    }
+    values[0] = value
+    1
+}
+
+// CSS Fonts 4 §6.13. Match an OpenType language system exactly, including
+// case and space padding. The key precedes the ISO 639-3 and BCP 47 codes.
+@export("starling_css_font_language")
+pub fn css_font_language(tag: [u16], rows: [u16]) -> i32 {
+    let width = 14u64
+    if rows.len() > 2147483647 || rows.len() % width != 0 {
+        return 0
+    }
+    let key = css_opentype_tag(tag, 1)
+    if key < 0 {
+        return -1
+    }
+    let low = 0u64
+    let high = rows.len() / width
+    while low < high {
+        let mid = (low + high) / 2
+        let at = mid * width
+        let candidate = css_opentype_tag(rows[at..at + 4], 1)
+        if key == candidate {
+            return at.to_i32() + 1
+        }
+        if key < candidate {
+            high = mid
+        } else {
+            low = mid + 1
+        }
+    }
+    -1
+}
