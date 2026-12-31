@@ -4,12 +4,14 @@ using Starling.Common.Diagnostics;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
+using Starling.Css.WebAnimations;
 using Starling.Dom;
 using Starling.Layout.Block;
 using Starling.Layout.Box;
 using Starling.Layout.Position;
 using Starling.Layout.Text;
 using Starling.Layout.Tree;
+using AnimatedProperty = Starling.Css.Animations.AnimatedProperty;
 
 namespace Starling.Layout.Incremental;
 
@@ -366,11 +368,32 @@ public sealed class LayoutSession
             var cachesWereCoherent = _scrollCachesCoherent;
             _scrollCachesCoherent = false;
 
-            if (logComplete
-                && built is not null
-                && viewport == _viewport
-                && built.Holds(_style, measurer, _images)
-                && built.TopLayer.SequenceEqual(document.TopLayer)
+            if (built is not null && (!logComplete || viewport != _viewport
+                || !built.Holds(_style, measurer, _images) || !built.TopLayer.SequenceEqual(document.TopLayer)))
+            {
+                built = null;
+            }
+
+            if (built is not null && built.Animations.TimeMs != _style.AnimationEngine.ScriptLayoutInputs.TimeMs)
+            {
+                if (changes.Count == 0 && ruleChangeRoots.Count == 0
+                    && (scroll is null || cachesWereCoherent)
+                    && TryUpdateScriptAnimations(built.Styles, nowMs, abort))
+                {
+                    if (VerifyAgainstFullRebuild)
+                    {
+                        Verify(document, viewport, measurer, nowMs, abort);
+                    }
+
+                    _scrollCachesCoherent = scroll is not null;
+                    _scriptBuild = built with { Drains = document.StyleChangeDrains, Animations = _style.AnimationEngine.ScriptLayoutInputs };
+                    return _root!;
+                }
+
+                built = null;
+            }
+
+            if (built is not null
                 && ResetRecount()
                 && RestyleChanged(changes, ruleChangeRoots, built.Styles)
                 && RecountIfNeeded(nowMs))
@@ -1544,11 +1567,114 @@ public sealed class LayoutSession
 
         public bool Holds(StyleEngine style, ITextMeasurer measurer, IImageResolver images)
             => ReferenceEquals(measurer, Measurer)
-                && style.AnimationEngine.ScriptLayoutInputs == Animations
+                && style.AnimationEngine.ScriptChangeVersion == Animations.Version
                 && images.Version == ImageVersion
                 && ReferenceEquals(style.ContainerSizeLookup, ContainerLookup)
                 && StyleEngine.SameInteractionState(style.InteractionContext, Interaction)
                 && style.HasRuleInputs(Inputs);
+    }
+
+    // The clock alone can move a client rect without moving a layout box. Keep the
+    // box tree, but give geometry reads and the next paint the new frame's styles.
+    private bool TryUpdateScriptAnimations(CascadeCache styles, double nowMs, CancellationToken abort)
+    {
+        abort.ThrowIfCancellationRequested();
+        var document = _style.AnimationEngine.Document;
+        var version = document.ChangeVersion;
+
+        // Compose can register effects. Never walk a live target index across it.
+        _animatedNow.Clear();
+        _animatedNow.UnionWith(document.Targets);
+        _transformMoved.Clear();
+        foreach (var element in _animatedNow)
+        {
+            var animations = document.AnimationsTargeting(element);
+            if (animations.All(static animation => !animation.Pending && animation.PlayState == AnimationPlayState.Paused))
+            {
+                continue;
+            }
+
+            if (!_elementMap.TryGetValue(element, out var box) || box.Element != element || box.IsInlineSplitPiece
+                || !IsAttached(box) || box.Style is not { } before || !styles.TryGet(element, out var cascade)
+                || box.FirstLetterRule is not null || box is TextBox)
+            {
+                return false;
+            }
+
+            // A parent's frame can supply values missing from the static cascade.
+            for (var parent = FlatTree.InheritanceParent(element); parent is not null; parent = FlatTree.InheritanceParent(parent))
+            {
+                if (_animatedNow.Contains(parent))
+                {
+                    return false;
+                }
+            }
+
+            var moves = false;
+            foreach (var animation in animations)
+            {
+                if (animation is CssTransition || animation.Effect is not KeyframeEffect { PseudoElement: null } effect)
+                {
+                    return false;
+                }
+
+                foreach (var property in effect.TargetProperties())
+                {
+                    if (property is not AnimatedProperty.Standard { Id: var id } || (id != PropertyId.Opacity && !MovesBox(id)))
+                    {
+                        return false;
+                    }
+
+                    // Inheritance follows the flat tree, even across anonymous boxes.
+                    foreach (var child in FlatTree.Children(element))
+                    {
+                        if (child is Element descendant && (!_elementMap.TryGetValue(descendant, out var mapped)
+                            || mapped.Style is not { } style || style.SameValue(id, before)))
+                        {
+                            return false;
+                        }
+                    }
+
+                    moves |= MovesBox(id);
+                }
+            }
+
+            var frame = UsedStyle(element, _style.Compositor.Compose(element, cascade, nowMs));
+            if (document.ChangeVersion != version
+                || PositionLayout.ContainsFixedDescendants(box, frame) != PositionLayout.ContainsFixedDescendants(box, before))
+            {
+                return false;
+            }
+
+            foreach (var child in box.Children)
+            {
+                if (child.GeneratedFor is not null || child.Kind == BoxKind.AnonymousBlock || child is MarkerBox)
+                {
+                    return false;
+                }
+
+                if (child is TextBox && ReferenceEquals(child.Style, before))
+                {
+                    child.Style = frame;
+                }
+            }
+
+            box.Style = frame;
+            box.Hints = Compositor.StackingContextResolver.Resolve(box, frame, isRoot: box == _root);
+            if (moves)
+            {
+                _transformMoved.Add(box);
+            }
+        }
+
+        if (_transformMoved.Count != 0 && ScrollState is { } scroll)
+        {
+            Scroll.ScrollOverflowMeasurer.MeasureMoved(_root!, _viewport, scroll, _transformMoved, Compositor.TransformInputs.LayoutStyles, _transformContainers);
+            scroll.ClampAllEntries();
+        }
+
+        StackingVersion++;
+        return true;
     }
 
     /// <summary>Full post-layout scroll measurement + offset re-clamp — see
