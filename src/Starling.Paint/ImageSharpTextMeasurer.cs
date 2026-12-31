@@ -143,7 +143,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             return hit;
         }
 
-        var shaped = ShapeRun(text, GetFont(size, spec), spec.DisableKerning, 0);
+        var shaped = ShapeRun(text, GetFont(size, spec), spec.DisableKerning, 0, spec.RightToLeft);
         _shapeCache.Add(key, shaped);
         return shaped;
     }
@@ -248,7 +248,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             ArrayPool<int>.Shared.Return(slots);
         }
 
-        return new ImageSharpShapedRun(text, font, [.. glyphs], pen, [.. faces], [.. paint], [.. origins], disableKerning, letterSpacing)
+        return new ImageSharpShapedRun(text, font, [.. glyphs], pen, [.. faces], [.. paint], [.. origins], disableKerning, letterSpacing, rtl)
         {
             GlyphsInSourceOrder = inSourceOrder && glyphs.Count == text.Length,
         };
@@ -494,7 +494,7 @@ internal sealed class ImageSharpShapedRun : ShapedRun
     private readonly bool _disableKerning;
 
     public ImageSharpShapedRun(string text, Font font, ShapedGlyph[] glyphs, double advance,
-        Font[] faces, PaintGlyph[] paintGlyphs, float[] origins, bool disableKerning, double letterSpacing)
+        Font[] faces, PaintGlyph[] paintGlyphs, float[] origins, bool disableKerning, double letterSpacing, bool? rightToLeft = null)
         : base(glyphs, advance)
     {
         Origins = origins;
@@ -504,7 +504,10 @@ internal sealed class ImageSharpShapedRun : ShapedRun
         LetterSpacing = letterSpacing;
         Faces = faces;
         PaintGlyphs = paintGlyphs;
+        RightToLeft = rightToLeft;
     }
+
+    internal bool? RightToLeft { get; }
 
     /// <summary>
     /// The text represented by this shaped run.
@@ -527,7 +530,7 @@ internal sealed class ImageSharpShapedRun : ShapedRun
 
     public override ShapedRun WithLetterSpacing(string text, double spacing) => spacing == 0
         ? this
-        : ImageSharpTextMeasurer.ShapeRun(Text, Font, _disableKerning, LetterSpacing + spacing);
+        : ImageSharpTextMeasurer.ShapeRun(Text, Font, _disableKerning, LetterSpacing + spacing, RightToLeft);
 
     internal override ShapedRun WithBidiDirection(bool rightToLeft, string? sliceText, bool precedingSpace, bool followingSpace)
     {
@@ -574,7 +577,7 @@ internal sealed class ImageSharpShapedRun : ShapedRun
             ink[i] = glyph with { X = glyph.X + shift };
         }
 
-        return new ImageSharpShapedRun(Text, Font, JustifiedGlyphs(offsets), Advance + extra, Faces, ink, origins, _disableKerning, LetterSpacing)
+        return new ImageSharpShapedRun(Text, Font, JustifiedGlyphs(offsets), Advance + extra, Faces, ink, origins, _disableKerning, LetterSpacing, RightToLeft)
         {
             GlyphsInSourceOrder = GlyphsInSourceOrder,
             SourceIndices = SourceIndices,
@@ -622,7 +625,7 @@ internal sealed class ImageSharpShapedRun : ShapedRun
             paintGlyphs[i] = glyph with { GlyphIndex = glyph.GlyphIndex - startGlyph, X = glyph.X - startX };
         }
 
-        return new ImageSharpShapedRun(sliceText, Font, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning, LetterSpacing);
+        return new ImageSharpShapedRun(sliceText, Font, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning, LetterSpacing, RightToLeft);
     }
 
     // ShapeRun emits ink in increasing glyph-index order, omitting spaces and joiners.

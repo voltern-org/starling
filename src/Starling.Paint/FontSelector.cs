@@ -244,7 +244,7 @@ internal sealed class FontSelector
         {
             SyntheticBold = faceSpec.Synthesis.HasFlag(FontSynthesis.Weight) && FontMatcher.NeedsSyntheticBold(face.Traits, faceSpec.Selection),
             SyntheticItalic = faceSpec.Synthesis.HasFlag(FontSynthesis.Style) && FontMatcher.NeedsSyntheticOblique(face.Traits, faceSpec.Selection),
-            Variations = Variations(face, faceSpec),
+            Variations = Variations(face, faceSpec, fontSize),
             DescriptorMetrics = face.Settings.Metrics,
             FeatureSettings = settings,
             LanguageName = language,
@@ -280,7 +280,7 @@ internal sealed class FontSelector
         return size is (> 0 and <= float.MaxValue) && (float)size != font.Size ? font.WithSize((float)size) : font;
     }
 
-    private static (uint Tag, float Value)[] Variations(FontFaceHandle face, FontSpec spec)
+    private static (uint Tag, float Value)[] Variations(FontFaceHandle face, FontSpec spec, float size)
     {
         var axes = face.Source.Axes;
         if (axes.Length == 0)
@@ -305,9 +305,24 @@ internal sealed class FontSelector
             values[Tag("ital")] = 1f;
         }
 
+        if (spec.AutomaticOpticalSize)
+        {
+            values[Tag("opsz")] = size;
+        }
+
+        var defaults = new Dictionary<string, float>(StringComparer.Ordinal);
+        new FontFaceDefaults(face.Settings).ApplyVariations(defaults);
+        foreach (var (name, value) in defaults)
+        {
+            if (name.Length == 4)
+            {
+                values[Tag(name)] = value;
+            }
+        }
+
         foreach (var variation in spec.Variations)
         {
-            if (variation.Tag is { Length: 4 } tag)
+            if ((!spec.AutomaticOpticalSize || variation.Tag != "opsz") && variation.Tag is { Length: 4 } tag)
             {
                 values[Tag(tag)] = variation.Value;
             }

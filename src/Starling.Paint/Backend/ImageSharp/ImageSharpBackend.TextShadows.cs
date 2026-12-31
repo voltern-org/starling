@@ -38,7 +38,7 @@ internal sealed partial class ImageSharpBackend
         var (ascent, descent, _) = ImageSharpTextMeasurer.ScaledMetrics(font);
         double advance = item.Shaped is ImageSharpShapedRun prepared && prepared.CanReuseAtSize(size)
             ? prepared.Advance
-            : ImageSharpTextMeasurer.ShapeRun(item.Text, font, item.Font.DisableKerning, item.Shaped?.LetterSpacing ?? 0).Advance;
+            : ImageSharpTextMeasurer.ShapeRun(item.Text, font, item.Font.DisableKerning, item.Shaped?.LetterSpacing ?? 0, item.Font.RightToLeft).Advance;
         double left = item.X, top = item.BaselineY - ascent;
         double right = item.X + advance, bottom = item.BaselineY + descent;
         foreach (var line in item.Decorations)

@@ -94,7 +94,7 @@ public sealed class GlyphMaskSource
         var run = text.Shaped is ImageSharpShapedRun prepared && prepared.CanReuseAtSize(size)
             ? prepared
             : ImageSharpTextMeasurer.ShapeRun(text.Text, FontSelector.For(webFonts).Resolve(text.Font, size),
-                text.Font.DisableKerning, text.Shaped?.LetterSpacing ?? 0);
+                text.Font.DisableKerning, text.Shaped?.LetterSpacing ?? 0, text.Font.RightToLeft);
         var batch = new GlyphMaskBatch(_cache);
         var placed = ImageSharpBackend.PlaceText(run, text.X, text.BaselineY, transform, foreground, scale, offsetX, _cache, batch, out var toDevice);
         if (placed is null)
