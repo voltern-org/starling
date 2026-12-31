@@ -286,6 +286,9 @@ public static class UaStyleSheet
           overflow-clip-margin: 0 !important;
         }
         input[type=image i] { overflow-clip-margin: content-box !important; }
+        input[type=button i], input[type=reset i], input[type=submit i], input[type=file i],
+        input[type=date i], input[type=time i], input[type=month i], input[type=week i],
+        input[type=datetime-local i] { white-space: pre; }
         /* CSS Pseudo 4 §4.3 leaves the placeholder's look to the UA. Chrome's muted gray. */
         ::placeholder { color: #757575; }
         button, input[type="submit"], input[type="button"], input[type="reset"], input[type="color"] {

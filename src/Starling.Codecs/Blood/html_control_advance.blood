@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML text controls. The slots hold the average, maximum and digit advances,
+// then the mode (text input, textarea, digit fallback, file). Only text inputs
+// reserve room for one wide glyph, and textarea columns stay fractional.
+@export("starling_html_control_advance")
+pub fn html_control_advance(mut metrics: [f64], columns: i32) -> i32 {
+    if metrics.len() != 4 || columns <= 0 { return 0 }
+    for i in 0u64..4u64 {
+        if !std.f64.is_finite(metrics[i]) || metrics[i] < 0.0 { return 0 }
+    }
+    let mode = metrics[3]
+    let count = columns.to_f64()
+    let result = 0.0f64
+    if mode == 0.0 || mode == 1.0 {
+        let average = std.f64.max(metrics[0], std.f64.floor(metrics[0] + 0.5))
+        result = count * average
+        if mode == 0.0 {
+            result = std.f64.ceil(result + std.f64.floor(metrics[1] + 0.5) - average)
+        }
+    } else if mode == 2.0 || mode == 3.0 {
+        result = count * metrics[2]
+        if mode == 3.0 { result = std.f64.ceil(result) }
+    } else {
+        return 0
+    }
+    if !std.f64.is_finite(result) { return 0 }
+    metrics[0] = result
+    1
+}

@@ -1,0 +1,200 @@
+MIT License
+
+Copyright (c) 2026 Xaz
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+diff --git a/Goo/Rendering/Metal/CametalLayerBridge.gs b/Goo/Rendering/Metal/CametalLayerBridge.gs
+index 05bce8e1..56a59252 100644
+--- a/Goo/Rendering/Metal/CametalLayerBridge.gs
++++ b/Goo/Rendering/Metal/CametalLayerBridge.gs
+@@ -13,4 +13,5 @@ internal sealed class CametalLayerBridge : IDisposable {
+   private var vsyncEnabled bool = true
+   private var framebufferOnly bool = true
++  private var presentsWithTransaction bool
+   private var disposed bool
+
+@@ -31,4 +32,6 @@ internal sealed class CametalLayerBridge : IDisposable {
+     }
+     MetalAbi.SendVoidPtr(metalLayer, SelSetDevice, metalDevice)
++    // Keep the last drawable at its original pixel size until the next one arrives.
++    MetalAbi.SendVoidPtr(metalLayer, MetalAbi.Selector("setContentsGravity:"), MetalAbi.TopLeftGravity(metalLayer))
+     MetalAbi.SendVoidUInt64(metalLayer, SelSetPixelFormat, uint64(MtlPixelFormat.BGRA8Unorm))
+     MetalAbi.SendVoidBool(metalLayer, SelSetOpaque, transparent ? uint8(0) : uint8(1))
+@@ -47,4 +50,8 @@ internal sealed class CametalLayerBridge : IDisposable {
+     ObjectDisposedException.ThrowIf(disposed, "CametalLayerBridge")
+     if pixelWidth <= 0 || pixelHeight <= 0 { return }
++    // A display change can keep the same pixel dimensions at a different scale.
++    if contentsScale > 0.0 {
++      MetalAbi.SendVoidDouble(metalLayer, SelSetContentsScale, contentsScale)
++    }
+     if drawableWidth == pixelWidth && drawableHeight == pixelHeight { return }
+     drawableWidth = pixelWidth
+@@ -52,7 +59,4 @@ internal sealed class CametalLayerBridge : IDisposable {
+     MetalAbi.SendVoidSize(metalLayer, SelSetDrawableSize,
+       CgSize{ Width: float64(pixelWidth), Height: float64(pixelHeight) })
+-    if contentsScale > 0.0 {
+-      MetalAbi.SendVoidDouble(metalLayer, SelSetContentsScale, contentsScale)
+-    }
+   }
+
+@@ -71,6 +75,12 @@ internal sealed class CametalLayerBridge : IDisposable {
+   }
+
+-  internal func NextDrawable() nint {
++  internal prop PresentsWithTransaction bool { get -> presentsWithTransaction }
++
++  internal func NextDrawable(transactional bool) nint {
+     ObjectDisposedException.ThrowIf(disposed, "CametalLayerBridge")
++    if presentsWithTransaction != transactional {
++      MetalAbi.SendVoidBool(metalLayer, SelSetPresentsWithTransaction, transactional ? uint8(1) : uint8(0))
++      presentsWithTransaction = transactional
++    }
+     return MetalAbi.SendPtr(metalLayer, SelNextDrawable)
+   }
+@@ -96,4 +106,5 @@ internal sealed class CametalLayerBridge : IDisposable {
+     private let SelSetMaximumDrawableCount nint = MetalAbi.Selector("setMaximumDrawableCount:")
+     private let SelSetAllowsNextDrawableTimeout nint = MetalAbi.Selector("setAllowsNextDrawableTimeout:")
++    private let SelSetPresentsWithTransaction nint = MetalAbi.Selector("setPresentsWithTransaction:")
+     private let SelNextDrawable nint = MetalAbi.Selector("nextDrawable")
+
+diff --git a/Goo/Rendering/Metal/MetalAbi.gs b/Goo/Rendering/Metal/MetalAbi.gs
+index d97c5dd8..82277689 100644
+--- a/Goo/Rendering/Metal/MetalAbi.gs
++++ b/Goo/Rendering/Metal/MetalAbi.gs
+@@ -181,11 +181,16 @@ internal unsafe shared class MetalAbi {
+   private const QuartzCoreLib string = "/System/Library/Frameworks/QuartzCore.framework/QuartzCore"
+   internal const DispatchTimeForever uint64 = uint64.MaxValue
+-  private var frameworksLoaded bool
++  private var quartzCore nint
+
+   internal func EnsureFrameworksLoaded() {
+-    if frameworksLoaded { return }
++    if quartzCore != nint(0) { return }
+     let _ = NativeLibrary.Load(MetalLib)
+-    let _ = NativeLibrary.Load(QuartzCoreLib)
+-    frameworksLoaded = true
++    quartzCore = NativeLibrary.Load(QuartzCoreLib)
++  }
++
++  internal func TopLeftGravity(layer nint) nint {
++    let flipped = SendBool(layer, Selector("contentsAreFlipped")) != uint8(0)
++    let symbol = flipped ? "kCAGravityBottomLeft" : "kCAGravityTopLeft"
++    return Marshal.ReadIntPtr(NativeLibrary.GetExport(quartzCore, symbol))
+   }
+
+@@ -301,4 +306,6 @@ internal unsafe shared class MetalAbi {
+   internal func SendVoidRange(receiver nint, sel nint, modifiedRange NsRange);
+   @DllImport("/usr/lib/libobjc.A.dylib", EntryPoint: "objc_msgSend")
++  internal func SendBoolUInt64UInt64(receiver nint, sel nint, arg0 uint64, arg1 uint64) uint8;
++  @DllImport("/usr/lib/libobjc.A.dylib", EntryPoint: "objc_msgSend")
+   internal func SendBoolInt64(receiver nint, sel nint, arg0 int64) uint8;
+   @DllImport("/usr/lib/libobjc.A.dylib", EntryPoint: "objc_msgSend")
+@@ -381,4 +388,5 @@ internal shared class MetalSelectors {
+   internal let NewCommandQueue nint = MetalAbi.Selector("newCommandQueue")
+   internal let NewSharedEvent nint = MetalAbi.Selector("newSharedEvent")
++  internal let WaitUntilSignaledValue nint = MetalAbi.Selector("waitUntilSignaledValue:timeoutMS:")
+   internal let SignaledValue nint = MetalAbi.Selector("signaledValue")
+   internal let NewBufferWithLengthOptions nint = MetalAbi.Selector("newBufferWithLength:options:")
+@@ -400,7 +408,10 @@ internal shared class MetalSelectors {
+   internal let ComputeCommandEncoder nint = MetalAbi.Selector("computeCommandEncoder")
+   internal let BlitCommandEncoder nint = MetalAbi.Selector("blitCommandEncoder")
++  internal let InLiveResize nint = MetalAbi.Selector("inLiveResize")
+   internal let PresentDrawable nint = MetalAbi.Selector("presentDrawable:")
+   internal let EncodeSignalEventValue nint = MetalAbi.Selector("encodeSignalEvent:value:")
+   internal let Commit nint = MetalAbi.Selector("commit")
++  internal let WaitUntilScheduled nint = MetalAbi.Selector("waitUntilScheduled")
++  internal let Present nint = MetalAbi.Selector("present")
+   internal let WaitUntilCompleted nint = MetalAbi.Selector("waitUntilCompleted")
+   internal let EndEncoding nint = MetalAbi.Selector("endEncoding")
+diff --git a/Goo/Rendering/Metal/MetalWindowTarget.gs b/Goo/Rendering/Metal/MetalWindowTarget.gs
+index 68691bda..3a3b9f97 100644
+--- a/Goo/Rendering/Metal/MetalWindowTarget.gs
++++ b/Goo/Rendering/Metal/MetalWindowTarget.gs
+@@ -1,4 +1,5 @@
+ package Goo
+
++import Goo.Embedding
+ import System
+ import System.Diagnostics
+@@ -115,4 +116,18 @@ internal unsafe sealed class MetalWindowTarget : WindowRenderTarget, IDisposable
+   }
+
++  // The scheduler services every window during a drag. Check the window that owns this layer.
++  private func isLiveResize() bool {
++    let window = host.GetNativeWindowHandle()
++    return window.Kind == NativeWindowKind.Cocoa && window.Handle != nint(0)
++      && MetalAbi.SendBool(window.Handle, MetalSelectors.InLiveResize) != uint8(0)
++  }
++
++  internal func DrainLiveResizeQueue(timeoutMs int32) {
++    if timeoutMs <= 0 || !QueueWorkPending || !isLiveResize() { return }
++    // The scheduler cannot submit the new size until the previous frame signals.
++    let _ = MetalAbi.SendBoolUInt64UInt64(sharedEvent, MetalSelectors.WaitUntilSignaledValue,
++      nextSignalValue, uint64(timeoutMs))
++  }
++
+   public func SetVSync(value bool) {
+     if !disposed { layerBridge.SetVSync(value) }
+@@ -150,7 +165,8 @@ internal unsafe sealed class MetalWindowTarget : WindowRenderTarget, IDisposable
+       let _ = MetalAbi.WaitSemaphore(frameSemaphore, 1_000_000uL)
+     }
++    let liveResize = isLiveResize()
+     activePool = MetalAbi.PushAutoreleasePool()
+     layerBridge.SetFramebufferOnly(!capture.Active)
+-    activeDrawable = layerBridge.NextDrawable()
++    activeDrawable = layerBridge.NextDrawable(liveResize)
+     if activeDrawable == nint(0) {
+       MetalAbi.PopAutoreleasePool(activePool)
+@@ -202,7 +218,15 @@ internal unsafe sealed class MetalWindowTarget : WindowRenderTarget, IDisposable
+       slots[activeSlotIndex].PendingSignalValue = nextSignalValue
+       if capture.Active && capture.SignalValue == 0uL { capture.SignalValue = nextSignalValue }
+-      MetalAbi.SendVoidPtr(activeCommandBuffer, MetalSelectors.PresentDrawable, activeDrawable)
++      let transactional = layerBridge.PresentsWithTransaction
++      if !transactional {
++        MetalAbi.SendVoidPtr(activeCommandBuffer, MetalSelectors.PresentDrawable, activeDrawable)
++      }
+       MetalAbi.SendVoidPtrUInt64(activeCommandBuffer, MetalSelectors.EncodeSignalEventValue, sharedEvent, nextSignalValue)
+       MetalAbi.SendVoid(activeCommandBuffer, MetalSelectors.Commit)
++      if transactional {
++        // Only a direct drawable present joins AppKit's current resize transaction.
++        MetalAbi.SendVoid(activeCommandBuffer, MetalSelectors.WaitUntilScheduled)
++        MetalAbi.SendVoid(activeDrawable, MetalSelectors.Present)
++      }
+       activeSlotIndex = (activeSlotIndex + 1) % MaxFramesInFlight
+       needsRender = false
+diff --git a/Goo/Window/WindowParts/Window.Host.gs b/Goo/Window/WindowParts/Window.Host.gs
+index 8c5ff873..00a78901 100644
+--- a/Goo/Window/WindowParts/Window.Host.gs
++++ b/Goo/Window/WindowParts/Window.Host.gs
+@@ -705,4 +705,5 @@ public partial class Window {
+   internal func DrainLiveResizeQueue(timeoutMs int32, waitForGpu bool = false) {
+     if let vk = vkTarget { let _ = vk.CompletePendingQueueWork(timeoutMs, waitForGpu) }
++    else if let mtl = windowTarget as MetalWindowTarget? && waitForGpu { mtl.DrainLiveResizeQueue(timeoutMs) }
+   }
+
+diff --git a/changelog.d/metal-live-resize.md b/changelog.d/metal-live-resize.md
+new file mode 100644
+index 00000000..57d0178b
+--- /dev/null
++++ b/changelog.d/metal-live-resize.md
+@@ -0,0 +1,3 @@
++## Fixed
++
++- Prevent text from stretching during live resize on macOS. Keep the previous Metal frame at its original scale until the new frame is ready.

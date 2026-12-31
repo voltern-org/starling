@@ -11,6 +11,63 @@ internal static partial class BloodNative
     private const string Library = "starling_engine";
     private static volatile bool s_available = true;
 
+    [LibraryImport(Library, EntryPoint = "starling_table_collapse_f64")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int TableCollapse(Span<double> data, nuint length, double gap);
+
+    internal static bool TryTableCollapse(Span<double> data, double gap)
+    {
+        try
+        {
+            return s_available && !data.IsEmpty && data.Length % 3 == 0
+                && double.IsFinite(gap) && gap >= 0
+                && TableCollapse(data, (nuint)data.Length, gap) == 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return false;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_html_command")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int HtmlCommand(ReadOnlySpan<ushort> value, nuint length, int target);
+
+    internal static int? HtmlCommand(ReadOnlySpan<char> value, int target)
+    {
+        if (!s_available || value.IsEmpty)
+        {
+            return null;
+        }
+
+        try
+        {
+            var result = HtmlCommand(MemoryMarshal.Cast<char, ushort>(value), (nuint)value.Length, target);
+            return result != 0 ? result : null;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_html_control_advance")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int HtmlControlAdvance(Span<double> metrics, nuint length, int columns);
+
+    internal static bool TryHtmlControlAdvance(Span<double> metrics, int columns)
+    {
+        try
+        {
+            return s_available && metrics.Length == 4
+                && HtmlControlAdvance(metrics, (nuint)metrics.Length, columns) == 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return false;
+        }
+    }
+
     [LibraryImport(Library, EntryPoint = "starling_table_widths_f64")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     private static partial int TableWidths(Span<double> data, nuint length, double available, int fixedLayout);

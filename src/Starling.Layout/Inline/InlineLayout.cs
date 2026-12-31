@@ -2096,7 +2096,19 @@ internal sealed partial class InlineLayout
     /// <summary>A form control whose text stays on one line: <c>&lt;input&gt;</c> and
     /// <c>&lt;select&gt;</c>.</summary>
     private static bool IsSingleLineFormControl(InlineBox box)
-        => box.Element is { Namespace: Element.HtmlNamespace, LocalName: "input" or "select" };
+    {
+        if (box.Element is not { Namespace: Element.HtmlNamespace, LocalName: "input" or "select" } element)
+        {
+            return false;
+        }
+
+        return element.LocalName == "select" || HtmlFormControls.InputType(element) switch
+        {
+            "button" or "submit" or "reset" => !box.VerticalInput && IsSingleLineInput(element),
+            "date" or "time" or "week" or "month" or "datetime-local" => false,
+            _ => true,
+        };
+    }
 
     /// <summary>
     /// Measure and place the inline-block's direct text children, returning
@@ -2155,7 +2167,9 @@ internal sealed partial class InlineLayout
             return ControlValueFragment(run, controlStyle, x, fontSize, spec, baseline);
         }
 
-        var text = TextTransforms.ApplyToRun(NormalizeWhitespace(run.Text), run.Style ?? controlStyle, run, keepLength: false);
+        var style = run.Style ?? controlStyle;
+        var preserve = style?.Get(PropertyId.WhiteSpaceCollapse) is CssKeyword { Name: "preserve" or "break-spaces" };
+        var text = TextTransforms.ApplyToRun(preserve ? run.Text : NormalizeWhitespace(run.Text), style, run, keepLength: false);
         return text.Length == 0 ? null : new TextFragment(text, x, 0, _measurer.MeasureWidth(text, fontSize, spec), fontSize, baseline);
     }
 
@@ -2220,10 +2234,8 @@ internal sealed partial class InlineLayout
     internal static bool IsSingleLineInput(Element? element)
         => IsTextEntryInput(element)
             || (element is { Namespace: Element.HtmlNamespace, LocalName: "input" }
-                && element.GetAttribute("type")?.Trim() is { } type
-                && (type.Equals("submit", StringComparison.OrdinalIgnoreCase)
-                    || type.Equals("button", StringComparison.OrdinalIgnoreCase)
-                    || type.Equals("reset", StringComparison.OrdinalIgnoreCase)));
+                && HtmlFormControls.InputType(element) is "submit" or "button" or "reset"
+                && element.GetAttributeNS(null, "value").AsSpan().IndexOfAny('\r', '\n') < 0);
 
     /// <summary>
     /// The intrinsic content width of an <c>&lt;input&gt;</c>: the width its
@@ -2232,8 +2244,6 @@ internal sealed partial class InlineLayout
     /// </summary>
     internal double InputContentWidth(Box.Box box)
     {
-        var fontSize = ResolveFontSize(box.Style);
-        var spec = ResolveFontSpec(box.Style);
         if (box.Element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input)
         {
             var type = HtmlFormControls.InputType(input);
@@ -2244,7 +2254,7 @@ internal sealed partial class InlineLayout
 
             if (type == "file")
             {
-                return Math.Ceiling(34 * _measurer.MeasureWidth("0", fontSize, spec));
+                return ColumnAdvance(box, 34, file: true);
             }
         }
 
@@ -2259,27 +2269,9 @@ internal sealed partial class InlineLayout
             return ContentSizedInputWidth(box);
         }
 
-        // Blink sizes a text field from the font's average character width
-        // and adds its widest glyph less one average width. It rounds an
-        // average whose fraction is at least one half, and rounds the
-        // widest glyph and the result to whole pixels.
-        if (_measurer.CharWidths(fontSize, spec) is { } widths)
-        {
-            var average = Math.Max(widths.Average, Math.Round(widths.Average, MidpointRounding.AwayFromZero));
-            return Math.Ceiling((cols * average) + Math.Round(widths.Max, MidpointRounding.AwayFromZero) - average);
-        }
-
-        var charWidth = _measurer.MeasureWidth("0", fontSize, spec);
-        return cols * (charWidth > 0 ? charWidth : fontSize * 0.5);
+        return ColumnAdvance(box, cols);
     }
 
-    /// <summary>
-    /// Resolve the effective character-column width for an <c>&lt;input&gt;</c>'s
-    /// <c>size</c> attribute. Returns 0 for elements that don't honor <c>size</c>
-    /// (non-input, or input types like checkbox/submit/file) so callers don't
-    /// inflate their width. Text-like input types default to 20 columns when
-    /// the attribute is missing, matching the HTML spec.
-    /// </summary>
     /// <summary>
     /// Whether an empty element still reserves one line box of height. True for
     /// editable text fields — text-family <c>&lt;input&gt;</c>s and
@@ -2304,33 +2296,15 @@ internal sealed partial class InlineLayout
 
     private static int ResolveInputSizeCols(Element? element)
     {
-        if (element is null)
+        if (element is not { Namespace: Element.HtmlNamespace, LocalName: "input" })
         {
             return 0;
         }
 
-        if (!string.Equals(element.LocalName, "input", StringComparison.OrdinalIgnoreCase))
-        {
-            return 0;
-        }
-
-        var sizeAttr = element.GetAttribute("size");
-        if (!string.IsNullOrEmpty(sizeAttr) &&
-            int.TryParse(sizeAttr, System.Globalization.NumberStyles.Integer,
-                System.Globalization.CultureInfo.InvariantCulture, out var explicitCols) && explicitCols > 0)
-        {
-            return explicitCols;
-        }
-
-        // Default size=20 only for the "text"-family input types per the
-        // HTML spec. Buttons, checkboxes, radios, etc. size to their content
-        // (label/glyph) instead.
-        var type = (element.GetAttribute("type") ?? "text").Trim().ToLowerInvariant();
-        return type switch
-        {
-            "text" or "search" or "tel" or "url" or "email" or "password" or "number" or "" => 20,
-            _ => 0,
-        };
+        var type = HtmlFormControls.InputType(element);
+        return HtmlInputTypes.SupportsLength(type)
+            ? (int)ReflectedAttributes.GetPositiveUnsignedLong(element, "size", 20)
+            : type == "number" ? 20 : 0;
     }
 
     private void ResolveAtomicBoxModel(Box.Box box, double containerWidth)

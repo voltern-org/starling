@@ -71,6 +71,18 @@ public static class HtmlStyleElements
         {
             document.OfferPreferredStyleSheetSet(block.Title);
         }
+
+        if (style.IsConnected && style.OwnerDocument is { } owner)
+        {
+            if (owner.StyleBlockUpdated is { } update)
+            {
+                update(style);
+            }
+            else if (owner.InactiveStyleUpdate?.TryGetTarget(out var notify) == true)
+            {
+                notify(style);
+            }
+        }
     }
 
     /// <summary>"Update a style block" step 3: a <c>type</c> attribute that is not empty and not

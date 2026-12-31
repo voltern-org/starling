@@ -71,7 +71,7 @@ public sealed partial class JsVm
         _runtime.Realm.ActiveVm = this;
         var prevActiveOnThread = t_activeOnThread;
         t_activeOnThread = this;
-        t_barrierDepth++;
+        var previousEntry = EnterBarrier();
         JsThrow? thrown;
         try
         {
@@ -84,7 +84,7 @@ public sealed partial class JsVm
         }
         finally
         {
-            t_barrierDepth--;
+            ExitBarrier(previousEntry);
             t_activeOnThread = prevActiveOnThread;
             _runtime.Realm.ActiveVm = prevVm;
             frames.Leave(saved);
@@ -496,7 +496,7 @@ public sealed partial class JsVm
         _runtime.Realm.ActiveVm = this;
         var prevActiveOnThread = t_activeOnThread;
         t_activeOnThread = this;
-        t_barrierDepth++;
+        var previousEntry = EnterBarrier();
         JsThrow? thrown;
         try
         {
@@ -510,7 +510,7 @@ public sealed partial class JsVm
         }
         finally
         {
-            t_barrierDepth--;
+            ExitBarrier(previousEntry);
             t_activeOnThread = prevActiveOnThread;
             _runtime.Realm.ActiveVm = prevVm;
             frames.Leave(saved);
@@ -911,7 +911,7 @@ public sealed partial class JsVm
         t_activeOnThread = this;
         var prevCurrent = t_current;
         var prevFrameDepth = t_frameDepth;
-        t_barrierDepth++;
+        var previousEntry = EnterBarrier();
         try
         {
             frame.Caller = prevCurrent;
@@ -927,7 +927,7 @@ public sealed partial class JsVm
         }
         finally
         {
-            t_barrierDepth--;
+            ExitBarrier(previousEntry);
             t_frameDepth = prevFrameDepth;
             t_current = prevCurrent;
             t_activeOnThread = prevActiveOnThread;

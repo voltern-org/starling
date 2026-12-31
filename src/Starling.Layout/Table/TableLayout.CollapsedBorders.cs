@@ -41,8 +41,19 @@ internal sealed partial class TableLayout
             Add(table, 0, 0, columns, 0, rows);
             foreach (var (box, first, end, _) in ColumnRanges(table))
             {
-                var rank = TableBoxes.Display(box) == "table-column" ? 2 : 1;
-                Add(box, rank, Math.Min(first, columns), Math.Min(end, columns), 0, rows);
+                var stop = Math.Min(end, columns);
+                if (TableBoxes.Display(box) == "table-column")
+                {
+                    // HTML repeats the column box for each track in its span.
+                    for (var column = first; column < stop; column++)
+                    {
+                        Add(box, 2, column, column + 1, 0, rows);
+                    }
+                }
+                else
+                {
+                    Add(box, 1, Math.Min(first, columns), stop, 0, rows);
+                }
             }
 
             var rowIndex = 0;

@@ -249,6 +249,15 @@ public sealed class SessionHistory
         Activation = Index < 0 ? null : new SessionActivation(NavigationType.Reload, _entries[Index]),
     };
 
+    // The initial about:blank never contributed a navigation API entry.
+    internal void OmitInitialDocument()
+    {
+        if (Activation is { NavigationType: NavigationType.Replace } activation)
+        {
+            Activation = activation with { Previous = null };
+        }
+    }
+
     public string Navigate(string url, DocumentRequest request)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);

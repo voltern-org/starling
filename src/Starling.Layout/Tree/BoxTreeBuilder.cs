@@ -1884,41 +1884,46 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
-        var value = input.InputValue ?? input.GetAttribute("value");
-        if (!string.IsNullOrEmpty(value))
+        if (type is "date" or "month" or "week" or "time" or "datetime-local")
         {
-            box.AppendChild(new TextBox(value, style));
+            var current = HtmlFormControls.Value(input);
+            var fields = current.Length > 0 ? current : EmptyCalendarFields(input, type);
+            box.AppendChild(new TextBox(fields, style));
             return;
         }
 
-        // Default labels for submit/reset buttons match what browsers show
-        // when `value` is omitted — per HTML spec localised defaults. For text
-        // fields the placeholder stays visible until the user actually types
-        // (HTML, the placeholder attribute) — focusing the field does not clear
-        // it, so we key on the value alone, not on focus.
-        var fallback = type switch
+        // Only a missing value requests the default caption.
+        var caption = input.GetAttributeNS(null, "value") ?? type switch
         {
             "submit" => "Submit",
             "reset" => "Reset",
-            "button" => "",
             _ => null,
         };
-        if (fallback is null)
+        if (!string.IsNullOrEmpty(caption))
         {
-            // Text-entry inputs: the placeholder attribute supplies the muted
-            // hint text. Flag the run so the painter draws it in the UA
-            // placeholder gray instead of the element's color.
-            if (input.GetAttribute("placeholder") is { Length: > 0 } placeholder)
-            {
-                box.AppendChild(PlaceholderText(input, placeholder, style));
-            }
+            box.AppendChild(new TextBox(caption, style));
+        }
+    }
 
-            return;
-        }
-        if (!string.IsNullOrEmpty(fallback))
+    private static string EmptyCalendarFields(Element input, string type)
+    {
+        // Keep the field order of the serialized value when no locale-specific
+        // picker is available. Time steps and the step base use milliseconds.
+        if (type is "time" or "datetime-local")
         {
-            box.AppendChild(new TextBox(fallback, style));
+            var step = HtmlInputTypes.AllowedStep(input, type) ?? 60000;
+            var origin = HtmlInputTypes.StepBase(input, type);
+            var clock = step % 1000 != 0 || origin % 1000 != 0 ? "--:--:--.---"
+                : step % 60000 != 0 || origin % 60000 != 0 ? "--:--:--" : "--:--";
+            return type == "time" ? clock : "yyyy-mm-dd " + clock;
         }
+
+        return type switch
+        {
+            "month" => "yyyy-mm",
+            "week" => "yyyy-W--",
+            _ => "yyyy-mm-dd",
+        };
     }
 
     // Textareas and drop-downs draw a label. Gauges depict their value.

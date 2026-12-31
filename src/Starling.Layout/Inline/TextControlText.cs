@@ -42,26 +42,38 @@ internal sealed partial class InlineLayout
             return ContentSizedTextareaWidth(textarea);
         }
 
-        var cols = ReflectedAttributes.GetUnsignedLong(textarea.Element!, "cols", 20);
-        if (cols <= 0)
+        var cols = (int)ReflectedAttributes.GetPositiveUnsignedLong(textarea.Element!, "cols", 20);
+        return ColumnAdvance(textarea, cols, textarea: true);
+    }
+
+    // HTML §15.5. Input fields reserve one wide character. Textarea widths
+    // are the sum of the average glyph advances, with no final rounding.
+    private double ColumnAdvance(Box.Box box, int columns, bool textarea = false, bool file = false)
+    {
+        var fontSize = ResolveFontSize(box.Style);
+        var spec = ResolveFontSpec(box.Style);
+        var widths = file ? null : _measurer.CharWidths(fontSize, spec);
+        var digit = widths is null ? _measurer.MeasureWidth("0", fontSize, spec) : 0;
+        if (widths is null && digit <= 0)
         {
-            cols = 20;
+            digit = fontSize * 0.5;
+        }
+#if STARLING_BLOOD_ENGINE
+        int mode = file ? 3 : widths is null ? 2 : textarea ? 1 : 0;
+        Span<double> metrics = [widths?.Average ?? 0, widths?.Max ?? 0, digit, mode];
+        if (Starling.Codecs.BloodNative.TryHtmlControlAdvance(metrics, columns))
+        {
+            return metrics[0];
+        }
+#endif
+        if (widths is not { } measured)
+        {
+            return file ? Math.Ceiling(columns * digit) : columns * digit;
         }
 
-        var fontSize = ResolveFontSize(textarea.Style);
-        var spec = ResolveFontSpec(textarea.Style);
-        double average;
-        if (_measurer.CharWidths(fontSize, spec) is { } widths)
-        {
-            average = Math.Max(widths.Average, Math.Round(widths.Average, MidpointRounding.AwayFromZero));
-        }
-        else
-        {
-            var zero = _measurer.MeasureWidth("0", fontSize, spec);
-            average = zero > 0 ? zero : fontSize * 0.5;
-        }
-
-        return cols * average;
+        var average = Math.Max(measured.Average, Math.Round(measured.Average, MidpointRounding.AwayFromZero));
+        return textarea ? columns * average
+            : Math.Ceiling((columns * average) + Math.Round(measured.Max, MidpointRounding.AwayFromZero) - average);
     }
 
     /// <summary>[Spec] HTML §15.5.16: the textarea effective height, <c>rows</c> (default 2) times

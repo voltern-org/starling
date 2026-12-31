@@ -6,6 +6,7 @@
     <AssemblyName>Starling.GooBrowser</AssemblyName>
     <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
+    <LocalGoo>$(MSBuildThisFileDirectory)../../artifacts/goo-metal/source/Goo/bin/Release/net11.0/Goo.dll</LocalGoo>
   </PropertyGroup>
 
   <!-- Goo 0.34.0 reflects over Cell methods and marshals Windows delegates.
@@ -24,5 +25,22 @@
     <Compile Include="../BrowserInput/BrowserInputQueue.cs" Link="BrowserInputQueue.cs" />
     <ProjectReference Include="..\..\src\Starling.Engine\Starling.Engine.csproj" />
   </ItemGroup>
+
+  <ItemGroup Condition="('$(RuntimeIdentifier)' == 'osx-arm64' or '$(RuntimeIdentifier)' == 'osx-x64') and Exists('$(LocalGoo)')">
+    <!-- Excluding Goo's managed assets also excludes its text dependency. -->
+    <PackageReference Update="Goo" ExcludeAssets="compile;runtime" />
+    <PackageVersion Include="Unicode.Bidi" Version="0.4.0" />
+    <PackageReference Include="Unicode.Bidi" />
+    <Reference Include="Goo" HintPath="$(LocalGoo)" />
+  </ItemGroup>
+
+  <Target Name="CheckLocalGoo" BeforeTargets="ResolveAssemblyReferences" Condition="'@(Reference->WithMetadataValue('Identity', 'Goo'))' != ''">
+    <GetAssemblyIdentity AssemblyFiles="$(LocalGoo)">
+      <Output TaskParameter="Assemblies" ItemName="_LocalGooIdentity" />
+    </GetAssemblyIdentity>
+    <Error Condition="'@(PackageVersion->WithMetadataValue('Identity', 'Goo')->'%(Version)')' != '0.34.0' or '@(_LocalGooIdentity->'%(Version)')' != '0.34.0.0'"
+           Text="The Metal patch requires Goo 0.34.0. Move artifacts/goo-metal/source to use the NuGet package." />
+    <Message Importance="high" Text="Using local Goo Metal build: $(LocalGoo)" />
+  </Target>
 
 </Project>

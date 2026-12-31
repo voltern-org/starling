@@ -125,7 +125,7 @@ internal static class PresentationalHints
         // §15.3.8 tables, §15.4.3 embedded content.
         Row("width", ["table", "td", "th"], Source.Element, value => Dimension(value, allowZero: false) is { } width ? $"width: {width}" : null),
         Row("height", s_cells, Source.Element, value => Dimension(value, allowZero: false) is { } height ? $"height: {height}" : null),
-        Row("width", ["hr", "input", "col", .. s_embedded], Source.Element, value => Dimension(value, allowZero: true) is { } width ? $"width: {width}" : null),
+        Row("width", ["hr", "input", "col", "colgroup", .. s_embedded], Source.Element, value => Dimension(value, allowZero: true) is { } width ? $"width: {width}" : null),
         Row("height", ["input", "table", "thead", "tbody", "tfoot", "tr", .. s_embedded], Source.Element, value => Dimension(value, allowZero: true) is { } height ? $"height: {height}" : null),
         // §15.4.3: both attributes also give the ratio, which a natural ratio overrides.
         Row("width", ["img", "input", "video"], Source.Element, AspectRatio) with { Partner = "height" },

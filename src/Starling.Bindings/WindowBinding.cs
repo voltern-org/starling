@@ -730,6 +730,8 @@ public static class WindowBinding
         global.DefineOwnProperty(name, PropertyDescriptor.Accessor(get, set, enumerable: true, configurable: false));
     }
 
+    internal static bool IsWindowRealm(JsRealm realm) => RealmToDocument.TryGetValue(realm, out _);
+
     internal static Document AssociatedDocument(JsRealm realm) =>
         RealmToDocument.TryGetValue(realm, out var document)
             ? document

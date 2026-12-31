@@ -569,6 +569,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             }
         },
         // A document without a navigation context is not fully active.
+        ValidateOpenOrigin = () => NavigationBindings.For(_document)?.ValidateOpenOrigin(),
         StopPendingNavigation = () => NavigationBindings.For(_document)?.StopForOpen(),
         DiscardNavigationInput = () => IFrameBinding.StopLoading(_document),
         UpdateUrlAndHistory = () => NavigationBindings.For(_document)?.UpdateUrlAndHistoryForOpen(),

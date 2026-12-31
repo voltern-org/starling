@@ -709,6 +709,11 @@ public sealed class Document : Node
     /// it runs scripts, to fetch a <c>&lt;link&gt;</c> again when its
     /// <c>href</c>, <c>rel</c> or <c>disabled</c> changes.</summary>
     internal Action<Element, string>? ResourceAttributeChanged { get; set; }
+    internal Action<Element>? StyleBlockUpdated { get; set; }
+
+    // A document created through DOMImplementation has no task queue. It
+    // can still notify its creator while the creator's session is alive.
+    internal WeakReference<Action<Element>>? InactiveStyleUpdate { get; set; }
 
     /// <summary>The host's iframe and frame steps, or null when no host loads this document's frames.</summary>
     internal HtmlIFrameElements.Steps? FrameSteps { get; set; }

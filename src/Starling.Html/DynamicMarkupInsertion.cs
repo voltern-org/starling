@@ -67,6 +67,9 @@ public sealed class DynamicMarkupScriptHost
     /// <summary>Prepares a parser-inserted import map.</summary>
     public required Action<Element> PrepareImportMap { get; init; }
 
+    /// <summary>HTML §8.4.1 step 4. Check the origin of the entry document.</summary>
+    public Action? ValidateOpenOrigin { get; init; }
+
     /// <summary>HTML §8.4.1 step 8: stop a pending navigation before replacing the document.</summary>
     public Action? StopPendingNavigation { get; init; }
 
@@ -78,8 +81,7 @@ public sealed class DynamicMarkupScriptHost
     public required Action<IReadOnlyList<EventTarget>> EraseEventListenersAndHandlers { get; init; }
 
     /// <summary>HTML §8.4.1 step 13: when the document is fully active, runs
-    /// the URL and history update steps with the document's URL, which
-    /// replaces the current session history entry.</summary>
+    /// the URL and history update steps with the entry document's URL.</summary>
     public required Action UpdateUrlAndHistory { get; init; }
 
     /// <summary>HTML §13.2.7 "the end" for a script-created parser: the host
@@ -578,6 +580,12 @@ public sealed class DynamicMarkupInsertion
     private MarkupAction ActionFor(MarkupMethod method)
     {
         var action = Decide(method);
+        if ((method == MarkupMethod.Open && action is not (MarkupAction.XmlError or MarkupAction.ParserError))
+            || action == MarkupAction.OpenFirst)
+        {
+            ScriptHost?.ValidateOpenOrigin?.Invoke();
+        }
+
         return action switch
         {
             MarkupAction.XmlError => throw DomException.Create("InvalidStateError", "Dynamic markup insertion is not allowed in an XML document."),

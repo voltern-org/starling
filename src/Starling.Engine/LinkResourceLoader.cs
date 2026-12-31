@@ -81,6 +81,7 @@ internal sealed partial class LinkResourceLoader
     // whose load or error event is still due. Touched on the script thread only.
     private readonly ConditionalWeakTable<Element, CssomStyleSheet> _styleSheets = new();
     private readonly List<(Element Style, CssomStyleSheet Sheet)> _styleEvents = [];
+    private int _queuedStyleEvents;
     private Document? _document;
     private long _scannedVersion = -1;
     private readonly Action? _workQueued;
@@ -141,9 +142,16 @@ internal sealed partial class LinkResourceLoader
     public void QueueParserLinks(Document document, Dictionary<Element, ParserPreload>? preloads)
     {
         _document = document;
-        foreach (var link in document.ElementsByTagName("link"))
+        foreach (var node in document.ShadowIncludingDescendants())
         {
-            Process(link, preloads?.GetValueOrDefault(link));
+            if (node is Element { LocalName: "link" } link)
+            {
+                Process(link, preloads?.GetValueOrDefault(link));
+            }
+            else if (node is Element { LocalName: "style" } style)
+            {
+                OnStyleBlockUpdated(style);
+            }
         }
     }
 
@@ -367,7 +375,7 @@ internal sealed partial class LinkResourceLoader
         {
             lock (_pending)
             {
-                return _imports.Count > 0 || _pending.Exists(static r => r.DelaysLoad);
+                return _imports.Count > 0 || Volatile.Read(ref _queuedStyleEvents) > 0 || _pending.Exists(static r => r.DelaysLoad);
             }
         }
     }
@@ -430,25 +438,38 @@ internal sealed partial class LinkResourceLoader
             Complete(request);
         }
 
-        var fired = FireStyleEvents();
+        var fired = includePreloads && FireStyleEvents();
         return done is not null || imported is not null || fired;
     }
 
     // HTML §4.2.6 "update a style block": each new sheet of a <style> element
     // fires load once its imports settle, or error when one failed. An
     // ignored import, such as a cycle, is not a failure.
-    private void ScanStyles(Document document)
+    internal void OnStyleBlockUpdated(Element style)
     {
-        foreach (var style in document.ElementsByTagName("style"))
+        if (style.IsConnected && style.Sheet is { } sheet)
         {
-            if (style.Sheet is not { } sheet || (_styleSheets.TryGetValue(style, out var seen) && ReferenceEquals(seen, sheet)))
-            {
-                continue;
-            }
-
-            _styleSheets.AddOrUpdate(style, sheet);
-            _styleEvents.Add((style, sheet));
+            ObserveSheet(style, sheet);
         }
+    }
+
+    private void ObserveSheet(Element style, CssomStyleSheet sheet)
+    {
+        if (_styleSheets.TryGetValue(style, out var seen) && ReferenceEquals(seen, sheet))
+        {
+            return;
+        }
+
+        _styleSheets.AddOrUpdate(style, sheet);
+        if (_document is not null && style.OwnerDocument != _document)
+        {
+            // A document without a browsing context has no fetch client.
+            // Its style block can finish without loading subresources.
+            QueueStyleEvent(style, failed: false);
+            return;
+        }
+
+        _styleEvents.Add((style, sheet));
     }
 
     private bool FireStyleEvents()
@@ -472,7 +493,10 @@ internal sealed partial class LinkResourceLoader
             if (superseded || !loading.Contains(sheet))
             {
                 _styleEvents.RemoveAt(i);
-                if (!superseded)
+                // A change cancels unfinished imports. Events for sheets that
+                // finished before the change still belong to their element.
+                if (!superseded || !CssImportLoader.ImportRules([sheet]).Any(static pair =>
+                    pair.Rule.StyleSheet is null && !pair.Rule.LoadFailed))
                 {
                     due.Add((style, sheet));
                 }
@@ -485,7 +509,7 @@ internal sealed partial class LinkResourceLoader
 
         foreach (var (style, sheet) in due)
         {
-            _session.DispatchEvent(style, new Event(CssImportLoader.HasFailedImport(sheet) ? "error" : "load"));
+            QueueStyleEvent(style, CssImportLoader.HasFailedImport(sheet));
         }
 
         return due.Count > 0;
@@ -498,6 +522,31 @@ internal sealed partial class LinkResourceLoader
             }
 
             return sheet;
+        }
+    }
+
+    private void QueueStyleEvent(Element style, bool failed)
+    {
+        var token = FetchToken;
+        Interlocked.Increment(ref _queuedStyleEvents);
+        if (_document is null || !HtmlPopover.TryQueueElementTask(_document, Dispatch))
+        {
+            Dispatch();
+        }
+
+        void Dispatch()
+        {
+            try
+            {
+                if (!token.IsCancellationRequested)
+                {
+                    _session.DispatchEvent(style, new Event(failed ? "error" : "load") { IsTrusted = true });
+                }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _queuedStyleEvents);
+            }
         }
     }
 
@@ -563,7 +612,17 @@ internal sealed partial class LinkResourceLoader
             // the link, as CSSOM gives it no effect on the importing sheet.
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(FetchToken);
             var sheetFetch = _stylesheets.LoadLinkSheetAsync(sheetUrl, link, cancel.Token);
-            return new Request(link, sheetFetch, () =>
+            // A cached response, including its imports, can already apply to
+            // the new owner. Its event still runs in a later task.
+            if (sheetFetch.IsCompletedSuccessfully && sheetFetch.Result is not null)
+            {
+                Attach();
+                return new Request(link, sheetFetch, static () => true, cancel, DelaysLoad: true);
+            }
+
+            return new Request(link, sheetFetch, Attach, cancel, DelaysLoad: true);
+
+            bool Attach()
             {
                 var loaded = sheetFetch.IsCompletedSuccessfully ? sheetFetch.Result : null;
                 DocumentStyleSheets.SetLinkSheet(link, loaded?.Fetched.Sheet, sheetUrl.ToString(), loaded?.Fetched.CorsSameOrigin ?? true);
@@ -574,7 +633,7 @@ internal sealed partial class LinkResourceLoader
                 }
 
                 return loaded is not null;
-            }, cancel, DelaysLoad: true);
+            }
         }
 
         DocumentStyleSheets.SetLinkSheet(link, null, null, originClean: true);
@@ -782,9 +841,24 @@ internal sealed partial class LinkResourceLoader
 
         _scannedVersion = document.MutationVersion;
         AbortDisconnectedLinks();
-        ScanStyles(document);
-        var rules = CssImportLoader.ImportRules(document.StyleSheets).ToList();
-        CancelDetachedImports([.. document.StyleSheets, .. rules.Select(static r => r.Sheet)]);
+        // A shadow tree has its own styleSheets list, but its imports use
+        // the same fetch client and delay the same window's load.
+        var sheets = new List<CssomStyleSheet>();
+        foreach (var node in document.ShadowIncludingDescendants())
+        {
+            if (node is Element { LocalName: "style" or "link" } owner && owner.Sheet is { } sheet)
+            {
+                if (owner.LocalName == "style")
+                {
+                    ObserveSheet(owner, sheet);
+                }
+
+                sheets.Add(sheet);
+            }
+        }
+
+        var rules = CssImportLoader.ImportRules(sheets).ToList();
+        CancelDetachedImports([.. sheets, .. rules.Select(static r => r.Sheet)]);
         foreach (var (sheet, rule) in rules)
         {
             if (rule.StyleSheet is not null || _requestedImports.TryGetValue(rule, out _) || Chain(sheet) is not { } chain)

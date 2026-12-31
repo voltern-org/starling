@@ -24,6 +24,7 @@ else
 fi
 exe="$out/Starling.GooBrowser"
 stamp="$out/.built"
+metal="$root/artifacts/goo-metal/source/Goo/bin/Release/net11.0/Goo.dll"
 # Outside $out, which a build deletes. Both modes share one lock because they
 # share the project's obj folder.
 lock="$root/artifacts/goo-browser.lock"
@@ -60,6 +61,11 @@ release_lock() {
 # Any build input newer than the last successful build makes it stale.
 stale() {
     [[ -x "$exe" && -f "$stamp" ]] || return 0
+    if [[ "$OSTYPE" == darwin* && -f "$metal" ]]; then
+        [[ -f "$out/.local-metal" && ! "$metal" -nt "$stamp" ]] || return 0
+    elif [[ -f "$out/.local-metal" ]]; then
+        return 0
+    fi
     local changed dirs=() dir
     for dir in "$root/samples/GooBrowser" "$root/samples/BrowserInput" "$root/src"; do
         [[ -d "$dir" ]] && dirs+=("$dir")
@@ -87,6 +93,9 @@ if stale; then
     else
         echo "Building the Goo browser sample..."
         dotnet build "$project" -c Release -o "$out"
+    fi
+    if [[ "$OSTYPE" == darwin* && -f "$metal" ]]; then
+        touch "$out/.local-metal"
     fi
     mv "$started" "$stamp"
 fi

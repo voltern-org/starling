@@ -16,6 +16,7 @@ public sealed class FrameContext
         Frame = frame ?? throw new ArgumentNullException(nameof(frame));
         TargetName = frame.GetAttribute("name") ?? "";
         Document = BuildBlankDocument();
+        Document.Mode = QuirksMode.Quirks;
         Document.IsInitialAboutBlank = true;
         Document.ApplySandboxingFlags(sandboxingFlags);
         Document.InitializeVisibilityState(frame.OwnerDocument?.VisibilityState ?? DocumentVisibilityState.Visible);
@@ -95,6 +96,11 @@ public sealed class FrameContext
         else if (pending.Current != url)
         {
             pending.Redirect(url, pending.CurrentEntry.Request);
+        }
+
+        if (ShowsInitialDocument)
+        {
+            pending.OmitInitialDocument();
         }
 
         History = pending;

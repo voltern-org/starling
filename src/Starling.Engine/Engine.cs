@@ -2172,6 +2172,7 @@ public sealed partial class StarlingEngine
             DocumentReferrers.MetaAttributeChanged(element, name);
             links.OnAttributeChanged(element, name);
         };
+        document.StyleBlockUpdated = links.OnStyleBlockUpdated;
         return session;
     }
 
@@ -2558,6 +2559,7 @@ public sealed partial class StarlingEngine
     {
         s.Document.NodeConnected = null;
         s.Document.ResourceAttributeChanged = null;
+        s.Document.StyleBlockUpdated = null;
         s.Images.Detach();
         s.Links.Stop();
         // Disposing the session detaches the src-set hook so the document is

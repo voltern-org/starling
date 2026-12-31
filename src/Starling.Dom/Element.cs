@@ -761,6 +761,13 @@ public class Element : Node
         {
             // Notify mutation observers (DOM §4.3) with the pre-change value.
             d.AttributeMutated?.Invoke(this, attribute.LocalName, attribute.Namespace, oldValue);
+            // HTML §4.6.7.2: the link is explicitly enabled before a cached
+            // sheet can join the document's style sheet sets.
+            if (attrName == "disabled" && LocalName == "link" && !ReferenceEquals(attribute.OwnerElement, this))
+            {
+                HtmlLinkElements.MarkExplicitlyEnabled(this);
+            }
+
             // An unchanged href or rel does not create another external link.
             if (changed || LocalName != "link" || attrName is not ("href" or "rel"))
             {
@@ -779,11 +786,6 @@ public class Element : Node
                 d.NotifyStyleSheetsChanged();
             }
 
-            // HTML §4.6.7.2: removing the disabled attribute makes a link explicitly enabled.
-            if (attrName == "disabled" && LocalName == "link" && !ReferenceEquals(attribute.OwnerElement, this))
-            {
-                HtmlLinkElements.MarkExplicitlyEnabled(this);
-            }
             if (IsEventHandlerAttributeName(attribute))
             {
                 d.NoteEventHandlerAttribute(this, attribute.LocalName);

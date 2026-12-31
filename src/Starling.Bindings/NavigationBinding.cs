@@ -933,13 +933,28 @@ internal sealed partial class NavigationContext(JsRealm realm, Document document
         UrlAndHistoryUpdate(url, classicState, type);
     }
 
-    /// <summary>HTML document open steps, step 13. The entry document is this
-    /// document, as the runtime keeps no entry realm, so the new URL is the
-    /// current URL with its fragment.</summary>
+    public void ValidateOpenOrigin()
+    {
+        if (JsVm.EntryRealm is { } entry && !ReferenceEquals(Realm, entry)
+            && (!WindowBinding.IsWindowRealm(entry) || WindowProxies.OriginOf(entry) != OwnOrigin))
+        {
+            throw DomException.Create("SecurityError", "The entry document has a different origin.");
+        }
+    }
+
+    // HTML document open steps, step 13. A synchronous call into a frame
+    // retains the outer script's entry settings. Each task starts afresh.
     public void UpdateUrlAndHistoryForOpen()
     {
-        Document.IsInitialAboutBlank = false;
-        UrlAndHistoryUpdate(History.Reload(), null, NavigationType.Replace);
+        if (!Navigation.IsFullyActive)
+        {
+            return;
+        }
+
+        var entry = JsVm.EntryRealm is { } realm && WindowBinding.IsWindowRealm(realm)
+            ? WindowBinding.AssociatedDocument(realm) : Document;
+        var url = ReferenceEquals(entry, Document) ? History.Reload() : (entry.Url with { Fragment = null }).ToString();
+        UrlAndHistoryUpdate(url, null, NavigationType.Replace);
     }
 
     /// <summary>Traverse the history by <paramref name="delta"/>. Returns false when the target entry
@@ -1374,7 +1389,15 @@ internal sealed partial class NavigationContext(JsRealm realm, Document document
 
         if (runScript)
         {
-            var error = new ErrorEventHost("navigateerror", default) { Message = ErrorMessage(reason), Error = reason };
+            var (source, line, column) = JsVm.CurrentLocation ?? ("", 0, 0);
+            var error = new ErrorEventHost("navigateerror", default)
+            {
+                Message = ErrorMessage(reason),
+                Error = reason,
+                Filename = source.StartsWith('<') ? DocumentAddress.For(Document)?.InitialUrl ?? "" : source,
+                Lineno = (uint)Math.Max(0, line),
+                Colno = (uint)Math.Max(0, column),
+            };
             ErrorReporting.TrackErrorEvent(Realm, error);
             Fire(Navigation, error);
         }
@@ -1591,6 +1614,11 @@ internal sealed partial class NavigationContext(JsRealm realm, Document document
         }
 
         CancelDocumentRequest();
+        if (IFrameBinding.HasPendingNavigation(Document))
+        {
+            IFrameBinding.StopLoading(Document);
+        }
+
         _requestedDocument = request;
         host(request);
         return NavigationOutcome.Handled;

@@ -531,6 +531,9 @@ Source: <https://github.com/obselate/goo>
 License: MIT. The package's `THIRD-PARTY-NOTICES.md` lists the licenses of its
 native libraries.
 
+The optional [macOS resize patch](samples/GooBrowser/metal-live-resize.patch)
+includes the Goo license and changes Metal presentation during live resize.
+
 ## Open Sans
 
 Path: `src/Starling.Paint/Resources/Fonts/OpenSans-Regular.ttf`

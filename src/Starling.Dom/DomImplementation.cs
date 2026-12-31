@@ -43,7 +43,9 @@ public sealed class DomImplementation(Document owner)
     public Document CreateHTMLDocument(string? title)
     {
         var document = Document.CreateHtmlDocument(title);
-        document.SerializeInputColor = owner.OutsideTemplates().SerializeInputColor;
+        var context = owner.OutsideTemplates();
+        document.SerializeInputColor = context.SerializeInputColor;
+        document.InactiveStyleUpdate = context.StyleBlockUpdated is { } update ? new(update) : context.InactiveStyleUpdate;
         return document;
     }
 
