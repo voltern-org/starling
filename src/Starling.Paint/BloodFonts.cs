@@ -27,7 +27,8 @@ internal static partial class BloodFonts
     [LibraryImport(Library, EntryPoint = "font_shape_face")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     private static partial int ShapeText(ulong handle, ReadOnlySpan<byte> data, nuint dataLength, ReadOnlySpan<uint> axes,
-        nuint axisWords, uint script, uint flags, ReadOnlySpan<uint> text, nuint length, Span<int> slots, nuint capacity);
+        nuint axisWords, ReadOnlySpan<uint> features, nuint featureWords, ReadOnlySpan<byte> language, nuint languageLength,
+        uint script, uint flags, ReadOnlySpan<uint> text, nuint length, Span<int> slots, nuint capacity);
 
     [LibraryImport(Library, EntryPoint = "font_outline")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
@@ -133,7 +134,10 @@ internal static partial class BloodFonts
             }
 
             var axes = Axes(font);
-            return ShapeText(face.Handle, face.Data, (nuint)face.Data.Length, axes, (nuint)axes.Length, script, flags,
+            var features = font.FeatureSettings;
+            var language = font.LanguageBytes;
+            return ShapeText(face.Handle, face.Data, (nuint)face.Data.Length, axes, (nuint)axes.Length,
+                features, (nuint)features.Length, language, (nuint)language.Length, script, flags,
                 text, (nuint)text.Length, slots, (nuint)slots.Length);
         }
         finally

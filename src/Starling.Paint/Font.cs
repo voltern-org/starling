@@ -5,31 +5,59 @@ using Starling.Css.FontFace;
 
 namespace Starling.Paint;
 
-internal sealed class Font(FontFaceHandle face, float size, Func<int, Font?> fallback, List<FontFaceHandle>? earlier)
+internal sealed class Font
 {
-    public byte[] Data { get; } = face.Data ?? throw new InvalidOperationException("Font not loaded.");
-    public float Size { get; } = size;
+    private readonly Func<int, Font?> _fallback;
+    private readonly List<FontFaceHandle>? _earlier;
+
+    internal Font(FontFaceHandle face, float size, Func<int, Font?> fallback, List<FontFaceHandle>? earlier)
+    {
+        Face = face;
+        Size = size;
+        _fallback = fallback;
+        _earlier = earlier;
+        Data = face.Data ?? throw new InvalidOperationException("Font not loaded.");
+    }
+
+    public FontFaceHandle Face { get; }
+
+    public byte[] Data { get; }
+    public float Size { get; }
     public FontFaceMetrics? DescriptorMetrics { get; init; }
     public required bool SyntheticBold { get; init; }
     public required bool SyntheticItalic { get; init; }
     public required (uint Tag, float Value)[] Variations { get; init; }
-    public SfntMetrics FontMetrics => face.Source.Metrics;
+    public uint[] FeatureSettings { get; init; } = [];
+    public string LanguageName { get; init; } = "";
+    public byte[] LanguageBytes { get; init; } = [];
+    public SfntMetrics FontMetrics => Face.Source.Metrics;
 
     public Font Fallback(int codePoint)
     {
-        if (earlier is not null)
+        if (_earlier is not null)
         {
-            foreach (var candidate in earlier)
+            foreach (var candidate in _earlier)
             {
                 if (candidate.HasGlyph(codePoint))
                 {
-                    return fallback(codePoint) ?? this;
+                    return _fallback(codePoint) ?? this;
                 }
             }
         }
 
-        return face.HasGlyph(codePoint) ? this : fallback(codePoint) ?? this;
+        return Face.HasGlyph(codePoint) ? this : _fallback(codePoint) ?? this;
     }
+
+    internal Font WithSize(float size) => new(Face, size, _fallback, _earlier)
+    {
+        DescriptorMetrics = DescriptorMetrics,
+        SyntheticBold = SyntheticBold,
+        SyntheticItalic = SyntheticItalic,
+        Variations = Variations,
+        FeatureSettings = FeatureSettings,
+        LanguageName = LanguageName,
+        LanguageBytes = LanguageBytes,
+    };
 }
 
 internal sealed class SfntMetrics

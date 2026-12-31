@@ -183,6 +183,36 @@ internal static class SfntFaces
 
     private readonly record struct TableRecord(uint Tag, long Offset, int Length);
 
+    internal static byte[]? ReadTable(Stream font, uint tag)
+    {
+        if (!font.CanSeek)
+        {
+            return null;
+        }
+
+        var directory = font.Position;
+        if (TableRecords(font, directory) is not { } records)
+        {
+            return null;
+        }
+
+        foreach (var record in records)
+        {
+            if (record.Tag == tag)
+            {
+                return ReadAt(font, record.Offset, record.Length);
+            }
+        }
+
+        return null;
+    }
+
+    internal static byte[]? ReadTable(byte[] font, uint tag)
+    {
+        using var stream = new MemoryStream(font, writable: false);
+        return ReadTable(stream, tag);
+    }
+
     // Reuse the SFNT writer for a private shaping face. Read all table
     // offsets from the validated original and recalculate both checksums.
     internal static byte[]? WithTable(Stream font, uint tag, ReadOnlyMemory<byte> replacement)

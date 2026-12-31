@@ -130,6 +130,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
     public ShapedRun Shape(string text, double fontSize, FontSpec spec)
     {
         ArgumentNullException.ThrowIfNull(text);
+        fontSize *= spec.SizeScale;
         if (text.Length == 0 || fontSize <= 0)
         {
             return new GlyphShapedRun(Array.Empty<ShapedGlyph>(), 0d);
@@ -159,7 +160,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
         var segments = new List<Segment>();
         var scalars = ArrayPool<uint>.Shared.Rent(text.Length);
         var slots = ArrayPool<int>.Shared.Rent(checked(5 * text.Length));
-        var pen = 0f;
+        var pen = 0d;
         var inSourceOrder = true;
         try
         {
@@ -223,19 +224,19 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
                     {
                         var slot = slots.AsSpan(i * 5, 5);
                         var cp = input[slot[1]];
-                        var x = pen + slot[3] * scale;
+                        var x = pen + (slot[3] * scale);
                         inSourceOrder &= run.Start + segment.Start + slot[1] == glyphs.Count && cp <= char.MaxValue;
                         if (!Rune.IsWhiteSpace(new Rune(cp)))
                         {
-                            paint.Add(new(glyphs.Count, (ushort)slot[0], index, x, -slot[4] * scale));
+                            paint.Add(new(glyphs.Count, (ushort)slot[0], index, (float)x, (float)(-slot[4] * scale)));
                         }
 
-                        origins.Add(x);
-                        glyphs.Add(new(cp, pen, 0));
+                        origins.Add((float)x);
+                        glyphs.Add(new(cp, (float)pen, 0));
                         pen += slot[2] * scale;
                         if (i + 1 == count || slots[(i + 1) * 5 + 1] != slot[1])
                         {
-                            pen += tracking + (cp is 32 or 160 ? (float)wordSpacing : 0);
+                            pen += tracking + (cp is 32 or 160 ? wordSpacing : 0);
                         }
                     }
                 }
@@ -307,16 +308,21 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             return (0, 0, 0);
         }
 
-        var font = GetFont((float)fontSize, spec);
+        return FontUnitMetrics(GetFont((float)fontSize, spec));
+    }
+
+    internal static (double Cap, double IcWidth, double IcHeight) FontUnitMetrics(Font font)
+    {
         var capBounds = BloodFonts.Paths(ShapeRun("H", font, false, 0), Vector2.Zero).Bounds;
-        var cap = capBounds.Height > 0 ? Math.Ceiling(-capBounds.Top) : fontSize * 0.7;
+        var cap = capBounds.Height > 0 ? Math.Ceiling(-capBounds.Top) : font.Size * 0.7;
         var water = ShapeRun("\u6c34", font, false, 0);
-        var width = water.Advance > 0 ? water.Advance : fontSize;
-        return (cap, width, fontSize);
+        var width = water.Advance > 0 ? water.Advance : font.Size;
+        return (cap, width, font.Size);
     }
 
     public double NormalLineHeight(double fontSize, FontSpec spec)
     {
+        fontSize *= spec.SizeScale;
         if (fontSize <= 0)
         {
             return 0;
@@ -329,6 +335,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
     public double Baseline(double fontSize, FontSpec spec)
     {
+        fontSize *= spec.SizeScale;
         if (fontSize <= 0)
         {
             return 0;
@@ -342,6 +349,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
     public double Baseline(double fontSize, FontSpec spec, double lineHeight)
     {
+        fontSize *= spec.SizeScale;
         if (fontSize <= 0)
         {
             return Math.Floor(lineHeight / 2);
@@ -354,6 +362,12 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
     public CharWidths? CharWidths(double fontSize, FontSpec spec)
     {
+        fontSize *= spec.SizeScale;
+        if (fontSize <= 0)
+        {
+            return null;
+        }
+
         var metrics = GetFont((float)fontSize, spec).FontMetrics;
         if (metrics.AverageCharWidth <= 0)
         {
@@ -366,6 +380,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
     public double XHeight(double fontSize, FontSpec spec)
     {
+        fontSize *= spec.SizeScale;
         if (fontSize <= 0)
         {
             return 0;
@@ -373,7 +388,11 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
         // Chrome uses the OS/2 sxHeight, or for a font without one the height
         // of its 'x' glyph rounded out to whole pixels.
-        var font = GetFont((float)fontSize, spec);
+        return XHeight(GetFont((float)fontSize, spec));
+    }
+
+    internal static double XHeight(Font font)
+    {
         var fm = font.FontMetrics;
         if (fm.XHeight > 0)
         {
@@ -381,14 +400,14 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
         }
 
         var bounds = BloodFonts.Paths(ShapeRun("x", font, false, 0), Vector2.Zero).Bounds;
-        return bounds.Height > 0 ? Math.Ceiling(-bounds.Top) : fontSize * 0.5;
+        return bounds.Height > 0 ? Math.Ceiling(-bounds.Top) : font.Size * 0.5;
     }
 
     // Descender is signed (negative below baseline in OpenType) — abs it so
     // it composes additively with ascender. Each metric is rounded to whole
     // pixels on its own, as Chrome does, so a normal line box and its
     // baseline land on the same pixels as Chrome's.
-    private static (double Ascent, double Descent, double Leading) ScaledMetrics(Font font)
+    internal static (double Ascent, double Descent, double Leading) ScaledMetrics(Font font)
     {
         var fm = font.FontMetrics;
         var h = fm.HorizontalMetrics;
