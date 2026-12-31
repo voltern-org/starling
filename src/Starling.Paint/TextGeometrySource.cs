@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using SixLabors.Fonts;
-using SixLabors.ImageSharp.Drawing.Text;
 using Starling.Layout;
-using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
 
 namespace Starling.Paint;
 
 public static class TextGeometrySource
 {
-    // Share the mask backend's face classification without allocating glyph masks.
-    private static readonly GlyphRasterCache s_faceChecks = new(budgetBytes: 0);
-
     // Keep neither the document's font selector nor layout's prepared runs alive.
     private static readonly ConditionalWeakTable<object, object> s_identities = new();
     private readonly record struct RunKey(object Source, string Text, float Size, bool DisableKerning, double Spacing);
@@ -33,7 +27,6 @@ public static class TextGeometrySource
     /// Returns nonzero-fill contours in CSS pixels before display-list transforms.
     /// Runs without ink have no contours. A null registry selects installed fonts only.
     /// </summary>
-    /// <exception cref="NotSupportedException">A face uses color or bitmap glyphs.</exception>
     public static ClipShape.Polygon GetOutline(DrawText text, FontFaceRegistry? webFonts)
     {
         var glyphs = GetGlyphs(text, webFonts);
@@ -58,7 +51,6 @@ public static class TextGeometrySource
     }
 
     /// <summary>Returns only glyphs with ink. A null registry selects installed fonts only.</summary>
-    /// <exception cref="NotSupportedException">A face uses color or bitmap glyphs.</exception>
     public static ReadOnlySpan<PositionedGlyph> GetGlyphs(DrawText text, FontFaceRegistry? webFonts)
     {
         ArgumentNullException.ThrowIfNull(text);
@@ -91,15 +83,9 @@ public static class TextGeometrySource
         }
 
         var run = prepared ?? ImageSharpTextMeasurer.ShapeRun(text.Text, font, key.DisableKerning, key.Spacing);
-        if (run.PaintGlyphs.Length != 0)
+        if (ColorGlyphs.HasLayers(run))
         {
-            foreach (var face in run.Faces)
-            {
-                if (s_faceChecks.IsColored(face))
-                {
-                    throw new NotSupportedException("Solid text outlines cannot represent color or bitmap glyphs.");
-                }
-            }
+            throw new NotSupportedException("Solid text outlines cannot represent color layers.");
         }
 
         var glyphs = new List<PositionedGlyph>(run.PaintGlyphs.Length);
@@ -149,8 +135,7 @@ public static class TextGeometrySource
 
         var contours = new List<IReadOnlyList<(double X, double Y)>>();
         var count = 0;
-        var options = new GlyphOptions { Font = font, TextBaseline = TextBaseline.Alphabetic };
-        foreach (var path in TextBuilder.GeneratePaths([glyphId], [Vector2.Zero], options))
+        foreach (var path in BloodFonts.Paths(font, glyphId, Vector2.Zero))
         {
             foreach (var figure in path.Flatten())
             {

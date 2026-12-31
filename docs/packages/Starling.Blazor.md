@@ -1,6 +1,6 @@
 # Embed Starling in Blazor
 
-`StarlingView` renders trusted HTML and forwards clicks to the page. Use .NET 11 with Interactive Server or standalone Blazor WebAssembly.
+`StarlingView` renders trusted HTML and forwards clicks to the page. Use .NET 11 with Interactive Server and the [native font library](https://github.com/voltern-org/starling/blob/main/docs/packages/Starling.Engine.md). Standalone Blazor WebAssembly cannot load this library to render text.
 
 **Only pass HTML you trust.** In Interactive Server, scripts and resource requests run with the server's network access. A data URL does not isolate untrusted input.
 
@@ -14,7 +14,7 @@ Serve the component's static assets and allow same-origin module workers. Keep t
 
 ## Add a view
 
-Configure the [Six Labors preview feed](https://github.com/voltern-org/starling/blob/main/nuget.config) for `SixLabors.Fonts`. Install `Starling.Blazor` in the project that renders the component. It brings in `Starling.Engine`.
+Install `Starling.Blazor` in the project that renders the component. It brings in `Starling.Engine`.
 
 In an interactive page, add:
 

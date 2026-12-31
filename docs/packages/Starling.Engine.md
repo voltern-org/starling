@@ -4,7 +4,7 @@ Embed a live web page in your app. Open a link, fill out a form, read the result
 
 The package is a preview. It targets .NET 11 and is not a sandbox for hostile content.
 
-The package depends on a `SixLabors.Fonts` preview that only the Six Labors feed has. Add that feed with the source and package mapping in [Starling’s NuGet configuration](https://github.com/voltern-org/starling/blob/main/nuget.config).
+Text requires the native `starling_fonts` library. The release package includes it for Linux x64 and arm64, macOS arm64 and Windows x64. NuGet also supplies it to apps that reference `Starling.Blazor` or `Starling.Mcp.Browser`. On other platforms, [supply the matching library](https://github.com/voltern-org/starling/blob/main/docs/development.md#build-the-font-library) beside the app.
 
 ```csharp
 using Starling.Engine;

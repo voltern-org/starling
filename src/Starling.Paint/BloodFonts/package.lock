@@ -1,0 +1,32 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "brotli"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:34e30df77accd39de278609f30181eeae12ff323e1950d86f8089570b24ef1a6"
+      path: "pkg/brotli"
+    }
+    LockedDep {
+      name: "verify"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:aba798d9b2015ce8b0b00bd7c4b261c4eb4dce4e5ebe5681493b44d6226e4b0a"
+      path: "pkg/verify"
+      test_only: true
+    }
+    LockedDep {
+      name: "woff"
+      url: "https://github.com/adonm/blood-woff.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.2"
+      commit: "0f4c93d0d274ec03a1943d55e62f4fc19e95e441"
+      hash: "blake3:b7331e288b8aad81af96e64081dbb186148cc8b1e29d317a958b85e27e2813b9"
+      deps: ["brotli"]
+    }
+  ]
+}

@@ -1,7 +1,15 @@
 <Project>
+  <PropertyGroup>
+    <_FontRid>$(RuntimeIdentifier)</_FontRid>
+    <_FontRid Condition="'$(_FontRid)' == '' or '$(_FontRid)' == 'any'">$(NETCoreSdkRuntimeIdentifier)</_FontRid>
+    <_FontLibrary>$(StarlingFontLibrary)</_FontLibrary>
+    <_FontName>libstarling_fonts.so</_FontName>
+    <_FontName Condition="'$(_FontRid)' == 'osx-arm64'">libstarling_fonts.dylib</_FontName>
+    <_FontLibrary Condition="'$(_FontLibrary)' == ''">$(MSBuildThisFileDirectory)obj/$(Configuration)/BloodFonts/$(_FontRid)/$(_FontName)</_FontLibrary>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="SixLabors.ImageSharp" />
-    <PackageReference Include="SixLabors.Fonts" />
     <PackageReference Include="SixLabors.ImageSharp.Drawing" />
+    <PackageReference Include="Unicode.Bidi" />
   </ItemGroup>
 </Project>

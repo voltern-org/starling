@@ -1,0 +1,247 @@
+diff --git a/font/cff.blood b/font/cff.blood
+index 2cf3862..4859fbb 100644
+--- a/font/cff.blood
++++ b/font/cff.blood
+@@ -1,7 +1,4 @@
+-/// Ink boxes of PostScript outlines, from the `CFF ` and `CFF2` tables.
+-///
+-/// A glyph is a small program for a stack machine that draws lines and curves. This runs it only far
+-/// enough to bound the points it draws, control points included.
++/// PostScript outlines and ink boxes from the `CFF ` and `CFF2` tables.
+ namespace font
+ 
+ pub struct Cff {
+@@ -173,6 +170,8 @@ struct Machine {
+     x: f64
+     y: f64
+     box: Bounds
++    collect: bool
++    points: Vec<Point>
+     /// Whether the current contour has drawn anything yet.
+     drawing: bool
+     stems: u64
+@@ -187,9 +186,19 @@ struct Machine {
+ }
+ 
+ /// The box around everything glyph `g` draws, or `None` when the font has no such glyph.
+-fn Cff.bounds(c: Cff, g: u32) -> Option<Bounds> { c.draw(g, false) }
++fn Cff.bounds(c: Cff, g: u32) -> Option<Bounds> {
++    let points: Vec<Point> = []
++    c.draw(g, false, false, mut points)
++}
++
++/// Points in font units. Each cubic has two off-curve controls before its endpoint.
++pub fn Font.cubic_outline(f: Font, glyph: u32) -> Option<Vec<Point>> {
++    let points: Vec<Point> = []
++    if f.cff.draw(glyph, false, true, mut points) is .None { return .None }
++    .Some(move points)
++}
+ 
+-fn Cff.draw(c: Cff, g: u32, part: bool) -> Option<Bounds> {
++fn Cff.draw(c: Cff, g: u32, part: bool, collect: bool, mut points: Vec<Point>) -> Option<Bounds> {
+     let d = c.d
+     if g.to_u64() >= c.charstrings.count { return .None }
+     let (size, at) = if c.dicts.count > 0 { operands(c.dicts.item(d, c.dict_of(g)), 18) } else { c.private }
+@@ -200,6 +209,8 @@ fn Cff.draw(c: Cff, g: u32, part: bool) -> Option<Bounds> {
+         x: 0.0
+         y: 0.0
+         box: Bounds.empty()
++        collect
++        points: []
+         drawing: false
+         stems: 0
+         operators: 0
+@@ -209,34 +220,49 @@ fn Cff.draw(c: Cff, g: u32, part: bool) -> Option<Bounds> {
+         outer: operands(private, 22).1
+         part
+     }
+-    if c.run(mut m, c.charstrings.item(d, g.to_u64())) && (m.done || c.second) { .Some(m.box) } else { .None }
++    // The base and accent share the glyph's point budget.
++    std.mem.swap(mut points, mut m.points)
++    if !c.run(mut m, c.charstrings.item(d, g.to_u64())) || !(m.done || c.second) { return .None }
++    m.close()
++    std.mem.swap(mut points, mut m.points)
++    .Some(m.box)
++}
++
++fn Machine.close(mut m: Machine) {
++    if m.collect && m.drawing { m.points[m.points.len() - 1].last = true }
++    m.drawing = false
+ }
+ 
+ fn Machine.move_by(mut m: Machine, dx: f64, dy: f64) {
++    m.close()
+     m.x += dx
+     m.y += dy
+-    m.drawing = false
+ }
+ 
+ fn Machine.start(mut m: Machine) {
+-    if !m.drawing { m.box.add(m.x, m.y) }
++    if !m.drawing { m.point(0.0, 0.0, true) }
+     m.drawing = true
+ }
+ 
+-fn Machine.line(mut m: Machine, dx: f64, dy: f64) {
+-    m.start()
++fn Machine.point(mut m: Machine, dx: f64, dy: f64, on_curve: bool) {
+     m.x += dx
+     m.y += dy
+     m.box.add(m.x, m.y)
++    if m.collect {
++        m.points.push(Point { x: m.x.to_f32(), y: m.y.to_f32(), on_curve, last: false })
++    }
++}
++
++fn Machine.line(mut m: Machine, dx: f64, dy: f64) {
++    m.start()
++    m.point(dx, dy, true)
+ }
+ 
+ fn Machine.curve(mut m: Machine, a: (f64, f64), b: (f64, f64), c: (f64, f64)) {
+     m.start()
+-    for step in [a, b, c] {
+-        m.x += step.0
+-        m.y += step.1
+-        m.box.add(m.x, m.y)
+-    }
++    m.point(a.0, a.1, false)
++    m.point(b.0, b.1, false)
++    m.point(c.0, c.1, true)
+ }
+ 
+ /// The curve whose six operands start at `i`.
+@@ -360,6 +386,8 @@ fn Cff.run(c: Cff, mut m: Machine, code: [u8]) -> bool {
+             }
+             _ => {}
+         }
++        // One drawing operator can emit at most STACK_SIZE points plus a contour start.
++        if m.points.len() > MAX_POINTS { return false }
+         m.stack.clear()
+     }
+     // `CFF2` programs end where their bytes do. `CFF ` ones must say so.
+@@ -432,8 +460,14 @@ fn Cff.accented(c: Cff, mut m: Machine) -> bool {
+     let base = c.standard_glyph(m.stack[n - 2])
+     let accent = c.standard_glyph(m.stack[n - 1])
+     if m.part || base == 0 || accent == 0 { return false }
+-    let .Some(b) = c.draw(base, true) else { return false }
+-    let .Some(a) = c.draw(accent, true) else { return false }
++    m.close()
++    let .Some(b) = c.draw(base, true, m.collect, mut m.points) else { return false }
++    let from = m.points.len()
++    let .Some(a) = c.draw(accent, true, m.collect, mut m.points) else { return false }
++    for i in from..m.points.len() {
++        m.points[i].x += dx.to_f32()
++        m.points[i].y += dy.to_f32()
++    }
+     let whole = m.box
+     whole.merge(b, 0.0, 0.0)
+     whole.merge(a, dx, dy)
+diff --git a/font/outline.blood b/font/outline.blood
+index 5e97426..c3e33b5 100644
+--- a/font/outline.blood
++++ b/font/outline.blood
+@@ -3,11 +3,12 @@
+ namespace font
+ 
+ @derive(Copy)
+-struct Point {
+-    x: f32
+-    y: f32
++pub struct Point {
++    pub x: f32
++    pub y: f32
++    pub on_curve: bool = false
+     /// Whether the point closes its contour.
+-    last: bool
++    pub last: bool
+ }
+ 
+ /// A TrueType glyph carries four extra points after its outline, which variations move like the rest.
+@@ -83,7 +84,7 @@ fn read_simple(d: [u8], contours: u64, mut points: Vec<Point>) -> bool {
+     let x: i32 = 0
+     for flag in flags {
+         x += step(mut c, flag & 2 != 0, flag & 16 != 0)
+-        points.push(Point { x: x.to_f32(), y: 0.0, last: false })
++        points.push(Point { x: x.to_f32(), y: 0.0, last: false, on_curve: flag & 1 != 0 })
+     }
+     let y: i32 = 0
+     for i in 0..count {
+@@ -258,6 +259,12 @@ fn Font.glyph_points(f: Font, glyph: u32, metrics_only: bool) -> Option<Vec<Poin
+     .Some(move t.points)
+ }
+ 
++pub fn Font.outline(f: Font, glyph: u32) -> Option<Vec<Point>> {
++    let .Some(points) = f.glyph_points(glyph, false) else { return .None }
++    points.truncate(points.len() - PHANTOMS)
++    .Some(move points)
++}
++
+ fn Font.phantoms(f: Font, glyph: u32) -> Option<Phantoms> {
+     let .Some(p) = f.glyph_points(glyph, true) else { return .None }
+     let n = p.len() - PHANTOMS
+diff --git a/shape/face.blood b/shape/face.blood
+index 7893e1d..69ae238 100644
+--- a/shape/face.blood
++++ b/shape/face.blood
+@@ -306,10 +306,14 @@ pub struct Face {
+ 
+ /// Opens a font file, or face `index` of a collection.
+ pub fn Face.open(data: [u8], index: u32 = 0) -> Face fails { font.Error } {
++    Face.load(data, index, true)?
++}
++
++fn Face.load(data: [u8], index: u32, parse: bool) -> Face fails { font.Error } {
+     let f = font.Font.open(data, index)?
+-    let gsub = Table.parse(f.gsub, true, f.glyphs)
+-    let gpos = Table.parse(f.gpos, false, f.glyphs)
+-    let classes = Classes.parse(f.gdef[0..(if has_broken_gdef(f) { 0 } else { f.gdef.len() })], f.glyphs)
++    let gsub = Table.parse(f.gsub[0..(if parse { f.gsub.len() } else { 0 })], true, f.glyphs)
++    let gpos = Table.parse(f.gpos[0..(if parse { f.gpos.len() } else { 0 })], false, f.glyphs)
++    let classes = Classes.parse(f.gdef[0..(if !parse || has_broken_gdef(f) { 0 } else { f.gdef.len() })], f.glyphs)
+     let trak = f.table("trak")
+     // Apple tracks modern fonts, which it tells by their `STAT` table.
+     if font.be32(trak, 0) == 0 || font.be32(f.table("STAT"), 0) == 0 { trak = trak[0..0] }
+@@ -322,6 +326,42 @@ pub fn Face.open(data: [u8], index: u32 = 0) -> Face fails { font.Error } {
+     Face { font: f, deltas: font.Store.none(), gsub, gpos, classes, morph, kern, kerx, ankr, feat, ltag, trak, points: 0.0 }
+ }
+ 
++// Face borrows slices. Only owned data may cross the native call boundary.
++pub struct PreparedPlan {
++    bytes: Vec<u8>
++    settings: Vec<font.Setting>
++    plan: Plan
++    gsub: Table
++    gpos: Table
++    classes: Classes
++}
++
++pub fn PreparedPlan.new(data: [u8], settings: [font.Setting], script: u32, flags: u32) -> PreparedPlan fails { font.Error } {
++    let face = Face.open(data)?
++    face.set_variations(settings)
++    let features: Vec<Feature> = []
++    if flags & 2 != 0 { features.push(Feature { tag: font.tag("kern"), value: 0 }) }
++    if flags & 4 != 0 {
++        features.push(Feature { tag: font.tag("liga"), value: 0 })
++        features.push(Feature { tag: font.tag("clig"), value: 0 })
++    }
++    let plan = face.plan(if flags & 1 != 0 { .Rtl } else { .Ltr }, script, "", features)
++    PreparedPlan { bytes: data.to_vec(), settings: settings.to_vec(), plan, gsub: move face.gsub, gpos: move face.gpos, classes: move face.classes }
++}
++
++pub fn PreparedPlan.run(mut p: PreparedPlan, mut b: Buffer) -> bool {
++    let face = Face.load(p.bytes, 0, false) catch { _ => return false }
++    std.mem.swap(mut face.gsub, mut p.gsub)
++    std.mem.swap(mut face.gpos, mut p.gpos)
++    std.mem.swap(mut face.classes, mut p.classes)
++    face.set_variations(p.settings)
++    let ok = face.shape_with(p.plan, mut b)
++    std.mem.swap(mut face.gsub, mut p.gsub)
++    std.mem.swap(mut face.gpos, mut p.gpos)
++    std.mem.swap(mut face.classes, mut p.classes)
++    ok
++}
++
+ /// Sets how many output units an em spans.
+ pub fn Face.set_scale(mut f: Face, x: i32, y: i32) { f.font.set_scale(x, y) }
+ 

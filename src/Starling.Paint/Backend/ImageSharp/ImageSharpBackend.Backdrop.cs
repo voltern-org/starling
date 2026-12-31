@@ -185,7 +185,7 @@ internal sealed partial class ImageSharpBackend
         while (i < end)
         {
             var segmentStart = i;
-            image.Mutate(x => x.Paint(x.GetDrawingOptions(), _textCache, canvas =>
+            image.Mutate(x => x.Paint(canvas =>
             {
                 canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(origin, scale) });
                 foreach (var (item, matrix) in openBrackets)

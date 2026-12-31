@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
-using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
 using SixLabors.ImageSharp.Drawing.Processing;
@@ -164,8 +163,7 @@ internal static partial class SvgRenderer
                             continue;
                         }
 
-                        var options = new TextOptions(run.Options) { Origin = run.Origin };
-                        foreach (var glyph in SixLabors.ImageSharp.Drawing.Text.TextBuilder.GeneratePaths(run.Text, options))
+                        foreach (var glyph in BloodFonts.Paths(run.Shaped, run.Origin))
                         {
                             Paint(content, null, glyph, runStyle, transform);
                         }

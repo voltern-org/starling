@@ -1,0 +1,79 @@
+namespace bridge
+
+fn variations(axes: [u32]) -> Vec<font.Setting> {
+    let settings: Vec<font.Setting> = []
+    for i in 0..axes.len() / 2 {
+        settings.push(font.Setting { tag: axes[i * 2], value: std.f32.from_bits(axes[i * 2 + 1]) })
+    }
+    settings
+}
+
+@export("font_script")
+pub fn font_script(cp: u32) -> u32 {
+    let s = shape.script_of(cp)
+    if s == shape.SCRIPT_COMMON || s == shape.SCRIPT_INHERITED || s == shape.SCRIPT_UNKNOWN { 0 } else { s }
+}
+
+@export("font_glyph")
+pub fn font_glyph(data: [u8], cp: u32) -> i32 {
+    let face = font.Font.open(data) catch { _ => return -1 }
+    if face.glyphs == 0 || face.units_per_em == 0 { return -1 }
+    if !face.has_outlines() && face.table("CFF ").is_empty() && face.table("CFF2").is_empty() { return -1 }
+    let gid = face.glyph(cp)
+    if gid < face.glyphs { gid.to_i32() } else { 0 }
+}
+
+@export("font_prepare")
+pub fn font_prepare(data: [u8], axes: [u32], script: u32, flags: u32) -> u64 {
+    let plan = shape.PreparedPlan.new(data, variations(axes), script, flags) catch { _ => return 0 }
+    match std.hot.try_box_new_shared(move plan) {
+        .Ok(handle) => handle
+        .Err(_) => 0
+    }
+}
+
+@export("font_release")
+pub fn font_release(handle: u64) -> i32 {
+    if std.hot.try_box_drop<shape.PreparedPlan>(handle) { 1 } else { 0 }
+}
+
+@export("font_shape")
+pub fn font_shape(handle: u64, text: [u32], mut slots: [i32]) -> i32 {
+    let b = shape.Buffer.new()
+    for i in 0..text.len() { b.push(text[i], i.to_u32()) }
+    let result = std.hot.try_with_box_mut<shape.PreparedPlan, bool>(handle) { mut p => p.run(mut b) }
+    let .Some(true) = result else { return 0 }
+    if b.info.len() > slots.len() / 5 { return -b.info.len().to_i32() }
+    for i in 0..b.info.len() {
+        slots[i * 5] = b.info[i].code.to_i32()
+        slots[i * 5 + 1] = b.info[i].cluster.to_i32()
+        slots[i * 5 + 2] = b.pos[i].x_advance
+        slots[i * 5 + 3] = b.pos[i].x_offset
+        slots[i * 5 + 4] = b.pos[i].y_offset
+    }
+    b.info.len().to_i32()
+}
+
+@export("font_batch")
+pub fn font_batch(data: [u8], axes: [u32], size: f32, mut slots: [i32], mut alpha: [u8]) -> i32 {
+    let face = font.Font.open(data) catch { _ => return 0 }
+    face.set_variations(variations(axes))
+    font_raster.rasterize_batch(face, size, mut slots, mut alpha)
+}
+
+@export("font_outline")
+pub fn font_outline(data: [u8], axes: [u32], glyph: u32, mut slots: [f32]) -> i32 {
+    let face = font.Font.open(data) catch { _ => return 0 }
+    if glyph >= face.glyphs { return 0 }
+    face.set_variations(variations(axes))
+    let cubic = !face.has_outlines()
+    let .Some(points) = (if cubic { face.cubic_outline(glyph) } else { face.outline(glyph) }) else { return 0 }
+    if points.len() > slots.len() / 3 { return -points.len().to_i32() }
+    for i in 0..points.len() {
+        let p = points[i]
+        slots[i * 3] = p.x
+        slots[i * 3 + 1] = p.y
+        slots[i * 3 + 2] = (if p.on_curve { 1.0 } else { 0.0 }) + (if p.last { 2.0 } else { 0.0 }) + (if cubic { 4.0 } else { 0.0 })
+    }
+    points.len().to_i32()
+}

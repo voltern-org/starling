@@ -2,6 +2,22 @@
 
 Build Starling from source, then render a page to check the result. Use the SDK selected by [global.json](../global.json). [Directory.Build.props](../Directory.Build.props) sets the target to .NET 11.
 
+## Build the font library
+
+Starling needs `starling_fonts` to shape text and draw glyphs. There is no managed fallback. `Unicode.Bidi` orders mixed left-to-right and right-to-left text.
+
+On Linux x64 or arm64 and macOS on Apple silicon, install Git and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). Put `blood` on `PATH`. Use Clang 19 on Linux or Xcode Command Line Tools on macOS. Set `BLOOD_CC` to the compiler path if needed.
+
+`dotnet build` runs the [font build script](../src/Starling.Paint/BloodFonts/build.sh). It fetches pinned revisions of Fibrin and blood-font-raster, applies the local patches and checks `package.lock`. It builds in `src/Starling.Paint/obj` and copies the library beside the app. A fresh build needs network access.
+
+For offline builds, other hosts or cross-compilation, supply a library built from the same sources for the target. Set `StarlingFontLibrary` to its absolute path in the environment or pass it to each build, publish and pack command:
+
+```bash
+dotnet build -p:StarlingFontLibrary=/opt/starling/libstarling_fonts.so
+```
+
+Use `libstarling_fonts.dylib` on macOS and `starling_fonts.dll` on Windows. Keep the file beside the published app. The browser WebAssembly builds have no native font library and cannot render text.
+
 ## Build the public solution
 
 ```bash
@@ -50,7 +66,18 @@ ReadyToRun retains intermediate language (IL) and JIT fallback. Add `-p:PublishR
 
 ## Pack the NuGet packages
 
-The engine package depends on the Six Labors preview of `SixLabors.Fonts` for variable-weight composite glyphs. To restore an engine package built from this checkout in another project, add the `sixlabors` source and its package mapping from [nuget.config](../nuget.config) to that project’s NuGet configuration.
+By default, `Starling.Engine` packs the font library for the build target only. NuGet places native files under `runtimes/<rid>/native`, where `<rid>` is the runtime identifier. The release workflow combines the libraries from all four native builds. `Starling.Blazor` and `Starling.Mcp.Browser` get those files through their `Starling.Engine` dependency. ImageSharp.Drawing still brings in `SixLabors.Fonts` from nuget.org.
+
+To pack all four targets locally, set `StarlingFontAssets` to an absolute directory with these files:
+
+```text
+linux-arm64/libstarling_fonts.so
+linux-x64/libstarling_fonts.so
+osx-arm64/libstarling_fonts.dylib
+win-x64/starling_fonts.dll
+```
+
+Set `StarlingFontLibrary` to the file for the build host. Pack `Starling.Engine` first. For `Starling.any`, add `-p:RestoreAdditionalProjectSources="$PWD/artifacts/packages"` to the command below. The tool takes only native assets from that engine package. Use a fresh version so NuGet does not reuse a cached package.
 
 The packages share the version in [Directory.Build.props](../Directory.Build.props).
 
@@ -60,7 +87,7 @@ The packages share the version in [Directory.Build.props](../Directory.Build.pro
 | `Starling.Blazor` | [Starling.Blazor](../src/Starling.Blazor/Starling.Blazor.csproj) | [Blazor Server and WebAssembly component](packages/Starling.Blazor.md). Depends on `Starling.Engine`. |
 | `Starling` | [Starling.Headless](../src/Starling.Headless/Starling.Headless.csproj) | The `starling` .NET tool. It is a pointer package that names one package per platform. |
 | `Starling.linux-x64`, `Starling.linux-arm64`, `Starling.osx-arm64`, `Starling.win-x64` | Starling.Headless | The native `starling` executable for one platform. |
-| `Starling.any` | Starling.Headless | The framework-dependent tool for every other platform. It needs the .NET 11 runtime. |
+| `Starling.any` | Starling.Headless | The framework-dependent tool. It needs .NET 11 and a matching font library outside the four release targets. |
 
 ```bash
 dotnet pack src/Starling.Package -c Release -o artifacts/packages

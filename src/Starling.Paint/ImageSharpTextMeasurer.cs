@@ -1,41 +1,17 @@
-using System.Buffers.Binary;
-using System.Collections.Concurrent;
+using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
-using System.Runtime.CompilerServices;
-using SixLabors.Fonts;
-using SixLabors.Fonts.Tables.AdvancedTypographic;
+using System.Text;
 using Starling.Layout.Text;
 using ShapedGlyph = Starling.Layout.Text.ShapedGlyph;
 
 namespace Starling.Paint;
 
-/// <summary>
-/// <see cref="ITextMeasurer"/> backed by SixLabors.Fonts: real shaped glyph
-/// advances and sized font metrics via <see cref="TextMeasurer"/>. Used by the
-/// ImageSharp paint backend.
-/// <para>
-/// Typefaces are loaded from the same embedded TTF/OTF resources
-/// <see cref="FontResolver"/> uses (bundled OpenSans plus anything else
-/// stamped into <c>Resources/Fonts/</c>). SixLabors.Fonts owns no native
-/// resources, so disposal is bookkeeping only — but we still flag and guard
-/// re-entry so misuse trips loudly instead of returning stale measurements.
-/// </para>
-/// </summary>
+/// <summary>Shares Fibrin's glyph positions between layout and paint.</summary>
 public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, IDisposable
 {
     private readonly FontResolver _fonts;
     private readonly FontSelector _selector;
-    // SixLabors.Fonts applies kerning and contextual shaping within the text
-    // passed to one Shape call; separate Starling layout runs are shaped
-    // independently, so no adjustment can cross those boundaries. With the font
-    // collection and text options fixed for this measurer, the same
-    // (text, size, spec) produces the same origin-relative glyph advances.
-    // Layout and paint treat the cached run as read-only, so the same instance
-    // can back many TextFragments. Article-class pages repeat common tokens
-    // ("the", " ", ",", digits) hundreds of times; without the cache, those
-    // repeated runs and fallback per-word shapes would re-enter SixLabors.Fonts
-    // each time.
     private readonly ShapeCache _shapeCache = new();
     private bool _disposed;
 
@@ -170,131 +146,113 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
         return shaped;
     }
 
-    /// <summary>
-    /// Lays out <paramref name="text"/> in <paramref name="font"/> once and keeps both the layout pen positions
-    /// and the glyph ids and origins paint draws, so glyph-mask paint never lays the text out again. The run
-    /// does not keep the SixLabors text block, which costs several times the glyph data.
-    /// </summary>
-    internal static ImageSharpShapedRun ShapeRun(string text, Font font, bool disableKerning, double letterSpacing)
+    private readonly record struct Segment(Font Font, uint Script, int Start, int End);
+
+    internal static ImageSharpShapedRun ShapeRun(string text, Font font, bool disableKerning, double letterSpacing,
+        bool? rtl = null, double wordSpacing = 0)
     {
-        var options = ImageSharpFontLookup.BaselineTextOptions(font, disableKerning);
-        options.Tracking += (float)(letterSpacing / font.Size);
-        var textBlock = new TextBlock(text, options);
-        var measured = textBlock.Measure(-1);
-        var metrics = measured.GetGlyphMetrics().Span;
-
-        var glyphs = new ShapedGlyph[metrics.Length];
-        var inkCount = 0;
-        foreach (ref readonly var metric in metrics)
-        {
-            if (metric.Bounds.Width > 0 && metric.Bounds.Height > 0)
-            {
-                inkCount++;
-            }
-        }
-
-        var paintGlyphs = inkCount == 0 ? [] : new PaintGlyph[inkCount];
-        var next = 0;
-        List<Font>? faces = null;
-        var origins = new float[metrics.Length];
+        var glyphs = new List<ShapedGlyph>(text.Length);
+        var origins = new List<float>(text.Length);
+        var paint = new List<PaintGlyph>(text.Length);
+        List<Font> faces = [font];
+        var segments = new List<Segment>();
+        var scalars = ArrayPool<uint>.Shared.Rent(text.Length);
+        var slots = ArrayPool<int>.Shared.Rent(checked(5 * text.Length));
         var pen = 0f;
         var inSourceOrder = true;
-        for (var i = 0; i < metrics.Length; i++)
+        try
         {
-            var gm = metrics[i];
-            inSourceOrder &= gm.StringIndex == i;
-            glyphs[i] = new ShapedGlyph((uint)gm.CodePoint.Value, pen, 0f);
-            pen += gm.Advance.Width;
-            var offset = GlyphInkOffset(gm.Font, gm.GlyphId, options.ColorFontSupport);
-            origins[i] = gm.Bounds.X - offset.X;
-
-            // A glyph with no ink box (a space, a joiner) draws nothing.
-            if (!(gm.Bounds.Width > 0 && gm.Bounds.Height > 0))
+            foreach (var run in BidiRuns.Visual(text, rtl))
             {
-                continue;
-            }
-
-            var face = 0;
-            if (!font.Equals(gm.Font))
-            {
-                faces ??= [font];
-                face = faces.IndexOf(gm.Font);
-                if (face < 0)
+                segments.Clear();
+                var start = 0;
+                var length = 0;
+                var current = font;
+                uint script = 0;
+                foreach (var rune in text.AsSpan(run.Start, run.Length).EnumerateRunes())
                 {
-                    face = faces.Count;
-                    faces.Add(gm.Font);
+                    var cp = rune.Value;
+                    var nextScript = BloodFonts.Script(cp);
+                    var face = cp is 0x200C or 0x200D or >= 0xFE00 and <= 0xFE0F ? current : font.Fallback(cp);
+                    if (length > start && (face != current || (script != 0 && nextScript != 0 && nextScript != script)))
+                    {
+                        segments.Add(new(current, script, start, length));
+                        start = length;
+                    }
+
+                    current = face;
+                    if (nextScript != 0)
+                    {
+                        script = nextScript;
+                    }
+
+                    scalars[length++] = (uint)cp;
+                }
+
+                segments.Add(new(current, script, start, length));
+                if (run.Rtl)
+                {
+                    segments.Reverse();
+                }
+
+                var flags = (run.Rtl ? 1u : 0) | (disableKerning ? 2u : 0) | (letterSpacing != 0 ? 4u : 0);
+                foreach (var segment in segments)
+                {
+                    var input = scalars.AsSpan(segment.Start, segment.End - segment.Start);
+                    var face = segment.Font;
+                    var count = BloodFonts.Shape(face, segment.Script, flags, input, slots);
+                    if (count < 0)
+                    {
+                        var larger = ArrayPool<int>.Shared.Rent(checked(-count * 5));
+                        ArrayPool<int>.Shared.Return(slots);
+                        slots = larger;
+                        count = BloodFonts.Shape(face, segment.Script, flags, input, slots);
+                    }
+
+                    var index = faces.IndexOf(face);
+                    if (index < 0)
+                    {
+                        index = faces.Count;
+                        faces.Add(face);
+                    }
+
+                    var scale = face.Size / face.FontMetrics.UnitsPerEm;
+                    var tracking = (float)letterSpacing + (face.SyntheticBold ? face.Size / 31 : 0);
+                    for (var i = 0; i < count; i++)
+                    {
+                        var slot = slots.AsSpan(i * 5, 5);
+                        var cp = input[slot[1]];
+                        var x = pen + slot[3] * scale;
+                        inSourceOrder &= run.Start + segment.Start + slot[1] == glyphs.Count && cp <= char.MaxValue;
+                        if (!Rune.IsWhiteSpace(new Rune(cp)))
+                        {
+                            paint.Add(new(glyphs.Count, (ushort)slot[0], index, x, -slot[4] * scale));
+                        }
+
+                        origins.Add(x);
+                        glyphs.Add(new(cp, pen, 0));
+                        pen += slot[2] * scale;
+                        if (i + 1 == count || slots[(i + 1) * 5 + 1] != slot[1])
+                        {
+                            pen += tracking + (cp is 32 or 160 ? (float)wordSpacing : 0);
+                        }
+                    }
                 }
             }
-
-            paintGlyphs[next++] = new PaintGlyph(i, gm.GlyphId, face, origins[i], gm.Bounds.Y - offset.Y);
+        }
+        finally
+        {
+            ArrayPool<uint>.Shared.Return(scalars);
+            ArrayPool<int>.Shared.Return(slots);
         }
 
-        return new ImageSharpShapedRun(text, font, glyphs, measured.Advance.Width, faces?.ToArray() ?? [font], paintGlyphs, origins, disableKerning, letterSpacing)
+        return new ImageSharpShapedRun(text, font, [.. glyphs], pen, [.. faces], [.. paint], [.. origins], disableKerning, letterSpacing)
         {
-            GlyphsInSourceOrder = inSourceOrder,
+            GlyphsInSourceOrder = inSourceOrder && glyphs.Count == text.Length,
         };
     }
 
-    int[] IBidiTextMeasurer.GetRightToLeftOrder(string[] fragments)
-    {
-        var text = string.Concat(fragments);
-        var owners = new int[text.Length];
-        var order = new int[fragments.Length];
-        var firstGlyph = new int[fragments.Length];
-        Array.Fill(firstGlyph, int.MaxValue);
-        var start = 0;
-        for (var i = 0; i < fragments.Length; i++)
-        {
-            order[i] = i;
-            owners.AsSpan(start, fragments[i].Length).Fill(i);
-            start += fragments[i].Length;
-        }
-
-        // The Unicode bidi algorithm uses the characters and paragraph direction.
-        // Layout retains the widths measured with each fragment's CSS font.
-        var options = new TextOptions(GetFont(16, FontSpec.Default)) { TextDirection = TextDirection.RightToLeft };
-        var glyphs = new TextBlock(text, options).Measure(-1).GetGlyphMetrics().Span;
-        for (var i = 0; i < glyphs.Length; i++)
-        {
-            var owner = owners[glyphs[i].StringIndex];
-            firstGlyph[owner] = Math.Min(firstGlyph[owner], i);
-        }
-
-        // The shaper can omit trailing spaces. They hang at the left of an RTL line.
-        for (var i = fragments.Length - 1; i >= 0 && string.IsNullOrWhiteSpace(fragments[i]); i--)
-        {
-            if (firstGlyph[i] == int.MaxValue)
-            {
-                firstGlyph[i] = -i - 1;
-            }
-        }
-        Array.Sort(firstGlyph, order);
-        return order;
-    }
-
-    // Layout reports each glyph's ink box, and the ink box sits a fixed offset from the glyph origin that a
-    // glyph-id draw takes. Subtracting it recovers the origin, with any shaping offset of the glyph included.
-    private static Vector2 GlyphInkOffset(Font font, ushort glyphId, ColorFontSupport colorSupport)
-    {
-        var offsets = s_inkOffsets.GetValue(font, static _ => new ConcurrentDictionary<ushort, Vector2>());
-        if (offsets.TryGetValue(glyphId, out var offset))
-        {
-            return offset;
-        }
-
-        // Color layers can extend beyond the base outline or replace it entirely.
-        var bounds = TextMeasurer.MeasureBounds(glyphId, new GlyphOptions
-        {
-            Font = font,
-            TextBaseline = TextBaseline.Alphabetic,
-            ColorFontSupport = colorSupport,
-        });
-        offset = new Vector2(bounds.X, bounds.Y);
-        offsets.TryAdd(glyphId, offset);
-        return offset;
-    }
-
-    private static readonly ConditionalWeakTable<Font, ConcurrentDictionary<ushort, Vector2>> s_inkOffsets = new();
+    int[] IBidiTextMeasurer.GetRightToLeftOrder(string[] fragments) => BidiRuns.FragmentOrder(fragments);
 
     public double NormalLineHeight(double fontSize, FontSpec spec)
     {
@@ -336,22 +294,13 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
     public CharWidths? CharWidths(double fontSize, FontSpec spec)
     {
         var metrics = GetFont((float)fontSize, spec).FontMetrics;
-        if (!metrics.TryGetTableData(Tag.Parse("OS/2"), out var os2) || os2.Length < 4
-            || !metrics.TryGetTableData(Tag.Parse("head"), out var head) || head.Length < 44)
+        if (metrics.AverageCharWidth <= 0)
         {
             return null;
         }
 
-        var average = BinaryPrimitives.ReadInt16BigEndian(os2.Span[2..]);
-        if (average <= 0)
-        {
-            return null;
-        }
-
-        var xMin = BinaryPrimitives.ReadInt16BigEndian(head.Span[36..]);
-        var xMax = BinaryPrimitives.ReadInt16BigEndian(head.Span[40..]);
         var scale = fontSize / metrics.UnitsPerEm;
-        return new CharWidths(average * scale, (xMax - xMin) * scale);
+        return new CharWidths(metrics.AverageCharWidth * scale, metrics.MaxCharWidth * scale);
     }
 
     public double XHeight(double fontSize, FontSpec spec)
@@ -370,12 +319,10 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             return fm.XHeight * font.Size / fm.UnitsPerEm;
         }
 
-        var bounds = TextMeasurer.MeasureBounds("x", ImageSharpFontLookup.BaselineTextOptions(font));
+        var bounds = BloodFonts.Paths(ShapeRun("x", font, false, 0), Vector2.Zero).Bounds;
         return bounds.Height > 0 ? Math.Ceiling(-bounds.Top) : fontSize * 0.5;
     }
 
-    // SixLabors.Fonts exposes ascender/descender/line-gap in font design units
-    // on HorizontalMetrics; scale by (fontSize / UnitsPerEm) to get CSS px.
     // Descender is signed (negative below baseline in OpenType) — abs it so
     // it composes additively with ascender. Each metric is rounded to whole
     // pixels on its own, as Chrome does, so a normal line box and its
@@ -433,7 +380,6 @@ internal readonly record struct PaintGlyph(int GlyphIndex, ushort GlyphId, int F
 /// </summary>
 internal sealed class ImageSharpShapedRun : ShapedRun
 {
-    private TextBlock? _textBlock;
     private readonly bool _disableKerning;
 
     public ImageSharpShapedRun(string text, Font font, ShapedGlyph[] glyphs, double advance,
@@ -454,9 +400,6 @@ internal sealed class ImageSharpShapedRun : ShapedRun
     /// </summary>
     public string Text { get; }
 
-    /// <summary>
-    /// The concrete ImageSharp font used to prepare <see cref="TextBlock"/>.
-    /// </summary>
     public Font Font { get; }
 
     /// <summary>The faces the glyphs come from: <see cref="Font"/> first, then any fallback faces.</summary>
@@ -470,19 +413,6 @@ internal sealed class ImageSharpShapedRun : ShapedRun
 
     /// <summary>The glyphs that have ink, in drawing order.</summary>
     public PaintGlyph[] PaintGlyphs { get; }
-
-    /// <summary>
-    /// The SixLabors text block for a draw the glyph raster cache cannot serve, shaped on first use.
-    /// </summary>
-    public TextBlock TextBlock => Volatile.Read(ref _textBlock) ?? CreateTextBlock();
-
-    private TextBlock CreateTextBlock()
-    {
-        var options = ImageSharpFontLookup.BaselineTextOptions(Font, _disableKerning);
-        options.Tracking += (float)(LetterSpacing / Font.Size);
-        var block = new TextBlock(Text, options);
-        return Interlocked.CompareExchange(ref _textBlock, block, null) ?? block;
-    }
 
     public override ShapedRun WithLetterSpacing(string text, double spacing) => spacing == 0
         ? this

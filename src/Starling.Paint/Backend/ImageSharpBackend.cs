@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
 using SixLabors.ImageSharp.Drawing.Processing;
@@ -34,10 +33,8 @@ namespace Starling.Paint.Backend;
 /// The CPU canvas starts opaque white unless the output requests transparency.
 /// </para>
 /// <para>
-/// Text renders through <see cref="TextBlock"/> so SixLabors owns glyph
-/// painting, including layered and color glyphs. When layout supplied an
-/// ImageSharp-shaped run, the backend reuses its prepared block; otherwise it
-/// creates a block from the resolved font at paint time.
+/// The backend reuses shaped runs from layout. It draws Blood glyph masks
+/// or fills outlines when a transform rules out a mask.
 /// </para>
 /// <para>
 /// Fonts: the backend resolves a <see cref="FontSpec"/> through the
@@ -48,11 +45,6 @@ namespace Starling.Paint.Backend;
 internal sealed partial class ImageSharpBackend : IDisposable
 {
     private readonly IResampler _resampler = KnownResamplers.Bicubic;
-
-    // The text cache of every CPU paint scope, used only by text drawn through the library's text renderer.
-    // That draw clears it first: a cached glyph run serves later runs of the same glyphs at other sub-pixel
-    // positions, so a run's pixels would depend on which run of those glyphs the list drew first.
-    private readonly DrawingTextCache _textCache = new();
 
     // Largest offscreen layer (or visible part of one) a single item may
     // rasterize: 64M px, 256 MB of RGBA.
@@ -734,7 +726,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
         pendingImageSources.Add(maskLayer);
         var toLayer = PageToLayer(bounds, px, py, window);
         var glyphGrid = GlyphFitX.ForTranslation(current, scale);
-        maskLayer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
+        maskLayer.Mutate(ctx => ctx.Paint(c =>
         {
             c.Save(new DrawingOptions { Transform = toLayer });
             switch (pushMask.Source)
@@ -1117,7 +1109,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
         var toLayer = Matrix4x4.CreateTranslation((float)-area.X, (float)-area.Y, 0)
             * Matrix4x4.CreateScale((float)(pw / area.Width), (float)(ph / area.Height), 1)
             * Matrix4x4.CreateTranslation(-window.X, -window.Y, 0);
-        layer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
+        layer.Mutate(ctx => ctx.Paint(c =>
         {
             c.Save(new DrawingOptions { Transform = toLayer });
             c.Fill(brush, path);
@@ -1373,9 +1365,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
         }
 
         var size = (float)s.FontSize;
-        var font = ResolveFont(s.Font, size);
         var color = ToColor(s.Color);
-        var brush = Brushes.Solid(color);
 
         var originX = (float)(s.X + s.OffsetX);
         var originY = (float)(s.BaselineY + s.OffsetY);
@@ -1394,12 +1384,15 @@ internal sealed partial class ImageSharpBackend : IDisposable
         // shadow offset. The buffer is sized in CSS px (1:1) with padding for
         // the blur spread; the canvas transform handles device scaling when the
         // blurred bitmap is blitted back.
+        var run = s.Shaped is ImageSharpShapedRun prepared && prepared.CanReuseAtSize(size)
+            ? prepared
+            : ImageSharpTextMeasurer.ShapeRun(s.Text, ResolveFont(s.Font, size), s.Font.DisableKerning, s.Shaped?.LetterSpacing ?? 0);
+        var font = run.Font;
         var em = font.FontMetrics.UnitsPerEm > 0 ? size / (float)font.FontMetrics.UnitsPerEm : size / 1000f;
         var ascent = Math.Abs(font.FontMetrics.HorizontalMetrics.Ascender) * em;
         var descent = Math.Abs(font.FontMetrics.HorizontalMetrics.Descender) * em;
-        var advance = TextMeasurer.MeasureAdvance(s.Text, ImageSharpFontLookup.BaselineTextOptions(font, s.Font.DisableKerning));
         var pad = MathF.Ceiling((float)s.Blur * 3) + 2;
-        var layerWidth = Math.Ceiling(advance.Width) + 2d * pad;
+        var layerWidth = Math.Ceiling(run.Advance) + 2d * pad;
         var layerHeight = Math.Ceiling(ascent + descent) + 2d * pad;
         if (layerWidth <= 0 || layerHeight <= 0 || layerWidth * layerHeight > MaxLayerPixels
             || !Intersects(TransformedAabb(new LayoutRect(originX - pad, originY - ascent - pad, layerWidth, layerHeight), current), target))
@@ -1422,11 +1415,11 @@ internal sealed partial class ImageSharpBackend : IDisposable
         pendingImageSources.Add(glyphLayer);
 
         // The layer's top is the ascent above the baseline, plus the padding.
-        glyphLayer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
+        glyphLayer.Mutate(ctx => ctx.Paint(c =>
         {
             var toLayer = Matrix4x4.CreateScale(1f / reduction);
             c.Save(new DrawingOptions { Transform = toLayer });
-            DrawTextRun(c, s.Text, s.Shaped, s.Font, size, pad, pad + ascent, toLayer, color,
+            DrawTextRun(c, s.Text, run, s.Font, size, pad, pad + ascent, toLayer, color,
                 GlyphFitX.ForTranslation(current, scale, cssOffset: s.X - pad));
             c.Restore();
         }));
@@ -2023,7 +2016,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
                 geometry.SilhouetteWidth / (double)down, geometry.SilhouetteHeight / (double)down);
             var shapeSmall = BuildRoundedRectPath(silhouetteSmall, ScaleRadii(grown, 1f / down));
             var small = new Image<Rgba32>(w, h, new Rgba32(0, 0, 0, 0));
-            small.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shapeSmall)));
+            small.Mutate(ctx => ctx.Paint(c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shapeSmall)));
             LayerBlur.GaussianBlur(small, sigma / down, BlurEdge.Clamp);
             small.Mutate(ctx => ctx.Resize(geometry.ImageWidth, geometry.ImageHeight));
             return small;
@@ -2033,7 +2026,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
         var shape = BuildRoundedRectPath(silhouette, grown);
 
         var shadowImage = new Image<Rgba32>(geometry.ImageWidth, geometry.ImageHeight, new Rgba32(0, 0, 0, 0));
-        shadowImage.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shape)));
+        shadowImage.Mutate(ctx => ctx.Paint(c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shape)));
         if (shadow.Blur > 0)
         {
             LayerBlur.GaussianBlur(shadowImage, sigma, BlurEdge.Clamp);

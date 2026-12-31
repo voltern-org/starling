@@ -28,6 +28,8 @@ jobs:
           # global.json pins the SDK.
           # Install from it so CI always matches the repo's pinned SDK.
           global-json-file: global.json
+      - name: Build the native font library
+        run: bash tools/build-ci-fonts.sh
       - name: Restore (locked)
         run: dotnet restore --locked-mode
       - name: Build
@@ -45,7 +47,7 @@ jobs:
       - name: dotnet format
         run: dotnet format --verify-no-changes
       - name: interop seam policy — confine native interop
-        # Only image decoding, Wasmtime and the optional Blood filters use native calls.
+        # Only image decoding, Wasmtime, Blood fonts and optional Blood filters use native calls.
         run: |
           status=0
           git grep -n 'DllImport\|LibraryImport' -- \
@@ -55,6 +57,7 @@ jobs:
               'src/Starling.Js/*.cs' 'src/Starling.Js.Hosting/*.cs' \
               'src/Starling.Bindings/*.cs' 'src/Starling.Engine/*.cs' \
               ':(exclude)src/Starling.Bindings/WasmtimeNative.cs' \
+              ':(exclude)src/Starling.Paint/BloodFonts.cs' \
               ':(exclude)src/Starling.Paint/Backend/ImageSharp/BloodResampler.cs' || status=$?
           # Only exit 1 means grep completed without a match.
           test "$status" -eq 1

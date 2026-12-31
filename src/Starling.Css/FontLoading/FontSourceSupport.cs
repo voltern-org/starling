@@ -7,14 +7,11 @@ namespace Starling.Css.FontLoading;
 /// format or needing another technology is skipped without a request.</summary>
 public static class FontSourceSupport
 {
-    // The technologies SixLabors.Fonts reads. AAT and Graphite shaping, bitmap
-    // colour glyphs, palettes and incremental transfer are not supported.
     private const FontSourceTechnologies SupportedTechnologies =
         FontSourceTechnologies.Variations
         | FontSourceTechnologies.FeaturesOpenType
-        | FontSourceTechnologies.ColorColrV0
-        | FontSourceTechnologies.ColorColrV1
-        | FontSourceTechnologies.ColorSvg;
+        | FontSourceTechnologies.FeaturesAat
+        | FontSourceTechnologies.ColorColrV0;
 
     /// <summary>A coarse filter on what the author declared. The font data
     /// is still validated, so a misleading <c>format()</c> falls through to

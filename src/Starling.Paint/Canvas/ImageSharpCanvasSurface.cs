@@ -120,8 +120,9 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
             return;
         }
 
-        var bounds = _rasterizer.TextDeviceBounds(run, stroke, state.Transform);
-        Draw(bounds, area => _rasterizer.RasterizeText(area, run, stroke, state.Transform), CanvasSampler.Create(paint, state.Transform, state.ImageFilter), state);
+        var outline = _rasterizer.Outline(run, state.Transform);
+        var bounds = ImageSharpCanvasRasterizer.TextDeviceBounds(outline, stroke);
+        Draw(bounds, area => ImageSharpCanvasRasterizer.RasterizeText(area, outline, stroke), CanvasSampler.Create(paint, state.Transform, state.ImageFilter), state);
     }
 
     public void DrawImage(DecodedImage image, CanvasRect source, CanvasRect destination, CanvasDrawState state)
