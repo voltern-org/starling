@@ -369,7 +369,7 @@ internal sealed partial class ImageFetcher
             return changed;
         }
 
-        private bool ResumeLazy(Func<Element, bool>? nearViewport)
+        internal bool ResumeLazy(Func<Element, bool>? nearViewport)
         {
             var resumed = false;
             foreach (var (image, fetch) in _lazy)

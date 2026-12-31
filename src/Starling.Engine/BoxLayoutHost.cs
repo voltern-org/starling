@@ -11,10 +11,13 @@ using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
+using Starling.Css.WebAnimations;
 using Starling.Dom;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
+using Starling.Layout.Incremental;
+using Starling.Layout.Position;
 using Starling.Layout.Scroll;
 using Starling.Paint;
 using Starling.Paint.Svg;
@@ -50,6 +53,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // The boxes of ::before and ::after, by originating element.
     private readonly Dictionary<(Element Element, PseudoElement Pseudo), Box> _indexedGenerated = [];
     private readonly BoxGeometry _geometry;
+    private readonly List<Box> _moved = [];
+    private readonly HashSet<Box> _containers = new(ReferenceEqualityComparer.Instance);
+    private TransformInputs? _frameTransforms;
+    private double? _sampledAt;
     private readonly List<Rect> _fragmentScratch = [];
     private readonly List<int> _sourceIndexScratch = [];
     private readonly List<ViewportRect> _rectScratch = [];
@@ -93,7 +100,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     private HeldLayoutInputs _laidOutInputs;
     // The frame inputs that the held cascade read. A cascade built without a layout reads them too.
     private FrameLayoutInputs _cascadeFrameInputs;
-    // Counts the layouts the host has held, for GeometryVersion.
+    // Counts layouts and animation samples that can move an observer target.
     private int _layoutGeneration;
     private bool _laidOut;
     /// <summary>Document mutation version the current <see cref="_style"/>
@@ -132,7 +139,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
     {
         _scrollState = scrollState;
-        _geometry = new BoxGeometry(scrollState);
+        _geometry = new BoxGeometry(scrollState, FrameStyle);
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(style);
         _root = root;
@@ -167,7 +174,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         Func<HeldLayoutInputs>? heldInputs = null)
     {
         _scrollState = scrollState;
-        _geometry = new BoxGeometry(scrollState);
+        _geometry = new BoxGeometry(scrollState, FrameStyle);
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(relayout);
         _document = document;
@@ -197,6 +204,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _cascadeOnlyBuilder = null;
         _relayoutValues = null;
         _heldInputs = null;
+        ResetAnimationSample();
         _root = null;
         _style = null;
         _laidOut = false;
@@ -280,16 +288,17 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// <summary>The document mutation version the held layout reflects.</summary>
     public int LaidOutVersion => _laidOutVersion;
 
-    /// <summary>
-    /// The layout the host currently holds, paired with the style engine it was
-    /// computed with. Only valid once <see cref="HasLayout"/> is true. The engine
-    /// reads this after script execution to reuse the already-materialized box
-    /// tree for the final paint — skipping a redundant second cascade + layout
-    /// (Win B) — when nothing layout-affecting has changed since
-    /// (<see cref="LaidOutVersion"/> still equals the document's
-    /// <see cref="Document.LayoutInvalidationVersion"/> and no late resources arrived).
-    /// </summary>
-    public (BlockBox Root, StyleEngine Style) Materialized => (_root!, _style!);
+    // Snapshot paint reads the boxes themselves, without the script host's style lookup.
+    internal (BlockBox Root, StyleEngine Style) MaterializeForPaint()
+    {
+        if (_relayout is not null && (!_laidOut || _document?.LayoutInvalidationVersion != _laidOutVersion
+            || (_heldInputs is not null && _heldInputs() != _laidOutInputs)))
+        {
+            Relayout("paint");
+        }
+
+        return (_root!, _style!);
+    }
 
     public void RequestFontsForLayout()
     {
@@ -342,6 +351,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     {
         _relayoutValues = relayoutValues;
         _heldInputs = heldInputs;
+        ResetAnimationSample();
         _laidOutInputs = heldInputs();
         _cascadeFrameInputs = _laidOutInputs.Frame;
         // Live sessions replace the load-time callback, which captured the
@@ -392,9 +402,14 @@ internal sealed class BoxLayoutHost : ILayoutHost
             return;
         }
 
-        RelayoutCount++;
+        Relayout(trigger);
+    }
 
-        var (root, style) = _relayout(trigger);
+    private void Relayout(string trigger)
+    {
+        RelayoutCount++;
+        var (root, style) = _relayout!(trigger);
+        ResetAnimationSample();
         _root = root;
         _style = style;
         _indexed = false;
@@ -1179,9 +1194,15 @@ internal sealed class BoxLayoutHost : ILayoutHost
             : new Rect(fragment.X + x, fragment.Y, width, fragment.Height);
 
     // A stale layout counts as moved geometry until a read lays it out again.
-    public GeometryVersion GeometryVersion =>
-        new(((long)_layoutGeneration << 33) | (IsLayoutCurrent ? 0 : 1L << 32) | (uint)(_document?.LayoutInvalidationVersion ?? 0),
-            _scrollState?.OffsetVersion ?? 0);
+    public GeometryVersion GeometryVersion
+    {
+        get
+        {
+            var stale = IsLayoutCurrent ? 0 : 1L << 32;
+            return new(((long)_layoutGeneration << 33) | stale | (uint)(_document?.LayoutInvalidationVersion ?? 0),
+                _scrollState?.OffsetVersion ?? 0);
+        }
+    }
 
     // Intersection Observer §3.2.8: the padding area of a root with a content
     // clip, else its border box.
@@ -1259,7 +1280,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             }
 
             // §3.2.8 also clips by a container's clip-path, by its bounding box.
-            if (Starling.Paint.DisplayList.ClipShape.FromStyle(container.Style, container.Element, new Rect(0, 0, container.Frame.Width, container.Frame.Height),
+            if (Starling.Paint.DisplayList.ClipShape.FromStyle(FrameStyle(container), container.Element, new Rect(0, 0, container.Frame.Width, container.Frame.Height),
                     container.Margin, container.Border, container.Padding) is { } clipPath)
             {
                 if (Clip(rect, clipPath.BoundingBox, clipX: true, clipY: true) is not { } clipped || clipPath is Starling.Paint.DisplayList.ClipShape.Empty)
@@ -1334,7 +1355,89 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _relayout is null
         || (_laidOut
             && (_document is null || _document.LayoutInvalidationVersion == _laidOutVersion)
-            && (_heldInputs is null || _heldInputs() == _laidOutInputs));
+            && (_heldInputs is null || TryReuseLayout(_heldInputs())));
+
+    private ComputedStyle? FrameStyle(Box box) => _laidOutInputs.TimeMs is not null && _root is not null && _style is not null
+        ? LaidOutPage.FrameStyle(box, _root, _style)
+        : box.Style;
+
+    private void ResetAnimationSample()
+    {
+        _sampledAt = null;
+        _moved.Clear();
+        _containers.Clear();
+    }
+
+    private bool TryReuseLayout(HeldLayoutInputs inputs)
+    {
+        if (inputs == _laidOutInputs)
+        {
+            return true;
+        }
+
+        if (_root is null || _style is null || inputs.TimeMs is not { } time || _laidOutInputs.TimeMs is null
+            || inputs with { TimeMs = _laidOutInputs.TimeMs } != _laidOutInputs)
+        {
+            return false;
+        }
+
+        if (_sampledAt == time)
+        {
+            return true;
+        }
+
+        _moved.Clear();
+        var document = _style.AnimationEngine.Document;
+        foreach (var element in document.Targets)
+        {
+            var moves = false;
+            foreach (var animation in document.AnimationsTargeting(element))
+            {
+                if (animation.Effect is not KeyframeEffect { PseudoElement: null } effect)
+                {
+                    return false;
+                }
+
+                foreach (var property in effect.TargetProperties())
+                {
+                    if (property is not AnimatedProperty.Standard standard || property.AffectsLayout)
+                    {
+                        return false;
+                    }
+
+                    moves |= LayoutSession.MovesBox(standard.Id);
+                }
+            }
+
+            if (!BoxByElement.TryGetValue(element, out var box))
+            {
+                continue;
+            }
+
+            // CSS Transforms 1 §3: a transform can change a descendant's containing block.
+            if (PositionLayout.ContainsFixedDescendants(box, box.Style) != PositionLayout.ContainsFixedDescendants(box, FrameStyle(box)))
+            {
+                return false;
+            }
+
+            if (moves)
+            {
+                _moved.Add(box);
+            }
+        }
+
+        if (_moved.Count != 0 && _scrollState is { } scroll)
+        {
+            var viewport = new Size(scroll.Root.ScrollportWidth, scroll.Root.ScrollportHeight);
+            _frameTransforms ??= new TransformInputs(FrameStyle, null);
+            ScrollOverflowMeasurer.MeasureMoved(_root, viewport, scroll, _moved, _frameTransforms, _containers);
+            scroll.ClampAllEntries();
+        }
+
+        _sampledAt = time;
+        _layoutGeneration++;
+        return true;
+    }
 
     public bool TryGetBoxSizes(Element element, out BoxSizes sizes)
     {
@@ -1601,7 +1704,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         var scroll = _scrollState?.Root ?? default;
         var boxes = BoxHitTester.HitTestAll(_root, x + scroll.OffsetX, y + scroll.OffsetY, scroll.OffsetX, scroll.OffsetY,
             _scrollState is null ? null : _scrollState.GetOffset, _scrollState is null ? null : _scrollState.GetStickyShift,
-            static box => box.Style);
+            FrameStyle);
         var elements = new List<Element>();
         var seen = new HashSet<Element>(ReferenceEqualityComparer.Instance);
         foreach (var hit in boxes)
@@ -1612,7 +1715,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 {
                     if (seen.Add(element))
                     {
-                        foreach (var shape in InlineSvgHitTest.Shapes(box, x, y, static b => b.Style, _scrollState))
+                        foreach (var shape in InlineSvgHitTest.Shapes(box, x, y, FrameStyle, _scrollState))
                         {
                             if (seen.Add(shape))
                             {
@@ -1641,11 +1744,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         // The hit tester works in document space, like the pointer path in PageSession.
         var scroll = _scrollState?.Root ?? default;
-        var hit = _scrollState is null
-            ? BoxHitTester.HitTest(_root, x, y)
-            : BoxHitTester.HitTest(_root, x + scroll.OffsetX, y + scroll.OffsetY, scroll.OffsetX, scroll.OffsetY,
-                _scrollState.GetOffset, _scrollState.GetStickyShift, static box => box.Style, index: null);
-        return InlineSvgHitTest.Target(hit.Box, x, y, static box => box.Style, _scrollState);
+        var hit = BoxHitTester.HitTest(_root, x + scroll.OffsetX, y + scroll.OffsetY, scroll.OffsetX, scroll.OffsetY,
+            _scrollState is null ? null : _scrollState.GetOffset, _scrollState is null ? null : _scrollState.GetStickyShift,
+            FrameStyle, index: null);
+        return InlineSvgHitTest.Target(hit.Box, x, y, FrameStyle, _scrollState);
     }
 
     public Starling.Dom.Editing.ICaretLayout? CaretLayout

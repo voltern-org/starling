@@ -578,7 +578,7 @@ public sealed partial class StarlingEngine
             if (canReuse)
             {
                 StarlingTelemetry.Counter("engine.render.reused_prelayout", 1);
-                var (reuseRoot, _) = jsLayoutHost!.Materialized;
+                var (reuseRoot, _) = jsLayoutHost!.MaterializeForPaint();
                 bitmap = _layout.Renderer.PaintLaidOut(reuseRoot, renderViewport, scrollState: null, images, webFonts);
             }
             else
@@ -1070,7 +1070,7 @@ public sealed partial class StarlingEngine
                         if (reuseHost is { HasLayout: true } h
                             && h.LaidOutVersion == doc.LayoutInvalidationVersion)
                         {
-                            (root, style) = h.Materialized;
+                            (root, style) = h.MaterializeForPaint();
                             // The page owns this tree now; later script layouts
                             // must not change it in place.
                             scriptLayout = null;
@@ -1577,11 +1577,9 @@ public sealed partial class StarlingEngine
             return (LayoutWithPageStyle(page, page.Viewport, nowMs()), page.Style);
         }, () =>
         {
-            // A layout samples animations at the frame time, so a running
-            // animation makes the tree stale once the frame time moves.
-            var animations = page.Style.AnimationEngine;
-            var running = animations.HasInFlight || page.Style.TransitionEngine.ActiveCount > 0;
-            return new HeldLayoutInputs(animations.ScriptChangeVersion, running ? nowMs() : null, page.Images.Version, page.WebFonts.Version);
+            // The event loop can advance the document timeline between host frames.
+            var (version, time) = page.Style.AnimationEngine.ScriptLayoutInputs;
+            return new HeldLayoutInputs(version, time, page.Images.Version, page.WebFonts.Version);
         }, root => TryRelayoutControlValues(page, root));
 
     /// <summary>Lays out in place, in the tree under <paramref name="root"/>, the values of the text
@@ -2697,6 +2695,7 @@ public sealed partial class StarlingEngine
         UsedFontFaceLoads? fontsToWarm = null)
     {
         var iters = 0;
+        long? lastLazyCheck = null;
 
         while (!clock.PastDeadline)
         {
@@ -2712,8 +2711,12 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
-            // Image loads count as host work: the load event waits for them.
-            if (s.Images.Pump(s.FireImageEvent, NearInitialViewport(s)))
+            // Drain image events each turn. Group lazy geometry reads within a clock
+            // step, but check again before waiting or handing the page to the host.
+            var now = s.Session.ClockMilliseconds;
+            var checkLazy = lastLazyCheck != now;
+            lastLazyCheck = now;
+            if (s.Images.Pump(s.FireImageEvent, checkLazy ? NearInitialViewport(s) : null))
             {
                 continue;
             }
@@ -2724,6 +2727,11 @@ public sealed partial class StarlingEngine
                 {
                     if (!clock.MayFreeRun)
                     {
+                        if (!checkLazy && s.Images.ResumeLazy(NearInitialViewport(s)))
+                        {
+                            continue;
+                        }
+
                         StarlingEngineLog.PumpSettled(_log, clock.ElapsedMs, iters, clock.FreeRunMs, "clockBudget");
                         return;
                     }
@@ -2738,6 +2746,11 @@ public sealed partial class StarlingEngine
                 // racing ahead, so page timeouts do not fire before the response.
                 if (clock.WaitAdvanceMs(s.Session.ClockMilliseconds) >= 0)
                 {
+                    if (!checkLazy && s.Images.ResumeLazy(NearInitialViewport(s)))
+                    {
+                        continue;
+                    }
+
                     fontsToWarm?.WarmWhileWaiting(ct);
                     fontsToWarm = null;
                     await s.Session.WaitForPumpAsync(TimeSpan.FromMilliseconds(20), ct).ConfigureAwait(false);
@@ -2747,6 +2760,11 @@ public sealed partial class StarlingEngine
             }
 
             if (s.Session.PumpOnce())
+            {
+                continue;
+            }
+
+            if (!checkLazy && s.Images.ResumeLazy(NearInitialViewport(s)))
             {
                 continue;
             }

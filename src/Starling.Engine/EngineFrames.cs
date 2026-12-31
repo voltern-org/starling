@@ -703,11 +703,11 @@ public sealed partial class StarlingEngine
                 _painting = true;
                 try
                 {
-                    _layout.EnsureLaidOut();
+                    var (root, _) = _layout.MaterializeForPaint();
                     var scroll = _scrollState.Root;
                     var painter = _owner._engine._layout.Renderer;
                     var plan = painter.PlanViewport(
-                        _layout.Materialized.Root, new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, width, height), _owner._rasterScale,
+                        root, new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, width, height), _owner._rasterScale,
                         _images, _webFonts, _scrollState, null, null, null, null, scrollbars, null, null);
                     var image = new DocumentImage(plan, painter.CreateBitmapDevice());
                     _painted?.Image.Dispose();

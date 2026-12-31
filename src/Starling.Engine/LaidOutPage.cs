@@ -106,7 +106,9 @@ public sealed class LaidOutPage : IDisposable
     /// layout must take up. A DOM change is not counted.</summary>
     public bool ResourcesChangedSinceLayout => _images.Version != _imageVersion || _webFonts.Version != _webFontVersion;
 
-    private ComputedStyle? FrameStyle(Box box)
+    private ComputedStyle? FrameStyle(Box box) => FrameStyle(box, Root, Style);
+
+    internal static ComputedStyle? FrameStyle(Box box, BlockBox root, StyleEngine engine)
     {
         // A text box carries its element's style, under any anonymous boxes
         // between them, and animates with it.
@@ -118,7 +120,7 @@ public sealed class LaidOutPage : IDisposable
 
         // An animation of the source's overflow must not put back the overflow it gave the viewport.
         return owner is { Element: { } element, Style: { } style } && ReferenceEquals(box.Style, style)
-            ? Root.OverflowPropagation.UsedStyle(element, Style.Compositor.Sample(element, style))
+            ? root.OverflowPropagation.UsedStyle(element, engine.Compositor.Sample(element, style))
             : box.Style;
     }
 

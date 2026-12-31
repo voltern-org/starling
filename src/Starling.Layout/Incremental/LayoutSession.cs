@@ -1762,7 +1762,7 @@ public sealed class LayoutSession
         scroll.ClampAllEntries();
     }
 
-    private static bool MovesBox(PropertyId property)
+    internal static bool MovesBox(PropertyId property)
         => property is PropertyId.Transform or PropertyId.Translate or PropertyId.Rotate or PropertyId.Scale
             or PropertyId.TransformOrigin or PropertyId.TransformBox or PropertyId.Perspective or PropertyId.PerspectiveOrigin;
 
