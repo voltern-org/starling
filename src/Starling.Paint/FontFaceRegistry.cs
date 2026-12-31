@@ -308,7 +308,10 @@ public sealed partial class FontFaceRegistry : IDisposable
                 continue;
             }
 
-            var descriptors = new WebFontFace(family, DeclaredFontFaceTraits.Of(face.Traits), face.UnicodeRange.Length == 0 ? null : face.UnicodeRanges, FontFaceParser.ParseDisplay(face.Display));
+            var descriptors = new WebFontFace(family, DeclaredFontFaceTraits.Of(face.Traits), face.UnicodeRange.Length == 0 ? null : face.UnicodeRanges, FontFaceParser.ParseDisplay(face.Display))
+            {
+                Settings = FontFaceSettings.From(face),
+            };
             wanted[face] = _scriptFaces.TryGetValue(face, out var current)
                 && current.Face.Descriptors == descriptors
                 && current.Face.Data is FetchedFont currentFont

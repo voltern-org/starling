@@ -249,6 +249,7 @@ internal sealed class FontSelector
             FeatureSettings = settings,
             LanguageName = language,
             LanguageBytes = language.Length == 0 ? [] : Encoding.UTF8.GetBytes(language),
+            RequestedSize = size,
         };
         return adjust ? Adjust(font, faceSpec, cssSize) : font;
     }

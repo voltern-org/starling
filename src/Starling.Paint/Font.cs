@@ -14,6 +14,7 @@ internal sealed class Font
     {
         Face = face;
         Size = size;
+        RequestedSize = size;
         _fallback = fallback;
         _earlier = earlier;
         Data = face.Data ?? throw new InvalidOperationException("Font not loaded.");
@@ -23,6 +24,7 @@ internal sealed class Font
 
     public byte[] Data { get; }
     public float Size { get; }
+    public float RequestedSize { get; init; }
     public FontFaceMetrics? DescriptorMetrics { get; init; }
     public required bool SyntheticBold { get; init; }
     public required bool SyntheticItalic { get; init; }
@@ -57,6 +59,7 @@ internal sealed class Font
         FeatureSettings = FeatureSettings,
         LanguageName = LanguageName,
         LanguageBytes = LanguageBytes,
+        RequestedSize = RequestedSize,
     };
 }
 
