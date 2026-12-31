@@ -136,6 +136,10 @@ public enum BackgroundEdge
 /// </summary>
 public readonly record struct BackgroundPositionAxis(BackgroundEdge Edge, LinearLengthPercentage Offset)
 {
+    // With a step, clamp or comparison, sampling at two bases cannot
+    // predict the value for a different, possibly negative free space.
+    internal CalcNode? Calculation { get; init; }
+
     public static BackgroundPositionAxis Initial { get; } = new(BackgroundEdge.Start, LinearLengthPercentage.Percentage(0));
 
     public static BackgroundPositionAxis Center { get; } = new(BackgroundEdge.Start, LinearLengthPercentage.Percentage(50));
@@ -144,8 +148,34 @@ public readonly record struct BackgroundPositionAxis(BackgroundEdge Edge, Linear
     public double Resolve(double areaSize, double imageSize)
     {
         var free = areaSize - imageSize;
-        var offset = Offset.Resolve(free);
+        var offset = Calculation is { } expression && CssCalcResolver.ResolveNode(expression,
+            CssResolutionContext.Default with { PercentageBasisPx = free }) is CalcLength length
+            ? length.Value : Offset.Resolve(free);
         return Edge == BackgroundEdge.Start ? offset : free - offset;
+    }
+
+    internal CalcNode FromStart()
+    {
+        var node = Calculation ?? (Offset.ToCssValue() switch
+        {
+            CssPercentage p => new CalcPercentage(p.Value),
+            CssLength l => new CalcLength(l.Value, l.Unit),
+            CssCalc c => c.Expression,
+            _ => throw new InvalidOperationException(),
+        });
+        return Edge == BackgroundEdge.Start ? node
+            : new CalcBinary(CalcOperator.Subtract, new CalcPercentage(100), node, NumericType.LengthPercentage);
+    }
+
+    internal string Serialize()
+    {
+        if (Calculation is null)
+        {
+            return (Edge == BackgroundEdge.Start ? Offset : Offset.FromOppositeEdge()).Serialize();
+        }
+        var text = new StringBuilder();
+        Cssom.CalculationText.AppendCalculation(text, FromStart());
+        return text.ToString();
     }
 }
 
@@ -332,6 +362,12 @@ public static partial class CssBackground
 
         return [.. SplitLayers(value).Select(layer => layer.Count == 1 ? ParseImage(layer[0]) : BackgroundImage.None.Instance)];
     }
+
+    // CSS Color 5 §7 permits two colors or two images, never one of each.
+    // The grammar checks the pair before shorthands choose a longhand.
+    internal static bool IsImageChoice(CssValue value)
+        => value is CssFunctionValue { Name: "light-dark", Arguments: [var first, _] }
+            && !CssColorExpression.IsColor(first);
 
     private static BackgroundImage ParseImage(CssValue value)
     {
@@ -709,9 +745,11 @@ public static partial class CssBackground
     public static bool TryParsePositionAxis(IReadOnlyList<CssValue> components, bool horizontal, out BackgroundPositionAxis axis)
     {
         axis = default;
+        var calculation = components.Count is 1 or 2 && components[^1] is CssCalc calc
+            && HasFunction(calc.Expression) ? calc.Expression : null;
         if (components.Count == 1 && TryLength(components[0], out var only))
         {
-            axis = new(BackgroundEdge.Start, only);
+            axis = new(BackgroundEdge.Start, only) { Calculation = calculation };
             return true;
         }
 
@@ -738,17 +776,25 @@ public static partial class CssBackground
 
         if (name == start || name == logicalStart)
         {
-            axis = new(BackgroundEdge.Start, offset);
+            axis = new(BackgroundEdge.Start, offset) { Calculation = calculation };
             return true;
         }
 
         if (name == end || name == logicalEnd)
         {
-            axis = new(BackgroundEdge.End, offset);
+            axis = new(BackgroundEdge.End, offset) { Calculation = calculation };
             return true;
         }
 
         return false;
+
+        static bool HasFunction(CalcNode node) => node switch
+        {
+            CalcFunction => true,
+            CalcBinary b => HasFunction(b.Left) || HasFunction(b.Right),
+            CalcNegate n => HasFunction(n.Operand),
+            _ => false,
+        };
     }
 
     private static BackgroundSize ParseSize(IReadOnlyList<CssValue> layer)
@@ -924,9 +970,7 @@ public static partial class CssBackground
     /// <summary>The resolved value of <c>background-position-x</c> or <c>-y</c>:
     /// one length-percentage per layer, measured from the start edge.</summary>
     public static string SerializePositionAxes(BackgroundPositionAxis[] axes)
-        => Join(axes, axis => axis.Edge == BackgroundEdge.Start
-            ? axis.Offset.Serialize()
-            : axis.Offset.FromOppositeEdge().Serialize());
+        => Join(axes, static axis => axis.Serialize());
 
     /// <summary>The resolved value of <c>background-size</c>.</summary>
     public static string SerializeSizes(BackgroundSize[] sizes)

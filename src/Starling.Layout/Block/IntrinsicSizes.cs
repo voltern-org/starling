@@ -169,7 +169,8 @@ internal static class IntrinsicSizes
         }
 
         var display = style.Get(PropertyId.Display) is CssKeyword k ? k.Name : null;
-        if (box.Kind == BoxKind.Inline && display is not ("inline-block" or "inline-flex" or "inline-grid" or "inline-grid-lanes"))
+        if (box.Kind == BoxKind.Inline && display is not ("inline-block" or "inline-flex" or "inline-grid" or "inline-grid-lanes")
+            && !CssDisplay.IsInlineListRoot(display))
         {
             return false;
         }
@@ -397,7 +398,7 @@ internal static class IntrinsicSizes
                             continue;
                         }
 
-                        var edge = frag.X + TextAdvance(frag.Width);
+                        var edge = frag.X + TextAdvance(frag.Width - frag.HangingEnd);
                         // A split run also accumulates the preceding glyph advances.
                         max = Math.Max(max, tb.Fragments.Count == 1 ? edge : TextAdvance(edge));
                     }
@@ -406,7 +407,9 @@ internal static class IntrinsicSizes
                     max = Math.Max(max, img.Frame.X + img.Frame.Width + img.Margin.Right);
                     break;
                 case InlineBox ib when
-                    ib.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline-block" or "inline-flex" or "inline-grid" or "inline-grid-lanes" }:
+                    ib.Style?.Get(PropertyId.Display) is CssKeyword atomicDisplay
+                    && (atomicDisplay.Name is "inline-block" or "inline-flex" or "inline-grid" or "inline-grid-lanes"
+                        || CssDisplay.IsInlineListRoot(atomicDisplay.Name)):
                     max = Math.Max(max, ib.Frame.X + ib.Frame.Width + ib.Margin.Right);
                     break;
                 case BlockBox bb when BlockLayout.IsFloat(bb.Style):

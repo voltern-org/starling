@@ -242,7 +242,7 @@ internal sealed partial class InlineLayout
                     ChangeEmbedding(part.Box.Parent);
                 }
                 var start = _scalars.Count;
-                if (part.Box is TextBox text)
+                if (part.Box is TextBox text && text.Fragments[part.Index].Form != VerticalForm.Combined)
                 {
                     line.RightEdge -= text.Fragments[part.Index].LeadingAutospace;
                     foreach (var rune in text.Fragments[part.Index].Text.EnumerateRunes())
@@ -476,7 +476,7 @@ internal sealed partial class InlineLayout
                     continue;
                 }
                 var fragment = text.Fragments[part.Index];
-                if (fragment.Shaped is not { Glyphs.Length: > 0 } shape || string.IsNullOrWhiteSpace(fragment.Text))
+                if (fragment.Form != VerticalForm.Sideways || fragment.Shaped is not { Glyphs.Length: > 0 } shape || string.IsNullOrWhiteSpace(fragment.Text))
                 {
                     continue;
                 }

@@ -911,6 +911,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         var policy = element is null ? DocumentReferrers.PolicyOf(source) : DocumentReferrers.ForHyperlink(element);
         return new NavigationInitiator(origin, referrer, policy, involvement is UserInvolvement.Activation or UserInvolvement.BrowserUI)
         {
+            SourceDocument = new WeakReference<Document>(source),
             Creator = CreatorOf(origin, source, sourceUrl),
         };
     }

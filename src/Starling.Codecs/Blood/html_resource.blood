@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+fn html_resource_space(c: u16) -> bool {
+    c == 9 || c == 10 || c == 12 || c == 13 || c == 32
+}
+
+fn starling_ascii_keyword(token: [u16], spelling: str) -> bool {
+    if token.len() != spelling.len() {
+        return false
+    }
+    for i in 0u64..token.len() {
+        let c = token[i]
+        let lower = if c >= 65 && c <= 90 { c + 32 } else { c }
+        if lower != spelling.byte(i).to_u16() {
+            return false
+        }
+    }
+    true
+}
+
+// HTML link types. The flags agree with HtmlLinkElements.Relationships.
+fn html_link_token(token: [u16]) -> i32 {
+    if starling_ascii_keyword(token, "stylesheet") { return 1 }
+    if starling_ascii_keyword(token, "alternate") { return 2 }
+    if starling_ascii_keyword(token, "preload") { return 4 }
+    if starling_ascii_keyword(token, "modulepreload") { return 8 }
+    if starling_ascii_keyword(token, "prefetch") { return 16 }
+    if starling_ascii_keyword(token, "preconnect") { return 32 }
+    if starling_ascii_keyword(token, "dns-prefetch") { return 64 }
+    if starling_ascii_keyword(token, "icon") { return 128 }
+    0
+}
+
+fn html_link_rel(input: [u16]) -> i32 {
+    let start = 0u64
+    let flags = 0i32
+    for i in 0u64..input.len() {
+        if html_resource_space(input[i]) {
+            if start < i {
+                flags = flags | html_link_token(input[start..i])
+            }
+            start = i + 1
+        }
+    }
+    if start < input.len() {
+        flags = flags | html_link_token(input[start..input.len()])
+    }
+    flags
+}
+
+fn html_mime_suffix(essence: [u16], suffix: str) -> bool {
+    essence.len() >= suffix.len()
+        && css_name_is(essence[essence.len() - suffix.len()..essence.len()], suffix)
+}
+
+// MIME Sniffing §4.6. The parser has already validated the essence and
+// normalized its two tokens to lowercase, without parameters.
+fn html_mime_type(name: [u16]) -> i32 {
+    if css_name_is(name, "text/javascript") || css_name_is(name, "application/javascript")
+        || css_name_is(name, "text/ecmascript") || css_name_is(name, "application/ecmascript")
+        || css_name_is(name, "text/jscript") || css_name_is(name, "text/livescript")
+        || css_name_is(name, "text/x-ecmascript") || css_name_is(name, "text/x-javascript")
+        || css_name_is(name, "application/x-ecmascript") || css_name_is(name, "application/x-javascript")
+        || name.len() == 18 && css_name_prefix(name, "text/javascript1.") && name[17] >= 48 && name[17] <= 53 {
+        return 1
+    }
+    if css_name_is(name, "application/json") || css_name_is(name, "text/json") || html_mime_suffix(name, "+json") {
+        return 2
+    }
+    if css_name_is(name, "image/svg+xml") {
+        return 3
+    }
+    if css_name_is(name, "text/xml") || css_name_is(name, "application/xml") || html_mime_suffix(name, "+xml") {
+        return 4
+    }
+    if css_name_is(name, "audio/aac") || css_name_is(name, "audio/flac") || css_name_is(name, "audio/mp3")
+        || css_name_is(name, "audio/mp4") || css_name_is(name, "audio/mpeg") || css_name_is(name, "audio/ogg")
+        || css_name_is(name, "audio/wav") || css_name_is(name, "audio/wave") || css_name_is(name, "audio/webm")
+        || css_name_is(name, "audio/x-wav") || css_name_is(name, "video/mp4") || css_name_is(name, "video/ogg")
+        || css_name_is(name, "video/webm") || css_name_is(name, "application/ogg") {
+        return 5
+    }
+    if css_name_is(name, "text/html") || css_name_is(name, "text/plain") || css_name_is(name, "text/css")
+        || css_name_is(name, "text/vtt") || css_name_is(name, "image/png") || css_name_is(name, "image/jpeg")
+        || css_name_is(name, "image/webp") || css_name_is(name, "image/gif") || css_name_is(name, "image/bmp")
+        || css_name_is(name, "image/avif") || css_name_is(name, "image/x-icon")
+        || css_name_is(name, "image/vnd.microsoft.icon") || css_name_is(name, "font/woff")
+        || css_name_is(name, "font/woff2") || css_name_is(name, "font/otf") || css_name_is(name, "font/ttf")
+        || css_name_is(name, "application/wasm") {
+        return 6
+    }
+    0
+}
+
+@export("starling_html_resource_type")
+pub fn html_resource_type(input: [u16], mode: i32) -> i32 {
+    if mode == 0 { return html_link_rel(input) }
+    if mode == 1 { return html_mime_type(input) }
+    -1
+}

@@ -71,6 +71,7 @@ public sealed partial class StarlingHttpClient
 
         await using var response = fetched.Value;
         var body = await BufferBodyAsync(response, run.BufferedBody, maxBodyBytes, ct).ConfigureAwait(false);
+        response.CompleteTiming(body.IsOk ? body.Value.LongLength : 0);
         return body.IsErr
             ? Result<SubresourceResponse, FetchFailure>.Err(body.Error)
             : Result<SubresourceResponse, FetchFailure>.Ok(
@@ -178,8 +179,12 @@ public sealed partial class StarlingHttpClient
             Response = timing.Response with { ResponseEnd = complete ? Stopwatch.GetTimestamp() : 0 },
         };
 
-        public ValueTask<Result<byte[], FetchFailure>> BufferAsync(CancellationToken ct) =>
-            client.BufferBodyAsync(Response, buffered, limit, ct);
+        public async ValueTask<Result<byte[], FetchFailure>> BufferAsync(CancellationToken ct)
+        {
+            var body = await client.BufferBodyAsync(Response, buffered, limit, ct).ConfigureAwait(false);
+            Response.CompleteTiming(body.IsOk ? body.Value.LongLength : 0);
+            return body;
+        }
 
         public ValueTask DisposeAsync() => Response.DisposeAsync();
     }
@@ -295,7 +300,7 @@ public sealed partial class StarlingHttpClient
         return psl.RegistrableDomain(originHost) is { } domain && string.Equals(domain, psl.RegistrableDomain(host), StringComparison.Ordinal);
     }
 
-    private sealed class FetchRun(StarlingHttpClient client, NetworkRequest request, bool keepOpaqueBody, bool navigation)
+    private sealed partial class FetchRun(StarlingHttpClient client, NetworkRequest request, bool keepOpaqueBody, bool navigation)
     {
         private readonly HttpHeaders _headers = request.Headers.Clone();
         private readonly List<StarlingUrl> _urlList = [request.Url];
@@ -375,7 +380,11 @@ public sealed partial class StarlingHttpClient
                 && !(request.EmbedderPolicy == EmbedderPolicy.Credentialless && _tainting == Tainting.Opaque))
             || (request.Credentials == RequestCredentials.SameOrigin && _tainting == Tainting.Basic);
 
-        public async Task<Result<NetworkResponse, FetchFailure>> RunAsync(CancellationToken ct)
+        public Task<Result<NetworkResponse, FetchFailure>> RunAsync(CancellationToken ct)
+            => request.Timing.Report is not null && (request.Url.IsHttp || request.Url.IsHttps)
+                ? RunTimedAsync(ct) : RunCoreAsync(ct);
+
+        private async Task<Result<NetworkResponse, FetchFailure>> RunCoreAsync(CancellationToken ct)
         {
             if (!_headers.Contains("Accept"))
             {
@@ -451,6 +460,9 @@ public sealed partial class StarlingHttpClient
                 var partition = client._documentSite ?? request.TopLevelSite ?? Site.Of(navigation ? Origin.Of(Current) : request.Origin);
                 var lookup = cache.Lookup(hop, partition, request.Cache);
                 var response = lookup.Hit;
+                _timingStarted = true;
+                _cacheHit = response is not null;
+                _revalidated = false;
                 if (response is null)
                 {
                     if (request.Cache == RequestCache.OnlyIfCached)
@@ -474,9 +486,14 @@ public sealed partial class StarlingHttpClient
                         return Transport(sent.Error);
                     }
 
+                    _revalidated = sent.Value.StatusCode == 304;
                     response = await cache.ReceiveAsync(lookup, hop, sent.Value).ConfigureAwait(false);
                 }
 
+                if (request.Timing.Report is not null && !TimingAllowed(response.Headers))
+                {
+                    _timingFailed = true;
+                }
                 if (_tainting == Tainting.Cors && !CorsCheck.Passes(response.Headers, SerializedOrigin, CredentialsIncluded))
                 {
                     await response.DisposeAsync().ConfigureAwait(false);
@@ -954,6 +971,7 @@ public sealed partial class StarlingHttpClient
                 _referrerPolicy = _referrerPolicy,
                 _tainting = _tainting,
                 _taintedOrigin = _taintedOrigin,
+                _timingFailed = _timingFailed,
                 _crossOriginRedirect = _crossOriginRedirect,
                 _firstFetchStart = _firstFetchStart,
                 _redirectEnd = _redirectEnd,
@@ -974,7 +992,7 @@ public sealed partial class StarlingHttpClient
             {
                 var preload = NetworkRun(RequestRedirect.Manual, keepBody: false);
                 preload._headers.Set("Service-Worker-Navigation-Preload", value);
-                return preload.RunAsync(ct);
+                return preload.RunCoreAsync(ct);
             }
 
             var headers = _headers.Clone();
@@ -1000,7 +1018,7 @@ public sealed partial class StarlingHttpClient
             {
                 using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 var run = NetworkRun(request.Redirect, keepOpaqueBody);
-                var network = run.RunAsync(stop.Token);
+                var network = run.RunCoreAsync(stop.Token);
                 try
                 {
                     outcome = await race.SelectAsync(network, static result => result.IsOk

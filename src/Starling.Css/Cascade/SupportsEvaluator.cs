@@ -77,19 +77,19 @@ public static class SupportsEvaluator
             };
         }
 
+        return EvaluateOperators(kinds);
+
+        static byte Operand(bool value) => value ? (byte)'T' : (byte)'F';
+    }
+
+    internal static bool EvaluateOperators(ReadOnlySpan<byte> kinds)
+    {
 #if STARLING_BLOOD_ENGINE
         if (Starling.Codecs.BloodNative.CssSupportsCondition(kinds) is { } supported)
         {
             return supported;
         }
 #endif
-        return EvaluateOperators(kinds);
-
-        static byte Operand(bool value) => value ? (byte)'T' : (byte)'F';
-    }
-
-    private static bool EvaluateOperators(ReadOnlySpan<byte> kinds)
-    {
         const byte Yes = (byte)'T', No = (byte)'F', Not = (byte)'!', And = (byte)'&', Or = (byte)'|';
         if (kinds is [Not, No] or [Yes])
         {

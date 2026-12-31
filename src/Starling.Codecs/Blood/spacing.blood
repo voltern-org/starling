@@ -191,3 +191,27 @@ pub fn punctuation_pair(left: i32, right: i32, mode: i32, changes: [i32]) -> i32
     if b >= 32 { out += 256 }
     out
 }
+
+// CSS Text 4 §5.3. The caller clears "first" and "last" when a line or
+// inline edge intervenes. Only one character may hang at either edge.
+// The result distinguishes unconditional and overflow-only end marks.
+@export("starling_hanging_punctuation")
+pub fn hanging_punctuation(first: i32, last: i32, policy: i32, changes: [i32]) -> i32 {
+    if first < 0 || first > 1114111 || last < 0 || last > 1114111 || policy < 0 || policy > 11
+        || changes.len() == 0 || changes[0] != 0 {
+        return 0
+    }
+    let result = 1i32
+    if policy % 2 == 1 && punctuation_kind(first, 0, changes) / 8 % 2 == 1 {
+        result += 2
+    }
+    if policy >= 2 {
+        let end = punctuation_kind(last, 0, changes)
+        if (policy / 2 % 2 == 1 && end / 16 % 2 == 1) || (policy >= 8 && end >= 32) {
+            result += 4
+        } else if policy / 4 % 2 == 1 && end >= 32 {
+            result += 8
+        }
+    }
+    result
+}

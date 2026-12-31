@@ -174,29 +174,42 @@ public static class HtmlDocumentMembers
     /// trailing ASCII whitespace and replace any internal run of ASCII whitespace
     /// (tab/LF/FF/CR/space only — U+000B and other Unicode spaces are kept) with a
     /// single U+0020.</summary>
-    private static string StripAndCollapseAsciiWhitespace(string s)
+    internal static string StripAndCollapseAsciiWhitespace(string s)
     {
-        static bool IsAsciiWs(char c) => c is '\t' or '\n' or '\f' or '\r' or ' ';
+        if (s.Length == 0)
+        {
+            return s;
+        }
+
+#if STARLING_BLOOD_ENGINE
+        Span<char> output = s.Length <= 256 ? stackalloc char[s.Length] : new char[s.Length];
+        var size = Codecs.BloodNative.HtmlCollapsedText(s, output);
+        if (size > 0 && size - 1 <= output.Length)
+        {
+            var result = output[..(size - 1)];
+            return result.SequenceEqual(s) ? s : result.ToString();
+        }
+#endif
         var sb = new System.Text.StringBuilder(s.Length);
-        var pendingSpace = false;
-        var started = false;
+        var pending = false;
         foreach (var c in s)
         {
-            if (IsAsciiWs(c))
+            if (c is '\t' or '\n' or '\f' or '\r' or ' ')
             {
-                pendingSpace = started;
-                continue;
+                pending = sb.Length != 0;
             }
-
-            if (pendingSpace)
+            else
             {
-                sb.Append(' ');
-                pendingSpace = false;
-            }
+                if (pending)
+                {
+                    sb.Append(' ');
+                    pending = false;
+                }
 
-            sb.Append(c);
-            started = true;
+                sb.Append(c);
+            }
         }
+
         return sb.ToString();
     }
 }

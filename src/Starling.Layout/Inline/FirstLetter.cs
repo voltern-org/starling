@@ -192,7 +192,7 @@ internal sealed partial class InlineLayout
         if (lineChanges)
         {
             var indices = new List<int>();
-            var rendered = TextTransforms.Apply(source[end..], line, indices);
+            var rendered = TextTransforms.ApplyToRun(source[end..], line, box, false, indices, end);
             var cursor = 0;
             for (var i = box.FirstLetter?.End ?? 0; i < box.FirstLineFragments; i++)
             {
@@ -212,9 +212,9 @@ internal sealed partial class InlineLayout
         }
 
         return string.Concat(source[..range.Start],
-            TextTransforms.ApplyToRun(source[range], letter, box, keepLength: false),
-            TextTransforms.ApplyToRun(source[end..lineEnd], line, box, keepLength: false),
-            TextTransforms.ApplyToRun(source[lineEnd..], normal, box, keepLength: false));
+            TextTransforms.ApplyToRun(source[range], letter, box, keepLength: false, sourceOffset: range.Start.Value),
+            TextTransforms.ApplyToRun(source[end..lineEnd], line, box, keepLength: false, sourceOffset: end),
+            TextTransforms.ApplyToRun(source[lineEnd..], normal, box, keepLength: false, sourceOffset: lineEnd));
     }
 
     private static Box.Box? FirstLineParent(Box.Box box)

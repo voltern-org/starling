@@ -75,6 +75,12 @@ internal sealed class FormControlState
     /// <see cref="SelectednessEpoch"/> after it ran.</summary>
     public SelectReset? LastReset { get; set; }
 
+    public SelectedContentState? SelectedContent { get; set; }
+
+    // These links are local to the select and are never copied by cloneNode().
+    public Element? SelectedContentOwner { get; set; }
+    public Element? SourceOption { get; set; }
+
     // Advances whenever any option's selectedness or disabledness may change, so a select's last reset result is
     // current only while it has not moved.
     private static long s_selectednessEpoch;

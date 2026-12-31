@@ -205,6 +205,54 @@ public static class CssBorderImage
         return image is not BackgroundImage.None;
     }
 
+    internal static CssValue ComputeSlice(CssValue value, CssResolutionContext context)
+    {
+        if (value is not CssValueList list)
+        {
+            return ComputePart(value, context);
+        }
+        CssValue[]? changed = null;
+        for (var i = 0; i < list.Values.Count; i++)
+        {
+            var next = ComputePart(list.Values[i], context);
+            if (!ReferenceEquals(list.Values[i], next))
+            {
+                (changed ??= [.. list.Values])[i] = next;
+            }
+        }
+        return changed is null ? value : new CssValueList(changed);
+
+        static CssValue ComputePart(CssValue part, CssResolutionContext context)
+        {
+            var computed = part is CssCalc ? CssCalcResolver.Resolve(part, context.WithNumericPercentages()) : part;
+            return computed switch
+            {
+                CssNumber { Value: < 0 } => new CssNumber(0),
+                CssPercentage { Value: < 0 } => new CssPercentage(0),
+                _ => computed,
+            };
+        }
+    }
+
+    private static bool SliceMember(CssValue value)
+        => value is CssNumber or CssPercentage or CssKeyword { Name: "fill" }
+            or CssCalc { Expression.Type: NumericType.Percentage or NumericType.Number };
+
+    // Validate the number and percentage positions without evaluating a
+    // calculation. Its result is clamped after substitution on each element.
+    private static bool ValidSlice(IReadOnlyList<CssValue> parts)
+    {
+        CssValue[]? checkedParts = null;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (parts[i] is CssCalc && SliceMember(parts[i]))
+            {
+                (checkedParts ??= [.. parts])[i] = new CssNumber(0);
+            }
+        }
+        return TryParseSlice(checkedParts ?? parts, out _);
+    }
+
     /// <summary><c>[&lt;number [0,∞]&gt; | &lt;percentage [0,∞]&gt;]{1,4} &amp;&amp; fill?</c>.</summary>
     public static bool TryParseSlice(IReadOnlyList<CssValue> parts, out BorderImageSlice slice)
     {
@@ -364,16 +412,16 @@ public static class CssBorderImage
                 continue;
             }
 
-            if (slice is null && value is CssNumber or CssPercentage or CssKeyword { Name: "fill" })
+            if (slice is null && SliceMember(value))
             {
                 var end = i;
-                while (end < values.Count && values[end] is CssNumber or CssPercentage or CssKeyword { Name: "fill" })
+                while (end < values.Count && SliceMember(values[end]))
                 {
                     end++;
                 }
 
                 slice = Group(values, i, end);
-                if (!TryParseSlice(Parts(slice), out _))
+                if (!ValidSlice(Parts(slice)))
                 {
                     return false;
                 }
@@ -434,8 +482,9 @@ public static class CssBorderImage
     /// <summary>True when <paramref name="parts"/> is a valid value of the longhand <paramref name="property"/>.</summary>
     public static bool IsValid(Properties.PropertyId property, IReadOnlyList<CssValue> parts) => property switch
     {
-        Properties.PropertyId.BorderImageSource => TryParseSource(parts, out _),
-        Properties.PropertyId.BorderImageSlice => TryParseSlice(parts, out _),
+        Properties.PropertyId.BorderImageSource => parts is [var source] && CssBackground.IsImageChoice(source)
+            || TryParseSource(parts, out _),
+        Properties.PropertyId.BorderImageSlice => ValidSlice(parts),
         Properties.PropertyId.BorderImageWidth => TryParseWidth(ForValidation(parts), out _),
         Properties.PropertyId.BorderImageOutset => TryParseOutset(ForValidation(parts), out _),
         Properties.PropertyId.BorderImageRepeat => TryParseRepeat(parts, out _),
@@ -559,6 +608,7 @@ public static class CssBorderImage
 
     private static bool IsImage(CssValue value)
         => value is CssUrl or CssGradient
+            || CssBackground.IsImageChoice(value)
             || (value is CssFunctionValue && CssBackground.ParseImages(value) is [not BackgroundImage.None]);
 
     private static bool IsSlash(CssValue value) => value is CssKeyword { Name: "/" };

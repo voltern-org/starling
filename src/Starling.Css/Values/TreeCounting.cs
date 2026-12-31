@@ -62,7 +62,7 @@ internal static class TreeCounting
         for (var i = 0; i < values.Count; i++)
         {
             if (values[i] is CssFunction function
-                && (IsTreeCounting(function.Name) || Contains(function.Values)))
+                && (IsTreeCounting(function.Name) || CssRandom.NeedsBinding(function) || Contains(function.Values)))
             {
                 return true;
             }
@@ -77,7 +77,7 @@ internal static class TreeCounting
 
     // Typed custom properties and color channels still hold component
     // values when they acquire a target. Keep untouched token lists shared.
-    public static IReadOnlyList<CssComponentValue> BindTokens(IReadOnlyList<CssComponentValue> values, Element? element)
+    public static IReadOnlyList<CssComponentValue> BindTokens(IReadOnlyList<CssComponentValue> values, Element? element, string? frame = null)
     {
         CssComponentValue[]? changed = null;
         for (var i = 0; i < values.Count; i++)
@@ -99,16 +99,17 @@ internal static class TreeCounting
                 }
                 else
                 {
-                    var bound = BindTokens(function.Values, element);
+                    var bound = BindTokens(function.Values, element, frame);
                     if (!ReferenceEquals(bound, function.Values))
                     {
-                        item = function with { Values = bound };
+                        function = function with { Values = bound };
                     }
+                    item = CssRandom.NeedsBinding(function) ? CssRandom.WithKey(function, default, bind: true, element, frame) : function;
                 }
             }
             else if (item is CssSimpleBlock block)
             {
-                var bound = BindTokens(block.Values, element);
+                var bound = BindTokens(block.Values, element, frame);
                 if (!ReferenceEquals(bound, block.Values))
                 {
                     item = block with { Values = bound };
@@ -178,6 +179,8 @@ internal static class TreeCounting
     {
         switch (node)
         {
+            case CalcRandomKey random:
+                return new CalcNumber(random.Key.Fraction(element));
             case CalcFunction { Name: "sibling-index" or "sibling-count" } sibling:
                 // CSSWG #13736. A failed tree-scoped reference behaves
                 // like an only child, hiding the contents of a shadow tree.
@@ -193,7 +196,12 @@ internal static class TreeCounting
                     }
                 }
 
-                return changed is null ? node : function with { Arguments = changed };
+                if (changed is null)
+                {
+                    return node;
+                }
+                var result = function with { Arguments = changed };
+                return result.Name == "random" ? CalcEvaluator.SimplifyRandom(result) : result;
             case CalcBinary binary:
                 var left = Bind(binary.Left, element, outsideScope);
                 var right = Bind(binary.Right, element, outsideScope);

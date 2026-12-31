@@ -452,7 +452,7 @@ public sealed record CssCalc(CalcNode Expression) : CssValue
 
     public override string ToString() => Expression switch
     {
-        CalcFunction { Name: "calc-mix" } mix => Cssom.CalculationText.Serialize(mix),
+        CalcFunction { Name: "calc-mix" or "random" } function => Cssom.CalculationText.Serialize(function),
         CalcBinary or CalcNegate => "calc" + Expression,
         _ => "calc(" + Expression + ")",
     };
@@ -537,7 +537,7 @@ public sealed record CalcFunction(string Name, IReadOnlyList<CalcNode> Arguments
 {
     public override NumericType Type => ResultType;
     public override string ToString()
-        => Name == "calc-mix" ? Cssom.CalculationText.Serialize(this)
+        => Name is "calc-mix" or "random" ? Cssom.CalculationText.Serialize(this)
             : Name + "(" + string.Join(", ", Arguments.Select(a => a.ToString())) + ")";
 }
 

@@ -72,6 +72,42 @@ fn ruby_overhang(mut v: [f64]) -> i32 {
     1
 }
 
+// Keep the height of an annotation band while centering its actual
+// face in that band. Odd leading goes below the baseline.
+fn ruby_fallback(mut v: [f64]) -> i32 {
+    if v.len() != 3 { return 0 }
+    let above = v[1] + std.f64.floor((v[0] - v[1] - v[2]) * 0.5)
+    if !std.f64.is_finite(above) { return 0 }
+    let clamped = std.f64.min(v[0], std.f64.max(0.0, above))
+    v[1] = v[0] - clamped
+    v[0] = clamped
+    1
+}
+
+// CSS Ruby 1 §2. A non-internal inline (0) forms an anonymous
+// base. The internal roles are base (1), annotation (2), base
+// container (3), and annotation container (4).
+fn ruby_space_kind(mut v: [f64]) -> i32 {
+    if v.len() != 2 { return 0 }
+    let left = v[0]
+    let right = v[1]
+    if left > 4.0 || right > 4.0 || left != std.f64.floor(left) || right != std.f64.floor(right) {
+        return 0
+    }
+    if right == 4.0 || (right == 2.0 && left != 2.0) {
+        v[0] = 0.0
+    } else if right == 2.0 {
+        v[0] = 2.0
+    } else if left >= 2.0 || right == 3.0 {
+        v[0] = 3.0
+    } else if left == 0.0 && right == 0.0 {
+        v[0] = 4.0
+    } else {
+        v[0] = 1.0
+    }
+    1
+}
+
 @export("starling_css_ruby_metrics")
 pub fn css_ruby_metrics(mut values: [f64], op: i32) -> i32 {
     if values.len() > 5 { return 0 }
@@ -82,5 +118,7 @@ pub fn css_ruby_metrics(mut values: [f64], op: i32) -> i32 {
     if op == 1 { return ruby_band(mut values) }
     if op == 2 { return ruby_emphasis(mut values) }
     if op == 3 { return ruby_overhang(mut values) }
+    if op == 4 { return ruby_fallback(mut values) }
+    if op == 5 { return ruby_space_kind(mut values) }
     0
 }

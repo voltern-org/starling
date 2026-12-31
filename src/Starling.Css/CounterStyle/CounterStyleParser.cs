@@ -1,5 +1,7 @@
+using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
+using Starling.Css.Values;
 
 namespace Starling.Css.CounterStyle;
 
@@ -37,9 +39,20 @@ public static class CounterStyleParser
         }
 
         var result = new CounterStyleRule { Name = name };
+        Dictionary<(string Descriptor, int Index), CssValue>? images = null;
         foreach (var declaration in declarations)
         {
             var parts = declaration.Value;
+            for (var i = 0; i < parts.Count; i++)
+            {
+                if (parts[i] is CssTokenValue { Token.Type: CssTokenType.Url }
+                    || parts[i] is CssFunction function && !CssValueParser.IsMathFunction(function.Name.ToLowerInvariant()))
+                {
+                    var slot = declaration.Name switch { "additive-symbols" => i / 3, "pad" => 0, _ => i };
+                    var image = CssValueParser.ParseComponentValue(parts[i]);
+                    (images ??= [])[(declaration.Name, slot)] = ComputedUrls.Resolve(image, null, declaration.BaseUrl);
+                }
+            }
             switch (declaration.Name)
             {
                 case "system":
@@ -94,7 +107,7 @@ public static class CounterStyleParser
             }
         }
 
-        counterStyle = result;
+        counterStyle = images is null ? result : result with { Images = images };
         return true;
     }
 

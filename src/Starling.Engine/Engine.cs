@@ -170,6 +170,7 @@ public sealed partial class StarlingEngine
         return new FetchClient(url, windowState.Origin, csp, guard, DocumentReferrers.LivePolicyOf(doc))
         {
             EmbedderPolicy = fetched.EmbedderPolicy,
+            Timing = Bindings.PerformanceBinding.ResourceTimingsFor(doc, "css"),
             ServiceWorker = Bindings.ServiceWorkerFetch.ForDocument(doc),
         };
     }
@@ -962,10 +963,6 @@ public sealed partial class StarlingEngine
                 {
                     var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
                     scripts.PrepareScripts(doc, tail);
-                    if (hasScripts && steps is not null)
-                    {
-                        scripts.ParserModules = LinkResourceLoader.StartParserModules(doc, scripts, tail);
-                    }
 
                     // Images already parsed can download alongside blocking sheets.
                     if (steps is not null && doc.ElementsByTagName("img").Count != 0)
@@ -2170,8 +2167,8 @@ public sealed partial class StarlingEngine
     {
         var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState,
             canvasHost, images, lateStartFrameMs: null, clock, workQueued, ct);
-        session.Links.QueueParserLinks(document, scriptFetcher.ParserModules);
-        scriptFetcher.ParserModules = null;
+        session.Links.QueueParserLinks(document, scriptFetcher.ParserPreloads);
+        scriptFetcher.ParserPreloads = null;
         session.Session.SetDocumentReadiness(DocumentReadyState.Loading);
         return session;
     }
@@ -2434,6 +2431,10 @@ public sealed partial class StarlingEngine
         var clock = new SettleClock(s.Session.ClockMilliseconds, mode);
         var awaitLateSheets = mode == SettleMode.Snapshot;
         await PumpToQuiescenceAsync(s, clock, awaitLinks: true, ct).ConfigureAwait(false);
+        if (mode == SettleMode.Snapshot)
+        {
+            s.Images.StartSnapshotBackgrounds();
+        }
 
         // Parser-inserted frames load on the event loop during the pump, so their
         // documents' style sheets, fonts and images load here, before load.

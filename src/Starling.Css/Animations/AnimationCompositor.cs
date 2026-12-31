@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Starling.Css.Cascade;
+using Starling.Css.CounterStyle;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
@@ -323,7 +324,8 @@ public sealed class AnimationCompositor
                         continue;
                     }
                     if (before.TryGet(prop, out var oldVal) && staticStyle.TryGet(prop, out var newVal)
-                        && !ReferenceEquals(oldVal, newVal))
+                        && (!ReferenceEquals(oldVal, newVal)
+                            || !ReferenceEquals(before.NameScopes?.For(prop), staticStyle.NameScopes?.For(prop))))
                     {
                         if (FollowsAncestorTransition(element, before, staticStyle, prop))
                         {
@@ -370,7 +372,16 @@ public sealed class AnimationCompositor
                             continue;
                         }
 
-                        _transitions.OnValueChanged(element, prop, oldVal, newVal, read);
+                        if (prop is PropertyId.ListStyleType or PropertyId.Content)
+                        {
+                            var from = CounterValues.HasScopedStyle(prop, oldVal) ? before.NameScopes?.For(prop) : null;
+                            var to = CounterValues.HasScopedStyle(prop, newVal) ? staticStyle.NameScopes?.For(prop) : null;
+                            _transitions.ApplyChange(element, prop, oldVal, newVal, read, null, from, to);
+                        }
+                        else
+                        {
+                            _transitions.OnValueChanged(element, prop, oldVal, newVal, read);
+                        }
                     }
                 }
 
@@ -385,7 +396,7 @@ public sealed class AnimationCompositor
         ObserveAnimations(element, null, hidden ? null : staticStyle);
         if (_lastDecls.Count > 0)
         {
-            if (hidden || staticStyle.Get(PropertyId.Display) is not CssKeyword { Name: "list-item" })
+            if (hidden || !CssDisplay.IsListItem(staticStyle.Get(PropertyId.Display)))
             {
                 ObserveAnimations(element, "::marker", null);
             }
@@ -777,7 +788,8 @@ public sealed class AnimationCompositor
                 (overrides ??= scratch.Overrides)[prop] = lengthContext is { } frameContext && VarDependentOf(baseStyle, prop) is { } dependent
                     // The frame's value stands in for the parent's: a value that
                     // inherits took it, and it does not read this element's font.
-                    ? StyleEngine.ComputeFrameValue(dependent, customProperties, element, baseStyle, frameContext, value)
+                    ? StyleEngine.ComputeFrameValue(dependent, customProperties, element, baseStyle, frameContext, value,
+                        ArbitrarySubstitution.IdentifierContext.ForAnimation(Cascade, baseStyle, frameContext, parentFrame?.CustomProperties))
                     : value;
             }
         }
@@ -840,6 +852,10 @@ public sealed class AnimationCompositor
                 continue;
             }
 
+            if (prop is PropertyId.ListStyleType or PropertyId.Content)
+            {
+                scopes = TreeNameScopes.With(scopes, prop, _transitions.CurrentScope(element, prop));
+            }
             (overrides ??= scratch.Overrides)[prop] = transVal;
         }
 
@@ -937,7 +953,7 @@ public sealed class AnimationCompositor
             var absent = IsUndisplayed(pseudoStyle) || origin is not null && IsUndisplayed(origin)
                 || pseudoStyle.Get(PropertyId.Content) is CssKeyword { Name: "none" }
                 || pseudo == PseudoElement.Marker && origin is not null
-                    && origin.Get(PropertyId.Display) is not CssKeyword { Name: "list-item" };
+                    && !CssDisplay.IsListItem(origin.Get(PropertyId.Display));
             ObserveAnimations(element, selector, absent ? null : pseudoStyle);
         }
 
@@ -1121,7 +1137,9 @@ public sealed class AnimationCompositor
         private CssValue? ResolveValue(CssValue value)
         {
             var context = StyleEngine.PropertyContext(Property, LengthContext, _style.FontSizeContext);
-            if (StyleEngine.ResolveKeyframeValue(value, _customProperties, _element, context) is not { } substituted)
+            var identifiers = value is CssPendingSubstitution
+                ? ArbitrarySubstitution.IdentifierContext.ForAnimation(_cascade, _style, context, _parent?.CustomProperties) : null;
+            if (StyleEngine.ResolveKeyframeValue(value, _customProperties, _element, context, identifiers) is not { } substituted)
             {
                 return null;
             }

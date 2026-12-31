@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using Starling.Css.CounterStyle;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
 using Starling.Css.Transforms;
@@ -295,7 +296,7 @@ public static partial class PropertyRegistry
             yield break;
         }
 
-        if (ImageSetParser.Normalize(declaration.Value) is not { } normalized)
+        if (ImageSetParser.Normalize(CssRandom.Index(declaration.Value, name)) is not { } normalized)
         {
             yield break;
         }
@@ -328,11 +329,18 @@ public static partial class PropertyRegistry
         // round-trips and DevTools-style inspection sees the original text.
         var values = name == "font-family"
             ? FontFamilyValueParser.Parse(declaration.Value)
+            : name is "list-style" or "list-style-type" or "counter-reset" or "counter-increment" or "counter-set" or "content"
+            ? CounterValues.Parse(name, declaration.Value)
             : CssValueParser.ParseComponents(declaration.Value,
                 gridLine: name is "grid-row" or "grid-column" or "grid-area" || GridPlacement.IsLine(name),
                 namedIdentifiers: name is "transition" or "transition-property" or "animation" or "animation-name" or "animation-timeline" or "color-scheme"
                     or "view-transition-name" or "container-name" or "container",
-                preserveCalculations: name is "animation-range" or "animation-range-start" or "animation-range-end");
+                preserveCalculations: name is "animation-range" or "animation-range-start" or "animation-range-end"
+                    or "border-image-slice" or "border-image");
+        if (values is null)
+        {
+            yield break;
+        }
         if (name == "view-transition-name" && !userAgent && values is [var transition] && ReservedTransitionName(transition))
         {
             yield break;
@@ -453,6 +461,7 @@ public static partial class PropertyRegistry
             PropertyId.LineHeight => new CssKeyword("normal"),
             PropertyId.TextAlign or PropertyId.TextAlignAll => new CssKeyword("start"),
             PropertyId.TextAlignLast or PropertyId.TextJustify => new CssKeyword("auto"),
+            PropertyId.TextGroupAlign => new CssKeyword("none"),
             PropertyId.TextAutospace or PropertyId.TextSpacingTrim or PropertyId.TextSpacing => new CssKeyword("normal"),
             PropertyId.TextAutospaceSize => new CssNumber(0.125),
             PropertyId.HangingPunctuation => new CssKeyword("none"),
@@ -893,8 +902,7 @@ public static partial class PropertyRegistry
             case "counter-reset" or "counter-increment" or "counter-set":
                 {
                     var longhand = Names[name];
-                    var value = values.Count == 1 ? values[0] : new CssValueList(values);
-                    if (IsCssWideKeyword(value) || CssCounters.TryParse(value, 0, out _))
+                    if ((values.Count == 1 && IsCssWideKeyword(values[0]) ? values[0] : CssCounters.Specified(values, name)) is { } value)
                     {
                         yield return new PropertyDeclaration(longhand, value, important);
                     }
@@ -1478,6 +1486,11 @@ public static partial class PropertyRegistry
                 yield return new PropertyDeclaration(PropertyId.HangingPunctuation, new CssValueList(values), important);
                 break;
 
+            case "text-transform" when values.Count > 1:
+                values.Sort(static (a, b) => TransformOrder(a).CompareTo(TransformOrder(b)));
+                yield return new PropertyDeclaration(PropertyId.TextTransform, new CssValueList(values), important);
+                break;
+
             case "text-combine-upright" when values is [CssKeyword { Name: "digits" }, _]:
                 yield return new PropertyDeclaration(PropertyId.TextCombineUpright, new CssValueList(values), important);
                 break;
@@ -1526,42 +1539,10 @@ public static partial class PropertyRegistry
 
                 break;
 
-            // CSS Display 3 §2.1: the two-value `display` syntax
-            // (<display-outside> <display-inside>) is normalized to its
-            // single-keyword legacy equivalent.
-            case "display" when values.Count == 2
-                && values[0] is CssKeyword o && values[1] is CssKeyword inr:
+            case "display" when values.Count > 1 || values is [CssKeyword { Name: "flow" }]:
+                if (CssDisplay.Normalize(values) is { } display)
                 {
-                    var (a, b) = (o.Name, inr.Name);
-                    // Accept either order of outer/inner.
-                    var outer = a is "block" or "inline" or "run-in" ? a : b;
-                    var inner = outer == a ? b : a;
-                    var normalized = (outer, inner) switch
-                    {
-                        ("block", "flow") => "block",
-                        ("block", "flow-root") => "flow-root",
-                        ("inline", "flow") => "inline",
-                        ("inline", "flow-root") => "inline-block",
-                        ("block", "flex") => "flex",
-                        ("inline", "flex") => "inline-flex",
-                        ("block", "grid") => "grid",
-                        ("inline", "grid") => "inline-grid",
-                        ("block", "grid-lanes") => "grid-lanes",
-                        ("inline", "grid-lanes") => "inline-grid-lanes",
-                        ("block", "table") => "table",
-                        ("inline", "table") => "inline-table",
-                        ("inline", "ruby") => "ruby",
-                        ("block", "ruby") => "block ruby",
-                        _ => null,
-                    };
-                    if (normalized is not null)
-                    {
-                        yield return new PropertyDeclaration(PropertyId.Display, new CssKeyword(normalized), important);
-                    }
-                    else
-                    {
-                        yield return new PropertyDeclaration(PropertyId.Display, new CssValueList(values), important);
-                    }
+                    yield return new PropertyDeclaration(PropertyId.Display, display, important);
                 }
                 break;
             // Compositing 1 §3.4.1 and §3.4.2: one keyword each.
@@ -2150,6 +2131,7 @@ public static partial class PropertyRegistry
     private static bool IsBackgroundImage(CssValue v)
         => v is CssUrl
             || v is CssGradient
+            || CssBackground.IsImageChoice(v)
             || v is CssKeyword { Name: "none" }
             || v is CssFunctionValue { Name: "linear-gradient" or "radial-gradient" or "conic-gradient" or "repeating-linear-gradient" or "repeating-radial-gradient" or "repeating-conic-gradient" or "image-set" or "image" or "cross-fade" or "url" };
 
@@ -2499,6 +2481,13 @@ public static partial class PropertyRegistry
         yield return new PropertyDeclaration(PropertyId.TextDecorationColor, color ?? InitialValue(PropertyId.TextDecorationColor), important);
     }
 
+    private static int TransformOrder(CssValue value) => value switch
+    {
+        CssKeyword { Name: "full-width" } => 1,
+        CssKeyword { Name: "full-size-kana" } => 2,
+        _ => 0,
+    };
+
     private static int IndentOrder(CssValue value) => value switch
     {
         CssKeyword { Name: "hanging" } => 1,
@@ -2580,12 +2569,8 @@ public static partial class PropertyRegistry
 
     private static IEnumerable<PropertyDeclaration> ExpandListStyle(List<CssValue> values, bool important)
     {
-        // CSS Lists 3 §2.5 — list-style: <list-style-type> || <list-style-position> || <list-style-image>
-        // `none` is ambiguous (it can satisfy list-style-type OR list-style-image);
-        // per spec the first `none` sets list-style-type and a second sets the image,
-        // but the common case is a single `none` meaning "no marker", which we map to
-        // the type. Author CSS like `list-style: square inside` sets two longhands;
-        // an unspecified longhand is reset to its initial value.
+        // CSS Lists 3 §3.5. Resolve none only after the other components.
+        // A second position keyword can name a custom counter style.
         CssValue? type = null;
         CssValue? position = null;
         CssValue? image = null;
@@ -2593,53 +2578,35 @@ public static partial class PropertyRegistry
 
         foreach (var v in values)
         {
-            if (v is CssUrl || v is CssFunctionValue { Name: "linear-gradient" or "radial-gradient" or "conic-gradient" or "image-set" or "image" or "cross-fade" or "url" })
+            if (v is not CssKeyword && IsBackgroundImage(v))
             {
                 image ??= v;
             }
             else if (v is CssKeyword k)
             {
-                if (k.Name is "inside" or "outside")
+                if (position is null && k.Name is "inside" or "outside")
                 {
-                    position ??= v;
+                    position = v;
                 }
                 else if (k.Name == "none")
                 {
-                    // First none → type; a second none → image (per §2.5).
-                    if (!sawNone) { type ??= new CssKeyword("none"); sawNone = true; }
-                    else
-                    {
-                        image ??= new CssKeyword("none");
-                    }
-                }
-                else if (IsListStyleTypeKeyword(k.Name))
-                {
-                    type ??= v;
+                    sawNone = true;
                 }
                 else
                 {
                     type ??= v; // custom @counter-style names etc.
                 }
             }
-            else if (v is CssString)
+            else if (v is CssString or CssFunctionValue { Name: "symbols" })
             {
-                // A <string> in list-style is a custom marker counter symbol;
-                // route it to list-style-type so the marker can render it.
                 type ??= v;
             }
         }
 
-        yield return new PropertyDeclaration(PropertyId.ListStyleType, type ?? new CssKeyword("disc"), important);
+        yield return new PropertyDeclaration(PropertyId.ListStyleType, type ?? new CssKeyword(sawNone ? "none" : "disc"), important);
         yield return new PropertyDeclaration(PropertyId.ListStylePosition, position ?? new CssKeyword("outside"), important);
         yield return new PropertyDeclaration(PropertyId.ListStyleImage, image ?? new CssKeyword("none"), important);
     }
-
-    private static bool IsListStyleTypeKeyword(string name)
-        => name is "disc" or "circle" or "square" or "decimal" or "decimal-leading-zero"
-            or "lower-alpha" or "upper-alpha" or "lower-latin" or "upper-latin"
-            or "lower-roman" or "upper-roman" or "lower-greek"
-            or "armenian" or "georgian" or "none";
-
 
     private static List<List<CssValue>> SplitTopLevelCommas(List<CssValue> values)
     {
@@ -2888,7 +2855,8 @@ public static partial class PropertyRegistry
 
     private static bool IsColorLike(CssValue value)
         => value is CssColor or CssColorExpression or CssUnsubstitutedColor or CssKeyword { Name: "currentColor" or "currentcolor" or "transparent" }
-            or CssFunctionValue { Name: "rgb" or "rgba" or "hsl" or "hsla" or "hwb" or "lab" or "lch" or "oklab" or "oklch" or "color" or "light-dark" }
+            or CssFunctionValue { Name: "rgb" or "rgba" or "hsl" or "hsla" or "hwb" or "lab" or "lch" or "oklab" or "oklch" or "color" }
+            || (value is CssFunctionValue { Name: "light-dark" } && CssColorExpression.IsColor(value))
             || (value is CssKeyword { Name: var keyword } && SystemColors.TryGet(keyword, out _));
 
     private static bool IsBorderStyle(CssValue value)

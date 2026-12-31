@@ -25,18 +25,34 @@ internal sealed class StackOfOpenElements
 
     public bool IsEmpty => _items.Count == 0;
 
-    public void Push(Element e) => _items.Add(e);
+    public void Push(Element e)
+    {
+        _items.Add(e);
+        if (IsHtmlNamed(e, "select"))
+        {
+            HtmlFormControls.SelectParsingStarted(e);
+        }
+    }
 
     public Element Pop()
     {
         var top = _items[^1];
         _items.RemoveAt(_items.Count - 1);
+        ChildrenParsed(top);
+        return top;
+    }
+
+    // The adoption agency can finish an element without popping its descendants.
+    private static void ChildrenParsed(Element top)
+    {
         if (IsHtmlNamed(top, "option"))
         {
             HtmlFormControls.OptionChildrenParsed(top);
         }
-
-        return top;
+        else if (IsHtmlNamed(top, "select"))
+        {
+            HtmlFormControls.SelectChildrenParsed(top);
+        }
     }
 
     public bool Contains(Element e) => _items.Contains(e);
@@ -56,7 +72,13 @@ internal sealed class StackOfOpenElements
 
     public int IndexOf(Element e) => _items.IndexOf(e);
 
-    public void Remove(Element e) => _items.Remove(e);
+    public void Remove(Element e)
+    {
+        if (_items.Remove(e))
+        {
+            ChildrenParsed(e);
+        }
+    }
 
     public void InsertAt(int index, Element e) => _items.Insert(index, e);
 

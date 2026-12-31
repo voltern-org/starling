@@ -296,6 +296,7 @@ internal sealed class CustomPropertyFrames
             return null;
         }
 
+        var identifiers = ArbitrarySubstitution.IdentifierContext.ForAnimation(Cascade, staticStyle, staticStyle.LengthContext, inheritedMap);
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> custom;
         IEnumerable<string> candidates;
         if (dependents?.DeclaredCustomProperties is { } declared && (animated is not null || ReadsAny(declared, changes)))
@@ -310,7 +311,7 @@ internal sealed class CustomPropertyFrames
                 }
             }
 
-            custom = CustomPropertyCascade.Compute(inheritedMap, redeclared, registrations, element);
+            custom = CustomPropertyCascade.Compute(inheritedMap, redeclared, registrations, element, identifiers);
             custom = CustomPropertyCascade.ComputeRegistered(custom, inheritedMap, registrations, staticStyle.LengthContext, element.OwnerDocument?.BaseUrl);
             candidates = Union(declared.Keys, changes?.Keys, animated?.Keys);
         }
@@ -327,7 +328,7 @@ internal sealed class CustomPropertyFrames
 
             // Typed values already computed for interpolation. Resolve the
             // discrete references together, including cycles across tracks.
-            custom = CustomPropertyCascade.Compute(staticCustom, merged, ComputedStyle.NoRegistrations, element);
+            custom = CustomPropertyCascade.Compute(staticCustom, merged, ComputedStyle.NoRegistrations, element, identifiers);
             candidates = merged.Keys;
         }
 
@@ -364,7 +365,7 @@ internal sealed class CustomPropertyFrames
                     var inputs = dependent.Property is >= PropertyId.TransitionProperty and <= PropertyId.AnimationRangeEnd
                         ? untainted ??= WithoutAnimatedValues(custom, changed)
                         : custom;
-                    (values ??= [])[dependent.Property] = StyleEngine.ComputeFrameValue(dependent, inputs, element, staticStyle, staticStyle.LengthContext, parentValue);
+                    (values ??= [])[dependent.Property] = StyleEngine.ComputeFrameValue(dependent, inputs, element, staticStyle, staticStyle.LengthContext, parentValue, identifiers);
                 }
             }
         }
@@ -600,7 +601,7 @@ internal sealed class CustomPropertyFrames
             var substitutes = CssValueParser.ContainsSubstitutionFunction(tokens);
             if (!substitutes && _registration is { Syntax.IsUniversal: false })
             {
-                tokens = TreeCounting.BindTokens(tokens, _element);
+                tokens = TreeCounting.BindTokens(CssRandom.Index(tokens, _name), _element);
             }
             var cacheable = !substitutes && ReferenceEquals(tokens, keyframe.Tokens);
             if (cacheable && Computed.TryGetValue(value, out var cached) && cached.Context.Equals(context)
@@ -612,7 +613,8 @@ internal sealed class CustomPropertyFrames
             if (substitutes)
             {
                 if (CustomPropertyCascade.ResolveAnimated(
-                    _name, tokens, _style.CustomProperties, _style.VarDependents?.DeclaredCustomProperties, _inherited, _style.Registrations, _element) is not { } resolved)
+                    _name, tokens, _style.CustomProperties, _style.VarDependents?.DeclaredCustomProperties, _inherited, _style.Registrations, _element,
+                    ArbitrarySubstitution.IdentifierContext.ForAnimation(_cascade, _style, context, _inherited)) is not { } resolved)
                 {
                     return null;
                 }

@@ -155,7 +155,7 @@ public class IdbRequest : EventTarget
         ResultVersion++;
     }
 
-    protected override EventTarget? GetTheParent() => Transaction;
+    protected internal override EventTarget? GetTheParent() => Transaction;
 }
 
 /// <summary>An open request (IndexedDB §2.8.1). Its events do not propagate.</summary>
@@ -166,7 +166,7 @@ public sealed class IdbOpenRequest : IdbRequest
 
     internal IIndexedDbEventLoop Loop { get; }
 
-    protected override EventTarget? GetTheParent() => null;
+    protected internal override EventTarget? GetTheParent() => null;
 }
 
 /// <summary>IDBVersionChangeEvent (IndexedDB §4.2).</summary>

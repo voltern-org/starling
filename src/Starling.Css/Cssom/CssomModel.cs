@@ -1,4 +1,5 @@
 using System.Text;
+using Starling.Css.CounterStyle;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
@@ -21,6 +22,9 @@ internal enum DeclarationContext
 
     /// <summary>The descriptors of <c>@font-face</c>.</summary>
     FontFace,
+
+    /// <summary>Local variables and the result of <c>@function</c>.</summary>
+    Function,
 
     /// <summary>The descriptors of <c>@page</c> and properties.</summary>
     Page,
@@ -163,6 +167,8 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         return _context switch
         {
             DeclarationContext.Style => IsValidProperty(declaration),
+            DeclarationContext.Function => !declaration.Important && (name == "result" || IsCustom(declaration.Name))
+                && CssAttrArgument.ValidReferences(declaration.Value),
             DeclarationContext.Keyframe => !IsIgnoredInKeyframe(name) && IsValidProperty(declaration),
             DeclarationContext.FontFace => PropertyGrammar.MatchesDescriptor("@font-face", name, declaration.Value),
             DeclarationContext.Page => !TreeCounting.Contains(declaration.Value)
@@ -301,19 +307,26 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             text = ValueText(OpenTypeSettings.Language(language));
         }
 
-        if (IsCustom(declared) || _context == DeclarationContext.FontFace)
+        if (IsCustom(declared) || _context is DeclarationContext.FontFace or DeclarationContext.Function)
         {
             return Single(declared, null);
         }
 
         var name = PropertyRegistry.Unalias(declared);
         if (!CssValueParser.ContainsSubstitutionFunction(declaration.Value)
-            && ImageSetParser.Normalize(declaration.Value) is { } normalized && !ReferenceEquals(normalized, declaration.Value))
+            && ImageSetParser.Normalize(CssRandom.Index(declaration.Value, name)) is { } normalized && !ReferenceEquals(normalized, declaration.Value))
         {
             declaration = declaration with { Value = normalized };
             text = SerializeComponentValues(declared, normalized);
         }
         text = PropertyRegistry.CssWideKeyword(declaration.Value) ?? CalculationText.Specified(declaration.Value) ?? text;
+        if ((name is "list-style-type" or "counter-reset" or "counter-set" or "counter-increment"
+                || name == "content" && CounterValues.HasCounter(declaration.Value))
+            && !PropertyRegistry.IsCssWideKeyword(text)
+            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } counter and not CssPendingSubstitution)
+        {
+            text = CounterValues.Serialize(counter);
+        }
         if (name is "animation-name" or "transition-property" or "animation-timeline" or "animation-range-start" or "animation-range-end"
             && PropertyRegistry.TryGetPropertyId(name, out var animation)
             && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } layer and not CssPendingSubstitution
@@ -362,7 +375,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         {
             text = ValueText(CssHyphenationLimits.Specified(limits));
         }
-        else if (name is "text-indent" or "white-space-trim" or "text-autospace"
+        else if (name is "text-indent" or "white-space-trim" or "text-autospace" or "text-transform"
             && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssValueList ordered)
         {
             text = ValueText(ordered);
@@ -374,11 +387,10 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         {
             text = ValueText(variant);
         }
-        else if ((name is "ruby-align" or "ruby-position" or "ruby-merge" or "ruby-overhang"
-            || name == "display" && text.Contains("ruby", StringComparison.OrdinalIgnoreCase))
-            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } ruby and not CssPendingSubstitution)
+        else if (name is "ruby-align" or "ruby-position" or "ruby-merge" or "ruby-overhang" or "display"
+            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } layout and not CssPendingSubstitution)
         {
-            text = Cascade.ComputedStyle.ToCssText(ruby);
+            text = Cascade.ComputedStyle.ToCssText(layout);
         }
         else if (name == "text-shadow")
         {
@@ -441,6 +453,8 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
                     PropertyId.TextDecorationColor or PropertyId.TextEmphasisColor when colorName is not null => colorName,
                     PropertyId.FontFamily when value is not CssPendingSubstitution => FontFamilyValueParser.Serialize(value),
                     PropertyId.ContainerName when value is not CssPendingSubstitution => CssValueSerializer.ContainerName(value),
+                    PropertyId.ListStyleType when value is not CssPendingSubstitution => CounterValues.Serialize(value),
+                    PropertyId.ListStyleImage when value is CssFunctionValue => CounterValues.SpecifiedImage(declaration.Value, value),
                     _ when AnimationText.Handles(id) && value is not CssPendingSubstitution => AnimationText.Serialize(id, value),
                     _ => ValueText(value),
                 };
@@ -465,6 +479,10 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             return new Source(written, name, text, [.. longhands]);
         }
 
+        if (name == "list-style" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
+        {
+            text = ShorthandSerializer.ListStyle(longhands[0].Text, longhands[1].Text, longhands[2].Text);
+        }
         if (name == "white-space" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
         {
             text = ShorthandSerializer.WhiteSpace(longhands[0].Text, longhands[1].Text, longhands[2].Text);
@@ -472,6 +490,10 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         if (name == "text-spacing" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
         {
             text = ShorthandSerializer.TextSpacing(longhands[0].Text, longhands[1].Text);
+        }
+        if (name == "text-wrap" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
+        {
+            text = ShorthandSerializer.TextWrap(longhands[0].Text, longhands[1].Text);
         }
 
         if (name is "grid-row" or "grid-column" or "grid-area" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))

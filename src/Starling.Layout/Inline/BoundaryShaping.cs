@@ -2,6 +2,7 @@
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
+using Starling.Layout.Box;
 using Starling.Layout.Text;
 
 namespace Starling.Layout.Inline;
@@ -153,7 +154,8 @@ internal sealed partial class InlineLayout
             return null;
         }
         var index = leading ? 0 : segments[segment].Length - 1;
-        return segments[segment][index].IsSpace ? null : new WordPart(run, style, segments, segment, index, font, size, spacing);
+        var token = segments[segment][index];
+        return token.IsSpace || token.Form != VerticalForm.Sideways ? null : new WordPart(run, style, segments, segment, index, font, size, spacing);
     }
 
     private void ShapeWord(List<WordPart> parts, bool rtl, bool followingSpace = false)

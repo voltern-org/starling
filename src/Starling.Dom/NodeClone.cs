@@ -18,7 +18,7 @@ public static class NodeClone
 
     public static Node Deep(Node source) => Clone(source, source.OwnerDocument, deep: true, excludeDescendant: null);
 
-    internal static Node Clone(Node source, Document? doc, bool deep, Predicate<Node>? excludeDescendant)
+    internal static Node Clone(Node source, Document? doc, bool deep, Predicate<Node>? excludeDescendant, bool useDocumentRegistry = false)
     {
         ArgumentNullException.ThrowIfNull(source);
         using var reactions = new CustomElementReactionScope(doc ?? source);
@@ -26,7 +26,7 @@ public static class NodeClone
         {
             Document document => CloneDocument(document),
             AttrNode attribute => attribute.Clone(),
-            Element el => CloneElementWithState(doc, el),
+            Element el => CloneElementWithState(doc, el, useDocumentRegistry),
             CData cd => doc?.CreateCDataSection(cd.Data) ?? new CData(cd.Data),
             Text t => doc?.CreateTextNode(t.Data) ?? new Text(t.Data),
             Comment c => doc?.CreateComment(c.Data) ?? new Comment(c.Data),
@@ -46,10 +46,11 @@ public static class NodeClone
 
         if (deep)
         {
-            CopyChildren(source, clone, excludeDescendant);
+            var fallback = useDocumentRegistry && source is not Element { RegistryMode: CustomElementRegistryMode.KeepNull };
+            CopyChildren(source, clone, excludeDescendant, fallback);
             if (source is HtmlTemplateElement template && clone is HtmlTemplateElement copy)
             {
-                CopyChildren(template.Content, copy.Content, excludeDescendant);
+                CopyChildren(template.Content, copy.Content, excludeDescendant, fallback);
             }
         }
 
@@ -58,6 +59,7 @@ public static class NodeClone
             var shadow = host.AttachShadow(new ShadowRootInit
             {
                 Mode = root.Mode,
+                RegistryMode = root.RegistryMode,
                 DelegatesFocus = root.DelegatesFocus,
                 SlotAssignment = root.SlotAssignment,
                 Clonable = true,
@@ -83,20 +85,20 @@ public static class NodeClone
         return copy;
     }
 
-    internal static void CopyChildren(Node source, Node clone, Predicate<Node>? excludeDescendant)
+    internal static void CopyChildren(Node source, Node clone, Predicate<Node>? excludeDescendant, bool useDocumentRegistry = false)
     {
         for (var c = source.FirstChild; c is not null; c = c.NextSibling)
         {
             if (excludeDescendant?.Invoke(c) != true)
             {
-                clone.AppendChild(Clone(c, clone.OwnerDocument, deep: true, excludeDescendant));
+                clone.AppendChild(Clone(c, clone.OwnerDocument, deep: true, excludeDescendant, useDocumentRegistry));
             }
         }
     }
 
-    private static Element CloneElementWithState(Document? doc, Element el)
+    private static Element CloneElementWithState(Document? doc, Element el, bool useDocumentRegistry)
     {
-        var clone = doc is not null ? CloneElement(doc, el)
+        var clone = doc is not null ? CloneElement(doc, el, useDocumentRegistry)
             : el.Namespace == Element.HtmlNamespace ? new Element(el.TagName, el.Namespace)
             : Element.CreateNamespaced(el.Namespace, el.TagName);
         if (doc is null && el.IsValue is { } isValue)
@@ -111,11 +113,13 @@ public static class NodeClone
         return clone;
     }
 
-    private static Element CloneElement(Document doc, Element el)
+    private static Element CloneElement(Document doc, Element el, bool useDocumentRegistry)
     {
         var clone = el.Prefix is null && el.Namespace != Svg.SvgElement.SvgNamespace
             ? doc.CreateUnprefixedElement(el.Namespace, el.LocalName)
             : doc.CreateElementNS(el.Namespace, el.TagName);
+        clone.RegistryMode = useDocumentRegistry && el.RegistryMode == CustomElementRegistryMode.Null
+            ? CustomElementRegistryMode.Global : el.RegistryMode;
         foreach (var attr in el.Attributes)
         {
             clone.Attributes.SetNamedItemNS(attr.Clone());

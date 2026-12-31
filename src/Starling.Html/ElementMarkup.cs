@@ -134,7 +134,7 @@ public static class ElementMarkup
         public void SetInnerHTML(string markup, ParserSanitizer? sanitizer, bool runScripts)
         {
             using var reactions = new CustomElementReactionScope(shadowRoot);
-            var fragment = ParseLegacyFragment(shadowRoot.Host, markup, sanitizer, runScripts);
+            var fragment = ParseLegacyFragment(shadowRoot.Host, markup, sanitizer, runScripts, shadowRoot);
             while (shadowRoot.FirstChild is { } child)
             {
                 shadowRoot.RemoveChild(child);
@@ -177,7 +177,9 @@ public static class ElementMarkup
     /// with as it parses. Null means no sanitization.</param>
     /// <param name="runScripts">False marks each script of the fragment
     /// "already started", so that it never runs.</param>
-    internal static DocumentFragment ParseLegacyFragment(Element context, string markup, ParserSanitizer? sanitizer, bool runScripts)
+    /// <param name="shadow">The shadow root that supplies the registry when parsing its inner HTML.</param>
+    internal static DocumentFragment ParseLegacyFragment(Element context, string markup, ParserSanitizer? sanitizer, bool runScripts,
+        ShadowRoot? shadow = null)
     {
         var document = context.OwnerDocument ?? new Document();
         if (sanitizer is not null || runScripts)
@@ -186,7 +188,7 @@ public static class ElementMarkup
         }
 
         var fragment = HtmlTreeBuilder.ParseFragment(markup, context, document, DynamicMarkupInsertion.ScriptingEnabledFor(context.OwnerDocument),
-            allowDeclarativeShadowRoots: false, allowContentPatching: true);
+            allowDeclarativeShadowRoots: false, allowContentPatching: true, registryContext: (Node?)shadow ?? context);
         foreach (var node in fragment.Descendants())
         {
             if (node is Element { LocalName: "script" } script)

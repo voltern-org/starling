@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §4.12.5.4. Convert straight RGBA components between the canvas
+// color spaces. Bit 0 selects linear light and bit 1 selects Display P3.
+// Keep extended values until the destination pixel format quantizes them.
+@export("starling_canvas_color_f64")
+pub fn canvas_color(mut values: [f64], source: i32, target: i32) -> i32 {
+    if values.len() == 0 || values.len() % 4 != 0 || source < 0 || source > 3 || target < 0 || target > 3 {
+        return 0
+    }
+    let i = 0u64
+    while i < values.len() {
+        if !std.f64.is_finite(values[i]) {
+            return 0
+        }
+        i += 1
+    }
+    if source == target {
+        return 1
+    }
+    i = 0
+    while i < values.len() {
+        let r = values[i]
+        let g = values[i + 1]
+        let b = values[i + 2]
+        if source % 2 == 0 {
+            r = canvas_linear(r)
+            g = canvas_linear(g)
+            b = canvas_linear(b)
+        }
+        if (source < 2) != (target < 2) {
+            let rgb = if target < 2 { canvas_p3_to_srgb(r, g, b) } else { canvas_srgb_to_p3(r, g, b) }
+            r = rgb.0
+            g = rgb.1
+            b = rgb.2
+        }
+        if target % 2 == 0 {
+            r = color_mix_encode(r, 10)
+            g = color_mix_encode(g, 10)
+            b = color_mix_encode(b, 10)
+        }
+        values[i] = r
+        values[i + 1] = g
+        values[i + 2] = b
+        i += 4
+    }
+    return 1
+}
+
+fn canvas_linear(value: f64) -> f64 {
+    std.f64.copysign(contrast_linear(std.f64.abs(value)), value)
+}
+
+// Combine each pair of D65 matrices from ColorConversion. Subtracting
+// green before multiplication preserves neutral colors exactly.
+fn canvas_srgb_to_p3(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let rg = r - g
+    let bg = b - g
+    return (g + 0.8224619687143621 * rg,
+            g + 0.033194198850961525 * rg,
+            g + 0.017082630721120002 * rg + 0.9105199286149165 * bg)
+}
+
+fn canvas_p3_to_srgb(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let rg = r - g
+    let bg = b - g
+    return (g + 1.22494017628056 * rg,
+            g - 0.04205695470968818 * rg,
+            g - 0.01963755459033439 * rg + 1.0982736001409665 * bg)
+}

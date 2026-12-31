@@ -37,20 +37,30 @@ internal sealed partial class BackgroundLayerBrush : Brush
     private readonly IResampler _resampler;
     private readonly TileWindow? _window;
     private readonly Matrix4x4 _toDevice;
+    private readonly (bool X, bool Y) _clamp;
 
     /// <summary>A brush whose every tile shows the whole of <paramref name="image"/>.</summary>
-    public BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, object? partition, IResampler resampler)
-        : this(image, tiling, cache, partition, resampler, window: null, Matrix4x4.Identity)
+    public BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, object? partition,
+        IResampler resampler, Layout.Rect? area = null)
+        : this(image, tiling, cache, partition, resampler, window: null, Matrix4x4.Identity, default)
     {
+        // A path clipped to the tile already accounts for partial pixel
+        // coverage. A pixel center just outside it samples the nearest edge.
+        if (area is { } clip)
+        {
+            _clamp = (!tiling.X.Repeats && clip.X >= tiling.X.Origin && clip.Right <= tiling.X.Origin + tiling.X.Size,
+                !tiling.Y.Repeats && clip.Y >= tiling.Y.Origin && clip.Bottom <= tiling.Y.Origin + tiling.Y.Size);
+        }
     }
 
     /// <summary>A brush whose every tile shows the part <paramref name="window"/> of <paramref name="image"/>.</summary>
     public BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, object? partition, IResampler resampler, TileWindow window)
-        : this(image, tiling, cache, partition, resampler, (TileWindow?)window, Matrix4x4.Identity)
+        : this(image, tiling, cache, partition, resampler, (TileWindow?)window, Matrix4x4.Identity, default)
     {
     }
 
-    private BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, object? partition, IResampler resampler, TileWindow? window, Matrix4x4 toDevice)
+    private BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, object? partition,
+        IResampler resampler, TileWindow? window, Matrix4x4 toDevice, (bool X, bool Y) clamp)
     {
         _image = image;
         _tiling = tiling;
@@ -59,10 +69,11 @@ internal sealed partial class BackgroundLayerBrush : Brush
         _resampler = resampler;
         _window = window;
         _toDevice = toDevice;
+        _clamp = clamp;
     }
 
     public override Brush Transform(Matrix4x4 matrix, Rectangle sourceInterest, Rectangle preparedInterest)
-        => new BackgroundLayerBrush(_image, _tiling, _cache, _partition, _resampler, _window, _toDevice * matrix);
+        => new BackgroundLayerBrush(_image, _tiling, _cache, _partition, _resampler, _window, _toDevice * matrix, _clamp);
 
     public override BrushRenderer<TPixel> CreateRenderer<TPixel>(Configuration configuration, GraphicsOptions options, int canvasWidth, RectangleF region)
     {
@@ -73,7 +84,7 @@ internal sealed partial class BackgroundLayerBrush : Brush
         var deviceHeight = Math.Max(1, (int)Math.Round(_tiling.Y.Size * scaleY));
 
         var source = SourceFor(_image, deviceWidth, deviceHeight, Math.Max(scaleX, scaleY));
-        return new Renderer<TPixel>(configuration, options, canvasWidth, _tiling, source, m);
+        return new Renderer<TPixel>(configuration, options, canvasWidth, _tiling, source, m, _clamp);
     }
 
     private TileSource SourceFor(BackgroundTileImage image, int deviceWidth, int deviceHeight, double scale)
@@ -153,6 +164,7 @@ internal sealed partial class BackgroundLayerBrush : Brush
         private readonly PixelBlender<TPixel> _blender;
         private readonly BackgroundTiling _tiling;
         private readonly TileSource _source;
+        private readonly (bool X, bool Y) _clamp;
         private readonly bool _normalOver;
 
         // Device pixel to page CSS px, in double so that tiles deep in a long
@@ -165,12 +177,14 @@ internal sealed partial class BackgroundLayerBrush : Brush
         private readonly double _f;
         private readonly bool _invertible;
 
-        public Renderer(Configuration configuration, GraphicsOptions options, int canvasWidth, BackgroundTiling tiling, TileSource source, Matrix4x4 toDevice)
+        public Renderer(Configuration configuration, GraphicsOptions options, int canvasWidth, BackgroundTiling tiling,
+            TileSource source, Matrix4x4 toDevice, (bool X, bool Y) clamp)
             : base(configuration, options, canvasWidth)
         {
             _blender = PixelOperations<TPixel>.Instance.GetPixelBlender(options);
             _tiling = tiling;
             _source = source;
+            _clamp = clamp;
             _normalOver = typeof(TPixel) == typeof(Rgba32) && options.ColorBlendingMode == PixelColorBlendingMode.Normal
                 && options.AlphaCompositionMode == PixelAlphaCompositionMode.SrcOver && options.BlendPercentage == 1f;
 
@@ -213,7 +227,7 @@ internal sealed partial class BackgroundLayerBrush : Brush
             for (var i = 0; i < count; i++, u += _a, v += _b)
             {
                 var coverage = scanline[i];
-                if (coverage <= 0 || !TryLocal(u, tileX, out var lx) || !TryLocal(v, tileY, out var ly))
+                if (coverage <= 0 || !TryLocal(u, tileX, _clamp.X, out var lx) || !TryLocal(v, tileY, _clamp.Y, out var ly))
                 {
                     amounts[i] = 0;
                     overlays[i] = default;
@@ -234,7 +248,7 @@ internal sealed partial class BackgroundLayerBrush : Brush
         {
             var count = scanline.Length;
             var tileX = _tiling.X;
-            if (!TryLocal(((y + 0.5) * _d) + _f, _tiling.Y, out var ly))
+            if (!TryLocal(((y + 0.5) * _d) + _f, _tiling.Y, _clamp.Y, out var ly))
             {
                 var empty = workspace.GetAmounts(count);
                 empty.Clear();
@@ -308,14 +322,14 @@ internal sealed partial class BackgroundLayerBrush : Brush
             for (var i = 0; i < scanline.Length; i++)
             {
                 var coverage = scanline[i];
-                if (coverage <= 0 || u < 0 || u >= tileX.Size)
+                if (coverage <= 0 || (!_clamp.X && (u < 0 || u >= tileX.Size)))
                 {
                     amounts[i] = 0;
                     overlays[i] = default;
                 }
                 else
                 {
-                    var color = row[Math.Min((int)(u * columns), row.Length - 1)];
+                    var color = row[Math.Clamp((int)(u * columns), 0, row.Length - 1)];
                     overlays[i] = TPixel.FromRgba32(color);
                     amounts[i] = color.A == 0 ? 0 : coverage;
                 }
@@ -347,12 +361,17 @@ internal sealed partial class BackgroundLayerBrush : Brush
             }
         }
 
-        private static bool TryLocal(double coordinate, BackgroundTileAxis axis, out double local)
+        private static bool TryLocal(double coordinate, BackgroundTileAxis axis, bool clamp, out double local)
         {
             local = coordinate - axis.Origin;
             if (axis.Repeats)
             {
                 local -= Math.Floor(local / axis.Step) * axis.Step;
+            }
+            else if (clamp)
+            {
+                local = Math.Clamp(local, 0, axis.Size);
+                return true;
             }
 
             return local >= 0 && local < axis.Size;

@@ -66,6 +66,7 @@
         "hasAttributeNS",
         "attachShadow",
         "shadowRoot",
+        "customElementRegistry",
         "closest",
         "matches",
         "webkitMatchesSelector",
@@ -87,6 +88,7 @@
     {
       "interface": "Document",
       "members": [
+        "customElementRegistry",
         "contentType",
         "doctype",
         "documentElement",
@@ -199,6 +201,8 @@
     "Node.textContent",
     "Attr.value",
     "Element.attachShadow",
+    "Document.customElementRegistry",
+    "Element.customElementRegistry",
     "Element.assignedSlot",
     "Text.assignedSlot"
   ],

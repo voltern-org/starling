@@ -456,7 +456,9 @@ internal sealed class CustomPropertySyntax
                 return Format(integer.Number);
             }
 
-            var resolved = CssCalcResolver.Resolve(CssValueParser.Parse([item]), context);
+            var value = CssValueParser.Parse([item]);
+            var resolved = CssCalcResolver.Resolve(value, type == DataType.Percentage && value is CssCalc
+                ? context.WithNumericPercentages() : context);
             return (type, resolved) switch
             {
                 (DataType.Length or DataType.LengthPercentage, CssLength length) => Format(Px(length, context)) + "px",
@@ -513,7 +515,7 @@ internal sealed class CustomPropertySyntax
             }
 
             return value is CssUrl url && Starling.Url.UrlParser.Parse(url.Value, baseUrl) is { IsOk: true } parsed
-                ? AsSpecified(new CssTokenValue(new CssToken(CssTokenType.Url, parsed.Value.ToString())))
+                ? ComputedStyle.ToCssText(new CssUrl(parsed.Value.ToString()))
                 : null;
         }
 

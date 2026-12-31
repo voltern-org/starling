@@ -161,6 +161,12 @@ public sealed class DynamicMarkupInsertion
         return ReadPageScript(final);
     }
 
+    // A style block written while a previous parser stylesheet is pending
+    // joins that script barrier. TakeParserStyles ends the group.
+    internal bool WritesAfterParserStyle => _callDepth > 0 && _parserStyles is { } styles
+        && styles.Exists(static element => element.LocalName == "style"
+            || HtmlLinkElements.HasRelationship(element, HtmlLinkElements.Relationships.StyleSheet) && !element.HasAttribute("disabled"));
+
     internal void NoteParserStyle(Element element)
     {
         // The initial resource pass already handles the tree before the first pause.

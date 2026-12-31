@@ -97,6 +97,7 @@ public sealed partial class HtmlTreeBuilder
         tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
 
         var root = document.CreateElement("html");
+        root.RegistryMode = CustomElementRegistries.Inherited(location.Parent is ShadowRoot shadow ? shadow : context);
         document.AppendChild(root);
         builder._openElements.Push(root);
         fragment.Redirects[root] = location;
@@ -315,6 +316,8 @@ public sealed partial class HtmlTreeBuilder
                 SlotAssignment = SlotAssignmentOf(template.GetAttribute("shadowrootslotassignment")),
                 Clonable = template.HasAttribute("shadowrootclonable"),
                 Serializable = template.HasAttribute("shadowrootserializable"),
+                RegistryMode = template.HasAttribute("shadowrootcustomelementregistry")
+                    ? CustomElementRegistryMode.KeepNull : CustomElementRegistryMode.Global,
             });
         }
         catch (DomException)

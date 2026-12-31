@@ -3,6 +3,7 @@ using Starling.Dom;
 using Starling.Net;
 using Starling.Net.Csp;
 using Starling.Net.Fetch;
+using Starling.Net.Http;
 using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Engine;
@@ -13,10 +14,42 @@ internal static class SubresourceFetch
 {
     public const string CspBlocked = CspList.BlockedMessage;
 
+    // A parser consumer can join a preload before the response arrives. Keep
+    // the link as initiator while reflecting that the request now blocks paint.
+    internal sealed class Pending<T> where T : class
+    {
+        private readonly Lazy<Task<(T? Resource, bool PolicyBlocked)>> _fetch;
+        private readonly Action<ResourceTimingInfo>? _report;
+        private volatile bool _renderBlocking;
+
+        public Pending(FetchClient client, Func<FetchClient, Task<(T? Resource, bool PolicyBlocked)>> fetch)
+        {
+            _report = client.Timing.Report;
+            _fetch = new Lazy<Task<(T?, bool)>>(() => fetch(_report is null
+                ? client : client with { Timing = client.Timing with { Report = Report } }));
+        }
+
+        public Task<(T? Resource, bool PolicyBlocked)> JoinAsync(bool renderBlocking, CancellationToken ct)
+        {
+            if (renderBlocking)
+            {
+                _renderBlocking = true;
+            }
+            return _fetch.Value.WaitAsync(ct);
+        }
+
+        private void Report(ResourceTimingInfo entry) =>
+            _report!(_renderBlocking && !entry.RenderBlocking ? entry with { RenderBlocking = true } : entry);
+    }
+
     /// <summary>The metadata of a request an element starts: its nonce, and
     /// <see cref="ParserMetadata.None"/>, which only scripts read.</summary>
     public static RequestMetadata MetadataOf(Element element, RequestDestination destination) =>
-        new(destination, ReflectedAttributes.GetNonce(element), ParserMetadata.None);
+        new(destination, ReflectedAttributes.GetNonce(element), ParserMetadata.None)
+        {
+            InitiatorType = element.LocalName,
+            RenderBlocking = destination == RequestDestination.Style && LinkResourceLoader.IsBlockingSheet(element),
+        };
 
     /// <summary>The policies that govern a request <paramref name="element"/> starts: the
     /// element's CSP list and its <c>referrerpolicy</c> attribute over the document's.</summary>

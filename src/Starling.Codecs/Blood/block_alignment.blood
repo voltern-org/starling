@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Box Alignment 3 §§4, 5.1.1. A block container has a single
+// alignment subject. Distributed values use their positional fallback.
+// Overflow is safe by default. The flags follow BlockAlignment.Options.
+@export("starling_block_alignment")
+pub fn block_alignment(position: [u16], flags: i32, mut sizes: [f64]) -> i32 {
+    if position.len() == 0 || sizes.len() < 2 || flags < 0 || flags > 15 || (flags & 3) == 3 {
+        return 2
+    }
+    let free = sizes[0] - sizes[1]
+    if !std.f64.is_finite(free) {
+        return 2
+    }
+    let offset = 0.0
+    let unsafe_position = false
+    if starling_ascii_keyword(position, "center") {
+        offset = free / 2.0
+        unsafe_position = (flags & 2) != 0
+    } else if starling_ascii_keyword(position, "end") || starling_ascii_keyword(position, "flow-end") || starling_ascii_keyword(position, "flex-end") {
+        offset = free
+        unsafe_position = (flags & 2) != 0
+    } else if starling_ascii_keyword(position, "space-around") || starling_ascii_keyword(position, "space-evenly") {
+        offset = free / 2.0
+    } else if starling_ascii_keyword(position, "baseline") {
+        if (flags & 4) != 0 {
+            offset = free
+        }
+    } else if starling_ascii_keyword(position, "normal") {
+        if (flags & 8) != 0 {
+            offset = free / 2.0
+        }
+    } else if !starling_ascii_keyword(position, "start") && !starling_ascii_keyword(position, "flow-start") && !starling_ascii_keyword(position, "flex-start") && !starling_ascii_keyword(position, "space-between") && !starling_ascii_keyword(position, "stretch") {
+        return 2
+    }
+    if offset < 0.0 && !unsafe_position {
+        offset = 0.0
+    }
+    sizes[0] = offset
+    1
+}

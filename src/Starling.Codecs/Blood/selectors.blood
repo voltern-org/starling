@@ -343,15 +343,13 @@ pub fn css_attr_number(text: [u16]) -> i32 {
     2
 }
 
-// CSS n-<digits> requires the entire suffix. An HTML non-negative
-// integer consumes an optional sign and stops at the first non-digit.
-// Keep the magnitude of INT_MIN until the caller applies the CSS sign.
-// Encode a valid magnitude plus one. Zero requests the managed parser.
-@export("starling_selector_integer")
-pub fn selector_integer(digits: [u16], html: i32) -> i64 {
+// CSS n-<digits> requires the entire suffix. An HTML integer consumes
+// an optional sign and stops at the first non-digit. Keep one extra
+// step beyond INT_MIN for the offset on a reversed ordered list.
+fn selector_integer_prefix(digits: [u16], html: bool) -> i64 {
     let at = 0u64
     let negative = false
-    if html != 0 {
+    if html {
         while at < digits.len() && selector_whitespace(digits[at]) {
             at += 1
         }
@@ -364,13 +362,30 @@ pub fn selector_integer(digits: [u16], html: i32) -> i64 {
     let magnitude = 0i64
     while at < digits.len() && digits[at] >= 48 && digits[at] <= 57 {
         magnitude = magnitude * 10 + digits[at].to_i64() - 48
-        if magnitude > 2147483648i64 {
-            magnitude = 2147483648i64
+        if magnitude > 2147483649i64 {
+            magnitude = 2147483649i64
         }
         at += 1
     }
-    if at == start || (html == 0 && at != digits.len()) || (negative && magnitude != 0) {
+    if at == start || (!html && at != digits.len()) {
+        return -2147483650i64
+    }
+    if negative {
+        return -magnitude
+    }
+    magnitude
+}
+
+// Encode a valid nonnegative magnitude plus one. Keep the magnitude
+// of INT_MIN until the CSS caller applies its sign.
+@export("starling_selector_integer")
+pub fn selector_integer(digits: [u16], html: i32) -> i64 {
+    let magnitude = selector_integer_prefix(digits, html != 0)
+    if magnitude < 0 {
         return -1
+    }
+    if magnitude > 2147483648i64 {
+        return 2147483649i64
     }
     magnitude + 1
 }

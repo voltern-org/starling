@@ -499,6 +499,7 @@ public sealed class TextBox : Box
     /// <summary>The DOM text node this run renders, or null for generated text
     /// such as markers, pseudo-element content and form-control labels.</summary>
     public Starling.Dom.Text? TextNode { get; init; }
+    internal TransformMode TransformContext { get; set; }
 
     /// <summary>The fragments styled by ::first-letter within this DOM text run.</summary>
     public (int Start, int End, ComputedStyle Style)? FirstLetter { get; internal set; }
@@ -526,6 +527,10 @@ public sealed class TextBox : Box
 
     /// <inheritdoc cref="ContentAreaAscent"/>
     public double ContentAreaHeight { get; internal set; }
+
+    /// <summary>Baseline in the base em box of an upright run. Extra
+    /// space for annotations is outside this box.</summary>
+    internal double UprightAscent { get; set; }
 }
 
 /// <summary>
@@ -587,6 +592,8 @@ public enum NaturalDimensions
     None,
 }
 
+internal enum VerticalForm : byte { Sideways, Upright, Combined }
+
 /// <summary>
 /// A single line-aligned fragment of text emitted by the inline formatting
 /// context. <see cref="X"/> / <see cref="Y"/> are in the enclosing block's
@@ -605,10 +612,12 @@ public readonly record struct TextFragment(
 {
     public bool Sideways { get; init; }
     internal bool Counterclockwise { get; init; }
+    internal VerticalForm Form { get; init; }
     internal Inline.InlineLayout.EmphasisMark? Emphasis { get; init; }
     internal int ColumnIndex { get; init; }
     internal int VisualOrder { get; init; }
     internal double LeadingAutospace { get; init; }
+    internal double HangingEnd { get; init; }
 }
 
 /// <summary>The border box and slice position of a block continuation.</summary>

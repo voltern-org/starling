@@ -82,6 +82,8 @@ internal static class PseudoProperties
                 || name.StartsWith("border-", StringComparison.Ordinal)
                 || name.StartsWith("initial-letter", StringComparison.Ordinal) => Set.FirstLetter,
             "fill" or "stroke" or "stroke-width" => Set.Highlight,
+            // CSSWG #5265 permits the counter properties in ::marker.
+            "counter-increment" or "counter-reset" or "counter-set" => Set.Marker,
             "text-combine-upright" or "direction" or "unicode-bidi" or "content" or "quotes" or "hyphens"
                 or "line-break" or "overflow-wrap" or "tab-size" or "text-indent" or "word-break" or "cursor" => Set.Marker,
             _ when name.StartsWith("transition-", StringComparison.Ordinal)

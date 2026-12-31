@@ -89,13 +89,14 @@ public static partial class IFrameBinding
 
     // Built on the event loop: the fetch runs on a worker, which must not read the realm.
     // [Fetch] the request takes a copy of the container's policies when it starts.
-    private static FetchClient? FrameClient(JsRealm parentRealm, ParentEnv parent, Element frame) =>
+    private static FetchClient? FrameClient(JsRealm parentRealm, ParentEnv parent, Element frame, bool initiatedByContainer = true) =>
         ParseUrl(parent.DocumentUrl) is { } documentUrl
             ? new FetchClient(documentUrl, WindowProxies.OriginOf(parentRealm), EnvironmentPolicies.ForElement(parentRealm, frame).Snapshot(),
                 EnvironmentLocalFiles.Of(parentRealm, frame.OwnerDocument ?? throw new InvalidOperationException("The frame has no document.")),
                 new LiveReferrerPolicy(Js.Hosting.DocumentReferrers.ForElement(frame)))
             {
                 EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(frame.OwnerDocument),
+                Timing = initiatedByContainer ? PerformanceBinding.ResourceTimingsFor(parentRealm, frame.LocalName) : default,
                 ServiceWorker = null,
             }
             : null;
@@ -108,6 +109,9 @@ public static partial class IFrameBinding
             new LiveReferrerPolicy(initiator.ReferrerPolicy))
         {
             EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(frame.OwnerDocument),
+            Timing = initiator.SourceDocument is { } source && source.TryGetTarget(out var document)
+                && ReferenceEquals(document, frame.OwnerDocument)
+                ? PerformanceBinding.ResourceTimingsFor(parentRealm, frame.LocalName) : default,
             ServiceWorker = null,
         };
 
@@ -134,6 +138,10 @@ public static partial class IFrameBinding
             _transfer = transfer;
             _decoder = decoder;
             First = first;
+            if (_decoder.Complete)
+            {
+                _transfer.Response.CompleteTiming(_decoder.BytesRead);
+            }
             _deadline = deadline;
             _token = deadline.Token;
             // A removed frame need not receive another event-loop turn.
@@ -142,7 +150,15 @@ public static partial class IFrameBinding
 
         public DecodedHtml First { get; }
         public bool Complete => _decoder.Complete;
-        public Task<DecodedHtml> ReadAsync() => _decoder.ReadAsync(_token);
+        public async Task<DecodedHtml> ReadAsync()
+        {
+            var part = await _decoder.ReadAsync(_token).ConfigureAwait(false);
+            if (_decoder.Complete)
+            {
+                _transfer.Response.CompleteTiming(_decoder.BytesRead);
+            }
+            return part;
+        }
 
         public void Close() => _ = DisposeAsync().AsTask();
 
@@ -261,11 +277,15 @@ public static partial class IFrameBinding
         var fallback = Js.Hosting.ScriptSource.ClassicFallback(script);
         var csp = Js.Hosting.DocumentCsp.ForElement(script) ?? EnvironmentPolicies.Of(runtime.Realm, ctx.Document);
         var metadata = new Net.Csp.RequestMetadata(
-            Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.ParserInserted);
+            Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.ParserInserted)
+        {
+            RenderBlocking = HtmlLinkElements.BlocksRendering(script, parserScript: true),
+        };
         var client = new FetchClient(documentUrl, WindowProxies.OriginOf(runtime.Realm), csp.Snapshot(), EnvironmentLocalFiles.Of(runtime.Realm, ctx.Document),
             Js.Hosting.DocumentReferrers.LivePolicyOf(ctx.Document))
         {
             EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(ctx.Document),
+            Timing = PerformanceBinding.ResourceTimingsFor(ctx.Document, "script"),
             ServiceWorker = ServiceWorkerFetch.ForDocument(ctx.Document),
         };
         var fetched = await GuardedFetch.FetchSubresourceAsync(

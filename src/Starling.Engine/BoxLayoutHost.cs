@@ -1118,7 +1118,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         // Fragments hold the text after text-transform and white-space processing. Each fragment is
         // matched to the transformed text as caret geometry matches it, then each of its characters to
         // the source character it came from, since a full case mapping renders one source character as more.
-        var data = Starling.Layout.Inline.TextTransforms.Apply(text.Data, box.Style, _sourceIndexScratch);
+        var data = Starling.Layout.Inline.TextTransforms.ApplyToRun(text.Data, box.Style, box, false, _sourceIndexScratch);
         var cursor = 0;
         var fragments = box.Fragments;
         var linePosition = double.NaN;
@@ -1174,7 +1174,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // character the rect sits at its trailing edge.
     private void AddCaretRect(Text text, TextBox box, int offset, List<ViewportRect> rects)
     {
-        var data = Starling.Layout.Inline.TextTransforms.Apply(text.Data, box.Style, _sourceIndexScratch);
+        var data = Starling.Layout.Inline.TextTransforms.ApplyToRun(text.Data, box.Style, box, false, _sourceIndexScratch);
         var cursor = 0;
         var fragments = box.Fragments;
         var lastFragment = -1;

@@ -52,8 +52,11 @@ internal static class CounterStyleSyntax
             }
             name = NormalizeName(ident);
         }
-        return name is "decimal" or "circle" or "disc" or "square" or "disclosure-open" or "disclosure-closed" ? null : name;
+        return name is not null && CanRedefine(name) ? name : null;
     }
+
+    internal static bool CanRedefine(string name)
+        => name is not ("decimal" or "circle" or "disc" or "square" or "disclosure-open" or "disclosure-closed");
 
     // The descriptor and token kind numbers match css_counter_descriptor.
     private enum Descriptor
@@ -103,7 +106,8 @@ internal static class CounterStyleSyntax
             "speak-as" or "fallback" => Descriptor.Name,
             _ => default,
         };
-        if (descriptor == default || Normalize(declaration.Value, descriptor, name == "speak-as") is not { } value)
+        if (descriptor == default || ImageSetParser.Normalize(declaration.Value) is not { } normalized
+            || Normalize(normalized, descriptor, name == "speak-as") is not { } value)
         {
             return null;
         }

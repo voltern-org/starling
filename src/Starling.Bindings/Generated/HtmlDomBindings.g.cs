@@ -613,6 +613,8 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Accessor(realm, prototype, "innerHTML", thisValue =>
             GetShadowRootInnerHTML(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML"), thisValue.AsObject), (thisValue, value) =>
             SetShadowRootInnerHTML(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML"), thisValue.AsObject, value));
+        IdlInterfaces.Getter(realm, prototype, "customElementRegistry", thisValue =>
+            ShadowRootCustomElementRegistry(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "customElementRegistry"), thisValue.AsObject));
     }
 
     private static void InstallHTMLElement(JsRealm realm)
@@ -1420,6 +1422,8 @@ internal static partial class HtmlDomBindings
     private static partial JsValue GetShadowRootInnerHTML(JsRealm realm, ShadowRoot self, JsObject wrapper);
 
     private static partial void SetShadowRootInnerHTML(JsRealm realm, ShadowRoot self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue ShadowRootCustomElementRegistry(JsRealm realm, ShadowRoot self, JsObject wrapper);
 
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args);
 

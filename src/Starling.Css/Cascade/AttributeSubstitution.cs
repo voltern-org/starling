@@ -56,14 +56,17 @@ internal static partial class ArbitrarySubstitution
     internal static IReadOnlyList<CssDeclaration> WithAttributeOrigin(
         IReadOnlyList<CssDeclaration> declarations, Element origin) => BindAttributes(declarations, null, origin);
 
+    internal static IReadOnlyList<CssDeclaration> WithProjectedCalls(
+        IReadOnlyList<CssDeclaration> declarations, int rank) => BindAttributes(declarations, null, null, rank);
+
     private static IReadOnlyList<CssDeclaration> BindAttributes(
-        IReadOnlyList<CssDeclaration> input, IReadOnlyDictionary<string, string>? namespaces, Element? origin)
+        IReadOnlyList<CssDeclaration> input, IReadOnlyDictionary<string, string>? namespaces, Element? origin, int rank = 0)
     {
         CssDeclaration[]? declarations = null;
         for (var i = 0; i < input.Count; i++)
         {
             var declaration = input[i];
-            var value = BindAttributes(declaration.Value, namespaces, origin);
+            var value = BindAttributes(declaration.Value, namespaces, origin, rank);
             if (!ReferenceEquals(value, declaration.Value))
             {
                 declarations ??= [.. input];
@@ -74,7 +77,7 @@ internal static partial class ArbitrarySubstitution
     }
 
     private static IReadOnlyList<CssComponentValue> BindAttributes(
-        IReadOnlyList<CssComponentValue> values, IReadOnlyDictionary<string, string>? namespaces, Element? origin)
+        IReadOnlyList<CssComponentValue> values, IReadOnlyDictionary<string, string>? namespaces, Element? origin, int rank = 0)
     {
         CssComponentValue[]? bound = null;
         for (var i = 0; i < values.Count; i++)
@@ -82,8 +85,12 @@ internal static partial class ArbitrarySubstitution
             var item = values[i];
             if (item is CssFunction fn)
             {
-                var arguments = BindAttributes(fn.Values, namespaces, origin);
-                if (fn.Name.Equals("attr", StringComparison.OrdinalIgnoreCase))
+                var arguments = BindAttributes(fn.Values, namespaces, origin, rank);
+                if (rank != 0 && fn.Name.StartsWith("--", StringComparison.Ordinal))
+                {
+                    item = fn with { Values = arguments, CallScopeRank = rank };
+                }
+                else if (rank == 0 && fn.Name.Equals("attr", StringComparison.OrdinalIgnoreCase))
                 {
                     item = fn with
                     {
@@ -99,7 +106,7 @@ internal static partial class ArbitrarySubstitution
             }
             else if (item is CssSimpleBlock block)
             {
-                var contents = BindAttributes(block.Values, namespaces, origin);
+                var contents = BindAttributes(block.Values, namespaces, origin, rank);
                 if (!ReferenceEquals(contents, block.Values))
                 {
                     item = block with { Values = contents };
@@ -149,7 +156,7 @@ internal static partial class ArbitrarySubstitution
 
     private static bool TrySubstituteAttribute<TLookup>(
         CssFunction reference, TLookup customProperties, Element element, List<CssComponentValue> output,
-        ref int budget, int depth, AttributeExpansion? expansion, out bool untyped)
+        ref int budget, ref CssRandom.Sequence randoms, int depth, AttributeExpansion? expansion, out bool untyped)
         where TLookup : ICustomPropertyLookup
     {
         untyped = false;
@@ -165,7 +172,7 @@ internal static partial class ArbitrarySubstitution
                 input.Add(head[i]);
             }
             var substituted = new List<CssComponentValue>(head.Length);
-            if (!TrySubstitute(input, customProperties, element, substituted, ref budget, depth, expansion))
+            if (!TrySubstitute(input, customProperties, element, substituted, ref budget, ref randoms, depth, expansion))
             {
                 return false;
             }
@@ -198,7 +205,7 @@ internal static partial class ArbitrarySubstitution
             {
                 return false;
             }
-            return TryTypedAttribute(raw, ns, name, grammar, customProperties, element, output, ref budget,
+            return TryTypedAttribute(raw, ns, name, grammar, customProperties, element, output, ref budget, ref randoms,
                 depth, expansion ?? new AttributeExpansion());
         }
         if (argument.Unit is null || argument.Unit.Equals("raw-string", StringComparison.OrdinalIgnoreCase))
@@ -212,13 +219,13 @@ internal static partial class ArbitrarySubstitution
         var unit = AsciiCase.Lowercase(argument.Unit);
         if (unit == "color")
         {
-            return TryTypedAttribute(raw, ns, name, ColorSyntax, customProperties, element, output, ref budget,
+            return TryTypedAttribute(raw, ns, name, ColorSyntax, customProperties, element, output, ref budget, ref randoms,
                 depth, expansion ?? new AttributeExpansion());
         }
         if (!CssAttrArgument.TryNumber(raw, out var number))
         {
             return unit == "length" && TryTypedAttribute(raw, ns, name, LengthSyntax, customProperties, element, output,
-                ref budget, depth, expansion ?? new AttributeExpansion());
+                ref budget, ref randoms, depth, expansion ?? new AttributeExpansion());
         }
         if (unit == "integer" && raw.AsSpan().IndexOfAny('.', 'e', 'E') >= 0)
         {
@@ -261,7 +268,7 @@ internal static partial class ArbitrarySubstitution
 
     private static bool TryTypedAttribute<TLookup>(
         string raw, string? ns, string name, CustomPropertySyntax grammar, TLookup customProperties, Element element,
-        List<CssComponentValue> output, ref int budget, int depth, AttributeExpansion expansion)
+        List<CssComponentValue> output, ref int budget, ref CssRandom.Sequence randoms, int depth, AttributeExpansion expansion)
         where TLookup : ICustomPropertyLookup
     {
         if (raw.Length > budget)
@@ -272,7 +279,7 @@ internal static partial class ArbitrarySubstitution
         var input = new CssParser(raw).ParseComponentValueList();
         var tokens = new List<CssComponentValue>(input.Count);
         expansion.Push(ns, name);
-        var valid = TrySubstitute(input, customProperties, element, tokens, ref budget, depth, expansion);
+        var valid = TrySubstitute(input, customProperties, element, tokens, ref budget, ref randoms, depth, expansion);
         expansion.Pop();
         if (!valid || !grammar.Matches(tokens))
         {
@@ -289,7 +296,19 @@ internal static partial class ArbitrarySubstitution
                 }
             }
         }
-        output.AddRange(tokens);
+        if (!grammar.IsUniversal && CssRandom.Contains(tokens))
+        {
+            var bound = TreeCounting.BindTokens(CssRandom.Index(tokens, ref randoms), element);
+            if (customProperties.Identifiers is { } context)
+            {
+                context.ReadsSiblings = true;
+            }
+            output.AddRange(bound);
+        }
+        else
+        {
+            output.AddRange(tokens);
+        }
         return true;
     }
 

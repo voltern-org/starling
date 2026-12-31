@@ -122,7 +122,8 @@ internal static class CustomPropertyCascade
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>>? declared,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> inherited,
         IReadOnlyDictionary<string, CustomPropertyRegistration> registrations,
-        Element element)
+        Element element,
+        ArbitrarySubstitution.IdentifierContext? identifiers = null)
     {
         var own = new Dictionary<string, IReadOnlyList<CssComponentValue>?>(StringComparer.Ordinal);
         var unresolved = new HashSet<string>(StringComparer.Ordinal);
@@ -148,7 +149,7 @@ internal static class CustomPropertyCascade
             unresolved.Remove(cyclic);
         }
 
-        var resolver = new Resolver(computed, inherited, own, unresolved, registrations, element);
+        var resolver = new Resolver(computed, inherited, own, unresolved, registrations, element, identifiers);
         foreach (var reached in order)
         {
             resolver.Resolve(reached);
@@ -412,8 +413,11 @@ internal static class CustomPropertyCascade
 
                     CollectVarReferences(function.Values, into, deferAttributes);
                     break;
-                case CssFunction function when deferAttributes && function.Name.Equals("attr", StringComparison.OrdinalIgnoreCase):
-                    // An unused attr() fallback has no edge. The resolver
+                case CssFunction function when deferAttributes &&
+                    (function.Name.Equals("attr", StringComparison.OrdinalIgnoreCase)
+                    || function.Name.Equals("if", StringComparison.OrdinalIgnoreCase)
+                    || function.Name.Equals("random-item", StringComparison.OrdinalIgnoreCase)):
+                    // Unselected alternatives have no edge. The resolver
                     // observes references in the argument actually used.
                     break;
                 case CssFunction function:
@@ -456,19 +460,28 @@ internal static class CustomPropertyCascade
                 return;
             }
 
-            var value = own[name]!;
-            if (CssValueParser.ContainsSubstitutionFunction(value))
-            {
-                var substituted = new List<CssComponentValue>(value.Count);
-                _active.Add(name);
-                var valid = ArbitrarySubstitution.TrySubstitute(value, this, element, substituted);
-                _active.RemoveAt(_active.Count - 1);
-                value = valid && _cyclic?.Contains(name) != true ? WithText(value, substituted) : null;
-            }
-
             registrations.TryGetValue(name, out var registration);
-            if (value is not null && CssWideKeyword(value) is { } keyword)
+            var value = own[name]!;
+            while (true)
             {
+                if (CssValueParser.ContainsSubstitutionFunction(value))
+                {
+                    var substituted = new List<CssComponentValue>(value.Count);
+                    _active.Add(name);
+                    var valid = ArbitrarySubstitution.TrySubstitute(value, this, element, substituted, name);
+                    _active.RemoveAt(_active.Count - 1);
+                    value = valid && _cyclic?.Contains(name) != true ? WithText(value, substituted) : null;
+                }
+                if (value is null || CssWideKeyword(value) is not { } keyword)
+                {
+                    break;
+                }
+                if (keyword is "revert" or "revert-layer" or "revert-rule"
+                    && Identifiers?.Rollback?.Previous(name, keyword) is { } previous)
+                {
+                    value = previous;
+                    continue;
+                }
                 own[name] = ResolveKeyword(keyword, name, registration, inherited);
                 return;
             }
@@ -476,7 +489,12 @@ internal static class CustomPropertyCascade
             // untyped variable instead counts siblings at its use site.
             if (registration is { Syntax.IsUniversal: false } && value is not null)
             {
-                value = TreeCounting.BindTokens(value, element);
+                var bound = TreeCounting.BindTokens(CssRandom.Index(value, name), element);
+                if (!ReferenceEquals(bound, value) && Identifiers is { } context)
+                {
+                    context.ReadsSiblings = true;
+                }
+                value = bound;
             }
             if (value is null || (registration is not null && !registration.Syntax.Matches(value)))
             {
@@ -527,6 +545,8 @@ internal static class CustomPropertyCascade
         }
 
         private const int MaxPendingTextDepth = 64;
+
+        public bool IsResolving(string name) => _active.Contains(name);
 
         public bool TryGetValue(string name, [MaybeNullWhen(false)] out IReadOnlyList<CssComponentValue> value)
         {

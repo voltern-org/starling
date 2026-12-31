@@ -179,6 +179,24 @@ internal static class CalculationText
                     text.Append(')');
                 }
                 break;
+            case CalcFunction { Name: "random", Arguments: var range }:
+                text.Append("random(");
+                if (range[0] is CalcRandomKey key)
+                {
+                    key.Key.AppendTo(text);
+                }
+                else
+                {
+                    text.Append("fixed ");
+                    Append(text, range[0], nested: false);
+                }
+                for (var i = 1; i < range.Count; i++)
+                {
+                    text.Append(", ");
+                    Append(text, range[i], nested: false);
+                }
+                text.Append(')');
+                break;
             case CalcFunction { Name: "calc-mix", Arguments: var terms }:
                 text.Append("calc-mix(");
                 for (var i = 0; i < terms.Count; i += 2)

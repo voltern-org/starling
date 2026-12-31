@@ -47,6 +47,7 @@ pub fn css_pseudo_properties(name: [u16]) -> i32 {
         return valid + highlight
     }
     if css_name_prefix(name, "transition-") || css_name_prefix(name, "white-space")
+        || css_name_is(name, "counter-increment") || css_name_is(name, "counter-reset") || css_name_is(name, "counter-set")
         || css_name_prefix(name, "text-wrap") || css_name_is(name, "text-combine-upright")
         || css_name_is(name, "direction") || css_name_is(name, "unicode-bidi") || css_name_is(name, "content")
         || css_name_is(name, "quotes") || css_name_is(name, "hyphens") || css_name_is(name, "line-break")

@@ -101,6 +101,7 @@ public static class WindowBinding
             NavigationBindings.For(document)?.SubmitForm(form, submitter, userInvolved) ?? false);
         HtmlPopover.SetTaskQueue(document, task => PopoverBindings.QueueTask(realm, task));
         document.UserInteractionTaskQueue = task => QueueUserInteractionTask(realm, task);
+        document.SelectMicrotaskQueue = realm.Microtasks.Enqueue;
         var initialUrl = address.InitialUrl;
         EnvironmentOrigins.SetSecureContext(realm, EnvironmentOrigins.IsSecureWindow(document, initialUrl));
         if (options.LayoutHost is { } layoutHost)
@@ -343,6 +344,7 @@ public static class WindowBinding
         PerformanceBinding.Install(runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds,
             options.MonotonicTimeMs, state.Navigation, state.History.Reload());
+        PerformanceBinding.AttachResourceTimings(realm, document);
 
         // 7) B5-4: MutationObserver / IntersectionObserver / ResizeObserver
         // surfaces. JS-side only — records are not yet produced (see each

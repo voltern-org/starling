@@ -66,9 +66,25 @@ public static partial class Interpolator
     // their length and percentage terms can be combined.
     private static CssValue CombineBackgroundPosition(BackgroundPositionAxis from, BackgroundPositionAxis to, double? progress)
     {
+        if (from.Calculation is not null || to.Calculation is not null)
+        {
+            return new CssCalc(CombinePositionCalculation(from, to, progress));
+        }
         var start = from.Edge == BackgroundEdge.Start ? from.Offset : from.Offset.FromOppositeEdge();
         var end = to.Edge == BackgroundEdge.Start ? to.Offset : to.Offset.FromOppositeEdge();
         return CombineBackgroundLength(start, end, progress, signed: true);
+    }
+
+    private static CalcBinary CombinePositionCalculation(BackgroundPositionAxis from, BackgroundPositionAxis to, double? progress)
+    {
+        var a = from.FromStart();
+        var b = to.FromStart();
+        if (progress is { } t)
+        {
+            a = new CalcBinary(CalcOperator.Multiply, new CalcNumber(1 - t), a, a.Type);
+            b = new CalcBinary(CalcOperator.Multiply, new CalcNumber(t), b, b.Type);
+        }
+        return new CalcBinary(CalcOperator.Add, a, b, NumericType.LengthPercentage);
     }
 
     private static CssValue? CombineBackgroundSize(BackgroundSize from, BackgroundSize to, double? progress)

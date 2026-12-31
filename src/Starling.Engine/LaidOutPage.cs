@@ -229,6 +229,7 @@ public sealed class LaidOutPage : IDisposable
         var url = parsed.IsOk ? parsed.Value : Starling.Url.UrlParser.Parse("about:blank").Value;
         return new Js.Hosting.NavigationInitiator(origin, referrer, policy, UserActivation: true)
         {
+            SourceDocument = new WeakReference<Document>(Document),
             Creator = new Js.Hosting.CreatorEnvironment(origin, url, Document.BaseUrl),
         };
     }

@@ -23,6 +23,9 @@ internal static partial class HtmlDomBindings
     }
 
     private static partial JsValue GetDocumentBody(JsRealm realm, Document self, JsObject wrapper) => IdlMarshal.Wrap(realm, self.HtmlBody);
+
+    private static partial JsValue ShadowRootCustomElementRegistry(JsRealm realm, ShadowRoot self, JsObject wrapper) =>
+        CustomElementsBinding.RegistryOf(self);
     private static partial void SetDocumentBody(JsRealm realm, Document self, JsObject wrapper, JsValue value) =>
         self.HtmlBody = IdlMarshal.ToInterface<Element>(realm, value, "HTMLElement");
 
@@ -32,10 +35,11 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentCreateElement(JsRealm realm, Document self, JsValue[] args)
     {
         var name = IdlMarshal.RequireString(realm, args, 0, "createElement", 1);
-        var isValue = CustomElementsBinding.IsOption(realm, args, 1);
+        var (isValue, registry) = CustomElementsBinding.CreationOptions(realm, self, args, 1);
         try
         {
             var element = self.CreateNamedElement(name);
+            element.RegistryMode = registry;
             if (isValue is not null)
             {
                 element.SetIsValue(isValue);
@@ -53,10 +57,11 @@ internal static partial class HtmlDomBindings
     {
         var ns = IdlMarshal.RequireNullableString(realm, args, 0, "createElementNS", 2);
         var name = IdlMarshal.RequireString(realm, args, 1, "createElementNS", 2);
-        var isValue = CustomElementsBinding.IsOption(realm, args, 2);
+        var (isValue, registry) = CustomElementsBinding.CreationOptions(realm, self, args, 2);
         try
         {
             var element = self.CreateQualifiedElement(ns, name);
+            element.RegistryMode = registry;
             if (isValue is not null)
             {
                 element.SetIsValue(isValue);
@@ -87,13 +92,24 @@ internal static partial class HtmlDomBindings
     {
         var node = IdlMarshal.RequireInterface<Node>(realm, args, 0, "importNode", "Node", 1);
         var options = IdlMarshal.Argument(args, 1);
+        if (options.IsObject)
+        {
+            var registry = options.AsObject.Get("customElementRegistry");
+            if (registry.IsNull)
+            {
+                throw new JsThrow(realm.NewTypeError("importNode requires a non-null CustomElementRegistry."));
+            }
+
+            CustomElementsBinding.RegistryOption(realm, self, registry);
+        }
+
         var deep = options.IsObject ? !JsValue.ToBoolean(options.AsObject.Get("selfOnly")) : JsValue.ToBoolean(options);
         if (node is Document or ShadowRoot)
         {
             throw DomException.Create("NotSupportedError", "Documents and shadow roots cannot be imported.");
         }
 
-        return IdlMarshal.Wrap(realm, NodeClone.Clone(node, self, deep, excludeDescendant: null));
+        return IdlMarshal.Wrap(realm, NodeClone.Clone(node, self, deep, excludeDescendant: null, useDocumentRegistry: true));
     }
 
     private static partial JsValue DocumentCreateEvent(JsRealm realm, Document self, JsObject wrapper, string @interface) =>

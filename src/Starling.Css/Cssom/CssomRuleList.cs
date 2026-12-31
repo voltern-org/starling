@@ -12,6 +12,7 @@ internal enum CssomRuleContext
     Unknown = 0,
     StyleSheet,
     GroupingRule,
+    Function,
 
     /// <summary>Inside a style rule, directly or through group rules (CSS Nesting 1).</summary>
     StyleRule,
@@ -238,6 +239,10 @@ public sealed class CssomRuleList
     // rule lists hold only style rules, nested declarations and group rules.
     private static bool CanInsert(CssomRule rule, List<CssomRule> exposed, int index, CssomRuleContext context)
     {
+        if (context == CssomRuleContext.Function)
+        {
+            return rule is CssomFunctionDeclarations or CssomConditionRule;
+        }
         if (context == CssomRuleContext.PageRule)
         {
             return false;

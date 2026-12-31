@@ -283,6 +283,8 @@ internal static partial class DomTreeBindings
         });
         IdlInterfaces.Getter(realm, prototype, "shadowRoot", thisValue =>
             IdlMarshal.Wrap<ShadowRoot>(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "shadowRoot").OpenShadowRoot));
+        IdlInterfaces.Getter(realm, prototype, "customElementRegistry", thisValue =>
+            ElementCustomElementRegistry(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "customElementRegistry"), thisValue.AsObject));
         IdlInterfaces.Operation(realm, prototype, "closest", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "closest");
@@ -402,6 +404,8 @@ internal static partial class DomTreeBindings
     private static void InstallDocument(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Document");
+        IdlInterfaces.Getter(realm, prototype, "customElementRegistry", thisValue =>
+            DocumentCustomElementRegistry(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "customElementRegistry"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "contentType", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "contentType").ContentType));
         IdlInterfaces.Getter(realm, prototype, "doctype", thisValue =>
@@ -826,7 +830,11 @@ internal static partial class DomTreeBindings
 
     private static partial JsValue ElementAttachShadow(JsRealm realm, Element self, JsValue[] args);
 
+    private static partial JsValue ElementCustomElementRegistry(JsRealm realm, Element self, JsObject wrapper);
+
     private static partial JsValue ElementGetElementsByTagName(JsRealm realm, Element self, JsObject wrapper, string @qualifiedName);
+
+    private static partial JsValue DocumentCustomElementRegistry(JsRealm realm, Document self, JsObject wrapper);
 
     private static partial JsValue TextAssignedSlot(JsRealm realm, Text self, JsObject wrapper);
 

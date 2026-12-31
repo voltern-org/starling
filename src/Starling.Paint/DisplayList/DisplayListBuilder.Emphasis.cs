@@ -8,10 +8,10 @@ namespace Starling.Paint.DisplayList;
 
 public sealed partial class DisplayListBuilder
 {
-    // The mark stays upright. Rotate the center of its annotation box,
-    // then position its glyphs in the parent coordinate system.
+    // Rotate the annotation center while keeping marks upright.
+    // Explicit sideways text draws marks in its own coordinates.
     private static void EmitEmphasis(InlineLayout.EmphasisMark mark, TextFragment source, double x, double y,
-        Matrix2D orientation, CssColor color, CssTextShadow shadow, DisplayList list, Matrix2D current, Rect? cull)
+        Matrix2D orientation, CssColor color, CssTextShadow shadow, DisplayList list, Matrix2D current, Rect? cull, int turns)
     {
         var baseline = y + source.Y + source.Baseline + mark.BaselineShift;
         var row = baseline - mark.Ascent + mark.Size / 2;
@@ -30,11 +30,11 @@ public sealed partial class DisplayListBuilder
                 Shaped = mark.Shaped,
             };
             var bounds = new Rect(text.X, text.BaselineY - mark.Size, width, mark.Size * 1.3);
-            var inset = EmitTextShadows(text, width, shadow, false, 0, null, list, current, cull);
+            var inset = EmitTextShadows(text, width, shadow, false, turns, null, list, current, cull);
             Emit(list, text, bounds, current, cull);
             if (inset)
             {
-                EmitTextShadows(text, width, shadow, true, 0, null, list, current, cull);
+                EmitTextShadows(text, width, shadow, true, turns, null, list, current, cull);
             }
         }
     }

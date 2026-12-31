@@ -13,6 +13,7 @@ using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
+using Relationships = Starling.Dom.HtmlLinkElements.Relationships;
 
 namespace Starling.Engine;
 
@@ -106,30 +107,43 @@ internal sealed class LinkResourceLoader
         _fetchScope = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
     }
 
-    // Start the network work before blocking sheets finish. Only the realm updates the module map and fires events.
-    internal static Dictionary<Element, Task<ScriptSource?>>? StartParserModules(Document document, ScriptFetcher scripts, CancellationToken ct)
+    // Start each parser preload in tree order so a following script consumes
+    // the link's fetch. The realm alone updates its module map and fires events.
+    internal static void StartParserPreload(Element link, ScriptFetcher scripts, CancellationToken ct)
     {
-        Dictionary<Element, Task<ScriptSource?>>? modules = null;
-        foreach (var link in document.ElementsByTagName("link"))
+        var rel = HtmlLinkElements.Rel(link);
+        if ((rel & Relationships.StyleSheet) != 0 || (rel & (Relationships.Preload | Relationships.ModulePreload)) == 0
+            || link.GetAttribute("href") is not { Length: > 0 } href
+            || link.OwnerDocument?.ResolveUrl(href) is not { } url)
         {
-            if (HasRelToken(link, "modulepreload") && !HasRelToken(link, "stylesheet") && !HasRelToken(link, "preload")
-                && ValidModuleDestination(link) && link.GetAttribute("href") is { Length: > 0 } href
-                && document.ResolveUrl(href) is { } url)
-            {
-                (modules ??= [])[link] = FetchModule(link, url, scripts.FetchSourceAsync, scripts.Client, ct);
-            }
+            return;
         }
 
-        return modules;
+        if ((rel & Relationships.Preload) != 0)
+        {
+            if (string.Equals(link.GetAttribute("as"), "script", StringComparison.OrdinalIgnoreCase))
+            {
+                (scripts.ParserPreloads ??= [])[link] = FetchScriptPreload(link, url, scripts.FetchSourceAsync, scripts.Client, ct);
+            }
+        }
+        else if (ValidModuleDestination(link))
+        {
+            (scripts.ParserPreloads ??= [])[link] = FetchModule(link, url, scripts.FetchSourceAsync, scripts.Client, ct);
+        }
     }
 
+    private static Task<ScriptSource?> FetchScriptPreload(Element link, StarlingUrl url, ScriptFetcherDelegate fetch,
+        FetchClient client, CancellationToken ct) =>
+        fetch(url, SubresourceFetch.ModeOf(link), SubresourceFetch.MetadataOf(link, RequestDestination.Script),
+            SubresourceFetch.ClientFor(client, link).Csp, Js.Hosting.DocumentReferrers.ForElement(link), client.LocalFiles, ct);
+
     /// <summary>Queues the links the parser inserted, so they fire their events.</summary>
-    public void QueueParserLinks(Document document, Dictionary<Element, Task<ScriptSource?>>? modules)
+    public void QueueParserLinks(Document document, Dictionary<Element, Task<ScriptSource?>>? preloads)
     {
         _document = document;
         foreach (var link in document.ElementsByTagName("link"))
         {
-            Process(link, modules?.GetValueOrDefault(link));
+            Process(link, preloads?.GetValueOrDefault(link));
         }
     }
 
@@ -153,6 +167,18 @@ internal sealed class LinkResourceLoader
         }
     }
 
+    internal static bool IsBlockingSheet(Element element) =>
+        HtmlLinkElements.BlocksRendering(element) && !element.HasAttribute("disabled")
+        && (element.LocalName == "style" || HtmlLinkElements.HasRelationship(element, Relationships.StyleSheet) && !HtmlLinkElements.IsAlternateStyleSheet(element))
+        && MatchesMedia(element);
+
+    internal static MediaContext? BlockingMedia(Node? owner) =>
+        owner is Element element && IsBlockingSheet(element) ? element.OwnerDocument?.Fonts.Media : null;
+
+    private static bool MatchesMedia(Element element) =>
+        element.GetAttribute("media") is not { Length: > 0 } media
+        || MediaQueryEvaluator.Evaluate(MediaQueryParser.ParseList(new CssParser(media).ParseComponentValueList()), element.OwnerDocument!.Fonts.Media);
+
     // HTML §4.2.8: only matching parser sheets block script. In particular,
     // waiting for every link here could deadlock on an unrelated preload.
     public Task PendingParserStyles(IReadOnlyList<Element> elements)
@@ -161,16 +187,14 @@ internal sealed class LinkResourceLoader
         var pending = new PageLoop.PendingLoads();
         foreach (var element in elements)
         {
-            if (!element.IsConnected || element.HasAttribute("disabled")
-                || (element.GetAttribute("media") is { Length: > 0 } media
-                    && !MediaQueryEvaluator.Evaluate(MediaQueryParser.ParseList(new CssParser(media).ParseComponentValueList()), element.OwnerDocument!.Fonts.Media)))
+            if (!element.IsConnected || element.HasAttribute("disabled") || !MatchesMedia(element))
             {
                 continue;
             }
 
             lock (_pending)
             {
-                if (HasRelToken(element, "stylesheet") && _current.TryGetValue(element, out var request))
+                if (HtmlLinkElements.HasRelationship(element, Relationships.StyleSheet) && _current.TryGetValue(element, out var request))
                 {
                     pending.Add(request.Fetch);
                 }
@@ -415,13 +439,13 @@ internal sealed class LinkResourceLoader
         }
     }
 
-    private void Process(Element link, Task<ScriptSource?>? parserModule = null)
+    private void Process(Element link, Task<ScriptSource?>? parserPreload = null)
     {
         Request? replaced;
         lock (_pending)
         {
             _current.Remove(link, out replaced);
-            if (CreateRequest(link, parserModule) is { } request)
+            if (CreateRequest(link, parserPreload) is { } request)
             {
                 _current[link] = request;
                 _pending.Add(request);
@@ -467,7 +491,7 @@ internal sealed class LinkResourceLoader
         }
     }
 
-    private Request? CreateRequest(Element link, Task<ScriptSource?>? parserModule)
+    private Request? CreateRequest(Element link, Task<ScriptSource?>? parserPreload)
     {
         if (link.IsConnected && _stylesheets.TryGetSheetUrl(link) is { } sheetUrl)
         {
@@ -491,12 +515,13 @@ internal sealed class LinkResourceLoader
         }
 
         DocumentStyleSheets.SetLinkSheet(link, null, null, originClean: true);
-        if (link.IsConnected && HasRelToken(link, "preload"))
+        var rel = HtmlLinkElements.Rel(link);
+        if (link.IsConnected && (rel & Relationships.Preload) != 0)
         {
-            return CreatePreload(link);
+            return CreatePreload(link, parserPreload);
         }
 
-        if (!link.IsConnected || !HasRelToken(link, "modulepreload") || link.GetAttribute("href") is not { Length: > 0 } href)
+        if (!link.IsConnected || (rel & Relationships.ModulePreload) == 0 || link.GetAttribute("href") is not { Length: > 0 } href)
         {
             return null;
         }
@@ -513,7 +538,7 @@ internal sealed class LinkResourceLoader
             return null;
         }
 
-        var moduleFetch = parserModule ?? FetchModule(link, url, _fetchScript, _client, FetchToken);
+        var moduleFetch = parserPreload ?? FetchModule(link, url, _fetchScript, _client, FetchToken);
         return new Request(link, moduleFetch, () =>
             moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is { HasJavaScriptMimeType: true } fetched && _session.PreloadModule(url, fetched.ModuleText), null);
     }
@@ -528,7 +553,7 @@ internal sealed class LinkResourceLoader
 
     // HTML §4.6.7.15: a preload with a valid destination fetches its resource.
     // Style sheets and scripts land in the caches their fetchers keep.
-    private Request? CreatePreload(Element link)
+    private Request? CreatePreload(Element link, Task<ScriptSource?>? parserPreload)
     {
         var asValue = link.GetAttribute("as");
         if (asValue is null || !Destinations.Contains(asValue)
@@ -540,9 +565,7 @@ internal sealed class LinkResourceLoader
         var fetch = asValue.ToLowerInvariant() switch
         {
             "style" => Succeeded(_stylesheets.FetchSheetAsync(url, SubresourceFetch.ModeOf(link), link, FetchToken)),
-            "script" => Succeeded(_fetchScript(url, SubresourceFetch.ModeOf(link),
-                SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp,
-                Js.Hosting.DocumentReferrers.ForElement(link), _client.LocalFiles, FetchToken)),
+            "script" => Succeeded(parserPreload ?? FetchScriptPreload(link, url, _fetchScript, _client, FetchToken)),
             var destination => FetchPreloadAsync(url, destination, SubresourceFetch.ModeOf(link), link),
         };
         return new Request(link, fetch, () => fetch.IsCompletedSuccessfully && fetch.Result, null);
@@ -613,7 +636,7 @@ internal sealed class LinkResourceLoader
 
             _requestedImports.Add(rule, rule);
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(FetchToken);
-            var load = new ImportLoad(sheet, _stylesheets.Imports.LoadRuleAsync(rule, chain, cancel.Token), cancel);
+            var load = new ImportLoad(sheet, _stylesheets.Imports.LoadRuleAsync(rule, chain, BlockingMedia(sheet.OwnerNode), cancel.Token), cancel);
             lock (_pending)
             {
                 _imports.Add(load);
@@ -713,19 +736,5 @@ internal sealed class LinkResourceLoader
         }
 
         _session.DispatchEvent(request.Link, new Event(request.Complete() ? "load" : "error"));
-    }
-
-    internal static bool HasRelToken(Element link, string token)
-    {
-        foreach (var part in (link.GetAttribute("rel") ?? "").Split(
-            [' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (part.Equals(token, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

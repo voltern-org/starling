@@ -24,6 +24,9 @@ internal static class ImageSetParser
 
             var isSet = IsSet(function.Name);
             if (!isSet && !function.Name.Equals("cross-fade", StringComparison.OrdinalIgnoreCase)
+                && !function.Name.Equals("symbols", StringComparison.OrdinalIgnoreCase)
+                && !function.Name.Equals("counter", StringComparison.OrdinalIgnoreCase)
+                && !function.Name.Equals("counters", StringComparison.OrdinalIgnoreCase)
                 && !function.Name.Equals("image", StringComparison.OrdinalIgnoreCase))
             {
                 continue;

@@ -24,7 +24,8 @@ public static partial class ColorParser
                 return NotNaN(CalcEvaluator.GetAbsoluteValue(Calculation));
             }
             return context is null ? double.NaN
-                : NotNaN(CalcEvaluator.GetAbsoluteValue(CssCalcResolver.ResolveNode(Calculation, context)));
+                : NotNaN(CalcEvaluator.GetAbsoluteValue(CssCalcResolver.ResolveNode(Calculation,
+                    Type == NumericType.Percentage ? context.WithNumericPercentages() : context)));
         }
     }
 
@@ -73,8 +74,14 @@ public static partial class ColorParser
             }
 
             var (red, green, blue) = Space == ColorSpace.Hsl
-                ? ColorConversion.HslToSrgb(NotNaN(a), NotNaN(b), NotNaN(c))
+                ? ColorConversion.ExtendedHslToSrgb(NotNaN(a), NotNaN(b), NotNaN(c))
                 : ColorConversion.HwbToSrgb(NotNaN(a), NotNaN(b), NotNaN(c));
+            // Above 100% saturation or outside the usual lightness range,
+            // convert first and map the result to the display gamut.
+            if (red is < 0 or > 1 || green is < 0 or > 1 || blue is < 0 or > 1)
+            {
+                return CssColor.FromComponents(Space, a, b, c, alpha);
+            }
             return CssColor.FromSrgb(red, green, blue, alpha) with { Space = Space, C1 = a, C2 = b, C3 = c };
         }
     }

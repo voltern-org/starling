@@ -262,6 +262,36 @@ internal sealed partial class ImageFetcher
             _cssInFlight.Clear();
         }
 
+        // A snapshot has no paint between parsing and load. Start its network
+        // images here so the event and the performance timeline see them.
+        public void StartSnapshotBackgrounds()
+        {
+            foreach (var (raw, baseUrl) in BackgroundUrls(_document, _sheets(), _context.DeviceScale))
+            {
+                var absolute = ResolveAbsolute(raw, baseUrl);
+                if (absolute is not ({ IsHttp: true } or { IsHttps: true }))
+                {
+                    continue;
+                }
+
+                lock (_owner._cacheLock)
+                {
+                    if (_owner._byUrl.ContainsKey(raw) || !_owner._requestedCssUrls.Add(raw))
+                    {
+                        continue;
+                    }
+                }
+                StartCssImage(raw, absolute);
+            }
+        }
+
+        private void StartCssImage(string raw, StarlingUrl absolute)
+        {
+            var fetch = _owner.FetchCssImageAsync(absolute, _owner._liveScope.Token);
+            PageLoop.SignalWhenDone(_workQueued, fetch);
+            _cssInFlight.Add((raw, fetch));
+        }
+
         // Starts the CSS images layout asked for and stores the ones that arrived
         // under their url() text, which is how layout and paint look them up.
         private bool PumpCssImages()
@@ -275,9 +305,7 @@ internal sealed partial class ImageFetcher
                     var baseUrl = bases.TryGetValue(raw, out var sheetBase) ? sheetBase ?? _document.BaseUrl : _document.BaseUrl;
                     if (ResolveAbsolute(raw, baseUrl) is { } absolute)
                     {
-                        var fetch = _owner.FetchCssImageAsync(absolute, _owner._liveScope.Token);
-                        PageLoop.SignalWhenDone(_workQueued, fetch);
-                        _cssInFlight.Add((raw, fetch));
+                        StartCssImage(raw, absolute);
                     }
                 }
             }

@@ -63,7 +63,7 @@ internal static class PropertyGrammar
     {
         var grammar = s_descriptors.GetOrAdd(atRule + " " + descriptor, static key =>
             PropertyGrammars.Descriptors.TryGetValue(key, out var definition) ? WithCustomIdents(ValueGrammar.Parse(definition)) : null);
-        return grammar is not null && !TreeCounting.Contains(value) && OpenTypeSettings.ValidTags(descriptor, value)
+        return grammar is not null && !TreeCounting.Contains(value) && !CssRandom.Contains(value) && OpenTypeSettings.ValidTags(descriptor, value)
             && new Matcher(WithoutWhitespace(value), new Budget(), descriptor).MatchAll(grammar);
     }
 
@@ -256,7 +256,7 @@ internal static class PropertyGrammar
                         && next(position + 1);
 
                 case SequenceNode sequence:
-                    return MatchSequence(sequence.Items, 0, position, position, next);
+                    return MatchSequence(sequence.Items, 0, position, next);
 
                 case ChoiceNode choice:
                     foreach (var item in choice.Items)
@@ -296,9 +296,7 @@ internal static class PropertyGrammar
                 ? WithoutWhitespace(values).Count == 0
                 : new Matcher(WithoutWhitespace(values), budget, propertyName).MatchAll(grammar);
 
-        // CSS Values 4 §2.6: a comma next to an omitted term, or at either
-        // end of the sequence, is omitted too.
-        private bool MatchSequence(GrammarNode[] items, int index, int start, int position, Func<int, bool> next)
+        private bool MatchSequence(GrammarNode[] items, int index, int position, Func<int, bool> next)
         {
             if (index == items.Length)
             {
@@ -307,23 +305,22 @@ internal static class PropertyGrammar
 
             if (items[index] is LiteralNode { Literal: ',' })
             {
-                // A comma that ends a bracketed group, as in [<cursor-image>,]*, separates the group from the
-                // terms that follow it, so nothing inside the group has to follow it, and a group that matched
-                // something cannot omit it.
-                var ending = index == items.Length - 1;
-                Func<int, bool> following = ending ? next : end => end > position + 1 && next(end);
-                if (position < input.Count
-                    && input[position] is CssTokenValue { Token.Type: CssTokenType.Comma }
-                    && position > start
-                    && MatchSequence(items, index + 1, start, position + 1, following))
+                // CSS Values 4 §2.1. Only omit a separator at the edge of
+                // the whole list or just after another separator. Bracketed
+                // groups can share a separator with their enclosing list.
+                if (position == 0 || position == input.Count || IsComma(input[position - 1]))
                 {
-                    return true;
+                    return MatchSequence(items, index + 1, position, next);
                 }
 
-                return !(ending && position > start) && MatchSequence(items, index + 1, start, position, next);
+                return IsComma(input[position]) && position + 1 < input.Count && !IsComma(input[position + 1])
+                    && MatchSequence(items, index + 1, position + 1, next);
             }
 
-            return Match(items[index], position, end => MatchSequence(items, index + 1, start, end, next));
+            return Match(items[index], position, end => MatchSequence(items, index + 1, end, next));
+
+            static bool IsComma(CssComponentValue value)
+                => value is CssTokenValue { Token.Type: CssTokenType.Comma };
         }
 
         private bool MatchUnordered(GrammarNode[] items, int used, int position, bool requireAll, Func<int, bool> next)

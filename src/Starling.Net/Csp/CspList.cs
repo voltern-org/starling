@@ -45,12 +45,17 @@ public enum ParserMetadata
     NotParserInserted,
 }
 
-/// <summary>The facts of a request that CSP's request checks read (Fetch §2.2.5).</summary>
+/// <summary>Fetch §2.2.5 metadata for CSP and Resource Timing.</summary>
 /// <param name="Destination">The destination, which selects the governing directive.</param>
 /// <param name="CryptographicNonce">The initiating element's nonce, or empty.</param>
 /// <param name="Parser">Whether the HTML parser inserted the initiating element.</param>
 public readonly record struct RequestMetadata(RequestDestination Destination, string CryptographicNonce, ParserMetadata Parser)
 {
+    /// <summary>An element can initiate requests with several different destinations.</summary>
+    public string? InitiatorType { get; init; }
+
+    public bool RenderBlocking { get; init; }
+
     /// <summary>A request from a script API, such as <c>fetch()</c>: no element starts it.</summary>
     public static RequestMetadata ScriptApi(RequestDestination destination) => new(destination, "", ParserMetadata.None);
 }

@@ -77,6 +77,8 @@ public class Element : Node
     /// attribute change does not alter it.</summary>
     public string? IsValue { get; private set; }
 
+    internal CustomElementRegistryMode RegistryMode { get; set; }
+
     /// <summary>Sets the is value during element creation. An HTML element with
     /// an is value waits as "undefined" for its upgrade.</summary>
     internal void SetIsValue(string isValue)

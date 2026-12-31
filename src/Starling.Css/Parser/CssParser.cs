@@ -353,7 +353,8 @@ public sealed class CssParser
         // CSS Cascade 6 §2.5: declarations directly in @scope apply as if in
         // a `:where(:scope)` rule, which `&` stands for there.
         if ((context == RuleContext.StyleRuleBlock && IsConditionalAtRule(name))
-            || name.Equals("scope", StringComparison.OrdinalIgnoreCase))
+            || name.Equals("scope", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("function", StringComparison.OrdinalIgnoreCase))
         {
             var (decls, nested) = ParseDeclarationsAndNested(allowNesting: true);
             var combined = new List<CssRule>();
@@ -494,7 +495,8 @@ public sealed class CssParser
         // author wrote it. The @property initial-value descriptor is such a
         // value too. Other declarations drop top-level white space.
         var keepsSource = name.StartsWith("--", StringComparison.Ordinal)
-            || name.Equals("initial-value", StringComparison.OrdinalIgnoreCase);
+            || name.Equals("initial-value", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("result", StringComparison.OrdinalIgnoreCase);
         var valueStart = _position;
         var values = ConsumeComponentValuesUntil(
             preserveWhitespace: keepsSource,

@@ -1245,7 +1245,7 @@ public sealed class LayoutSession
     // or null when it changes the marker more than the item's change allows.
     private ComputedStyle? MarkerStyleAfter(Element element, MarkerBox marker, ComputedStyle after, PropertyChange change)
     {
-        if (marker.Style is not { } before
+        if (marker.Style is not { } before || marker.Content is MarkerContent.Sequence
             || (marker.Position == MarkerPosition.Inside && marker.Content is not MarkerContent.Text))
         {
             return null;

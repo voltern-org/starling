@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
+using Starling.Css.CounterStyle;
 using Starling.Css.Cssom;
 using Starling.Css.FontLoading;
 using Starling.Css.Tokenizer;
@@ -94,14 +95,14 @@ public sealed class ComputedStyle
             {
                 foreach (var (id, value) in dictionary)
                 {
-                    frame[n++] = new FrameValue(id, value);
+                    frame[n++] = new FrameValue(id, CssOpacity.Compute(id, value));
                 }
             }
             else
             {
                 foreach (var (id, value) in overrides)
                 {
-                    frame[n++] = new FrameValue(id, value);
+                    frame[n++] = new FrameValue(id, CssOpacity.Compute(id, value));
                 }
             }
 
@@ -119,7 +120,7 @@ public sealed class ComputedStyle
 
         foreach (var (id, value) in overrides)
         {
-            merged[(int)id] = value;
+            merged[(int)id] = CssOpacity.Compute(id, value);
         }
 
         ComputeLineWidths(merged);
@@ -785,6 +786,10 @@ public sealed class ComputedStyle
 
     private string SerializePropertyValue(PropertyId property, CssValue value)
     {
+        if (property is PropertyId.Filter or PropertyId.BackdropFilter && value is not CssKeyword)
+        {
+            return FilterText(value);
+        }
         if (property == PropertyId.FontPalette)
         {
             return CssFontPalette.Serialize(value);
@@ -874,6 +879,10 @@ public sealed class ComputedStyle
             return $"{direction.Name} fill-reverse track-reverse";
         }
 
+        if (property is PropertyId.ListStyleType or PropertyId.CounterIncrement or PropertyId.CounterReset or PropertyId.CounterSet)
+        {
+            return CounterValues.Serialize(value);
+        }
         if (property is PropertyId.Content or PropertyId.GridTemplateAreas or PropertyId.Quotes)
         {
             return ContentText(value);
@@ -912,6 +921,7 @@ public sealed class ComputedStyle
     {
         CssString text => Selectors.SelectorSerializer.SerializeString(text.Value),
         CssValueList list => string.Join(' ', list.Values.Select(ContentText)),
+        CssFunctionValue { Name: "counter" or "counters" } => CounterValues.Serialize(value),
         _ => ToCssText(value),
     };
 
@@ -955,18 +965,24 @@ public sealed class ComputedStyle
         }
 
         property = StyleEngine.PhysicalProperty(this, property);
-        // CSS Display 3 §2.7. A flex or grid item is blockified even when
-        // querying a pseudo-element that did not generate a box.
-        if (property == PropertyId.Display && IsFlexOrGridItem(parentBox) && Get(property) is CssKeyword display)
+        // CSS Display 3 §2.7. Blockification affects the resolved value
+        // even for descendants of display:none and absent pseudo boxes.
+        if (property == PropertyId.Display && Get(property) is CssKeyword display
+            && (IsFlexOrGridItem(parentBox) || PositionScheme is PositionScheme.Absolute or PositionScheme.Fixed
+                || Get(PropertyId.Float) is CssKeyword { Name: "left" or "right" or "inline-start" or "inline-end" }))
         {
             return display.Name switch
             {
-                "inline" or "inline-block" or "run-in" => "block",
-                "inline-flex" => "flex",
-                "inline-grid" => "grid",
-                "inline-grid-lanes" => "grid-lanes",
-                "inline-table" => "table",
-                "ruby" => "block ruby",
+                "inline" or "inline-block" or "run-in" or "run-in flow-root" => "block",
+                "inline list-item" or "run-in list-item" => "list-item",
+                "inline flow-root list-item" or "run-in flow-root list-item" => "flow-root list-item",
+                "inline-flex" or "run-in flex" => "flex",
+                "inline-grid" or "run-in grid" => "grid",
+                "inline-grid-lanes" or "run-in grid-lanes" => "grid-lanes",
+                "inline-table" or "run-in table" => "table",
+                "table-row" or "table-row-group" or "table-header-group" or "table-footer-group"
+                    or "table-cell" or "table-column-group" or "table-column" or "table-caption" => "block",
+                "ruby" or "run-in ruby" => "block ruby",
                 "ruby-base" or "ruby-text" or "ruby-base-container" or "ruby-text-container" => "block",
                 _ => display.Name,
             };
@@ -1186,7 +1202,27 @@ public sealed class ComputedStyle
                 _previous = token;
             }
 
+            // CSS Syntax represents an unquoted url() as one URL token.
+            // Keep that form in reconstructed custom properties whenever
+            // the decoded token remains valid without quoting.
+            if (comments && token.Type == CssTokenType.Url && UnquotedUrl(token.Value))
+            {
+                Text.Append("url(").Append(token.Value).Append(')');
+                return;
+            }
             CssValueSerializer.AppendToken(Text, token, custom: true);
+        }
+
+        private static bool UnquotedUrl(string text)
+        {
+            foreach (var c in text)
+            {
+                if (c is <= ' ' or '\u007f' or '\\' or '\'' or '"' or '(' or ')')
+                {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 
@@ -1371,6 +1407,31 @@ public sealed class ComputedStyle
     }
 
     // Preserve the three-length serialization when spread is zero.
+    private string FilterText(CssValue filter)
+    {
+        var text = new StringBuilder();
+        var functions = filter is CssValueList list ? list.Values : [filter];
+        foreach (var fn in functions)
+        {
+            if (text.Length > 0)
+            {
+                text.Append(' ');
+            }
+            if (fn is CssFunctionValue { Name: "drop-shadow", Arguments: [var value] }
+                && CssBoxShadowParser.Parse(value).Layers is [var shadow])
+            {
+                text.Append("drop-shadow(").Append(shadow.Color ?? GetColor(PropertyId.Color))
+                    .Append(' ').Append(shadow.OffsetX).Append(' ').Append(shadow.OffsetY)
+                    .Append(' ').Append(shadow.Blur).Append(')');
+            }
+            else
+            {
+                AppendValue(text, fn);
+            }
+        }
+        return text.ToString();
+    }
+
     private static string TextShadowToCssText(CssTextShadow shadow)
     {
         if (shadow.Layers.Count == 0)

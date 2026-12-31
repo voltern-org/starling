@@ -218,6 +218,11 @@ public sealed partial class HtmlTreeBuilder
     /// </summary>
     public static DocumentFragment ParseFragment(string markup, Element contextElement,
         Document ownerDocument, bool scriptingEnabled, bool allowDeclarativeShadowRoots, bool allowContentPatching)
+        => ParseFragment(markup, contextElement, ownerDocument, scriptingEnabled, allowDeclarativeShadowRoots,
+            allowContentPatching, contextElement);
+
+    internal static DocumentFragment ParseFragment(string markup, Element contextElement,
+        Document ownerDocument, bool scriptingEnabled, bool allowDeclarativeShadowRoots, bool allowContentPatching, Node registryContext)
     {
         ArgumentNullException.ThrowIfNull(markup);
         ArgumentNullException.ThrowIfNull(contextElement);
@@ -247,16 +252,17 @@ public sealed partial class HtmlTreeBuilder
             _contentPatchingAllowed = allowContentPatching,
         };
         tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
-        return builder.RunFragment(ownerDocument);
+        return builder.RunFragment(ownerDocument, registryContext);
     }
 
-    private DocumentFragment RunFragment(Document ownerDocument)
+    private DocumentFragment RunFragment(Document ownerDocument, Node registryContext)
     {
         using var _ = StarlingTelemetry.Span("html", "parse-fragment");
 
         // §13.4 steps 5-9: synthetic <html> root, push it, set up template mode
         // stack if the context is a template, then reset the insertion mode.
         var root = _document.CreateElement("html");
+        root.RegistryMode = CustomElementRegistries.Inherited(registryContext);
         _document.AppendChild(root);
         _openElements.Push(root);
         if (_fragmentContext is { Namespace: HtmlNs, LocalName: "template" })
@@ -453,8 +459,17 @@ public sealed partial class HtmlTreeBuilder
             element.SetAttribute(attr.Name, attr.Value);
         }
 
+        if (@namespace == HtmlNs && element.HasAttribute("customelementregistry"))
+        {
+            element.RegistryMode = CustomElementRegistryMode.KeepNull;
+        }
+
         if (@namespace == HtmlNs && token.Name is "style" or "link")
         {
+            if (_fragmentContext is null)
+            {
+                HtmlLinkElements.MarkParserStyle(element, _document, token.Name == "style" && _dynamic?.WritesAfterParserStyle == true);
+            }
             _dynamic?.NoteParserStyle(element);
         }
 
@@ -564,6 +579,12 @@ public sealed partial class HtmlTreeBuilder
     private void InsertElementAtAppropriatePlace(Element element)
     {
         var (parent, before) = AppropriatePlaceForInserting();
+        if (element.RegistryMode != CustomElementRegistryMode.KeepNull)
+        {
+            var source = parent is DocumentFragment and not ShadowRoot && _fragmentContext is not null ? _fragmentContext : parent;
+            element.RegistryMode = CustomElementRegistries.Inherited(source);
+        }
+
         if (_adjusted is not null)
         {
             InsertSanitizedElement(element, parent, before, alreadySanitized: false);

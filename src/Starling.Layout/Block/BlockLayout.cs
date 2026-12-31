@@ -283,6 +283,7 @@ internal sealed partial class BlockLayout
         int first = 0, int end = int.MaxValue, List<Box.Box>? children = null)
     {
         children ??= parent.Children;
+        using var group = measure ? null : _inline.OpenTextGroup(parent);
         var flow = new BlockFlow(CollapsesTopMarginWithChildren(parent));
         var isRoot = outer is null || !IsBlockFlowWithoutFormattingContext(parent);
         var floats = isRoot ? new FloatSpace(new FloatContext(containerWidth), 0, 0) : outer!.Value;
@@ -486,7 +487,7 @@ internal sealed partial class BlockLayout
     /// flow-root, a contained or query container, a multi-column container,
     /// or a form control or table part.
     /// </summary>
-    private static bool IsBlockFlowWithoutFormattingContext(Box.Box box)
+    internal static bool IsBlockFlowWithoutFormattingContext(Box.Box box)
     {
         if (box is not BlockBox || box.Kind == BoxKind.AnonymousBlock || box.Element is not { } element
             || box.Style is not { } style || box.Parent is not { } parent
@@ -749,7 +750,7 @@ internal sealed partial class BlockLayout
             return;
         }
 
-        if (_incremental && !measure && reusable && !child.SubtreeDirty && child.LaidConstraint == cs)
+        if (_incremental && !measure && reusable && !_inline.HasTextGroup && !child.SubtreeDirty && child.LaidConstraint == cs)
         {
             if (child.Kind == BoxKind.AnonymousBlock)
             {
@@ -900,7 +901,7 @@ internal sealed partial class BlockLayout
     /// <summary>The outside marker of list item <paramref name="box"/>, its
     /// first child or the first child of its first anonymous block, with
     /// that parent's content origin in the item's content box.</summary>
-    private static (MarkerBox Marker, double ParentX, double ParentY)? OutsideMarker(Box.Box box)
+    internal static (MarkerBox Marker, double ParentX, double ParentY)? OutsideMarker(Box.Box box)
     {
         if (box.Children.Count == 0)
         {
@@ -929,7 +930,7 @@ internal sealed partial class BlockLayout
         var childContentHeight = LayoutContents(child, width, explicitHeight, measure, reuseHeight, floats);
         if (OutsideMarker(child) is var (marker, parentX, parentY))
         {
-            childContentHeight = Math.Max(childContentHeight, _inline.PlaceOutsideMarker(child, marker, parentX, parentY));
+            childContentHeight = Math.Max(childContentHeight, _inline.PlaceOutsideMarker(child, marker, parentX, parentY, width));
         }
 
         // The specified table height is a minimum for its rows (CSS 2.2 §17.5.3).
@@ -1791,7 +1792,8 @@ internal sealed partial class BlockLayout
                     break;
                 case { } oof when IsOutOfFlow(oof.Style):
                     break;
-                case InlineBox span when span.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }:
+                case InlineBox span when span.Style?.Get(PropertyId.Display) is CssKeyword textDisplay
+                    && (textDisplay.Name == "inline" || CssDisplay.IsInlineListItem(textDisplay.Name)):
                     // A non-atomic span's content shares this formatting
                     // context's coordinates.
                     span.Frame = span.Frame with { Y = span.Frame.Y + dy };

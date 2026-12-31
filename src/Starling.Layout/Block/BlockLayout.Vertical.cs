@@ -155,6 +155,7 @@ internal sealed partial class BlockLayout
         var children = parent.Children;
         if (columns is not { } tracks)
         {
+            using var group = measure ? null : _inline.OpenTextGroup(parent);
             var naturalWidth = MeasureSet(0, children.Count, inlineSize);
             if (blockReversed)
             {
@@ -309,7 +310,10 @@ internal sealed partial class BlockLayout
                 if (child.Kind == BoxKind.AnonymousBlock)
                 {
                     borderWidth = _inline.Layout(child, inlineSize, measure, verticalLines: true, widthBasis, floats with { Y = floats.Y + start });
-                    ProjectVerticalLine(child, borderWidth, inlineSize, axes, inlineReversed);
+                    if (measure || !_inline.DeferVerticalProjection(child, borderWidth, inlineSize, axes, inlineReversed))
+                    {
+                        ProjectVerticalLine(child, borderWidth, inlineSize, axes, inlineReversed);
+                    }
                     borderHeight = inlineSize;
                 }
                 else if (child is ImageBox image)
@@ -321,7 +325,9 @@ internal sealed partial class BlockLayout
                 else
                 {
                     var availableHeight = Math.Max(0, inlineSize - margin.Vertical - child.Padding.Vertical - child.Border.Vertical);
-                    var contentHeight = ClampedHeight(child, inlineSize) ?? ClampHeight(child, availableHeight, inlineSize);
+                    var contentHeight = ClampedHeight(child, inlineSize)
+                        ?? ClampHeight(child, VerticalInlineSize(child, availableHeight, inlineSize, widthBasis), inlineSize);
+                    margin = VerticalInlineMargins(child, availableHeight - contentHeight);
                     var specified = ResolveLength(child.Style, PropertyId.Width, blockSize, _viewport, allowAuto: true);
                     var childMode = child.Style?.Get(PropertyId.WritingMode) as CssKeyword;
                     double contentWidth;
@@ -363,6 +369,10 @@ internal sealed partial class BlockLayout
                     borderWidth = contentWidth + child.Padding.Horizontal + child.Border.Horizontal;
                 }
 
+                if (child is ImageBox)
+                {
+                    margin = VerticalInlineMargins(child, inlineSize - margin.Vertical - borderHeight);
+                }
                 before = MarginStrut.Of(blockReversed ? child.Margin.Right : child.Margin.Left);
                 if (collapseAtStart)
                 {
@@ -386,6 +396,74 @@ internal sealed partial class BlockLayout
             var extent = Math.Max(0, cursor + after.Collapsed);
             return outer is null ? Math.Max(extent, floats.Context.MaxFloatBottom()) : extent;
         }
+    }
+
+    private double VerticalInlineSize(Box.Box child, double available, double inlineSize, double widthBasis)
+    {
+        if (child.Style?.Get(PropertyId.WritingMode) is not CssKeyword { Name: not "horizontal-tb" })
+        {
+            return available;
+        }
+        var height = child.Style.Get(PropertyId.Height);
+        var kind = height switch
+        {
+            CssKeyword { Name: "min-content" } => 1,
+            CssKeyword { Name: "max-content" } => 2,
+            CssKeyword { Name: "fit-content" } => 3,
+            CssFunctionValue { Name: "fit-content", Arguments.Count: 1 } => 3,
+            _ => 0,
+        };
+        if (kind == 0)
+        {
+            return available;
+        }
+        if (height is CssFunctionValue function)
+        {
+            available = function.Arguments[0] switch
+            {
+                CssLength length => ToPx(length, _viewport),
+                CssPercentage percent => inlineSize * percent.Value / 100d,
+                _ => available,
+            };
+        }
+        var (min, max) = VerticalIntrinsicInlineSizes(child, widthBasis);
+#if STARLING_BLOOD_ENGINE
+        Span<double> values = [kind, min, max, available];
+        if (Starling.Codecs.BloodNative.TryWritingMetrics(values, 3))
+        {
+            return values[0];
+        }
+#endif
+        return kind switch
+        {
+            1 => min,
+            2 => max,
+            _ => Math.Min(max, Math.Max(min, available)),
+        };
+    }
+
+    private static Edges VerticalInlineMargins(Box.Box child, double free)
+    {
+        var margin = child.Margin;
+        if (free <= 0)
+        {
+            return margin;
+        }
+        var top = IsAutoMargin(child.Style, PropertyId.MarginTop);
+        var bottom = IsAutoMargin(child.Style, PropertyId.MarginBottom);
+        if (!top && !bottom)
+        {
+            return margin;
+        }
+#if STARLING_BLOOD_ENGINE
+        Span<double> values = [(top ? 1 : 0) + (bottom ? 2 : 0), free];
+        if (Starling.Codecs.BloodNative.TryWritingMetrics(values, 4))
+        {
+            return child.Margin = margin with { Top = top ? values[0] : margin.Top, Bottom = bottom ? values[1] : margin.Bottom };
+        }
+#endif
+        var share = top && bottom ? free / 2 : free;
+        return child.Margin = margin with { Top = top ? share : margin.Top, Bottom = bottom ? share : margin.Bottom };
     }
 
     internal void LayoutVerticalFloatBox(Box.Box child, double inlineSize, double blockSize, bool measure, bool inlineContents = false)
@@ -488,7 +566,7 @@ internal sealed partial class BlockLayout
         BlockFragmentation.ProjectChildren(box, parts);
     }
 
-    private static void ProjectVerticalLine(Box.Box box, double blockSize, double inlineSize, FloatShapeAxes axes, bool fromBottom)
+    internal static void ProjectVerticalLine(Box.Box box, double blockSize, double inlineSize, FloatShapeAxes axes, bool fromBottom)
     {
         var fromRight = axes.BlockReversed;
         foreach (var child in box.Children)

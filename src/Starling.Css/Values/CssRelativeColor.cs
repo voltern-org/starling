@@ -69,7 +69,9 @@ internal sealed record CssRelativeColor(string Name, ColorSpace Space, CssValue 
             }
             if (input[i].IsMath)
             {
-                node = CssCalcResolver.ResolveNode(Bind(node, keywords), context ?? CssResolutionContext.Default);
+                var basis = context ?? CssResolutionContext.Default;
+                node = CssCalcResolver.ResolveNode(Bind(node, keywords),
+                    node.Type == NumericType.Percentage ? basis.WithNumericPercentages() : basis);
             }
             if (node is CalcColorChannel symbol)
             {

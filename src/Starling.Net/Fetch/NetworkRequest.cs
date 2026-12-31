@@ -18,6 +18,8 @@ public sealed record NetworkRequest
 
     public required StarlingUrl Url { get; init; }
 
+    public ResourceTimingTarget Timing { get; init; }
+
     /// <summary>The blob URL entry resolved when the script parsed a
     /// <c>blob:</c> URL, or null to resolve it from the client's store.</summary>
     public required BlobUrlEntry? BlobUrlEntry { get; init; }
@@ -198,6 +200,7 @@ public sealed record OpaqueResponseInternals(int Status, HttpHeaders Headers, IR
 /// </summary>
 public sealed class NetworkResponse : IAsyncDisposable
 {
+    private ResourceTimingTransfer? _timing;
     private readonly IAsyncDisposable? _owner;
     private int _disposed;
 
@@ -236,12 +239,21 @@ public sealed class NetworkResponse : IAsyncDisposable
 
     public bool Redirected => UrlList.Count > 1;
 
+    internal void Track(ResourceTimingTransfer timing) => _timing = timing;
+
+    /// <summary>Records the last byte of the body. The consumer reports
+    /// the decoded byte count once, before exposing completion to script.</summary>
+    public void CompleteTiming(long decodedBodySize)
+        => Interlocked.Exchange(ref _timing, null)?.Complete(decodedBodySize);
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
+
+        CompleteTiming(0);
 
         if (Body is not null)
         {

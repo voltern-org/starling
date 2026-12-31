@@ -13,6 +13,24 @@ namespace Starling.Css.Values;
 // random-item() lists can refer to the same fraction.
 internal static class CssRandom
 {
+    internal static bool Contains(CssFunction function)
+        => function.Name.Equals("random", StringComparison.OrdinalIgnoreCase)
+            || function.Name.Equals("random-item", StringComparison.OrdinalIgnoreCase)
+            || Contains(function.Values);
+
+    internal static bool Contains(IReadOnlyList<CssComponentValue> values)
+    {
+        for (var i = 0; i < values.Count; i++)
+        {
+            if (values[i] is CssFunction function && Contains(function)
+                || values[i] is CssSimpleBlock block && Contains(block.Values))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     internal readonly record struct Position(string Property, int Index, bool Early)
     {
         internal string PropertyName(bool indexed)
@@ -22,10 +40,133 @@ internal static class CssRandom
         }
     }
 
-    internal struct Sequence(string property, bool early)
+    internal struct Sequence(string property, bool early, string? frame = null)
     {
         private int _index;
+        private int _calls;
+        internal string? Frame => frame;
+        internal string NextCall() => FormattableString.Invariant($"{frame}/{property}({++_calls})");
         public Position Next() => new(property, ++_index, early);
+    }
+
+    // CSS Values 5 §9.4.1. Number functions before shorthand expansion.
+    // An early substitution has a separate counter shared by all of the
+    // substitution functions in that declaration.
+    internal static IReadOnlyList<CssComponentValue> Index(IReadOnlyList<CssComponentValue> values, string property)
+    {
+        var sequence = new Sequence(property, early: false);
+        return Index(values, ref sequence);
+    }
+
+    internal static IReadOnlyList<CssComponentValue> Index(IReadOnlyList<CssComponentValue> values, ref Sequence sequence)
+    {
+        CssComponentValue[]? changed = null;
+        for (var i = 0; i < values.Count; i++)
+        {
+            var item = values[i];
+            if (item is CssFunction function)
+            {
+                var number = IsNumber(function);
+                var position = number ? sequence.Next() : default;
+                var arguments = Index(function.Values, ref sequence);
+                if (!ReferenceEquals(arguments, function.Values))
+                {
+                    function = function with { Values = arguments };
+                }
+                item = number ? WithKey(function, position, bind: false, null) : function;
+            }
+            else if (item is CssSimpleBlock block)
+            {
+                var children = Index(block.Values, ref sequence);
+                if (!ReferenceEquals(children, block.Values))
+                {
+                    item = block with { Values = children };
+                }
+            }
+            if (!ReferenceEquals(item, values[i]))
+            {
+                (changed ??= [.. values])[i] = item;
+            }
+        }
+        return changed ?? values;
+    }
+
+    private static bool IsNumber(CssFunction function)
+        => function.Name.Equals("random", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool NeedsBinding(CssFunction function)
+    {
+        if (!IsNumber(function))
+        {
+            return false;
+        }
+        for (var i = 0; i < function.Values.Count; i++)
+        {
+            if (function.Values[i] is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            {
+                return function.Values[i] is not CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var name } }
+                    || !name.Equals("fixed", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        return false;
+    }
+
+    internal static CssFunction WithKey(CssFunction function, Position position, bool bind, Element? element, string? frame = null)
+    {
+        var input = new ComponentValues(function.Values);
+        var cursor = 0;
+        if (TryReadKey(input.ReadArgument(ref cursor), position, out var key, out var fraction))
+        {
+            if (fraction is not null || cursor > input.Length)
+            {
+                return function;
+            }
+        }
+        else
+        {
+            key = Automatic(position);
+            cursor = 0;
+        }
+
+        var args = new List<CssComponentValue>(input.Length + 5);
+        if (bind)
+        {
+            args.Add(Ident("fixed"));
+            args.Add(Space());
+            args.Add(new CssTokenValue(new CssToken(CssTokenType.Number, Number: key.Fraction(element, frame))));
+        }
+        else
+        {
+            if (key.Name is not null)
+            {
+                args.Add(Ident(key.Name));
+            }
+            if (key.ElementScoped)
+            {
+                if (args.Count > 0)
+                {
+                    args.Add(Space());
+                }
+                args.Add(Ident("element-scoped"));
+            }
+            if (key.Property is not null)
+            {
+                if (args.Count > 0)
+                {
+                    args.Add(Space());
+                }
+                args.Add(Ident(key.Property));
+            }
+        }
+        args.Add(new CssTokenValue(new CssToken(CssTokenType.Comma)));
+        for (var i = cursor; i < input.Length; i++)
+        {
+            args.Add(input[i]);
+        }
+        return function with { Values = args };
+
+        static CssTokenValue Ident(string value) => new(new CssToken(CssTokenType.Ident, value));
+        static CssTokenValue Space() => new(new CssToken(CssTokenType.Whitespace, " "));
     }
 
     private sealed class DocumentCache
@@ -36,9 +177,9 @@ internal static class CssRandom
 
     private static readonly ConditionalWeakTable<Node, DocumentCache> Documents = new();
 
-    internal readonly record struct Key(string? Name, string? Property, bool ElementScoped)
+    internal readonly record struct Key(string? Name, string? Property, bool ElementScoped, string? Frame = null)
     {
-        internal double Fraction(Element? element)
+        internal double Fraction(Element? element, string? frame = null)
         {
             if (element is null)
             {
@@ -48,7 +189,7 @@ internal static class CssRandom
             }
             var document = Documents.GetValue((Node?)element.OwnerDocument ?? element, static _ => new());
             var fractions = ElementScoped ? document.Local.GetValue(element, static _ => new()) : document.Shared;
-            return fractions.GetOrAdd(this, static _ => Random.Shared.NextDouble());
+            return fractions.GetOrAdd(ElementScoped ? this with { Frame = frame } : this, static _ => Random.Shared.NextDouble());
         }
 
         internal void AppendTo(StringBuilder text)

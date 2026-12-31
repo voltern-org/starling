@@ -147,6 +147,9 @@ public sealed record CssFunction(
     string Name,
     IReadOnlyList<CssComponentValue> Values) : CssComponentValue
 {
+    // Tree of a projected --function() relative to the element's tree.
+    internal int CallScopeRank { get; init; }
+
     // An attr() name may come from a variable at computed-value time.
     internal IReadOnlyDictionary<string, string>? AttributeNamespaces { get; init; }
 

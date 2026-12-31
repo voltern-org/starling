@@ -54,9 +54,14 @@ internal sealed partial class InlineLayout
         var markSize = size / 2;
         var occupied = ruby ?? FontBand(size, font);
         var band = FontBand(markSize, markFont);
+        var shaped = _measurer.Shape(symbol, markSize, markFont);
+        if (shaped.FallbackBounds is { } bounds)
+        {
+            band = band.WithFallback(bounds.Ascent, bounds.Descent);
+        }
         var under = UnderText(text, style);
         var extent = occupied.WithAnnotation(band, under, out var baseline);
-        return new EmphasisMark(symbol, markFont, markSize * markFont.SizeScale, _measurer.Shape(symbol, markSize, markFont),
+        return new EmphasisMark(symbol, markFont, markSize * markFont.SizeScale, shaped,
             baseline, band.Above, SkipMask(style.Get(PropertyId.TextEmphasisSkip)), extent);
     }
 
@@ -131,6 +136,10 @@ internal sealed partial class InlineLayout
         // justification. Several characters can share one ligature.
         internal List<double> Centers(TextFragment source)
         {
+            if (source.Form != VerticalForm.Sideways)
+            {
+                return [source.Width / 2];
+            }
             var text = source.Text;
             var stops = StringInfo.ParseCombiningCharacters(text);
             var centers = new List<double>(stops.Length);

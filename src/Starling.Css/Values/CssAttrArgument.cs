@@ -18,6 +18,9 @@ internal readonly record struct CssAttrArgument(string? Prefix, string Name, str
         {
             switch (values[i])
             {
+                case CssTokenValue { Token.Type: CssTokenType.RightBrace or CssTokenType.RightSquare
+                    or CssTokenType.RightParen or CssTokenType.BadString or CssTokenType.BadUrl }:
+                    return false;
                 case CssFunction fn:
                     if (fn.Name.Equals("attr", StringComparison.OrdinalIgnoreCase))
                     {
@@ -30,6 +33,22 @@ internal readonly record struct CssAttrArgument(string? Prefix, string Name, str
                         {
                             return false;
                         }
+                    }
+                    if (fn.Name.Equals("inherit", StringComparison.OrdinalIgnoreCase) && !ValidInherited(fn.Values))
+                    {
+                        return false;
+                    }
+                    if (fn.Name.Equals("if", StringComparison.OrdinalIgnoreCase) && !InlineCondition.ValidBranches(fn.Values))
+                    {
+                        return false;
+                    }
+                    if (fn.Name.StartsWith("--", StringComparison.Ordinal) && !CustomFunction.ValidArguments(fn.Values))
+                    {
+                        return false;
+                    }
+                    if (fn.Name.Equals("random-item", StringComparison.OrdinalIgnoreCase) && !ValidItems(fn.Values))
+                    {
+                        return false;
                     }
                     if (fn.Name.Equals("ident", StringComparison.OrdinalIgnoreCase) && IdentifierArgument(fn.Values) is null)
                     {
@@ -74,6 +93,66 @@ internal readonly record struct CssAttrArgument(string? Prefix, string Name, str
             any |= input[i] is not CssTokenValue { Token.Type: CssTokenType.Whitespace };
         }
         return any ? input : null;
+    }
+
+    // CSS Values 5 §8.6. An empty second argument supplies an empty fallback.
+    private static bool ValidInherited(IReadOnlyList<CssComponentValue> input)
+    {
+        var values = new ComponentValues(input);
+        var position = 0;
+        var first = true;
+        do
+        {
+            var argument = values.ReadArgument(ref position);
+            if (!ValidArgument(argument, allowEmpty: !first))
+            {
+                return false;
+            }
+            var items = CustomFunction.Trim(Unwrap(argument));
+            if (items.Length == 0 ? first : !CustomFunction.ValidBlock(items))
+            {
+                return false;
+            }
+            if (!first)
+            {
+                return position > values.Length;
+            }
+            first = false;
+        } while (position <= values.Length);
+        return true;
+    }
+
+    // CSS Values 5 §9.2. The first argument must have content but
+    // only becomes a <random-key> after substitutions. Items may be empty.
+    private static bool ValidItems(IReadOnlyList<CssComponentValue> input)
+    {
+        var values = new ComponentValues(input);
+        var position = 0;
+        var first = true;
+        do
+        {
+            var argument = values.ReadArgument(ref position);
+            if (!ValidArgument(argument, allowEmpty: !first))
+            {
+                return false;
+            }
+            var content = Unwrap(argument);
+            var any = false;
+            for (var i = 0; i < content.Length; i++)
+            {
+                if (content[i] is CssTokenValue { Token: { Type: CssTokenType.Semicolon } or { Type: CssTokenType.Delim, Delimiter: '!' } })
+                {
+                    return false;
+                }
+                any |= content[i] is not CssTokenValue { Token.Type: CssTokenType.Whitespace };
+            }
+            if (first && (!any || position > values.Length))
+            {
+                return false;
+            }
+            first = false;
+        } while (position <= values.Length);
+        return true;
     }
 
     private static bool ValidArgument(ComponentValues values, bool allowEmpty)

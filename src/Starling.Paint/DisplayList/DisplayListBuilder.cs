@@ -1261,7 +1261,7 @@ public sealed partial class DisplayListBuilder
             EmitFormControlChrome(box, frameX, frameY, activeList, current, cull, style);
             if (box is MarkerBox marker)
             {
-                EmitMarker(marker, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), activeList, current, cull);
+                EmitMarker(marker, new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), activeList, current, cull, images);
             }
         }
         else if (selfVisible
@@ -1363,7 +1363,7 @@ public sealed partial class DisplayListBuilder
 
     /// <summary>Paints the shape or image of a list marker whose box is
     /// <paramref name="rect"/>. A text marker paints as its child text.</summary>
-    private static void EmitMarker(MarkerBox marker, Rect rect, DisplayList list, Matrix2D current, Rect? cull)
+    private static void EmitMarker(MarkerBox marker, Rect rect, DisplayList list, Matrix2D current, Rect? cull, IImageResolver? images)
     {
         var color = marker.Style?.GetColor(PropertyId.Color) ?? CssColor.Black;
         var round = CornerRadii.Uniform(rect.Width / 2, rect.Width / 2, rect.Width / 2, rect.Width / 2);
@@ -1388,9 +1388,17 @@ public sealed partial class DisplayListBuilder
                 Emit(list, new DrawVectorImage(rect, vector, rect), rect, current, cull);
                 break;
             case MarkerContent.Gradient gradient:
-                var tiling = new BackgroundTiling(BackgroundTileAxis.Single(rect.X, rect.Width), BackgroundTileAxis.Single(rect.Y, rect.Height));
-                Emit(list, new DrawBackgroundLayer(rect, CornerRadii.None, new BackgroundTileImage.Gradient(gradient.Value), tiling), rect, current, cull);
+                PaintTile(new BackgroundTileImage.Gradient(gradient.Value));
                 break;
+            case MarkerContent.Generated generated when ResolveTileImage(generated.Value, images, color, rect.Width, rect.Height) is var (tile, _):
+                PaintTile(tile);
+                break;
+        }
+
+        void PaintTile(BackgroundTileImage tile)
+        {
+            var tiling = new BackgroundTiling(BackgroundTileAxis.Single(rect.X, rect.Width), BackgroundTileAxis.Single(rect.Y, rect.Height));
+            Emit(list, new DrawBackgroundLayer(rect, CornerRadii.None, tile, tiling), rect, current, cull);
         }
     }
 
@@ -2994,6 +3002,25 @@ public sealed partial class DisplayListBuilder
         return baseStyle;
     }
 
+    private static Matrix2D UprightGlyphs(TextFragment run, double width, double em, double ascent, out double baseline)
+    {
+        var compress = run.Form == VerticalForm.Combined;
+        // Keep all glyphs in a column on the base text's axis even
+        // when only one of them carries an annotation or emphasis.
+        var column = ascent > 0 ? em + 2 * (run.Baseline - ascent) : run.Height;
+#if STARLING_BLOOD_ENGINE
+        Span<double> values = [width, em, column, run.Width, run.Baseline, compress ? 1 : 0];
+        if (Codecs.BloodNative.TryWritingMetrics(values, 1))
+        {
+            baseline = values[3];
+            return new Matrix2D(0, -values[0], 1, 0, values[1], values[2]);
+        }
+#endif
+        var scale = compress && width > em ? em / width : 1;
+        baseline = run.Baseline - (column - em) / 2;
+        return new Matrix2D(0, -scale, 1, 0, (run.Width - em) / 2, (column + width * scale) / 2);
+    }
+
     private void EmitStyledTextFragments(TextBox text, int start, int end, ComputedStyle? style, double frameX, double frameY,
         DisplayList list, Matrix2D currentTransform, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
     {
@@ -3083,14 +3110,21 @@ public sealed partial class DisplayListBuilder
 
             EmitFragment(index, run, runX, runY, runMatrix, whitespace, intervals);
 
-            if (frag.Sideways)
+            var rotateMark = run.Emphasis is not null && frag.Sideways && frag.Form == VerticalForm.Sideways
+                && style?.Get(PropertyId.TextOrientation) is CssKeyword { Name: "sideways" };
+            if (frag.Sideways && !rotateMark)
             {
                 list.Add(PopTransform.Instance);
             }
             if (run.Emphasis is { } emphasis)
             {
-                EmitEmphasis(emphasis, run, runX, runY, sidewaysTransform,
-                    style?.GetColor(PropertyId.TextEmphasisColor) ?? color, shadow, list, currentTransform, cull);
+                EmitEmphasis(emphasis, run, runX, runY, rotateMark ? Matrix2D.Identity : sidewaysTransform,
+                    style?.GetColor(PropertyId.TextEmphasisColor) ?? color, shadow, list, rotateMark ? runMatrix : currentTransform,
+                    cull, rotateMark ? frag.Counterclockwise ? -1 : 1 : 0);
+            }
+            if (rotateMark)
+            {
+                list.Add(PopTransform.Instance);
             }
         }
 
@@ -3155,13 +3189,17 @@ public sealed partial class DisplayListBuilder
             void EmitGlyphs(CssColor glyphColor, CssTextShadow glyphShadow)
             {
                 var baselineY = Math.Floor(y + frag.Y + 0.5) + frag.Baseline;
+                var upright = frag.Sideways && frag.Form != VerticalForm.Sideways;
+                var width = upright && frag.Shaped is { } shaped ? shaped.Advance : frag.Width;
+                var correction = upright ? UprightGlyphs(frag, width, fontSize, text.UprightAscent, out baselineY) : Matrix2D.Identity;
+                var glyphMatrix = upright ? current.Multiply(correction) : current;
                 // Cull bounds: the glyph run sits on the baseline. Cover ascent
                 // (≈ font size above the baseline) and a small descent below so the
                 // AABB safely encloses the rasterized glyphs.
                 var glyphBounds = new Rect(
                     x + frag.X,
                     baselineY - fontSize,
-                    frag.Width,
+                    width,
                     fontSize * 1.3d);
 
                 var textItem = new DrawText
@@ -3174,10 +3212,10 @@ public sealed partial class DisplayListBuilder
                     Font = spec,
                     Shaped = frag.Shaped,
                 };
-                var ink = skipInk == "none" || whitespace ? null : textItem;
+                var ink = skipInk == "none" || whitespace || upright ? null : textItem;
                 List<DrawTextDecoration>? shadowLines = null;
                 var hasInset = false;
-                var turns = frag.Sideways ? (frag.Counterclockwise ? -1 : 1) : 0;
+                var turns = frag.Sideways && !upright ? (frag.Counterclockwise ? -1 : 1) : 0;
                 if (glyphShadow.Layers.Count > 0)
                 {
                     if (decorations.Count > 0)
@@ -3186,7 +3224,15 @@ public sealed partial class DisplayListBuilder
                         EmitDecorations(TextDecorationLines.Underline | TextDecorationLines.Overline | TextDecorationLines.LineThrough,
                             ink, shadowLines);
                     }
-                    hasInset = EmitTextShadows(textItem, frag.Width, glyphShadow, false, turns, shadowLines, list, current, cull);
+                    if (upright)
+                    {
+                        list.Add(new PushTransform(correction));
+                    }
+                    hasInset = EmitTextShadows(textItem, width, glyphShadow, false, turns, shadowLines, list, glyphMatrix, cull);
+                    if (upright)
+                    {
+                        list.Add(PopTransform.Instance);
+                    }
                 }
 
                 // CSS Text Decoration 4 §5. Inset shadows cover the text
@@ -3194,12 +3240,28 @@ public sealed partial class DisplayListBuilder
                 EmitDecorations(TextDecorationLines.Underline | TextDecorationLines.Overline, ink);
                 if (!whitespace)
                 {
-                    Emit(list, textItem, glyphBounds, current, cull);
+                    if (upright)
+                    {
+                        list.Add(new PushTransform(correction));
+                    }
+                    Emit(list, textItem, glyphBounds, glyphMatrix, cull);
+                    if (upright)
+                    {
+                        list.Add(PopTransform.Instance);
+                    }
                 }
                 EmitDecorations(TextDecorationLines.LineThrough);
                 if (hasInset)
                 {
-                    EmitTextShadows(textItem, frag.Width, glyphShadow, true, turns, shadowLines, list, current, cull);
+                    if (upright)
+                    {
+                        list.Add(new PushTransform(correction));
+                    }
+                    EmitTextShadows(textItem, width, glyphShadow, true, turns, shadowLines, list, glyphMatrix, cull);
+                    if (upright)
+                    {
+                        list.Add(PopTransform.Instance);
+                    }
                 }
             }
 

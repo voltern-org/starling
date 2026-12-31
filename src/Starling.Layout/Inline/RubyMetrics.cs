@@ -8,7 +8,53 @@ namespace Starling.Layout.Inline;
 /// shared with CSS Text Decoration 4 emphasis marks.</summary>
 internal readonly record struct RubyMetrics(double Above, double Below)
 {
+    internal enum SpaceKind { InterLevel, InterBase, InterAnnotation, InterSegment, Inline }
+
+    internal static SpaceKind ClassifySpace(string? previous, string? next)
+    {
+        var left = Role(previous);
+        var right = Role(next);
+#if STARLING_BLOOD_ENGINE
+        Span<double> values = [left, right];
+        if (Starling.Codecs.BloodNative.TryCssRubyMetrics(values, 5))
+        {
+            return (SpaceKind)(int)values[0];
+        }
+#endif
+        return (left, right) switch
+        {
+            (2, 2) => SpaceKind.InterAnnotation,
+            (_, 2 or 4) => SpaceKind.InterLevel,
+            (>= 2, _) or (_, 3) => SpaceKind.InterSegment,
+            (0, 0) => SpaceKind.Inline,
+            _ => SpaceKind.InterBase,
+        };
+
+        static int Role(string? display) => display switch
+        {
+            "ruby-base" => 1,
+            "ruby-text" => 2,
+            "ruby-base-container" => 3,
+            "ruby-text-container" => 4,
+            _ => 0,
+        };
+    }
+
     internal RubyMetrics Include(RubyMetrics other) => new(Math.Max(Above, other.Above), Math.Max(Below, other.Below));
+
+    internal RubyMetrics WithFallback(double ascent, double descent)
+    {
+        var height = Above + Below;
+#if STARLING_BLOOD_ENGINE
+        Span<double> values = [height, ascent, descent];
+        if (Starling.Codecs.BloodNative.TryCssRubyMetrics(values, 4))
+        {
+            return new RubyMetrics(values[0], values[1]);
+        }
+#endif
+        var above = Math.Clamp(ascent + Math.Floor((height - ascent - descent) / 2), 0, height);
+        return new RubyMetrics(above, height - above);
+    }
 
     internal RubyMetrics WithAnnotation(RubyMetrics mark, bool under, out double baseline)
     {
@@ -30,7 +76,7 @@ internal readonly record struct RubyMetrics(double Above, double Below)
         {
             CssKeyword { Name: "start" } => 0,
             CssKeyword { Name: "center" } => 1,
-            CssKeyword { Name: "space-between" } => 2,
+            CssKeyword { Name: "space-between" or "justify" } => 2,
             _ => 3,
         };
 #if STARLING_BLOOD_ENGINE

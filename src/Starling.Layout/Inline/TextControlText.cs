@@ -496,7 +496,7 @@ internal sealed partial class InlineLayout
     {
         var key = new StringBuilder();
         key.Append(context.Width.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
-        key.Append('|').Append(TextTransforms.UsesTurkicCase(context.Element));
+        key.Append('|').Append((int)Starling.Dom.CharacterTransform.Language(context.Element));
         foreach (var style in (ReadOnlySpan<ComputedStyle?>)[context.ContainerStyle, context.TextStyle])
         {
             foreach (var property in ParagraphProperties)

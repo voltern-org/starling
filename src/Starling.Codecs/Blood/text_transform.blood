@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Text 4 §2.1 and MathML Core §4.2. The table contains sorted
+// triples (kind:scalar, end, result). Negative results identify sequences
+// of two or three scalars in the companion table.
+fn transform_lookup(code: i32, kind: i32, table: [i32]) -> i32 {
+    if kind == 0 { return code }
+    if code < 128 {
+        if kind == 1 || kind == 3 {
+            return if code >= 97 && code <= 122 { code - 32 } else { code }
+        }
+        if kind == 2 {
+            return if code >= 65 && code <= 90 { code + 32 } else { code }
+        }
+        if kind == 4 && code >= 33 && code <= 126 { return code + 65248 }
+    }
+    let key = kind * 2097152 + code
+    let lo = 0u64
+    let hi = table.len() / 3
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let i = mid * 3
+        if key < table[i] {
+            hi = mid
+        } else if key > table[i + 1] {
+            lo = mid + 1
+        } else {
+            let value = table[i + 2]
+            return if value < 0 { value } else { value + (key - table[i]) }
+        }
+    }
+    code
+}
+
+fn transform_scalar(text: [u16], start: u64) -> i32 {
+    let c = text[start].to_i32()
+    if c >= 55296 && c < 56320 && start + 1 < text.len() {
+        let d = text[start + 1].to_i32()
+        if d >= 56320 && d < 57344 {
+            return 65536 + (c - 55296) * 1024 + d - 56320
+        }
+    }
+    c
+}
+
+// Cased, case-ignorable, soft-dotted, above, non-starter, word, separator,
+// and East Asian segment break behavior.
+fn transform_flags(code: i32, changes: [i32]) -> i32 {
+    if code >= 65 && code <= 90 { return 33 }
+    if code >= 97 && code <= 122 {
+        return if code == 105 || code == 106 { 37 } else { 33 }
+    }
+    if code == 32 { return 64 }
+    let lo = 0u64
+    let hi = changes.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if changes[mid] / 256 <= code { lo = mid } else { hi = mid }
+    }
+    changes[lo] % 256
+}
+
+fn transform_segment_neighbor(c: i32, changes: [i32]) -> i32 {
+    if c == 8203 { return 2 }
+    if c >= 128 && transform_flags(c, changes) >= 128 { return 1 }
+    0
+}
+
+// SpecialCasing.txt context after the current scalar. For final sigma,
+// ignore case-ignorable characters. For I look for the next above mark.
+fn transform_after(text: [u16], start: u64, changes: [i32], case_test: bool, following: bool) -> i32 {
+    let i = start
+    while i < text.len() {
+        let c = transform_scalar(text, i)
+        let f = transform_flags(c, changes)
+        if case_test {
+            if f / 2 % 2 == 0 { return f % 2 }
+        } else {
+            if f / 8 % 2 == 1 { return c }
+            if f / 16 % 2 == 0 { return 0 }
+        }
+        i += if c >= 65536 { 2u64 } else { 1u64 }
+    }
+    if case_test && following { 1 } else { 0 }
+}
+
+// Low two bits: uppercase, lowercase, capitalize. The remaining options
+// request width, kana, italic, fixed length, control mapping, reverse
+// width, language and word context across inline boundaries.
+// An empty destination measures the output. Length + 1 reserves zero
+// for malformed inputs or insufficient capacity.
+@export("starling_text_transform_utf16")
+pub fn text_transform_utf16(text: [u16], mode: i32, table: [i32], sequences: [i32], changes: [i32],
+    mut output: [u16], mut indices: [i32]) -> i32 {
+    if mode < 0 || mode >= 2097152 || mode / 256 % 8 > 4 || text.len() >= 2147483647
+        || table.len() == 0 || table.len() % 3 != 0 || sequences.len() % 3 != 0
+        || changes.len() == 0 || changes[0] != 0 {
+        return 0
+    }
+    let casing = mode % 4
+    let width: i32 = if mode / 128 % 2 == 1 { 7 } else if mode / 4 % 2 == 1 { 4 } else { 0 }
+    let kana = mode / 8 % 2 == 1
+    let math = mode / 16 % 2 == 1 && text.len() == 1
+    let fixed = mode / 32 % 2 == 1
+    let controls = mode / 64 % 2 == 1
+    let language = mode / 256 % 8
+    let boundary = mode / 2048 % 2 == 0
+    let cased = mode / 4096 % 2 == 1
+    let following = mode / 8192 % 2 == 1
+    let collapse = mode / 16384 % 2 == 1 && !fixed
+    let breaks = mode / 32768 % 2 == 1
+    let segments = mode / 65536 % 2 == 1 && !fixed
+    let previous = -1i32
+    let space = false
+    let dot = false
+    let greek = false
+    let stressed = false
+    let dutch = false
+    let i = 0u64
+    let written = 0u64
+    while i < text.len() {
+        let start = i
+        let c = transform_scalar(text, i)
+        i += if c >= 65536 { 2u64 } else { 1u64 }
+        // CSS Text 4 §4.3.3. Collapse adjacent breaks and spaces before
+        // comparing the nearest visible neighbors. A zero-width space
+        // on either side absorbs the entire sequence.
+        if segments && (c == 32 || c == 9 || c == 10 || c == 13) {
+            let line = c == 10 || c == 13
+            while i < text.len() {
+                let next = text[i]
+                if next == 10 || next == 13 {
+                    line = true
+                } else if next != 32 && next != 9 {
+                    break
+                }
+                i += 1
+            }
+            if line {
+                let left = if previous < 0 { mode / 131072 % 4 } else { transform_segment_neighbor(previous, changes) }
+                let right = if i == text.len() { mode / 524288 % 4 } else { transform_segment_neighbor(transform_scalar(text, i), changes) }
+                if left == 2 || right == 2 || (left == 1 && right == 1) { continue }
+            }
+            c = 32
+        }
+        previous = c
+        if collapse {
+            if c == 32 || c == 9 || (!breaks && (c == 10 || c == 13)) {
+                if space { continue }
+                space = true
+                c = 32
+            } else {
+                space = false
+            }
+        }
+        if controls {
+            if c == 13 { c = 32 }
+            if c == 11 || c == 12 { c += 9216 }
+            if c == 133 { c = 9252 }
+        }
+        let flags = if casing != 0 { transform_flags(c, changes) } else { 0 }
+        let kind = if casing == 3 && ((!boundary && !dutch) || flags / 32 % 2 == 0) { 0 } else { casing }
+        let a = c
+        let b = -1i32
+        let d = -1i32
+        let skip = false
+        if math {
+            a = transform_lookup(c, 6, table)
+        } else if language == 1 && kind == 2 && c == 73 {
+            a = if transform_after(text, i, changes, false, false) == 775 { 105 } else { 305 }
+        } else if language == 1 && kind == 2 && c == 304 {
+            a = 105
+        } else if language == 1 && (kind == 1 || kind == 3) && c == 105 {
+            a = 304
+        } else if c == 775 && dot && !fixed {
+            skip = true
+        } else if language == 2 && kind == 2 && !fixed && (c == 73 || c == 74 || c == 302)
+            && transform_after(text, i, changes, false, false) != 0 {
+            a = transform_lookup(c, 2, table)
+            b = 775
+        } else if language == 2 && kind == 2 && !fixed && (c == 204 || c == 205 || c == 296) {
+            a = 105
+            b = 775
+            d = if c == 204 { 768 } else if c == 205 { 769 } else { 771 }
+        } else if c == 931 && kind == 2 && cased && transform_after(text, i, changes, true, following) == 0 {
+            a = 962
+        } else if language == 4 && kind == 1 && stressed && (c == 953 || c == 921 || c == 965 || c == 933) {
+            a = if c == 953 || c == 921 { 938 } else { 939 }
+        } else if language == 4 && kind == 1 && greek && !fixed && (c == 768 || c == 769 || c == 834) {
+            skip = true
+        } else {
+            a = transform_lookup(c, kind, table)
+            if language == 4 && kind == 1 && ((c >= 880 && c <= 1023) || (c >= 7936 && c <= 8191)) {
+                let tailored = transform_lookup(c, 8, table)
+                if tailored != c && !(c == 942 && !cased && transform_after(text, i, changes, true, following) == 0) {
+                    a = tailored
+                }
+            }
+        }
+        if casing != 0 {
+            if flags / 2 % 2 == 0 { cased = flags % 2 == 1 }
+            if flags / 16 % 2 == 0 || flags / 8 % 2 == 1 {
+                dot = (language == 1 && kind == 2 && c == 73)
+                    || (language == 2 && (kind == 1 || kind == 3) && flags / 4 % 2 == 1)
+            }
+            if flags / 16 % 2 == 0 {
+                greek = (c >= 880 && c <= 1023) || (c >= 7936 && c <= 8191)
+                stressed = (c >= 940 && c <= 943) || (c >= 972 && c <= 974)
+                    || c == 902 || (c >= 904 && c <= 906) || c == 908 || c == 910 || c == 911
+            } else if greek && c == 769 {
+                stressed = true
+            }
+            dutch = language == 3 && kind == 3 && (c == 73 || c == 105) && i < text.len()
+                && (text[i] == 74 || text[i] == 106)
+            if flags / 32 % 2 == 1 || flags % 2 == 1 {
+                boundary = false
+            } else if flags / 64 % 2 == 1 {
+                if c != 39 && c != 8217 && c != 46 && c != 58 && c != 183 {
+                    boundary = true
+                }
+            } else if flags / 2 % 2 == 0 {
+                boundary = false
+            }
+        }
+        if skip { continue }
+        if a < 0 {
+            let offset = (-1 - a).to_u64()
+            if offset + 2 >= sequences.len() { return 0 }
+            a = sequences[offset]
+            b = sequences[offset + 1]
+            if sequences[offset + 2] != 0 { d = sequences[offset + 2] }
+        }
+        if fixed && b >= 0 {
+            a = c
+            b = -1
+            d = -1
+        }
+        let scalar = a
+        while scalar >= 0 {
+            if width != 0 { scalar = transform_lookup(scalar, width, table) }
+            if kana { scalar = transform_lookup(scalar, 5, table) }
+            if scalar < 0 || scalar > 1114111 { return 0 }
+            if fixed && (scalar >= 65536) != (c >= 65536) { scalar = c }
+            let pair = scalar >= 65536
+            let end = written + if pair { 2u64 } else { 1u64 }
+            if end >= 2147483647 { return 0 }
+            if output.len() != 0 {
+                if end > output.len() { return 0 }
+                if pair {
+                    output[written] = (55296 + (scalar - 65536) / 1024).to_u16()
+                    output[written + 1] = (56320 + (scalar - 65536) % 1024).to_u16()
+                } else {
+                    output[written] = scalar.to_u16()
+                }
+            }
+            if indices.len() != 0 {
+                if end > indices.len() { return 0 }
+                indices[written] = start.to_i32()
+                if pair {
+                    indices[written + 1] = if i - start == 2 { start.to_i32() + 1 } else { start.to_i32() }
+                }
+            }
+            written = end
+            scalar = b
+            b = d
+            d = -1
+        }
+    }
+    written.to_i32() + 1
+}

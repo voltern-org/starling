@@ -10,9 +10,20 @@ namespace Starling.Css.Values;
 /// </summary>
 public static class CssCalcResolver
 {
+    // A selected none in light-dark() is an image, even in list-style-image.
+    private static readonly CssFunctionValue TransparentImage = new("image", [CssColor.Transparent]);
+
     internal static CssValue ResolveProperty(PropertyId property, CssValue value, CssResolutionContext ctx)
     {
+        if (property == PropertyId.BorderImageSlice && value is CssCalc or CssValueList)
+        {
+            return CssBorderImage.ComputeSlice(value, ctx);
+        }
         var resolved = Resolve(value, ctx, SystemColors.AppliesTo(property));
+        if (property is PropertyId.CounterReset or PropertyId.CounterSet or PropertyId.CounterIncrement)
+        {
+            return CssCounters.Computed(resolved);
+        }
         return property == PropertyId.TextShadow ? CssShadowShape.ComputedTextShadow(resolved) : resolved;
     }
 
@@ -39,7 +50,10 @@ public static class CssCalcResolver
                 : pct,
             CssValueList list => ResolveEach(list, list.Values, ctx, resolveColors),
             CssFunctionValue { Name: "light-dark", Arguments: [var light, var dark] }
-                => Resolve(ctx.DarkColorScheme ? dark : light, ctx, resolveColors),
+                => (ctx.DarkColorScheme ? dark : light) is CssKeyword { Name: "none" }
+                    ? TransparentImage : Resolve(ctx.DarkColorScheme ? dark : light, ctx, resolveColors),
+            CssFunctionValue { Name: "palette-mix" } palette
+                => ResolveEach(palette, palette.Arguments, ctx.WithNumericPercentages(), resolveColors),
             CssFunctionValue { Name: "cross-fade" } fade => CssBackground.ComputeCrossFade(
                 (CssFunctionValue)ResolveEach(fade, fade.Arguments, ctx, resolveColors: true)),
             CssFunctionValue fn => ResolveEach(fn, fn.Arguments, ctx, resolveColors),
@@ -301,6 +315,7 @@ public static class CssCalcResolver
             CalcResolution r => new CalcResolution(r.InDppx(), CssResolutionUnit.Dppx),
             CalcNegate n => Negate(ResolveNode(n.Operand, ctx)),
             CalcBinary b => Combine(b.Op, ResolveNode(b.Left, ctx), ResolveNode(b.Right, ctx), b.ResultType),
+            CalcFunction { Name: "calc", Arguments: [var numeric] } => ResolveNode(numeric, ctx),
             CalcFunction { Name: "calc-mix" } mix => CalcEvaluator.ResolveMix(mix, ctx),
             CalcFunction f => ResolveFunction(f, ctx),
             _ => node,
@@ -339,6 +354,11 @@ public static class CssCalcResolver
             canFold &= IsLiteralOrFolded(resolved) && (resolved is CalcPercentage) == percentage;
         }
 
+        if (f.Name == "random")
+        {
+            return CalcEvaluator.SimplifyRandom(changed is null ? f : f with { Arguments = changed },
+                percentages: ctx.NumericPercentages && f.Type == NumericType.Percentage);
+        }
         if (!canFold)
         {
             return changed is null ? f : f with { Arguments = changed };

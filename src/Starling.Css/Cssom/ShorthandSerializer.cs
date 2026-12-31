@@ -37,7 +37,7 @@ internal static class ShorthandSerializer
                 or "border-inline-width" or "border-inline-style" or "border-inline-color"
                 or "border-block-width" or "border-block-style" or "border-block-color" or "contain-intrinsic-size" =>
                 v[0] == v[1] ? v[0] : $"{v[0]} {v[1]}",
-            "text-wrap" => v[1] == "auto" ? v[0] : v[0] == "wrap" ? v[1] : $"{v[0]} {v[1]}",
+            "text-wrap" => TextWrap(v[0], v[1]),
             "white-space" => WhiteSpace(v[0], v[1], v[2]),
             "text-align" => TextAlign(v[0], v[1]),
             "text-spacing" => TextSpacing(v[0], v[1]),
@@ -118,10 +118,14 @@ internal static class ShorthandSerializer
                 return DecorationSkip(v);
             case "white-space":
                 return WhiteSpace(v[0], v[1], v[2]);
+            case "text-wrap":
+                return TextWrap(v[0], v[1]);
             case "text-align":
                 return TextAlign(v[0], v[1]);
             case "text-spacing":
                 return TextSpacing(v[0], v[1]);
+            case "list-style":
+                return ListStyle(v[0], v[1], v[2]);
             case "margin" or "padding" or "inset" or "border-width" or "border-style" or "border-color"
                 or "scroll-margin" or "scroll-padding":
                 return Sides(v[0], v[1], v[2], v[3]);
@@ -135,7 +139,7 @@ internal static class ShorthandSerializer
             case "page-break-before" or "page-break-after" or "page-break-inside":
                 return PageBreak(shorthand, v[0]);
             case "border-top" or "border-right" or "border-bottom" or "border-left" or "border-inline-start" or "border-inline-end"
-                or "border-block-start" or "border-block-end" or "outline" or "column-rule" or "flex-flow" or "list-style":
+                or "border-block-start" or "border-block-end" or "outline" or "column-rule" or "flex-flow":
                 return NonInitial(shorthand, longhands, v, 0, longhands.Count);
             case "border":
                 for (var group = 0; group < 12; group += 4)
@@ -318,8 +322,7 @@ internal static class ShorthandSerializer
     // component stands in when every one is initial.
     private static string NonInitial(string shorthand, IReadOnlyList<PropertyId> longhands, string[] v, int start, int count)
     {
-        // list-style lists its longhands as type, position, image.
-        ReadOnlySpan<int> order = shorthand == "list-style" ? [1, 2, 0] : count == 2 ? [0, 1] : [0, 1, 2];
+        ReadOnlySpan<int> order = count == 2 ? [0, 1] : [0, 1, 2];
         var parts = new List<string>(count);
         foreach (var index in order)
         {
@@ -330,6 +333,26 @@ internal static class ShorthandSerializer
         }
 
         return parts.Count == 0 ? v[start + order[0]] : string.Join(' ', parts);
+    }
+
+    internal static string ListStyle(string type, string position, string image)
+    {
+        // A style named inside or outside requires an explicit position to
+        // remain a type when the shorthand is parsed again.
+        var parts = new List<string>(3);
+        if (position != "outside" || type is "inside" or "outside")
+        {
+            parts.Add(position);
+        }
+        if (image != "none")
+        {
+            parts.Add(image);
+        }
+        if (type != "disc")
+        {
+            parts.Add(type);
+        }
+        return parts.Count == 0 ? "outside" : string.Join(' ', parts);
     }
 
     private static bool AllInitial(IReadOnlyList<PropertyId> longhands, string[] v, int start, int count)
@@ -370,8 +393,9 @@ internal static class ShorthandSerializer
             : Cascade.ComputedStyle.ToCssText(PropertyRegistry.InitialValue(longhand)).ToLowerInvariant();
     }
 
-    // CSS Fragmentation 3 §3.1: a legacy page-break shorthand has a value only
-    // for the break values it can name, and names page as always.
+    internal static string TextWrap(string mode, string style)
+        => style == "auto" ? mode : mode == "wrap" ? style : $"{mode} {style}";
+
     internal static string TextSpacing(string trim, string autospace) => (trim, autospace) switch
     {
         ("auto", "auto") => "auto",
@@ -405,6 +429,7 @@ internal static class ShorthandSerializer
         return trim == "none" ? text : text.Length == 0 ? trim : $"{text} {trim}";
     }
 
+    // CSS Fragmentation 3 §3.1 maps the page keyword to always in legacy shorthands.
     private static string PageBreak(string shorthand, string value) => value switch
     {
         "auto" or "avoid" => value,

@@ -231,7 +231,7 @@ public static class CssValueParser
 
     internal static bool IsMathFunction(string name)
         => name is "calc" or "min" or "max" or "clamp" or "round" or "mod" or "rem"
-            or "sibling-count" or "sibling-index" or "calc-mix"
+            or "sibling-count" or "sibling-index" or "calc-mix" or "random"
             or "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2"
             or "sqrt" or "pow" or "hypot" or "log" or "exp"
             or "abs" or "sign";
@@ -240,7 +240,11 @@ public static class CssValueParser
         => name.Equals("var", StringComparison.OrdinalIgnoreCase)
             || name.Equals("env", StringComparison.OrdinalIgnoreCase)
             || name.Equals("attr", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("ident", StringComparison.OrdinalIgnoreCase);
+            || name.Equals("ident", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("if", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("inherit", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("random-item", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("--", StringComparison.Ordinal);
 
     internal static bool ContainsSubstitutionFunction(IReadOnlyList<CssComponentValue> values)
     {

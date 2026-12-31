@@ -27,7 +27,9 @@ internal static class CustomElementsBinding
             return;
         }
 
-        var registry = new CustomElementRegistry(runtime, document);
+        var proto = new JsObject(realm.ObjectPrototype);
+        var instance = new RegistryObject(proto);
+        var registry = new CustomElementRegistry(runtime, document, instance);
         Registries.Add(realm, registry);
         ElementInternalsBindings.Install(realm);
         PopoverBindings.Install(realm);
@@ -37,7 +39,6 @@ internal static class CustomElementsBinding
         CommandBindings.Install(realm);
         FormDataEventBindings.Install(realm);
 
-        var proto = new JsObject(realm.ObjectPrototype);
         var ctor = new JsNativeFunction(realm, "CustomElementRegistry", 0, (_, _) =>
             throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: false);
         ctor.DefineOwnProperty("prototype",
@@ -48,7 +49,6 @@ internal static class CustomElementsBinding
         realm.GlobalObject.DefineOwnProperty("CustomElementRegistry",
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
 
-        var instance = new JsObject(proto);
         CustomElementRegistry Receiver(JsValue thisV) =>
             thisV.IsObject && ReferenceEquals(thisV.AsObject, instance)
                 ? registry
@@ -76,6 +76,22 @@ internal static class CustomElementsBinding
                 ?? throw new JsThrow(realm.NewTypeError("Failed to execute 'upgrade': parameter 1 is not of type 'Node'.")));
             return JsValue.Undefined;
         }, length: 1);
+
+        EventTargetBinding.DefineMethod(realm, proto, "initialize", (thisV, args) =>
+        {
+            var self = Receiver(thisV);
+            self.Initialize(IdlMarshal.RequireInterface<Node>(realm, args, 0, "initialize", "Node", 1));
+            return JsValue.Undefined;
+        }, length: 1);
+
+        // HTML §3.2.3. Reflecting this attribute does not change the registry
+        // chosen when the element was created.
+        const string property = "htmlCustomElementRegistry";
+        IdlInterfaces.Accessor(realm, realm.HtmlElementPrototype!, property,
+            receiver => JsValue.String(IdlMarshal.Receiver<Element>(realm, receiver, "HTMLElement", property)
+                .GetAttribute("customelementregistry") ?? ""),
+            (receiver, value) => IdlMarshal.Receiver<Element>(realm, receiver, "HTMLElement", property)
+                .SetAttribute("customelementregistry", IdlMarshal.ToDomString(realm, value)));
 
         realm.GlobalObject.DefineOwnProperty("customElements",
             PropertyDescriptor.Data(JsValue.Object(instance), writable: true, enumerable: true, configurable: true));
@@ -126,19 +142,58 @@ internal static class CustomElementsBinding
         return registry.CreateSynchronously(definition, document, created);
     }
 
-    /// <summary>The <c>is</c> member of the <c>(DOMString or ElementCreationOptions)</c>
-    /// argument of createElement and createElementNS. A string is the legacy
-    /// form and gives no is value.</summary>
-    internal static string? IsOption(JsRealm realm, JsValue[] args, int index)
+    private sealed class RegistryObject(JsObject prototype) : JsObject(prototype);
+
+    internal static JsValue RegistryOf(Node node) =>
+        CustomElementRegistries.Inherited(node) == CustomElementRegistryMode.Global
+            && (node.OwnerDocument ?? node as Document)?.CustomElementHost is CustomElementRegistry registry
+                ? JsValue.Object(registry.Instance) : JsValue.Null;
+
+    internal static CustomElementRegistryMode RegistryOption(JsRealm realm, Document? document, JsValue value)
+    {
+        if (value.IsUndefined)
+        {
+            return CustomElementRegistryMode.Global;
+        }
+
+        if (value.IsNull)
+        {
+            return CustomElementRegistryMode.Null;
+        }
+
+        if (!value.IsObject || value.AsObject is not RegistryObject)
+        {
+            throw new JsThrow(realm.NewTypeError("Expected a CustomElementRegistry."));
+        }
+
+        if (document?.CustomElementHost is not CustomElementRegistry registry || registry.Instance != value.AsObject)
+        {
+            throw DomExceptionBinding.Throw(realm, "NotSupportedError", "The global registry belongs to another document.");
+        }
+
+        return CustomElementRegistryMode.Global;
+    }
+
+    // DOM §4.5 flatten element creation options. A legacy string supplies no is value.
+    internal static (string? Is, CustomElementRegistryMode Registry) CreationOptions(
+        JsRealm realm, Document document, JsValue[] args, int index)
     {
         var options = IdlMarshal.Argument(args, index);
         if (!options.IsObject)
         {
-            return null;
+            return (null, CustomElementRegistryMode.Global);
         }
 
+        var registry = options.AsObject.Get("customElementRegistry");
+        var mode = RegistryOption(realm, document, registry);
         var isValue = options.AsObject.Get("is");
-        return isValue.IsUndefined ? null : IdlMarshal.ToDomString(realm, isValue);
+        var name = isValue.IsUndefined ? null : IdlMarshal.ToDomString(realm, isValue);
+        if (name is not null && !registry.IsUndefined)
+        {
+            throw DomExceptionBinding.Throw(realm, "NotSupportedError", "A customized built-in cannot specify a registry.");
+        }
+
+        return (name, mode);
     }
 
     /// <summary>HTML §4.13.7.1 <c>attachInternals()</c>, checked against the
@@ -228,13 +283,16 @@ internal sealed class CustomElementRegistry : ICustomElementHost
     private List<Element>? _queue;
     private List<Element>? _backupQueue;
 
-    public CustomElementRegistry(JsRuntime runtime, Document document)
+    public CustomElementRegistry(JsRuntime runtime, Document document, JsObject instance)
     {
         _runtime = runtime;
         _realm = runtime.Realm;
         _document = document;
+        Instance = instance;
         document.CustomElementHost = this;
     }
+
+    public JsObject Instance { get; }
 
     public bool HasDefinitions => _byName.Count > 0;
 
@@ -272,7 +330,8 @@ internal sealed class CustomElementRegistry : ICustomElementHost
             : null;
     }
 
-    public CustomElementDefinition? Lookup(Element element) => Lookup(element.Namespace, element.LocalName, element.IsValue);
+    public CustomElementDefinition? Lookup(Element element) => element.RegistryMode == CustomElementRegistryMode.Global
+        ? Lookup(element.Namespace, element.LocalName, element.IsValue) : null;
 
     // ---- CustomElementRegistry members -----------------------------------
 
@@ -386,6 +445,7 @@ internal sealed class CustomElementRegistry : ICustomElementHost
             foreach (var node in _document.ShadowIncludingDescendants())
             {
                 if (node is Element { CustomElementState: CustomElementState.Undefined } element
+                    && element.RegistryMode == CustomElementRegistryMode.Global
                     && element.Namespace == Element.HtmlNamespace
                     && element.LocalName == definition.LocalName
                     && (definition.IsAutonomous || element.IsValue == definition.Name))
@@ -447,6 +507,34 @@ internal sealed class CustomElementRegistry : ICustomElementHost
         }
 
         return JsValue.Object(pending);
+    }
+
+    // HTML §4.13.4. Initialization skips nested shadow trees. An upgrade
+    // explicitly requested via upgrade(root) visits those trees too.
+    public void Initialize(Node root)
+    {
+        if (root is Document || root.OwnerDocument?.CustomElementHost != this)
+        {
+            throw DomExceptionBinding.Throw(_realm, "NotSupportedError", "The root must belong to this registry's document.");
+        }
+
+        using var scope = new CustomElementReactionScope(root);
+        if (root is ShadowRoot shadow)
+        {
+            shadow.RegistryMode = CustomElementRegistryMode.Global;
+        }
+
+        for (Node? node = root; node is not null; node = node.NextInSubtree(root))
+        {
+            if (node is Element element)
+            {
+                element.RegistryMode = CustomElementRegistryMode.Global;
+                if (element.CustomElementState == CustomElementState.Undefined)
+                {
+                    TryToUpgrade(element);
+                }
+            }
+        }
     }
 
     public void Upgrade(Node root)

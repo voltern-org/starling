@@ -791,6 +791,10 @@ public sealed class Document : Node
     /// document that no window with an event loop holds.</summary>
     internal Action<Action>? UserInteractionTaskQueue { get; set; }
 
+    /// <summary>The window's microtask queue for deferred selectedcontent updates.</summary>
+    internal Action<Action>? SelectMicrotaskQueue { get; set; }
+    internal bool MayHoldSelectedContent { get; private set; }
+
     /// <summary>Queues <paramref name="task"/> on the user interaction task source. Returns false, and drops
     /// the task, when the document has no task queue.</summary>
     internal bool QueueUserInteractionTask(Action task)
@@ -979,6 +983,11 @@ public sealed class Document : Node
 
     internal void NoteElementOwned(Element element)
     {
+        if (!MayHoldSelectedContent && element is { Namespace: Element.HtmlNamespace, LocalName: "selectedcontent" })
+        {
+            MayHoldSelectedContent = true;
+        }
+
         if (!_mayHoldBaseElement && IsHtmlBase(element))
         {
             _mayHoldBaseElement = true;

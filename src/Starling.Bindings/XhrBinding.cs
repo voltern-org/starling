@@ -439,6 +439,7 @@ internal static partial class WebXhrBindings
             Headers = request.RequestHeaders.Clone(),
             Body = body,
             Origin = EnvironmentOrigins.Of(realm, x.Document),
+            Timing = PerformanceBinding.ResourceTimingsFor(realm, "xmlhttprequest"),
             Referrer = WindowBinding.ReferrerSource(realm, x.Document),
             ReferrerPolicy = Js.Hosting.DocumentReferrers.PolicyOf(x.Document),
             Mode = RequestMode.Cors,
@@ -505,6 +506,7 @@ internal static partial class WebXhrBindings
                     await using var response = result.Value;
                     using var buffer = new MemoryStream();
                     await stream.CopyToAsync(buffer, cts.Token).ConfigureAwait(false);
+                    response.CompleteTiming(buffer.Length);
                     bytes = buffer.ToArray();
                 }
             }

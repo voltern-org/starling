@@ -10,8 +10,8 @@ using Starling.Dom;
 namespace Starling.Css.Cascade;
 
 /// <summary>
-/// Computed-value-time substitution of <c>var()</c>, <c>env()</c>,
-/// <c>attr()</c> and <c>ident()</c> (CSS Variables 1 §3, CSS Values 5 §8 and appendix A). Each
+/// Computed-value-time substitution (CSS Variables 1 §3, CSS Values 5
+/// §§8–9, CSS Functions 1 §3). Each
 /// function is replaced by tokens, and only then is the declaration parsed with
 /// the grammar of its property.
 /// </summary>
@@ -72,18 +72,20 @@ internal static partial class ArbitrarySubstitution
         CssPendingSubstitution pending,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
         Element element,
-        CssResolutionContext? lengths = null)
-        => ValueFor(Substitute(pending.Property, pending.Values, new MapLookup(customProperties, lengths), element), pending, element);
+        CssResolutionContext? lengths = null,
+        IdentifierContext? identifiers = null)
+        => ValueFor(Substitute(pending.Property, pending.Values, new MapLookup(customProperties, lengths, identifiers), element), pending, element);
 
     /// <summary>Resolves one value for an animation frame.</summary>
     internal static CssValue? ResolveForFrame(
         CssPendingSubstitution pending,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
         Element element,
-        CssResolutionContext? lengths = null)
+        CssResolutionContext? lengths = null,
+        IdentifierContext? identifiers = null)
     {
         var substituted = new List<CssComponentValue>(pending.Values.Count);
-        return TrySubstitute(pending.Values, new MapLookup(customProperties, lengths), element, substituted)
+        return TrySubstitute(pending.Values, new MapLookup(customProperties, lengths, identifiers), element, substituted, pending.Property)
             ? ValueFor(Cached(s_frameParsed, ref s_frameParsedCount, MaxCachedFrameDeclarations, pending.Property, substituted), pending, element)
             : null;
     }
@@ -107,7 +109,7 @@ internal static partial class ArbitrarySubstitution
         where TLookup : ICustomPropertyLookup
     {
         var substituted = new List<CssComponentValue>(values.Count);
-        if (!TrySubstitute(values, customProperties, element, substituted))
+        if (!TrySubstitute(values, customProperties, element, substituted, property))
         {
             return Outcome.Invalid;
         }
@@ -175,11 +177,12 @@ internal static partial class ArbitrarySubstitution
         IReadOnlyList<CssComponentValue> values,
         TLookup customProperties,
         Element element,
-        List<CssComponentValue> output)
+        List<CssComponentValue> output, string property = "")
         where TLookup : ICustomPropertyLookup
     {
         var budget = MaxSubstitutedLength;
-        return TrySubstitute(values, customProperties, element, output, ref budget, depth: 0);
+        var randoms = new CssRandom.Sequence(property, early: true);
+        return TrySubstitute(values, customProperties, element, output, ref budget, ref randoms, depth: 0);
     }
 
     // budget is the length that the result can still take. It is negative
@@ -191,6 +194,7 @@ internal static partial class ArbitrarySubstitution
         Element element,
         List<CssComponentValue> output,
         ref int budget,
+        ref CssRandom.Sequence randoms,
         int depth,
         AttributeExpansion? expansion = null)
         where TLookup : ICustomPropertyLookup
@@ -200,7 +204,7 @@ internal static partial class ArbitrarySubstitution
             switch (values[i])
             {
                 case CssFunction function when CssValueParser.IsSubstitutionFunction(function.Name):
-                    if (!TrySubstituteReference(function, customProperties, element, output, ref budget, depth, expansion))
+                    if (!TrySubstituteReference(function, customProperties, element, output, ref budget, ref randoms, depth, expansion))
                     {
                         return false;
                     }
@@ -211,7 +215,7 @@ internal static partial class ArbitrarySubstitution
                     {
                         budget = depth < CssParser.MaxNestingDepth ? budget - function.Name.Length - 2 : -1;
                         var arguments = new List<CssComponentValue>(function.Values.Count);
-                        if (budget < 0 || !TrySubstitute(function.Values, customProperties, element, arguments, ref budget, depth + 1, expansion))
+                        if (budget < 0 || !TrySubstitute(function.Values, customProperties, element, arguments, ref budget, ref randoms, depth + 1, expansion))
                         {
                             return false;
                         }
@@ -224,7 +228,7 @@ internal static partial class ArbitrarySubstitution
                     {
                         budget = depth < CssParser.MaxNestingDepth ? budget - 2 : -1;
                         var contents = new List<CssComponentValue>(block.Values.Count);
-                        if (budget < 0 || !TrySubstitute(block.Values, customProperties, element, contents, ref budget, depth + 1, expansion))
+                        if (budget < 0 || !TrySubstitute(block.Values, customProperties, element, contents, ref budget, ref randoms, depth + 1, expansion))
                         {
                             return false;
                         }
@@ -288,34 +292,59 @@ internal static partial class ArbitrarySubstitution
         Element element,
         List<CssComponentValue> output,
         ref int budget,
+        ref CssRandom.Sequence randoms,
         int depth,
         AttributeExpansion? expansion)
         where TLookup : ICustomPropertyLookup
     {
+        if (reference.Name.Equals("if", StringComparison.OrdinalIgnoreCase))
+        {
+            return TrySubstituteCondition(reference, customProperties, element, output, ref budget, ref randoms, depth, expansion);
+        }
+        if (reference.Name.StartsWith("--", StringComparison.Ordinal))
+        {
+            return TrySubstituteCustomFunction(reference, customProperties, element, output, ref budget, ref randoms, depth, expansion);
+        }
+        if (reference.Name.Equals("random-item", StringComparison.OrdinalIgnoreCase))
+        {
+            return TrySubstituteRandomItem(reference, customProperties, element, output, ref budget, ref randoms, depth, expansion);
+        }
         if (reference.Name.Equals("ident", StringComparison.OrdinalIgnoreCase))
         {
-            return TrySubstituteIdentifier(reference, customProperties, element, output, ref budget, depth, expansion);
+            return TrySubstituteIdentifier(reference, customProperties, element, output, ref budget, ref randoms, depth, expansion);
         }
         var start = output.Count;
         var budgetAtStart = budget;
         var attribute = reference.Name.Equals("attr", StringComparison.OrdinalIgnoreCase);
+        var inherited = reference.Name.Equals("inherit", StringComparison.OrdinalIgnoreCase);
         var untyped = false;
         bool valid;
         if (attribute)
         {
-            valid = TrySubstituteAttribute(reference, customProperties, element, output, ref budget, depth, expansion, out untyped);
+            valid = TrySubstituteAttribute(reference, customProperties, element, output, ref budget, ref randoms, depth, expansion, out untyped);
+        }
+        else if (inherited)
+        {
+            var position = 0;
+            var head = CssAttrArgument.Unwrap(new ComponentValues(reference.Values).ReadArgument(ref position));
+            var name = ResolveVariableName(CustomFunction.Trim(head), customProperties, element,
+                ref budget, ref randoms, depth, expansion, ref attribute);
+            var inheritedValue = name is null ? null : InheritedValue(name, customProperties);
+            valid = inheritedValue is not null
+                && TrySubstitute(inheritedValue, customProperties, element, output, ref budget, ref randoms, depth, expansion);
         }
         else if (reference.Name.Equals("var", StringComparison.OrdinalIgnoreCase))
         {
-            valid = ResolveVariableName(reference.Values, customProperties, element, ref budget, depth, expansion, ref attribute) is { } name
-                && customProperties.TryGetValue(name, out var value)
-                && TrySubstitute(value, customProperties, element, output, ref budget, depth, expansion);
+            var name = ResolveVariableName(reference.Values, customProperties, element, ref budget, ref randoms, depth, expansion, ref attribute);
+            valid = name is not null && customProperties.TryGetValue(name, out var value)
+                && TrySubstitute(value, customProperties, element, output, ref budget, ref randoms, depth, expansion);
+            attribute |= name is not null && customProperties is FunctionFrame frame && frame.RejectedAttribute(name);
         }
         else
         {
             valid = CssValueParser.Parse([reference]) is CssEnvReference env
                 && EnvironmentVariables.TryGetValue(env, out var envValue)
-                && TrySubstitute(envValue, customProperties, element, output, ref budget, depth, expansion);
+                && TrySubstitute(envValue, customProperties, element, output, ref budget, ref randoms, depth, expansion);
         }
 
         if (!valid)
@@ -339,8 +368,8 @@ internal static partial class ArbitrarySubstitution
             }
             else
             {
-                var fallback = Fallback(reference.Values, comma + 1, attribute);
-                if (!TrySubstitute(fallback, customProperties, element, output, ref budget, depth, expansion))
+                var fallback = Fallback(reference.Values, comma + 1, inherited || reference.Name.Equals("attr", StringComparison.OrdinalIgnoreCase));
+                if (!TrySubstitute(fallback, customProperties, element, output, ref budget, ref randoms, depth, expansion))
                 {
                     return false;
                 }
@@ -354,8 +383,22 @@ internal static partial class ArbitrarySubstitution
         return true;
     }
 
+    // CSS Values 5 §8.6. Even a non-inheriting registered property
+    // can be read explicitly on the parent, or from the calling frame.
+    private static IReadOnlyList<CssComponentValue>? InheritedValue<TLookup>(string name, TLookup lookup)
+        where TLookup : ICustomPropertyLookup
+    {
+        if (lookup is FunctionFrame frame)
+        {
+            return frame.Inherited(name);
+        }
+        var context = lookup.Identifiers;
+        return context?.Inherited?.GetValueOrDefault(name)
+            ?? context?.Registrations?.GetValueOrDefault(name)?.InitialValue;
+    }
+
     private static IReadOnlyList<CssComponentValue> Fallback(
-        IReadOnlyList<CssComponentValue> values, int start, bool attribute)
+        IReadOnlyList<CssComponentValue> values, int start, bool unwrap)
     {
         var end = values.Count;
         while (start < end && values[start] is CssTokenValue { Token.Type: CssTokenType.Whitespace })
@@ -367,7 +410,7 @@ internal static partial class ArbitrarySubstitution
             end--;
         }
         // CSS Values 5 §3.1.1. A sole braced argument protects internal commas.
-        if (attribute && end - start == 1 && values[start] is CssSimpleBlock { StartToken: CssTokenType.LeftBrace } block)
+        if (unwrap && end - start == 1 && values[start] is CssSimpleBlock { StartToken: CssTokenType.LeftBrace } block)
         {
             return block.Values;
         }
@@ -414,11 +457,18 @@ internal static partial class ArbitrarySubstitution
         return -1;
     }
 
+    internal interface ICustomRollback
+    {
+        IReadOnlyList<CssComponentValue>? Previous(string name, string keyword);
+    }
+
     /// <summary>The custom properties a <c>var()</c> reads.</summary>
     internal interface ICustomPropertyLookup
     {
         IdentifierContext? Identifiers => null;
         CssResolutionContext? Lengths => Identifiers?.Lengths;
+
+        bool IsResolving(string name) => false;
 
         bool TryGetValue(string name, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out IReadOnlyList<CssComponentValue> value);
     }
@@ -445,8 +495,9 @@ internal static partial class ArbitrarySubstitution
         internal IdentifierContext? Identifiers { get; } = identifiers;
 
         internal readonly CssResolutionContext? LengthsFor(PropertyId target)
-            => Identifiers is { Lengths: { } lengths, FontLengths: { } fontLengths }
-                ? StyleEngine.PropertyContext(target, lengths, fontLengths) : null;
+            => target == PropertyId.FontSize ? Identifiers?.FontLengths
+                : Identifiers is { Lengths: { } lengths, FontLengths: { } fontLengths }
+                    ? StyleEngine.PropertyContext(target, lengths, fontLengths) : null;
 
         public IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> CustomProperties { get; } = customProperties;
 

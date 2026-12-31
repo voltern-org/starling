@@ -298,6 +298,8 @@ public sealed partial class HtmlTreeBuilder
                     SlotAssignment = SlotAssignmentOf(AttributeValue(start, "shadowrootslotassignment")),
                     Clonable = HasAttribute(start, "shadowrootclonable"),
                     Serializable = HasAttribute(start, "shadowrootserializable"),
+                    RegistryMode = HasAttribute(start, "shadowrootcustomelementregistry")
+                        ? CustomElementRegistryMode.KeepNull : CustomElementRegistryMode.Global,
                 });
             }
             catch (DomException)

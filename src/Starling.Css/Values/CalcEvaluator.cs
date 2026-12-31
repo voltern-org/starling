@@ -79,6 +79,10 @@ public static partial class CalcEvaluator
     {
         var lower = name.ToLowerInvariant();
         var input = new ComponentValues(values);
+        if (lower == "random")
+        {
+            return ParseRandom(input, scope);
+        }
         if (lower == "calc-mix")
         {
             return ParseMix(input, scope);

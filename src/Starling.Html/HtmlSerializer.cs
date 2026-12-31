@@ -157,6 +157,11 @@ public static class HtmlSerializer
             sb.Append(" shadowrootclonable=\"\"");
         }
 
+        if (shadow.RegistryMode != CustomElementRegistryMode.Global && shadow.OwnerDocument?.CustomElementHost is not null)
+        {
+            sb.Append(" shadowrootcustomelementregistry=\"\"");
+        }
+
         return sb.Append('>').ToString();
     }
 
@@ -187,6 +192,14 @@ public static class HtmlSerializer
             sb.Append(" is=\"");
             AppendAttributeValue(isValue, sb);
             sb.Append('"');
+        }
+
+        if (element.Namespace == Element.HtmlNamespace && element.RegistryMode != CustomElementRegistryMode.Global
+            && element.OwnerDocument?.CustomElementHost is not null
+            && CustomElementRegistries.Inherited(element.ParentNode) == CustomElementRegistryMode.Global
+            && !element.HasAttributeNS(null, "customelementregistry"))
+        {
+            sb.Append(" customelementregistry=\"\"");
         }
 
         sb.Append('>');

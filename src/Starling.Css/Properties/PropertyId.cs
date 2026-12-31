@@ -451,4 +451,5 @@ public enum PropertyId
     RubyOverhang,
     ViewTransitionName,
     FontPalette,
+    TextGroupAlign,
 }

@@ -574,12 +574,19 @@ public static partial class IFrameBinding
     {
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
+        FrameResourceTiming? timing = null;
+        if (client?.Timing.Report is not null && ParseUrl(resolved) is { } target && (target.IsHttp || target.IsHttps))
+        {
+            timing = new FrameResourceTiming(client.Timing, target);
+            client = client with { Timing = timing.Receiver };
+        }
         if (!MayEmbed(parentRealm, frame, resolved))
         {
             // HTML "display an error": the error document completes like any other, so
             // the frame fires load whether or not the path exists.
             IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
             ShowErrorDocument(EnsureContext(frame), sandboxingFlags);
+            timing?.Finish();
             completed?.Invoke(null);
             QueueLoad(parentRealm, frame);
 
@@ -655,6 +662,12 @@ public static partial class IFrameBinding
 
                     try
                     {
+                        // A download has no nested document or load event. The
+                        // no-content statuses still report a masked interval.
+                        if (!token.IsCancellationRequested && (fireLoad || fetched.IsOk && fetched.Value.Body.Status is 204 or 205))
+                        {
+                            timing?.Finish();
+                        }
                         completed?.Invoke(fireLoad && !token.IsCancellationRequested && fetched.IsOk ? ctx.Document : null);
                         if (fireLoad && !token.IsCancellationRequested)
                         {
@@ -681,7 +694,7 @@ public static partial class IFrameBinding
 
                 try
                 {
-                    Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, resultingClientId, sandboxingFlags, token, Loaded, () => Finish(fireLoad: false));
+                    Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, resultingClientId, sandboxingFlags, token, timing, Loaded, () => Finish(fireLoad: false));
                 }
                 catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
                 {
@@ -712,7 +725,8 @@ public static partial class IFrameBinding
     // Calls loaded once the frame document has fired load, which can be from a later task.
     private static void Complete(
         JsRealm parentRealm, Element frame, BrowsingContext ctx, ParentEnv parent, string requested,
-        Result<FrameResponse, string> fetched, string resultingClientId, SandboxingFlagSet sandboxingFlags, CancellationToken lifetime, Action loaded, Action kept)
+        Result<FrameResponse, string> fetched, string resultingClientId, SandboxingFlagSet sandboxingFlags, CancellationToken lifetime,
+        FrameResourceTiming? timing, Action loaded, Action kept)
     {
         if (fetched.IsErr)
         {
@@ -769,6 +783,7 @@ public static partial class IFrameBinding
                 var requestsOriginAgentCluster = body.Url.IsPotentiallyTrustworthy && EnvironmentOrigins.IsSecureContext(parentRealm)
                     && OriginAgentClusters.Requested(body.Headers);
                 ctx.ReservedClientId = resultingClientId;
+                timing?.Commit();
                 LoadIntoFrame(ctx, parent, url, document.Content, body.Policies, embedder, PermissionsPolicyHeader.FromResponse(body.Headers),
                     requestsOriginAgentCluster, sandboxingFlags, creatorOrigin: null, input, lifetime, loaded);
                 break;
@@ -1650,7 +1665,7 @@ public static partial class IFrameBinding
 
     // A navigation the frame's own page, or script or a link with access to it,
     // starts. It ends any load in flight, as a new src does. initiator is the
-    // document that started it, or null for the container.
+    // document that started it, or null for a reload.
     private static void NavigateFrameFromScript(
         JsRealm parentRealm, BrowsingContext ctx, ParentEnv parent, string url, BlobUrlEntry? blob, DocumentPost? post,
         Js.Hosting.NavigationInitiator? initiator)
@@ -1669,7 +1684,9 @@ public static partial class IFrameBinding
             return;
         }
 
-        var client = initiator is null ? FrameClient(parentRealm, parent, frame) : InitiatorClient(parentRealm, frame, initiator);
+        var client = initiator is null
+            ? FrameClient(parentRealm, parent, frame, initiatedByContainer: false)
+            : InitiatorClient(parentRealm, frame, initiator);
         NavigateFrame(parentRealm, frame, parent, url, blob, post, client,
             () => NavigateFrameFromScript(parentRealm, ctx, parent, url, blob, post, initiator), initiator?.NavigationCompleted);
     }

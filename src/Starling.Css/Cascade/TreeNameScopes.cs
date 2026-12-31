@@ -59,7 +59,11 @@ public sealed partial class StyleEngine
             return null;
         }
 
-        var rank = source.ContextRank;
+        return ReferenceScope(element, tree, source.ContextRank);
+    }
+
+    internal static ShadowRoot? ReferenceScope(Element element, ShadowRoot? tree, int rank)
+    {
         if (rank == OwnTreeContextRank)
         {
             return tree;

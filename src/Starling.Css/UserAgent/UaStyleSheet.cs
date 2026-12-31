@@ -144,27 +144,20 @@ public static class UaStyleSheet
         :heading(6, 7, 8, 9) { font-size: 0.67em; margin-block: 2.33em; }
         /* HTML §15.3.7 lists. list-style-type inherits, so setting it on the
            container reaches every <li> descendant. */
-        dir, dl, menu, ol, ul { margin-top: 1em; margin-bottom: 1em; }
-        :is(dir, dl, menu, ol, ul) :is(dir, dl, menu, ol, ul) { margin-top: 0px; margin-bottom: 0px; }
-        dd { margin-left: 40px; }
-        dir, menu, ol, ul { padding-left: 40px; }
+        dir, dl, menu, ol, ul { margin-block: 1em; }
+        :is(dir, dl, menu, ol, ul) :is(dir, dl, menu, ol, ul) { margin-block: 0px; }
+        dd { margin-inline-start: 40px; }
+        dir, menu, ol, ul { padding-inline-start: 40px; }
         ol { list-style-type: decimal; }
-        dir, menu, ol, ul { counter-reset: list-item; }
+        menu, ol, ul { counter-reset: list-item; }
         dir, menu, ul { list-style-type: disc; }
         :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: circle; }
         :is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: square; }
-        li { display: list-item; }
+        li { display: list-item; text-align: match-parent; }
         /* CSS Lists 3 §3.1.1 isolates the marker from the item's text. */
-        ::marker { unicode-bidi: isolate; text-transform: none; text-indent: initial; font-variant-numeric: tabular-nums; }
-        ol[type="1"], li[type="1"] { list-style-type: decimal; }
-        ol[type=a s], li[type=a s] { list-style-type: lower-alpha; }
-        ol[type=A s], li[type=A s] { list-style-type: upper-alpha; }
-        ol[type=i s], li[type=i s] { list-style-type: lower-roman; }
-        ol[type=I s], li[type=I s] { list-style-type: upper-roman; }
-        ul[type=none i], li[type=none i] { list-style-type: none; }
-        ul[type=disc i], li[type=disc i] { list-style-type: disc; }
-        ul[type=circle i], li[type=circle i] { list-style-type: circle; }
-        ul[type=square i], li[type=square i] { list-style-type: square; }
+        ::marker, ::before::marker, ::after::marker {
+            unicode-bidi: isolate; text-transform: none; text-indent: initial; font-variant-numeric: tabular-nums;
+        }
         hr {
           display: block;
           margin: 0.5em 0;
@@ -374,4 +367,11 @@ public static class UaStyleSheet
         """;
 
     public static StyleSheet Parse() => CssParser.ParseStyleSheet(Source, StyleOrigin.UserAgent);
+
+    internal static StyleSheet ParseQuirks() => CssParser.ParseStyleSheet("""
+        @namespace "http://www.w3.org/1999/xhtml";
+        li { list-style-position: inside; }
+        li :is(dir, menu, ol, ul) { list-style-position: outside; }
+        :is(dir, menu, ol, ul) :is(dir, menu, ol, ul, li) { list-style-position: unset; }
+        """, StyleOrigin.UserAgent);
 }

@@ -18,6 +18,8 @@
          animationstart/transitionend/... DOM events and mark them trusted
          (Event.IsTrusted has an internal setter). -->
     <InternalsVisibleTo Include="Starling.Css" />
+    <InternalsVisibleTo Include="Starling.Layout" />
+    <InternalsVisibleTo Include="Starling.Js.Hosting" />
     <!-- Tests exercise the internal mutation hooks directly. -->
     <InternalsVisibleTo Include="Starling.Dom.Tests" />
   </ItemGroup>

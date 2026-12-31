@@ -115,7 +115,16 @@ public abstract class CssomRule
     /// whose selectors parse in <paramref name="selectors"/>.</summary>
     internal static CssomRule Create(CssRule source, CssomRuleContext context, SelectorParseContext selectors)
     {
-        var children = context == CssomRuleContext.StyleRule ? CssomRuleContext.StyleRule : CssomRuleContext.GroupingRule;
+        var children = context is CssomRuleContext.StyleRule or CssomRuleContext.Function ? context : CssomRuleContext.GroupingRule;
+        if (context == CssomRuleContext.Function)
+        {
+            return source switch
+            {
+                StyleRule { IsNestedDeclarations: true } group => new CssomFunctionDeclarations(group.Declarations),
+                AtRule condition when CreateAtRule(condition, context, children, selectors) is CssomConditionRule rule => rule,
+                _ => new CssomUnexposedRule(source),
+            };
+        }
         return source switch
         {
             StyleRule { IsNestedDeclarations: true } declarations => new CssomNestedDeclarations(declarations.Declarations),
@@ -142,6 +151,8 @@ public abstract class CssomRule
                 "keyframes" or "-webkit-keyframes" when context != CssomRuleContext.StyleRule
                     && CssomKeyframesRule.NameOf(at.Prelude) is { } keyframesName => new CssomKeyframesRule(at, keyframesName),
                 "font-face" when context != CssomRuleContext.StyleRule && at.Prelude.Count == 0 => new CssomFontFaceRule(at),
+                "function" when context != CssomRuleContext.StyleRule && Values.CustomFunction.Parse(at) is { } function =>
+                    new CssomFunctionRule(function, selectors),
                 "font-feature-values" when context != CssomRuleContext.StyleRule => CssomFontFeatureValuesRule.TryCreate(at),
                 "font-palette-values" when context != CssomRuleContext.StyleRule => CssomFontPaletteValuesRule.TryCreate(at),
                 "counter-style" when context != CssomRuleContext.StyleRule => CssomCounterStyleRule.TryCreate(at),

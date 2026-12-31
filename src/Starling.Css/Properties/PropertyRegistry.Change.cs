@@ -69,7 +69,7 @@ public static partial class PropertyRegistry
         or PropertyId.MinBlockSize or PropertyId.MaxInlineSize or PropertyId.MaxBlockSize or PropertyId.WritingMode
         or PropertyId.TextOrientation or PropertyId.UnicodeBidi or PropertyId.TextAlignLast
         or PropertyId.TextCombineUpright
-        or PropertyId.TextAlignAll or PropertyId.TextJustify
+        or PropertyId.TextAlignAll or PropertyId.TextJustify or PropertyId.TextGroupAlign
         or PropertyId.TextAutospace or PropertyId.TextAutospaceSize or PropertyId.TextSpacingTrim
         or PropertyId.TextSpacing or PropertyId.HangingPunctuation
         or PropertyId.HyphenateCharacter or PropertyId.HyphenateLimitChars or PropertyId.HyphenateLimitLines

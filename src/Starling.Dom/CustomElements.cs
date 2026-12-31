@@ -13,6 +13,19 @@ public enum CustomElementState : byte
     Custom,
 }
 
+// The parser's customelementregistry attribute keeps a null registry even
+// when importing into a document with a global registry.
+internal enum CustomElementRegistryMode : byte { Global, Null, KeepNull }
+
+internal static class CustomElementRegistries
+{
+    internal static CustomElementRegistryMode Inherited(Node? parent) => parent is
+        Element { RegistryMode: not CustomElementRegistryMode.Global }
+        or ShadowRoot { RegistryMode: not CustomElementRegistryMode.Global }
+            ? CustomElementRegistryMode.Null
+            : CustomElementRegistryMode.Global;
+}
+
 /// <summary>
 /// The custom element registry and reaction queues of a document's realm
 /// (HTML §4.13). The bindings layer implements it; the DOM reports the tree

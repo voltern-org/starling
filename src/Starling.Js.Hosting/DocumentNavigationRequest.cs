@@ -60,6 +60,10 @@ public sealed record FormPostBody(IReadOnlyList<FormEntry> Entries, ReadOnlyMemo
 /// <param name="UserActivation">True when a user activation started the navigation, as a click on a link does.</param>
 public sealed record NavigationInitiator(Url.Origin Origin, Url.Url? Referrer, ReferrerPolicy ReferrerPolicy, bool UserActivation)
 {
+    /// <summary>Identifies the requesting document for nested resource timing
+    /// without retaining a detached page through session history.</summary>
+    public WeakReference<Document>? SourceDocument { get; init; }
+
     /// <summary>The initiating document's origin, URL and base URL.</summary>
     public required CreatorEnvironment Creator { get; init; }
 

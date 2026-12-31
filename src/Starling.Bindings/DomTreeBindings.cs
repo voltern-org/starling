@@ -49,6 +49,12 @@ internal static partial class DomTreeBindings
 
     private static partial JsValue GetNodeNodeValue(JsRealm realm, Node self, JsObject wrapper) => IdlMarshal.WrapString(self.NodeValue);
 
+    private static partial JsValue ElementCustomElementRegistry(JsRealm realm, Element self, JsObject wrapper) =>
+        CustomElementsBinding.RegistryOf(self);
+
+    private static partial JsValue DocumentCustomElementRegistry(JsRealm realm, Document self, JsObject wrapper) =>
+        CustomElementsBinding.RegistryOf(self);
+
     // An Attr's value goes through "set an existing attribute value".
     private static partial void SetNodeNodeValue(JsRealm realm, Node self, JsObject wrapper, JsValue value)
     {
@@ -84,6 +90,8 @@ internal static partial class DomTreeBindings
     {
         var dictionary = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "ShadowRootInit");
         var clonable = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, dictionary, "clonable"));
+        var registry = CustomElementsBinding.RegistryOption(realm, self.OwnerDocument,
+            IdlMarshal.DictionaryMember(realm, dictionary, "customElementRegistry"));
         var delegatesFocus = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, dictionary, "delegatesFocus"));
         var mode = IdlMarshal.ToDomString(realm, IdlMarshal.RequiredMember(realm, dictionary, "ShadowRootInit", "mode")) switch
         {
@@ -107,6 +115,7 @@ internal static partial class DomTreeBindings
         return IdlMarshal.Wrap(realm, self.AttachShadow(new ShadowRootInit
         {
             Mode = mode,
+            RegistryMode = registry,
             DelegatesFocus = delegatesFocus,
             SlotAssignment = slotAssignment,
             Clonable = clonable,

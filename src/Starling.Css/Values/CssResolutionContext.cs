@@ -28,6 +28,13 @@ public sealed record CssResolutionContext(
     WritingMode WritingMode = WritingMode.HorizontalTb)
 {
     internal double? SizePx { get; init; }
+
+    // A color channel or standalone <percentage> has no layout basis.
+    // A <length-percentage> still needs one, even for two percent bounds.
+    internal bool NumericPercentages { get; init; }
+    internal CssResolutionContext WithNumericPercentages()
+        => NumericPercentages && !HasPercentageBasis ? this
+            : this with { NumericPercentages = true, PercentageBasisPx = double.NaN };
     internal bool DarkColorScheme { get; init; }
     internal bool PagePrefersDark { get; init; }
     internal double FontSizeScale { get; init; } = 1;

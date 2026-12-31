@@ -46,12 +46,15 @@ internal static partial class CssomBindings
         InstallCSSFontFeatureValuesRule(realm);
         InstallCSSFontPaletteValuesRule(realm);
         InstallCSSFontFeatureValuesMap(realm);
+        InstallCSSFunctionRule(realm);
+        InstallCSSFunctionDeclarations(realm);
         InstallCSSCounterStyleRule(realm);
         InstallCSSPropertyRule(realm);
         InstallCSSNestedDeclarations(realm);
         InstallCSSStyleDeclaration(realm);
         InstallCSSStyleProperties(realm);
         InstallCSSFontFaceDescriptors(realm);
+        InstallCSSFunctionDescriptors(realm);
         InstallCSSPageDescriptors(realm);
         InstallDocument(realm);
         InstallShadowRoot(realm);
@@ -444,6 +447,27 @@ internal static partial class CssomBindings
         });
     }
 
+    private static void InstallCSSFunctionRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFunctionRule>(realm, "CSSFunctionRule", "CSSGroupingRule");
+        IdlInterfaces.Getter(realm, prototype, "name", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFunctionRule>(realm, thisValue, "CSSFunctionRule", "name").Name));
+        IdlInterfaces.Operation(realm, prototype, "getParameters", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomFunctionRule>(realm, thisValue, "CSSFunctionRule", "getParameters");
+            return CSSFunctionRuleGetParameters(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Getter(realm, prototype, "returnType", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFunctionRule>(realm, thisValue, "CSSFunctionRule", "returnType").ReturnType));
+    }
+
+    private static void InstallCSSFunctionDeclarations(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFunctionDeclarations>(realm, "CSSFunctionDeclarations", "CSSRule");
+        IdlInterfaces.Accessor(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFunctionDeclarations>(realm, thisValue, "CSSFunctionDeclarations", "style").Style)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFunctionDeclarations>(realm, thisValue, "CSSFunctionDeclarations", "style").Style), "cssText", value));
+    }
+
     private static void InstallCSSCounterStyleRule(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<CssomCounterStyleRule>(realm, "CSSCounterStyleRule", "CSSRule");
@@ -636,6 +660,13 @@ internal static partial class CssomBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "subscript-size-override").SubscriptSizeOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "subscript-size-override").SubscriptSizeOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
     }
 
+    private static void InstallCSSFunctionDescriptors(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFunctionDescriptors>(realm, "CSSFunctionDescriptors", "CSSStyleDeclaration");
+        IdlInterfaces.Accessor(realm, prototype, "result", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFunctionDescriptors>(realm, thisValue, "CSSFunctionDescriptors", "result").Result), (thisValue, value) => IdlMarshal.Receiver<CssomFunctionDescriptors>(realm, thisValue, "CSSFunctionDescriptors", "result").Result = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+    }
+
     private static void InstallCSSPageDescriptors(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<CssomPageDescriptors>(realm, "CSSPageDescriptors", "CSSStyleDeclaration");
@@ -715,6 +746,8 @@ internal static partial class CssomBindings
     private static partial void InstallCSSFontFeatureValuesMapMaplike(JsRealm realm, JsObject prototype);
 
     private static partial JsValue CSSFontFeatureValuesMapSet(JsRealm realm, CssomFontFeatureValuesMap self, JsValue[] args);
+
+    private static partial JsValue CSSFunctionRuleGetParameters(JsRealm realm, CssomFunctionRule self, JsObject wrapper);
 
     private static partial JsValue GetDocumentAdoptedStyleSheets(JsRealm realm, Document self, JsObject wrapper);
 

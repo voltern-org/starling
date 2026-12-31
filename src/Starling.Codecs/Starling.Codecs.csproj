@@ -18,6 +18,7 @@
     <InternalsVisibleTo Include="Starling.Css" />
     <InternalsVisibleTo Include="Starling.Dom" />
     <InternalsVisibleTo Include="Starling.Layout" />
+    <InternalsVisibleTo Include="Starling.Net" />
     <InternalsVisibleTo Include="Starling.Html" />
     <None Include="$(StarlingBloodEngineLibrary)" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../Starling.Paint/Blood/Blood-LICENSE.txt" Link="Blood-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

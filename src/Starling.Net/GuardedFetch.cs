@@ -19,6 +19,8 @@ public sealed record FetchClient(StarlingUrl Url, Origin Origin, CspList Csp, Lo
 {
     public EmbedderPolicy EmbedderPolicy { get; init; }
 
+    public ResourceTimingTarget Timing { get; init; }
+
     /// <summary>The service worker that answers the document's subresource requests, or
     /// null when none can. It decides at each request whether a worker controls the document.</summary>
     public required ServiceWorkerFetchHandler? ServiceWorker { get; init; }
@@ -285,6 +287,11 @@ public static class GuardedFetch
             Headers = headers,
             Body = null,
             Origin = client.Origin,
+            Timing = client.Timing with
+            {
+                InitiatorType = metadata.InitiatorType ?? client.Timing.InitiatorType,
+                RenderBlocking = metadata.RenderBlocking || client.Timing.RenderBlocking,
+            },
             Referrer = client.Url is { IsHttp: true } or { IsHttps: true } ? client.Url : null,
             ReferrerPolicy = client.ReferrerPolicy.Value,
             EmbedderPolicy = client.EmbedderPolicy,

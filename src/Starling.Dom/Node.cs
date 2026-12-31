@@ -1071,9 +1071,7 @@ public abstract class Node : EventTarget
         // Insertion into a detached subtree (such as a fragment the HTML
         // fragment parser is building) connects nothing.
         var customElementHost = document?.CustomElementHost is { HasDefinitions: true } h ? h : null;
-        if (document is null
-            || (document.NodeConnected is null && customElementHost is null && document.FrameSteps is null && document.MetaRefreshInserted is null)
-            || !inserted.IsConnectedToDocument)
+        if (document is null || !inserted.IsConnectedToDocument)
         {
             return;
         }
@@ -1096,12 +1094,27 @@ public abstract class Node : EventTarget
             }
         }
 
+        if (document.MayHoldSelectedContent)
+        {
+            HtmlFormControls.SelectPostConnection(inserted);
+        }
         if (document.NodeConnected is not null)
         {
             document.NotifyNodeConnected(inserted);
             foreach (var descendant in inserted.ShadowIncludingDescendants())
             {
+                if (document.MayHoldSelectedContent)
+                {
+                    HtmlFormControls.SelectPostConnection(descendant);
+                }
                 document.NotifyNodeConnected(descendant);
+            }
+        }
+        else if (document.MayHoldSelectedContent && inserted is Element)
+        {
+            for (var node = inserted.FirstChild; node is not null; node = node.NextInSubtree(inserted))
+            {
+                HtmlFormControls.SelectPostConnection(node);
             }
         }
 
@@ -1390,7 +1403,7 @@ public abstract class Node : EventTarget
         var oldNext = node.NextSibling;
         node.UnlinkSiblings(oldParent);
         document?.NoteChildRemoved(oldParent, node);
-        HtmlFormControls.ChildrenChanged(oldParent, node, inserted: false);
+        HtmlFormControls.ChildrenChanged(oldParent, node, inserted: false, moving: true);
         var removedAffectsLayout = !NeverRenders(node) && !NeverRenders(oldParent);
         oldParent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)
@@ -1408,7 +1421,8 @@ public abstract class Node : EventTarget
         }
 
         document?.NoteChildInserted(this, node);
-        HtmlFormControls.ChildrenChanged(this, node, inserted: true);
+        HtmlFormControls.ChildrenChanged(this, node, inserted: true, moving: true);
+        HtmlFormControls.SelectSubtreeMoved(node, oldParent);
         var insertedAffectsLayout = !NeverRenders(node) && !NeverRenders(this);
         OnTreeMutated(affectsLayout: insertedAffectsLayout);
         if (insertedAffectsLayout)
@@ -1553,8 +1567,10 @@ public abstract class Node : EventTarget
     // must still visit siblings that were pending before a caller removed a node.
     internal Node? NextInSubtree(Node? root)
     {
-        return FirstChild ?? (this == root ? null : NextSibling ?? NextAncestorSibling(root));
+        return FirstChild ?? NextAfterSubtree(root);
     }
+
+    internal Node? NextAfterSubtree(Node? root) => this == root ? null : NextSibling ?? NextAncestorSibling(root);
 
     private Node? NextAncestorSibling(Node? root)
     {
@@ -1959,6 +1975,10 @@ public abstract class Node : EventTarget
                     if (previous is not null && previous != document)
                     {
                         OpaqueRange.DisconnectFrom(owned);
+                        if (owned.RegistryMode == CustomElementRegistryMode.Null && !previous.IsFragmentParserDocument)
+                        {
+                            owned.RegistryMode = CustomElementRegistries.Inherited(owned.ParentNode);
+                        }
                     }
 
                     document?.NoteElementOwned(owned);
@@ -1967,6 +1987,10 @@ public abstract class Node : EventTarget
                 if (node is ShadowRoot shadow && previous is not null && document is not null
                     && !ReferenceEquals(previous.OutsideTemplates(), document.OutsideTemplates()))
                 {
+                    if (shadow.RegistryMode == CustomElementRegistryMode.Null)
+                    {
+                        shadow.RegistryMode = CustomElementRegistryMode.Global;
+                    }
                     shadow.DocumentMoves++;
                 }
 

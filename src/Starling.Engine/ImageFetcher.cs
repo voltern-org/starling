@@ -377,16 +377,22 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// matches without the caller needing to re-resolve URLs. <paramref name="waitForFetches"/> is as for
     /// <see cref="FetchAllAsync(Document, double, double, double, CancellationToken, Func{Task, Task}?)"/>.
     /// </summary>
-    public async Task FetchBackgroundsAsync(
+    public Task FetchBackgroundsAsync(
         Document? document,
         IEnumerable<(Starling.Css.Parser.StyleSheet Sheet, StarlingUrl? BaseUrl)> stylesheets,
         double deviceScale,
         CancellationToken ct, Func<Task, Task>? waitForFetches = null)
     {
         ArgumentNullException.ThrowIfNull(stylesheets);
-        var documentBaseUrl = document?.BaseUrl;
         _cssDeviceScale = deviceScale;
+        var rawByBase = BackgroundUrls(document, stylesheets, deviceScale);
+        return FetchBackgroundsAsync(rawByBase, ct, waitForFetches);
+    }
 
+    private static Dictionary<string, StarlingUrl?> BackgroundUrls(Document? document,
+        IEnumerable<(Starling.Css.Parser.StyleSheet Sheet, StarlingUrl? BaseUrl)> stylesheets, double deviceScale)
+    {
+        var documentBaseUrl = document?.BaseUrl;
         // (raw url, base url used to resolve relative references). External
         // stylesheets carry their own base URL so relative paths inside them
         // resolve against the sheet, not the document.
@@ -422,6 +428,11 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             }
         }
 
+        return rawByBase;
+    }
+
+    private async Task FetchBackgroundsAsync(Dictionary<string, StarlingUrl?> rawByBase, CancellationToken ct, Func<Task, Task>? waitForFetches)
+    {
         // Two-pass like FetchAllAsync: kick off every background fetch+decode in
         // parallel (pass 1), then index the results under the raw CSS url()
         // string (pass 2) so the paint-time lookup — which only sees the CSS
@@ -489,6 +500,17 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         }
         else if (rule is Starling.Css.Parser.AtRule at)
         {
+            if (at.Name.Equals("counter-style", StringComparison.OrdinalIgnoreCase))
+            {
+                if (Starling.Css.CounterStyle.CounterStyleParser.TryParse(at, out var counter) && counter is not null)
+                {
+                    foreach (var image in counter.ImageSymbols)
+                    {
+                        CollectImage(image, urls, baseUrl, deviceScale);
+                    }
+                }
+                return;
+            }
             // Walk inner rules (e.g. @media wraps StyleRule children) and any
             // declarations carried directly on the at-rule (rare, but harmless).
             foreach (var inner in at.Rules)
@@ -507,7 +529,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     {
         // Prefetch url() images referenced by background-image, mask-image (and
         // the -webkit-mask-* aliases / mask shorthand), border-image,
-        // list-style-image, generated content, and custom properties.
+        // list-style-image, cursor, generated content, and custom properties.
         // Custom properties are included because a mask-image: var(--x) reads its
         // url() from the --x declaration, not from the mask-image declaration
         // itself, so the raw url() only appears on the custom property.
@@ -520,6 +542,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         // request a different candidate from a list that cannot win the cascade.
         if (!decl.Name.StartsWith("--", StringComparison.Ordinal)
             && (decl.Name.Equals("content", StringComparison.OrdinalIgnoreCase)
+                || decl.Name.Equals("list-style-type", StringComparison.OrdinalIgnoreCase)
+                || decl.Name.Equals("list-style", StringComparison.OrdinalIgnoreCase)
                 || decl.Value.Any(static value => value is Starling.Css.Parser.CssFunction function
                     && function.Name.EndsWith("image-set", StringComparison.OrdinalIgnoreCase)))
             && !Starling.Css.Properties.PropertyRegistry.Parse(decl).Any())
@@ -546,11 +570,11 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         {
             urls.TryAdd(url.Value, baseUrl);
         }
-        else if (value is Starling.Css.Values.CssFunctionValue { Name: "cross-fade" } fade)
+        else if (value is Starling.Css.Values.CssFunctionValue { Name: "cross-fade" or "counter" or "counters" or "symbols" } function)
         {
             // Read each source even when a sibling still needs var()
             // substitution before it can be parsed as an image or color.
-            foreach (var argument in fade.Arguments)
+            foreach (var argument in function.Arguments)
             {
                 if (argument is Starling.Css.Values.CssValueList parts)
                 {
@@ -600,6 +624,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             || name.Contains("mask", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("border-image", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("list-style", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("cursor", StringComparison.OrdinalIgnoreCase)
             || name.Equals("content", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("--", StringComparison.Ordinal);
 
@@ -610,7 +635,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     private async Task<FetchedImage?> FetchElementImageAsync(
         Element element, StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, CancellationToken ct)
     {
-        var (image, policyBlocked) = await FetchImageAsync(url, cors, referrerPolicy, ct).ConfigureAwait(false);
+        var (image, policyBlocked) = await FetchImageAsync(url, cors, referrerPolicy, element.LocalName, ct).ConfigureAwait(false);
         if (policyBlocked)
         {
             _blockedElementRequests.AddOrUpdate(element, RequestKey(url, cors));
@@ -643,7 +668,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             return null;
         }
 
-        var (image, policyBlocked) = await FetchImageAsync(url, ImageCorsMode.NoCors, _client.ReferrerPolicy.Value, ct).ConfigureAwait(false);
+        var (image, policyBlocked) = await FetchImageAsync(url, ImageCorsMode.NoCors, _client.ReferrerPolicy.Value, "css", ct).ConfigureAwait(false);
         if (policyBlocked)
         {
             _blockedCssImages.TryAdd(key, 0);
@@ -662,7 +687,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     // referrerPolicy is the requesting element's referrerpolicy attribute, else the document's policy.
     // The cache does not key on it: the response does not depend on the Referer.
     private async Task<(FetchedImage? Image, bool PolicyBlocked)> FetchImageAsync(
-        StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, CancellationToken ct)
+        StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, string initiatorType, CancellationToken ct)
     {
         var key = RequestKey(url, cors);
         if (_fetched.TryGetValue(key, out var cached))
@@ -694,7 +719,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 return SubresourceFetch.BlockedForCachedResponse(_client, ImageRequest, url, cached.ResponseUrl) ? (null, true) : (cached, false);
             }
 
-            var (read, policyBlocked) = await ReadAsync(url, cors, referrerPolicy, ImageRequest, ImageTypes.Accept, ct).ConfigureAwait(false);
+            var metadata = ImageRequest with { InitiatorType = initiatorType };
+            var (read, policyBlocked) = await ReadAsync(url, cors, referrerPolicy, metadata, ImageTypes.Accept, ct).ConfigureAwait(false);
             if (read is not { } body)
             {
                 StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
@@ -771,6 +797,16 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             Headers = headers,
             Body = null,
             Origin = _client.Origin,
+            Timing = _client.Timing with
+            {
+                InitiatorType = metadata.InitiatorType ?? metadata.Destination switch
+                {
+                    RequestDestination.Audio => "audio",
+                    RequestDestination.Video => "video",
+                    RequestDestination.Track => "track",
+                    _ => "img",
+                },
+            },
             Referrer = _client.Url is { IsHttp: true } or { IsHttps: true } ? _client.Url : null,
             ReferrerPolicy = referrerPolicy,
             EmbedderPolicy = _client.EmbedderPolicy,

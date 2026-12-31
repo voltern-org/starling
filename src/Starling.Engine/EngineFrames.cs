@@ -464,6 +464,7 @@ public sealed partial class StarlingEngine
                     Js.Hosting.DocumentReferrers.LivePolicyOf(document))
                 {
                     EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(document),
+                    Timing = Bindings.PerformanceBinding.ResourceTimingsFor(document, "css"),
                     ServiceWorker = Bindings.ServiceWorkerFetch.ForDocument(document),
                 };
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
@@ -596,7 +597,7 @@ public sealed partial class StarlingEngine
                     return null;
                 }
 
-                bool BlocksScripts() => !LinkResourceLoader.HasRelToken(element, "alternate")
+                bool BlocksScripts() => !HtmlLinkElements.HasRelationship(element, HtmlLinkElements.Relationships.Alternate)
                     && (element.GetAttribute("media") is not { Length: > 0 } query || ImageFetcher.LiveImages.MatchesMedia(query, Media()));
 
                 if (element.LocalName == "style")
@@ -607,7 +608,7 @@ public sealed partial class StarlingEngine
                         return null;
                     }
 
-                    var imports = _stylesheets.Imports.LoadAsync(inline.CascadeSheet, baseUrl, ct);
+                    var imports = _stylesheets.Imports.LoadAsync(inline.CascadeSheet, baseUrl, LinkResourceLoader.BlockingMedia(element), ct);
                     return new(imports, () => CssImportLoader.Attach(inline, imports.Result), BlocksScripts());
                 }
 

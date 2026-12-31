@@ -77,6 +77,8 @@ public static partial class GrammarGenerator
     // Grammars the snapshot lacks, or that Chrome and Firefox narrow.
     private static readonly Dictionary<string, string> Missing = new(StringComparer.Ordinal)
     {
+        ["text-transform"] = "none | [ capitalize | uppercase | lowercase ] || full-width || full-size-kana | math-auto",
+        ["text-group-align"] = "none | start | end | left | right | center",
         // CSS Text 4 §6.3 limits are non-negative in the current grammar.
         ["hyphenate-limit-chars"] = "[ auto | <integer [0,∞]> ]{1,3}",
         ["hyphenate-limit-lines"] = "no-limit | <integer [0,∞]>",

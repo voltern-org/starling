@@ -273,3 +273,46 @@ pub fn css_counter_descriptor(mut parts: [i32], descriptor: i32) -> i32 {
     }
     return n.to_i32()
 }
+
+// CSS Lists 3 §4.4.2. Each pair records one element's net increment
+// and whether it sets the counter. A set supplies a third integer,
+// terminates the scope scan and replaces that element's contribution.
+@export("starling_css_reversed_counter")
+pub fn css_reversed_counter(mut changes: [i32]) -> i32 {
+    if changes.len() < 2 || changes.len() > 2147483647 {
+        return 2
+    }
+    let num = 0i64
+    let last = 0i64
+    let i = 0u64
+    while i < changes.len() {
+        if i + 1 >= changes.len() {
+            return 2
+        }
+        let step = 0i64 - changes[i].to_i64()
+        if step != 0 {
+            last = step
+        }
+        let set = changes[i + 1]
+        if set == 1 {
+            if i + 2 >= changes.len() {
+                return 2
+            }
+            num += changes[i + 2].to_i64()
+            break
+        }
+        if set != 0 {
+            return 2
+        }
+        num += step
+        i += 2
+    }
+    num += last
+    if num < -2147483648i64 {
+        num = -2147483648i64
+    } else if num > 2147483647 {
+        num = 2147483647
+    }
+    changes[0] = num.to_i32()
+    return 1
+}

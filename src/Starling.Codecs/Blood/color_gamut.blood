@@ -3,7 +3,7 @@ namespace starling
 
 // CSS Color 4 §14.2.2. Reduce OkLCh chroma while keeping lightness and
 // hue. Interpolate the Oklab a,b vector to avoid trigonometric round trips.
-fn color_gamut(mut channels: [f64]) -> i32 {
+fn color_gamut(mut channels: [f64], p3: bool) -> i32 {
     if channels.len() != 3 {
         return 0
     }
@@ -39,7 +39,8 @@ fn color_gamut(mut channels: [f64]) -> i32 {
         let ratio = if initial { 1.0 } else { sample / chroma }
         let ax = a * ratio
         let bx = b * ratio
-        let rgb = gamut_linear_srgb(light, ax, bx)
+        let srgb = gamut_linear_srgb(light, ax, bx)
+        let rgb = if p3 { canvas_srgb_to_p3(srgb.0, srgb.1, srgb.2) } else { srgb }
         let in_range = gamut_unit(rgb.0) && gamut_unit(rgb.1) && gamut_unit(rgb.2)
         if !initial && inside && in_range {
             minimum = sample
@@ -50,7 +51,8 @@ fn color_gamut(mut channels: [f64]) -> i32 {
             if in_range {
                 break
             }
-            let clipped = gamut_oklab(red, green, blue)
+            let bounded = if p3 { canvas_p3_to_srgb(red, green, blue) } else { (red, green, blue) }
+            let clipped = gamut_oklab(bounded.0, bounded.1, bounded.2)
             let dl = clipped.0 - light
             let da = clipped.1 - ax
             let db = clipped.2 - bx

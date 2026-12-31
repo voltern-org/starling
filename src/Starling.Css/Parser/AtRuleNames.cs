@@ -9,7 +9,7 @@ internal static class AtRuleNames
     [
         "media", "supports", "container", "layer", "scope", "starting-style",
         "keyframes", "-webkit-keyframes", "font-face", "font-feature-values", "font-palette-values", "property", "counter-style",
-        "view-transition", "page",
+        "view-transition", "page", "function",
     ], StringComparer.OrdinalIgnoreCase);
 
     private static readonly FrozenSet<string> OtherRules = FrozenSet.ToFrozenSet(

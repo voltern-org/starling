@@ -32,7 +32,7 @@ internal sealed class ScriptFetcher : IDisposable
     private readonly ConcurrentDictionary<FetchKey, (ScriptSource Source, StarlingUrl ResponseUrl)> _byUrl = new();
     // A second request for a URL joins the fetch in flight, so the server
     // sees one request. Lazy: GetOrAdd can build a value it then discards.
-    private readonly ConcurrentDictionary<FetchKey, Lazy<Task<(ScriptSource? Source, bool PolicyBlocked)>>> _inFlight = new();
+    private readonly ConcurrentDictionary<FetchKey, SubresourceFetch.Pending<ScriptSource>> _inFlight = new();
     private readonly List<ParserScript> _scripts = new();
     private readonly HashSet<Element> _preparedElements = new(ReferenceEqualityComparer.Instance);
     private StarlingHttpClient? _sharedHttp;
@@ -85,7 +85,7 @@ internal sealed class ScriptFetcher : IDisposable
     /// <summary>The prepared scripts in document order.</summary>
     public IReadOnlyList<ParserScript> Scripts => _scripts;
 
-    internal Dictionary<Element, Task<ScriptSource?>>? ParserModules { get; set; }
+    internal Dictionary<Element, Task<ScriptSource?>>? ParserPreloads { get; set; }
 
     /// <summary>The document the scripts are fetched for.</summary>
     public FetchClient Client => _client;
@@ -117,6 +117,10 @@ internal sealed class ScriptFetcher : IDisposable
             if (node is Element { LocalName: "script" } script)
             {
                 PrepareScript(script, ct);
+            }
+            else if (node is Element { LocalName: "link" } link)
+            {
+                LinkResourceLoader.StartParserPreload(link, this, ct);
             }
         }
     }
@@ -342,7 +346,10 @@ internal sealed class ScriptFetcher : IDisposable
 
     // HTML "prepare the script element": the parser's request carries the element's nonce and parser metadata.
     private static RequestMetadata ParserInserted(Element script) =>
-        new(RequestDestination.Script, ReflectedAttributes.GetNonce(script), ParserMetadata.ParserInserted);
+        new(RequestDestination.Script, ReflectedAttributes.GetNonce(script), ParserMetadata.ParserInserted)
+        {
+            RenderBlocking = HtmlLinkElements.BlocksRendering(script, parserScript: true),
+        };
 
     private CspList CspFor(Element script) => DocumentCsp.ForElement(script) ?? _client.Csp;
 
@@ -371,6 +378,7 @@ internal sealed class ScriptFetcher : IDisposable
         var client = _client with
         {
             Csp = csp,
+            Timing = _client.Timing with { InitiatorType = "script" },
             LocalFiles = localFiles,
             ReferrerPolicy = referrerPolicy == _client.ReferrerPolicy.Value ? _client.ReferrerPolicy : new LiveReferrerPolicy(referrerPolicy),
         };
@@ -387,11 +395,11 @@ internal sealed class ScriptFetcher : IDisposable
                 return SubresourceFetch.BlockedForCachedResponse(_client with { Csp = csp }, metadata, url, cached.ResponseUrl) ? null : cached.Source;
             }
 
-            var started = new Lazy<Task<(ScriptSource? Source, bool PolicyBlocked)>>(() => FetchOnceAsync(url, key, cors, metadata, client, ct));
+            var started = new SubresourceFetch.Pending<ScriptSource>(client, owner => FetchOnceAsync(url, key, cors, metadata, owner, ct));
             var fetch = _inFlight.GetOrAdd(key, started);
             try
             {
-                var (source, policyBlocked) = await fetch.Value.WaitAsync(ct).ConfigureAwait(false);
+                var (source, policyBlocked) = await fetch.JoinAsync(metadata.RenderBlocking, ct).ConfigureAwait(false);
                 if (ReferenceEquals(fetch, started))
                 {
                     return source;

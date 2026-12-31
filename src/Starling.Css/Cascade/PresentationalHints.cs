@@ -38,9 +38,11 @@ internal static class PresentationalHints
     /// <paramref name="Map"/> makes of its value, or none when it gives null.</summary>
     private sealed record Hint(string Attribute, FrozenSet<string> Elements, Source From, Func<string, string?> Map)
     {
-        /// <summary>A second attribute the row also needs. Its value reaches
-        /// <see cref="Map"/> after the first and a <see cref="PairSeparator"/>.</summary>
+        /// <summary>A second attribute on which the hint depends.</summary>
         public string? Partner { get; init; }
+
+        /// <summary>Read a conditional hint when an attribute can be omitted.</summary>
+        public Func<Element, string?>? ReadValue { get; init; }
     }
 
     // An attribute value that holds the separator fails the dimension rules,
@@ -93,6 +95,21 @@ internal static class PresentationalHints
             _ => null,
         }),
         Row("nowrap", s_cells, Source.Element, _ => "white-space: nowrap"),
+
+        // §15.3.7 lists. A reversed list without a valid start has an automatic reset.
+        Row("start", ["ol"], Source.Element, value => HtmlListPresentation.Reset(value, reversed: false)) with
+        {
+            ReadValue = list => list.HasAttribute("reversed") ? null : list.GetAttribute("start"),
+        },
+        Row("reversed", ["ol"], Source.Element, value => HtmlListPresentation.Reset(value, reversed: true)) with
+        {
+            Partner = "start",
+            ReadValue = list => list.HasAttribute("reversed") ? list.GetAttribute("start") ?? string.Empty : null,
+        },
+        Row("value", ["li"], Source.Element, HtmlListPresentation.Set),
+        Row("type", ["ol"], Source.Element, value => HtmlListPresentation.Type(HtmlListPresentation.Kind.Ordered, value)),
+        Row("type", ["ul"], Source.Element, value => HtmlListPresentation.Type(HtmlListPresentation.Kind.Unordered, value)),
+        Row("type", ["li"], Source.Element, value => HtmlListPresentation.Type(HtmlListPresentation.Kind.Item, value)),
 
         // §15.3.8 tables, §15.4.3 embedded content.
         Row("width", ["table", "col", "td", "th"], Source.Element, value => Dimension(value, allowZero: false) is { } width ? $"width: {width}" : null),
@@ -216,6 +233,10 @@ internal static class PresentationalHints
 
     private static string? ValueOf(Hint hint, Element? source)
     {
+        if (source is not null && hint.ReadValue is { } read)
+        {
+            return read(source);
+        }
         if (source?.GetAttribute(hint.Attribute) is not { } value)
         {
             return null;

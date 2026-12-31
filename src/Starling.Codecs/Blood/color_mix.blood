@@ -19,8 +19,8 @@ pub fn color_mix(mut values: [f64], operation: i32) -> i32 {
     if operation >= 30 && operation <= 38 {
         return color_relative(mut values, operation)
     }
-    if operation == 20 {
-        return color_gamut(mut values)
+    if operation == 20 || operation == 21 {
+        return color_gamut(mut values, operation == 21)
     }
     if operation >= 10 && operation <= 14 {
         return color_mix_rgb(mut values, operation)

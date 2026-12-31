@@ -413,7 +413,7 @@ public sealed class MediaQueryParser
 
     private MediaFeatureValue ParseFeatureValue()
     {
-        if (_kind == FeatureKind.Size && Current is CssFunction function)
+        if (_kind == FeatureKind.Size && Current is CssFunction function && !CssRandom.Contains(function))
         {
             _position++;
             CssComponentValue[] tokens = [function];

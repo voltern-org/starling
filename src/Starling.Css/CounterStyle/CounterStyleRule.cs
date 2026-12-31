@@ -1,3 +1,5 @@
+using Starling.Css.Values;
+
 namespace Starling.Css.CounterStyle;
 
 /// <summary>
@@ -69,6 +71,16 @@ public sealed record CounterStyleRule
     /// <summary>The <c>additive-symbols</c> list, sorted descending by weight
     /// (§3.1.4).</summary>
     public IReadOnlyList<AdditiveSymbol> AdditiveSymbols { get; init; } = [];
+
+    // The public string descriptors keep their text representation.
+    // A literal U+FFFC is text unless the corresponding slot has an image.
+    internal IReadOnlyDictionary<(string Descriptor, int Index), CssValue>? Images { get; init; }
+
+    /// <summary>The image sources in the effective descriptors of this rule.</summary>
+    public IEnumerable<CssValue> ImageSymbols => Images?.Values ?? [];
+
+    internal CssValue? Image(string descriptor, int index = 0)
+        => Images?.GetValueOrDefault((descriptor, index));
 
     /// <summary>The <c>negative</c> descriptor prefix (§3.2). Defaults to the
     /// hyphen-minus "-".</summary>

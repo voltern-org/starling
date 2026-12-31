@@ -264,7 +264,7 @@ internal sealed partial class InlineLayout
         var last = fragments.Count - 1;
         var (previous, index) = fragments[last];
         var fragment = previous.Fragments[index];
-        if (fragment.Y != y || Math.Abs(fragment.X + fragment.Width - x) > 0.0001)
+        if (fragment.Form == VerticalForm.Combined || fragment.Y != y || Math.Abs(fragment.X + fragment.Width - x) > 0.0001)
         {
             return 0;
         }

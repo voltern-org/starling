@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// Infra §4.6. U+000C is ASCII whitespace; U+000B is not.
+// Retain every other UTF-16 code unit, including unpaired surrogates.
+@export("starling_html_collapsed_text")
+pub fn html_collapsed_text(input: [u16], mut output: [u16]) -> i32 {
+    if input.len() >= 2147483647 || output.len() < input.len() {
+        return 0
+    }
+    let written = 0u64
+    let separating = false
+    for i in 0u64..input.len() {
+        let c = input[i]
+        if c == 9 || c == 10 || c == 12 || c == 13 || c == 32 {
+            separating = written != 0
+        } else {
+            if separating {
+                output[written] = 32
+                written += 1
+                separating = false
+            }
+            output[written] = c
+            written += 1
+        }
+    }
+    written.to_i32() + 1
+}

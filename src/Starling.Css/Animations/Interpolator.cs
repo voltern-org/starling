@@ -111,6 +111,12 @@ public static partial class Interpolator
             return CombineBorderImage(property, from, to, progress) ?? Discrete(from, to, progress);
         }
 
+        if (CssOpacity.AppliesTo(property))
+        {
+            from = CssOpacity.Number(from);
+            to = CssOpacity.Number(to);
+        }
+
         if (ReferenceEquals(from, to))
         {
             return from;
@@ -249,6 +255,7 @@ public static partial class Interpolator
         var combined = property switch
         {
             PropertyId.Transform => TransformInterpolation.AddTransform(underlying, value),
+            _ when CssOpacity.AppliesTo(property) => Sum(CssOpacity.Number(underlying), CssOpacity.Number(value)),
             PropertyId.BoxShadow => AddBoxShadows(underlying, value),
             _ when IsDimensionPair(property) => CombineDimensions(underlying, value, null, pair: true, signed: property == PropertyId.TextDecorationInset),
             _ when IsBorderImageDimension(property) => CombineBorderImage(property, underlying, value, null),
@@ -281,6 +288,7 @@ public static partial class Interpolator
         var combined = property switch
         {
             PropertyId.Transform => TransformInterpolation.AccumulateTransform(underlying, value),
+            _ when CssOpacity.AppliesTo(property) => Sum(CssOpacity.Number(underlying), CssOpacity.Number(value)),
             PropertyId.BoxShadow => CombineBoxShadows(underlying, value, null),
             _ when IsDimensionPair(property) => CombineDimensions(underlying, value, null, pair: true, signed: property == PropertyId.TextDecorationInset),
             _ when IsBorderImageDimension(property) => CombineBorderImage(property, underlying, value, null),
@@ -442,8 +450,7 @@ public static partial class Interpolator
             PropertyId.FlexGrow or PropertyId.FlexShrink or PropertyId.TabSize or PropertyId.LineHeight
                 or PropertyId.StrokeWidth => Blend(from, to, progress, 0, double.PositiveInfinity),
             PropertyId.StrokeMiterlimit => Blend(from, to, progress, 1, double.PositiveInfinity),
-            PropertyId.Opacity or PropertyId.FillOpacity or PropertyId.StrokeOpacity or PropertyId.StopOpacity
-                or PropertyId.FloodOpacity or PropertyId.ShapeImageThreshold => Blend(from, to, progress, 0, 1),
+            _ when CssOpacity.AppliesTo(property) => Blend(from, to, progress, 0, 1),
             PropertyId.FontWeight => Blend(from, to, progress, 1, 1000),
             _ => Lerp(from, to, progress),
         };
@@ -631,7 +638,10 @@ public static partial class Interpolator
     {
         var from = a.Edge == BackgroundEdge.Start ? a.Offset : a.Offset.FromOppositeEdge();
         var to = b.Edge == BackgroundEdge.Start ? b.Offset : b.Offset.FromOppositeEdge();
-        return new BackgroundPositionAxis(BackgroundEdge.Start, LerpLengthPercentage(from, to, p));
+        return new BackgroundPositionAxis(BackgroundEdge.Start, LerpLengthPercentage(from, to, p))
+        {
+            Calculation = a.Calculation is not null || b.Calculation is not null ? CombinePositionCalculation(a, b, p) : null,
+        };
     }
 
     private static LinearLengthPercentage LerpLengthPercentage(LinearLengthPercentage a, LinearLengthPercentage b, double p)

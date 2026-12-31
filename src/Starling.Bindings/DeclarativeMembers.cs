@@ -280,10 +280,10 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
         Define(name, e => JsValue.String(ReflectedAttributes.GetAutocomplete(e)), (e, v) => Write(e, attr, ToDomString(v)));
 
     public void OptionLabel(string name, string attr) =>
-        Define(name, e => JsValue.String(e.GetAttribute(attr) ?? HtmlFormControls.OptionText(e)), (e, v) => Write(e, attr, ToDomString(v)));
+        Define(name, e => JsValue.String(e.GetAttributeNS(null, attr) ?? HtmlFormControls.OptionText(e)), (e, v) => Write(e, attr, ToDomString(v)));
 
     public void OptionValue(string name, string attr) =>
-        Define(name, e => JsValue.String(e.GetAttribute(attr) ?? HtmlFormControls.OptionText(e)), (e, v) => Write(e, attr, ToDomString(v)));
+        Define(name, e => JsValue.String(e.GetAttributeNS(null, attr) ?? HtmlFormControls.OptionText(e)), (e, v) => Write(e, attr, ToDomString(v)));
 
     // HTML §3.2.7: script reads and writes the [[CryptographicNonce]] slot. The
     // content attribute does not change.

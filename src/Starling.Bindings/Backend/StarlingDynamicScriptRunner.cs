@@ -788,7 +788,10 @@ internal sealed class StarlingDynamicScriptRunner
 
     // HTML "prepare the script element": a script-inserted element's request carries its nonce.
     private static Net.Csp.RequestMetadata Metadata(Element script) =>
-        new(Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.NotParserInserted);
+        new(Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.NotParserInserted)
+        {
+            RenderBlocking = HtmlLinkElements.BlocksRendering(script),
+        };
 
     private Net.Csp.CspList CspFor(Element script) => DocumentCsp.ForElement(script) ?? _documentCsp();
 

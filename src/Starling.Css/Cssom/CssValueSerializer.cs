@@ -64,14 +64,19 @@ public static class CssValueSerializer
             }
         }
 
-        if (canonical is null
-            || !Properties.PropertyRegistry.TryGetPropertyId(property, out var id)
-            || !Properties.PropertyRegistry.IsColorProperty(id))
+        if (canonical is null || !Properties.PropertyRegistry.TryGetPropertyId(property, out var id))
         {
             return canonical;
         }
 
-        return SpecifiedColor(value) ?? canonical;
+        // CSS Color 4 §17. Only literal percentages turn into numbers.
+        if (Values.CssOpacity.AppliesTo(id) && canonical.EndsWith('%')
+            && double.TryParse(canonical.AsSpan(0, canonical.Length - 1), NumberStyles.Float, CultureInfo.InvariantCulture, out var percent))
+        {
+            return SerializeNumber(percent / 100);
+        }
+
+        return Properties.PropertyRegistry.IsColorProperty(id) ? SpecifiedColor(value) ?? canonical : canonical;
     }
 
     internal static string TransitionName(Values.CssKeyword name) => name.Name is "none" or "auto" or "match-element"
@@ -198,7 +203,7 @@ public static class CssValueSerializer
         var sb = new StringBuilder(Math.Min(value.Length, 4096));
         var any = false;
         var pendingWhitespace = false;
-        var identifier = false;
+        var preserveSource = false;
         var depth = 0;
 
         while (true)
@@ -207,7 +212,12 @@ public static class CssValueSerializer
             switch (t.Type)
             {
                 case CssTokenType.Function or CssTokenType.LeftParen or CssTokenType.LeftSquare or CssTokenType.LeftBrace:
-                    identifier |= t.Type == CssTokenType.Function && t.Value.Equals("ident", StringComparison.OrdinalIgnoreCase);
+                    preserveSource |= t.Type == CssTokenType.Function &&
+                        (t.Value.Equals("ident", StringComparison.OrdinalIgnoreCase)
+                         || t.Value.Equals("if", StringComparison.OrdinalIgnoreCase)
+                         || t.Value.Equals("inherit", StringComparison.OrdinalIgnoreCase)
+                         || t.Value.Equals("random-item", StringComparison.OrdinalIgnoreCase)
+                         || t.Value.StartsWith("--", StringComparison.Ordinal));
                     depth++;
                     break;
                 case CssTokenType.RightParen or CssTokenType.RightSquare or CssTokenType.RightBrace when depth > 0:
@@ -223,9 +233,9 @@ public static class CssValueSerializer
                         return null;
                     }
 
-                    // CSS Values 5 §8.8 preserves the <declaration-value>
+                    // CSS Values 5 §8.8 and §9.2 preserve the <declaration-value>
                     // until computed-value time, including its whitespace.
-                    if (identifier && depth == 0)
+                    if (preserveSource && depth == 0)
                     {
                         return value.Trim();
                     }

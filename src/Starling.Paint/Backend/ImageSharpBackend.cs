@@ -1072,7 +1072,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
             return;
         }
 
-        var brush = new BackgroundLayerBrush(item.Image, item.Tiling, BackgroundTiles, Caches.Partition, _resampler);
+        var brush = new BackgroundLayerBrush(item.Image, item.Tiling, BackgroundTiles, Caches.Partition, _resampler, area);
         var path = item.Radii.IsZero ? ToRectPath(area) : BuildRoundedRectPath(area, item.Radii);
         FillTiled(canvas, brush, area, path, current, scale, target, pendingImageSources);
     }

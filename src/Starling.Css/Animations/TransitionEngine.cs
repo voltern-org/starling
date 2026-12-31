@@ -62,6 +62,14 @@ public sealed class TransitionEngine
         public CssTransition Transition { get; } = transition;
         public CssValue ReversingAdjustedStart { get; } = reversingAdjustedStart;
         public double ShorteningFactor { get; } = shorteningFactor;
+        public ShadowRoot? FromScope { get; init; }
+        public ShadowRoot? ToScope { get; init; }
+        public ShadowRoot? ReversingScope { get; init; }
+
+        // A tree-scoped name is discrete. Its reference changes at
+        // the same eased progress as the selected endpoint.
+        public ShadowRoot? CurrentScope => ReferenceEquals(FromScope, ToScope)
+            || Transition.Effect?.ComputedTiming.Progress is not >= 0.5 ? FromScope : ToScope;
 
         // True once transitionstart was queued (the playback head entered
         // the active phase).
@@ -96,6 +104,9 @@ public sealed class TransitionEngine
     public CssTransition? GetTransition(Element element, AnimatedProperty property)
         => _active.TryGetValue((element, property), out var entry) ? entry.Transition : null;
 
+    internal ShadowRoot? CurrentScope(Element element, AnimatedProperty property)
+        => _active.TryGetValue((element, property), out var entry) ? entry.CurrentScope : null;
+
     /// <summary>
     /// Reports that <paramref name="property"/> changed from
     /// <paramref name="previousValue"/>, its value in the before-change style,
@@ -120,9 +131,11 @@ public sealed class TransitionEngine
         CssValue previousValue,
         CssValue newValue,
         Func<PropertyId, CssValue?> readProperty,
-        Func<CssValue, CssValue?>? resolve)
+        Func<CssValue, CssValue?>? resolve,
+        ShadowRoot? fromScope = null,
+        ShadowRoot? toScope = null)
     {
-        if (CssValueEquality.DeepEquals(previousValue, newValue))
+        if (ReferenceEquals(fromScope, toScope) && CssValueEquality.DeepEquals(previousValue, newValue))
         {
             return;
         }
@@ -130,6 +143,10 @@ public sealed class TransitionEngine
         var key = (element, property);
         _active.TryGetValue(key, out var prior);
         var fromValue = prior is null ? previousValue : Sample(prior.Transition, resolve) ?? previousValue;
+        if (prior is not null)
+        {
+            fromScope = prior.CurrentScope;
+        }
 
         if (!TryReadLayer(property, readProperty, out var layer)
             || (!layer.AllowDiscrete && !Interpolator.CanInterpolate(property,
@@ -145,18 +162,19 @@ public sealed class TransitionEngine
         }
 
         var reversingAdjustedStart = fromValue;
+        var reversingScope = fromScope;
         var shorteningFactor = 1.0;
         if (prior is not null)
         {
             // The live host re-runs the cascade every animation frame, so the
             // same target arrives repeatedly. Restarting would reset the start
             // time and the transition would never settle.
-            if (CssValueEquality.DeepEquals(prior.Transition.To, newValue))
+            if (ReferenceEquals(prior.ToScope, toScope) && CssValueEquality.DeepEquals(prior.Transition.To, newValue))
             {
                 return;
             }
 
-            if (CssValueEquality.DeepEquals(fromValue, newValue))
+            if (ReferenceEquals(fromScope, toScope) && CssValueEquality.DeepEquals(fromValue, newValue))
             {
                 Cancel(key, prior);
                 return;
@@ -164,10 +182,11 @@ public sealed class TransitionEngine
 
             // CSS Transitions 1 §3 measures successive reversals against the
             // full distance, not just the last shortened segment.
-            if (CssValueEquality.DeepEquals(prior.ReversingAdjustedStart, newValue)
+            if (ReferenceEquals(prior.ReversingScope, toScope) && CssValueEquality.DeepEquals(prior.ReversingAdjustedStart, newValue)
                 && prior.Transition.Effect?.ComputedTiming.Progress is { } progress)
             {
                 reversingAdjustedStart = prior.Transition.To;
+                reversingScope = prior.ToScope;
                 shorteningFactor = Math.Min(1, Math.Abs(progress * prior.ShorteningFactor + (1 - prior.ShorteningFactor)));
             }
 
@@ -177,7 +196,12 @@ public sealed class TransitionEngine
         var delay = layer.DelayMs < 0 ? layer.DelayMs * shorteningFactor : layer.DelayMs;
         var transition = new CssTransition(
             Document, element, property, fromValue, newValue, layer.DurationMs * shorteningFactor, delay, layer.TimingFunction);
-        var created = new Entry(transition, reversingAdjustedStart, shorteningFactor);
+        var created = new Entry(transition, reversingAdjustedStart, shorteningFactor)
+        {
+            FromScope = fromScope,
+            ToScope = toScope,
+            ReversingScope = reversingScope,
+        };
         Add(key, created);
         // transitionrun fires when the transition is created — the start of
         // its delay phase (CSS Transitions 2 §events). transitionstart waits
