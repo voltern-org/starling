@@ -26,11 +26,9 @@ namespace Starling.Layout.Scroll;
 ///   unreachable in a left-to-right, top-to-bottom box and must not widen the scrolling area (CSSOM View
 ///   scrolling-area definition).</item>
 /// </list>
-/// <para>Block-end padding joins the scrollable overflow once content
-/// overflows past the content box's block end (Chromium and Firefox:
-/// <c>padding:10px</c> plus a 300px child in a 100px-tall scroller gives
-/// <c>scrollHeight</c> 320). The inline axis stays content-only, matching
-/// Chromium's block-container behavior.</para>
+/// <para>End padding goes around in-flow and floated content, including
+/// its end margins. A positioned box or a deeper descendant can extend
+/// the scrolling area farther with its own border edge.</para>
 /// <para>A <c>position: fixed</c> descendant anchored to the viewport contributes
 /// to no scrolling area. An out-of-flow descendant counts only in the
 /// scrolling areas of the boxes on its containing-block chain: its parents
@@ -310,15 +308,15 @@ internal static class ScrollOverflowMeasurer
             // An escapee whose containing block is outside the scroller is
             // not part of its scrolling area. SubtreeExtent passes it up.
             AddChild(box, child, cdx, cdy, cacheableInterior, trustCaches, transforms, ref right, ref bottom, ref outside);
-        }
 
-        // Block-end padding joins the scrollable overflow once content
-        // overflows past the content box's block end (Chromium: padding:10px
-        // + a 300px child in a 100px-tall scroller => scrollHeight 320). The
-        // inline axis stays content-only, matching Chromium block containers.
-        if (bottom > portH - box.Padding.Bottom)
-        {
-            bottom += box.Padding.Bottom;
+            // CSS Overflow 3 §2.2. Include enough padding for end alignment,
+            // without adding it a second time to descendant overflow.
+            if (child is not TextBox && !Block.BlockLayout.IsOutOfFlow(child.Style))
+            {
+                var end = BottomMargin(child);
+                right = Math.Max(right, child.Frame.Right + child.Margin.Right + box.Padding.Horizontal);
+                bottom = Math.Max(bottom, child.Frame.Bottom + end + box.Padding.Vertical);
+            }
         }
 
         // CSS Overflow 3 §2.2: the scrollable overflow rectangle always
@@ -344,7 +342,7 @@ internal static class ScrollOverflowMeasurer
     /// The axes whose start side is the right or bottom edge. Flex reversal
     /// acts on the logical axes before they map to physical scroll offsets.
     /// </summary>
-    private static (bool X, bool Y) ReversedAxes(Box.Box box)
+    internal static (bool X, bool Y) ReversedAxes(Box.Box box)
     {
         if (box.Style is not { } style)
         {
@@ -386,9 +384,30 @@ internal static class ScrollOverflowMeasurer
             var (l, t) = ChildStart(child, transforms);
             left = Math.Min(left, box.Padding.Left + child.Frame.X + l);
             top = Math.Min(top, box.Padding.Top + child.Frame.Y + t);
+            if (child is not TextBox && !Block.BlockLayout.IsOutOfFlow(child.Style))
+            {
+                left = Math.Min(left, child.Frame.X - LeftMargin(box, child));
+                top = Math.Min(top, child.Frame.Y - child.Margin.Top);
+            }
         }
 
         return (left, top);
+    }
+
+    internal static double BottomMargin(Box.Box child)
+        => child.CollapsedMarginBottom == default ? child.Margin.Bottom : child.CollapsedMarginBottom.Collapsed;
+
+    internal static double LeftMargin(Box.Box box, Box.Box child)
+    {
+        var margin = child.Margin.Left;
+        if (margin < 0 && box.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" })
+        {
+            // Over-constrained RTL blocks absorb inline overflow in
+            // their used left margin. Count the declared margin here.
+            var basis = box.Frame.Width - box.Border.Horizontal - box.Padding.Horizontal;
+            margin = Block.BlockLayout.ResolveLength(child.Style, PropertyId.MarginLeft, basis) ?? 0;
+        }
+        return margin;
     }
 
     // The smallest left and top of a subtree relative to its frame origin,

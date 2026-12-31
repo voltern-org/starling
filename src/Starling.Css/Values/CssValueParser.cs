@@ -5,6 +5,30 @@ namespace Starling.Css.Values;
 
 public static class CssValueParser
 {
+    // CSS Properties and Values §2.3. This is also the limit for colors
+    // that are parsed without an element to supply a style context.
+    internal static bool IsComputationallyIndependent(IReadOnlyList<CssComponentValue> values)
+    {
+        foreach (var value in values)
+        {
+            switch (value)
+            {
+                case CssTokenValue { Token: { Type: CssTokenType.Dimension } token }
+                    when CssLengthUnitExtensions.TryParse(token.Unit, out var unit) && !unit.IsAbsolute():
+                    return false;
+                case CssFunction function when IsSubstitutionFunction(function.Name) || TreeCounting.IsTreeCounting(function.Name)
+                    || function.Name.Equals("random", StringComparison.OrdinalIgnoreCase):
+                    return false;
+                case CssFunction function when !IsComputationallyIndependent(function.Values):
+                    return false;
+                case CssSimpleBlock block when !IsComputationallyIndependent(block.Values):
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
     public static CssValue Parse(IReadOnlyList<CssComponentValue> values)
     {
         ArgumentNullException.ThrowIfNull(values);

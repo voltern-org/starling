@@ -198,8 +198,7 @@ internal sealed class WindowNamedProperties : JsObject
     }
 
     private static bool IsChildNavigableNamed(Element element, string name) =>
-        element.LocalName is "iframe" or "frame"
-        && element.GetAttribute("name") == name
+        element.GetAttribute("name") == name
         && IFrameBinding.IsFrameElement(element);
 
     private static bool IsNamedObject(Element element, string name) =>

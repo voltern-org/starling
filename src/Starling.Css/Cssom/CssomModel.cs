@@ -23,6 +23,9 @@ internal enum DeclarationContext
     /// <summary>The descriptors of <c>@font-face</c>.</summary>
     FontFace,
 
+    /// <summary>The accepted positioning properties of <c>@position-try</c>.</summary>
+    PositionTry,
+
     /// <summary>Local variables and the result of <c>@function</c>.</summary>
     Function,
 
@@ -167,6 +170,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         return _context switch
         {
             DeclarationContext.Style => IsValidProperty(declaration),
+            DeclarationContext.PositionTry => !declaration.Important && CssomPositionTryDescriptors.Allows(name) && IsValidProperty(declaration),
             DeclarationContext.Function => !declaration.Important && (name == "result" || IsCustom(declaration.Name))
                 && CssAttrArgument.ValidReferences(declaration.Value),
             DeclarationContext.Keyframe => !IsIgnoredInKeyframe(name) && IsValidProperty(declaration),
@@ -353,6 +357,18 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         {
             text = CssValueSerializer.ContainerName(names);
         }
+        if (name is "position-area" or "anchor-name" or "anchor-scope" or "position-anchor"
+            && !PropertyRegistry.IsCssWideKeyword(text)
+            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } anchorValue and not CssPendingSubstitution)
+        {
+            text = name == "position-area" ? CssAnchorArea.Serialize(anchorValue, computed: false) : CssValueSerializer.AnchorName(anchorValue);
+        }
+        if (name is "position-try-fallbacks" or "position-try-order" or "position-visibility"
+            && !PropertyRegistry.IsCssWideKeyword(text)
+            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } option and not CssPendingSubstitution)
+        {
+            text = name == "position-try-fallbacks" ? CssPositionOption.Serialize(option, computed: false) : Cascade.ComputedStyle.ToCssText(option);
+        }
         if (name == "grid-template-areas" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssGridAreas areas)
         {
             text = areas.ToString();
@@ -459,6 +475,8 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
                     PropertyId.TextDecorationColor or PropertyId.TextEmphasisColor when colorName is not null => colorName,
                     PropertyId.FontFamily when value is not CssPendingSubstitution => FontFamilyValueParser.Serialize(value),
                     PropertyId.ContainerName when value is not CssPendingSubstitution => CssValueSerializer.ContainerName(value),
+                    PropertyId.PositionTryFallbacks when value is not CssPendingSubstitution => CssPositionOption.Serialize(value, computed: false),
+                    PropertyId.PositionTryOrder when value is CssKeyword order => order.Name,
                     PropertyId.ListStyleType when value is not CssPendingSubstitution => CounterValues.Serialize(value),
                     PropertyId.ListStyleImage when value is CssFunctionValue => CounterValues.SpecifiedImage(declaration.Value, value),
                     _ when AnimationText.Handles(id) && value is not CssPendingSubstitution => AnimationText.Serialize(id, value),
@@ -496,6 +514,11 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         if (name == "text-spacing" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
         {
             text = ShorthandSerializer.TextSpacing(longhands[0].Text, longhands[1].Text);
+        }
+        if (name == "position-try" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text)
+            && longhands[0].Value is not CssPendingSubstitution)
+        {
+            text = ShorthandSerializer.PositionTry(longhands[0].Text, longhands[1].Text);
         }
         if (name == "text-wrap" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
         {

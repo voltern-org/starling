@@ -13,17 +13,78 @@ public enum CustomElementState : byte
     Custom,
 }
 
-// The parser's customelementregistry attribute keeps a null registry even
-// when importing into a document with a global registry.
-internal enum CustomElementRegistryMode : byte { Global, Null, KeepNull }
+// Resolve the common global registry lazily. HTML parsing can precede the
+// window's installation. A scoped registry instead stays with its node.
+internal readonly record struct CustomElementRegistryMode
+{
+    private static readonly object NoRegistry = new();
+    private static readonly object PreserveNull = new();
+    private readonly object? _value;
+
+    private CustomElementRegistryMode(object value) => _value = value;
+
+    public static CustomElementRegistryMode Global => default;
+    public static CustomElementRegistryMode Null => new(NoRegistry);
+    public static CustomElementRegistryMode KeepNull => new(PreserveNull);
+
+    public ICustomElementHost? Scoped => _value as ICustomElementHost;
+
+    public static CustomElementRegistryMode For(ICustomElementHost? host) =>
+        host is { IsScoped: true } ? new(host) : Global;
+
+    public ICustomElementHost? Resolve(Document? document) =>
+        _value is null && document?.CustomElementHost is { IsScoped: false } global ? global : Scoped;
+
+    public CustomElementRegistryMode ForClone(Document? source, CustomElementRegistryMode? fallback = null)
+    {
+        if (this == KeepNull || Scoped is not null)
+        {
+            return this;
+        }
+
+        return Resolve(source) is null ? fallback ?? Null : Global;
+    }
+}
 
 internal static class CustomElementRegistries
 {
-    internal static CustomElementRegistryMode Inherited(Node? parent) => parent is
-        Element { RegistryMode: not CustomElementRegistryMode.Global }
-        or ShadowRoot { RegistryMode: not CustomElementRegistryMode.Global }
-            ? CustomElementRegistryMode.Null
-            : CustomElementRegistryMode.Global;
+    internal static CustomElementRegistryMode Inherited(Node? parent)
+    {
+        var mode = parent switch
+        {
+            Element element => element.RegistryMode,
+            ShadowRoot shadow => shadow.RegistryMode,
+            Document document => CustomElementRegistryMode.For(document.CustomElementHost),
+            _ => CustomElementRegistryMode.Global,
+        };
+        return mode == CustomElementRegistryMode.KeepNull ? CustomElementRegistryMode.Null : mode;
+    }
+
+    internal static ICustomElementHost? Of(Node node) => Inherited(node).Resolve(node.OwnerDocument ?? node as Document);
+
+    internal static CustomElementRegistryMode ForParser(Node parent) =>
+        parent is HtmlTemplateElement or HtmlTemplateElement.TemplateContents
+            ? CustomElementRegistryMode.Null : Inherited(parent);
+
+    // Fragment parsing creates elements with the synchronous flag unset. The
+    // DOM operation that requested the fragment invokes these reactions even
+    // when the insertion target itself is disconnected.
+    internal static void QueueFragmentUpgrades(DocumentFragment fragment)
+    {
+        if (fragment.OwnerDocument?.CustomElementReactionHost is not { HasDefinitions: true } host)
+        {
+            return;
+        }
+
+        using var scope = new CustomElementReactionScope(host);
+        foreach (var node in fragment.ShadowIncludingDescendants())
+        {
+            if (node is Element { CustomElementState: CustomElementState.Undefined } element)
+            {
+                host.Created(element);
+            }
+        }
+    }
 }
 
 /// <summary>
@@ -38,6 +99,12 @@ internal static class CustomElementRegistries
 /// </remarks>
 internal interface ICustomElementHost
 {
+    bool IsScoped { get; }
+
+    void Associate(Document document);
+
+    bool NeedsConnectionSteps { get; }
+
     /// <summary>False until the first definition. Without one no element is
     /// custom or upgradable, so the tree walks are skipped.</summary>
     bool HasDefinitions { get; }
@@ -59,9 +126,9 @@ internal interface ICustomElementHost
 
     void AttributeChanged(Element element, AttrNode attribute, string? oldValue, string? newValue);
 
-    /// <summary>A clone was created without running its constructor; queue its
+    /// <summary>An element was created without running its constructor. Queue its
     /// upgrade when a definition exists.</summary>
-    void Cloned(Element clone);
+    void Created(Element element);
 
     /// <summary>DOM "move" step 22: a custom element moved within its tree.</summary>
     void Moved(Element element);
@@ -74,6 +141,10 @@ internal interface ICustomElementHost
     /// <summary>True when "look up a custom element definition" finds a
     /// definition for the element's namespace, local name and is value.</summary>
     bool HasDefinitionFor(Element element);
+
+    /// <summary>Runs a parser-created element's constructor before token
+    /// attributes and insertion. Returns null if no definition applies.</summary>
+    Element? TryConstructParserElement(Element element);
 
     /// <summary>True when the definition that applies to the element disables
     /// shadow roots.</summary>
@@ -97,7 +168,13 @@ internal readonly struct CustomElementReactionScope : IDisposable
 
     public CustomElementReactionScope(Node node)
     {
-        _host = (node.OwnerDocument ?? node as Document)?.CustomElementHost;
+        _host = (node.OwnerDocument ?? node as Document)?.CustomElementReactionHost;
+        _host?.EnterReactionScope();
+    }
+
+    public CustomElementReactionScope(ICustomElementHost host)
+    {
+        _host = host;
         _host?.EnterReactionScope();
     }
 
@@ -120,6 +197,14 @@ public static class CustomElementNames
         {
             return false;
         }
+
+#if STARLING_BLOOD_ENGINE
+        var verdict = Starling.Codecs.BloodNative.HtmlCustomName(name);
+        if (verdict != 0)
+        {
+            return verdict == 1;
+        }
+#endif
 
         // DOM §1.4 valid element local name, branch for an ASCII alpha first
         // code point, plus "no ASCII upper alpha".

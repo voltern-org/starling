@@ -39,9 +39,10 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
 {
     // Concurrent because FetchAllAsync starts multiple external fetches in
     // parallel; their cache writes (on the network continuation) can race.
-    private readonly ConcurrentDictionary<string, (FetchedSheet Fetched, StarlingUrl Url)> _byUrl = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, byte> _failed = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, SubresourceFetch.Pending<FetchedSheet>> _inFlight = new(StringComparer.Ordinal);
+    private readonly record struct SheetKey(string Url, CorsSettings Mode, string Integrity);
+    private readonly ConcurrentDictionary<SheetKey, (FetchedSheet Fetched, StarlingUrl Url)> _byUrl = new();
+    private readonly ConcurrentDictionary<SheetKey, byte> _failed = new();
+    private readonly ConcurrentDictionary<SheetKey, SubresourceFetch.Pending<FetchedSheet>> _inFlight = new();
 
     // The request each link last made, which a pass that walks a document's links joins.
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Element, LinkLoad> _linkLoads = [];
@@ -115,7 +116,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         }
     }
 
-    public async Task FetchAllAsync(Document document, CancellationToken ct)
+    public async Task FetchAllAsync(Document document, CancellationToken ct, ScriptFetcher? parser = null)
     {
         ArgumentNullException.ThrowIfNull(document);
 
@@ -135,6 +136,10 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
 
             if (TryGetSheetUrl(link) is not { } absolute)
             {
+                if (parser is not null && HtmlLinkElements.HasRelationship(link, HtmlLinkElements.Relationships.Preload))
+                {
+                    LinkResourceLoader.StartParserPreload(link, parser, ct, styleOnly: true);
+                }
                 continue;
             }
 
@@ -334,7 +339,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     private async Task<(FetchedSheet? Sheet, bool PolicyBlocked)> RequestSheetAsync(
         StarlingUrl url, CorsSettings mode, FetchClient client, RequestMetadata metadata, CancellationToken ct)
     {
-        var key = mode == CorsSettings.NoCors ? url.ToString() : $"{mode}|{url}";
+        var key = new SheetKey(url.ToString(), mode, metadata.IntegrityMetadata ?? "");
         while (true)
         {
             if (_byUrl.TryGetValue(key, out var cached))
@@ -371,7 +376,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     }
 
     private async Task<(FetchedSheet? Sheet, bool PolicyBlocked)> FetchOnceAsync(
-        StarlingUrl url, string key, CorsSettings mode, FetchClient client, RequestMetadata metadata, CancellationToken ct)
+        StarlingUrl url, SheetKey key, CorsSettings mode, FetchClient client, RequestMetadata metadata, CancellationToken ct)
     {
         try
         {
@@ -390,10 +395,10 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         }
     }
 
-    private async Task<(FetchedSheet? Sheet, bool PolicyBlocked)> FetchAndParseAsync(StarlingUrl url, string key, CorsSettings mode, FetchClient client, RequestMetadata metadata, CancellationToken ct)
+    private async Task<(FetchedSheet? Sheet, bool PolicyBlocked)> FetchAndParseAsync(StarlingUrl url, SheetKey key, CorsSettings mode, FetchClient client, RequestMetadata metadata, CancellationToken ct)
     {
         using var _ = StarlingTelemetry.Span("engine", "fetch_stylesheet");
-        Activity.Current?.SetTag("url", key);
+        Activity.Current?.SetTag("url", key.Url);
 
         var fetched = await GuardedFetch.FetchSubresourceAsync(
             () => _sharedHttp ??= _httpFactory(), url, client, mode, "text/css,*/*;q=0.1", metadata, RequestCache.Default, ct).ConfigureAwait(false);

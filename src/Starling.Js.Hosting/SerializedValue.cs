@@ -14,44 +14,114 @@ public abstract class SerializedValue
     public sealed class Number(double value) : SerializedValue { public double Value { get; } = value; }
     public sealed class Text(string value) : SerializedValue { public string Value { get; } = value; }
     public sealed class Integer(BigInteger value) : SerializedValue { public BigInteger Value { get; } = value; }
-    public sealed class Date(double milliseconds) : SerializedValue { public double Milliseconds { get; } = milliseconds; }
-    public sealed class Buffer(byte[] bytes) : SerializedValue { public byte[] Bytes { get; } = bytes; }
-    public enum ElementType { Unknown, Int8, Uint8, Uint8Clamped, Int16, Uint16, Int32, Uint32, Float16, Float32, Float64, BigInt64, BigUint64 }
-    public sealed class TypedArray : SerializedValue
+    public sealed class Boxed(SerializedValue primitive) : SerializedValue
     {
-        public TypedArray(ElementType elementType, Buffer buffer, int byteOffset, int length)
+        public SerializedValue Primitive { get; } = primitive;
+    }
+    public sealed class RegExp(string pattern, string flags) : SerializedValue
+    {
+        public string Pattern { get; } = pattern;
+        public string Flags { get; } = flags;
+    }
+    public sealed class Error(string name, string? message, string? stack) : SerializedValue
+    {
+        public string Name { get; } = name;
+        public string? Message { get; } = message;
+        public string? Stack { get; } = stack;
+        public SerializedValue? Cause { get; set; }
+    }
+    public sealed class Date(double milliseconds) : SerializedValue { public double Milliseconds { get; } = milliseconds; }
+    public sealed class Buffer : SerializedValue
+    {
+        private byte[]? _bytes;
+
+        public Buffer(byte[] bytes, int maxByteLength = -1) : this(bytes.Length, maxByteLength)
         {
-            var width = elementType switch
+            _bytes = bytes;
+        }
+
+        private Buffer(int length, int maxByteLength)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(length);
+            MaxByteLength = maxByteLength;
+            Capacity = maxByteLength == -1 ? length : maxByteLength;
+            ArgumentOutOfRangeException.ThrowIfLessThan(Capacity, length);
+        }
+
+        public int MaxByteLength { get; }
+        internal int Capacity { get; }
+        public byte[] Bytes => _bytes ?? throw new InvalidOperationException("Buffer transfer is incomplete.");
+
+        // Transfer snapshots are taken only after getters in the graph have run.
+        public static Buffer PendingTransfer(int length, int maxByteLength) => new(length, maxByteLength);
+
+        public void CompleteTransfer(byte[] bytes)
+        {
+            if (_bytes is not null || bytes.Length > Capacity || (MaxByteLength < 0 && bytes.Length != Capacity))
             {
-                ElementType.Int8 or ElementType.Uint8 or ElementType.Uint8Clamped => 1,
-                ElementType.Int16 or ElementType.Uint16 or ElementType.Float16 => 2,
-                ElementType.Int32 or ElementType.Uint32 or ElementType.Float32 => 4,
-                ElementType.Float64 or ElementType.BigInt64 or ElementType.BigUint64 => 8,
-                _ => throw new ArgumentOutOfRangeException(nameof(elementType)),
-            };
-            if (byteOffset < 0 || byteOffset % width != 0 || byteOffset > buffer.Bytes.Length)
+                throw new InvalidOperationException("Invalid buffer transfer.");
+            }
+            _bytes = bytes;
+        }
+    }
+
+    public enum ElementType { Unknown, Int8, Uint8, Uint8Clamped, Int16, Uint16, Int32, Uint32, Float16, Float32, Float64, BigInt64, BigUint64 }
+    public abstract class BufferView : SerializedValue
+    {
+        private readonly int _width;
+        private readonly int _length;
+
+        internal BufferView(Buffer buffer, int byteOffset, int length, int width, bool lengthTracking)
+        {
+            // A getter can resize the source after the backing buffer has
+            // been copied. The view can be out of bounds until it grows.
+            if (byteOffset < 0 || byteOffset % width != 0 || byteOffset > buffer.Capacity)
             {
                 throw new ArgumentOutOfRangeException(nameof(byteOffset));
             }
             ArgumentOutOfRangeException.ThrowIfNegative(length);
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(length, (buffer.Bytes.Length - byteOffset) / width);
-            Type = elementType;
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(length, (buffer.Capacity - byteOffset) / width);
+            if (lengthTracking && buffer.MaxByteLength < 0)
+            {
+                throw new ArgumentException("Length tracking requires a resizable buffer.", nameof(lengthTracking));
+            }
             Backing = buffer;
             ByteOffset = byteOffset;
-            Length = length;
+            IsLengthTracking = lengthTracking;
+            _width = width;
+            _length = length;
         }
 
-        public ElementType Type { get; }
         public Buffer Backing { get; }
         public int ByteOffset { get; }
-        public int Length { get; }
+        public bool IsLengthTracking { get; }
+        public bool IsOutOfBounds => ByteOffset > Backing.Bytes.Length ||
+            (!IsLengthTracking && _length > (Backing.Bytes.Length - ByteOffset) / _width);
+        protected int ViewLength => IsLengthTracking ? Math.Max(0, Backing.Bytes.Length - ByteOffset) / _width : _length;
     }
-    public sealed class DataView(Buffer buffer, int byteOffset, int byteLength) : SerializedValue
+
+    public sealed class TypedArray(ElementType elementType, Buffer buffer, int byteOffset, int length, bool lengthTracking = false)
+        : BufferView(buffer, byteOffset, length, Width(elementType), lengthTracking)
     {
-        public Buffer Backing { get; } = buffer;
-        public int ByteOffset { get; } = byteOffset;
-        public int ByteLength { get; } = buffer.Bytes.AsSpan(byteOffset, byteLength).Length;
+        public ElementType Type { get; } = elementType;
+        public int Length => ViewLength;
+
+        private static int Width(ElementType elementType) => elementType switch
+        {
+            ElementType.Int8 or ElementType.Uint8 or ElementType.Uint8Clamped => 1,
+            ElementType.Int16 or ElementType.Uint16 or ElementType.Float16 => 2,
+            ElementType.Int32 or ElementType.Uint32 or ElementType.Float32 => 4,
+            ElementType.Float64 or ElementType.BigInt64 or ElementType.BigUint64 => 8,
+            _ => throw new ArgumentOutOfRangeException(nameof(elementType)),
+        };
     }
+
+    public sealed class DataView(Buffer buffer, int byteOffset, int byteLength, bool lengthTracking = false)
+        : BufferView(buffer, byteOffset, byteLength, 1, lengthTracking)
+    {
+        public int ByteLength => ViewLength;
+    }
+
     /// <summary>HTML §8.11.1. The array may also occur independently in the graph.</summary>
     public sealed class ImageData(int width, int height, Common.Image.RgbPixelFormat format, TypedArray data) : SerializedValue
     {
@@ -88,6 +158,11 @@ public abstract class SerializedValue
         public long LastModified { get; } = lastModified;
     }
     /// <summary>Web IDL §2.8.1: a <c>DOMException</c>. The sizes are set only for a <c>QuotaExceededError</c>.</summary>
+    public sealed class FileList(File[] files) : SerializedValue
+    {
+        public IReadOnlyList<File> Files { get; } = files;
+    }
+
     public sealed class DomException(string name, string message, double? quota, double? requested) : SerializedValue
     {
         public string Name { get; } = name;

@@ -71,7 +71,7 @@ public static class AccessibilityTreeBuilder
                 Bounds = Bounds(box, frameX, frameY),
                 Focused = ReferenceEquals(document.FocusedElement, element),
                 HeadingLevel = r == AccessibilityRole.Heading ? HeadingLevel(element!) : 0,
-                Checked = (r == AccessibilityRole.CheckBox || r == AccessibilityRole.RadioButton)
+                Checked = r is AccessibilityRole.CheckBox or AccessibilityRole.Switch or AccessibilityRole.RadioButton
                           && HtmlFormControls.Checked(element!),
                 Element = element,
                 Children = kids,
@@ -108,6 +108,7 @@ public static class AccessibilityTreeBuilder
                 case "button": return AccessibilityRole.Button;
                 case "textbox": return AccessibilityRole.TextField;
                 case "checkbox": return AccessibilityRole.CheckBox;
+                case "switch": return AccessibilityRole.Switch;
                 case "radio": return AccessibilityRole.RadioButton;
                 case "img": return AccessibilityRole.Image;
                 case "list": return AccessibilityRole.List;
@@ -192,7 +193,7 @@ public static class AccessibilityTreeBuilder
         var type = HtmlFormControls.InputType(element);
         return type switch
         {
-            "checkbox" => AccessibilityRole.CheckBox,
+            "checkbox" => element.HasAttribute("switch") ? AccessibilityRole.Switch : AccessibilityRole.CheckBox,
             "radio" => AccessibilityRole.RadioButton,
             "button" or "submit" or "reset" or "image" => AccessibilityRole.Button,
             "hidden" => null,
@@ -223,6 +224,7 @@ public static class AccessibilityTreeBuilder
 
             case AccessibilityRole.TextField:
             case AccessibilityRole.CheckBox:
+            case AccessibilityRole.Switch:
             case AccessibilityRole.RadioButton:
             case AccessibilityRole.ComboBox:
                 var labelled = AssociatedLabel(element, document);

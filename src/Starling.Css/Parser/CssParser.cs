@@ -329,6 +329,7 @@ public sealed class CssParser
         if (name.Equals("font-face", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("font-palette-values", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("counter-style", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("position-try", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("property", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("view-transition", StringComparison.OrdinalIgnoreCase))
         {

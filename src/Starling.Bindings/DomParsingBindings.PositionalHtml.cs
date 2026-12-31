@@ -108,7 +108,7 @@ internal static partial class DomParsingBindings
         var sanitizer = options.ParserSanitizer(realm, safe);
         using var reactions = new CustomElementReactionScope(parent);
         var fragment = HtmlTreeBuilder.ParseFragmentForInsertion(html!, context, parent.OwnerDocument ?? new Document(),
-            sanitizer, runScripts: !safe && options.RunsScripts, allowDeclarativeShadowRoots: true);
+            sanitizer, runScripts: !safe && options.RunsScripts, allowDeclarativeShadowRoots: true, registryShadow: parent as ShadowRoot);
         switch (position)
         {
             case Position.Set:

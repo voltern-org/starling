@@ -289,6 +289,10 @@ public sealed class ComputedStyle
 
     internal TreeNameScopes? NameScopes { get; init; }
 
+    /// <summary>The shadow tree of a named anchor or its reference.
+    /// A null result denotes the document tree.</summary>
+    public Starling.Dom.ShadowRoot? AnchorTree(PropertyId property) => NameScopes?.Anchors?.For(property);
+
     /// <summary>The context that resolved <c>font-size</c>: the parent's
     /// font and line height, with percentages of the parent's font size.</summary>
     internal CssResolutionContext FontSizeContext { get; init; } = CssResolutionContext.Default;
@@ -305,6 +309,12 @@ public sealed class ComputedStyle
     /// <summary>The longhands that animations which are current or in effect
     /// target; null when none. See <see cref="WillChange"/>.</summary>
     internal PropertyId[]? AnimatedWillChange { get; init; }
+
+    internal PropertyId[]? ImportantPosition { get; init; }
+
+    /// <summary>The position fallback origin loses to important declarations and active animations.</summary>
+    public bool CanApplyPositionFallback(PropertyId property)
+        => Array.IndexOf(ImportantPosition ?? [], property) < 0 && Array.IndexOf(AnimatedWillChange ?? [], property) < 0;
 
     /// <summary>
     /// True when the element acts as if <c>will-change</c> named one of
@@ -371,6 +381,7 @@ public sealed class ComputedStyle
             Inherited = Inherited,
             Registrations = Registrations,
             AnimatedWillChange = properties,
+            ImportantPosition = ImportantPosition,
         };
     }
 
@@ -434,6 +445,7 @@ public sealed class ComputedStyle
     {
         ArgumentNullException.ThrowIfNull(other);
         return (property != PropertyId.Color || InheritedCurrentColor == other.InheritedCurrentColor)
+            && (property != PropertyId.PositionTryFallbacks || ImportantPosition.AsSpan().SequenceEqual(other.ImportantPosition.AsSpan()))
             && ReferenceEquals(NameScopes?.For(property), other.NameScopes?.For(property))
             && CssValueEquality.DeepEquals(Get(property), other.Get(property));
     }
@@ -467,6 +479,7 @@ public sealed class ComputedStyle
         }
 
         if (other is null || InheritedCurrentColor != other.InheritedCurrentColor || NameScopes != other.NameScopes
+            || !ImportantPosition.AsSpan().SequenceEqual(other.ImportantPosition.AsSpan())
             || !NamedAlternates.AsSpan().SequenceEqual(other.NamedAlternates.AsSpan()))
         {
             return false;
@@ -636,6 +649,7 @@ public sealed class ComputedStyle
             Inherited = Inherited?.Without(overrides),
             Registrations = Registrations,
             AnimatedWillChange = AnimatedWillChange,
+            ImportantPosition = ImportantPosition,
         };
     }
 
@@ -679,6 +693,7 @@ public sealed class ComputedStyle
             Inherited = Inherited,
             Registrations = Registrations,
             AnimatedWillChange = AnimatedWillChange,
+            ImportantPosition = ImportantPosition,
         };
     }
 
@@ -801,6 +816,18 @@ public sealed class ComputedStyle
         if (property == PropertyId.ContainerName)
         {
             return CssValueSerializer.ContainerName(value);
+        }
+        if (property is PropertyId.AnchorName or PropertyId.PositionAnchor or PropertyId.AnchorScope)
+        {
+            return CssValueSerializer.AnchorName(value);
+        }
+        if (property == PropertyId.PositionArea)
+        {
+            return CssAnchorArea.Serialize(value, computed: true);
+        }
+        if (property == PropertyId.PositionTryFallbacks)
+        {
+            return CssPositionOption.Serialize(value, computed: true);
         }
         if (property == PropertyId.Container && PropertyRegistry.TryGetLonghands("container", out var container))
         {

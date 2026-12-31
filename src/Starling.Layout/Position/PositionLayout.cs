@@ -54,11 +54,14 @@ internal sealed partial class PositionLayout
     /// clamped-relative layout shift, keeping static renders pixel-identical.</summary>
     private readonly Scroll.ScrollStateStore? _scroll;
 
-    public PositionLayout(BlockLayout block, Size viewport, Scroll.ScrollStateStore? scrollStore = null)
+    private readonly StyleEngine? _style;
+
+    public PositionLayout(BlockLayout block, Size viewport, Scroll.ScrollStateStore? scrollStore = null, StyleEngine? style = null)
     {
         _block = block;
         _viewport = viewport;
         _scroll = scrollStore;
+        _style = style;
         _initialContainingBlock = new Rect(0, 0, viewport.Width, viewport.Height);
     }
 
@@ -211,6 +214,8 @@ internal sealed partial class PositionLayout
 
     private void PositionOutOfFlow(Box.Box root)
     {
+        _anchors = null;
+        _anchorVersion = null;
         var ancestors = new Stack<ContainingBlock>();
         var pending = new Stack<(Box.Box Parent, int NextChild, Origins Origins, int Depth)>();
         var rootOrigins = PositionBox(root, default, ancestors, root.Style);
@@ -239,6 +244,10 @@ internal sealed partial class PositionLayout
                     break;
                 }
             }
+        }
+        if (root is BlockBox block)
+        {
+            block.AnchorLayoutVersion = _anchorVersion;
         }
     }
 
@@ -352,9 +361,27 @@ internal sealed partial class PositionLayout
                 box.SetStaticPosition(x, y, fromRight, fromBottom);
             }
 
-            var (fallbackX, fallbackY) = StaticPosition(box, props, cb, parentContentOriginX, parentContentOriginY, initialStyle);
-            PlaceAbsoluteOrFixed(box, props, cb, parentContentOriginX, parentContentOriginY,
-                fallbackX, fallbackY, found?.Box.Style ?? initialStyle);
+            var containingStyle = found?.Box.Style ?? initialStyle;
+            var originalStyle = box.Style;
+            try
+            {
+                var context = new PlacementContext(cb, parentContentOriginX, parentContentOriginY, initialStyle, containingStyle);
+                if (originalStyle?.Get(PropertyId.PositionTryFallbacks) is CssValueList options)
+                {
+                    (props, cb) = TryOptions(box, context, originalStyle, options.Values);
+                }
+                else
+                {
+                    var placement = ResolveAnchors(box, containingStyle, ref props, ref cb);
+                    PlaceCandidate(box, context, props, cb, placement);
+                }
+                ResolveAnchorVisibility(box, context, props, cb);
+            }
+            finally
+            {
+                // Keep the queries for subsequent layouts with new anchor dimensions.
+                box.Style = originalStyle;
+            }
 
             if (box.Parent is { Kind: not BoxKind.AnonymousBlock } parent && BlockLayout.IsFlexContainer(parent.Style))
             {
@@ -429,12 +456,18 @@ internal sealed partial class PositionLayout
         double parentContentOriginY,
         StaticAxis staticX,
         StaticAxis staticY,
-        ComputedStyle? containingStyle)
+        ComputedStyle? containingStyle,
+        AnchorPlacement? placement)
     {
         var containingMode = ModeOf(containingStyle);
         ResolveBoxModel(box, containingMode is WritingMode.HorizontalTb ? cbDocRect.Width : cbDocRect.Height);
 
         var (xAxis, yAxis) = PositionedAlignment(box, props.Kind, containingMode, containingStyle);
+        if (placement is { } p)
+        {
+            xAxis = p.Apply(xAxis, horizontal: true);
+            yAxis = p.Apply(yAxis, horizontal: false);
+        }
         var ratioSize = PreferredRatioSize(box, props, cbDocRect, xAxis, yAxis);
         if (ModeOf(box.Style) is not WritingMode.HorizontalTb)
         {
@@ -783,7 +816,7 @@ internal sealed partial class PositionLayout
         {
             start = cbStart + s.Value;
         }
-        else if (startMarginAuto || endMarginAuto)
+        else if ((startMarginAuto || endMarginAuto) && !alignment.IgnoreAutoMargins)
         {
             start = cbStart + s.Value;
             var free = cbExtent - s.Value - e.Value - marginBox;

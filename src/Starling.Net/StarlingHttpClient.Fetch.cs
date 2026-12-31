@@ -61,7 +61,7 @@ public sealed partial class StarlingHttpClient
         ArgumentNullException.ThrowIfNull(request);
         ArgumentOutOfRangeException.ThrowIfNegative(maxBodyBytes);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var run = new FetchRun(this, request, keepOpaqueBody: true, navigation: false);
+        var run = new FetchRun(this, request, keepOpaqueBody: true, navigation: false) { IntegrityBodyLimit = maxBodyBytes };
         var fetched = await run.RunAsync(ct).ConfigureAwait(false);
         run = run.Winner;
         if (fetched.IsErr)
@@ -189,12 +189,16 @@ public sealed partial class StarlingHttpClient
         public ValueTask DisposeAsync() => Response.DisposeAsync();
     }
 
-    private async ValueTask<Result<byte[], FetchFailure>> BufferBodyAsync(NetworkResponse response, byte[]? buffered,
-        int maxBodyBytes, CancellationToken ct)
+    private ValueTask<Result<byte[], FetchFailure>> BufferBodyAsync(NetworkResponse response, byte[]? buffered,
+        int maxBodyBytes, CancellationToken ct) =>
+        BufferBodyAsync(response.Body, response.Headers, buffered, maxBodyBytes, ct);
+
+    private async ValueTask<Result<byte[], FetchFailure>> BufferBodyAsync(Stream? source, HttpHeaders headers,
+        byte[]? buffered, int maxBodyBytes, CancellationToken ct)
     {
-        long? declared = long.TryParse(response.Headers.GetFirst("Content-Length"), NumberStyles.None,
+        long? declared = long.TryParse(headers.GetFirst("Content-Length"), NumberStyles.None,
             CultureInfo.InvariantCulture, out var length) ? length : null;
-        if (response.Body is not { } stream)
+        if (source is not { } stream)
         {
             if (buffered is null)
             {
@@ -357,6 +361,10 @@ public sealed partial class StarlingHttpClient
         // of the array directly for file, blob, data and integrity-checked responses.
         public byte[]? BufferedBody { get; private set; }
 
+        // SRI consumes the stream before the caller sees it. Honor the
+        // same byte limit and body deadline as the ordinary buffered path.
+        internal int IntegrityBodyLimit { get; init; } = Array.MaxLength;
+
         private MemoryStream? OpenBufferedBody(byte[] bytes)
         {
             if (keepOpaqueBody || navigation)
@@ -424,6 +432,11 @@ public sealed partial class StarlingHttpClient
                 if (MainFetchRefusal() is { } refusal)
                 {
                     return Blocked(refusal);
+                }
+
+                if (_urlList.Count == 1 && request.Preloads?.Take(request) is { } candidate)
+                {
+                    return await ConsumePreloadAsync(candidate.Fetch, ct).ConfigureAwait(false);
                 }
 
                 if (Current.IsData || Current.IsBlob)
@@ -547,7 +560,7 @@ public sealed partial class StarlingHttpClient
                     : Current.IsHttp || Current.IsHttps || Current.IsBlob ? null
                     : Current.IsData && (request.Trigger is RequestTrigger.Host or RequestTrigger.HostWithoutActivation
                         || request.Metadata.Destination is Csp.RequestDestination.IFrame or Csp.RequestDestination.Frame
-                            or Csp.RequestDestination.Object) ? null
+                            or Csp.RequestDestination.Object or Csp.RequestDestination.Embed) ? null
                     : $"The scheme '{Current.Scheme}' cannot be navigated to.";
             }
 
@@ -937,8 +950,12 @@ public sealed partial class StarlingHttpClient
                 {
                     if (body is not null)
                     {
-                        bytes = await ReadRemainingAsync(body, Array.MaxLength, ct).ConfigureAwait(false)
-                            ?? throw new IOException("The response body exceeds the maximum array length.");
+                        var read = await client.BufferBodyAsync(body, response.Headers, null, IntegrityBodyLimit, ct).ConfigureAwait(false);
+                        if (read.IsErr)
+                        {
+                            return Result<NetworkResponse, FetchFailure>.Err(read.Error);
+                        }
+                        bytes = read.Value;
                         body = OpenBufferedBody(bytes);
                     }
                 }
@@ -969,6 +986,7 @@ public sealed partial class StarlingHttpClient
             var clone = request with { ServiceWorker = null, Headers = _headers, Method = _method, Body = _body, Redirect = redirect };
             var run = new FetchRun(client, clone, keepBody, navigation)
             {
+                IntegrityBodyLimit = IntegrityBodyLimit,
                 _referrerPolicy = _referrerPolicy,
                 _tainting = _tainting,
                 _taintedOrigin = _taintedOrigin,
@@ -1102,7 +1120,7 @@ public sealed partial class StarlingHttpClient
                 await using var source = body;
                 try
                 {
-                    var bytes = source is null ? [] : await respond.ReadBodyAsync(Array.MaxLength, ct).ConfigureAwait(false);
+                    var bytes = source is null ? [] : await respond.ReadBodyAsync(IntegrityBodyLimit, ct).ConfigureAwait(false);
                     if (response.Type == ResponseType.Opaque || bytes is null || !Integrity.Matches(bytes, request.Integrity))
                     {
                         return Blocked("The response does not match the request's integrity metadata.");

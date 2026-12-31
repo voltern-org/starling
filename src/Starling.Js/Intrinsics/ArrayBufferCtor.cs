@@ -8,6 +8,18 @@ public static class ArrayBufferCtor
 {
     public static JsArrayBuffer FromBytes(JsRealm realm, ReadOnlySpan<byte> bytes) => FromOwnedBytes(realm, bytes.ToArray());
 
+    public static JsArrayBuffer FromBytes(JsRealm realm, ReadOnlySpan<byte> bytes, int maxByteLength)
+    {
+        if (maxByteLength == -1)
+        {
+            return FromBytes(realm, bytes);
+        }
+        ((JsGlobalObject)realm.GlobalObject).EnsureInstalled("ArrayBuffer");
+        var buffer = new JsArrayBuffer(realm.ArrayBufferPrototype, bytes.Length, maxByteLength);
+        bytes.CopyTo(buffer.GetSpan());
+        return buffer;
+    }
+
     /// <summary>Transfers exclusive ownership of <paramref name="bytes"/> to the new buffer.</summary>
     public static JsArrayBuffer FromOwnedBytes(JsRealm realm, byte[] bytes)
     {

@@ -8,7 +8,7 @@ using Starling.Common.Canvas;
 namespace Starling.Paint.Canvas;
 
 /// <summary>Converts canvas geometry to ImageSharp.Drawing paths and strokes.</summary>
-internal static class CanvasGeometry
+internal static partial class CanvasGeometry
 {
     // Points far outside any bitmap still rasterize correctly when clamped,
     // and stay inside float range.
@@ -85,6 +85,11 @@ internal static class CanvasGeometry
         if (transform.Invert() is not { } inverse || !(style.LineWidth > 0) || !double.IsFinite(style.LineWidth))
         {
             return null;
+        }
+
+        if (style.Dash.Count == 0 && TryStroke(path, style, transform, inverse, out var result))
+        {
+            return result;
         }
 
         if (ToPath(path.Transformed(inverse)) is not { } user)

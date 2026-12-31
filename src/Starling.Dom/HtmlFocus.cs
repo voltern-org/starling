@@ -102,7 +102,7 @@ public static class HtmlFocus
             return null;
         }
 
-        if (target.OwnerDocument?.FocusedElement is { } focused && ShadowIncluding.IsInclusiveAncestor(target, focused))
+        if (target.OwnerDocument?.FocusedElement is { } focused && ShadowIncluding.IsInclusiveAncestor(target.ShadowRoot!, focused))
         {
             return focused;
         }
@@ -188,8 +188,16 @@ public static class HtmlFocus
     public static void Unfocus(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
-        if (element.OwnerDocument is { } document && ReferenceEquals(document.FocusedElement, element)
-            && !HtmlDialog.IsInert(element))
+        if (element.OwnerDocument is not { FocusedElement: { } focused } document)
+        {
+            return;
+        }
+
+        // HTML §6.6.4. A delegating shadow host unfocuses its shadow
+        // descendant. A light child assigned to a slot is outside the root.
+        if ((ReferenceEquals(focused, element)
+            || (element.ShadowRoot is { DelegatesFocus: true } root && ShadowIncluding.IsInclusiveAncestor(root, focused)))
+            && !HtmlDialog.IsInert(focused))
         {
             FocusViewport(document, EventDispatch.Direct);
         }

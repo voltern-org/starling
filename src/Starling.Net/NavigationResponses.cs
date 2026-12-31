@@ -53,7 +53,7 @@ public static class NavigationResponses
 
         NavigationContent? content = type switch
         {
-            _ when MimeSniffing.IsHtml(type) => new NavigationContent.Html(HtmlEncodingSniffer.Decode(contentType, body, parentEncoding)),
+            _ when MimeSniffing.IsHtml(type) => new NavigationContent.Html(HtmlDecoding.Decode(contentType, body, parentEncoding)),
             _ when MimeSniffing.IsXml(type) => new NavigationContent.Xml(HtmlEncodingSniffer.DecodeXml(contentType, body), type.Essence),
             _ when MimeSniffing.IsJavaScript(type) || MimeSniffing.IsJson(type) || type.Essence is "text/css" or "text/plain" or "text/vtt"
                 => new NavigationContent.Text(HtmlEncodingSniffer.DecodeText(contentType, body), type.Essence),

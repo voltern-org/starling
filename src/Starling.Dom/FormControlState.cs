@@ -28,6 +28,9 @@ internal sealed class FormControlState
 
     public bool Indeterminate { get; set; }
 
+    // A transient drag position is neither a value nor part of the input's cloning steps.
+    public double? SwitchPosition { get; set; }
+
     /// <summary>The selectedness of an option once script, the user or the select's
     /// selectedness algorithm changed it.</summary>
     public bool? Selectedness { get; private set; }
@@ -75,6 +78,11 @@ internal sealed class FormControlState
 
     /// <summary>A form's elements collection.</summary>
     public HtmlFormControlsCollection? ControlsCollection { get; set; }
+
+    // A malformed document can leave a parser-associated control outside
+    // its form. Cloning carries neither end of this association.
+    public Element? ParserFormOwner { get; set; }
+    public HashSet<Element>? ParserControls { get; set; }
 
     /// <summary>A form's past names map (HTML §4.10.3): the element each name last
     /// resolved to through the form's named getter.</summary>

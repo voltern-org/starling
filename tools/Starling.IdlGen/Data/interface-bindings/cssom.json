@@ -30,12 +30,14 @@
     { "name": "CSSFunctionRule", "implementation": "CssomFunctionRule" },
     { "name": "CSSFunctionDeclarations", "implementation": "CssomFunctionDeclarations" },
     { "name": "CSSCounterStyleRule", "implementation": "CssomCounterStyleRule" },
+    { "name": "CSSPositionTryRule", "implementation": "CssomPositionTryRule" },
     { "name": "CSSPropertyRule", "implementation": "CssomPropertyRule" },
     { "name": "CSSNestedDeclarations", "implementation": "CssomNestedDeclarations" },
     { "name": "CSSStyleDeclaration", "implementation": "CssStyleDeclaration" },
     { "name": "CSSStyleProperties", "implementation": "CssStyleProperties" },
     { "name": "CSSFontFaceDescriptors", "implementation": "CssomFontFaceDescriptors" },
     { "name": "CSSFunctionDescriptors", "implementation": "CssomFunctionDescriptors" },
+    { "name": "CSSPositionTryDescriptors", "implementation": "CssomPositionTryDescriptors" },
     { "name": "CSSPageDescriptors", "implementation": "CssomPageDescriptors" }
   ],
   "exotics": [

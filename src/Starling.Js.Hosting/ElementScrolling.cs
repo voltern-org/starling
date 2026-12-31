@@ -156,7 +156,11 @@ public static class ElementScrolling
         {
             var nx = ResolveScrollAlign(inlineAlign, root.ScrollLeft, root.ScrollLeft + viewTarget.X, viewTarget.Width, root.ClientWidth);
             var ny = ResolveScrollAlign(blockAlign, root.ScrollTop, root.ScrollTop + viewTarget.Y, viewTarget.Height, root.ClientHeight);
-            host.SetRootScrollOffset(nx, ny);
+            var (x, y) = host.RootScrollAxes(e);
+            if (x || y)
+            {
+                host.SetRootScrollOffset(x ? nx : root.ScrollLeft, y ? ny : root.ScrollTop);
+            }
         }
     }
 

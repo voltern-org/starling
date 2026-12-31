@@ -31,9 +31,10 @@ public static class HtmlIFrameElements
     internal static bool IsFrame(Element element) =>
         element.Namespace == Element.HtmlNamespace && element.LocalName is "iframe" or "frame";
 
-    internal static bool CanLoadObjectDocument(Element element)
+    internal static bool CanLoadEmbeddedResource(Element element)
     {
-        if (element is not { Namespace: Element.HtmlNamespace, LocalName: "object" } || !HasObjectSource(element))
+        if (element is not { Namespace: Element.HtmlNamespace, LocalName: "object" or "embed" }
+            || (element.LocalName == "object" ? !HasObjectSource(element) : element.GetAttribute("src") is not { Length: > 0 }))
         {
             return false;
         }
@@ -44,7 +45,7 @@ public static class HtmlIFrameElements
             {
                 continue;
             }
-            if (parent.LocalName is "audio" or "video"
+            if (parent.LocalName is "audio" or "video" or "embed"
                 || parent.LocalName == "object" && HasObjectSource(parent) && !Fallback.TryGetValue(parent, out _))
             {
                 return false;
@@ -59,6 +60,16 @@ public static class HtmlIFrameElements
 
     internal static bool ShowFallback(Element element) => Fallback.TryAdd(element, FallbackMarker);
     internal static void ClearFallback(Element element) => Fallback.Remove(element);
+
+    private static readonly ConditionalWeakTable<Element, object> RenderingAncestors = new();
+
+    internal static void WatchRendering(Element frame)
+    {
+        for (Element? current = frame; current is not null; current = current.ParentElement)
+        {
+            RenderingAncestors.TryAdd(current, FallbackMarker);
+        }
+    }
 
     private static bool HasObjectSource(Element element)
     {
@@ -96,7 +107,7 @@ public static class HtmlIFrameElements
     // HTML iframe and frame "post-connection steps".
     internal static void Connected(Steps steps, Node node)
     {
-        if (node is Element element && (IsFrame(element) || CanLoadObjectDocument(element)) && element.IsConnected)
+        if (node is Element element && (IsFrame(element) || CanLoadEmbeddedResource(element)) && element.IsConnected)
         {
             steps.ProcessAttributes(element, FrameAttributeChange.Inserted);
         }
@@ -109,7 +120,24 @@ public static class HtmlIFrameElements
             return;
         }
 
-        if (element.LocalName == "object" && localName is "data" or "type")
+        if (localName is "hidden" or "class" or "style" or "id" or "open" && RenderingAncestors.TryGetValue(element, out _))
+        {
+            if (element.LocalName is "object" or "embed")
+            {
+                steps.ProcessAttributes(element, FrameAttributeChange.Inserted);
+            }
+            foreach (var child in element.DescendantElements())
+            {
+                if (child is { Namespace: Element.HtmlNamespace, LocalName: "object" or "embed" })
+                {
+                    steps.ProcessAttributes(child, FrameAttributeChange.Inserted);
+                }
+            }
+        }
+
+        if (element.Namespace == Element.HtmlNamespace &&
+            (element.LocalName == "object" && (localName == "data" || localName == "type" && !element.HasAttribute("data"))
+            || element.LocalName == "embed" && localName is "src" or "type"))
         {
             steps.ProcessAttributes(element, FrameAttributeChange.Src);
             return;

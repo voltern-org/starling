@@ -18,6 +18,7 @@ public sealed class DomImplementation(Document owner)
         var document = new Document
         {
             IsHtml = false,
+            SerializeInputColor = owner.OutsideTemplates().SerializeInputColor,
             ContentType = ns switch
             {
                 Element.HtmlNamespace => "application/xhtml+xml",
@@ -39,6 +40,12 @@ public sealed class DomImplementation(Document owner)
         return document;
     }
 
-    public Document CreateHTMLDocument(string? title) => Document.CreateHtmlDocument(title);
+    public Document CreateHTMLDocument(string? title)
+    {
+        var document = Document.CreateHtmlDocument(title);
+        document.SerializeInputColor = owner.OutsideTemplates().SerializeInputColor;
+        return document;
+    }
+
     public bool HasFeature() => true;
 }

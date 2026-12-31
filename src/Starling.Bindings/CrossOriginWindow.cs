@@ -165,7 +165,7 @@ internal sealed class CrossOriginWindow : JsObject
         "opener" => JsValue.Null,
         "postMessage" => JsValue.Object(Method(name, 1, args =>
         {
-            MessagingBinding.PostToWindow(_accessor, _target, args);
+            MessagingBinding.PostToWindow(_accessor, _target, _accessor, args);
             return JsValue.Undefined;
         })),
         "focus" => JsValue.Object(Method(name, 0, _ =>

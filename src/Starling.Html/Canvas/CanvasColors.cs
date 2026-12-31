@@ -17,27 +17,15 @@ public static class CanvasColors
             return new CanvasColor(color.R, color.G, color.B, color.A / 255d);
         }
 
-        bool precise = color.IsColorFunction || color.HasWideGamutData;
-        double a = precise ? Component(color.AlphaF) : color.A / 255d;
-        double c1 = precise ? Component(color.C1) : color.R / 255d;
-        double c2 = precise ? Component(color.C2) : color.G / 255d;
-        double c3 = precise ? Component(color.C3) : color.B / 255d;
         var destination = Space(format);
         if (format.Float16)
         {
-            // A floating-point canvas can retain colors outside the target gamut.
-            var components = color.Space == ColorSpace.Srgb
-                ? (c1, c2, c3)
-                : ColorConversion.ToSrgb(color.Space, c1, c2, c3);
-            Span<double> channels = stackalloc double[] { components.Item1, components.Item2, components.Item3, a };
-            if (destination != PredefinedColorSpace.Srgb)
-            {
-                Convert(channels, PredefinedColorSpace.Srgb, destination);
-            }
-
-            return CanvasColor.FromComponents(channels[0], channels[1], channels[2], a);
+            Span<double> channels = stackalloc double[4];
+            ConvertColor(color, destination, channels);
+            return CanvasColor.FromComponents(channels[0], channels[1], channels[2], channels[3]);
         }
 
+        var (c1, c2, c3, a) = Components(color);
         var (r, g, b) = destination == PredefinedColorSpace.SrgbLinear
             ? GamutMapper.MapToSrgb(color.Space, c1, c2, c3)
             : GamutMapper.MapToDisplayP3(color.Space, c1, c2, c3);
@@ -50,6 +38,32 @@ public static class CanvasColors
 
         return new CanvasColor(ToByte(r), ToByte(g), ToByte(b), a);
     }
+
+    // Floating-point canvases and color wells need a colorimetric conversion
+    // that retains components outside the target gamut.
+    internal static void ConvertColor(CssColor color, PredefinedColorSpace destination, Span<double> channels)
+    {
+        var (c1, c2, c3, a) = Components(color);
+        var source = color.Space == ColorSpace.DisplayP3 ? PredefinedColorSpace.DisplayP3 : PredefinedColorSpace.Srgb;
+        if (color.Space is not (ColorSpace.Srgb or ColorSpace.DisplayP3))
+        {
+            (c1, c2, c3) = ColorConversion.ToSrgb(color.Space, c1, c2, c3);
+        }
+
+        channels[0] = c1;
+        channels[1] = c2;
+        channels[2] = c3;
+        channels[3] = a;
+        if (source != destination)
+        {
+            Convert(channels[..4], source, destination);
+        }
+    }
+
+    private static (double, double, double, double) Components(CssColor color) =>
+        color.IsColorFunction || color.HasWideGamutData
+            ? (Component(color.C1), Component(color.C2), Component(color.C3), Component(color.AlphaF))
+            : (color.R / 255d, color.G / 255d, color.B / 255d, color.A / 255d);
 
     private static double Component(double value) => double.IsNaN(value) ? 0 : value;
 

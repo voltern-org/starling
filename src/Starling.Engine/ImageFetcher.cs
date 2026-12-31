@@ -136,6 +136,12 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
     public bool TryResolve(Element element, out ResolvedImage image)
     {
+        if (HtmlEmbeddedImages.Current(element) is { } embedded)
+        {
+            image = new ResolvedImage(embedded.Natural, embedded);
+            return true;
+        }
+
         // A scripted page keeps the image of each <img> on its current request.
         if (HtmlImageElements.CurrentImage(element) is { } loaded)
         {
@@ -797,6 +803,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             Headers = headers,
             Body = null,
             Origin = _client.Origin,
+            Preloads = _client.Preloads,
             Timing = _client.Timing with
             {
                 InitiatorType = metadata.InitiatorType ?? metadata.Destination switch

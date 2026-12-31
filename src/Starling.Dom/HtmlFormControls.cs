@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Starling.Common.Encoding;
@@ -32,13 +31,8 @@ public sealed record FormValidityState(
 /// owners and the entry list.</summary>
 public static partial class HtmlFormControls
 {
-    private static readonly FrozenSet<string> TextInputTypes = FrozenSet.ToFrozenSet(
-    [
-        "text", "search", "email", "url", "tel", "password", "number",
-    ], StringComparer.OrdinalIgnoreCase);
-
     /// <summary>A listed element (HTML §4.10.2).</summary>
-    public static bool IsFormControl(Element element) => element.IsFormAssociatedCustomElement
+    public static bool IsFormControl(Element element) => (element.IsFormAssociatedCustomElement && element.CustomElementState == CustomElementState.Custom)
         || (element.Namespace == Element.HtmlNamespace && element.LocalName switch
         {
             "button" or "fieldset" or "input" or "object" or "output" or "select" or "textarea" => true,
@@ -61,7 +55,7 @@ public static partial class HtmlFormControls
     /// <summary>A control whose text the user edits.</summary>
     public static bool IsTextControl(Element element)
         => element.LocalName == "textarea"
-            || (element.LocalName == "input" && TextInputTypes.Contains(InputType(element)));
+            || (element.LocalName == "input" && HtmlInputTypes.OnEnter(element) == HtmlInputTypes.EnterAction.Field);
 
     /// <summary>An HTML input in the Password state.</summary>
     public static bool IsPasswordField(Element element)
@@ -97,7 +91,7 @@ public static partial class HtmlFormControls
 
     public static string Value(Element element) => element.LocalName switch
     {
-        "textarea" => NormalizeNewlines(element.InputValue ?? element.TextContent),
+        "textarea" => NormalizeNewlines(element.InputValue ?? element.ChildText),
         "select" => SelectValue(element),
         "option" => OptionValue(element),
         "button" => element.GetAttribute("value") ?? element.TextContent.Trim(),
@@ -250,7 +244,7 @@ public static partial class HtmlFormControls
     public static string DefaultValue(Element element) => element.LocalName switch
     {
         "output" => element.FormStateIfAny?.OutputDefaultOverride ?? element.TextContent,
-        "textarea" => element.TextContent,
+        "textarea" => element.ChildText,
         _ => element.GetAttribute("value") ?? "",
     };
 
@@ -301,6 +295,7 @@ public static partial class HtmlFormControls
         var groupHadChecked = radio && RadioGroupHasChecked(element);
         var was = Checked(element);
         element.FormState.Checkedness = value;
+        CancelSwitchDrag(element);
         if (was != value)
         {
             NoteCheckednessChanged(element);
@@ -373,6 +368,15 @@ public static partial class HtmlFormControls
         }
     }
 
+    internal static void CancelSwitchDrag(Element element)
+    {
+        if (element.FormStateIfAny is { SwitchPosition: not null } state)
+        {
+            state.SwitchPosition = null;
+            element.NoteFormStateChanged();
+        }
+    }
+
     public static bool Indeterminate(Element element) => element.FormStateIfAny?.Indeterminate ?? false;
 
     public static void SetIndeterminate(Element element, bool value)
@@ -399,7 +403,7 @@ public static partial class HtmlFormControls
         {
             "input" => InputType(element) switch
             {
-                "checkbox" => Indeterminate(element),
+                "checkbox" => !element.HasAttribute("switch") && Indeterminate(element),
                 "radio" => !Checked(element) && !OtherRadioGroupMembers(element).Any(Checked),
                 _ => false,
             },
@@ -512,6 +516,16 @@ public static partial class HtmlFormControls
 
     internal static void AttributeChanged(Element element, string name, string? oldValue)
     {
+        if (element.LocalName == "input" && name is "checked" or "disabled" or "type" or "switch")
+        {
+            CancelSwitchDrag(element);
+        }
+
+        if (name == "form" && element.LocalName != "img")
+        {
+            ClearParserFormOwner(element);
+        }
+
         switch (element.LocalName, name)
         {
             case ("input", "checked"):
@@ -534,6 +548,10 @@ public static partial class HtmlFormControls
                 break;
             case ("input", "value"):
                 element.FormStateIfAny?.ValueRanges?.ValueChanged(element);
+                break;
+            case ("input", "colorspace" or "alpha") when element.InputValue is { } color && InputType(element) == "color":
+                // Without a dirty value the getter still reads the original value attribute.
+                element.InputValue = HtmlInputTypes.Sanitize(element, "color", color);
                 break;
             case ("input", "multiple") when element.InputValue is { } value && InputType(element) == "email":
                 element.InputValue = HtmlInputTypes.Sanitize(element, "email", value);
@@ -644,6 +662,11 @@ public static partial class HtmlFormControls
 
     internal static void ChildrenChanged(Node parent, Node child, bool inserted, bool moving = false, bool replacingAll = false)
     {
+        if (!inserted && child is Element subtree && subtree.OwnerDocument is { MayHaveParserFormOwners: true })
+        {
+            ResetSeparatedParserOwners(subtree, moving);
+        }
+
         UpdateRadioGroups(parent, child, inserted);
         if (parent is Element { LocalName: "textarea", InputValue: null } textarea)
         {
@@ -914,6 +937,11 @@ public static partial class HtmlFormControls
         if (element.Namespace != Element.HtmlNamespace)
         {
             return null;
+        }
+
+        if (element.FormStateIfAny?.ParserFormOwner is { } assigned)
+        {
+            return assigned;
         }
 
         if (element.IsConnected && IsFormControl(element) && element.GetAttribute("form") is { } formId)
@@ -1246,6 +1274,11 @@ public static partial class HtmlFormControls
     public static void ResetControls(Element form)
     {
         using var reactions = new CustomElementReactionScope(form);
+        ResetControlValues(form);
+    }
+
+    internal static void ResetControlValues(Element form)
+    {
         foreach (var control in FormControls(form))
         {
             ResetControl(control);
@@ -1257,7 +1290,7 @@ public static partial class HtmlFormControls
         SetUserValidityOf(control, value: false);
         if (control.IsFormAssociatedCustomElement)
         {
-            control.OwnerDocument?.CustomElementHost?.FormReset(control);
+            control.OwnerDocument?.CustomElementReactionHost?.FormReset(control);
             return;
         }
 
@@ -1269,6 +1302,7 @@ public static partial class HtmlFormControls
                 {
                     state.ValueRanges?.ValueChanged(control);
                     state.Checkedness = null;
+                    state.SwitchPosition = null;
                     state.SelectedFiles = null;
                     state.UserEditedValue = false;
                     state.UncommittedEditBaseline = null;

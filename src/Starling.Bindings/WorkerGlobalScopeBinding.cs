@@ -35,6 +35,7 @@ internal sealed record WorkerStart(StarlingUrl ScriptUrl, FetchClient Creator, s
 {
     public required RequestCredentials ModuleCredentials { get; init; }
     public required IndexedDbStorage IndexedDb { get; init; }
+    public required BroadcastChannelHub BroadcastChannels { get; init; }
     public required WorkerQuota Quota { get; init; }
 
     /// <summary>The entry a <c>blob:</c> script URL resolved to when the
@@ -273,6 +274,7 @@ internal sealed class WorkerScope
     {
         _indexedDb?.Discard();
         WorkerBinding.Shutdown(_runtime);
+        BroadcastChannelBinding.Shutdown(_runtime);
         _bootHold?.Dispose();
         _bootHold = null;
         if (_start.ServiceWorkers is { } serviceWorkers)
@@ -320,6 +322,7 @@ internal sealed class WorkerScope
             Http = _owner.Http,
             ClientDocument = _clientDocument,
             Origin = _origin,
+            BroadcastChannels = _start.BroadcastChannels,
             Url = _url.ToString(),
             IsSecureContext = _start.IsSecureContext,
             Policies = () => Policies,
@@ -392,6 +395,9 @@ internal sealed class WorkerScope
         IdlInterfaces.Operation(realm, global, "close", 0, (thisValue, _) =>
         {
             WorkerRealms.RequireGlobal(realm, thisValue, "close");
+            // Broadcast eligibility ends at the closing flag, even while
+            // the worker continues its current script.
+            BroadcastChannelBinding.Shutdown(_runtime);
             _thread.Close();
             return JsValue.Undefined;
         });
@@ -537,6 +543,7 @@ internal sealed class WorkerRealmSetup
     public required Document ClientDocument { get; init; }
 
     public required Origin Origin { get; init; }
+    public required BroadcastChannelHub BroadcastChannels { get; init; }
 
     /// <summary>The worker's URL when the realm is created.</summary>
     public required string Url { get; init; }
@@ -593,6 +600,7 @@ internal static class WorkerRealms
         FetchBinding.Install(runtime, setup.Http, setup.ClientDocument);
         TimersBinding.Install(runtime, thread.Loop, "WorkerGlobalScope");
         MessagingBinding.InstallChannel(runtime);
+        BroadcastChannelBinding.Install(runtime, setup.BroadcastChannels, setup.Origin);
         PerformanceBinding.InstallWorker(runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => thread.NowMilliseconds, setup.Url);
         WebSocketBinding.Install(runtime, setup.Http, setup.ClientDocument);

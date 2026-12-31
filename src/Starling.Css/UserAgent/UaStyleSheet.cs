@@ -300,6 +300,12 @@ public static class UaStyleSheet
           padding: 0;
         }
         input[type="radio"] { border-radius: 50%; }
+        input[type="checkbox"][switch] {
+          inline-size: 28px;
+          block-size: 16px;
+          border: none;
+          border-radius: 999px;
+        }
         /* Chrome's UA margins for the check controls. */
         input[type="checkbox"] { margin: 3px 3px 3px 4px; }
         input[type="radio"] { margin: 3px 3px 0 5px; }

@@ -1055,7 +1055,7 @@ public sealed partial class PageSession : IAsyncDisposable
             return kept.Title;
         }
 
-        var title = document.DescendantElements().FirstOrDefault(e => e.LocalName == "title")?.TextContent;
+        var title = HtmlDocumentMembers.ReadTitle(document);
         _title = (document, document.MutationVersion, title);
         return title;
     }

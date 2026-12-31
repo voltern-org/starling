@@ -128,7 +128,14 @@ public class Element : Node
     /// element without internals.</summary>
     public CustomStateSet? CustomStates => AttachedInternals?.States;
 
-    internal void MakeFormAssociated() => FormAssociated ??= new FormAssociatedState();
+    internal void MakeFormAssociated()
+    {
+        FormAssociated ??= new FormAssociatedState();
+        if (OwnerDocument is { } document)
+        {
+            document.MayHaveCustomFormControls = true;
+        }
+    }
 
     /// <summary>A failed upgrade drops the definition, so the element is no
     /// longer form-associated.</summary>
@@ -197,7 +204,7 @@ public class Element : Node
             throw DomException.Create("NotSupportedError", $"A '{LocalName}' element cannot host a shadow root.");
         }
 
-        if (OwnerDocument?.CustomElementHost?.DisablesShadow(this) == true)
+        if (OwnerDocument?.CustomElementReactionHost?.DisablesShadow(this) == true)
         {
             throw DomException.Create("NotSupportedError", "The custom element definition disables shadow roots.");
         }
@@ -241,6 +248,7 @@ public class Element : Node
     {
         var shadow = AttachShadow(init);
         shadow.IsDeclarative = true;
+        shadow.AvailableToElementInternals = true;
         return shadow;
     }
 
@@ -266,12 +274,23 @@ public class Element : Node
     /// every script it creates, so <c>innerHTML</c> scripts never run.</summary>
     internal bool ScriptAlreadyStarted { get; set; }
 
-    public string? Prefix { get; init; }
+    private string? _prefix;
+    public string? Prefix { get => _prefix; init => _prefix = value; }
 
     public string Namespace { get; }
 
     /// <summary>Lower-cased tag name used by HTML parser and layout tests.</summary>
-    public string TagName { get; }
+    public string TagName { get; private set; }
+
+    // DOM §4.9 assigns the qualified name only after an autonomous
+    // constructor returns. A nested call has its own requested prefix.
+    internal void CompleteCustomElementCreation(Element requested)
+    {
+        _prefix = requested.Prefix;
+        TagName = requested.TagName;
+        IsValue = null;
+        RegistryMode = requested.RegistryMode;
+    }
 
     private NamedNodeMap? _attributes;
     private DomTokenList? _classList;
@@ -630,17 +649,24 @@ public class Element : Node
     }
 
     /// <summary>Whether this object represents a child document instead of its fallback content.</summary>
-    public bool ShowsObjectDocument { get; private set; }
+    public bool ShowsObjectDocument => LocalName == "object" && ShowsEmbeddedDocument;
 
-    /// <summary>Switches the object between its child document and its fallback subtree.</summary>
-    internal void SetObjectDocumentVisible(bool visible)
+    internal bool ShowsEmbeddedDocument { get; private set; }
+
+    internal void SetEmbeddedDocument(Document? document)
     {
-        if (ShowsObjectDocument == visible)
+        var visible = document is not null;
+        if (!HtmlEmbeddedImages.SetSvgSize(this, document) && ShowsEmbeddedDocument == visible)
         {
             return;
         }
 
-        ShowsObjectDocument = visible;
+        ShowsEmbeddedDocument = visible;
+        EmbeddedContentChanged();
+    }
+
+    internal void EmbeddedContentChanged()
+    {
         if (OwnerDocument is { } document)
         {
             document.BumpMutationVersion();
@@ -786,7 +812,7 @@ public class Element : Node
                 d.RecordSlotAssignmentChange(shadow.Host);
             }
 
-            if (CustomElementState == CustomElementState.Custom && d.CustomElementHost is { } host)
+            if (CustomElementState == CustomElementState.Custom && d.CustomElementReactionHost is { } host)
             {
                 host.EnterReactionScope();
                 try
@@ -804,7 +830,7 @@ public class Element : Node
                 }
             }
             else if (attribute.Namespace is null && attribute.LocalName == "disabled" && LocalName == "fieldset"
-                && d.CustomElementHost is { HasDefinitions: true } fieldsetHost)
+                && d.CustomElementReactionHost is { HasDefinitions: true } fieldsetHost)
             {
                 fieldsetHost.EnterReactionScope();
                 try
@@ -815,6 +841,11 @@ public class Element : Node
                 {
                     fieldsetHost.LeaveReactionScope();
                 }
+            }
+            if (changed && attribute.Namespace is null && attribute.LocalName == "id" && d.MayHaveCustomFormReferences && IsConnected)
+            {
+                using var scope = new CustomElementReactionScope(this);
+                HtmlFormControls.CustomFormIdChanged(this, oldValue, Id);
             }
             return;
         }

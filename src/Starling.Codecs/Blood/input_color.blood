@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §4.10.5.1.14 serializes limited sRGB at 8 bits per component,
+// including alpha. Display P3 keeps out-of-gamut color components.
+@export("starling_html_input_color")
+pub fn html_input_color(mut rgba: [f64], flags: i32) -> i32 {
+    if rgba.len() != 4 || flags < 0 || flags > 3 { return 0 }
+    for i in 0u64..4u64 {
+        let component = rgba[i]
+        if !std.f64.is_finite(component) { component = 0.0 }
+        if i == 3 && (flags == 0 || flags == 2) { component = 1.0 }
+        if flags < 2 || i == 3 {
+            if component < 0.0 { component = 0.0 }
+            if component > 1.0 { component = 1.0 }
+        }
+        if flags < 2 {
+            component = std.f64.floor(component * 255.0 + 0.5) / 255.0
+        }
+        rgba[i] = component
+    }
+    1
+}

@@ -121,8 +121,10 @@ public static class HtmlActivation
             case "checkbox":
                 {
                     var wasChecked = HtmlFormControls.Checked(element);
+                    var wasIndeterminate = HtmlFormControls.Indeterminate(element);
                     HtmlFormControls.SetChecked(element, !wasChecked);
-                    return new PreActivation.CheckboxToggled(wasChecked);
+                    HtmlFormControls.SetIndeterminate(element, false);
+                    return new PreActivation.CheckboxToggled(wasChecked, wasIndeterminate);
                 }
             case "radio":
                 {
@@ -151,6 +153,7 @@ public static class HtmlActivation
         {
             case PreActivation.CheckboxToggled toggled:
                 HtmlFormControls.SetChecked(element, toggled.WasChecked);
+                HtmlFormControls.SetIndeterminate(element, toggled.WasIndeterminate);
                 break;
             case PreActivation.RadioChecked { WasChecked: false } radio:
                 // A listener may have changed the type, so restore both radios explicitly rather than rely on
@@ -224,6 +227,13 @@ public static class HtmlActivation
                 break;
             case "reset":
                 ResetFormOwner(input);
+                break;
+            default:
+                if (HtmlInputTypes.ShowsPickerOnClick(type) && input.OwnerDocument is { } document)
+                {
+                    document.ConsumePickerActivation?.Invoke(document);
+                }
+
                 break;
         }
     }
@@ -351,7 +361,7 @@ public static class HtmlActivation
     {
         if (HtmlFormControls.FormOwner(control) is { IsConnected: true } form)
         {
-            Reset(form);
+            ResetCore(form);
         }
     }
 
@@ -359,9 +369,17 @@ public static class HtmlActivation
     public static void Reset(Element form)
     {
         ArgumentNullException.ThrowIfNull(form);
+        // The reset() IDL method has CEReactions. Button activation leaves
+        // custom element callbacks on the agent's backup queue.
+        using var reactions = new CustomElementReactionScope(form);
+        ResetCore(form);
+    }
+
+    private static void ResetCore(Element form)
+    {
         if (form.DispatchEvent(new Event("reset", new EventInit(Bubbles: true, Cancelable: true)) { IsTrusted = true }))
         {
-            HtmlFormControls.ResetControls(form);
+            HtmlFormControls.ResetControlValues(form);
         }
     }
 
@@ -474,7 +492,7 @@ internal abstract record PreActivation
         public static readonly None Instance = new();
     }
 
-    internal sealed record CheckboxToggled(bool WasChecked) : PreActivation;
+    internal sealed record CheckboxToggled(bool WasChecked, bool WasIndeterminate) : PreActivation;
 
     internal sealed record RadioChecked(bool WasChecked, Element? PreviouslyChecked) : PreActivation;
 }

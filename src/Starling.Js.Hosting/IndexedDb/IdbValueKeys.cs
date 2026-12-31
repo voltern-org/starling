@@ -22,9 +22,9 @@ internal static class IdbValueKeys
                 return new IdbKey.Text(t.Value);
             case SerializedValue.Buffer b:
                 return new IdbKey.Binary(b.Bytes);
-            case SerializedValue.TypedArray a:
+            case SerializedValue.TypedArray { IsOutOfBounds: false } a:
                 return new IdbKey.Binary(a.Backing.Bytes.AsSpan(a.ByteOffset, a.Length * ElementWidth(a.Type)));
-            case SerializedValue.DataView v:
+            case SerializedValue.DataView { IsOutOfBounds: false } v:
                 return new IdbKey.Binary(v.Backing.Bytes.AsSpan(v.ByteOffset, v.ByteLength));
             case SerializedValue.Array array:
                 if (depth == IdbKey.MaxArrayDepth || array.Length > array.Properties.Count)

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// HTML §13.2.6.4.1. Mode plus one: 1 standards, 2 limited quirks, 3 quirks.
+// The two parsers share one list of legacy public identifier prefixes.
+@export("starling_html_doctype")
+pub fn html_doctype(public_id: [u16], system_id: [u16], prefixes: [u8], force: i32) -> i32 {
+    if force == 1 { return 3 }
+    if force != 0 || prefixes.len() == 0 { return 0 }
+    if starling_ascii_keyword(system_id, "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd") {
+        return 3
+    }
+    if public_id.len() == 0 { return 1 }
+    if starling_ascii_keyword(public_id, "html")
+        || starling_ascii_keyword(public_id, "-/w3c/dtd html 4.0 transitional/en")
+        || starling_ascii_keyword(public_id, "-//w3o//dtd w3 html strict 3.0//en//") {
+        return 3
+    }
+    if doctype_starts_with(public_id, "-//w3c//dtd html 4.01 frameset//")
+        || doctype_starts_with(public_id, "-//w3c//dtd html 4.01 transitional//") {
+        return if system_id.len() == 0 { 3 } else { 2 }
+    }
+    if doctype_starts_with(public_id, "-//w3c//dtd xhtml 1.0 frameset//")
+        || doctype_starts_with(public_id, "-//w3c//dtd xhtml 1.0 transitional//") {
+        return 2
+    }
+    if public_id[0] != 43 && public_id[0] != 45 { return 1 }
+    let n = 0u64
+    let matching = true
+    for i in 0u64..prefixes.len() {
+        let c = prefixes[i]
+        if c == 10 || c == 13 {
+            if matching && n > 0 { return 3 }
+            n = 0
+            matching = true
+        } else if matching {
+            if n >= public_id.len() {
+                matching = false
+            } else {
+                let unit = public_id[n]
+                let folded = if unit >= 65 && unit <= 90 { unit + 32 } else { unit }
+                matching = folded == c.to_u16()
+                n = n + 1
+            }
+        }
+    }
+    if matching && n > 0 { 3 } else { 1 }
+}
+
+fn doctype_starts_with(value: [u16], prefix: str) -> bool {
+    value.len() >= prefix.len() && starling_ascii_keyword(value[0..prefix.len()], prefix)
+}

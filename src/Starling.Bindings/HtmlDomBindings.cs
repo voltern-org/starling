@@ -45,7 +45,7 @@ internal static partial class HtmlDomBindings
                 element.SetIsValue(isValue);
             }
 
-            return CustomElementsBinding.CreateDefinedElement(realm, self, element) ?? IdlMarshal.Wrap(realm, element);
+            return CustomElementsBinding.CreateDefinedElement(self, element) ?? IdlMarshal.Wrap(realm, element);
         }
         catch (DomException ex)
         {
@@ -68,7 +68,7 @@ internal static partial class HtmlDomBindings
             }
 
 
-            return CustomElementsBinding.CreateDefinedElement(realm, self, element) ?? IdlMarshal.Wrap(realm, element);
+            return CustomElementsBinding.CreateDefinedElement(self, element) ?? IdlMarshal.Wrap(realm, element);
         }
         catch (DomException ex)
         {
@@ -92,6 +92,7 @@ internal static partial class HtmlDomBindings
     {
         var node = IdlMarshal.RequireInterface<Node>(realm, args, 0, "importNode", "Node", 1);
         var options = IdlMarshal.Argument(args, 1);
+        var fallback = CustomElementRegistryMode.For(self.CustomElementHost);
         if (options.IsObject)
         {
             var registry = options.AsObject.Get("customElementRegistry");
@@ -100,7 +101,7 @@ internal static partial class HtmlDomBindings
                 throw new JsThrow(realm.NewTypeError("importNode requires a non-null CustomElementRegistry."));
             }
 
-            CustomElementsBinding.RegistryOption(realm, self, registry);
+            fallback = CustomElementsBinding.RegistryOption(realm, self, registry);
         }
 
         var deep = options.IsObject ? !JsValue.ToBoolean(options.AsObject.Get("selfOnly")) : JsValue.ToBoolean(options);
@@ -109,7 +110,7 @@ internal static partial class HtmlDomBindings
             throw DomException.Create("NotSupportedError", "Documents and shadow roots cannot be imported.");
         }
 
-        return IdlMarshal.Wrap(realm, NodeClone.Clone(node, self, deep, excludeDescendant: null, useDocumentRegistry: true));
+        return IdlMarshal.Wrap(realm, NodeClone.Clone(node, self, deep, excludeDescendant: null, fallback));
     }
 
     private static partial JsValue DocumentCreateEvent(JsRealm realm, Document self, JsObject wrapper, string @interface) =>

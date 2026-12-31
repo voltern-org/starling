@@ -762,14 +762,26 @@ public sealed class Document : Node
 
     internal bool HasRadiosWithFormAttribute { get; set; }
 
+    internal bool MayHaveCustomFormControls { get; set; }
+    internal bool MayHaveCustomFormReferences { get; set; }
+
     /// <summary>Host state changed so operations waiting for visibility or system focus can retry.</summary>
     public event Action? ViewActivated;
 
     internal void NotifyViewActivated() => ViewActivated?.Invoke();
 
-    /// <summary>The custom element registry and reaction queues of this
-    /// document's realm. Null for a document without a browsing context.</summary>
+    /// <summary>The document's registry. A document without a browsing
+    /// context can acquire a scoped registry through initialize().</summary>
     internal ICustomElementHost? CustomElementHost { get; set; }
+
+    // The HTML layer supplies CSS color parsing for input elements.
+    internal Func<string, bool, bool, string>? SerializeInputColor { get; set; }
+
+    // An inert document can contain elements with explicit scoped registries
+    // while keeping its own registry null.
+    internal ICustomElementHost? ScopedReactionHost { get; set; }
+
+    internal ICustomElementHost? CustomElementReactionHost => CustomElementHost ?? ScopedReactionHost;
 
     /// <summary>Raise <see cref="NodeConnected"/> for <paramref name="node"/>
     /// if a host has subscribed. Called from the tree-mutation path.</summary>
@@ -800,6 +812,7 @@ public sealed class Document : Node
     /// <summary>The window's microtask queue for deferred selectedcontent updates.</summary>
     internal Action<Action>? SelectMicrotaskQueue { get; set; }
     internal bool MayHoldSelectedContent { get; private set; }
+    internal bool MayHaveParserFormOwners { get; set; }
 
     internal bool WindowDiscarded { get; set; }
     internal int PlannedFormNavigations { get; set; }
@@ -926,6 +939,8 @@ public sealed class Document : Node
 
     internal Action<Element, string>? OpenBackgroundLink { get; set; }
 
+    internal Action<Document>? ConsumePickerActivation { get; set; }
+
     /// <summary>Gives a new document its URL before its script runs.
     /// <paramref name="aboutBaseUrl"/> is HTML's "about base URL": the creator's
     /// document base URL for an about:blank or about:srcdoc document, or null.
@@ -992,9 +1007,19 @@ public sealed class Document : Node
 
     internal void NoteElementOwned(Element element)
     {
+        if (element.IsFormAssociatedCustomElement)
+        {
+            MayHaveCustomFormControls = true;
+        }
+
         if (!MayHoldSelectedContent && element is { Namespace: Element.HtmlNamespace, LocalName: "selectedcontent" })
         {
             MayHoldSelectedContent = true;
+        }
+
+        if (!MayHaveParserFormOwners && element.FormStateIfAny?.ParserFormOwner is not null)
+        {
+            MayHaveParserFormOwners = true;
         }
 
         if (!_mayHoldBaseElement && IsHtmlBase(element))

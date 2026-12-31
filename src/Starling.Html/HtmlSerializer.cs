@@ -163,12 +163,27 @@ public static class HtmlSerializer
             sb.Append(" shadowrootclonable=\"\"");
         }
 
-        if (shadow.RegistryMode != CustomElementRegistryMode.Global && shadow.OwnerDocument?.CustomElementHost is not null)
+        var registry = CustomElementRegistries.Of(shadow);
+        if (registry is { IsScoped: true } || registry != shadow.OwnerDocument?.CustomElementHost)
         {
             sb.Append(" shadowrootcustomelementregistry=\"\"");
         }
 
         return sb.Append('>').ToString();
+    }
+
+    // HTML and XML both record a boundary that can reparse as null.
+    // A return to the global registry has no corresponding marker.
+    internal static bool NeedsRegistryAttribute(Element element)
+    {
+        if (element.Namespace != Element.HtmlNamespace || CustomElementRegistries.Of(element) is { IsScoped: false })
+        {
+            return false;
+        }
+
+        var inherited = element.ParentNode is Element or ShadowRoot
+            ? CustomElementRegistries.Of(element.ParentNode) : element.OwnerDocument?.CustomElementHost;
+        return CustomElementRegistries.Of(element) != inherited && !element.HasAttributeNS(null, "customelementregistry");
     }
 
     private static void SerializeElement(
@@ -188,10 +203,7 @@ public static class HtmlSerializer
             sb.Append('"');
         }
 
-        if (element.Namespace == Element.HtmlNamespace && element.RegistryMode != CustomElementRegistryMode.Global
-            && element.OwnerDocument?.CustomElementHost is not null
-            && CustomElementRegistries.Inherited(element.ParentNode) == CustomElementRegistryMode.Global
-            && !element.HasAttributeNS(null, "customelementregistry"))
+        if (NeedsRegistryAttribute(element))
         {
             sb.Append(" customelementregistry=\"\"");
         }

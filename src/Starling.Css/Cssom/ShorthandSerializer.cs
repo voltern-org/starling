@@ -11,6 +11,9 @@ namespace Starling.Css.Cssom;
 /// equal their initial value are left out where the shorthand allows it.</summary>
 internal static class ShorthandSerializer
 {
+    internal static string PositionTry(string order, string fallbacks)
+        => order == "normal" ? fallbacks : string.Concat(order, " ", fallbacks);
+
     /// <summary>The value of <paramref name="shorthand"/>; empty when a
     /// longhand has no value or the shorthand cannot express the longhands.</summary>
     /// <param name="shorthand">A shorthand name that <see cref="PropertyRegistry.TryGetLonghands"/> knows.</param>
@@ -41,6 +44,7 @@ internal static class ShorthandSerializer
             "white-space" => WhiteSpace(v[0], v[1], v[2]),
             "text-align" => TextAlign(v[0], v[1]),
             "text-spacing" => TextSpacing(v[0], v[1]),
+            "position-try" => PositionTry(v[0], v[1]),
             "grid-row-gap" or "grid-column-gap" or "color-adjust" => v[0],
             "page-break-before" or "page-break-after" or "page-break-inside" => PageBreak(shorthand, v[0]),
             "border-top" or "border-right" or "border-bottom" or "border-left" or "border-inline-start" or "border-inline-end"
@@ -103,6 +107,8 @@ internal static class ShorthandSerializer
 
         switch (shorthand)
         {
+            case "position-try":
+                return PositionTry(v[0], v[1]);
             case "animation" or "animation-range":
                 return AnimationLayers(v, range: shorthand == "animation-range");
             case "font":

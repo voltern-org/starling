@@ -156,7 +156,7 @@ public abstract class Node : EventTarget
     // may be replaced by an element.
     // A node with no children and no shadow root is an ancestor only of itself, so
     // appending a new node at the bottom of a deep chain does not walk the chain.
-    private bool IsHostIncludingInclusiveDescendantOf(Node node)
+    internal bool IsHostIncludingInclusiveDescendantOf(Node node)
     {
         if (node.FirstChild is null && node is not Element { ShadowRoot: not null }
             && node is not HtmlTemplateElement { ExistingContents: not null })
@@ -1072,28 +1072,29 @@ public abstract class Node : EventTarget
         var document = OwnerDocument ?? (this as Document);
         // Insertion into a detached subtree (such as a fragment the HTML
         // fragment parser is building) connects nothing.
-        var customElementHost = document?.CustomElementHost is { HasDefinitions: true } h ? h : null;
+        var customElementHost = document?.CustomElementReactionHost;
         if (document is null || !inserted.IsConnectedToDocument)
         {
+            if (document?.MayHaveCustomFormControls == true)
+            {
+                HtmlFormControls.CustomFormTreeChanged(this, inserted, detached: true);
+            }
             return;
         }
 
         // HTML queues the custom element reactions of every inserted element
         // before any inserted script runs.
-        if (customElementHost is { } host)
+        if (customElementHost is { NeedsConnectionSteps: true } host)
         {
-            if (inserted is Element { CustomElementState: CustomElementState.Custom or CustomElementState.Undefined } root)
-            {
-                host.Connected(root);
-            }
-
+            CustomElementConnection(host, document, inserted);
             foreach (var descendant in inserted.ShadowIncludingDescendants())
             {
-                if (descendant is Element { CustomElementState: CustomElementState.Custom or CustomElementState.Undefined } element)
-                {
-                    host.Connected(element);
-                }
+                CustomElementConnection(host, document, descendant);
             }
+        }
+        if (document.MayHaveCustomFormControls)
+        {
+            HtmlFormControls.CustomFormTreeChanged(this, inserted, detached: false);
         }
 
         if (document.MayHoldSelectedContent)
@@ -1226,7 +1227,7 @@ public abstract class Node : EventTarget
         }
 
         using var reactions = new CustomElementReactionScope(parent);
-        var customElementHost = (OwnerDocument ?? this as Document)?.CustomElementHost;
+        var customElementHost = (OwnerDocument ?? this as Document)?.CustomElementReactionHost;
         var wasConnected = customElementHost is { HasDefinitions: true } && IsConnectedToDocument;
         // HTML §4.2.4, §4.2.6: a link's or style element's sheet leaves the
         // cascade with it, and a style element's sheet follows its children.
@@ -1335,6 +1336,10 @@ public abstract class Node : EventTarget
                 }
             }
         }
+        if (OwnerDocument?.MayHaveCustomFormControls == true)
+        {
+            HtmlFormControls.CustomFormTreeChanged(parent, this, detached: !wasConnected);
+        }
     }
 
     /// <summary>
@@ -1439,9 +1444,8 @@ public abstract class Node : EventTarget
             document.NotifyStyleSheetsChanged();
         }
 
-        if (node.IsConnectedToDocument && document?.CustomElementHost is { HasDefinitions: true } host)
+        if (node.IsConnectedToDocument && document?.CustomElementReactionHost is { HasDefinitions: true } host)
         {
-            // HTML moving steps run before each element's reactions are queued.
             if (node is Element movedElement)
             {
                 MovingSteps(host, movedElement);
@@ -1456,18 +1460,43 @@ public abstract class Node : EventTarget
             }
         }
 
+        if (document?.MayHaveCustomFormControls == true)
+        {
+            if (oldParent != this)
+            {
+                HtmlFormControls.CustomFormTreeChanged(oldParent, node, detached: false);
+            }
+            HtmlFormControls.CustomFormTreeChanged(this, node, detached: !node.IsConnectedToDocument);
+        }
+
         document?.ChildListMutated?.Invoke(oldParent, null, new[] { node }, oldPrevious, oldNext);
         document?.ChildListMutated?.Invoke(this, new[] { node }, null, newPrevious, child);
         SlotChangeSignals.ChildrenChanged(oldParent, null, [node]);
         SlotChangeSignals.ChildrenChanged(this, [node], null);
     }
 
+    private static void CustomElementConnection(ICustomElementHost host, Document document, Node node)
+    {
+        if (node is Element element)
+        {
+            element.RegistryMode.Scoped?.Associate(document);
+            if (element.CustomElementState is CustomElementState.Custom or CustomElementState.Undefined)
+            {
+                host.Connected(element);
+            }
+        }
+        else if (node is ShadowRoot shadow)
+        {
+            shadow.RegistryMode.Scoped?.Associate(document);
+        }
+    }
+
     private static void MovingSteps(ICustomElementHost host, Element element)
     {
-        HtmlFormControls.UpdateFormAssociatedState(element);
         if (element.CustomElementState == CustomElementState.Custom)
         {
             host.Moved(element);
+            HtmlFormControls.UpdateFormAssociatedState(element);
         }
     }
 
@@ -1551,7 +1580,7 @@ public abstract class Node : EventTarget
         }
 
         static bool IsFrame(Node node) =>
-            node is Element { Namespace: Element.HtmlNamespace, LocalName: "iframe" or "frame" or "object" };
+            node is Element { Namespace: Element.HtmlNamespace, LocalName: "iframe" or "frame" or "object" or "embed" };
     }
 
     public IEnumerable<Node> ChildNodes
@@ -1977,9 +2006,17 @@ public abstract class Node : EventTarget
                     if (previous is not null && previous != document)
                     {
                         OpaqueRange.DisconnectFrom(owned);
-                        if (owned.RegistryMode == CustomElementRegistryMode.Null && !previous.IsFragmentParserDocument)
+                        if (owned.RegistryMode.Scoped is { } scoped && document is { CustomElementHost: null })
                         {
-                            owned.RegistryMode = CustomElementRegistries.Inherited(owned.ParentNode);
+                            document.ScopedReactionHost ??= scoped;
+                        }
+                        else if (!previous.IsFragmentParserDocument && owned.RegistryMode != CustomElementRegistryMode.KeepNull
+                            && owned.RegistryMode.Resolve(previous) is null)
+                        {
+                            // DOM §4.5 adopts only an effective global registry.
+                            // A scoped or null parent leaves this descendant null.
+                            owned.RegistryMode = owned == this || CustomElementRegistries.Inherited(owned.ParentNode) == CustomElementRegistryMode.Global
+                                ? CustomElementRegistryMode.Global : CustomElementRegistryMode.Null;
                         }
                     }
 
@@ -2013,7 +2050,7 @@ public abstract class Node : EventTarget
 
                 if (node is Element { CustomElementState: CustomElementState.Custom } element
                     && previous is not null && document is not null && !ReferenceEquals(previous, document)
-                    && (document.CustomElementHost ?? previous.CustomElementHost) is { } host)
+                    && (document.CustomElementReactionHost ?? previous.CustomElementReactionHost) is { } host)
                 {
                     host.Adopted(element, previous, document);
                 }

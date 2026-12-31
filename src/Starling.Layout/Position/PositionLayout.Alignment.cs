@@ -60,7 +60,8 @@ internal sealed partial class PositionLayout
         return new(normal ? null : keyword, edges, inline, normal ? stretchNormal : keyword == "stretch");
     }
 
-    private readonly record struct AxisAlignment(string? Position, AlignmentEdges Edges, bool Inline, bool Stretch)
+    private readonly record struct AxisAlignment(string? Position, AlignmentEdges Edges, bool Inline, bool Stretch,
+        double Before = 0, double After = 0, double? Target = null, bool IgnoreAutoMargins = false)
     {
         public bool Reversed => (Edges & AlignmentEdges.ParentStartHigh) != 0;
 
@@ -89,11 +90,17 @@ internal sealed partial class PositionLayout
             {
                 return Reversed ? extent - highInset - marginBox : lowInset;
             }
+            // Overflow alignment uses the original containing block, even
+            // when position-area reduced the available space for sizing.
+            extent += Before + After;
+            lowInset += Before;
+            highInset += After;
 #if STARLING_BLOOD_ENGINE
-            Span<double> sizes = [extent, lowInset, highInset, marginBox];
-            if (Starling.Codecs.BloodNative.AbsoluteAlignment(Position, (int)Edges, sizes) is { } valid)
+            Span<double> sizes = [extent, lowInset, highInset, marginBox, Target ?? 0];
+            var flags = (int)Edges | (Target.HasValue ? 64 : 0);
+            if (Starling.Codecs.BloodNative.AbsoluteAlignment(Position, flags, sizes) is { } valid)
             {
-                return valid ? sizes[0] : lowInset;
+                return (valid ? sizes[0] : lowInset) - Before;
             }
 #endif
             var low = lowInset;
@@ -106,6 +113,11 @@ internal sealed partial class PositionLayout
 
             var free = high - low - marginBox;
             var offset = low + Fraction() * free;
+            if (Target is { } target)
+            {
+                var far = high - marginBox;
+                offset = Math.Clamp(target - marginBox / 2, Math.Min(low, far), Math.Max(low, far));
+            }
 
             // CSS Align 3 §4.4.1.2. Prefer the requested position if the
             // margin box fits in the union of the original and inset boxes.
@@ -122,7 +134,7 @@ internal sealed partial class PositionLayout
                     offset = first <= last ? Math.Clamp(offset, first, last) : Reversed ? last : first;
                 }
             }
-            return double.IsFinite(offset) ? offset : lowInset;
+            return (double.IsFinite(offset) ? offset : lowInset) - Before;
         }
     }
 }

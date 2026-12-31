@@ -305,6 +305,9 @@ public enum PropertyId
     AnchorName,
     PositionAnchor,
     PositionArea,
+    PositionTryFallbacks,
+    PositionTryOrder,
+    PositionVisibility,
     AnchorScope,
 
     // Visual effects (appended): box shadow

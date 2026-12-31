@@ -440,6 +440,10 @@ internal static partial class WebXhrBindings
         }
 
         x.ResponseObject = null;
+        // Wake the host for the response task once the XHR buffer is ready.
+        // The transfer can finish before the network thread finishes copying.
+        var timing = PerformanceBinding.ResourceTimingsFor(realm, "xmlhttprequest");
+        ResourceTimingInfo? completed = null;
         var networkRequest = new NetworkRequest
         {
             Method = request.Method,
@@ -448,7 +452,8 @@ internal static partial class WebXhrBindings
             Headers = request.RequestHeaders.Clone(),
             Body = body,
             Origin = EnvironmentOrigins.Of(realm, x.Document),
-            Timing = PerformanceBinding.ResourceTimingsFor(realm, "xmlhttprequest"),
+            Preloads = ResourcePreloads.Find(x.Document),
+            Timing = request.Synchronous || timing.Report is null ? timing : timing with { Report = entry => completed = entry },
             Referrer = WindowBinding.ReferrerSource(realm, x.Document),
             ReferrerPolicy = Js.Hosting.DocumentReferrers.PolicyOf(x.Document),
             Mode = RequestMode.Cors,
@@ -516,6 +521,11 @@ internal static partial class WebXhrBindings
             WindowEventLoop.Post(realm, () => runtime.WithActiveVm(() =>
             {
                 stop.Dispose();
+                if (completed is not null)
+                {
+                    timing.Report?.Invoke(completed);
+                }
+
                 if (request.Aborted || !ReferenceEquals(x.Cts, cts))
                 {
                     return;

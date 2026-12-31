@@ -72,3 +72,19 @@ pub fn html_patch_marker(target: [u16], depth: i32) -> i32 {
     if css_name_is(target, "start") { return depth + 3 }
     depth + 2
 }
+
+// HTML §13.2.6.1. Only the document parser can assign a non-ancestor
+// form. Flags: form attribute, fragment parser, template, redirected form.
+// An img is associated for named access but is not a listed control.
+@export("starling_html_parser_form")
+pub fn html_parser_form(name: [u16], flags: i32) -> i32 {
+    if name.len() == 0 || flags < 0 || flags > 15 { return 0 }
+    if flags >= 2 { return 1 }
+    if css_name_is(name, "img") { return 2 }
+    if flags == 1 { return 1 }
+    if css_name_is(name, "input") || css_name_is(name, "button")
+        || css_name_is(name, "fieldset") || css_name_is(name, "object")
+        || css_name_is(name, "output") || css_name_is(name, "select")
+        || css_name_is(name, "textarea") { return 2 }
+    1
+}

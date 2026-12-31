@@ -208,62 +208,63 @@ internal static class MessagingBinding
 
         // HTML §9.4.1 window.postMessage(message, targetOrigin, transfer) and
         // window.postMessage(message, options). The caller may be script of another window.
-        EventTargetBinding.DefineMethod(realm, realm.GlobalObject, "postMessage", (_, args) =>
+        EventTargetBinding.DefineMethod(realm, realm.GlobalObject, "postMessage", (receiver, args) =>
         {
-            PostToWindow(JsVm.RunningRealm ?? realm, realm, args);
+            var target = WindowBinding.WindowReceiver(realm, receiver, "postMessage");
+            PostToWindow(JsVm.RunningRealm ?? realm, target, realm, args);
             return JsValue.Undefined;
         }, length: 1);
     }
 
-    /// <summary>HTML §9.3.3 <c>postMessage</c> called by script in <paramref name="caller"/>
-    /// on the window of <paramref name="target"/>, as through a cross-origin window.</summary>
-    internal static void PostToWindow(JsRealm caller, JsRealm target, JsValue[] args)
+    /// <summary>HTML §9.3.3. The incumbent window supplies the source and origin,
+    /// the receiver gets the message and the operation's realm supplies errors.</summary>
+    internal static void PostToWindow(JsRealm caller, JsRealm target, JsRealm realm, JsValue[] args)
     {
+        IdlMarshal.RequireArguments(realm, args, 1, "Window", "postMessage");
         var sender = WindowProxies.OriginOf(caller);
-        if (Prepare(caller, sender, WindowProxies.OriginOf(target), args) is not { } message
-            || !States.TryGetValue(target, out var state))
+        var message = Prepare(realm, sender, args, out var required);
+        if (!States.TryGetValue(target, out var state))
         {
             return;
         }
 
-        void Deliver() => DeliverToWindow(target, state, message, sender, JsValue.Object(WindowProxies.For(target, caller)));
-        WindowEventLoop.Post(target, Deliver);
+        WindowEventLoop.Post(target, () =>
+        {
+            // The target may navigate while the task is queued.
+            if (required is null || required == WindowProxies.OriginOf(target))
+            {
+                DeliverToWindow(target, state, message, sender, JsValue.Object(WindowProxies.For(target, caller)));
+            }
+        });
     }
 
-    // "window post message steps" 1-6: read the options, serialize the message
-    // in the caller's realm, and drop it when the target window's origin is not
-    // the one the caller asked for. "/" names the caller's own origin.
-    private static SerializedMessage? Prepare(JsRealm caller, Url.Origin sender, Url.Origin targetWindow, JsValue[] args)
+    private static SerializedMessage Prepare(JsRealm realm, Url.Origin sender, JsValue[] args, out Url.Origin? required)
     {
         var second = Arg(args, 1);
         string targetOrigin;
-        JsValue transfer;
-        if (second.IsUndefined || (second.IsObject && !AbstractOperations.IsCallable(second)))
+        List<JsValue> transfer;
+        if (args.Length < 3 && (second.IsNullish || second.IsObject))
         {
-            var origin = Member(second, "targetOrigin");
-            targetOrigin = origin.IsUndefined ? "/" : JsValue.ToStringValue(origin);
-            transfer = Member(second, "transfer");
+            // Web IDL reads inherited dictionary members before targetOrigin.
+            transfer = ReadTransferOptions(realm, second);
+            var origin = IdlMarshal.DictionaryMember(realm, second.IsObject ? second.AsObject : null, "targetOrigin");
+            targetOrigin = origin.IsUndefined ? "/" : IdlMarshal.ToUsvString(realm, origin);
         }
         else
         {
-            targetOrigin = IdlMarshal.ToDomString(caller, second);
-            transfer = Arg(args, 2);
+            targetOrigin = IdlMarshal.ToUsvString(realm, second);
+            var list = Arg(args, 2);
+            transfer = list.IsUndefined ? [] : Iterate(realm, list);
         }
 
-        Url.Origin? required = null;
-        if (targetOrigin == "/")
+        required = targetOrigin switch
         {
-            required = sender;
-        }
-        else if (targetOrigin != "*")
-        {
-            required = Url.UrlParser.Parse(targetOrigin) is { IsOk: true } parsedTarget
-                ? Url.Origin.Of(parsedTarget.Value)
-                : throw DomExceptionBinding.Throw(caller, "SyntaxError", $"Invalid target origin '{targetOrigin}'.");
-        }
-
-        var message = Serialize(caller, Arg(args, 0), transfer.IsUndefined ? [] : Iterate(caller, transfer), source: null, sameAgentCluster: true);
-        return required is not null && required != targetWindow ? null : message;
+            "/" => sender,
+            "*" => null,
+            _ when Url.UrlParser.Parse(targetOrigin) is { IsOk: true } parsedTarget => Url.Origin.Of(parsedTarget.Value),
+            _ => throw DomExceptionBinding.Throw(realm, "SyntaxError", $"Invalid target origin '{targetOrigin}'."),
+        };
+        return Serialize(realm, args[0], transfer, source: null, sameAgentCluster: true);
     }
 
     // "window post message steps" 8: fire messageerror when the data cannot be deserialized.
@@ -285,6 +286,7 @@ internal static class MessagingBinding
             ev = new MessageEventHost("messageerror", default, FrozenArray(realm, [])) { Origin = sender.Serialize(), Source = source };
         }
 
+        ev.IsTrusted = true;
         ErrorReporting.DispatchAtGlobal(realm, ev, state.MessageEventPrototype);
     }
 
@@ -468,9 +470,21 @@ internal static class MessagingBinding
     /// <c>StructuredSerializeOptions</c> dictionary.</summary>
     internal static List<JsValue> ReadTransfer(JsRealm realm, JsValue second)
     {
-        if (second.IsObject && !AbstractOperations.GetMethod(realm.ActiveVm, second, Js.Intrinsics.SymbolCtor.Iterator).IsNullish)
+        if (second.IsObject)
         {
-            return Iterate(realm, second);
+            var method = AbstractOperations.GetMethod(realm.ActiveVm, second, Js.Intrinsics.SymbolCtor.Iterator);
+            if (!method.IsNullish)
+            {
+                // Web IDL overload resolution passes the method it already
+                // read to the sequence conversion, including for accessors.
+                var vm = realm.ActiveVm;
+                var iterator = AbstractOperations.Call(vm, method, second, []);
+                if (!iterator.IsObject)
+                {
+                    throw new JsThrow(realm.NewTypeError("The transfer iterator must return an object."));
+                }
+                return ReadObjects(realm, new IteratorRecord(iterator, AbstractOperations.Get(vm, iterator.AsObject, "next"), Done: false));
+            }
         }
 
         return ReadTransferOptions(realm, second);
@@ -492,7 +506,7 @@ internal static class MessagingBinding
     internal static SerializedMessage Serialize(JsRealm realm, JsValue message, List<JsValue> transfer, MessagePortHost? source, bool sameAgentCluster)
     {
         var memory = new Dictionary<JsObject, Value>(ReferenceEqualityComparer.Instance);
-        var buffers = new List<JsArrayBuffer>();
+        var buffers = new List<(JsArrayBuffer Source, Value.Buffer Holder)>();
         var hosts = new List<MessagePortHost>();
         var handles = new List<Dom.Media.MediaSourceHandle>();
         List<(Html.Canvas.ImageBitmap Source, Value.ImageBitmap Holder)>? bitmaps = null;
@@ -522,8 +536,9 @@ internal static class MessagingBinding
                     throw DomExceptionBinding.Throw(realm, "DataCloneError", "An ArrayBuffer is detached and could not be cloned.");
                 }
 
-                memory.Add(obj, new Value.Buffer(buffer.GetSpan().ToArray()));
-                buffers.Add(buffer);
+                var holder = Value.Buffer.PendingTransfer(buffer.ByteLength, buffer.MaxByteLength);
+                memory.Add(obj, holder);
+                buffers.Add((buffer, holder));
             }
             else if (IdlInterfaces.Unwrap<Html.Canvas.ImageBitmap>(item) is { } bitmap)
             {
@@ -576,6 +591,15 @@ internal static class MessagingBinding
         }
 
         var data = StructuredClone.Serialize(realm, message, memory);
+        foreach (var (buffer, holder) in buffers)
+        {
+            if (buffer.IsDetached)
+            {
+                throw DomExceptionBinding.Throw(realm, "DataCloneError", "An ArrayBuffer was detached during serialization.");
+            }
+            holder.CompleteTransfer(buffer.GetSpan().ToArray());
+        }
+
         if (canvases is not null)
         {
             foreach (var (canvas, holder) in canvases)
@@ -612,7 +636,7 @@ internal static class MessagingBinding
             }
         }
 
-        foreach (var buffer in buffers)
+        foreach (var (buffer, _) in buffers)
         {
             buffer.Detach();
         }
@@ -671,12 +695,26 @@ internal static class MessagingBinding
 
     internal static List<JsValue> Iterate(JsRealm realm, JsValue iterable)
     {
+        if (!iterable.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError("Expected a sequence of objects."));
+        }
+
+        return ReadObjects(realm, AbstractOperations.GetIterator(realm, realm.ActiveVm, iterable));
+    }
+
+    private static List<JsValue> ReadObjects(JsRealm realm, IteratorRecord iterator)
+    {
         var items = new List<JsValue>();
         var vm = realm.ActiveVm;
-        var iterator = AbstractOperations.GetIterator(realm, vm, iterable);
         while (AbstractOperations.IteratorStep(realm, vm, ref iterator) is { } step)
         {
-            items.Add(AbstractOperations.IteratorValue(vm, step));
+            var value = AbstractOperations.IteratorValue(vm, step);
+            if (!value.IsObject)
+            {
+                throw new JsThrow(realm.NewTypeError("Expected an object in the sequence."));
+            }
+            items.Add(value);
         }
 
         return items;

@@ -292,7 +292,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // Snapshot paint reads the boxes themselves, without the script host's style lookup.
     internal (BlockBox Root, StyleEngine Style) MaterializeForPaint()
     {
-        if (_relayout is not null && (!_laidOut || _document?.LayoutInvalidationVersion != _laidOutVersion
+        if (_relayout is not null && (!_laidOut || _root?.NeedsAnchorLayout(_scrollState) == true || _document?.LayoutInvalidationVersion != _laidOutVersion
             || (_heldInputs is not null && _heldInputs() != _laidOutInputs)))
         {
             Relayout("paint");
@@ -391,6 +391,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             return;
         }
         if (_relayoutValues is not null && _root is not null && _document is not null && _laidOut
+            && !_root.NeedsAnchorLayout(_scrollState)
             && _document.LayoutVersionOutsideControlValues == _laidOutOutsideValues
             && (_heldInputs is null || _heldInputs() == _laidOutInputs)
             && _relayoutValues(_root))
@@ -569,6 +570,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
         if (box.Generated is { } pseudo)
         {
             _indexedGenerated.TryAdd((pseudo.Origin, pseudo.Kind), box);
+        }
+        else if (box.BackdropOf is { } origin)
+        {
+            _indexedGenerated.TryAdd((origin, PseudoElement.Backdrop), box);
         }
 
         if (box is TextBox { TextNode: { } text } textBox)
@@ -908,6 +913,20 @@ internal sealed class BoxLayoutHost : ILayoutHost
             right = fragmentIndex == fragmentCount - 1 ? right : 0;
         }
         return new Rect(border.X + left, border.Y + top, Math.Max(0, border.Width - left - right), Math.Max(0, border.Height - top - bottom));
+    }
+
+    public (bool X, bool Y) RootScrollAxes(Element element)
+    {
+        EnsureFresh("scrollIntoView");
+        for (var box = BoxByElement.GetValueOrDefault(element); box is not null; box = box.ContainingBlockBox)
+        {
+            if (box.FixedToViewport)
+            {
+                return box.AnchorLayout is { Anchor: { FixedToViewport: false } } anchor
+                    ? (anchor.FollowsX, anchor.FollowsY) : (false, false);
+            }
+        }
+        return (true, true);
     }
 
     public bool TryGetBoundsInAncestor(Element element, Element ancestor, out ViewportRect bounds)
@@ -1392,6 +1411,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public bool IsLayoutCurrent =>
         _relayout is null
         || (_laidOut
+            && _root?.NeedsAnchorLayout(_scrollState) != true
             && (_document is null || _document.LayoutInvalidationVersion == _laidOutVersion)
             && (_heldInputs is null || TryReuseLayout(_heldInputs())));
 
@@ -1823,6 +1843,12 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public string GetComputedProperty(Element element, string propertyName)
         => ComputedProperty(element, propertyName, includeAnimations: true);
 
+    public bool UsesDarkColorScheme(Element element)
+    {
+        EnsureComputedStyleFresh("canvas:color-scheme");
+        return _style?.Compute(element, context: null, _cascadeCache)?.UsesDarkColorScheme == true;
+    }
+
     public string GetTypedComputedProperty(Element element, string propertyName)
         => ComputedProperty(element, propertyName, includeAnimations: true, typed: true);
 
@@ -1834,6 +1860,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public void FlushStyle() => EnsureFresh("flushStyle");
 
     private Layout.Block.IntrinsicSizeObserver? _intrinsicSizes;
+    private Layout.Position.PositionFallbackObserver? _positionFallbacks;
     private int _intrinsicLayout = -1;
 
     public void SnapshotIntrinsicSizes()
@@ -1847,7 +1874,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
         {
             EnsureCascadeFresh("intrinsic-size");
         }
-        if (_style?.HasIntrinsicSizeObservation != true && _intrinsicSizes?.HasSizes != true)
+        var trackPositions = _style?.HasPositionFallbacks == true || _positionFallbacks?.HasChoices == true;
+        var trackSizes = _style?.HasIntrinsicSizeObservation == true || _intrinsicSizes?.HasSizes == true;
+        if (!trackPositions && !trackSizes)
         {
             return;
         }
@@ -1859,7 +1888,14 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
 
         _intrinsicLayout = _layoutGeneration;
-        (_intrinsicSizes ??= new()).Snapshot(BoxByElement);
+        if (trackPositions)
+        {
+            (_positionFallbacks ??= new()).Snapshot(_style, BoxByElement, GeneratedBoxes);
+        }
+        if (trackSizes)
+        {
+            (_intrinsicSizes ??= new()).Snapshot(BoxByElement);
+        }
     }
 
     private int _scrollSheetVersion = -1;
@@ -1993,6 +2029,11 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 var compositor = AnimationTimeline.For(document).Compositor;
                 var inheritance = compositor.ObserveStyle(element, computed, _cascadeCache);
                 computed = compositor.SampleWithParent(element, frameBase, inheritance);
+            }
+
+            if (includeAnimations && hasBox && box!.AnchorLayout is { } anchor && anchor.AppliesTo(propertyName))
+            {
+                computed = anchor.Style;
             }
 
             if (typed)
@@ -2145,7 +2186,15 @@ internal sealed class BoxLayoutHost : ILayoutHost
         var parent = box.ContainingBlockBox;
         var horizontal = side is PropertyId.Left or PropertyId.Right;
         var extent = horizontal ? viewport.Width : viewport.Height;
-        if (style.PositionScheme == PositionScheme.Sticky)
+        if (positioned && box.AnchorLayout is { } anchor)
+        {
+            if ((horizontal ? anchor.ZeroX : anchor.ZeroY) && style.Get(side) is CssKeyword { Name: "auto" })
+            {
+                return "0px";
+            }
+            extent = horizontal ? anchor.ContainingBlock.Width : anchor.ContainingBlock.Height;
+        }
+        else if (style.PositionScheme == PositionScheme.Sticky)
         {
             var basis = Layout.Position.StickyLayout.PercentageBasis(Layout.Position.StickyLayout.ScrollContainerOf(box), viewport);
             extent = horizontal ? basis.Width : basis.Height;
@@ -2270,10 +2319,16 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         var trigger = "getComputedStyle::" + pseudoElement + ":" + propertyName;
         var kind = PseudoElementHelpers.FromName(pseudoElement);
-        // The used size of a generated box needs its layout.
-        var sized = kind is PseudoElement.Before or PseudoElement.After or PseudoElement.Marker
+        // Generated boxes can also be anchored or select a position fallback.
+        var sized = kind is PseudoElement.Before or PseudoElement.After or PseudoElement.Marker or PseudoElement.Backdrop
             && PropertyRegistry.TryGetPropertyId(propertyName, out var id)
             && id is PropertyId.Width or PropertyId.Height or PropertyId.InlineSize or PropertyId.BlockSize
+                or PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MaxWidth or PropertyId.MaxHeight
+                or PropertyId.Left or PropertyId.Right or PropertyId.Top or PropertyId.Bottom
+                or PropertyId.InsetInlineStart or PropertyId.InsetInlineEnd or PropertyId.InsetBlockStart or PropertyId.InsetBlockEnd
+                or PropertyId.MarginTop or PropertyId.MarginBottom or PropertyId.MarginLeft or PropertyId.MarginRight
+                or PropertyId.MarginInlineStart or PropertyId.MarginInlineEnd or PropertyId.MarginBlockStart or PropertyId.MarginBlockEnd
+                or PropertyId.PositionArea or PropertyId.PositionAnchor or PropertyId.AlignSelf or PropertyId.JustifySelf
                 or PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows;
         if (sized)
         {
@@ -2313,7 +2368,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
             {
                 var box = kind == PseudoElement.Marker && BoxByElement.TryGetValue(element, out var item)
                     ? BoxTreeBuilder.ExistingMarker(item) : GeneratedBoxes.GetValueOrDefault((element, kind));
+                if (box?.AnchorLayout is { } layout && layout.AppliesTo(propertyName))
+                {
+                    pseudo = layout.Style;
+                }
                 if (box is not null && (UsedSize(box, pseudo, propertyName)
+                    ?? UsedInset(box, pseudo, propertyName)
+                    ?? UsedMargin(box, pseudo, propertyName)
                     ?? box.GridPositioningTracks?.ResolvedTrackList(pseudo, propertyName)) is { } size)
                 {
                     return size;

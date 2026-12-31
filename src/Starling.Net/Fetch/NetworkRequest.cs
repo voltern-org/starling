@@ -20,6 +20,8 @@ public sealed record NetworkRequest
 
     public ResourceTimingTarget Timing { get; init; }
 
+    internal ResourcePreloads? Preloads { get; init; }
+
     /// <summary>The blob URL entry resolved when the script parsed a
     /// <c>blob:</c> URL, or null to resolve it from the client's store.</summary>
     public required BlobUrlEntry? BlobUrlEntry { get; init; }

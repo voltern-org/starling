@@ -342,6 +342,11 @@ public static class HtmlImageElements
         return States.TryGetValue(image, out _);
     }
 
+    // Source selection runs in a microtask. A canvas must not capture
+    // the previous pixels between a mutation and that selection.
+    internal static bool IsSelectingSource(Element image) =>
+        States.TryGetValue(image, out var state) && state.Generation != state.RanGeneration;
+
     /// <summary>True when the current request is broken and none is pending.</summary>
     public static bool IsBroken(Element image)
     {

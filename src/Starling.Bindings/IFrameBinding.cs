@@ -157,7 +157,6 @@ public static partial class IFrameBinding
         ILoggerFactory LoggerFactory)
     {
         public ILogger Log { get; } = LoggerFactory.CreateLogger(typeof(IFrameBinding));
-        public bool LoadingSrcdoc { get; set; }
     }
 
     /// <summary>Register the parent realm's environment so subframes can
@@ -216,7 +215,7 @@ public static partial class IFrameBinding
 
     /// <summary>True when <paramref name="e"/> is a frame element (iframe or
     /// frame).</summary>
-    public static bool IsFrameElement(Element e) => FrameContext.IsFrameElement(e) || e.ShowsObjectDocument;
+    public static bool IsFrameElement(Element e) => FrameContext.IsFrameElement(e) || e.ShowsEmbeddedDocument;
 
     /// <summary>Resolve or create the browsing context for <paramref name="frame"/>.
     /// The context's document is initialized as a fresh about:blank
@@ -241,8 +240,13 @@ public static partial class IFrameBinding
     // HTML "destroy a child navigable".
     private static void FrameRemoved(Element frame)
     {
-        frame.SetObjectDocumentVisible(false);
-        HtmlIFrameElements.ClearFallback(frame);
+        if (frame.LocalName is "object" or "embed")
+        {
+            EmbeddedUpdates.Remove(frame);
+            HtmlEmbeddedImages.Clear(frame);
+            frame.SetEmbeddedDocument(null);
+            HtmlIFrameElements.ClearFallback(frame);
+        }
         AbortFrameFetch(frame);
         if (Contexts.TryGetValue(frame, out var context))
         {
@@ -356,9 +360,9 @@ public static partial class IFrameBinding
 
         ctx.Resources = null;
         ctx.Context.Replace(doc, url, sandboxingFlags, opaqueOrigin);
-        if (ctx.Frame.LocalName == "object")
+        if (ctx.Frame.LocalName is "object" or "embed")
         {
-            ctx.Frame.SetObjectDocumentVisible(!ErrorDocuments.TryGetValue(doc, out _));
+            ctx.Frame.SetEmbeddedDocument(ErrorDocuments.TryGetValue(doc, out _) ? null : doc);
         }
         if (opaqueOrigin is not null)
         {
@@ -468,7 +472,7 @@ public static partial class IFrameBinding
     {
         ArgumentNullException.ThrowIfNull(realm);
         ArgumentNullException.ThrowIfNull(frame);
-        if (!IsFrameElement(frame))
+        if (!frame.IsConnected || !IsFrameElement(frame))
         {
             return JsValue.Null;
         }
@@ -496,32 +500,16 @@ public static partial class IFrameBinding
     {
         ArgumentNullException.ThrowIfNull(realm);
         ArgumentNullException.ThrowIfNull(frame);
-        return IsFrameElement(frame) ? WindowValue(realm, new FrameRef(EnsureContext(frame))) : JsValue.Null;
+        return frame.IsConnected && IsFrameElement(frame) ? WindowValue(realm, new FrameRef(EnsureContext(frame))) : JsValue.Null;
     }
 
     /// <summary>HTML "process the iframe attributes" for a frame of the window <paramref name="parentRealm"/>, after
     /// <paramref name="change"/>.</summary>
     internal static void ProcessAttributes(JsRealm parentRealm, Element frame, FrameAttributeChange change)
     {
-        if (frame.LocalName == "object")
+        if (frame.LocalName is "object" or "embed")
         {
-            if (change == FrameAttributeChange.Src)
-            {
-                FrameRemoved(frame);
-                foreach (var child in frame.DescendantElements())
-                {
-                    if (child is { Namespace: Element.HtmlNamespace, LocalName: "object" })
-                    {
-                        FrameRemoved(child);
-                    }
-                }
-                if (!HtmlIFrameElements.CanLoadObjectDocument(frame))
-                {
-                    StartObjectFallback(parentRealm, frame);
-                    return;
-                }
-            }
-            LoadSubframeNow(parentRealm, frame);
+            QueueEmbeddedUpdate(parentRealm, frame, change == FrameAttributeChange.Src);
             return;
         }
 
@@ -783,11 +771,21 @@ public static partial class IFrameBinding
         var canEmbed = parentPolicy == EmbedderPolicy.UnsafeNone || embedder != EmbedderPolicy.UnsafeNone;
         // A container can observe an allowed fetch even when the response
         // selects fallback content or leaves the previous document in place.
-        if (canEmbed && (outcome is not NavigationResponseOutcome.Download || frame.LocalName == "object"))
+        if (canEmbed && (outcome is not NavigationResponseOutcome.Download || frame.LocalName is "object" or "embed"))
         {
             timing?.Allow();
         }
 
+        // Embed may represent an HTTP error response. Object needs an OK
+        // status, or a local response with no HTTP status.
+        if (frame.LocalName is "object" or "embed" && canEmbed
+            && (frame.LocalName == "embed" || body.Status is null or >= 200 and < 300)
+            && outcome is NavigationResponseOutcome.Document { Content: NavigationContent.Image image }
+            && HtmlEmbeddedImages.TryShow(frame, body.Url, image.Body))
+        {
+            loaded();
+            return;
+        }
         if (frame.LocalName == "object" && (body.Status is < 200 or >= 300 ||
             outcome is not NavigationResponseOutcome.Document { Content: NavigationContent.Html or NavigationContent.Xml or NavigationContent.Text }))
         {
@@ -831,7 +829,7 @@ public static partial class IFrameBinding
         if (frame.IsConnected && FrameSource(frame) == src
             && Backend.StarlingScriptSession.ForRealm(parentRealm) is { IsEnded: false })
         {
-            if (frame.LocalName == "object")
+            if (frame.LocalName is "object" or "embed")
             {
                 ProcessAttributes(parentRealm, frame, FrameAttributeChange.Src);
             }
@@ -868,6 +866,7 @@ public static partial class IFrameBinding
         frame.LocalName switch
         {
             "object" => Net.Csp.RequestDestination.Object,
+            "embed" => Net.Csp.RequestDestination.Embed,
             "frame" => Net.Csp.RequestDestination.Frame,
             _ => Net.Csp.RequestDestination.IFrame,
         };
@@ -1052,8 +1051,13 @@ public static partial class IFrameBinding
         // Snapshot it before running anything that can mutate the document.
         var scripting = !DocumentSandboxing.ScriptingDisabled(ctx.Document);
         var elements = new List<Element>();
-        foreach (var element in ctx.Document.DescendantElements())
+        foreach (var node in ctx.Document.ShadowIncludingDescendants())
         {
+            if (node is not Element element)
+            {
+                continue;
+            }
+
             if (scripting && element.LocalName == "script")
             {
                 elements.Add(element);
@@ -1468,8 +1472,18 @@ public static partial class IFrameBinding
     {
         ArgumentNullException.ThrowIfNull(parentRealm);
         ArgumentNullException.ThrowIfNull(frame);
+        if (frame.LocalName is "object" or "embed")
+        {
+            QueueEmbeddedUpdate(parentRealm, frame, replace: false);
+            return;
+        }
+        LoadSubframe(parentRealm, frame, capturedBlob: null);
+    }
+
+    private static void LoadSubframe(JsRealm parentRealm, Element frame, BlobUrlEntry? capturedBlob)
+    {
         // Script that set src or srcdoc first has processed the frame's attributes already.
-        if ((!IsFrameElement(frame) && !HtmlIFrameElements.CanLoadObjectDocument(frame)) || TryGetContext(frame) is { Context.AttributesProcessed: true })
+        if ((!IsFrameElement(frame) && !HtmlIFrameElements.CanLoadEmbeddedResource(frame)) || TryGetContext(frame) is { Context.AttributesProcessed: true })
         {
             return;
         }
@@ -1495,7 +1509,7 @@ public static partial class IFrameBinding
         }
 
         var resolved = ResolveAgainstDocument(frame, src);
-        if (frame.LocalName == "object")
+        if (frame.LocalName is "object" or "embed")
         {
             var target = ParseUrl(resolved);
             if (target is not null && MatchesAboutBlank(target))
@@ -1505,7 +1519,10 @@ public static partial class IFrameBinding
             }
             if (target is not { Scheme: "http" or "https" or "file" or "blob" or "data" })
             {
-                QueueLoad(parentRealm, frame);
+                if (frame.LocalName == "object")
+                {
+                    QueueLoad(parentRealm, frame);
+                }
                 return;
             }
         }
@@ -1520,7 +1537,7 @@ public static partial class IFrameBinding
         }
 
         // [URL] Parsing a blob: URL resolves its entry, so a later revocation does not stop the load.
-        var blob = ParseUrl(resolved) is { IsBlob: true } blobUrl ? FileApiBinding.Resolve(parentRealm, blobUrl) : null;
+        var blob = capturedBlob ?? (ParseUrl(resolved) is { IsBlob: true } blobUrl ? FileApiBinding.Resolve(parentRealm, blobUrl) : null);
         NavigateFrame(parentRealm, frame, parentEnv, resolved, blob, post: null, FrameClient(parentRealm, parentEnv, frame),
             () => RetryLoad(parentRealm, frame, src), completed: null);
     }
@@ -1553,6 +1570,13 @@ public static partial class IFrameBinding
         EnsureContext(frame).Context.AttributesProcessed = true;
         if (!TryLoadSrcdoc(parentRealm, frame))
         {
+            AbortFrameFetch(frame);
+            if (string.IsNullOrEmpty(FrameSource(frame)) && Parents.TryGetValue(parentRealm, out var parent))
+            {
+                ShowAboutBlank(parentRealm, frame, parent, initialInsertion: false);
+                return;
+            }
+
             OnSrcSet(parentRealm, frame);
         }
     }
@@ -1755,36 +1779,64 @@ public static partial class IFrameBinding
         }
 
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
-        // A load handler can reinsert its own frame with a fresh browsing context.
-        // Queue the navigation on the container so the current script can unwind.
-        if (parentEnv.LoadingSrcdoc)
-        {
-            var pending = BeginFrameFetch(frame, LifetimeOf(parentRealm));
-            PostToContainer(parentRealm, () =>
-            {
-                var cancelled = pending.IsCancellationRequested;
-                EndFrameFetch(frame, pending);
-                if (!cancelled)
-                {
-                    TryLoadSrcdoc(parentRealm, frame);
-                }
-            });
-            return true;
-        }
-
-        AbortFrameFetch(frame);
-        parentEnv.LoadingSrcdoc = true;
-        try
-        {
-            LoadThenFireLoad(parentRealm, frame, parentEnv, "about:srcdoc",
-                loaded => LoadSrcdocIntoFrame(EnsureContext(frame), parentEnv, frame, srcdoc, LifetimeOf(parentRealm), loaded));
-        }
-        finally
-        {
-            parentEnv.LoadingSrcdoc = false;
-        }
-
+        // Navigation runs in a task. The inserting script can still observe
+        // the initial document, remove the frame or replace the pending source.
+        var lifetime = LifetimeOf(parentRealm);
+        var pending = BeginFrameFetch(frame, lifetime);
+        var token = pending.Token;
+        var delay = WindowBinding.RuntimeForRealm(parentRealm) is { } runtime ? FetchBinding.DelayLoad(runtime) : null;
+        var release = delay is null ? default : token.Register(delay.Dispose);
+        var settled = false;
+        PostToContainer(parentRealm, Navigate);
         return true;
+
+        void Navigate()
+        {
+            if (token.IsCancellationRequested || !frame.IsConnected)
+            {
+                Finish();
+                return;
+            }
+
+            try
+            {
+                LoadSrcdocIntoFrame(EnsureContext(frame), parentEnv, frame, srcdoc, lifetime, Finish);
+            }
+            catch (OperationCanceledException)
+            {
+                Settle(fireLoad: false);
+                throw;
+            }
+            catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
+            {
+                IFrameBindingLog.SubframeLoadFailed(parentEnv.Log, ex, "about:srcdoc");
+                Finish();
+            }
+        }
+
+        void Finish() => Settle(fireLoad: true);
+
+        void Settle(bool fireLoad)
+        {
+            if (settled)
+            {
+                return;
+            }
+            settled = true;
+            try
+            {
+                if (fireLoad && !token.IsCancellationRequested && frame.IsConnected)
+                {
+                    FireLoad(parentRealm, frame);
+                }
+            }
+            finally
+            {
+                release.Dispose();
+                delay?.Dispose();
+                EndFrameFetch(frame, pending);
+            }
+        }
     }
 
     // An iframe srcdoc document: no-quirks whatever its doctype, with a copy of its
@@ -1838,7 +1890,7 @@ public static partial class IFrameBinding
 
     private static void FireLoad(JsRealm parentRealm, Element frame)
     {
-        var fallback = frame.LocalName == "object" && !frame.ShowsObjectDocument;
+        var fallback = frame.LocalName == "object" && !frame.ShowsObjectDocument && HtmlEmbeddedImages.Current(frame) is null;
         var context = fallback ? TryGetContext(frame) : null;
         try
         {
@@ -1865,7 +1917,7 @@ public static partial class IFrameBinding
         }
         foreach (var child in frame.DescendantElements().ToList())
         {
-            if (child.IsConnected && HtmlIFrameElements.CanLoadObjectDocument(child))
+            if (child.IsConnected && HtmlIFrameElements.CanLoadEmbeddedResource(child))
             {
                 LoadSubframeNow(parentRealm, child);
             }

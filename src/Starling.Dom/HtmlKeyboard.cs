@@ -305,12 +305,23 @@ public static class HtmlKeyboard
         {
             HtmlTextEditing.Edit(focused, TextEdit.InsertLineBreak, "\n", EditOrigin.User, dispatch);
         }
-        else if (HtmlFormControls.IsTextControl(focused))
+        else if (focused.LocalName == "input")
         {
-            HtmlTextEditing.CommitChange(focused, dispatch);
-            SubmitImplicitly(focused, dispatch);
+            switch (HtmlInputTypes.OnEnter(focused))
+            {
+                case HtmlInputTypes.EnterAction.Field:
+                    HtmlTextEditing.CommitChange(focused, dispatch);
+                    SubmitImplicitly(focused, dispatch);
+                    break;
+                case HtmlInputTypes.EnterAction.DefaultButton:
+                    SubmitImplicitly(focused, dispatch);
+                    break;
+                case HtmlInputTypes.EnterAction.Activate:
+                    HtmlActivation.ClickFromUser(focused, dispatch);
+                    break;
+            }
         }
-        else if (IsButtonLike(focused) && !IsCheckable(focused))
+        else if (IsButtonLike(focused))
         {
             HtmlActivation.ClickFromUser(focused, dispatch);
         }
@@ -325,10 +336,7 @@ public static class HtmlKeyboard
         _ => false,
     };
 
-    private static bool IsCheckable(Element element)
-        => element.LocalName == "input" && HtmlFormControls.InputType(element) is "checkbox" or "radio";
-
-    /// <summary>[HTML] §4.10.21.2 implicit submission from a field of a form.</summary>
+    /// <summary>[HTML] §4.10.22.2 implicit submission from a field of a form.</summary>
     private static void SubmitImplicitly(Element field, Action<EventTarget, Event> dispatch)
     {
         if (HtmlFormControls.FormOwner(field) is not { } form)
@@ -336,7 +344,8 @@ public static class HtmlKeyboard
             return;
         }
 
-        var blocking = 0;
+        Element? singleField = null;
+        var multipleFields = false;
         foreach (var control in HtmlFormControls.FormControls(form))
         {
             if (HtmlFormControls.IsSubmitButton(control))
@@ -350,18 +359,17 @@ public static class HtmlKeyboard
                 return;
             }
 
-            if (control.LocalName == "input" && BlocksImplicitSubmission(HtmlFormControls.InputType(control)))
+            if (control.LocalName == "input" && HtmlInputTypes.OnEnter(control) == HtmlInputTypes.EnterAction.Field)
             {
-                blocking++;
+                multipleFields |= singleField is not null;
+                singleField = control;
             }
         }
 
-        if (blocking <= 1)
+        if (!multipleFields && ReferenceEquals(singleField, field))
         {
             HtmlActivation.Submit(form, form, submittedFromSubmitMethod: false, userInvolved: true);
         }
     }
 
-    private static bool BlocksImplicitSubmission(string type) => type is "text" or "search" or "url" or "tel"
-        or "email" or "password" or "date" or "month" or "week" or "time" or "datetime-local" or "number";
 }

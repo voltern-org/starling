@@ -37,7 +37,13 @@ public abstract record CanvasImageState
 /// <param name="FontSizePx">The computed <c>font-size</c>.</param>
 /// <param name="RootFontSizePx">The computed <c>font-size</c> of the root element.</param>
 /// <param name="RightToLeft">True when the computed <c>direction</c> is <c>rtl</c>.</param>
-public sealed record CanvasElementStyle(CanvasColor Color, double FontSizePx, double RootFontSizePx, bool RightToLeft);
+public sealed record CanvasElementStyle(CanvasColor Color, double FontSizePx, double RootFontSizePx, bool RightToLeft)
+{
+    /// <summary>The CSS representation preserves primaries beyond 8-bit sRGB.</summary>
+    internal string? ColorText { get; init; }
+
+    internal bool UsesDarkColorScheme { get; init; }
+}
 
 /// <summary>Resolves live SVG references before each draw. A missing target disables the whole list.</summary>
 public sealed record CanvasDocumentFilter(string Text, Func<Document, CanvasFilter?> Resolve) : CanvasFilter(Text);

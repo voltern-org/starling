@@ -64,7 +64,7 @@ public static class ElementMarkup
 
             using var reactions = new CustomElementReactionScope(parent);
             var context = parent as Element ?? BodyContext(element);
-            parent.InsertBefore(ParseLegacyFragment(context, markup, sanitizer, runScripts), element);
+            parent.InsertBefore(ParseLegacyFragment(context, markup, sanitizer, runScripts, parent as ShadowRoot), element);
             parent.RemoveChild(element);
         }
 
@@ -104,7 +104,7 @@ public static class ElementMarkup
                 : BodyContext(element);
             element.TryAdjacentInsertionPoint(position, out var parent, out var before);
             using var reactions = new CustomElementReactionScope(element);
-            parent?.InsertBefore(ParseLegacyFragment(contextElement, markup, sanitizer, runScripts), before);
+            parent?.InsertBefore(ParseLegacyFragment(contextElement, markup, sanitizer, runScripts, parent as ShadowRoot), before);
         }
 
         /// <summary>HTML §8.5.2 <c>getHTML()</c>.</summary>
@@ -178,12 +178,13 @@ public static class ElementMarkup
         var document = context.OwnerDocument ?? new Document();
         if (!document.IsHtml)
         {
-            return FrameDocumentParser.ParseXmlFragment(context, markup, runScripts, contextual);
+            return FrameDocumentParser.ParseXmlFragment(context, markup, runScripts, contextual, shadow);
         }
 
         if (sanitizer is not null || runScripts)
         {
-            return HtmlTreeBuilder.ParseFragmentForInsertion(markup, context, document, sanitizer, runScripts, allowDeclarativeShadowRoots: false);
+            return HtmlTreeBuilder.ParseFragmentForInsertion(markup, context, document, sanitizer, runScripts,
+                allowDeclarativeShadowRoots: false, registryShadow: shadow);
         }
 
         var target = context is HtmlTemplateElement template ? template.Content.OwnerDocument : context.OwnerDocument;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
 using Starling.Dom.Events;
+using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings;
@@ -110,36 +111,43 @@ internal static partial class HtmlDomBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue HTMLInputElementShowPicker(JsRealm realm, Element self, JsObject wrapper) =>
-        ShowPicker(realm, self);
+    private static partial JsValue HTMLInputElementShowPicker(JsRealm realm, Element self, JsObject wrapper)
+    {
+        var elementRealm = RelevantRealm(realm, self);
+        RequirePickerAllowed(elementRealm, self);
+        // HTML §4.10.5.4 consumes activation before checking whether there is a picker.
+        WindowBinding.ConsumeActivation(elementRealm);
+        return JsValue.Undefined;
+    }
 
     private static partial JsValue HTMLSelectElementShowPicker(JsRealm realm, Element self, JsObject wrapper)
     {
         var elementRealm = RelevantRealm(realm, self);
         RequirePickerAllowed(elementRealm, self);
-        if (WindowBinding.LayoutHostForRealm(elementRealm)?.TryGetOffsetMetrics(self, out _) != true)
+        if (!CssomViewQueries.CheckVisibility(WindowBinding.LayoutHostForRealm(elementRealm), self, PickerVisibility))
         {
             throw DomExceptionBinding.Throw(elementRealm, "NotSupportedError", "Failed to execute 'showPicker': the select is not being rendered.");
         }
 
+        WindowBinding.ConsumeActivation(elementRealm);
         HtmlSelectPicker.Show(self);
         return JsValue.Undefined;
     }
 
-    // HTML §4.10.5.4 showPicker(). The cross-origin SecurityError step is not taken: Starling has
-    // no top-level origin to compare a frame with. An input's last step, "show the picker, if
-    // applicable", does nothing because Starling has no picker for inputs; a select shows its own.
-    private static JsValue ShowPicker(JsRealm realm, Element self)
-    {
-        RequirePickerAllowed(RelevantRealm(realm, self), self);
-        return JsValue.Undefined;
-    }
+    private static readonly CheckVisibilityOptions PickerVisibility = new(false, false, false, false, false);
 
     private static void RequirePickerAllowed(JsRealm realm, Element self)
     {
         if (!HtmlFormControls.IsMutable(self))
         {
             throw DomExceptionBinding.Throw(realm, "InvalidStateError", "Failed to execute 'showPicker': the element is not mutable.");
+        }
+
+        var top = WindowProxies.TopOf(realm);
+        if (!ReferenceEquals(top, realm) && !WindowProxies.SameOrigin(realm, top)
+            && (self.LocalName == "select" || !HtmlInputTypes.ShowsPickerOnClick(HtmlFormControls.InputType(self))))
+        {
+            throw DomExceptionBinding.Throw(realm, "SecurityError", "Failed to execute 'showPicker': the document is cross-origin with the top-level document.");
         }
 
         if (!WindowBinding.HasTransientActivation(realm))

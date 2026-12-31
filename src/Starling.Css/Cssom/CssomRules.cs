@@ -156,6 +156,8 @@ public abstract class CssomRule
                 "font-feature-values" when context != CssomRuleContext.StyleRule => CssomFontFeatureValuesRule.TryCreate(at),
                 "font-palette-values" when context != CssomRuleContext.StyleRule => CssomFontPaletteValuesRule.TryCreate(at),
                 "counter-style" when context != CssomRuleContext.StyleRule => CssomCounterStyleRule.TryCreate(at),
+                "position-try" when context != CssomRuleContext.StyleRule && CssomPositionTryRule.NameOf(at) is { } option =>
+                    new CssomPositionTryRule(at, option),
                 "page" when context != CssomRuleContext.StyleRule && CssomPageRule.SelectorTextOf(at.Prelude) is { } pageSelector =>
                     new CssomPageRule(at, pageSelector),
                 "property" when context != CssomRuleContext.StyleRule && PropertyDefinitionParser.TryParse(at, out var registered) =>

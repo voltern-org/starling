@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using Starling.Common.Canvas;
 using Starling.Common.Image;
 using Starling.Css.Geometry;
+using Starling.Css.Values;
 using Starling.Dom;
 
 namespace Starling.Html.Canvas;
@@ -290,7 +291,7 @@ public abstract class CanvasContext2D
     /// <summary>Sets the stroke style from a CSS color; a value that does not parse is ignored.</summary>
     public void SetStrokeStyle(string color)
     {
-        if (CanvasCssSyntax.TryParsePaintColor(color, CurrentColor, out var parsed))
+        if (CanvasCssSyntax.TryParsePaintColor(color, PaintStyle, out var parsed))
         {
             _state = _state with { StrokeStyle = new CanvasColorStyle(parsed, Settings.Format) };
         }
@@ -307,7 +308,7 @@ public abstract class CanvasContext2D
     /// <summary>Sets the fill style from a CSS color; a value that does not parse is ignored.</summary>
     public void SetFillStyle(string color)
     {
-        if (CanvasCssSyntax.TryParsePaintColor(color, CurrentColor, out var parsed))
+        if (CanvasCssSyntax.TryParsePaintColor(color, PaintStyle, out var parsed))
         {
             _state = _state with { FillStyle = new CanvasColorStyle(parsed, Settings.Format) };
         }
@@ -398,7 +399,7 @@ public abstract class CanvasContext2D
         get => _state.ShadowColor.Serialized;
         set
         {
-            if (CanvasCssSyntax.TryParsePaintColor(value, CurrentColor, out var parsed))
+            if (CanvasCssSyntax.TryParsePaintColor(value, PaintStyle, out var parsed))
             {
                 _state = _state with { ShadowColor = new CanvasColorStyle(parsed, Settings.Format) };
             }
@@ -459,6 +460,7 @@ public abstract class CanvasContext2D
         {
             builder.MoveTo(x, y, _state.Transform);
             builder.LineTo(x + w, y + h, _state.Transform);
+            builder.ClosePath();
         }
         else
         {
@@ -1027,7 +1029,8 @@ public abstract class CanvasContext2D
     // a canvas without a computed style.
     private protected virtual CanvasElementStyle? ElementStyle() => null;
 
-    private CanvasColor CurrentColor() => ElementStyle()?.Color ?? CanvasColor.Black;
+    private (CssColor Current, bool Dark, CssResolutionContext? Lengths) PaintStyle()
+        => CanvasCssSyntax.ColorContext(ElementStyle());
 
     private CanvasFontBase FontBase() => ElementStyle() is { } style
         ? new CanvasFontBase(style.FontSizePx, style.RootFontSizePx)

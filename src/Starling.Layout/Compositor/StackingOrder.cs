@@ -265,6 +265,12 @@ public static class StackingOrder
 
         private void Place(Box.Box box, TState state, Layer<TState> layer, bool isItem)
         {
+            if (box.HiddenByAnchor)
+            {
+                // Conditional anchor visibility suppresses the entire
+                // subtree, including independently stacked descendants.
+                return;
+            }
             var step = new PaintStep<TState>(PaintStepKind.OwnContent, box, state);
             var enclosing = EnclosingScroller(box);
             if (box.InTopLayer)

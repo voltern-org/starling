@@ -670,7 +670,7 @@ public sealed class PageScripting : IDisposable
         };
         _document.ResourceAttributeChanged = (element, name) =>
         {
-            if (element.IsConnected && name is "type" or "data" && HtmlIFrameElements.CanLoadObjectDocument(element))
+            if (element.IsConnected && name is "type" or "data" or "src" && HtmlIFrameElements.CanLoadEmbeddedResource(element))
             {
                 Start();
                 HtmlIFrameElements.AttributeChanged(element, name);
@@ -707,7 +707,7 @@ public sealed class PageScripting : IDisposable
 
     private static bool NeedsRealm(Node node) => node is Element element
         && ((element.LocalName == "script" && element.Namespace is Element.HtmlNamespace or Starling.Dom.Svg.SvgElement.SvgNamespace)
-            || HtmlIFrameElements.CanLoadObjectDocument(element)
+            || HtmlIFrameElements.CanLoadEmbeddedResource(element)
             || (element.Namespace == Element.HtmlNamespace && element.LocalName is "iframe" or "frame" or "link"));
 
     private void StopWatchingForScript()

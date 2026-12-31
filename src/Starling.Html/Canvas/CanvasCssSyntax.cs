@@ -7,6 +7,7 @@ using Starling.Css.FontLoading;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
 using Starling.Css.Values;
+using Starling.Dom;
 
 namespace Starling.Html.Canvas;
 
@@ -40,42 +41,45 @@ public sealed record CanvasSpacingValue(double Pixels, string Serialized)
 /// </summary>
 public static class CanvasCssSyntax
 {
-    /// <summary>Parses a CSS color. <c>currentcolor</c> takes the value
-    /// <paramref name="currentColor"/> gives, which runs only for that keyword.</summary>
+    /// <summary>Parses a CSS color, resolving currentcolor on demand.</summary>
     public static bool TryParseColor(string text, Func<CanvasColor> currentColor, out CanvasColor color)
     {
-        bool valid = TryParsePaintColor(text, currentColor, out var parsed);
+        ArgumentNullException.ThrowIfNull(currentColor);
+        bool valid = TryParsePaintColor(text, () => (ToCssColor(currentColor()), false, null), out var parsed);
         color = CanvasColors.Paint(parsed, default);
         return valid;
     }
 
-    internal static bool TryParsePaintColor(string text, Func<CanvasColor> currentColor, out CssColor color)
+    internal static bool TryParsePaintColor(string text,
+        Func<(CssColor Current, bool Dark, CssResolutionContext? Lengths)>? getStyle, out CssColor color)
     {
         ArgumentNullException.ThrowIfNull(text);
-        ArgumentNullException.ThrowIfNull(currentColor);
-        color = CssColor.Black;
         var values = Significant(new CssParser(text).ParseComponentValueList());
-        if (values.Count != 1)
-        {
-            return false;
-        }
-
-        if (values[0] is CssTokenValue { Token.Type: CssTokenType.Ident } ident
-            && string.Equals(ident.Token.Value, "currentcolor", StringComparison.OrdinalIgnoreCase))
-        {
-            var current = currentColor();
-            color = new CssColor(current.R, current.G, current.B, (byte)Math.Round(current.Alpha * 255));
-            return true;
-        }
-
-        if (CssValueParser.Parse(values) is not CssColor parsed)
-        {
-            return false;
-        }
-
-        color = parsed;
-        return true;
+        var resolved = values.Count == 1 ? ColorParser.ResolveColor(values, getStyle) : null;
+        color = resolved ?? CssColor.Black;
+        return resolved is not null;
     }
+
+    internal static (CssColor Current, bool Dark, CssResolutionContext? Lengths) ColorContext(CanvasElementStyle? style)
+    {
+        if (style is null)
+        {
+            return (CssColor.Black, false, null);
+        }
+
+        CssColor current = style.ColorText is { Length: > 0 } computed
+            && CssValueParser.Parse(new CssParser(computed).ParseComponentValueList()) is CssColor full
+                ? full : ToCssColor(style.Color);
+        var lengths = CssResolutionContext.Default with
+        {
+            FontSizePx = style.FontSizePx,
+            RootFontSizePx = style.RootFontSizePx,
+        };
+        return (current, style.UsesDarkColorScheme, lengths);
+    }
+
+    private static CssColor ToCssColor(CanvasColor color)
+        => new(color.R, color.G, color.B, (byte)Math.Round(color.Alpha * 255));
 
     /// <summary>HTML §4.12.5.1.4: <c>#rrggbb</c> for an opaque color,
     /// otherwise <c>rgba(r, g, b, a)</c>.</summary>

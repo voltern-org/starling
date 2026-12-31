@@ -9,25 +9,25 @@ namespace Starling.Bindings;
 
 internal static class StructuredClone
 {
-    private static readonly FrozenDictionary<Value.ElementType, (JsTypedArrayKind Kind, string Constructor)> ArrayKinds =
-        new Dictionary<Value.ElementType, (JsTypedArrayKind, string)>
+    private static readonly FrozenDictionary<Value.ElementType, JsTypedArrayKind> ArrayKinds =
+        new Dictionary<Value.ElementType, JsTypedArrayKind>
         {
-            [Value.ElementType.Int8] = (JsTypedArrayKind.Int8, "Int8Array"),
-            [Value.ElementType.Uint8] = (JsTypedArrayKind.Uint8, "Uint8Array"),
-            [Value.ElementType.Uint8Clamped] = (JsTypedArrayKind.Uint8Clamped, "Uint8ClampedArray"),
-            [Value.ElementType.Int16] = (JsTypedArrayKind.Int16, "Int16Array"),
-            [Value.ElementType.Uint16] = (JsTypedArrayKind.Uint16, "Uint16Array"),
-            [Value.ElementType.Int32] = (JsTypedArrayKind.Int32, "Int32Array"),
-            [Value.ElementType.Uint32] = (JsTypedArrayKind.Uint32, "Uint32Array"),
-            [Value.ElementType.Float16] = (JsTypedArrayKind.Float16, "Float16Array"),
-            [Value.ElementType.Float32] = (JsTypedArrayKind.Float32, "Float32Array"),
-            [Value.ElementType.Float64] = (JsTypedArrayKind.Float64, "Float64Array"),
-            [Value.ElementType.BigInt64] = (JsTypedArrayKind.BigInt64, "BigInt64Array"),
-            [Value.ElementType.BigUint64] = (JsTypedArrayKind.BigUint64, "BigUint64Array"),
+            [Value.ElementType.Int8] = JsTypedArrayKind.Int8,
+            [Value.ElementType.Uint8] = JsTypedArrayKind.Uint8,
+            [Value.ElementType.Uint8Clamped] = JsTypedArrayKind.Uint8Clamped,
+            [Value.ElementType.Int16] = JsTypedArrayKind.Int16,
+            [Value.ElementType.Uint16] = JsTypedArrayKind.Uint16,
+            [Value.ElementType.Int32] = JsTypedArrayKind.Int32,
+            [Value.ElementType.Uint32] = JsTypedArrayKind.Uint32,
+            [Value.ElementType.Float16] = JsTypedArrayKind.Float16,
+            [Value.ElementType.Float32] = JsTypedArrayKind.Float32,
+            [Value.ElementType.Float64] = JsTypedArrayKind.Float64,
+            [Value.ElementType.BigInt64] = JsTypedArrayKind.BigInt64,
+            [Value.ElementType.BigUint64] = JsTypedArrayKind.BigUint64,
         }.ToFrozenDictionary();
 
     private static readonly FrozenDictionary<JsTypedArrayKind, Value.ElementType> ElementTypes =
-        ArrayKinds.ToFrozenDictionary(pair => pair.Value.Kind, pair => pair.Key);
+        ArrayKinds.ToFrozenDictionary(pair => pair.Value, pair => pair.Key);
 
     // A value nested deeper than the native stack allows fails like script
     // recursion does, with a RangeError, instead of ending the process. When
@@ -100,6 +100,9 @@ internal static class StructuredClone
             }
             Value copy = obj switch
             {
+                JsPrimitiveBox b => new Value.Boxed(Visit(b.Primitive)),
+                JsStringObject s => new Value.Boxed(new Value.Text(s.Text)),
+                JsRegExp r => new Value.RegExp(r.Compiled.Source, RegExp.RegexFlagParser.ToFlagString(r.Flags)),
                 JsDate d => new Value.Date(d.TimeValueMs),
                 JsMap => new Value.Map(),
                 JsSet => new Value.Set(),
@@ -107,10 +110,12 @@ internal static class StructuredClone
                 // HTML §2.7.4 requires concrete isolation even within one agent cluster.
                 JsArrayBuffer { IsShared: true } => throw DomExceptionBinding.Throw(realm, "DataCloneError",
                     "Cloning a SharedArrayBuffer requires cross-origin isolation."),
-                JsArrayBuffer { IsDetached: false } b => new Value.Buffer(b.GetSpan().ToArray()),
+                JsArrayBuffer { IsDetached: false } b => new Value.Buffer(b.GetSpan().ToArray(), b.MaxByteLength),
                 JsTypedArray { IsOutOfBounds: false } a when ElementTypes.TryGetValue(a.Kind, out var type) => new Value.TypedArray(type,
-                    (Value.Buffer)Visit(JsValue.Object(a.Buffer)), a.ByteOffset, a.Length),
-                JsDataView { IsOutOfBounds: false } d => new Value.DataView((Value.Buffer)Visit(JsValue.Object(d.Buffer)), d.ByteOffset, d.ViewByteLength),
+                    (Value.Buffer)Visit(JsValue.Object(a.Buffer)), a.ByteOffset, a.Length, a.IsLengthTracking),
+                JsDataView { IsOutOfBounds: false } d => new Value.DataView(
+                    (Value.Buffer)Visit(JsValue.Object(d.Buffer)), d.ByteOffset, d.ViewByteLength, d.IsLengthTracking),
+                IdlInterfaces.PlatformObject { Implementation: Net.WebFileList list } => SerializeFiles(list),
                 IdlInterfaces.PlatformObject { Implementation: Net.WebFile f } => new Value.File(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified),
                 IdlInterfaces.PlatformObject { Implementation: Net.WebBlob b } => new Value.Blob(b.Bytes.ToArray(), b.Type),
                 IdlInterfaces.PlatformObject { Implementation: Html.Canvas.ImageData d } =>
@@ -125,13 +130,17 @@ internal static class StructuredClone
                 IdlInterfaces.PlatformObject { Implementation: Net.Crypto.WebCryptoKey k } => new Value.CryptoKey(k),
                 _ when DomExceptionBinding.Serialize(obj) is { } exception =>
                     new Value.DomException(exception.Name, exception.Message, exception.Quota, exception.Requested),
-                _ when obj.GetType() == typeof(JsObject) && !obj.IsErrorExotic && !obj.IsArgumentsExotic
+                _ when obj.GetType() == typeof(JsObject) && obj.IsErrorExotic => SerializeError(realm, obj),
+                _ when obj.GetType() == typeof(JsObject) && !obj.IsArgumentsExotic
                     && EventTargetBinding.ResolveHost(value) is null && !EventTargetBinding.TryGetHostEvent(value, out _) => new Value.Object(),
                 _ => throw DomExceptionBinding.Throw(realm, "DataCloneError", "Unsupported structured clone type."),
             };
             seen.Add(obj, copy);
             switch (copy)
             {
+                case Value.Error error when obj.GetOwnPropertyDescriptor("cause") is { IsData: true } cause:
+                    error.Cause = Visit(cause.Value);
+                    break;
                 case Value.Map m:
                     foreach (var (key, item) in ((JsMap)obj).LiveEntries().ToArray())
                     {
@@ -158,8 +167,55 @@ internal static class StructuredClone
             return copy;
         }
 
+        Value.FileList SerializeFiles(Net.WebFileList list)
+        {
+            var files = list.Files;
+            var copy = new Value.File[files.Count];
+            for (int i = 0; i < files.Count; i++)
+            {
+                copy[i] = (Value.File)Visit(IdlInterfaces.Wrap(realm, files[i]));
+            }
+            return new Value.FileList(copy);
+        }
+
         // Geometry § 7 sub-serialization: a point shared with another value stays shared.
         Value.Point QuadPoint(DomPoint point) => (Value.Point)Visit(IdlInterfaces.Wrap(realm, point));
+    }
+
+    // HTML §2.7.3 reads name normally but consults only the own data
+    // descriptor for message. A stack getter could invoke user code too.
+    private static Value.Error SerializeError(JsRealm realm, JsObject obj)
+    {
+        var name = AbstractOperations.Get(realm.ActiveVm, obj, "name");
+        var message = obj.GetOwnPropertyDescriptor("message") is { IsData: true } desc
+            ? AbstractOperations.ToStringJs(realm, desc.Value) : null;
+        var stack = obj.GetOwnPropertyDescriptor("stack") is { IsData: true, Value.IsString: true } slot
+            ? slot.Value.AsString : null;
+        return new Value.Error(name.IsString ? name.AsString : "Error", message, stack);
+    }
+
+    private static JsObject DeserializeError(JsRealm realm, Value.Error value)
+    {
+        var prototype = value.Name switch
+        {
+            "EvalError" => realm.EvalErrorPrototype,
+            "RangeError" => realm.RangeErrorPrototype,
+            "ReferenceError" => realm.ReferenceErrorPrototype,
+            "SyntaxError" => realm.SyntaxErrorPrototype,
+            "TypeError" => realm.TypeErrorPrototype,
+            "URIError" => realm.UriErrorPrototype,
+            _ => realm.ErrorPrototype,
+        };
+        var error = realm.NewError(prototype, value.Message ?? "").AsObject;
+        if (value.Message is null)
+        {
+            error.Delete("message");
+        }
+        if (value.Stack is not null)
+        {
+            error.DefineOwnProperty("stack", PropertyDescriptor.Data(JsValue.String(value.Stack), true, false, true));
+        }
+        return error;
     }
 
     public static JsValue Deserialize(JsRealm realm, Value source) => Deserialize(realm, source, ports: []);
@@ -171,8 +227,6 @@ internal static class StructuredClone
         var seen = new Dictionary<Value, JsObject>(ReferenceEqualityComparer.Instance);
         var depth = 0;
         return Visit(source);
-
-        JsObject Prototype(string name) => realm.GlobalObject.Get(name).AsObject.Get("prototype").AsObject;
 
         JsValue Visit(Value value)
         {
@@ -205,16 +259,20 @@ internal static class StructuredClone
             }
             JsObject obj = value switch
             {
+                Value.Boxed b => AbstractOperations.ToObject(realm, Visit(b.Primitive)),
+                Value.RegExp r => Js.Intrinsics.RegExpCtor.Create(realm, r.Pattern, r.Flags),
+                Value.Error e => DeserializeError(realm, e),
                 Value.Date d => new JsDate(realm, d.Milliseconds),
                 Value.Map => new JsMap(realm),
                 Value.Set => new JsSet(realm),
                 Value.Array => new JsArray(realm),
                 Value.Object => realm.NewOrdinaryObject(),
-                Value.Buffer b => Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, b.Bytes),
-                Value.TypedArray a when ArrayKinds.TryGetValue(a.Type, out var kind) => new JsTypedArray(Prototype(kind.Constructor), kind.Kind,
-                    (JsArrayBuffer)Visit(a.Backing).AsObject, a.ByteOffset, a.Length),
-                Value.DataView d => new JsDataView(realm.DataViewPrototype, (JsArrayBuffer)Visit(d.Backing).AsObject, d.ByteOffset, d.ByteLength, false),
+                Value.Buffer b => Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, b.Bytes, b.MaxByteLength),
+                Value.TypedArray a when ArrayKinds.TryGetValue(a.Type, out var kind) => Js.Intrinsics.TypedArrayCtors.CreateView(
+                    realm, kind, (JsArrayBuffer)Visit(a.Backing).AsObject, a.ByteOffset, a.Length, a.IsLengthTracking),
+                Value.DataView d => new JsDataView(realm.DataViewPrototype, (JsArrayBuffer)Visit(d.Backing).AsObject, d.ByteOffset, d.ByteLength, d.IsLengthTracking),
                 Value.Blob b => IdlInterfaces.Wrap(realm, new Net.WebBlob(b.Bytes.ToArray(), b.Type)).AsObject,
+                Value.FileList list => DeserializeFiles(list),
                 Value.File f => IdlInterfaces.Wrap(realm, new Net.WebFile(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified)).AsObject,
                 Value.ImageData d => CanvasBindings.RestoreImageData(realm, d, (JsTypedArray)Visit(d.Data).AsObject),
                 Value.ImageBitmap b => CanvasBindings.RestoreBitmap(realm, b),
@@ -237,6 +295,9 @@ internal static class StructuredClone
             seen.Add(value, obj);
             switch (value)
             {
+                case Value.Error { Cause: { } cause }:
+                    obj.DefineOwnProperty("cause", PropertyDescriptor.Data(Visit(cause), true, false, true));
+                    break;
                 case Value.Map m:
                     foreach (var (key, item) in m.Entries)
                     {
@@ -261,6 +322,17 @@ internal static class StructuredClone
                     break;
             }
             return JsValue.Object(obj);
+        }
+
+        JsObject DeserializeFiles(Value.FileList list)
+        {
+            var files = new Net.WebFile[list.Files.Count];
+            for (int i = 0; i < files.Length; i++)
+            {
+                files[i] = IdlInterfaces.Unwrap<Net.WebFile>(Visit(list.Files[i]))
+                    ?? throw new InvalidOperationException("A FileList contains only File objects.");
+            }
+            return IdlInterfaces.Wrap(realm, Net.WebFileList.Of(files)).AsObject;
         }
 
         JsObject Geometry(Value value)

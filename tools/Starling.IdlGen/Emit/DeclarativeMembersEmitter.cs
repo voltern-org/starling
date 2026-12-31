@@ -270,6 +270,12 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
 
         if (attr.Type.Name is "EventHandler" or "OnErrorEventHandler" or "OnBeforeUnloadEventHandler")
         {
+            // WHATWG HTML #13016 removed this handler after the pinned IDL.
+            if (iface == "MessagePort" && attr.Name == "onclose")
+            {
+                return (DeclarativeKind.NotExposed, "MessagePort close event removed from HTML", null);
+            }
+
             if (TouchHandlers.Contains(attr.Name))
             {
                 return (DeclarativeKind.NotExposed, "legacy touch handler: Starling reports no touch input", null);

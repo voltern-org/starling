@@ -109,6 +109,12 @@ public static class BoxCoordinates
     /// at transformed boxes.
     /// </summary>
     public static BoxMap Map(Box.Box box, Box.Box? ancestor, TransformInputs inputs, ScrollStateStore? scroll)
+        => MapWithin(box, ancestor, inputs, scroll, excludeSharedScroll: false);
+
+    // Anchors and positioned boxes move together inside the containing
+    // block's own scrollport. Only intervening scroll offsets apply there.
+    internal static BoxMap MapWithin(Box.Box box, Box.Box? ancestor, TransformInputs inputs, ScrollStateStore? scroll,
+        bool excludeSharedScroll)
     {
         ArgumentNullException.ThrowIfNull(box);
         ArgumentNullException.ThrowIfNull(inputs);
@@ -141,7 +147,8 @@ public static class BoxCoordinates
             inChain = ReferenceEquals(parent, nextInChain);
             if (inChain)
             {
-                if (scroll is not null && parent.Element is { } scroller && ScrollsOverflow(styleOf(parent)))
+                if (scroll is not null && (!excludeSharedScroll || !ReferenceEquals(parent, ancestor))
+                    && parent.Element is { } scroller && ScrollsOverflow(styleOf(parent)))
                 {
                     var (ox, oy) = scroll.GetOffset(scroller);
                     map.Translate(-ox, -oy);
@@ -159,7 +166,7 @@ public static class BoxCoordinates
             current = parent;
         }
 
-        if (ancestor is null && !anchoredToViewport && scroll is not null)
+        if (ancestor is null && !anchoredToViewport && scroll is not null && !excludeSharedScroll)
         {
             var root = scroll.Root;
             map.Translate(-root.OffsetX, -root.OffsetY);

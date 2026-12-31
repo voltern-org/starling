@@ -146,6 +146,8 @@ public abstract class Box
 
     private bool _outOfFlow;
     private Box? _outOfFlowContainingBlock;
+    internal Position.AnchorLayoutStyle? AnchorLayout { get; set; }
+    internal bool HiddenByAnchor { get; set; }
 
     /// <summary>Records the positioning pass's containing block for an
     /// out-of-flow box, or clears it with <paramref name="outOfFlow"/> false.</summary>
@@ -153,6 +155,8 @@ public abstract class Box
     {
         _outOfFlow = outOfFlow;
         _outOfFlowContainingBlock = outOfFlow ? containingBlock : null;
+        AnchorLayout = null;
+        HiddenByAnchor = false;
     }
 
     public Edges Margin { get; internal set; }
@@ -429,6 +433,12 @@ public abstract class Box
 
 public sealed class BlockBox : Box
 {
+    // The script, frame and static roots can share a single scroll store.
+    // Each root remembers the offsets used to lay out its anchored boxes.
+    internal int? AnchorLayoutVersion { get; set; }
+    internal bool NeedsAnchorLayout(Scroll.ScrollStateStore? scroll)
+        => AnchorLayoutVersion is { } version && scroll?.OffsetVersion != version;
+
     public BlockBox(ComputedStyle? style, Element? element)
         : base(BoxKind.BlockContainer, style, element) { }
 

@@ -94,12 +94,14 @@ internal sealed class LinkResourceLoader
     private Document? _document;
     private long _scannedVersion = -1;
     private readonly Action? _workQueued;
+    private readonly double _initialFontSize;
 
     public LinkResourceLoader(
         StylesheetFetcher stylesheets, ScriptFetcherDelegate fetchScript, StarlingHttpClient http, FetchClient client, IScriptSession session,
-        Action? workQueued, CancellationToken ct)
+        Action? workQueued, double initialFontSize, CancellationToken ct)
     {
         _workQueued = workQueued;
+        _initialFontSize = initialFontSize;
         _stylesheets = stylesheets;
         _fetchScript = fetchScript;
         _http = http;
@@ -109,38 +111,39 @@ internal sealed class LinkResourceLoader
         _fetchScope = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
     }
 
-    // Start each parser preload in tree order so a following script consumes
-    // the link's fetch. The realm alone updates its module map and fires events.
-    internal static void StartParserPreload(Element link, ScriptFetcher scripts, CancellationToken ct)
+    internal sealed record ParserPreload(Task<bool>? Resource = null, Task<ScriptSource?>? Module = null);
+
+    // Style links start in the stylesheet scan, other resources alongside
+    // scripts. The realm alone updates the module map and dispatches events.
+    internal static void StartParserPreload(Element link, ScriptFetcher scripts, CancellationToken ct, bool styleOnly = false)
     {
         var rel = HtmlLinkElements.Rel(link);
         if ((rel & Relationships.StyleSheet) != 0 || (rel & (Relationships.Preload | Relationships.ModulePreload)) == 0
-            || link.GetAttribute("href") is not { Length: > 0 } href
-            || link.OwnerDocument?.ResolveUrl(href) is not { } url || !MatchesMedia(link))
+            || scripts.ParserPreloads?.ContainsKey(link) == true || !MatchesMedia(link))
         {
             return;
         }
 
         if ((rel & Relationships.Preload) != 0)
         {
-            if (DestinationOf(link) == Preload.Script)
+            var destination = DestinationOf(link);
+            if (destination != Preload.None && (!styleOnly || destination == Preload.Style)
+                && PreloadUrl(link, destination, scripts.InitialFontSize) is { } url)
             {
-                (scripts.ParserPreloads ??= [])[link] = FetchScriptPreload(link, url, scripts.FetchSourceAsync, scripts.Client, ct);
+                var fetch = FetchPreloadAsync(scripts.Http, scripts.Client, url, destination, link, ct);
+                (scripts.ParserPreloads ??= [])[link] = new ParserPreload(Resource: fetch);
             }
         }
-        else if (ValidModuleDestination(link))
+        else if (!styleOnly && ValidModuleDestination(link)
+            && link.GetAttribute("href") is { Length: > 0 } href && link.OwnerDocument?.ResolveUrl(href) is { } url)
         {
-            (scripts.ParserPreloads ??= [])[link] = FetchModule(link, url, scripts.FetchSourceAsync, scripts.Client, ct);
+            var module = FetchModule(link, url, scripts.FetchSourceAsync, scripts.Client, ct);
+            (scripts.ParserPreloads ??= [])[link] = new ParserPreload(Module: module);
         }
     }
 
-    private static Task<ScriptSource?> FetchScriptPreload(Element link, StarlingUrl url, ScriptFetcherDelegate fetch,
-        FetchClient client, CancellationToken ct) =>
-        fetch(url, SubresourceFetch.ModeOf(link), SubresourceFetch.MetadataOf(link, RequestDestination.Script),
-            SubresourceFetch.ClientFor(client, link).Csp, Js.Hosting.DocumentReferrers.ForElement(link), client.LocalFiles, ct);
-
     /// <summary>Queues the links the parser inserted, so they fire their events.</summary>
-    public void QueueParserLinks(Document document, Dictionary<Element, Task<ScriptSource?>>? preloads)
+    public void QueueParserLinks(Document document, Dictionary<Element, ParserPreload>? preloads)
     {
         _document = document;
         foreach (var link in document.ElementsByTagName("link"))
@@ -472,7 +475,7 @@ internal sealed class LinkResourceLoader
         }
     }
 
-    private void Process(Element link, Task<ScriptSource?>? parserPreload = null)
+    private void Process(Element link, ParserPreload? parserPreload = null)
     {
         Request? replaced;
         lock (_pending)
@@ -525,7 +528,7 @@ internal sealed class LinkResourceLoader
         }
     }
 
-    private Request? CreateRequest(Element link, Task<ScriptSource?>? parserPreload)
+    private Request? CreateRequest(Element link, ParserPreload? parserPreload)
     {
         if (link.IsConnected && _stylesheets.TryGetSheetUrl(link) is { } sheetUrl)
         {
@@ -573,7 +576,7 @@ internal sealed class LinkResourceLoader
             return null;
         }
 
-        var moduleFetch = parserPreload ?? FetchModule(link, url, _fetchScript, _client, FetchToken);
+        var moduleFetch = parserPreload?.Module ?? FetchModule(link, url, _fetchScript, _client, FetchToken);
         return new Request(link, moduleFetch, () =>
             moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is { HasJavaScriptMimeType: true } fetched && _session.PreloadModule(url, fetched.ModuleText), null);
     }
@@ -586,8 +589,6 @@ internal sealed class LinkResourceLoader
             SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(client, link).Csp,
             Js.Hosting.DocumentReferrers.ForElement(link), client.LocalFiles, ct);
 
-    // HTML §4.6.7.15: a preload with a valid destination fetches its resource.
-    // Style sheets and scripts land in the caches their fetchers keep.
     // HTML "link type preload" recognizes fewer as keywords than modulepreload.
     private enum Preload { None, Fetch, Font, Image, Script, Style, Track }
 
@@ -644,7 +645,20 @@ internal sealed class LinkResourceLoader
         };
     }
 
-    private Request? CreatePreload(Element link, Task<ScriptSource?>? parserPreload)
+    private static StarlingUrl? PreloadUrl(Element link, Preload destination, double initialFontSize)
+    {
+        var href = link.GetAttribute("href");
+        if (destination == Preload.Image && link.GetAttribute("imagesrcset") is { Length: > 0 } sources
+            && link.OwnerDocument?.Fonts.Media is { } media)
+        {
+            href = Srcset.Select(sources, link.GetAttribute("imagesizes"), href, media.ViewportWidthPx,
+                initialFontSize, media.Resolution).Url;
+        }
+
+        return href is { Length: > 0 } ? link.OwnerDocument?.ResolveUrl(href) : null;
+    }
+
+    private Request? CreatePreload(Element link, ParserPreload? parserPreload)
     {
         var destination = DestinationOf(link);
         if (destination == Preload.None || !MatchesMedia(link))
@@ -653,36 +667,43 @@ internal sealed class LinkResourceLoader
             _deferredPreloads.Add(link, link);
             return null;
         }
-        if (link.GetAttribute("href") is not { Length: > 0 } href || link.OwnerDocument?.ResolveUrl(href) is not { } url)
+        if (PreloadUrl(link, destination, _initialFontSize) is not { } url)
         {
             return null;
         }
 
-        var fetch = destination switch
-        {
-            Preload.Style => Succeeded(_stylesheets.FetchSheetAsync(url, SubresourceFetch.ModeOf(link), link, FetchToken)),
-            Preload.Script => Succeeded(parserPreload ?? FetchScriptPreload(link, url, _fetchScript, _client, FetchToken)),
-            Preload.Image => FetchPreloadAsync(url, RequestDestination.Image, link),
-            Preload.Font => FetchPreloadAsync(url, RequestDestination.Font, link),
-            Preload.Track => FetchPreloadAsync(url, RequestDestination.Track, link),
-            _ => FetchPreloadAsync(url, RequestDestination.Empty, link),
-        };
+        var fetch = parserPreload?.Resource ?? FetchPreloadAsync(_http, _client, url, destination, link, FetchToken);
         return new Request(link, fetch, () => fetch.IsCompletedSuccessfully && fetch.Result, null);
-
-        static async Task<bool> Succeeded<T>(Task<T?> fetch) where T : class =>
-            await fetch.ConfigureAwait(false) is not null;
     }
 
-    private async Task<bool> FetchPreloadAsync(StarlingUrl url, RequestDestination destination, Element link)
+    private static async Task<bool> FetchPreloadAsync(StarlingHttpClient http, FetchClient owner, StarlingUrl url,
+        Preload preload, Element link, CancellationToken ct)
     {
-        var cors = SubresourceFetch.ModeOf(link);
-        if (cors == CorsSettings.NoCors && destination is RequestDestination.Font or RequestDestination.Empty)
+        var destination = preload switch
         {
-            cors = CorsSettings.Anonymous;
+            Preload.Style => RequestDestination.Style,
+            Preload.Script => RequestDestination.Script,
+            Preload.Image => RequestDestination.Image,
+            Preload.Font => RequestDestination.Font,
+            Preload.Track => RequestDestination.Track,
+            _ => RequestDestination.Empty,
+        };
+        var accept = GuardedFetch.ScriptAccept(destination);
+        var cors = SubresourceFetch.ModeOf(link);
+        var client = SubresourceFetch.ClientFor(owner, link);
+        var metadata = SubresourceFetch.MetadataOf(link, destination);
+        if (url.IsHttp || url.IsHttps)
+        {
+            var request = GuardedFetch.Request(url, client, accept,
+                cors == CorsSettings.NoCors ? RequestMode.NoCors : RequestMode.Cors,
+                cors == CorsSettings.Anonymous ? RequestCredentials.SameOrigin : RequestCredentials.Include,
+                metadata, RequestCache.Default);
+            var result = await http.PreloadAsync(request, ct).ConfigureAwait(false);
+            return result.IsOk && (destination == RequestDestination.Empty || result.Value is >= 200 and < 300);
         }
 
-        var fetched = await GuardedFetch.FetchSubresourceAsync(() => _http, url, SubresourceFetch.ClientFor(_client, link), cors, "*/*",
-            SubresourceFetch.MetadataOf(link, destination), RequestCache.Default, FetchToken).ConfigureAwait(false);
+        var fetched = await GuardedFetch.FetchSubresourceAsync(() => http, url, client, cors, accept,
+            metadata, RequestCache.Default, ct).ConfigureAwait(false);
         return fetched.IsOk;
     }
 

@@ -16,6 +16,8 @@ public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int ma
     private int _charCapacity;
     private (Task<int> Read, byte[] Buffer)? _pending;
 
+    internal HtmlEncodingSniffer.Prescan? Scan { get; init; }
+
     public int BytesRead { get; private set; }
     public bool Complete { get; private set; }
 
@@ -45,7 +47,7 @@ public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int ma
                     count = await PrescanAsync(buffer, count, ct).ConfigureAwait(false);
                 }
 
-                _name ??= HtmlEncodingSniffer.DetermineEncodingName(contentType, buffer.Span[..count], parentEncoding);
+                _name ??= HtmlEncodingSniffer.DetermineEncodingName(contentType, buffer.Span[..count], parentEncoding, Scan);
                 _legacy = LegacyDecoder.Create(_name);
                 if (_legacy is null)
                 {
@@ -106,9 +108,8 @@ public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int ma
         byte[]? extra = null;
         while (count < PrescanWaitBytes)
         {
-            // An incomplete, unquoted encoding label may itself be a valid label.
-            var end = buffer.Span[..count].LastIndexOf((byte)'>');
-            _name = HtmlEncodingSniffer.PrescanMeta(buffer.Span[..(end + 1)]);
+            // A later meta tag can still override an ASCII XML declaration.
+            _name = HtmlEncodingSniffer.PrescanMeta(buffer.Span[..count], Scan, allowXmlFallback: false);
             if (_name is not null)
             {
                 break;
@@ -116,14 +117,22 @@ public sealed class HtmlStreamDecoder(Stream stream, string? contentType, int ma
 
             // A timed-out read still owns its memory. Never let it write into a returned pool buffer.
             extra ??= new byte[PrescanWaitBytes];
-            limit ??= Task.Delay(TimeSpan.FromMilliseconds(500), ct);
             var read = stream.ReadAsync(extra.AsMemory(), ct).AsTask();
-            if (!read.IsCompleted && await Task.WhenAny(read, limit).ConfigureAwait(false) == limit)
+            if (!read.IsCompleted)
             {
-                _pending = (read, extra);
-                ct.ThrowIfCancellationRequested();
-                _name = parentEncoding ?? WhatwgEncodingLabels.Canonical.Utf8;
-                break;
+                // Slow XML declarations can take several turns. While the first declaration
+                // is incomplete, bound the wait for progress on each network read.
+                if (buffer.Span[..count].StartsWith("<?xml"u8) && !buffer.Span[..count].Contains((byte)'>'))
+                {
+                    limit = null;
+                }
+                limit ??= Task.Delay(TimeSpan.FromMilliseconds(500), ct);
+                if (await Task.WhenAny(read, limit).ConfigureAwait(false) == limit)
+                {
+                    _pending = (read, extra);
+                    ct.ThrowIfCancellationRequested();
+                    break;
+                }
             }
 
             var received = await read.ConfigureAwait(false);

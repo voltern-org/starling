@@ -788,12 +788,18 @@ public sealed class Editor
         {
             var edit = name switch
             {
-                "insertText" => TextEdit.InsertText,
+                "insertText" or "insertHTML" => TextEdit.InsertText,
                 "delete" => TextEdit.DeleteContentBackward,
                 "forwardDelete" => TextEdit.DeleteContentForward,
                 _ => throw new System.Diagnostics.UnreachableException(),
             };
-            HtmlTextEditing.Edit(control, edit, name == "insertText" ? value : string.Empty, EditOrigin.Script, dispatch);
+            var text = name switch
+            {
+                "insertHTML" => parseHtml(control, value).TextContent,
+                "insertText" => value,
+                _ => string.Empty,
+            };
+            HtmlTextEditing.Edit(control, edit, text, EditOrigin.Script, dispatch);
             return true;
         }
 
@@ -850,7 +856,7 @@ public sealed class Editor
             "selectAll" => true,
             "undo" => CanUndo,
             "redo" => CanRedo,
-            "insertText" or "delete" or "forwardDelete" when FocusedTextControl() is { } control => HtmlTextEditing.IsEditable(control),
+            "insertText" or "insertHTML" or "delete" or "forwardDelete" when FocusedTextControl() is { } control => HtmlTextEditing.IsEditable(control),
             _ => FocusedTextControl() is null && SelectionHost() is not null,
         };
     }

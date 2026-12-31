@@ -38,7 +38,7 @@ public static class RangeFragmentParsing
                 element = document.CreateElement("body", Element.HtmlNamespace);
             }
 
-            return ElementMarkup.ParseLegacyFragment(element, markup, sanitizer, runScripts, contextual: true);
+            return ElementMarkup.ParseLegacyFragment(element, markup, sanitizer, runScripts, node as ShadowRoot, contextual: true);
         }
     }
 }

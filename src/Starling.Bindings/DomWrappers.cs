@@ -237,6 +237,7 @@ internal sealed class JsDocumentWrapper : JsObject
     public JsDocumentWrapper(JsObject proto, Document doc, JsRealm realm) : base(proto)
     {
         _doc = doc;
+        doc.SerializeInputColor = Html.HtmlColorWell.Serialize;
         _realm = realm;
 
         // A named element never hides an expando or a prototype property.

@@ -81,7 +81,7 @@ public sealed partial class StarlingEngine
             _serviceWorkers = value is ServiceWorkerPersistence.Directory directory
                 ? ServiceWorkerRegistry.InDirectory(directory.Path)
                 : new ServiceWorkerRegistry();
-            Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, _indexedDb, TimeProvider.System);
+            Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, _indexedDb, TimeProvider.System, _broadcastChannels);
         }
     }
 
@@ -171,6 +171,7 @@ public sealed partial class StarlingEngine
         {
             EmbedderPolicy = fetched.EmbedderPolicy,
             Timing = Bindings.PerformanceBinding.ResourceTimingsFor(doc, "css"),
+            Preloads = Net.Fetch.ResourcePreloads.ForDocument(doc),
             ServiceWorker = Bindings.ServiceWorkerFetch.ForDocument(doc),
         };
     }
@@ -243,7 +244,7 @@ public sealed partial class StarlingEngine
             _httpFactory = () => new StarlingHttpClient(_pageHttpOptions);
         }
 
-        Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, _indexedDb, TimeProvider.System);
+        Bindings.ServiceWorkerHosting.UseHost(_serviceWorkers, _httpFactory, () => _caches, _indexedDb, TimeProvider.System, _broadcastChannels);
     }
 
     internal StarlingEngine(ILoggerFactory loggerFactory, PageLayout layout, StarlingHttpClientOptions pageHttpOptions)
@@ -344,7 +345,10 @@ public sealed partial class StarlingEngine
             images.UseDocumentResponse(u, resource);
         }
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client, doc);
-        using var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting.ForWindow(windowState), ct);
+        using var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting.ForWindow(windowState), ct)
+        {
+            InitialFontSize = options.FontSize,
+        };
 
         using var webFonts = new FontFaceRegistry();
         webFonts.Track(doc.Fonts);
@@ -352,7 +356,7 @@ public sealed partial class StarlingEngine
         using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client);
 
         // Start the stylesheet request first. Fonts are discovered once it arrives.
-        var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
+        var sheetsFetch = stylesheets.FetchAllAsync(doc, ct, scripts);
         var scriptsFetch = scripts.FetchBlockingAsync(doc, ct);
 
         async Task FetchSheetsThenFontsAsync()
@@ -925,7 +929,10 @@ public sealed partial class StarlingEngine
             // fetches through it), so it can't be a single `using`. Dispose it
             // idempotently once the deferred phase finishes (or on the way out).
             var preparation = _scripting.ForWindow(windowState);
-            var scripts = new ScriptFetcher(_loggerFactory, http, client, preparation, ct);
+            var scripts = new ScriptFetcher(_loggerFactory, http, client, preparation, ct)
+            {
+                InitialFontSize = options.FontSize,
+            };
             var scriptsDisposed = false;
             // The canvas pixels of a snapshot page, which outlive its realm because the page paints its canvases.
             Starling.Common.Image.PixelScope? canvasPixels = null;
@@ -961,7 +968,7 @@ public sealed partial class StarlingEngine
                 // the sheets land. (Mirrors RenderAsync.)
                 using (var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client))
                 {
-                    var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
+                    var sheetsFetch = stylesheets.FetchAllAsync(doc, ct, scripts);
                     scripts.PrepareScripts(doc, tail);
 
                     // Images already parsed can download alongside blocking sheets.
@@ -1110,7 +1117,7 @@ public sealed partial class StarlingEngine
                             ? new Lazy<LaidOutPage.PageLayoutResult>(() => BuildLayout(null, CancellationToken.None))
                             : new Lazy<LaidOutPage.PageLayoutResult>(BuildLayout(reuseHost, ct));
                         return new LaidOutPage(
-                            _layout.Services, layout, doc, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
+                            _layout.Services, layout, doc, viewport, url, HtmlDocumentMembers.ReadTitle(doc), images, stylesheets, webFonts,
                             options.FontSize, fetched.Status,
                             localStorage: windowState.LocalStorageArea, sessionStorage: windowState.SessionStorageArea,
                             security, http, scrollState: scrollState, canvasPixels: canvasPixels);
@@ -1656,7 +1663,7 @@ public sealed partial class StarlingEngine
     /// Ticks the page's animation and transition engines forward, then runs the
     /// painter with the timestamp threaded through the cascade so any in-flight
     /// CSS animations and transitions sample their current value into the
-    /// returned bitmap. A frame paints the page's existing box tree when
+    /// viewport bitmap at the root scroll offset. A frame paints the page's existing box tree when
     /// <see cref="CanPaintExistingTree"/> holds. Otherwise the page's layout
     /// session lays the frame out as a <see cref="PageSession"/> frame does:
     /// only what the frame's animations move is built and laid out again, and
@@ -1670,13 +1677,13 @@ public sealed partial class StarlingEngine
         PrepareAnimationFrame(page, nowMs);
 
         var viewport = new LayoutSize(page.Viewport.Width, page.Viewport.Height);
-        if (CanPaintExistingTree(page, nowMs))
-        {
-            return _layout.Renderer.PaintLaidOut(page.Root, viewport, page.ScrollState, page.Images, page.WebFonts);
-        }
-
-        var root = LayoutWithPageStyle(page, viewport, nowMs);
-        return _layout.Renderer.PaintLaidOut(root, viewport, page.ScrollState, page.Images, page.WebFonts, styleOverride: page.FrameStyleLookup);
+        var reuse = CanPaintExistingTree(page, nowMs);
+        var root = reuse ? page.Root : LayoutWithPageStyle(page, viewport, nowMs);
+        var scroll = page.ScrollState.Root;
+        Starling.Layout.Rect? clip = scroll.OffsetX == 0 && scroll.OffsetY == 0
+            ? null : new(scroll.OffsetX, scroll.OffsetY, viewport.Width, viewport.Height);
+        return _layout.Renderer.PaintLaidOut(root, viewport, page.ScrollState, page.Images, page.WebFonts,
+            clipViewport: clip, styleOverride: reuse ? null : page.FrameStyleLookup);
     }
 
     /// <summary>
@@ -1738,6 +1745,7 @@ public sealed partial class StarlingEngine
         // Order matters: the style check feeds the boxes' styles to the
         // animation compositor, which is only sound while they are current.
         => page.RootIsCurrentStaticLayout
+            && !page.Root.NeedsAnchorLayout(page.ScrollState)
             && Starling.Layout.LayoutEngine.StaticTreeHoldsAt(page.Style, page.Document, page.Root, nowMs);
 
     /// <summary>
@@ -2101,7 +2109,8 @@ public sealed partial class StarlingEngine
         var session = new ScriptSession
         {
             Session = inner,
-            Links = new LinkResourceLoader(stylesheets, scriptFetcher.FetchSourceAsync, http, scriptFetcher.Client with { Url = baseUrl, Origin = windowState.Origin }, inner, workQueued, ct),
+            Links = new LinkResourceLoader(stylesheets, scriptFetcher.FetchSourceAsync, http,
+                scriptFetcher.Client with { Url = baseUrl, Origin = windowState.Origin }, inner, workQueued, images.InitialFontSize, ct),
             Document = document,
             BaseUrl = baseUrl,
             Fetcher = scriptFetcher,
@@ -2938,7 +2947,7 @@ public sealed partial class StarlingEngine
             if (element.LocalName is "link" or "img" or "video" or "audio" or "svg" or "object" or "embed"
                 || element.LocalName == "meta" && element.HasAttribute("http-equiv")
                 || element.HasAttribute("autofocus") || element.ShadowRoot is not null
-                || element.LocalName == "style" && element.TextContent.Contains('@'))
+                || element.LocalName == "style" && element.ChildText.Contains('@'))
             {
                 return false;
             }
@@ -2960,7 +2969,7 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
-            var source = styleElement.TextContent;
+            var source = styleElement.ChildText;
             if (string.IsNullOrWhiteSpace(source) || !InlineStylePolicy.Allows(styleElement, InlineStyleKind.StyleElement, source))
             {
                 continue;
@@ -2987,19 +2996,6 @@ public sealed partial class StarlingEngine
         return false;
     }
 
-    private static string? ExtractTitle(Document doc)
-    {
-        foreach (var el in doc.ElementsByTagName("title"))
-        {
-            var text = el.TextContent.Trim();
-            if (text.Length > 0)
-            {
-                return text;
-            }
-        }
-        return null;
-    }
-
     private static void EnsureOutputDirectory(string outputPath)
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
@@ -3011,7 +3007,7 @@ public sealed partial class StarlingEngine
 
     /// <summary>The decoder <see cref="HtmlEncodingSniffer"/> selects for a document response.</summary>
     internal static Encoding ResolveEncoding(string? contentType, ReadOnlySpan<byte> body)
-        => HtmlEncodingSniffer.DecoderFor(HtmlEncodingSniffer.DetermineEncodingName(contentType, body, parentEncoding: null));
+        => HtmlEncodingSniffer.DecoderFor(HtmlDecoding.DetermineEncodingName(contentType, body, parentEncoding: null));
 
     internal static string ExtractDisplayText(Document doc)
     {

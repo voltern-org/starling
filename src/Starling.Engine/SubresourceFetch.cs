@@ -48,6 +48,7 @@ internal static class SubresourceFetch
         new(destination, ReflectedAttributes.GetNonce(element), ParserMetadata.None)
         {
             InitiatorType = element.LocalName,
+            IntegrityMetadata = element.GetAttribute("integrity"),
             RenderBlocking = destination == RequestDestination.Style && LinkResourceLoader.IsBlockingSheet(element),
         };
 
@@ -71,6 +72,6 @@ internal static class SubresourceFetch
     /// a fetcher's cache already holds: the request URL, then the cached
     /// response URL as the target of a redirect.</summary>
     public static bool BlockedForCachedResponse(FetchClient client, RequestMetadata metadata, StarlingUrl url, StarlingUrl responseUrl) =>
-        client.Csp.BlocksRequest(metadata, "", url, url, 0)
-        || (responseUrl != url && client.Csp.BlocksRequest(metadata, "", url, responseUrl, 1));
+        client.Csp.BlocksRequest(metadata, metadata.IntegrityMetadata ?? "", url, url, 0)
+        || (responseUrl != url && client.Csp.BlocksRequest(metadata, metadata.IntegrityMetadata ?? "", url, responseUrl, 1));
 }

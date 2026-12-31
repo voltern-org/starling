@@ -62,7 +62,7 @@ public static class FrameDocumentParser
 
     // HTML §14.4. Bind DOM strings directly. Inserting them into a synthetic
     // start tag would let the XML reader normalize whitespace and expand entities.
-    internal static DocumentFragment ParseXmlFragment(Element context, string markup, bool runScripts, bool contextual)
+    internal static DocumentFragment ParseXmlFragment(Element context, string markup, bool runScripts, bool contextual, ShadowRoot? shadow)
     {
         var fragment = context.OwnerDocument!.CreateDocumentFragment();
         var names = new NameTable();
@@ -99,7 +99,9 @@ public static class FrameDocumentParser
         {
             using var input = new StringReader(markup);
             using var reader = XmlReader.Create(input, settings, parser);
-            ReadTree(reader, fragment, disableScripts: !runScripts, contextual);
+            ReadTree(reader, fragment, disableScripts: !runScripts, contextual,
+                CustomElementRegistries.ForParser((Node?)shadow ?? context));
+            CustomElementRegistries.QueueFragmentUpgrades(fragment);
             return fragment;
         }
         catch (XmlException)
@@ -117,7 +119,8 @@ public static class FrameDocumentParser
         }
     }
 
-    private static void ReadTree(XmlReader reader, Node root, bool disableScripts, bool contextual)
+    private static void ReadTree(XmlReader reader, Node root, bool disableScripts, bool contextual,
+        CustomElementRegistryMode contextRegistry = default)
     {
         Node current = root;
         var stack = new Stack<Node>();
@@ -140,6 +143,10 @@ public static class FrameDocumentParser
                     }
 
                     var element = ReadElement(reader, document);
+                    element.RegistryMode = element.Namespace == Element.HtmlNamespace
+                        && element.HasAttributeNS(null, "customelementregistry")
+                            ? CustomElementRegistryMode.KeepNull
+                            : current == root ? contextRegistry : CustomElementRegistries.ForParser(current);
                     if (disableScripts && element.LocalName == "script"
                         && element.Namespace is Element.HtmlNamespace or SvgElement.SvgNamespace)
                     {

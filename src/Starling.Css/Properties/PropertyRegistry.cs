@@ -658,6 +658,9 @@ public static partial class PropertyRegistry
             // CSS Anchor Positioning 1 §2-§5.
             PropertyId.AnchorName or PropertyId.PositionArea or PropertyId.AnchorScope => new CssKeyword("none"),
             PropertyId.PositionAnchor => new CssKeyword("auto"),
+            PropertyId.PositionTryFallbacks => new CssKeyword("none"),
+            PropertyId.PositionTryOrder => new CssKeyword("normal"),
+            PropertyId.PositionVisibility => new CssKeyword("anchor-visible"),
 
             // Generated content + lists
             // CSS Content 3 §2.1 — `content` initial is `normal` (computes to
@@ -764,6 +767,42 @@ public static partial class PropertyRegistry
     {
         switch (name)
         {
+            case "position-try" or "position-try-fallbacks":
+                {
+                    var shorthand = name == "position-try";
+                    var explicitOrder = shorthand && values[0] is CssKeyword
+                    {
+                        Name: "normal" or "most-width" or "most-height" or "most-block-size" or "most-inline-size",
+                    };
+                    var fallbacks = values is [var positionWide] && IsCssWideKeyword(positionWide)
+                        ? positionWide : CssPositionOption.Parse(values, explicitOrder ? 1 : 0);
+                    if (fallbacks is not null)
+                    {
+                        if (shorthand)
+                        {
+                            yield return new PropertyDeclaration(PropertyId.PositionTryOrder,
+                                explicitOrder ? values[0] : InitialValue(PropertyId.PositionTryOrder), important);
+                        }
+                        yield return new PropertyDeclaration(PropertyId.PositionTryFallbacks, fallbacks, important);
+                    }
+                    break;
+                }
+            case "position-visibility":
+                yield return new PropertyDeclaration(PropertyId.PositionVisibility, CssPositionOption.Visibility(values), important);
+                break;
+            case "anchor-name" or "anchor-scope" or "position-anchor":
+                // Dashed identifiers are case-sensitive in both style
+                // comparisons and name lookup. Preserve each list member.
+                for (var i = 0; i < values.Count; i++)
+                {
+                    if (values[i] is CssKeyword member && member.Name != member.Ident
+                        && member.Ident.StartsWith("--", StringComparison.Ordinal))
+                    {
+                        values[i] = new CssKeyword(member.Ident);
+                    }
+                }
+                yield return new PropertyDeclaration(Names[name], values.Count == 1 ? values[0] : new CssValueList(values), important);
+                break;
             // CSS Cascade 5 §3.2: all accepts only CSS-wide keywords.
             case "all":
                 if (values is [var keyword] && IsCssWideKeyword(keyword))
@@ -2772,6 +2811,7 @@ public static partial class PropertyRegistry
             PropertyId.FontLanguageOverride, PropertyId.FontOpticalSizing, PropertyId.FontVariationSettings,
         ],
         ["scroll-timeline"] = [PropertyId.ScrollTimelineName, PropertyId.ScrollTimelineAxis],
+        ["position-try"] = [PropertyId.PositionTryOrder, PropertyId.PositionTryFallbacks],
         ["view-timeline"] = [PropertyId.ViewTimelineName, PropertyId.ViewTimelineAxis],
         ["columns"] = [PropertyId.ColumnWidth, PropertyId.ColumnCount],
         ["column-rule"] = [PropertyId.ColumnRuleColor, PropertyId.ColumnRuleStyle, PropertyId.ColumnRuleWidth],

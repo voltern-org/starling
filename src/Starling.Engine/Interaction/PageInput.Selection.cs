@@ -33,6 +33,12 @@ public sealed partial class PageInput
 
         /// <summary>A press on the timeline of media controls: each move seeks along it.</summary>
         public sealed record Scrub(Element Media) : DragSelection;
+
+        public sealed record Switch(Element Control, Layout.SwitchControlLayout Layout, double Start, bool On) : DragSelection
+        {
+            public bool Crossed { get; set; }
+            public Layout.SwitchClick Click { get; set; }
+        }
     }
 
     // A primary press: focuses the editing host it lands in, then selects at the point by the click count, or
@@ -171,6 +177,9 @@ public sealed partial class PageInput
                 break;
             case DragSelection.Scrub scrub:
                 ExtendScrub(scrub, x, y);
+                break;
+            case DragSelection.Switch thumb:
+                ExtendSwitchDrag(thumb, x, y);
                 break;
             case DragSelection.InControl control:
                 if (control.Control.IsConnectedToDocument && ControlOffsetAt(control.Control, x, y) is { } offset)

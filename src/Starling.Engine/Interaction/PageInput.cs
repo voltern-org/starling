@@ -149,6 +149,7 @@ public sealed partial class PageInput
         ActiveElement = null;
         Hovered = null;
         _hoveredAncestors = [];
+        CancelSwitchDrag();
         _drag = null;
         _scrollbarGesture = null;
         _pickerPress = PickerPress.None;
@@ -405,6 +406,7 @@ public sealed partial class PageInput
         HtmlFocus.NotePointerInput(targetDocument);
         if (pointer.Button == MouseButton.Primary)
         {
+            CancelSwitchDrag();
             ActiveElement = target;
         }
 
@@ -432,7 +434,8 @@ public sealed partial class PageInput
             HtmlFocus.FocusFromPointer(targetDocument, target, Dispatch);
 
             // Select pickers and caret placement read the page's layout, so they serve its document only.
-            if (!PressMediaControls(target, pointer) && ReferenceEquals(targetDocument, document) && !PressSelect(target, pointer.Modifiers))
+            if (!PressMediaControls(target, pointer) && ReferenceEquals(targetDocument, document)
+                && !PressSelect(target, pointer.Modifiers) && !PressSwitch(target, pointer))
             {
                 SelectFromPress(target, pointer.X, pointer.Y, count, (pointer.Modifiers & EventModifiers.Shift) != 0);
             }
@@ -505,6 +508,7 @@ public sealed partial class PageInput
 
         _heldButtons = 0;
         _preventMouseEvents = false;
+        CancelSwitchDrag();
         _drag = null;
         _pressTargets.Clear();
         _clickRun = null;
@@ -528,10 +532,12 @@ public sealed partial class PageInput
         var last = _heldButtons == 0;
         _pressTargets.Remove(pointer.Button, out var pressed);
         DragSelection.InListBox? listBox = null;
+        DragSelection.Switch? thumb = null;
         if (pointer.Button == MouseButton.Primary)
         {
             ActiveElement = null;
             listBox = _drag as DragSelection.InListBox;
+            thumb = _drag as DragSelection.Switch;
             _drag = null;
         }
 
@@ -577,6 +583,11 @@ public sealed partial class PageInput
         if (listBox is not null)
         {
             ReleaseListBox(listBox);
+        }
+
+        if (thumb is not null)
+        {
+            clickTarget = ReleaseSwitch(thumb, clickTarget, captured);
         }
 
         if (clickTarget is null)
@@ -818,6 +829,24 @@ public sealed partial class PageInput
         };
     }
 
+    private (int X, int Y)? ImageButtonPoint(Element target, double x, double y)
+    {
+        if (!HtmlImageElements.IsImageButton(target) || HtmlImageElements.CurrentImage(target) is null)
+        {
+            return null;
+        }
+
+        var page = _page();
+        if (ReferenceEquals(target.OwnerDocument, page.Document) && page.Scripting?.LayoutHost is { } layout
+            && layout.TryConvertPoint(page.Document, QuadBox.Border, target, QuadBox.Content, x, y, out var local))
+        {
+            return ((int)Math.Floor(local.X), (int)Math.Floor(local.Y));
+        }
+
+        return _frameContentPoint(target, x, y) is { } point
+            ? ((int)Math.Floor(point.X), (int)Math.Floor(point.Y)) : null;
+    }
+
     // [Pointer Events] the mouse is pointer 1. Without pressure hardware, pressure
     // is 0.5 while a button is held.
     private PointerEvent PointerOf(Element target, PointerInput pointer, string type, short button, int buttons, EventInit init,
@@ -828,11 +857,7 @@ public sealed partial class PageInput
         {
             ClientX = x,
             ClientY = y,
-            ImageButtonPoint = type == "click" && HtmlImageElements.IsImageButton(target)
-                && HtmlImageElements.CurrentImage(target) is not null
-                && _frameContentPoint(target, pointer.X, pointer.Y) is { } point
-                    ? ((int)Math.Floor(point.X), (int)Math.Floor(point.Y))
-                    : null,
+            ImageButtonPoint = type == "click" ? ImageButtonPoint(target, pointer.X, pointer.Y) : null,
             ScreenX = pointer.X,
             ScreenY = pointer.Y,
             MovementX = movement.X,

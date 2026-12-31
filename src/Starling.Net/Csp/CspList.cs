@@ -54,6 +54,8 @@ public readonly record struct RequestMetadata(RequestDestination Destination, st
     /// <summary>An element can initiate requests with several different destinations.</summary>
     public string? InitiatorType { get; init; }
 
+    internal string? IntegrityMetadata { get; init; }
+
     public bool RenderBlocking { get; init; }
 
     /// <summary>A request from a script API, such as <c>fetch()</c>: no element starts it.</summary>

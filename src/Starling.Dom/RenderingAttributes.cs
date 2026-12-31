@@ -14,7 +14,7 @@ internal static class RenderingAttributes
         "class", "id", "style", "lang", "xml:lang", "dir", "hidden", "open", "contenteditable",
         "headingoffset", "headingreset",
         "href", "type", "value", "checked", "selected", "disabled", "readonly", "required",
-        "placeholder", "indeterminate", "multiple", "name", "pattern", "minlength", "step", "form",
+        "placeholder", "indeterminate", "switch", "multiple", "name", "pattern", "minlength", "step", "form",
 
         // Intrinsic size and painted content of replaced elements, controls and list items.
         "src", "srcset", "sizes", "width", "height", "alt", "title", "aria-label", "size", "start",

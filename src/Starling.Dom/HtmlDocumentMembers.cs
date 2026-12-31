@@ -113,19 +113,40 @@ public static class HtmlDocumentMembers
 
         public string Title
         {
-            get => FirstTitleElement(document) is { } title ? StripAndCollapseAsciiWhitespace(title.TextContent) : "";
+            get => ReadTitle(document) ?? "";
             set
             {
-                if (FirstTitleElement(document) is { } title)
+                var root = document.DocumentElement;
+                Element? element;
+                if (root is { LocalName: "svg", Namespace: Svg.SvgElement.SvgNamespace })
                 {
-                    title.TextContent = value;
+                    element = FirstTitleElement(document);
+                    if (element is null)
+                    {
+                        element = document.CreateElementNS(Svg.SvgElement.SvgNamespace, "title");
+                        root.InsertBefore(element, root.FirstChild);
+                    }
                 }
-                else if (document.DocumentElement is { LocalName: "html", Namespace: Element.HtmlNamespace } && document.Head is { } head)
+                else if (root is { Namespace: Element.HtmlNamespace })
                 {
-                    var child = document.CreateElement("title");
-                    child.TextContent = value;
-                    head.AppendChild(child);
+                    element = FirstTitleElement(document);
+                    if (element is null)
+                    {
+                        if (document.Head is not { } head)
+                        {
+                            return;
+                        }
+
+                        element = document.CreateElementNS(Element.HtmlNamespace, "title");
+                        head.AppendChild(element);
+                    }
                 }
+                else
+                {
+                    return;
+                }
+
+                element.ChildText = value;
             }
         }
 
@@ -145,9 +166,14 @@ public static class HtmlDocumentMembers
 
         private IEnumerable<Element> HtmlElements() => document.DescendantElements().Where(e => e.Namespace == Element.HtmlNamespace);
     }
+
+    // The host distinguishes a missing title from an empty one.
+    internal static string? ReadTitle(Document document)
+        => FirstTitleElement(document) is { } title ? StripAndCollapseAsciiWhitespace(title.ChildText) : null;
+
     private static Element? FirstTitleElement(Document d)
     {
-        const string svgNs = "http://www.w3.org/2000/svg";
+        const string svgNs = Svg.SvgElement.SvgNamespace;
         if (d.DocumentElement is { LocalName: "svg", Namespace: svgNs } svgRoot)
         {
             for (var c = svgRoot.FirstChild; c is not null; c = c.NextSibling)
@@ -162,7 +188,7 @@ public static class HtmlDocumentMembers
         }
         foreach (var n in d.Descendants())
         {
-            if (n is Element { LocalName: "title" } t)
+            if (n is Element { LocalName: "title", Namespace: Element.HtmlNamespace } t)
             {
                 return t;
             }

@@ -34,15 +34,20 @@ public sealed partial class StarlingEngine
             return true;
         }
 
-        foreach (var element in document.ElementsByTagName("object"))
-        {
-            if (HtmlIFrameElements.CanLoadObjectDocument(element))
-            {
-                return true;
-            }
-        }
+        return HasEmbeddedDocument(document.ElementsByTagName("object"))
+            || HasEmbeddedDocument(document.ElementsByTagName("embed"));
 
-        return false;
+        static bool HasEmbeddedDocument(IReadOnlyList<Element> elements)
+        {
+            foreach (var element in elements)
+            {
+                if (HtmlIFrameElements.CanLoadEmbeddedResource(element))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     /// <summary>
@@ -66,7 +71,7 @@ public sealed partial class StarlingEngine
         private Document? _document;
 
         // A live collection refreshes only after a DOM mutation, so an unchanged frame does not walk the document.
-        private (Document Document, IReadOnlyList<Element> Iframes, IReadOnlyList<Element> Objects)? _containers;
+        private (Document Document, IReadOnlyList<Element> Iframes, IReadOnlyList<Element> Objects, IReadOnlyList<Element> Embeds)? _containers;
         private bool _disposed;
 
         public LiveFrames(StarlingEngine engine, RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, PixelBudget pixels)
@@ -228,7 +233,7 @@ public sealed partial class StarlingEngine
             {
                 foreach (var (element, frame) in _frames)
                 {
-                    if (!element.IsConnected || (element.LocalName == "object" && !element.ShowsObjectDocument)
+                    if (!element.IsConnected || (element.LocalName is "object" or "embed" && !element.ShowsEmbeddedDocument)
                         || !ReferenceEquals(element.OwnerDocument, _document)
                         || IFrameBinding.TryGetContext(element) is not { } context || !ReferenceEquals(context.Document, frame.Document))
                     {
@@ -367,12 +372,13 @@ public sealed partial class StarlingEngine
             {
                 if (_containers is not { } cached || !ReferenceEquals(cached.Document, document))
                 {
-                    cached = (document, document.GetElementsByTagName("iframe"), document.GetElementsByTagName("object"));
+                    cached = (document, document.GetElementsByTagName("iframe"), document.GetElementsByTagName("object"),
+                        document.GetElementsByTagName("embed"));
                     _containers = cached;
                 }
 
-                return cached.Objects.Count == 0 ? cached.Iframes
-                    : cached.Iframes.Concat(cached.Objects.Where(static element => element.ShowsObjectDocument));
+                return cached.Objects.Count == 0 && cached.Embeds.Count == 0 ? cached.Iframes
+                    : cached.Iframes.Concat(cached.Objects.Concat(cached.Embeds).Where(static element => element.ShowsEmbeddedDocument));
             }
         }
 
@@ -465,6 +471,7 @@ public sealed partial class StarlingEngine
                 {
                     EmbedderPolicy = Js.Hosting.DocumentEmbedderPolicies.Of(document),
                     Timing = Bindings.PerformanceBinding.ResourceTimingsFor(document, "css"),
+                    Preloads = Net.Fetch.ResourcePreloads.ForDocument(document),
                     ServiceWorker = Bindings.ServiceWorkerFetch.ForDocument(document),
                 };
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
@@ -472,7 +479,8 @@ public sealed partial class StarlingEngine
                 _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client, document);
                 Resources = new IFrameBinding.FrameResources(StartSheet, DelayLoad, (session, fetchScript, ct) =>
                 {
-                    Links = new LinkResourceLoader(_stylesheets, fetchScript, owner._http, client, session, owner._options.WorkQueued, ct);
+                    Links = new LinkResourceLoader(_stylesheets, fetchScript, owner._http, client, session,
+                        owner._options.WorkQueued, owner._options.FontSize, ct);
                     document.NodeConnected += Links.OnConnected;
                     document.ResourceAttributeChanged += Links.OnAttributeChanged;
                 });

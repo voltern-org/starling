@@ -1808,7 +1808,7 @@ public sealed partial class DisplayListBuilder
             : imageBox.Source ?? imageBox.Element switch
             {
                 { } canvas when CanvasElements.IsCanvas(canvas) => CanvasElements.Snapshot(canvas),
-                { LocalName: "iframe" or "object" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH),
+                { LocalName: "iframe" or "object" or "embed" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH),
                     OverlayScrollbars is null ? ScrollbarMode.None : ScrollbarMode.Overlay, style?.EmbeddedColorScheme ?? default),
                 _ => null,
             };
@@ -2682,6 +2682,12 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
+        if (name == "input" && element.HasAttribute("switch") && HtmlFormControls.InputType(element) == "checkbox")
+        {
+            EmitSwitch(element, new Rect(x, y, w, h), list, current, cull, style);
+            return;
+        }
+
         var color = style.GetColor(PropertyId.Color);
         if (color.A == 0)
         {
@@ -2724,10 +2730,7 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        // Other inputs: only checkbox/radio carry glyph chrome, and only when
-        // checked. Checkedness is attribute-backed in Starling.Dom — the IDL
-        // `checked` setter writes the content attribute (HtmlFormControls),
-        // so attribute presence IS the live state.
+        // Read live checkedness. Script and user changes leave the content attribute unchanged.
         var type = element.GetAttribute("type");
         if (string.Equals(type, "checkbox", StringComparison.OrdinalIgnoreCase))
         {
@@ -2766,6 +2769,21 @@ public sealed partial class DisplayListBuilder
             Emit(list, new FillRoundedRect(dotRect, CornerRadii.Uniform(r, r, r, r), color), dotRect, current, cull);
         }
     }
+
+    private static void EmitSwitch(Element element, Rect box, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style)
+    {
+        var accent = style.Get(PropertyId.AccentColor) is CssKeyword ? RangeAccentColor : style.GetColor(PropertyId.AccentColor);
+        var track = HtmlFormControls.Checked(element) ? accent : RangeTrackBorderColor;
+        var radius = Math.Min(box.Width, box.Height) / 2;
+        Emit(list, new FillRoundedRect(box, CornerRadii.Uniform(radius, radius, radius, radius), track), box, current, cull);
+        var thumb = SwitchControlLayout.For(style, box.Width, box.Height).Thumb(element);
+        var bounds = new Rect(box.X + thumb.X, box.Y + thumb.Y, thumb.Width, thumb.Height);
+        var r = thumb.Width / 2;
+        var foreground = track.R * 0.299 + track.G * 0.587 + track.B * 0.114 > 160 ? CssColor.Black : SwitchLightThumb;
+        Emit(list, new FillRoundedRect(bounds, CornerRadii.Uniform(r, r, r, r), foreground), bounds, current, cull);
+    }
+
+    private static readonly CssColor SwitchLightThumb = new(255, 255, 255);
 
     /// <summary>
     /// HTML §15.5.13: a range control depicts a horizontal slider whose lowest value is on the left, or on the

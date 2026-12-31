@@ -22,7 +22,7 @@ namespace Starling.Engine;
 internal sealed class ScriptFetcher : IDisposable
 {
     // A server can vary the response by Accept or Sec-Fetch-Dest for the same URL.
-    private readonly record struct FetchKey(string Url, CorsSettings Cors, RequestDestination Destination);
+    private readonly record struct FetchKey(string Url, CorsSettings Cors, RequestDestination Destination, string Integrity);
 
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
@@ -85,7 +85,10 @@ internal sealed class ScriptFetcher : IDisposable
     /// <summary>The prepared scripts in document order.</summary>
     public IReadOnlyList<ParserScript> Scripts => _scripts;
 
-    internal Dictionary<Element, Task<ScriptSource?>>? ParserPreloads { get; set; }
+    internal Dictionary<Element, LinkResourceLoader.ParserPreload>? ParserPreloads { get; set; }
+    internal double InitialFontSize { get; init; } = RenderOptions.DefaultFontSize;
+
+    internal StarlingHttpClient Http => _sharedHttp ??= _httpFactory();
 
     /// <summary>The document the scripts are fetched for.</summary>
     public FetchClient Client => _client;
@@ -149,7 +152,7 @@ internal sealed class ScriptFetcher : IDisposable
         }
 
         // An empty script is not started, so setting its src later runs it.
-        if (ScriptElementType.SourceAttribute(script) is null && script.TextContent.Length == 0)
+        if (ScriptElementType.SourceAttribute(script) is null && script.ChildText.Length == 0)
         {
             return;
         }
@@ -164,7 +167,7 @@ internal sealed class ScriptFetcher : IDisposable
         if (kind == ScriptElementKind.ImportMap)
         {
             var importMap = new LoadedScript(
-                script, script.TextContent, baseUrl, IsInline: ScriptElementType.SourceAttribute(script) is null, ScriptDisposition.None)
+                script, script.ChildText, baseUrl, IsInline: ScriptElementType.SourceAttribute(script) is null, ScriptDisposition.None)
             {
                 Kind = LoadedScriptKind.ImportMap,
             };
@@ -233,7 +236,7 @@ internal sealed class ScriptFetcher : IDisposable
         var src = ScriptElementType.SourceAttribute(script);
         if (src is null)
         {
-            var inline = script.TextContent;
+            var inline = script.ChildText;
             if (inline.Length == 0)
             {
                 return null;
@@ -302,7 +305,7 @@ internal sealed class ScriptFetcher : IDisposable
         var src = ScriptElementType.SourceAttribute(script);
         if (src is null)
         {
-            var inline = script.TextContent;
+            var inline = script.ChildText;
             if (inline.Length == 0)
             {
                 return null;
@@ -348,6 +351,7 @@ internal sealed class ScriptFetcher : IDisposable
     private static RequestMetadata ParserInserted(Element script) =>
         new(RequestDestination.Script, ReflectedAttributes.GetNonce(script), ParserMetadata.ParserInserted)
         {
+            IntegrityMetadata = script.GetAttribute("integrity"),
             RenderBlocking = HtmlLinkElements.BlocksRendering(script, parserScript: true),
         };
 
@@ -387,7 +391,7 @@ internal sealed class ScriptFetcher : IDisposable
             return (await FetchUncachedAsync(url, key: null, cors, metadata, client, ct).ConfigureAwait(false)).Source;
         }
 
-        var key = new FetchKey(url.ToString(), cors, metadata.Destination);
+        var key = new FetchKey(url.ToString(), cors, metadata.Destination, metadata.IntegrityMetadata ?? "");
         while (true)
         {
             if (_byUrl.TryGetValue(key, out var cached))
@@ -451,7 +455,7 @@ internal sealed class ScriptFetcher : IDisposable
         Activity.Current?.SetTag("url", key?.Url ?? url.ToString());
 
         var fetched = await GuardedFetch.FetchSubresourceAsync(
-            () => _sharedHttp ??= _httpFactory(), url, client, cors, GuardedFetch.ScriptAccept(metadata.Destination),
+            () => Http, url, client, cors, GuardedFetch.ScriptAccept(metadata.Destination),
             metadata, RequestCache.Default, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {

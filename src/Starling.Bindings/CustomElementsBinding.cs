@@ -9,8 +9,7 @@ namespace Starling.Bindings;
 /// <summary>
 /// HTML §4.13 custom elements: <c>window.customElements</c>, the HTML element
 /// constructor steps, upgrades, form-associated custom elements, customized
-/// built-in elements and the custom element reactions. Scoped registries are
-/// not supported.
+/// built-in elements, scoped registries and custom element reactions.
 /// </summary>
 
 internal static class CustomElementsBinding
@@ -28,8 +27,8 @@ internal static class CustomElementsBinding
         }
 
         var proto = new JsObject(realm.ObjectPrototype);
-        var instance = new RegistryObject(proto);
-        var registry = new CustomElementRegistry(runtime, document, instance);
+        var instance = new RegistryObject(proto, runtime, document, scoped: false);
+        var registry = instance.Registry;
         Registries.Add(realm, registry);
         ElementInternalsBindings.Install(realm);
         PopoverBindings.Install(realm);
@@ -39,8 +38,17 @@ internal static class CustomElementsBinding
         CommandBindings.Install(realm);
         FormDataEventBindings.Install(realm);
 
-        var ctor = new JsNativeFunction(realm, "CustomElementRegistry", 0, (_, _) =>
-            throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: false);
+        var ctor = new JsNativeFunction(realm, "CustomElementRegistry", 0, (receiver, _) =>
+        {
+            if (!AbstractOperations.IsNativeConstruct(receiver))
+            {
+                throw new JsThrow(realm.NewTypeError("CustomElementRegistry requires new."));
+            }
+
+            var prototype = AbstractOperations.Get(realm.ActiveVm ?? new JsVm(runtime), receiver.AsObject, "prototype");
+            return JsValue.Object(new RegistryObject(prototype.IsObject ? prototype.AsObject : proto,
+                runtime, registry.Document, scoped: true));
+        }, isConstructor: true);
         ctor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
         proto.DefineOwnProperty("constructor",
@@ -50,8 +58,8 @@ internal static class CustomElementsBinding
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
 
         CustomElementRegistry Receiver(JsValue thisV) =>
-            thisV.IsObject && ReferenceEquals(thisV.AsObject, instance)
-                ? registry
+            thisV.IsObject && thisV.AsObject is RegistryObject owner
+                ? owner.Registry
                 : throw new JsThrow(realm.NewTypeError("Illegal invocation"));
 
         EventTargetBinding.DefineMethod(realm, proto, "define", (thisV, args) =>
@@ -123,37 +131,42 @@ internal static class CustomElementsBinding
             throw new JsThrow(realm.NewTypeError("Illegal constructor"));
         }
 
-        return registry.ConstructElement(definition, thisV.AsObject);
+        return definition.Registry.ConstructElement(definition, thisV.AsObject);
     }
 
     /// <summary>document.createElement and createElementNS: "create an element"
     /// with the synchronous custom elements flag set. Returns null when no
     /// definition applies, so the caller keeps <paramref name="created"/>.</summary>
-    internal static JsValue? CreateDefinedElement(JsRealm realm, Document document, Element created)
+    internal static JsValue? CreateDefinedElement(Document document, Element created)
     {
         if (created.CustomElementState != CustomElementState.Undefined
-            || !Registries.TryGetValue(realm, out var registry)
-            || !ReferenceEquals(document.CustomElementHost, registry)
-            || registry.Lookup(created) is not { } definition)
+            || CustomElementRegistry.Lookup(created) is not { } definition)
         {
             return null;
         }
 
-        return registry.CreateSynchronously(definition, document, created);
+        return definition.Registry.CreateSynchronously(definition, document, created);
     }
 
-    private sealed class RegistryObject(JsObject prototype) : JsObject(prototype);
+    private sealed class RegistryObject : JsObject
+    {
+        public RegistryObject(JsObject prototype, JsRuntime runtime, Document document, bool scoped) : base(prototype)
+        {
+            Registry = new CustomElementRegistry(runtime, document, this, scoped);
+        }
+
+        public CustomElementRegistry Registry { get; }
+    }
 
     internal static JsValue RegistryOf(Node node) =>
-        CustomElementRegistries.Inherited(node) == CustomElementRegistryMode.Global
-            && (node.OwnerDocument ?? node as Document)?.CustomElementHost is CustomElementRegistry registry
-                ? JsValue.Object(registry.Instance) : JsValue.Null;
+        CustomElementRegistries.Of(node) is CustomElementRegistry registry
+            ? JsValue.Object(registry.Instance) : JsValue.Null;
 
     internal static CustomElementRegistryMode RegistryOption(JsRealm realm, Document? document, JsValue value)
     {
         if (value.IsUndefined)
         {
-            return CustomElementRegistryMode.Global;
+            return CustomElementRegistryMode.For(document?.CustomElementHost);
         }
 
         if (value.IsNull)
@@ -161,17 +174,22 @@ internal static class CustomElementsBinding
             return CustomElementRegistryMode.Null;
         }
 
-        if (!value.IsObject || value.AsObject is not RegistryObject)
+        if (!value.IsObject || value.AsObject is not RegistryObject owner)
         {
             throw new JsThrow(realm.NewTypeError("Expected a CustomElementRegistry."));
         }
 
-        if (document?.CustomElementHost is not CustomElementRegistry registry || registry.Instance != value.AsObject)
+        var registry = owner.Registry;
+        if (!registry.IsScoped && document?.CustomElementHost != registry)
         {
             throw DomExceptionBinding.Throw(realm, "NotSupportedError", "The global registry belongs to another document.");
         }
 
-        return CustomElementRegistryMode.Global;
+        if (document is { CustomElementHost: null })
+        {
+            document.ScopedReactionHost ??= registry;
+        }
+        return CustomElementRegistryMode.For(registry);
     }
 
     // DOM §4.5 flatten element creation options. A legacy string supplies no is value.
@@ -181,7 +199,7 @@ internal static class CustomElementsBinding
         var options = IdlMarshal.Argument(args, index);
         if (!options.IsObject)
         {
-            return (null, CustomElementRegistryMode.Global);
+            return (null, CustomElementRegistryMode.For(document.CustomElementHost));
         }
 
         var registry = options.AsObject.Get("customElementRegistry");
@@ -197,10 +215,10 @@ internal static class CustomElementsBinding
     }
 
     /// <summary>HTML §4.13.7.1 <c>attachInternals()</c>, checked against the
-    /// registry of the element's document.</summary>
+    /// element's registry.</summary>
     internal static ElementInternals AttachInternals(JsRealm realm, Element element)
     {
-        if (element.OwnerDocument?.CustomElementHost is not CustomElementRegistry registry)
+        if (CustomElementRegistries.Of(element) is not CustomElementRegistry registry)
         {
             throw DomExceptionBinding.Throw(realm, "NotSupportedError", "attachInternals() is only for autonomous custom elements.");
         }
@@ -223,8 +241,10 @@ internal static class CustomElementsBinding
     }
 }
 
-internal sealed class CustomElementDefinition(string name, string localName, JsObject constructor)
+internal sealed class CustomElementDefinition(CustomElementRegistry registry, string name, string localName, JsObject constructor)
 {
+    public CustomElementRegistry Registry { get; } = registry;
+
     public string Name { get; } = name;
 
     /// <summary>The element's local name: the name itself, or the extended
@@ -268,33 +288,76 @@ internal sealed class CustomElementDefinition(string name, string localName, JsO
 
 internal sealed class CustomElementRegistry : ICustomElementHost
 {
+    private static readonly ConditionalWeakTable<JsAgent, AgentState> Agents = new();
+    private readonly AgentState _agent;
+    private readonly List<WeakReference<Document>>? _documents;
     private readonly JsRuntime _runtime;
     private readonly JsRealm _realm;
     private Document _document;
     private readonly Dictionary<string, CustomElementDefinition> _byName = new(StringComparer.Ordinal);
     private readonly Dictionary<JsObject, CustomElementDefinition> _byConstructor = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, JsPromise> _whenDefined = new(StringComparer.Ordinal);
-    private readonly ConditionalWeakTable<Element, ElementReactions> _reactions = new();
     private bool _definitionRunning;
 
-    // The custom element reactions stack. Nested DOM operations share the open
-    // element queue; the outermost scope invokes it.
-    private int _scopeDepth;
-    private List<Element>? _queue;
-    private List<Element>? _backupQueue;
+    // HTML §4.13.6 shares reactions and the active constructor map across
+    // every registry and window of one agent.
+    private sealed class AgentState
+    {
+        public readonly ConditionalWeakTable<Element, ElementReactions> Reactions = new();
+        public readonly Dictionary<JsObject, (CustomElementRegistry Registry, Document Document)> Active =
+            new(ReferenceEqualityComparer.Instance);
+        public bool HasDefinitions;
+        public bool HasScopes;
+        public int ScopeDepth;
+        public List<Element>? Queue;
+        public List<Element>? BackupQueue;
+    }
 
-    public CustomElementRegistry(JsRuntime runtime, Document document, JsObject instance)
+    public CustomElementRegistry(JsRuntime runtime, Document document, JsObject instance, bool scoped)
     {
         _runtime = runtime;
         _realm = runtime.Realm;
         _document = document;
         Instance = instance;
-        document.CustomElementHost = this;
+        _agent = Agents.GetOrCreateValue(_realm.Agent);
+        if (scoped)
+        {
+            _agent.HasScopes = true;
+            _documents = [];
+        }
+        else
+        {
+            document.CustomElementHost = this;
+        }
     }
 
     public JsObject Instance { get; }
 
-    public bool HasDefinitions => _byName.Count > 0;
+    public Document Document => _document;
+    public bool HasDefinitions => _agent.HasDefinitions;
+    public bool IsScoped => _documents is not null;
+    public bool NeedsConnectionSteps => _agent.HasDefinitions || _agent.HasScopes;
+
+    public void Associate(Document document)
+    {
+        if (_documents is null)
+        {
+            return;
+        }
+
+        for (var i = _documents.Count - 1; i >= 0; i--)
+        {
+            if (!_documents[i].TryGetTarget(out var existing))
+            {
+                _documents.RemoveAt(i);
+            }
+            else if (existing == document)
+            {
+                return;
+            }
+        }
+        _documents.Add(new(document));
+    }
 
     public void Attach(Document document)
     {
@@ -310,7 +373,8 @@ internal sealed class CustomElementRegistry : ICustomElementHost
     private JsVm Vm => _realm.ActiveVm ?? new JsVm(_runtime);
 
     public CustomElementDefinition? ByConstructor(JsObject constructor) =>
-        _byConstructor.GetValueOrDefault(constructor);
+        _agent.Active.TryGetValue(constructor, out var active)
+            ? active.Registry._byConstructor.GetValueOrDefault(constructor) : _byConstructor.GetValueOrDefault(constructor);
 
     /// <summary>HTML "look up a custom element definition".</summary>
     public CustomElementDefinition? Lookup(string @namespace, string localName, string? isValue)
@@ -330,8 +394,8 @@ internal sealed class CustomElementRegistry : ICustomElementHost
             : null;
     }
 
-    public CustomElementDefinition? Lookup(Element element) => element.RegistryMode == CustomElementRegistryMode.Global
-        ? Lookup(element.Namespace, element.LocalName, element.IsValue) : null;
+    public static CustomElementDefinition? Lookup(Element element) =>
+        (CustomElementRegistries.Of(element) as CustomElementRegistry)?.Lookup(element.Namespace, element.LocalName, element.IsValue);
 
     // ---- CustomElementRegistry members -----------------------------------
 
@@ -373,7 +437,7 @@ internal sealed class CustomElementRegistry : ICustomElementHost
         var localName = name;
         if (extends is not null)
         {
-            if (CustomElementNames.IsValid(extends) || !IsKnownHtmlElement(extends))
+            if (IsScoped || CustomElementNames.IsValid(extends) || !IsKnownHtmlElement(extends))
             {
                 throw DomExceptionBinding.Throw(_realm, "NotSupportedError", $"'{extends}' is not a built-in element that can be extended.");
             }
@@ -386,7 +450,7 @@ internal sealed class CustomElementRegistry : ICustomElementHost
             throw DomExceptionBinding.Throw(_realm, "NotSupportedError", "A custom element definition is already running.");
         }
 
-        var definition = new CustomElementDefinition(name, localName, ctor);
+        var definition = new CustomElementDefinition(this, name, localName, ctor);
         _definitionRunning = true;
         try
         {
@@ -440,12 +504,31 @@ internal sealed class CustomElementRegistry : ICustomElementHost
         _byName.Add(name, definition);
         _byConstructor.Add(ctor, definition);
 
-        using (new CustomElementReactionScope(_document))
+        _agent.HasDefinitions = true;
+        using (new CustomElementReactionScope(this))
         {
-            foreach (var node in _document.ShadowIncludingDescendants())
+            if (_documents is null)
+            {
+                UpgradeCandidates(_document);
+            }
+            else
+            {
+                foreach (var weak in _documents)
+                {
+                    if (weak.TryGetTarget(out var document))
+                    {
+                        UpgradeCandidates(document);
+                    }
+                }
+            }
+        }
+
+        void UpgradeCandidates(Document document)
+        {
+            foreach (var node in document.ShadowIncludingDescendants())
             {
                 if (node is Element { CustomElementState: CustomElementState.Undefined } element
-                    && element.RegistryMode == CustomElementRegistryMode.Global
+                    && CustomElementRegistries.Of(element) == this
                     && element.Namespace == Element.HtmlNamespace
                     && element.LocalName == definition.LocalName
                     && (definition.IsAutonomous || element.IsValue == definition.Name))
@@ -513,23 +596,39 @@ internal sealed class CustomElementRegistry : ICustomElementHost
     // explicitly requested via upgrade(root) visits those trees too.
     public void Initialize(Node root)
     {
-        if (root is Document || root.OwnerDocument?.CustomElementHost != this)
+        if (!IsScoped && (root is Document || root.OwnerDocument?.CustomElementHost != this))
         {
             throw DomExceptionBinding.Throw(_realm, "NotSupportedError", "The root must belong to this registry's document.");
         }
 
-        using var scope = new CustomElementReactionScope(root);
-        if (root is ShadowRoot shadow)
+        using var scope = new CustomElementReactionScope(this);
+        var mode = CustomElementRegistryMode.For(this);
+        if (root is Document { CustomElementHost: null } document)
         {
-            shadow.RegistryMode = CustomElementRegistryMode.Global;
+            document.CustomElementHost = this;
+        }
+        else if (root is ShadowRoot shadow && CustomElementRegistries.Of(shadow) is null)
+        {
+            shadow.RegistryMode = mode;
+        }
+        if (root.OwnerDocument is { CustomElementHost: null } owner)
+        {
+            owner.ScopedReactionHost ??= this;
         }
 
         for (Node? node = root; node is not null; node = node.NextInSubtree(root))
         {
             if (node is Element element)
             {
-                element.RegistryMode = CustomElementRegistryMode.Global;
-                if (element.CustomElementState == CustomElementState.Undefined)
+                if (CustomElementRegistries.Of(element) is null)
+                {
+                    element.RegistryMode = mode;
+                    if (element.OwnerDocument is { } target)
+                    {
+                        Associate(target);
+                    }
+                }
+                if (element.CustomElementState == CustomElementState.Undefined && CustomElementRegistries.Of(element) == this)
                 {
                     TryToUpgrade(element);
                 }
@@ -539,15 +638,17 @@ internal sealed class CustomElementRegistry : ICustomElementHost
 
     public void Upgrade(Node root)
     {
-        using var scope = new CustomElementReactionScope(root);
-        if (root is Element { CustomElementState: CustomElementState.Undefined } rootElement)
+        using var scope = new CustomElementReactionScope(this);
+        if (root is Element { CustomElementState: CustomElementState.Undefined } rootElement
+            && CustomElementRegistries.Of(rootElement) == this)
         {
             TryToUpgrade(rootElement);
         }
 
         foreach (var node in root.ShadowIncludingDescendants())
         {
-            if (node is Element { CustomElementState: CustomElementState.Undefined } element)
+            if (node is Element { CustomElementState: CustomElementState.Undefined } element
+                && CustomElementRegistries.Of(element) == this)
             {
                 TryToUpgrade(element);
             }
@@ -596,14 +697,16 @@ internal sealed class CustomElementRegistry : ICustomElementHost
 
         if (definition.ConstructionStack.Count == 0)
         {
-            var created = _document.CreateElement(definition.LocalName);
+            var document = _agent.Active.TryGetValue(newTarget, out var active) ? active.Document : _document;
+            var created = document.CreateElement(definition.LocalName);
+            created.RegistryMode = CustomElementRegistryMode.For(this);
             if (!definition.IsAutonomous)
             {
                 created.SetIsValue(definition.Name);
             }
 
             created.CustomElementState = CustomElementState.Custom;
-            _reactions.GetOrCreateValue(created).Definition = definition;
+            _agent.Reactions.GetOrCreateValue(created).Definition = definition;
             if (definition.FormAssociated)
             {
                 created.MakeFormAssociated();
@@ -614,8 +717,7 @@ internal sealed class CustomElementRegistry : ICustomElementHost
 
         if (definition.ConstructionStack[^1] is not { } element)
         {
-            throw DomExceptionBinding.Throw(_realm, "InvalidStateError",
-                "The custom element constructor called super() more than once.");
+            throw new JsThrow(_realm.NewTypeError("The custom element constructor called super() more than once."));
         }
 
         var wrapper = DomWrappers.Wrap(_realm, element);
@@ -639,7 +741,7 @@ internal sealed class CustomElementRegistry : ICustomElementHost
             }
             catch (JsThrow ex)
             {
-                Report(ex.Value);
+                Report(ex.Value, definition.Constructor);
             }
 
             return JsValue.Object(DomWrappers.Wrap(_realm, created));
@@ -647,7 +749,7 @@ internal sealed class CustomElementRegistry : ICustomElementHost
 
         try
         {
-            var result = AbstractOperations.Construct(Vm, JsValue.Object(definition.Constructor), []);
+            var result = Construct(definition, document, this);
             if (DomWrappers.UnwrapElement(result) is not { } element || element.Namespace != Element.HtmlNamespace)
             {
                 throw new JsThrow(_realm.NewTypeError("The custom element constructor did not return an HTMLElement."));
@@ -660,13 +762,43 @@ internal sealed class CustomElementRegistry : ICustomElementHost
                     "The result of a custom element constructor must have no attributes, children or parent.");
             }
 
+            element.CompleteCustomElementCreation(created);
             return result;
         }
         catch (JsThrow ex)
         {
-            Report(ex.Value);
+            Report(ex.Value, definition.Constructor);
             created.CustomElementState = CustomElementState.Failed;
             return JsValue.Object(DomWrappers.Wrap(_realm, created));
+        }
+    }
+
+    private JsValue Construct(CustomElementDefinition definition, Document document, CustomElementRegistry? registry)
+    {
+        var ctor = definition.Constructor;
+        var nested = _agent.Active.TryGetValue(ctor, out var previous);
+        if (registry is null)
+        {
+            _agent.Active.Remove(ctor);
+        }
+        else
+        {
+            _agent.Active[ctor] = (registry, document);
+        }
+        try
+        {
+            return AbstractOperations.Construct(Vm, JsValue.Object(ctor), []);
+        }
+        finally
+        {
+            if (nested)
+            {
+                _agent.Active[ctor] = previous;
+            }
+            else
+            {
+                _agent.Active.Remove(ctor);
+            }
         }
     }
 
@@ -686,7 +818,7 @@ internal sealed class CustomElementRegistry : ICustomElementHost
             return;
         }
 
-        var data = _reactions.GetOrCreateValue(element);
+        var data = _agent.Reactions.GetOrCreateValue(element);
         data.Definition = definition;
         element.CustomElementState = CustomElementState.Failed;
         foreach (var attribute in element.Attributes.ToArray())
@@ -703,7 +835,6 @@ internal sealed class CustomElementRegistry : ICustomElementHost
         if (definition.FormAssociated)
         {
             element.MakeFormAssociated();
-            HtmlFormControls.UpdateFormAssociatedState(element);
         }
 
         definition.ConstructionStack.Add(element);
@@ -716,7 +847,10 @@ internal sealed class CustomElementRegistry : ICustomElementHost
             }
 
             element.CustomElementState = CustomElementState.Precustomized;
-            var result = AbstractOperations.Construct(Vm, JsValue.Object(definition.Constructor), []);
+            // Earlier reactions can adopt this element after its upgrade was
+            // enqueued. The constructor map uses its registry at upgrade time.
+            var result = Construct(definition, element.OwnerDocument ?? _document,
+                CustomElementRegistries.Of(element) as CustomElementRegistry);
             if (!result.IsObject || !ReferenceEquals(result.AsObject, DomWrappers.Wrap(_realm, element)))
             {
                 throw new JsThrow(_realm.NewTypeError("The custom element constructor did not return the element being upgraded."));
@@ -736,40 +870,40 @@ internal sealed class CustomElementRegistry : ICustomElementHost
         }
 
         element.CustomElementState = CustomElementState.Custom;
+        HtmlFormControls.UpdateFormAssociatedState(element);
     }
 
     // ---- Reactions ------------------------------------------------------
 
-    public void EnterReactionScope() => _scopeDepth++;
+    public void EnterReactionScope() => _agent.ScopeDepth++;
 
     public void LeaveReactionScope()
     {
-        if (--_scopeDepth > 0 || _queue is not { } queue)
+        if (--_agent.ScopeDepth > 0 || _agent.Queue is not { } queue)
         {
             return;
         }
 
-        _queue = null;
+        _agent.Queue = null;
         Invoke(queue);
     }
 
     public void RunIsolated(Action action)
     {
-        var (depth, queue) = (_scopeDepth, _queue);
-        (_scopeDepth, _queue) = (0, null);
+        var (depth, queue) = (_agent.ScopeDepth, _agent.Queue);
+        (_agent.ScopeDepth, _agent.Queue) = (0, null);
         try
         {
             action();
         }
         finally
         {
-            (_scopeDepth, _queue) = (depth, queue);
+            (_agent.ScopeDepth, _agent.Queue) = (depth, queue);
         }
     }
 
     public void Connected(Element element)
     {
-        HtmlFormControls.UpdateFormAssociatedState(element);
         if (element.CustomElementState != CustomElementState.Custom)
         {
             TryToUpgrade(element);
@@ -777,13 +911,14 @@ internal sealed class CustomElementRegistry : ICustomElementHost
         else
         {
             EnqueueCallback(element, DefinitionOf(element)?.ConnectedCallback ?? JsValue.Undefined);
+            HtmlFormControls.UpdateFormAssociatedState(element);
         }
     }
 
     public void Disconnected(Element element)
     {
-        HtmlFormControls.UpdateFormAssociatedState(element);
         EnqueueCallback(element, DefinitionOf(element)?.DisconnectedCallback ?? JsValue.Undefined);
+        HtmlFormControls.UpdateFormAssociatedState(element);
     }
 
     public void Adopted(Element element, Document oldDocument, Document newDocument) =>
@@ -801,7 +936,7 @@ internal sealed class CustomElementRegistry : ICustomElementHost
         }
     }
 
-    public void Cloned(Element clone) => TryToUpgrade(clone);
+    public void Created(Element element) => TryToUpgrade(element);
 
     // HTML "enqueue a custom element callback reaction" for connectedMoveCallback:
     // without one, the element gets disconnectedCallback then connectedCallback.
@@ -822,7 +957,11 @@ internal sealed class CustomElementRegistry : ICustomElementHost
         EnqueueCallback(element, definition.ConnectedCallback);
     }
 
-    public bool HasDefinitionFor(Element element) => Lookup(element) is not null;
+    public bool HasDefinitionFor(Element element) => Lookup(element.Namespace, element.LocalName, element.IsValue) is not null;
+
+    public Element? TryConstructParserElement(Element element) =>
+        element.OwnerDocument is { } document && CustomElementsBinding.CreateDefinedElement(document, element) is { } result
+            ? DomWrappers.UnwrapElement(result) : null;
 
     public bool DisablesShadow(Element element) =>
         (DefinitionOf(element) ?? Lookup(element)) is { DisableShadow: true };
@@ -868,7 +1007,7 @@ internal sealed class CustomElementRegistry : ICustomElementHost
     }
 
     private CustomElementDefinition? DefinitionOf(Element element) =>
-        _reactions.TryGetValue(element, out var data) ? data.Definition : null;
+        _agent.Reactions.TryGetValue(element, out var data) ? data.Definition : null;
 
     private void EnqueueCallback(Element element, JsValue callback, params JsValue[] args)
     {
@@ -893,27 +1032,27 @@ internal sealed class CustomElementRegistry : ICustomElementHost
 
     private void EnqueueReaction(Element element, Reaction reaction)
     {
-        _reactions.GetOrCreateValue(element).Queue.Enqueue(reaction);
-        if (_scopeDepth > 0)
+        _agent.Reactions.GetOrCreateValue(element).Queue.Enqueue(reaction);
+        if (_agent.ScopeDepth > 0)
         {
-            (_queue ??= []).Add(element);
+            (_agent.Queue ??= []).Add(element);
             return;
         }
 
         // No DOM operation is running: use the backup element queue, which a
         // microtask processes.
-        if (_backupQueue is null)
+        if (_agent.BackupQueue is null)
         {
-            _backupQueue = [];
+            _agent.BackupQueue = [];
             _realm.Microtasks.Enqueue(() =>
             {
-                var backup = _backupQueue;
-                _backupQueue = null;
+                var backup = _agent.BackupQueue;
+                _agent.BackupQueue = null;
                 Invoke(backup);
             });
         }
 
-        _backupQueue.Add(element);
+        _agent.BackupQueue.Add(element);
     }
 
     // HTML §4.13.6 invoke custom element reactions.
@@ -921,7 +1060,7 @@ internal sealed class CustomElementRegistry : ICustomElementHost
     {
         foreach (var element in queue)
         {
-            if (!_reactions.TryGetValue(element, out var data))
+            if (!_agent.Reactions.TryGetValue(element, out var data))
             {
                 continue;
             }
@@ -933,24 +1072,27 @@ internal sealed class CustomElementRegistry : ICustomElementHost
                     switch (reaction)
                     {
                         case Reaction.Upgrade upgrade:
-                            RunUpgrade(element, upgrade.Definition);
+                            upgrade.Definition.Registry.RunUpgrade(element, upgrade.Definition);
                             break;
                         case Reaction.Callback callback:
-                            AbstractOperations.Call(Vm, callback.Function,
-                                JsValue.Object(DomWrappers.Wrap(_realm, element)), callback.Args);
+                            var registry = data.Definition?.Registry ?? this;
+                            AbstractOperations.Call(registry.Vm, callback.Function,
+                                JsValue.Object(DomWrappers.Wrap(registry._realm, element)), callback.Args);
                             break;
                     }
                 }
                 catch (JsThrow ex)
                 {
-                    Report(ex.Value);
+                    Report(ex.Value, reaction is Reaction.Callback listener
+                        ? listener.Function.AsObject : ((Reaction.Upgrade)reaction).Definition.Constructor);
                 }
             }
         }
     }
 
-    private void Report(JsValue error) =>
-        EventTargetBinding.ReportException(_realm, error, "Uncaught (in custom element reaction)");
+    private void Report(JsValue error, JsObject callback) =>
+        EventTargetBinding.ReportException(AbstractOperations.GetFunctionRealm(_realm, callback), error,
+            "Uncaught (in custom element reaction)");
 
     private sealed class ElementReactions
     {

@@ -378,6 +378,7 @@ public sealed class LayoutSession
             {
                 if (changes.Count == 0 && ruleChangeRoots.Count == 0
                     && (scroll is null || cachesWereCoherent)
+                    && _root?.NeedsAnchorLayout(scroll) != true
                     && TryUpdateScriptAnimations(built.Styles, nowMs, abort))
                 {
                     if (VerifyAgainstFullRebuild)
@@ -505,6 +506,10 @@ public sealed class LayoutSession
                 if (restyledOnly)
                 {
                     _treeImages = _images.Version;
+                    if (_root!.NeedsAnchorLayout(scroll))
+                    {
+                        _framePaintOnly = null;
+                    }
                     // A restyle that changed paint alone leaves every frame where the last layout put it.
                     if (_framePaintOnly is not null && !_root!.SubtreeDirty)
                     {
@@ -1840,7 +1845,7 @@ public sealed class LayoutSession
         // frames stay natural on both sides (the reference pass re-records
         // identical constraints, a harmless overwrite); without one, both
         // sides apply the clamped-relative fallback.
-        new PositionLayout(block, viewport, ScrollState).LayoutPositioned(reference);
+        new PositionLayout(block, viewport, ScrollState, _style).LayoutPositioned(reference);
 
         var divergence = Verification.LayoutVerifier.FindFirstDivergence(_root!, reference);
         if (divergence is { } d)
@@ -1886,7 +1891,7 @@ public sealed class LayoutSession
         var root = _root!;
         var block = new BlockLayout(measurer, viewport, _style.HasFirstLetterRules || _style.HasFirstLineRules, abort, incremental) { RelaidScrollerSink = scrollSink };
         block.Layout(root);
-        var positioning = new PositionLayout(block, viewport, ScrollState);
+        var positioning = new PositionLayout(block, viewport, ScrollState, _style);
         positioning.LayoutPositioned(root);
     }
 

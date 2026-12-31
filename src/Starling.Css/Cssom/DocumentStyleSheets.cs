@@ -106,8 +106,7 @@ public static class DocumentStyleSheets
                     return null;
                 }
 
-                // TextContent allocates a new string on each read, so compare values.
-                var source = element.TextContent ?? string.Empty;
+                var source = element.ChildText;
 
                 // HTML "update a style block": a style the policy blocks has no sheet.
                 if (!InlineStylePolicy.Allows(element, InlineStyleKind.StyleElement, source))

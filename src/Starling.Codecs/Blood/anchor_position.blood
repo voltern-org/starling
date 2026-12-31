@@ -4,6 +4,7 @@ namespace starling
 // CSS Anchor Positioning 1 §3.1.2. Bits 0–2 select low, center,
 // high, span-low, span-high or all. Bits 3–4 identify the physical
 // axis when known. Bits 5 and 6 select logical and self-relative edges.
+// Bit 7 distinguishes a block or inline name from a fixed x or y axis.
 fn anchor_track(value: [u16], flags: i32) -> i32 {
     if starling_ascii_keyword(value, "span-all") { return 6 }
     if starling_ascii_keyword(value, "center") { return 2 }
@@ -29,10 +30,10 @@ fn anchor_track(value: [u16], flags: i32) -> i32 {
         axis = 16
         i = i + 2
     } else if logical.len() > 6 && starling_ascii_keyword(logical[0..6], "block-") {
-        axis = if vertical { 8 } else { 16 }
+        axis = if vertical { 136 } else { 144 }
         i = i + 6
     } else if logical.len() > 7 && starling_ascii_keyword(logical[0..7], "inline-") {
-        axis = if vertical { 16 } else { 8 }
+        axis = if vertical { 144 } else { 136 }
         i = i + 7
     }
     let edge = value[i..value.len()]
@@ -40,6 +41,55 @@ fn anchor_track(value: [u16], flags: i32) -> i32 {
     if starling_ascii_keyword(edge, "start") { return kind + axis + low }
     if starling_ascii_keyword(edge, "end") { return kind + axis + high }
     0
+}
+
+// Physical axes form one family. Block/inline and ambiguous start/end
+// each have separate families for the parent and the positioned box.
+fn anchor_family(track: i32) -> i32 {
+    if track == 2 || track == 6 { return 0 }
+    let own = (track >> 6) & 1
+    if (track & 128) != 0 { return 2 + own }
+    if (track & 24) != 0 { return 1 }
+    4 + own
+}
+
+fn anchor_order(track: i32) -> i32 {
+    let axis = track & 24
+    if axis == 0 { return 0 }
+    if (axis == 8) != ((track & 128) != 0) { return 1 }
+    2
+}
+
+// CSS Anchor Positioning 1 §3.1.2. The caller applies these operations
+// to the original identifiers: keep, swap, omit second, shorten explicit
+// axes, or expand an ambiguous keyword to block or inline respectively.
+@export("starling_anchor_area_syntax")
+pub fn anchor_area_syntax(first: [u16], second: [u16], computed: i32) -> i32 {
+    if computed != 0 && computed != 1 { return -1 }
+    let a = anchor_track(first, 0)
+    let b = anchor_track(second, 0)
+    if a == 0 || b == 0 { return -1 }
+    let af = anchor_family(a)
+    let bf = anchor_family(b)
+    let ax = anchor_order(a)
+    let bx = anchor_order(b)
+    if (af != 0 && bf != 0 && af != bf) || (ax != 0 && ax == bx) { return -1 }
+    if a == b { return 5 }
+    let action: i32 = if ax == 2 || bx == 1 { 3 } else { 1 }
+    if a == 6 || b == 6 {
+        if ax != 0 || bx != 0 {
+            return if a == 6 { 7 } else { 5 }
+        }
+        if computed != 0 && (af >= 4 || bf >= 4) {
+            return if a == 6 { 39 } else { 21 }
+        }
+        return 1
+    }
+    if computed != 0 && ((a | b) & 128) != 0 {
+        action = action | 8
+        if (a & 7) == (b & 7) { action = action | 4 }
+    }
+    action
 }
 
 fn anchor_axis(track: i32, flags: i32, axis: u64, mut values: [f64]) {
@@ -70,11 +120,12 @@ fn anchor_axis(track: i32, flags: i32, axis: u64, mut values: [f64]) {
     values[axis] = low
     values[2 + axis] = end - low
     values[4 + axis] = alignment
+    values[6 + axis] = (kind - 1).to_f64()
 }
 
 // Input: containing and anchor rectangles (x, y, width, height).
 // Output: area rectangle, then default alignment (low, center, high,
-// anchor-center) for each physical axis. "none" omits the second word.
+// anchor-center) then the physical tracks. "none" omits the second word.
 @export("starling_anchor_area")
 pub fn anchor_area(first: [u16], second: [u16], flags: i32, mut values: [f64]) -> i32 {
     if flags < 0 || flags > 63 || values.len() < 8 { return 2 }
@@ -165,5 +216,95 @@ pub fn anchor_query(side: [u16], flags: i32, mut values: [f64]) -> i32 {
     let inset = if high { values[1] - distance } else { distance }
     if !std.f64.is_finite(inset) { return 2 }
     values[0] = inset
+    1
+}
+
+// Compose CSS Anchor Positioning §6.1 tactics in declaration order.
+// Pack the destinations of top, right, bottom and left into two bits each.
+// Tactics 1–5 are block, inline, start, x, y. Axes use anchor_area flags.
+@export("starling_anchor_flip")
+pub fn anchor_flip(tactics: [u8], flags: i32) -> i32 {
+    if tactics.len() == 0 || tactics.len() > 5 || flags < 0 || flags > 7 { return -1 }
+    let vertical = (flags & 1) != 0
+    let opposite = ((flags & 2) != 0) != ((flags & 4) != 0)
+    let result: i32 = 256
+    for side in 0i32..4i32 {
+        let destination = side
+        let seen: i32 = 0
+        for i in 0u64..tactics.len() {
+            let t = tactics[i].to_i32()
+            if t < 1 || t > 5 || (seen & (1 << t)) != 0 { return -1 }
+            seen = seen | (1 << t)
+            if t == 3 {
+                destination = destination ^ (if opposite { 1 } else { 3 })
+            } else {
+                let flip_x = t == 4 || (t == 1 && vertical) || (t == 2 && !vertical)
+                if ((destination & 1) != 0) == flip_x {
+                    destination = destination ^ 2
+                }
+            }
+        }
+        result = result | (destination << (side * 2))
+    }
+    result
+}
+
+// §6.5.1. Input: containing rect, four insets in CSS order (auto=0),
+// and the margin rect, all in one coordinate system. Return the available
+// size along the ordering axis in slot zero and whether the box fits.
+@export("starling_anchor_try")
+pub fn anchor_try(flags: i32, mut metrics: [f64]) -> i32 {
+    if flags < 0 || flags > 1 || metrics.len() < 12 { return 0 }
+    for i in 0u64..12u64 {
+        if !std.f64.is_finite(metrics[i]) { return 0 }
+    }
+    let left = metrics[0] + metrics[7]
+    let top = metrics[1] + metrics[4]
+    let width = metrics[2] - metrics[7] - metrics[5]
+    let height = metrics[3] - metrics[4] - metrics[6]
+    metrics[0] = if flags == 1 { height } else { width }
+    if width < 0.0 || height < 0.0 { return 2 }
+    // Tolerate arithmetic noise below layout precision.
+    let epsilon = 0.0000001
+    if metrics[8] < left - epsilon || metrics[9] < top - epsilon ||
+       metrics[8] + metrics[10] > left + width + epsilon || metrics[9] + metrics[11] > top + height + epsilon {
+        return 2
+    }
+    1
+}
+
+// CSS Position 4 §2. A batch starts with the current padding bounds.
+// Each later quadruple describes the left, top, right and bottom edges
+// around one in-flow margin box. A reversed axis extends toward zero.
+@export("starling_anchor_scroll")
+pub fn anchor_scroll(flags: i32, mut metrics: [f64]) -> i32 {
+    let count = metrics.len()
+    if flags < 0 || flags > 3 || count < 8 || (count % 4) != 0 { return 0 }
+    let left = metrics[0]
+    let top = metrics[1]
+    let right = metrics[2]
+    let bottom = metrics[3]
+    if !std.f64.is_finite(left) || !std.f64.is_finite(top) ||
+       !std.f64.is_finite(right) || !std.f64.is_finite(bottom) { return 0 }
+    let i: u64 = 4
+    while i < count {
+        let a = metrics[i]
+        let b = metrics[i + 1]
+        let c = metrics[i + 2]
+        let d = metrics[i + 3]
+        if !std.f64.is_finite(a) || !std.f64.is_finite(b) ||
+           !std.f64.is_finite(c) || !std.f64.is_finite(d) { return 0 }
+        if (flags & 1) == 1 {
+            if a < left { left = a }
+        } else if c > right { right = c }
+        if (flags & 2) == 2 {
+            if b < top { top = b }
+        } else if d > bottom { bottom = d }
+        i = i + 4
+    }
+    metrics[0] = left
+    metrics[1] = top
+    metrics[2] = right
+    metrics[3] = bottom
     1
 }

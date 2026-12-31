@@ -682,6 +682,7 @@ public sealed partial class PageSession
         {
             Document = page.Document,
             DomVersion = page.Document.LayoutInvalidationVersion,
+            AnchorScrollVersion = page.HasLayout && page.Root.AnchorLayoutVersion.HasValue ? page.ScrollState.OffsetVersion : 0,
             Focused = page.Document.FocusedElement,
             Active = _input.InPageDocument(_input.ActiveElement),
             Hovered = _hoverStyleTarget,
@@ -775,6 +776,8 @@ public sealed partial class PageSession
         public required Document Document { get; init; }
 
         public required int DomVersion { get; init; }
+
+        public required int AnchorScrollVersion { get; init; }
 
         public required Element? Focused { get; init; }
 

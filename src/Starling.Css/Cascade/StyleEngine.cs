@@ -626,6 +626,7 @@ public sealed partial class StyleEngine
                 _fontAlternates = null;
                 _registeredProperties = null;
                 _functions = null;
+                _positionRules = null;
                 if (_hasMediaLayers)
                 {
                     RebuildLayers();
@@ -731,6 +732,7 @@ public sealed partial class StyleEngine
         _fontAlternates = null;
         _registeredProperties = null;
         _functions = null;
+        _positionRules = null;
     }
 
     private void IncludeSheetFlags(SheetIndex index)
@@ -740,6 +742,7 @@ public sealed partial class StyleEngine
         HasSizeQueries |= index.HasSizeQueries;
         HasScrollQueries |= index.HasScrollQueries;
         HasIntrinsicSizeObservation |= index.HasIntrinsicSizeObservation;
+        HasPositionFallbacks |= index.HasPositionFallbacks;
         _usesAttr |= index.UsesAttr;
         _hasMediaKeyframes |= index.HasMediaKeyframes;
         _hasMediaLayers |= index.HasMediaLayers;
@@ -752,6 +755,7 @@ public sealed partial class StyleEngine
         HasSizeQueries = false;
         HasScrollQueries = false;
         HasIntrinsicSizeObservation = false;
+        HasPositionFallbacks = false;
         _usesAttr = false;
         _hasMediaKeyframes = false;
         _hasMediaLayers = false;
@@ -812,6 +816,7 @@ public sealed partial class StyleEngine
         _fontAlternates = null;
         _registeredProperties = null;
         _functions = null;
+        _positionRules = null;
     }
 
     /// <summary>Removes the author sheets of the document tree and of every
@@ -841,6 +846,7 @@ public sealed partial class StyleEngine
         _fontAlternates = null;
         _registeredProperties = null;
         _functions = null;
+        _positionRules = null;
     }
 
     private ScopedCounterStyles BuildCounterStyles()
@@ -1093,11 +1099,13 @@ public sealed partial class StyleEngine
         public List<NameDefinition<FontFeatureValues>> FontFeatures { get; } = [];
         public List<NameDefinition<PropertiesValues.RegisteredProperty>> RegisteredProperties { get; } = [];
         public List<NameDefinition<CustomFunction>> Functions { get; } = [];
+        public List<NameDefinition<PositionDefinition>> PositionRules { get; } = [];
         public bool HasMediaKeyframes { get; set; }
         public bool HasStyleQueries { get; set; }
         public bool HasSizeQueries { get; set; }
         public bool HasScrollQueries { get; set; }
         public bool HasIntrinsicSizeObservation { get; set; }
+        public bool HasPositionFallbacks { get; set; }
 
         public bool UsesHasOrEmpty { get; set; }
 
@@ -1314,6 +1322,12 @@ public sealed partial class StyleEngine
                             currentLayerPath,
                             scope);
                         index.AddSelectors(parsed, indexedRule);
+                        if (!index.HasPositionFallbacks)
+                        {
+                            index.HasPositionFallbacks = styleRule.Declarations.Any(static d =>
+                                d.Name.Equals("position-try", StringComparison.OrdinalIgnoreCase)
+                                || d.Name.Equals("position-try-fallbacks", StringComparison.OrdinalIgnoreCase));
+                        }
                         if (!index.HasIntrinsicSizeObservation)
                         {
                             foreach (var declaration in styleRule.Declarations)
@@ -1456,6 +1470,10 @@ public sealed partial class StyleEngine
                     else if (CounterStyleParser.TryParse(at, out var counter) && counter is not null)
                     {
                         index.CounterStyles.Add(new(counter, currentLayerPath, conditions));
+                    }
+                    else if (at.Name == "position-try" && Cssom.CssomPositionTryRule.NameOf(at) is { } optionName)
+                    {
+                        index.PositionRules.Add(new(PositionDefinition.Parse(optionName, at), currentLayerPath, conditions));
                     }
                     else if (FontFeatureValues.Parse(at) is { } features)
                     {
@@ -2634,6 +2652,8 @@ public sealed partial class StyleEngine
         ulong[]? inherited = null;
         ShadowRoot? animationScope = null;
         ShadowRoot? contentScope = null;
+        AnchorNameScopes? anchorScopes = null;
+        List<PropertyId>? importantPosition = null;
         var listScope = parentStyle?.NameScopes?.ListStyle;
         var readsSiblings = CustomPropertyRegistrations.Count != 0 && element.ParentNode is { } parent && TreeCounting.Observed(parent);
         foreach (var property in PropertyRegistry.Ids)
@@ -2643,7 +2663,14 @@ public sealed partial class StyleEngine
             if (cascaded is not null)
             {
                 value = ResolveSpecialKeywords(cascaded, property, parentStyle, allCandidates, ref substitution, out var source);
-                if (_shadowScopes.Count != 0 && property is PropertyId.AnimationName or PropertyId.ListStyleType or PropertyId.Content)
+                if (cascaded.Important && winners[(int)PropertyId.PositionTryFallbacks] is not null
+                    && Cssom.CssomPositionTryDescriptors.Allows(PropertyRegistry.Name(property)))
+                {
+                    (importantPosition ??= []).Add(property);
+                }
+                if (_shadowScopes.Count != 0 && (property is PropertyId.AnimationName or PropertyId.ListStyleType or PropertyId.Content
+                    or PropertyId.AnchorName or PropertyId.PositionAnchor or PropertyId.AnchorScope or PropertyId.PositionTryFallbacks
+                    || AnchorQueries.Contains(value)))
                 {
                     var scope = parentStyle is not null && ReferenceEquals(value, parentStyle.Get(property))
                         ? parentStyle.NameScopes?.For(property)
@@ -2653,6 +2680,12 @@ public sealed partial class StyleEngine
                         case PropertyId.AnimationName: animationScope = scope; break;
                         case PropertyId.ListStyleType: listScope = scope; break;
                         case PropertyId.Content: contentScope = scope; break;
+                        default:
+                            if (scope is not null && AnchorNameScopes.AppliesTo(property))
+                            {
+                                anchorScopes = new AnchorNameScopes(property, scope, anchorScopes);
+                            }
+                            break;
                     }
                 }
                 if (value is CssCalc or CssCalcSize or CssFunctionValue or CssValueList or CssUnsubstitutedColor)
@@ -2823,11 +2856,13 @@ public sealed partial class StyleEngine
 
         customProperties = CustomPropertyCascade.ComputeRegistered(
             customProperties, inheritedCustomProperties, CustomPropertyRegistrations, lengthContext, element.OwnerDocument?.BaseUrl);
+        HasPositionFallbacks |= values[(int)PropertyId.PositionTryFallbacks] is CssValueList;
         var style = new ComputedStyle(values, customProperties, _mediaContext.Resolution)
         {
+            ImportantPosition = importantPosition?.ToArray(),
             InlinifiesChildren = inlinifiesChildren,
-            NameScopes = animationScope is null && listScope is null && contentScope is null
-                ? null : new TreeNameScopes(animationScope, listScope, contentScope),
+            NameScopes = animationScope is null && listScope is null && contentScope is null && anchorScopes is null
+                ? null : new TreeNameScopes(animationScope, listScope, contentScope, anchorScopes),
             InheritedCurrentColor = values[(int)PropertyId.Color] is CssKeyword { Name: var colorName }
                 && colorName.Equals("currentcolor", StringComparison.OrdinalIgnoreCase)
                 ? parentStyle?.GetColor(PropertyId.Color) : null,
@@ -3024,6 +3059,15 @@ public sealed partial class StyleEngine
             }
 
             var resolved = CssCalcResolver.ResolveProperty(property, values[(int)property], property == PropertyId.LineHeight ? lineHeightCtx : ctx);
+            // CSS Anchor Positioning §§3.2, 5.1. Only an absolutely
+            // positioned box can defer its anchor queries to layout.
+            if (resolved is CssAnchor or CssAnchorSize or CssCalc or CssCalcSize or CssFunctionValue
+                && AnchorQueries.Contains(resolved)
+                && (values[(int)PropertyId.Position] is not CssKeyword { Name: "absolute" or "fixed" }
+                    || values[(int)PropertyId.Display] is CssKeyword { Name: "none" or "contents" }))
+            {
+                resolved = AnchorQueries.Resolve(resolved, static _ => null) ?? PropertyRegistry.InitialValue(property);
+            }
             if (property is PropertyId.HyphenateLimitChars or PropertyId.HyphenateLimitLines)
             {
                 resolved = CssHyphenationLimits.Compute(resolved);

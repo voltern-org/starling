@@ -183,6 +183,9 @@ public interface ILayoutHost
     /// has no computed style.</summary>
     string GetComputedProperty(Element element, string propertyName);
 
+    /// <summary>The scheme used to resolve system colors and light-dark().</summary>
+    bool UsesDarkColorScheme(Element element) => false;
+
     /// <summary>Computed value for CSS Typed OM, before CSSOM substitutes
     /// used values such as layout dimensions and current colors.</summary>
     string GetTypedComputedProperty(Element element, string propertyName)
@@ -241,6 +244,9 @@ public interface ILayoutHost
     /// <c>scrollWidth</c>/<c>scrollHeight</c>. Default: all zeros (a
     /// never-scrolled, never-measured document).</summary>
     ScrollMetrics GetRootScrollMetrics() => default;
+
+    /// <summary>Axes in which scrolling the viewport can move this element.</summary>
+    (bool X, bool Y) RootScrollAxes(Element element) => (true, true);
 
     /// <summary>Write side of the element scroll surface (the
     /// <c>scrollTop</c>/<c>scrollLeft</c> setters, <c>scrollTo</c>,

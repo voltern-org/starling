@@ -1410,7 +1410,7 @@ internal sealed class BoxTreeBuilder
             return "img";
         }
 
-        if (element.ShowsObjectDocument)
+        if (element.ShowsEmbeddedDocument || HtmlEmbeddedImages.Current(element) is not null)
         {
             return "object";
         }
@@ -1545,7 +1545,12 @@ internal sealed class BoxTreeBuilder
 
         var width = ParseDimensionAttribute(iframe.GetAttribute("width")) ?? 300;
         var height = ParseDimensionAttribute(iframe.GetAttribute("height")) ?? 150;
-        var box = new ImageBox(style, iframe, width, height, source: null, NaturalDimensions.None);
+        var natural = NaturalDimensions.None;
+        if (HtmlEmbeddedImages.SvgDimensions(iframe) is { } svg)
+        {
+            (width, height, natural) = NaturalBoxSize(svg);
+        }
+        var box = new ImageBox(style, iframe, width, height, source: null, natural);
         box.Hints = StackingContextResolver.Resolve(box, style);
         if (_elementMap is not null)
         {

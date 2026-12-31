@@ -1645,11 +1645,6 @@ internal static class DeclarativeMembersGenerated
             m.Handler("ended", reflectWindow: false);
         }
 
-        if (m.Interface("MessagePort"))
-        {
-            m.Handler("close", reflectWindow: false);
-        }
-
         if (m.Interface("Navigation"))
         {
             m.Handler("navigate", reflectWindow: false);
@@ -3235,7 +3230,6 @@ internal static class DeclarativeMembersGenerated
 
         if (m.Interface("MessagePort"))
         {
-            m.Handler("close", reflectWindow: false);
             m.Handler("message", reflectWindow: false);
             m.Handler("messageerror", reflectWindow: false);
         }

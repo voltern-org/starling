@@ -120,7 +120,8 @@ public static class HtmlFormNamedItems
 
     private static IEnumerable<Element> OwnedImages(Element form)
     {
-        foreach (var node in form.Descendants())
+        var scope = form.FormStateIfAny?.ParserControls is { Count: > 0 } ? HtmlFormControls.TreeRoot(form) : form;
+        foreach (var node in scope.Descendants())
         {
             if (node is Element { LocalName: "img", Namespace: Element.HtmlNamespace } image
                 && ReferenceEquals(HtmlFormControls.FormOwner(image), form))

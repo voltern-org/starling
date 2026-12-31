@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
-using Starling.Html.Tokenizer;
 
 namespace Starling.Html.TreeBuilder;
 
@@ -15,38 +14,6 @@ public sealed partial class HtmlTreeBuilder
     /// has the namespace of that content.</summary>
     private static string ParserNamespace(Element element)
         => element is HtmlTemplateElement { ContentPatch: { } patch } ? patch.ContentNamespace : element.Namespace;
-
-    /// <summary>
-    /// The <c>for</c> branch of the "in head" template start tag steps.
-    /// Returns false when the ordinary template steps apply. Otherwise the
-    /// template is on the stack of open elements and is not in the tree.
-    /// </summary>
-    private bool TryStartContentPatch(StartTagToken start)
-    {
-        // A valid shadowrootmode supersedes for, also where the parser
-        // inserts that template as an ordinary element.
-        if (ShadowRootModeOf(start) is not null || !HasAttribute(start, "for"))
-        {
-            return false;
-        }
-
-        var template = (HtmlTemplateElement)CreateElementForToken(start, HtmlNs);
-        var (scope, referenceChild) = AppropriatePlaceForInserting();
-        if (referenceChild is not null && !ReferenceEquals(referenceChild.ParentNode, scope))
-        {
-            _openElements.Push(template);
-            return true;
-        }
-
-        if (!PrepareContentPatching(ContentPatchScope(scope), template))
-        {
-            return false;
-        }
-
-        _openElements.Push(template);
-        SwitchTemplateMode(ParserNamespace(template) == HtmlNs ? InsertionMode.InTemplate : InsertionMode.InBody);
-        return true;
-    }
 
     // A template in body can patch head. A fragment parser whose context or
     // target is body does not have body on its stack.
@@ -68,7 +35,7 @@ public sealed partial class HtmlTreeBuilder
         // Fragment parser nodes are in a temporary document, so the
         // definition comes from the document of the context element.
         var registryDocument = _fragmentContext?.OwnerDocument ?? _document;
-        if (registryDocument.CustomElementHost?.HasDefinitionFor(template) == true)
+        if (template.RegistryMode.Resolve(registryDocument)?.HasDefinitionFor(template) == true)
         {
             return false;
         }

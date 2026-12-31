@@ -7,7 +7,7 @@ namespace Starling.Css.Cascade;
 
 // CSS Shadow 1 §4.2. A reference retains the tree of its declaration
 // through inheritance. A null root denotes the document.
-internal sealed record TreeNameScopes(ShadowRoot? Animation, ShadowRoot? ListStyle, ShadowRoot? Content)
+internal sealed record TreeNameScopes(ShadowRoot? Animation, ShadowRoot? ListStyle, ShadowRoot? Content, AnchorNameScopes? Anchors = null)
 {
     private static readonly TreeNameScopes Empty = new(null, null, null);
 
@@ -23,6 +23,7 @@ internal sealed record TreeNameScopes(ShadowRoot? Animation, ShadowRoot? ListSty
             PropertyId.AnimationName => prior with { Animation = tree },
             PropertyId.ListStyleType => prior with { ListStyle = tree },
             PropertyId.Content => prior with { Content = tree },
+            _ when AnchorNameScopes.AppliesTo(property) => prior with { Anchors = AnchorNameScopes.With(prior.Anchors, property, tree) },
             _ => prior,
         };
         return next == Empty ? null : next;
@@ -46,8 +47,42 @@ internal sealed record TreeNameScopes(ShadowRoot? Animation, ShadowRoot? ListSty
         PropertyId.AnimationName => Animation,
         PropertyId.ListStyleType => ListStyle,
         PropertyId.Content => Content,
-        _ => null,
+        _ => Anchors?.For(property),
     };
+}
+
+// A shadow declaration can assign a reference separately to each inset,
+// margin or dimension. Keep only the entries that need a shadow root.
+internal sealed record AnchorNameScopes(PropertyId Property, ShadowRoot Tree, AnchorNameScopes? Next)
+{
+    internal static bool AppliesTo(PropertyId property) => property is
+        PropertyId.AnchorName or PropertyId.PositionAnchor or PropertyId.AnchorScope or PropertyId.PositionTryFallbacks
+        or PropertyId.Left or PropertyId.Right or PropertyId.Top or PropertyId.Bottom
+        or PropertyId.Width or PropertyId.MinWidth or PropertyId.MaxWidth
+        or PropertyId.Height or PropertyId.MinHeight or PropertyId.MaxHeight
+        or PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft;
+
+    internal ShadowRoot? For(PropertyId property)
+    {
+        for (var node = this; node is not null; node = node.Next)
+        {
+            if (node.Property == property)
+            {
+                return node.Tree;
+            }
+        }
+        return null;
+    }
+
+    internal static AnchorNameScopes? With(AnchorNameScopes? first, PropertyId property, ShadowRoot? tree)
+    {
+        if (first is null || first.Property == property)
+        {
+            var next = first?.Next;
+            return tree is null ? next : new(property, tree, next);
+        }
+        return first with { Next = With(first.Next, property, tree) };
+    }
 }
 
 public sealed partial class StyleEngine

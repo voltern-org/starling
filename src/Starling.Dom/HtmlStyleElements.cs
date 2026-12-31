@@ -41,7 +41,7 @@ public static class HtmlStyleElements
         // HTML gives the sheet of an element outside a document tree an empty title.
         block.Title = style.GetAttribute("title") is { Length: > 0 } title && style.GetRootNode(default) is Document ? title : null;
         if (block.Title is not null && style.OwnerDocument is { PreferredStyleSheetSetName.Length: 0 } document && HasCssType(style)
-            && document.InlineStyleCheck?.Invoke(style, InlineStyleKind.StyleElement, style.TextContent ?? string.Empty) != false)
+            && document.InlineStyleCheck?.Invoke(style, InlineStyleKind.StyleElement, style.ChildText) != false)
         {
             document.OfferPreferredStyleSheetSet(block.Title);
         }

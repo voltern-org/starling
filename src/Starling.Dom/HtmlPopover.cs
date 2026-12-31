@@ -22,6 +22,10 @@ public static class HtmlPopover
     private static readonly ConditionalWeakTable<Element, PopoverData> Popovers = [];
     private static readonly ConditionalWeakTable<Document, DocumentPopovers> Documents = [];
 
+    /// <summary>The implicit CSS anchor supplied when the popover was shown.</summary>
+    public static Element? ImplicitAnchor(Element element)
+        => Popovers.TryGetValue(element, out var data) ? data.Source : null;
+
     /// <summary>Sets how <paramref name="document"/> queues an element task.
     /// Toggle events wait for one, and are not fired without it.</summary>
     public static void SetTaskQueue(Document document, Action<Action> queueTask)
@@ -370,6 +374,7 @@ public static class HtmlPopover
                 (effectiveState == PopoverState.Auto ? popovers.AutoStack : popovers.HintStack).Add(element);
             }
 
+            data.Source = invoker;
             SetOpenedAs(element, data, popovers, effectiveState);
             if (effectiveState == PopoverState.Hint && ancestor is not null && OpenedAs(ancestor) == PopoverState.Auto)
             {
@@ -669,6 +674,7 @@ public static class HtmlPopover
         data.OpenedAs = state;
         if (state == PopoverState.None)
         {
+            data.Source = null;
             popovers.Showing.Remove(element);
             element.OwnerDocument?.RemoveFromTopLayer(element);
         }
@@ -692,6 +698,7 @@ public static class HtmlPopover
         /// <summary>None while hidden; the attribute state it was shown in
         /// while showing.</summary>
         public PopoverState OpenedAs { get; set; }
+        public Element? Source { get; set; }
 
         public bool ShowingOrHiding { get; set; }
 

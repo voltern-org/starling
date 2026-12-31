@@ -134,23 +134,38 @@ public sealed class CanvasPath
         var winding = 0;
         var crossings = 0;
         var onEdge = false;
-        foreach (var (ax, ay, bx, by) in Segments(closeOpen: true))
+        foreach (var segment in Segments(closeOpen: true))
         {
-            if (OnSegment(x, y, ax, ay, bx, by))
+            var (ax, ay, bx, by) = segment;
+            if (ax == bx && ay == by)
+            {
+                continue;
+            }
+
+            double px = x, py = y;
+            if (Math.Abs(ax) > 1e150 || Math.Abs(bx) > 1e150 || Math.Abs(px) > 1e150)
+            {
+                NormalizeAxis(ref ax, ref bx, ref px);
+            }
+            if (Math.Abs(ay) > 1e150 || Math.Abs(by) > 1e150 || Math.Abs(py) > 1e150)
+            {
+                NormalizeAxis(ref ay, ref by, ref py);
+            }
+            if (OnSegment(px, py, ax, ay, bx, by))
             {
                 onEdge = true;
                 break;
             }
 
-            if (ay <= y)
+            if (ay <= py)
             {
-                if (by > y && Cross(ax, ay, bx, by, x, y) > 0)
+                if (by > py && Cross(ax, ay, bx, by, px, py) > 0)
                 {
                     winding++;
                     crossings++;
                 }
             }
-            else if (by <= y && Cross(ax, ay, bx, by, x, y) < 0)
+            else if (by <= py && Cross(ax, ay, bx, by, px, py) < 0)
             {
                 winding--;
                 crossings++;
@@ -240,6 +255,18 @@ public sealed class CanvasPath
     }
 
     private static double Square(double v) => v * v;
+
+    // Finite transforms can overflow device coordinates. Rescale the axis
+    // for this crossing only, keeping subtraction and the cross product finite.
+    private static void NormalizeAxis(ref double a, ref double b, ref double point)
+    {
+        double limit = double.MaxValue;
+        double max = Math.Min(limit, Math.Max(Math.Abs(a), Math.Max(Math.Abs(b), Math.Abs(point))));
+        double scale = 1e150 / max;
+        a = Math.Clamp(a, -limit, limit) * scale;
+        b = Math.Clamp(b, -limit, limit) * scale;
+        point = Math.Clamp(point, -limit, limit) * scale;
+    }
 
     private static double Cross(double ax, double ay, double bx, double by, double px, double py) =>
         (bx - ax) * (py - ay) - (px - ax) * (by - ay);

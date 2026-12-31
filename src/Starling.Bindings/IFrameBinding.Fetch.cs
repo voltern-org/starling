@@ -190,7 +190,8 @@ public static partial class IFrameBinding
 
         var site = parent.State.TopLevel.FrameSite;
         var worker = ServiceWorkerFetch.ForNavigation(parent.State.ServiceWorkers, resultingClientId, replacesClientId);
-        if (parent.Http is not { } http || !(target.IsHttp || target.IsHttps) || destination == Net.Csp.RequestDestination.Object
+        if (parent.Http is not { } http || !(target.IsHttp || target.IsHttps)
+            || destination is Net.Csp.RequestDestination.Object or Net.Csp.RequestDestination.Embed
             || sandbox.Has(SandboxingFlag.Scripts))
         {
             var buffered = await GuardedFetch.FetchDocumentAsync(parent.Http, target, blob, post, client, destination, site, worker, ct).ConfigureAwait(false);
@@ -228,7 +229,7 @@ public static partial class IFrameBinding
 
                 deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 deadline.CancelAfter(transfer.Timeout);
-                var decoder = new HtmlStreamDecoder(stream, type, GuardedFetch.MaxResponseBytes, parentEncoding);
+                var decoder = HtmlDecoding.OpenStream(stream, type, GuardedFetch.MaxResponseBytes, parentEncoding);
                 var first = await decoder.ReadAsync(deadline.Token).ConfigureAwait(false);
                 var input = new FrameInput(transfer, decoder, first, deadline, ct);
                 handedOff = true;

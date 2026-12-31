@@ -535,6 +535,16 @@ public static class TypedArrayCtors
         return CreateView(realm, kind, JsArrayBuffer.Wrap(realm.ArrayBufferPrototype, storage));
     }
 
+    /// <summary>Restore the internal slots of a serialized view. The global
+    /// constructor can have been replaced by script in the receiving realm.</summary>
+    public static JsTypedArray CreateView(JsRealm realm, JsTypedArrayKind kind, JsArrayBuffer buffer,
+        int byteOffset, int length, bool lengthTracking)
+    {
+        ((JsGlobalObject)realm.GlobalObject).EnsureInstalled("ArrayBuffer");
+        return new JsTypedArray(IntrinsicCtor(realm, kind).Get("prototype").AsObject, kind, buffer,
+            byteOffset, length, lengthTracking, realm);
+    }
+
     private static JsTypedArray CreateView(JsRealm realm, JsTypedArrayKind kind, JsArrayBuffer buffer)
     {
         int length = buffer.ByteLength / JsTypedArray.BytesPerElementOf(kind);

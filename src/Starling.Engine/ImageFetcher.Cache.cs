@@ -96,7 +96,7 @@ internal sealed partial class ImageFetcher
         public bool Fresh = true;
     }
 
-    private bool Admit(string key, FetchedImage fetched, bool indexUrl)
+    private bool Admit(string key, FetchedImage fetched, bool indexUrl, bool cacheResponse = true)
     {
         // A vector image is charged for its raster at the default size, the
         // same pixels an uncropped ImageBitmap of it shares. Getting the lease
@@ -123,7 +123,10 @@ internal sealed partial class ImageFetcher
                 _animations.Add(animated);
             }
 
-            _fetched[key] = fetched;
+            if (cacheResponse)
+            {
+                _fetched[key] = fetched;
+            }
             if (indexUrl)
             {
                 _byUrl[key] = node;
@@ -228,7 +231,7 @@ internal sealed partial class ImageFetcher
             foreach (var claimant in claimants)
             {
                 if (claimant.TryGetTarget(out var element)
-                    && ReferenceEquals(HtmlImageElements.CurrentImage(element)?.Image, entry.Image))
+                    && ReferenceEquals(HtmlEmbeddedImages.Current(element) ?? HtmlImageElements.CurrentImage(element)?.Image, entry.Image))
                 {
                     if (element is Dom.Svg.SvgImageElement { IsConnected: true })
                     {

@@ -226,6 +226,10 @@ internal sealed class XmlMarkup
             }
         }
 
+        if (HtmlSerializer.NeedsRegistryAttribute(node))
+        {
+            _markup.Append(" customelementregistry=\"\"");
+        }
         if (localPrefixes is not null)
         {
             SerializeAttributes(node, map, localPrefixes, ignoreNamespaceDefinitionAttribute);

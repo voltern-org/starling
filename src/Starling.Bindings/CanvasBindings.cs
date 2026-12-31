@@ -69,14 +69,19 @@ internal static partial class CanvasBindings
 
     private static CanvasElementStyle ComputedStyle(ILayoutHost layout, Document document, Element element)
     {
-        var color = CanvasCssSyntax.TryParseColor(layout.GetComputedProperty(element, "color"), static () => CanvasColor.Black, out var parsed)
+        var colorText = layout.GetComputedProperty(element, "color");
+        var color = CanvasCssSyntax.TryParseColor(colorText, static () => CanvasColor.Black, out var parsed)
             ? parsed
             : CanvasColor.Black;
         var fontSize = Pixels(layout.GetComputedProperty(element, "font-size")) ?? CanvasFontBase.Default.FontSizePx;
         var rootFontSize = document.DocumentElement is { } root
             ? Pixels(layout.GetComputedProperty(root, "font-size")) ?? CanvasFontBase.Default.RootFontSizePx
             : CanvasFontBase.Default.RootFontSizePx;
-        return new CanvasElementStyle(color, fontSize, rootFontSize, layout.GetComputedProperty(element, "direction") == "rtl");
+        return new CanvasElementStyle(color, fontSize, rootFontSize, layout.GetComputedProperty(element, "direction") == "rtl")
+        {
+            ColorText = colorText,
+            UsesDarkColorScheme = layout.UsesDarkColorScheme(element),
+        };
     }
 
     private static double? Pixels(string computed) =>

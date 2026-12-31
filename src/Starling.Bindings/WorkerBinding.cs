@@ -357,6 +357,7 @@ public static partial class WorkerBinding
         return new WorkerStart(parsed.Value, creator, name, isModule, navigator)
         {
             IndexedDb = page.IndexedDb,
+            BroadcastChannels = BroadcastChannelBinding.Channels(realm).Hub,
             Quota = page.Quota,
             ModuleCredentials = isModule ? credentials : RequestCredentials.SameOrigin,
             ScriptBlob = parsed.Value.IsBlob ? FileApiBinding.ResolveSameOrigin(realm, parsed.Value) : null,

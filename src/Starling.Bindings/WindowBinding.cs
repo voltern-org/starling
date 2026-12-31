@@ -98,6 +98,13 @@ public static class WindowBinding
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
         document.OpenBackgroundLink = state.TopLevel.RequestTab is null ? null :
             (anchor, href) => NavigationBindings.For(document)?.OpenBackgroundLink(anchor, href);
+        document.ConsumePickerActivation = static owner =>
+        {
+            if (ActiveRealm(owner) is { } active && HasTransientActivation(active))
+            {
+                ConsumeActivation(active);
+            }
+        };
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
             NavigationBindings.For(document)?.SubmitForm(form, submitter, userInvolved) ?? false);
         HtmlPopover.SetTaskQueue(document, task => PopoverBindings.QueueTask(realm, task));
@@ -954,9 +961,12 @@ public static class WindowBinding
         }
     }
 
+    internal static JsRealm? RealmOfWindow(JsObject global) =>
+        WindowRealms.TryGetValue(global, out var realm) ? realm : null;
+
     // [Web IDL] An operation of Window runs on its this value, or on the realm's window when that is undefined
     // or null. Another window is the window object itself or its cross-origin view.
-    private static JsRealm WindowReceiver(JsRealm realm, JsValue thisValue, string operation)
+    internal static JsRealm WindowReceiver(JsRealm realm, JsValue thisValue, string operation)
     {
         if (thisValue.IsNullish)
         {
@@ -970,7 +980,7 @@ public static class WindowBinding
                 return crossOrigin.Target;
             }
 
-            if (WindowRealms.TryGetValue(thisValue.AsObject, out var target))
+            if (RealmOfWindow(thisValue.AsObject) is { } target)
             {
                 return target;
             }
@@ -1022,7 +1032,7 @@ public static class WindowBinding
         {
             foreach (var el in root.DescendantElements().ToList())
             {
-                if (HtmlIFrameElements.CanLoadObjectDocument(el)
+                if (HtmlIFrameElements.CanLoadEmbeddedResource(el)
                     || (IFrameBinding.IsFrameElement(el) && (!string.IsNullOrEmpty(el.GetAttribute("src")) || el.HasAttribute("srcdoc"))))
                 {
                     IFrameBinding.LoadSubframeNow(runtime.Realm, el);

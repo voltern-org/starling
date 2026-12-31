@@ -28,34 +28,53 @@ public static partial class HtmlInputTypes
     private const double MsPerDay = 86_400_000;
     private const double MsPerMinute = 60_000;
 
-    private static readonly FrozenSet<string> Keywords = new[]
-    {
+    internal enum EnterAction { None, Field, DefaultButton, Activate = 4 }
+
+    // The low five bits of starling_html_input_state index these keywords from one.
+    private static readonly string[] StateKeywords =
+    [
         "hidden", "text", "search", "tel", "url", "email", "password", "date", "month", "week", "time",
         "datetime-local", "number", "range", "color", "checkbox", "radio", "file", "submit", "image", "reset", "button",
-    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    ];
+
+    private static readonly FrozenSet<string> Keywords = StateKeywords.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The type state keyword. A missing or unknown type attribute is the Text state.</summary>
-    public static string TypeOf(Element input) => TypeKeyword(input.GetAttribute("type"));
+    public static string TypeOf(Element input) => TypeKeyword(input.GetAttributeNS(null, "type"));
 
     /// <summary>The type state keyword of a type attribute value.</summary>
-    public static string TypeKeyword(string? raw)
+    public static string TypeKeyword(string? raw) => State(raw).Keyword;
+
+    internal static EnterAction OnEnter(Element input) => State(input.GetAttributeNS(null, "type")).Action;
+
+    // HTML §4.10.5. Only these historical states show a picker on synthetic activation.
+    internal static bool ShowsPickerOnClick(string type) => type is "file" or "color";
+
+    private static (string Keyword, EnterAction Action) State(string? raw)
     {
-        if (raw is null || raw.Length > "datetime-local".Length)
+        if (string.IsNullOrEmpty(raw) || raw.Length > "datetime-local".Length)
         {
-            return "text";
+            return ("text", EnterAction.Field);
         }
 
-        if (Ascii.IsValid(raw))
+#if STARLING_BLOOD_ENGINE
+        var state = Starling.Codecs.BloodNative.HtmlInputState(raw);
+        var index = (state & 31) - 1;
+        if ((uint)index < (uint)StateKeywords.Length)
         {
-            return Keywords.TryGetValue(raw, out var keyword) ? keyword : "text";
+            return (StateKeywords[index], (EnterAction)(state >> 5));
         }
+#endif
 
-        // Invariant lowercasing can map a non-ASCII character to ASCII.
-        Span<char> lower = stackalloc char["datetime-local".Length];
-        var length = raw.AsSpan().ToLowerInvariant(lower);
-        return length >= 0 && Keywords.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(lower[..length], out var match)
-            ? match
-            : "text";
+        var keyword = Ascii.IsValid(raw) && Keywords.TryGetValue(raw, out var known) ? known : "text";
+        var action = keyword switch
+        {
+            "text" or "search" or "tel" or "url" or "email" or "password" or "number" => EnterAction.Field,
+            "date" or "month" or "week" or "time" or "datetime-local" or "range" or "checkbox" or "radio" => EnterAction.DefaultButton,
+            "submit" or "image" or "reset" or "button" => EnterAction.Activate,
+            _ => EnterAction.None,
+        };
+        return (keyword, action);
     }
 
     public static InputValueMode ValueMode(string type) => type switch
@@ -113,6 +132,12 @@ public static partial class HtmlInputTypes
             case "range":
                 return SanitizeRange(input, value);
             case "color":
+                if (input.OwnerDocument?.OutsideTemplates().SerializeInputColor is { } serialize)
+                {
+                    return serialize(value, input.HasAttribute("alpha"),
+                        Ascii.EqualsIgnoreCase(input.GetAttribute("colorspace").AsSpan(), "display-p3"));
+                }
+
                 return IsSimpleColor(value) ? value.ToLowerInvariant() : "#000000";
             case "date":
                 return ParseDate(value) is not null ? value : "";

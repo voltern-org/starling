@@ -82,11 +82,16 @@ public static class CssValueSerializer
     internal static string TransitionName(Values.CssKeyword name) => name.Name is "none" or "auto" or "match-element"
         ? name.Name : SelectorSerializer.SerializeIdent(name.Ident);
 
-    internal static string ContainerName(Values.CssValue value)
+    internal static string ContainerName(Values.CssValue value) => Identifiers(value, dashed: false);
+
+    internal static string AnchorName(Values.CssValue value) => Identifiers(value, dashed: true);
+
+    private static string Identifiers(Values.CssValue value, bool dashed)
     {
         if (value is Values.CssKeyword name)
         {
-            return name.Name == "none" || Properties.PropertyRegistry.IsCssWideKeyword(name.Name)
+            return name.Name == "none" || dashed && !name.Name.StartsWith("--", StringComparison.Ordinal)
+                || Properties.PropertyRegistry.IsCssWideKeyword(name.Name)
                 ? name.Name : SelectorSerializer.SerializeIdent(name.Ident);
         }
         var text = new StringBuilder();
@@ -94,11 +99,11 @@ public static class CssValueSerializer
         {
             foreach (var item in list.Values)
             {
-                if (item is Values.CssKeyword keyword)
+                if (item is Values.CssKeyword keyword && (!dashed || keyword.Ident.StartsWith("--", StringComparison.Ordinal)))
                 {
                     if (text.Length != 0)
                     {
-                        text.Append(' ');
+                        text.Append(dashed ? ", " : " ");
                     }
                     text.Append(SelectorSerializer.SerializeIdent(keyword.Ident));
                 }

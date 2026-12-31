@@ -39,7 +39,7 @@ internal sealed partial class SelectorDependencies
     private static readonly FrozenSet<string> s_pseudoClassAttributes = FrozenSet.ToFrozenSet(
     [
         "checked", "contenteditable", "dir", "disabled", "href", "indeterminate", "lang", "placeholder",
-        "readonly", "required", "selected", "type", "value",
+        "readonly", "required", "selected", "switch", "type", "value",
         // Constraint attributes: :valid and :invalid on a form or fieldset read its controls.
         "pattern", "min", "max", "minlength", "maxlength", "step", "multiple", "form",
     ], StringComparer.OrdinalIgnoreCase);

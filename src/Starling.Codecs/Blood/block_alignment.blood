@@ -186,7 +186,7 @@ pub fn static_alignment(position: [u16], flags: i32, mut sizes: [f64]) -> i32 {
 // Output: the margin-box coordinate in the padding box, in slot zero.
 @export("starling_absolute_alignment")
 pub fn absolute_alignment(position: [u16], flags: i32, mut sizes: [f64]) -> i32 {
-    if position.len() == 0 || sizes.len() < 4 || flags < 0 || flags > 63 {
+    if position.len() == 0 || sizes.len() < 4 || flags < 0 || flags > 127 {
         return 2
     }
     let fraction = box_alignment_fraction(position, flags, true)
@@ -208,6 +208,13 @@ pub fn absolute_alignment(position: [u16], flags: i32, mut sizes: [f64]) -> i32 
     }
     let free = high - low - used
     let offset = low + fraction * free
+    // When an anchor is available, keep the margin box as close as
+    // possible to its center within the inset-modified bounds.
+    if (flags & 64) != 0 {
+        if sizes.len() < 5 || !std.f64.is_finite(sizes[4]) { return 2 }
+        let far = high - used
+        offset = std.f64.clamp(sizes[4] - used / 2.0, std.f64.min(low, far), std.f64.max(low, far))
+    }
     if !std.f64.is_finite(offset) {
         return 2
     }

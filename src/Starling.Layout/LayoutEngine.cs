@@ -258,7 +258,7 @@ public sealed class LayoutEngine
         // initial containing block and as the fixed-positioning anchor.
         using (StarlingTelemetry.Span("layout", "position"))
         {
-            var positioning = new Starling.Layout.Position.PositionLayout(block, viewport, ScrollState);
+            var positioning = new Starling.Layout.Position.PositionLayout(block, viewport, ScrollState, _style);
             positioning.LayoutPositioned(root);
         }
 

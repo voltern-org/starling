@@ -25,8 +25,7 @@ namespace Starling.Engine;
 /// picks the lowest density at or above the device scale, or the highest density when none
 /// reaches it. The image's density-corrected natural size is its bitmap size divided by the
 /// selected density, so a 200×200 bitmap chosen as <c>2x</c> lays out at 100×100 CSS px.
-/// Without <c>sizes</c>, <c>w</c> candidates have no source size: the widest is
-/// picked at density 1.</para>
+/// A missing or unusable <c>sizes</c> attribute defaults to 100vw.</para>
 /// </remarks>
 internal static class Srcset
 {
@@ -221,14 +220,14 @@ internal static class Srcset
 
     /// <summary>
     /// Evaluate <paramref name="sizes"/> against the viewport, returning the
-    /// resulting source-size length in CSS pixels. Returns 0 when sizes is
-    /// empty or no clause matches and there is no default bare length.
+    /// resulting source-size length in CSS pixels. A missing matching
+    /// clause or bare length defaults to 100vw.
     /// </summary>
     public static double ParseSourceSize(string? sizes, double viewportWidthCssPx, double fontSizeCssPx)
     {
         if (string.IsNullOrWhiteSpace(sizes))
         {
-            return 0;
+            return viewportWidthCssPx;
         }
 
         foreach (var raw in sizes.Split(','))
@@ -260,12 +259,12 @@ internal static class Srcset
             {
                 lengthPart = clause;
             }
-            if (ResolveLengthCssPx(lengthPart, viewportWidthCssPx, fontSizeCssPx) is { } px && px > 0)
+            if (ResolveLengthCssPx(lengthPart, viewportWidthCssPx, fontSizeCssPx) is >= 0 and var px)
             {
                 return px;
             }
         }
-        return 0;
+        return viewportWidthCssPx;
     }
 
     private static bool EvaluateMediaQuery(string query, double viewportWidth, double fontSize)
@@ -320,7 +319,8 @@ internal static class Srcset
 
         return unit switch
         {
-            "" or "px" => n,
+            "" when n == 0 => 0,
+            "px" => n,
             "em" or "rem" => n * fontSize,
             "vw" => n * viewportWidth / 100.0,
             "pt" => n * 96.0 / 72.0,
@@ -333,25 +333,27 @@ internal static class Srcset
     {
         // The HTML standard leaves the choice to the user agent. Chromium and Firefox take the
         // fewest pixels that still cover the device scale.
+        // A zero source size makes width descriptors infinite. Rank them
+        // above finite densities in Blood and retain infinity for layout.
+        static double Density(Candidate candidate, double size) =>
+            candidate.Width == 0 ? candidate.Density : size == 0 ? double.PositiveInfinity : candidate.Width / size;
+#if STARLING_BLOOD_ENGINE
+        Span<double> densities = candidates.Count <= 32 ? stackalloc double[candidates.Count] : new double[candidates.Count];
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            densities[i] = Math.Min(double.MaxValue, Density(candidates[i], sourceSize));
+        }
+        if (Starling.Codecs.BloodNative.CssImageDensity(densities, deviceScale) is > 0 and var selected)
+        {
+            var candidate = candidates[selected - 1];
+            return (candidate, Density(candidate, sourceSize));
+        }
+#endif
         (Candidate Candidate, double Density)? lowestCovering = null;
         (Candidate Candidate, double Density)? densest = null;
-        Candidate? widest = null;
         foreach (var c in candidates)
         {
-            if (c.Width > 0)
-            {
-                if (widest is null || c.Width > widest.Value.Width)
-                {
-                    widest = c;
-                }
-
-                if (sourceSize <= 0)
-                {
-                    continue;
-                }
-            }
-
-            var density = c.Width > 0 ? c.Width / sourceSize : c.Density;
+            var density = Density(c, sourceSize);
             if (density <= 0)
             {
                 continue;
@@ -368,6 +370,6 @@ internal static class Srcset
             }
         }
 
-        return lowestCovering ?? densest ?? (widest is { } w ? (w, 1.0) : null);
+        return lowestCovering ?? densest;
     }
 }

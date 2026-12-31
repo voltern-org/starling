@@ -57,6 +57,7 @@ internal sealed partial class ImageFetcher
     {
         _live = new LiveImages(this, document, context, sheets, honorLazy, workQueued);
         HtmlImageElements.Attach(document, _live.Schedule);
+        HtmlEmbeddedImages.Attach(document, DecodeEmbeddedImage);
         _live.Media = new LiveMedia(this, document, workQueued);
         foreach (var image in HtmlImageElements.SourcesIn(document))
         {
@@ -198,11 +199,13 @@ internal sealed partial class ImageFetcher
             return changed;
         }
 
-        /// <summary>The viewport, device scale or media changed: each image whose
-        /// <c>srcset</c> or <c>&lt;picture&gt;</c> now selects another source fetches it.</summary>
         /// <summary>Device pixels per CSS px of the page's display.</summary>
         public double DeviceScale => _context.DeviceScale;
 
+        public double InitialFontSize => _context.FontSize;
+
+        /// <summary>The viewport, device scale or media changed: each image whose
+        /// <c>srcset</c> or <c>&lt;picture&gt;</c> now selects another source fetches it.</summary>
         public void EnvironmentChanged(ImageSourceContext context)
         {
             if (_detached)
@@ -254,6 +257,7 @@ internal sealed partial class ImageFetcher
         {
             _detached = true;
             HtmlImageElements.Attach(_document, null);
+            HtmlEmbeddedImages.Attach(_document, null);
             Media?.Detach();
             _scheduled.Clear();
             _scheduledSet.Clear();

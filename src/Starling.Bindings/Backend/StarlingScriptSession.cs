@@ -497,7 +497,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             try
             {
                 CustomElementsBinding.RunIsolated(_runtime.Realm,
-                    () => RunClassicScript(script.TextContent, "<written inline>", script));
+                    () => RunClassicScript(script.ChildText, "<written inline>", script));
             }
             catch (ScriptThrow ex)
             {
@@ -1509,7 +1509,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         var external = ScriptElementType.SourceAttribute(script) is not null;
-        if (!external && script.TextContent.Length == 0)
+        if (!external && script.ChildText.Length == 0)
         {
             return;
         }
@@ -1543,7 +1543,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         try
         {
             // Its own DOM calls run their custom element reactions when they return.
-            CustomElementsBinding.RunIsolated(_runtime.Realm, () => RunClassicScript(script.TextContent, label, script));
+            CustomElementsBinding.RunIsolated(_runtime.Realm, () => RunClassicScript(script.ChildText, label, script));
         }
         catch (ScriptThrow ex)
         {
@@ -1564,7 +1564,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     private void PrepareImportMap(Element script)
     {
         var hasSrc = ScriptElementType.SourceAttribute(script) is not null;
-        var text = script.TextContent;
+        var text = script.ChildText;
         if (!hasSrc && text.Length == 0)
         {
             return;
@@ -1971,7 +1971,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         _animationClock.Dispose();
         HtmlScriptElements.DetachSrcSteps(_document, _scriptSrcSet);
         _indexedDb?.Discard();
-        _document.CustomElementHost = null;
+        // A live ancestor can still hold a discarded frame's document.
+        // Its registry belongs to that document, including after removal.
+        if (_parent is null or { _disposed: true })
+        {
+            _document.CustomElementHost = null;
+        }
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = null;
     }
 

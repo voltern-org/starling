@@ -113,14 +113,16 @@ public static class CanvasSources
 
     private static CanvasImage? ResolveImage(Element image, CanvasHost host)
     {
-        if (!HasImageSource(image))
+        if (HtmlImageElements.IsSelectingSource(image)
+            || !HtmlImageElements.HasRequests(image) && !HasImageSource(image))
         {
-            throw DomException.Create("InvalidStateError", "The image is in the broken state.");
+            return null;
         }
 
         return host.ResolveImage(image) switch
         {
-            CanvasImageState.Available { Image: var available } when available.Image is not DecodedImage { IntrinsicWidth: <= 0 } and not DecodedImage { IntrinsicHeight: <= 0 } => available,
+            CanvasImageState.Available { Image: var available }
+                when available.Image.Natural is not ({ Width: 0 } or { Height: 0 }) => available,
             CanvasImageState.Broken => throw DomException.Create("InvalidStateError", "The image is in the broken state."),
             _ => null,
         };
@@ -144,8 +146,8 @@ public static class CanvasSources
         return new CanvasImage(bitmap, context?.OriginClean ?? true);
     }
 
-    // HTML §4.8.4.3.4 "update the image data": an <img> without a src or
-    // srcset selects no source, which puts it in the broken state.
+    // A new element starts with an unavailable request. Only the loader
+    // can report a broken request after source selection has run.
     private static bool HasImageSource(Element image) =>
         image is Dom.Svg.SvgImageElement svg ? !string.IsNullOrWhiteSpace(svg.Href.AnimVal)
             : !string.IsNullOrEmpty(image.GetAttribute("src")) || !string.IsNullOrWhiteSpace(image.GetAttribute("srcset"));

@@ -95,7 +95,7 @@ public sealed partial class StarlingEngine
         }
 
         return Result<NavigationResponse, RenderError>.Ok(new NavigationResponse.Document(
-            new FetchedDocument(Html.NavigatedDocuments.ParseScriptedHtml(HtmlEncodingSniffer.Decode(contentType: null, file.Value, parentEncoding: null), isIframeSrcdoc: false), url)
+            new FetchedDocument(Html.NavigatedDocuments.ParseScriptedHtml(HtmlDecoding.Decode(contentType: null, file.Value, parentEncoding: null), isIframeSrcdoc: false), url)
             {
                 Status = null,
                 Security = null,

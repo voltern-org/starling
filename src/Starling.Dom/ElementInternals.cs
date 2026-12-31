@@ -215,7 +215,7 @@ public sealed class ElementInternals
         }
 
         face.Flags = flags;
-        face.ValidationMessage = anyFlag ? message! : string.Empty;
+        face.ValidationMessage = anyFlag ? HtmlFormControls.NormalizeNewlines(message!) : string.Empty;
         Target.CustomValidationMessage = flags.CustomError ? face.ValidationMessage : string.Empty;
         Target.NoteFormStateChanged();
 
