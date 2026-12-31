@@ -4,7 +4,7 @@ Use `starling browse` to follow links and fill out forms in your terminal. Use `
 
 Starling is a preview. Install it as a .NET tool or [download a standalone build](#install-without-net).
 
-The .NET tool needs the .NET SDK, version 10 or later. On Linux x64 and arm64, macOS arm64 and Windows x64 the tool is a native executable. On other platforms it needs the .NET 11 runtime.
+The .NET tool needs the .NET SDK, version 10 or later. On Linux x64 and arm64, macOS arm64 and Windows x64 the tool is a native executable. On other platforms it needs the .NET 11 runtime and a matching [native font library](https://github.com/voltern-org/starling/blob/main/docs/development.md#build-the-font-library).
 
 ```bash
 dotnet tool install --global Starling

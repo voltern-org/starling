@@ -21,7 +21,8 @@ is below 8 device pixels. Each tile reuses matching rows within that blur.
 Repeated patterns benefit more than photos. Larger layer blurs still use the
 reduced image and three box passes.
 
-Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and Clang 16 or later.
+First [build the required font library](development.md#build-the-font-library) with Blood 0.0.25. Set `StarlingFontLibrary` to its absolute path before switching compilers.
+Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and Clang 16 or later for the optional image library.
 From the repository root, build the library for the host and pass its absolute path to the app build:
 
 ```sh
@@ -36,7 +37,7 @@ Keep `generic` when the app must also run on older processors.
 
 The publish step copies the library beside the app. The library uses the system C runtime.
 It runs no other programs and needs no Blood compiler at runtime.
-Omit `StarlingBloodLibrary` to build with ImageSharp alone.
+Omit `StarlingBloodLibrary` to use ImageSharp for resampling and blur.
 
 ## Choose how the host receives frames
 

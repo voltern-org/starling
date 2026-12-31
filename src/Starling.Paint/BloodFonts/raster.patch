@@ -1,0 +1,93 @@
+diff --git a/package.blood b/package.blood
+index 053d6a7..8e30a37 100644
+--- a/package.blood
++++ b/package.blood
+@@ -8,13 +8,7 @@ Package {
+             name: "woff"
+             source: .Git { url: "https://github.com/adonm/blood-woff.git", tag: "v0.1.2" }
+         }
+-        Dep {
+-            name: "shape"
+-            source: .Git {
+-                url: "https://knot1.tangled.sh/did:plc:uvswugzpidf7go6hapeyoqgn"
+-                rev: "ae37ad24cc92e8dc81012828b6f8009e7d03afa7"
+-                path: "shape"
+-            }
+-        }
++        Dep { name: "shape" }
++        Dep { name: "font" }
+     ]
+ }
+diff --git a/raster.blood b/raster.blood
+index cc8415e..0c80607 100644
+--- a/raster.blood
++++ b/raster.blood
+@@ -502,7 +502,7 @@ priv fn rasterize_edges_with_scratch(
+         }
+     }
+
+-    // Prefix-sum each scanline and apply non-zero winding + gamma-aware alpha LUT -> R8 alpha
++    // Keep coverage linear so translating or downsampling a shadow preserves its ink.
+     let total_px = w * h
+     let alpha: Vec<u8> = Vec.filled(total_px, 0u8)
+     let dst = alpha.slice_mut(0, total_px)
+@@ -516,7 +516,7 @@ priv fn rasterize_edges_with_scratch(
+             if mag >= 0.998 {
+                 dst[row_off + col] = 255u8
+             } else if mag > 0.002 {
+-                dst[row_off + col] = GAMMA_ALPHA_LUT[(mag * 255.0 + 0.5).to_u64()]
++                dst[row_off + col] = (mag * 255.0 + 0.5).to_u8()
+             }
+         }
+         row_off += w
+@@ -532,6 +532,50 @@ priv fn rasterize_edges_with_scratch(
+     }
+ }
+
++pub fn rasterize_batch(face: font.Font, size: f32, mut slots: [i32], mut alpha: [u8]) -> i32 {
++    let scratch = RasterScratch {}
++    let used = 0u64
++    for i in 0..slots.len() / 4 {
++        let at = i * 4
++        let gid = slots[at].to_u32()
++        let dx = slots[at + 1].to_f32() / 256.0
++        let dy = slots[at + 2].to_f32() / 256.0
++        slots[at + 3] = 0
++        if gid >= face.glyphs { continue }
++        let .Some(mask) = rasterize_instance(face, gid, size, dx, dy, mut scratch) else { continue }
++        if mask.width >= 256 || mask.height >= 256 || mask.alpha.is_empty() { continue }
++        if mask.alpha.len() > alpha.len() - used { return i.to_i32() }
++        slots[at] = mask.bearing_x
++        slots[at + 1] = -mask.bearing_y
++        slots[at + 2] = mask.width.to_i32()
++        slots[at + 3] = mask.height.to_i32()
++        for j in 0..mask.alpha.len() { alpha[used + j] = mask.alpha[j] }
++        used += mask.alpha.len()
++    }
++    (slots.len() / 4).to_i32()
++}
++
++priv fn rasterize_instance(face: font.Font, gid: u32, size_px: f32, dx: f32, dy: f32, mut scratch: RasterScratch) -> Option<RasterGlyph> {
++    if !std.f32.is_finite(size_px) || size_px <= 0.0 || face.units_per_em == 0 { return .None }
++    let .Some(points) = face.outline(gid) else { return .None }
++    scratch.points.clear()
++    scratch.contour_ends.clear()
++    for p in points {
++        scratch.points.push(OutlinePoint { x: p.x, y: p.y, on_curve: p.on_curve })
++        if p.last { scratch.contour_ends.push((scratch.points.len() - 1).to_u32()) }
++    }
++    if points.is_empty() { return .Some(RasterGlyph {}) }
++    flatten_outline_into(scratch.points.view_of(), scratch.contour_ends.view_of(),
++        size_px / face.units_per_em.to_f32(), mut scratch.edges)
++    for edge in mut scratch.edges {
++        edge.x0 += dx
++        edge.x1 += dx
++        edge.y0 += dy
++        edge.y1 += dy
++    }
++    .Some(rasterize_edges_with_scratch(scratch.edges.view_of(), mut scratch.cov))
++}
++
+ priv fn rasterize_glyph_with_scratch(
+     fs: FaceSet,
+     slot: u8,

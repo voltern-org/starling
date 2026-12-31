@@ -185,7 +185,7 @@ internal sealed partial class ImageSharpBackend
         while (i < end)
         {
             var segmentStart = i;
-            image.Mutate(x => x.Paint(x.GetDrawingOptions(), _textCache, canvas =>
+            image.Mutate(x => x.Paint(canvas =>
             {
                 canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(origin, scale) });
                 foreach (var (item, matrix) in openBrackets)
@@ -196,6 +196,16 @@ internal sealed partial class ImageSharpBackend
                 while (i < end && (i == segmentStart || flushBefore is null || !flushBefore.Contains(i)))
                 {
                     var item = items[i];
+                    if (item is DrawText text && flushBefore is null && !_useWebGpu)
+                    {
+                        var nextWord = DrawLineMasks(canvas, text, items, i, end, transforms.Peek(), scale);
+                        if (nextWord > i)
+                        {
+                            i = nextWord;
+                            continue;
+                        }
+                    }
+
                     var next = ApplyAt(canvas, items, i, scale, pendingImageSources, transforms, target);
 
                     // A bracket ApplyAt replayed whole, such as a clip group, is closed again.

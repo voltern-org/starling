@@ -1,12 +1,24 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <PropertyGroup Condition="'$(StarlingBloodEngine)' == 'true'">
     <DefineConstants>$(DefineConstants);STARLING_BLOOD_ENGINE</DefineConstants>
   </PropertyGroup>
+  <ItemGroup>
+    <_FontSource Include="BloodFonts/bridge/*.blood;BloodFonts/workspace.blood;BloodFonts/package.lock;BloodFonts/*.patch;BloodFonts/build.sh" />
+    <None Include="$(_FontLibrary)" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="PrepareStarlingFonts" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="'$(StarlingFontLibrary)' != '' and !Exists('$(StarlingFontLibrary)')" Text="StarlingFontLibrary not found: $(StarlingFontLibrary)" />
+    <Error Condition="'$(StarlingFontLibrary)' == '' and ('$(_FontRid)' != '$(NETCoreSdkRuntimeIdentifier)' or ('$(_FontRid)' != 'linux-x64' and '$(_FontRid)' != 'linux-arm64' and '$(_FontRid)' != 'osx-arm64'))" Text="Set StarlingFontLibrary to the absolute path of a starling_fonts library for $(_FontRid). See docs/development.md." />
+    <CallTarget Targets="BuildStarlingFonts" Condition="'$(StarlingFontLibrary)' == ''" />
+  </Target>
+  <Target Name="BuildStarlingFonts" Inputs="@(_FontSource)" Outputs="$(_FontLibrary)">
+    <Exec Command="sh BloodFonts/build.sh &quot;$(_FontLibrary)&quot;" />
+  </Target>
   <PropertyGroup Condition="'$(StarlingBloodLibrary)' != ''">
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefineConstants>$(DefineConstants);STARLING_BLOOD</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(StarlingBloodLibrary)' != ''">

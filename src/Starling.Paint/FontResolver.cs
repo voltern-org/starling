@@ -1,9 +1,9 @@
+using System.Collections.Frozen;
+
 namespace Starling.Paint;
 
 /// <summary>
-/// Public seam for font resolution. ImageSharp.Drawing owns the
-/// <see cref="SixLabors.Fonts.FontCollection"/>. This type provides family
-/// fallback order and keeps the <see cref="Painter"/> constructor stable.
+/// Maps CSS generic families to installed font names in preference order.
 /// </summary>
 public sealed class FontResolver : IDisposable
 {
@@ -24,9 +24,7 @@ public sealed class FontResolver : IDisposable
     /// <summary>
     /// Iterates the candidate families for the given CSS font-family list,
     /// expanding generic keywords (<c>serif</c>, <c>sans-serif</c>,
-    /// <c>monospace</c>, etc.) into ordered platform fallbacks. The ImageSharp
-    /// text path consults <see cref="SixLabors.Fonts.FontCollection"/> family-by-family
-    /// in this order before picking the bundled default.
+    /// <c>monospace</c>, etc.) into ordered platform fallbacks.
     /// </summary>
     internal static IEnumerable<string> ExpandFamilies(IReadOnlyList<string> families)
     {
@@ -40,16 +38,19 @@ public sealed class FontResolver : IDisposable
         }
     }
 
-    private static IEnumerable<string> ExpandGeneric(string family) => family.ToLowerInvariant() switch
+    internal static string[] ExpandGeneric(string family) => s_generics.TryGetValue(family, out var names) ? names : [];
+
+    private static readonly string[] s_systemUi = ["-apple-system", "system-ui", "SF Pro Text", "Helvetica Neue", "Segoe UI", "Roboto"];
+    private static readonly FrozenDictionary<string, string[]> s_generics = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
     {
-        "serif" => ["Times New Roman", "Times", "Georgia", "Liberation Serif", "DejaVu Serif", "Noto Serif"],
-        "sans-serif" => ["Helvetica Neue", "Helvetica", "Arial", "Inter", "Liberation Sans", "DejaVu Sans", "Segoe UI", "Noto Sans", "Verdana"],
-        "monospace" => ["Menlo", "Monaco", "SF Mono", "Courier New", "Courier", "Liberation Mono", "DejaVu Sans Mono", "Consolas", "Noto Sans Mono"],
-        "cursive" => ["Snell Roundhand", "Apple Chancery", "Comic Sans MS", "Brush Script MT"],
-        "fantasy" => ["Papyrus", "Impact", "Herculanum"],
-        "system-ui" or "ui-sans-serif" => ["-apple-system", "system-ui", "SF Pro Text", "Helvetica Neue", "Segoe UI", "Roboto"],
-        "ui-serif" => ["-apple-system", "Times New Roman", "Times"],
-        "ui-monospace" => ["Menlo", "SF Mono", "Consolas"],
-        _ => [],
-    };
+        ["serif"] = ["Times New Roman", "Times", "Georgia", "Liberation Serif", "DejaVu Serif", "Noto Serif"],
+        ["sans-serif"] = ["Helvetica Neue", "Helvetica", "Arial", "Inter", "Liberation Sans", "DejaVu Sans", "Segoe UI", "Noto Sans", "Verdana"],
+        ["monospace"] = ["Menlo", "Monaco", "SF Mono", "Courier New", "Courier", "Liberation Mono", "DejaVu Sans Mono", "Consolas", "Noto Sans Mono"],
+        ["cursive"] = ["Snell Roundhand", "Apple Chancery", "Comic Sans MS", "Brush Script MT"],
+        ["fantasy"] = ["Papyrus", "Impact", "Herculanum"],
+        ["system-ui"] = s_systemUi,
+        ["ui-sans-serif"] = s_systemUi,
+        ["ui-serif"] = ["-apple-system", "Times New Roman", "Times"],
+        ["ui-monospace"] = ["Menlo", "SF Mono", "Consolas"],
+    }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 }

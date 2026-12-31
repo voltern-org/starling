@@ -8,8 +8,6 @@
   <PropertyGroup>
     <IsPackable>true</IsPackable>
     <PackageId>Starling.Engine</PackageId>
-    <!-- The engine ships the upstream composite-glyph fix before its stable Fonts release. -->
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU5104</WarningsNotAsErrors>
     <Description>Starling, an experimental web engine written in .NET. Load, drive and render pages from a .NET app with PageSession. CPU paint only.</Description>
     <PackageTags>browser;web-engine;html;css;javascript;headless;rendering</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -24,6 +22,15 @@
     <ProjectReference Include="..\Starling.Engine\Starling.Engine.csproj" PrivateAssets="all" />
   </ItemGroup>
   <Import Project="../Starling.Paint/PaintDependencies.props" />
+  <ItemGroup Condition="'$(StarlingFontAssets)' != ''">
+    <None Include="$(StarlingFontAssets)/linux-x64/libstarling_fonts.so" Pack="true" PackagePath="runtimes/linux-x64/native/" />
+    <None Include="$(StarlingFontAssets)/linux-arm64/libstarling_fonts.so" Pack="true" PackagePath="runtimes/linux-arm64/native/" />
+    <None Include="$(StarlingFontAssets)/osx-arm64/libstarling_fonts.dylib" Pack="true" PackagePath="runtimes/osx-arm64/native/" />
+    <None Include="$(StarlingFontAssets)/win-x64/starling_fonts.dll" Pack="true" PackagePath="runtimes/win-x64/native/" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(StarlingFontAssets)' == ''">
+    <None Include="$(_FontLibrary)" Pack="true" PackagePath="runtimes/$(_FontRid)/native/" Visible="false" />
+  </ItemGroup>
   <ItemGroup>
     <!-- Package dependencies of the bundled modules. A private project reference
          does not flow its packages into the package dependencies, so list them

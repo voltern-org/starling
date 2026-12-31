@@ -42,6 +42,12 @@
   <ItemGroup>
     <PackageReference Include="System.CommandLine" />
   </ItemGroup>
+  <!-- NuGet records native runtime targets in starling.deps.json. The tool
+       still compiles against the source projects, not the packaged assemblies. -->
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'any' and '$(StarlingFontAssets)' != ''">
+    <PackageVersion Include="Starling.Engine" Version="$(Version)" />
+    <PackageReference Include="Starling.Engine" IncludeAssets="native" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Starling.Engine\Starling.Engine.csproj" />
     <!-- Frames between the render command and its render worker process. -->
@@ -73,6 +79,8 @@
        from the tool package; they are most of its size. -->
   <Target Name="RemoveMobileRuntimesFromTool" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(PackAsTool)' == 'true'">
     <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'$(RuntimeIdentifier)' == 'any' and '$(StarlingFontAssets)' != '' and '%(ResolvedFileToPublish.FullPath)' == '$(StarlingFontLibrary)'" />
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
                              Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^runtimes[\\/](android|ios|tvos|maccatalyst|browser)'))" />
     </ItemGroup>

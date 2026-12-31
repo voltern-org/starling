@@ -39,15 +39,22 @@ jobs:
 
   portable:
     name: pack (portable)
-    needs: version
+    needs: [version, native]
     runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      StarlingFontAssets: ${{ github.workspace }}/artifacts/fonts
+      StarlingFontLibrary: ${{ github.workspace }}/artifacts/fonts/linux-x64/libstarling_fonts.so
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: fonts-*
+          path: artifacts/fonts
+          merge-multiple: true
       - name: Pack Starling.Engine
         run: dotnet pack src/Starling.Package -c Release -o artifacts/packages -p:Version=$VERSION
       - name: Pack Starling.Blazor
@@ -59,7 +66,11 @@ jobs:
       - name: Check the Starling.Mcp.Browser package installs and runs
         run: tools/check-mcp-browser-package.sh artifacts/packages $VERSION
       - name: Pack Starling.any
-        run: dotnet pack src/Starling.Headless -c Release -r any -p:PublishAot=false -o artifacts/packages -p:Version=$VERSION
+        run: dotnet pack src/Starling.Headless -c Release -r any -p:PublishAot=false -p:RestoreAdditionalProjectSources="$PWD/artifacts/packages" -o artifacts/packages -p:Version=$VERSION
+      - name: Check the portable tool's native runtime assets
+        run: |
+          unzip -q "artifacts/packages/Starling.any.$VERSION.nupkg" -d "$RUNNER_TEMP/portable-tool"
+          bash tools/check-font-assets.sh "$RUNNER_TEMP"/portable-tool/tools/*/any/starling.deps.json
       - uses: actions/upload-artifact@v7
         with:
           name: package-portable
@@ -97,6 +108,17 @@ jobs:
       - name: Install the native toolchain (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang
+      - name: Build the native font library
+        run: bash tools/build-ci-fonts.sh
+      - name: Stage the font library by runtime
+        run: |
+          mkdir -p artifacts/fonts/${{ matrix.rid }}
+          cp "$StarlingFontLibrary" artifacts/fonts/${{ matrix.rid }}/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fonts-${{ matrix.rid }}
+          path: artifacts/fonts/
+          if-no-files-found: error
       # With no runtime identifier, pack makes the pointer package and the
       # native package for the runner's own platform.
       - name: Pack Starling.${{ matrix.rid }}
@@ -105,7 +127,7 @@ jobs:
         run: printf '<!doctype html><h1>Starling</h1><p>pack check</p>' > "$RUNNER_TEMP/page.html"
       - name: Check the tool runs
         run: |
-          # The repository's package source mapping rejects --add-source, so the install runs outside the checkout.
+          # Install outside the checkout to use the consumer's NuGet settings.
           (cd "$RUNNER_TEMP" && dotnet tool install Starling --version $VERSION --tool-path "$RUNNER_TEMP/starling-tool" --add-source "$GITHUB_WORKSPACE/artifacts/packages")
           tool="$RUNNER_TEMP/starling-tool/starling"
           # The Windows shim of a native tool is starling.cmd, which bash does not find by the bare name.

@@ -23,7 +23,7 @@ starling browse https://example.com
 
 ## Build from source
 
-Install the SDK selected by [global.json](global.json).
+Install the SDK selected by [global.json](global.json). Text requires the native `starling_fonts` library. [Install Blood 0.0.25 or supply the library](docs/development.md#build-the-font-library).
 
 ```bash
 dotnet restore

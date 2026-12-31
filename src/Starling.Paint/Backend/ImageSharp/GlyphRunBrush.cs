@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing.Processing;
 using SixLabors.ImageSharp.PixelFormats;
@@ -32,6 +33,9 @@ internal sealed class GlyphRunBrush(Color color, PlacedGlyph[] glyphs, GlyphMask
         where TPixel : unmanaged, IPixel<TPixel>
     {
         private readonly PixelBlender<TPixel> _blender = PixelOperations<TPixel>.Instance.GetPixelBlender(options);
+        private readonly bool _opaqueOver = typeof(TPixel) == typeof(Rgba32) && color.ToRgba32().A == 255
+            && options.ColorBlendingMode == PixelColorBlendingMode.Normal
+            && options.AlphaCompositionMode == PixelAlphaCompositionMode.SrcOver && options.BlendPercentage == 1f;
 
         public override void Apply(Span<TPixel> destinationRow, ReadOnlySpan<float> scanline, int x, int y,
             BrushWorkspace<TPixel> workspace)
@@ -58,15 +62,41 @@ internal sealed class GlyphRunBrush(Color color, PlacedGlyph[] glyphs, GlyphMask
                     }
 
                     var count = to - from;
-                    var amounts = workspace.GetAmounts(count);
                     var source = coverage.Slice(from - glyph.X, count);
                     var cover = scanline.Slice(from - x, count);
+                    var target = destinationRow.Slice(from - x, count);
+                    if (_opaqueOver)
+                    {
+                        // Short spans cost more to convert to the blender's scratch buffers than to blend in place.
+                        var pixels = MemoryMarshal.Cast<TPixel, Rgba32>(target);
+                        var ink = color.ToRgba32();
+                        var i = 0;
+                        for (; i < pixels.Length && pixels[i].A == 255; i++)
+                        {
+                            ref var pixel = ref pixels[i];
+                            var amount = cover[i] * source[i];
+                            pixel.R = (byte)(pixel.R + (ink.R - pixel.R) * amount + 0.5f);
+                            pixel.G = (byte)(pixel.G + (ink.G - pixel.G) * amount + 0.5f);
+                            pixel.B = (byte)(pixel.B + (ink.B - pixel.B) * amount + 0.5f);
+                        }
+
+                        if (i == count)
+                        {
+                            continue;
+                        }
+
+                        target = target[i..];
+                        source = source[i..];
+                        cover = cover[i..];
+                        count -= i;
+                    }
+
+                    var amounts = workspace.GetAmounts(count);
                     for (var i = 0; i < count; i++)
                     {
                         amounts[i] = cover[i] * source[i];
                     }
 
-                    var target = destinationRow.Slice(from - x, count);
                     _blender.BlendWithCoverage(Configuration, target, target, color, Options.BlendPercentage, amounts,
                         workspace.GetBlendScratch(count, 2));
                 }

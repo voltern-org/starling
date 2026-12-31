@@ -90,7 +90,8 @@ Layout, paint, canvas text and `document.fonts` pick faces with one CSS Fonts 4 
 - Each `@font-face` rule is one face, with its own weight, stretch and style ranges, `unicode-range` and `font-display`. Five rules for one family at five weights are five faces.
 - Installed families are matched on the weight, width and slope that each face's OS/2, `head` and `fvar` tables declare. A request for weight 300 gets Helvetica Neue Light, not Regular.
 - The first available font is the first matched face whose `unicode-range` holds the space. A code point that face lacks comes from the later faces in the family list, then from an installed font that has it.
-- If the system cannot supply a usable face and Starling searches installed fonts, it checks each font's character map before loading outlines. When coverage is unknown, Starling tries the font.
+- Starling reads installed character maps as needed before it loads outlines. When coverage is unknown, Starling tries the font.
+- Within a fallback priority group, Starling keeps the collection's face order. It does not yet use the text's language to choose regional glyphs.
 - On iOS and Mac Catalyst, Starling searches `/System/Library/Fonts` and its subdirectories for fallback fonts.
 - On Android, Starling searches the fonts in `/system/fonts` for fallback fonts.
 - In a right-to-left paragraph, layout places the words on each text-only line in visual order. Latin words within an Arabic sentence retain their left-to-right order.

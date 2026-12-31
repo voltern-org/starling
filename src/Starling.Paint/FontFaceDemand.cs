@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using SixLabors.Fonts.Unicode;
 using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
 using Starling.Layout.Text;
@@ -88,13 +87,12 @@ public static class FontFaceDemand
                         continue;
                     }
 
-                    if (uncovered is null || !installed.TryGetFamily(out var installedFamily, out var style))
+                    if (uncovered is null)
                     {
                         break;
                     }
 
-                    var font = installedFamily.CreateFont(16f, style);
-                    uncovered.RemoveWhere(cp => font.TryGetGlyphId(new CodePoint(cp), out _));
+                    uncovered.RemoveWhere(installed.HasGlyph);
                     if (uncovered.Count == 0)
                     {
                         break;

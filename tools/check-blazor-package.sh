@@ -10,7 +10,6 @@ trap 'rm -rf "$work"' EXIT
 
 cp "$repo/global.json" "$work/"
 sed -e "/<clear /a\    <add key=\"local\" value=\"$packages\" />" \
-    -e '/<packageSourceMapping>/a\    <packageSource key="local"><package pattern="Starling.*" /></packageSource>' \
     "$repo/nuget.config" > "$work/nuget.config"
 
 cat > "$work/Check.csproj" <<EOF
@@ -78,6 +77,7 @@ await renderer.Dispatcher.InvokeAsync(async () =>
 EOF
 
 dotnet run --project "$work" --configuration Release
+bash "$repo/tools/check-font-assets.sh" "$work/bin/Release/net11.0/Check.deps.json"
 
 # A server-only framework reference prevents a browser-wasm consumer from building.
 dotnet new blazorwasm --empty --no-restore -o "$work/Browser"

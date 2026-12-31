@@ -6,6 +6,7 @@ using SixLabors.ImageSharp.Drawing;
 using SixLabors.ImageSharp.Drawing.Processing;
 using Starling.Css.Values;
 using Starling.Layout.Text;
+using Starling.Paint.DisplayList;
 
 namespace Starling.Paint.Backend;
 
@@ -26,33 +27,33 @@ internal sealed partial class ImageSharpBackend
     {
         var run = shaped is ImageSharpShapedRun prepared && prepared.CanReuseAtSize(size)
             ? prepared
-            : ImageSharpTextMeasurer.ShapeRun(text, ResolveFont(spec, size), spec.DisableKerning, shaped?.LetterSpacing ?? 0, spec.RightToLeft);
+            : ImageSharpTextMeasurer.ShapeRun(text, ResolveFont(spec, size), spec.DisableKerning, shaped?.LetterSpacing ?? 0);
         // WebGPU accepts built-in brushes only. GlyphRunBrush needs a CPU pixel buffer.
         if (!_useWebGpu && TryDrawGlyphMasks(canvas, run, x, baselineY, toDevice, color, fit, offsetX))
         {
             return;
         }
 
-        // A quarter turn cannot use the horizontal mask cache. Keep the
-        // glyphs and offsets prepared across inline and script boundaries.
-        if (!_useWebGpu && toDevice.M12 != 0 && toDevice.M21 != 0
-            && Math.Abs(toDevice.M11) < GlyphFitX.ZeroTolerance && Math.Abs(toDevice.M22) < GlyphFitX.ZeroTolerance)
+        var origin = new Vector2((float)(x + offsetX), (float)baselineY);
+        var foreground = Brushes.Solid(color);
+        canvas.Save(new DrawingOptions { Transform = toDevice, IntersectionRule = IntersectionRule.NonZero });
+        if (ColorGlyphs.HasLayers(run))
         {
-            var brush = Brushes.Solid(color);
-            var support = ImageSharpFontLookup.BaselineTextOptions(run.Font, spec.DisableKerning).ColorFontSupport;
             foreach (var glyph in run.PaintGlyphs)
             {
-                var options = GlyphMaskSource.Options(run, glyph, x + offsetX, baselineY, support);
-                canvas.DrawText(glyph.GlyphId, options, brush, null);
+                var position = origin + new Vector2(glyph.X, glyph.Y);
+                foreach (var layer in ColorGlyphs.PaintLayers(run.Faces[glyph.Face], glyph.GlyphId, position, foreground))
+                {
+                    canvas.Fill(layer.Fill, layer.Paths);
+                }
             }
-            return;
+        }
+        else
+        {
+            canvas.Fill(foreground, BloodFonts.Paths(run, origin));
         }
 
-        // Other transforms and color glyphs go through the text renderer. Its
-        // glyph cache reuses an outline built at one sub-pixel position at every other, so it is cleared before
-        // each run to keep the run's pixels independent of what was drawn before it.
-        _textCache.Clear();
-        canvas.DrawText(run.TextBlock, new PointF((float)(x + offsetX), (float)baselineY), -1, Brushes.Solid(color), null);
+        canvas.Restore();
     }
 
     private bool TryDrawGlyphMasks(DrawingCanvas canvas, ImageSharpShapedRun run, double x, double baselineY,
@@ -64,6 +65,54 @@ internal sealed partial class ImageSharpBackend
             return false;
         }
 
+        FillMasks(canvas, placed, color);
+        return true;
+    }
+
+    // Layout splits lines into words. Keep their individual origins and paint order in one canvas fill.
+    private int DrawLineMasks(DrawingCanvas canvas, DrawText first, IReadOnlyList<DisplayItem> items,
+        int start, int end, Matrix2D transform, float scale)
+    {
+        var stop = start;
+        var count = 0;
+        while (stop < end && items[stop] is DrawText text && text.BaselineY == first.BaselineY
+            && text.Color == first.Color && Math.Abs(text.X - first.X) <= 2048
+            && text.Shaped is ImageSharpShapedRun run && run.CanReuseAtSize((float)text.FontSize)
+            && count + run.PaintGlyphs.Length <= 256)
+        {
+            count += run.PaintGlyphs.Length;
+            stop++;
+        }
+
+        if (stop - start < 2)
+        {
+            return start;
+        }
+
+        var line = new PlacedGlyph[count];
+        var written = 0;
+        var device = ToCanvasMatrix(transform, scale);
+        var fit = GlyphFitX.ForTranslation(transform, scale);
+        var i = start;
+        for (; i < stop; i++)
+        {
+            var word = (DrawText)items[i];
+            var placed = PlaceGlyphs((ImageSharpShapedRun)word.Shaped!, word.X, word.BaselineY, device, fit, 0, Glyphs, GlyphBatch);
+            if (placed is null)
+            {
+                break;
+            }
+
+            placed.CopyTo(line, written);
+            written += placed.Length;
+        }
+
+        FillMasks(canvas, written == count ? line : line[..written], ToColor(first.Color));
+        return i;
+    }
+
+    private void FillMasks(DrawingCanvas canvas, PlacedGlyph[] placed, Color color)
+    {
         if (placed.Length > 0)
         {
             int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
@@ -79,8 +128,6 @@ internal sealed partial class ImageSharpBackend
             canvas.Fill(new GlyphRunBrush(color, placed, GlyphBatch), new RectanglePolygon(left, top, right - left, bottom - top));
             canvas.Restore();
         }
-
-        return true;
     }
 
     internal static PlacedGlyph[]? PlaceText(ImageSharpShapedRun run, double x, double baselineY,
@@ -96,7 +143,7 @@ internal sealed partial class ImageSharpBackend
     {
         if (Math.Abs(toDevice.M12) > GlyphFitX.ZeroTolerance * toDevice.M11
             || Math.Abs(toDevice.M21) > GlyphFitX.ZeroTolerance * toDevice.M11
-            || !(toDevice.M11 > 0) || toDevice.M11 != toDevice.M22)
+            || !(toDevice.M11 > 0) || toDevice.M11 != toDevice.M22 || ColorGlyphs.HasLayers(run))
         {
             return null;
         }
@@ -105,14 +152,6 @@ internal sealed partial class ImageSharpBackend
         if (glyphs.Length == 0)
         {
             return [];
-        }
-
-        foreach (var face in run.Faces)
-        {
-            if (cache.IsColored(face))
-            {
-                return null;
-            }
         }
 
         var scale = toDevice.M11;
@@ -165,13 +204,6 @@ internal sealed partial class ImageSharpBackend
                 placed[next++] = new PlacedGlyph(origins[i].X + mask.Left, origins[i].Y + mask.Top, mask);
             }
 
-            // Compositing partially covered pixels rounds each blend.
-            // For an RTL sequence use the same order as separate text
-            // boxes. Keep marks and mixed-direction runs in shaper order.
-            if (placed.Length > 1 && !run.VisualLatin && run.SourceIndices is { } indices && IsReversed(indices))
-            {
-                Array.Reverse(placed);
-            }
             return placed;
         }
         finally
@@ -180,19 +212,6 @@ internal sealed partial class ImageSharpBackend
             ArrayPool<GlyphMask>.Shared.Return(masks, clearArray: true);
             ArrayPool<(int X, int Y)>.Shared.Return(origins);
         }
-    }
-
-    private static bool IsReversed(ReadOnlySpan<int> indices)
-    {
-        for (var i = 1; i < indices.Length; i++)
-        {
-            if (indices[i - 1] <= indices[i])
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     // Offscreen glyph masks use the foreground's device grid. A layer can

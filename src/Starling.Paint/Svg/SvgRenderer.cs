@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
-using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
 using SixLabors.ImageSharp.Drawing.Processing;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using Starling.Css.Transforms;
+using Starling.Layout.Text;
 using Starling.Paint.Compositing;
 using Starling.Paint.DisplayList;
 
@@ -748,47 +748,22 @@ internal static partial class SvgRenderer
 
     private static readonly string[] FallbackFontFamilies = ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans", "Segoe UI"];
 
-    /// <summary>The first family of the declared list that the system has and
-    /// the font library can read, at <paramref name="size"/>, else a common fallback.</summary>
     private static Font ResolveFont(string? families, float size)
     {
-        if (size <= 0)
+        var names = FallbackFontFamilies;
+        if (!string.IsNullOrEmpty(families))
         {
-            size = 16f;
-        }
-
-        if (families is not null)
-        {
-            foreach (var name in families.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            var requested = families.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            for (var i = 0; i < requested.Length; i++)
             {
-                if (TryGetLoadableSystemFamily(name.Trim('\'', '"', ' '), out var family))
-                {
-                    return family.CreateFont(size, FontStyle.Regular);
-                }
+                requested[i] = requested[i].Trim('\'', '"', ' ');
             }
+
+            names = [.. requested, .. FallbackFontFamilies];
         }
 
-        foreach (var name in FallbackFontFamilies)
-        {
-            if (TryGetLoadableSystemFamily(name, out var family))
-            {
-                return family.CreateFont(size, FontStyle.Regular);
-            }
-        }
-
-        foreach (var family in SystemFonts.Families)
-        {
-            if (LoadableFontFaces.CanLoad(family, FontStyle.Regular))
-            {
-                return family.CreateFont(size, FontStyle.Regular);
-            }
-        }
-
-        return SystemFonts.Families.First().CreateFont(size, FontStyle.Regular);
+        return FontSelector.For(null).Resolve(FontSpec.Default with { Families = names }, size > 0 ? size : 16f);
     }
-
-    private static bool TryGetLoadableSystemFamily(string name, out FontFamily family)
-        => SystemFonts.TryGet(name, out family) && LoadableFontFaces.CanLoad(family, FontStyle.Regular);
 
     /// <summary>Draws a text's runs. Any failure leaves the text unpainted.</summary>
     private static void RenderText(DrawingCanvas canvas, SvgNode.Text text, SvgStyle style, Matrix3x2 transform, SvgRenderContext ctx)
@@ -810,8 +785,9 @@ internal static partial class SvgRenderer
                     continue;
                 }
 
-                canvas.Save(new DrawingOptions { Transform = To4x4(transform) });
-                canvas.DrawText(new TextBlock(run.Text, run.Options), run.Origin, -1, Brushes.Solid(runStyle.EffectiveFill() ?? Color.Black), null);
+                var paths = BloodFonts.Paths(run.Shaped, run.Origin);
+                canvas.Save(new DrawingOptions { Transform = To4x4(transform), IntersectionRule = IntersectionRule.NonZero });
+                canvas.Fill(Brushes.Solid(runStyle.EffectiveFill() ?? Color.Black), paths);
                 canvas.Restore();
             }
         }
@@ -830,7 +806,7 @@ internal static partial class SvgRenderer
             var glyphs = new List<IPath>();
             foreach (var run in TextRuns(text, viewport))
             {
-                glyphs.AddRange(SixLabors.ImageSharp.Drawing.Text.TextBuilder.GeneratePaths(run.Text, new TextOptions(run.Options) { Origin = run.Origin }));
+                glyphs.AddRange(BloodFonts.Paths(run.Shaped, run.Origin));
             }
 
             return glyphs.Count == 0 ? null : new ComplexPolygon(glyphs);
@@ -847,12 +823,16 @@ internal static partial class SvgRenderer
     {
         foreach (var run in TextRuns(text, viewport))
         {
-            var advance = TextMeasurer.MeasureAdvance(run.Text, new TextOptions(run.Options) { Origin = Vector2.Zero });
-            yield return (run.Owner, new RectangleF(run.Origin.X, run.Origin.Y, advance.Width, advance.Height));
+            var font = run.Shaped.Font;
+            var metrics = font.FontMetrics.HorizontalMetrics;
+            var scale = font.Size / font.FontMetrics.UnitsPerEm;
+            var ascent = metrics.Ascender * scale;
+            var descent = Math.Abs(metrics.Descender * scale);
+            yield return (run.Owner, new RectangleF(run.Origin.X, run.Origin.Y - ascent, (float)run.Shaped.Advance, ascent + descent));
         }
     }
 
-    private readonly record struct TextRun(string Text, SvgNode Owner, TextOptions Options, PointF Origin);
+    private readonly record struct TextRun(ImageSharpShapedRun Shaped, SvgNode Owner, Vector2 Origin);
 
     // A first cut of SVG text layout: x and y on the text and its tspans, dx
     // and dy on tspans, one line, XML white space collapsed.
@@ -904,12 +884,9 @@ internal static partial class SvgRenderer
             }
 
             var font = ResolveFont(owner.FontFamily, size);
-            var options = new TextOptions(font) { FontFallbackResolver = ImageSharpFontLookup.SystemFallback };
-
-            // SVG y is the baseline; ImageSharp lays out from the top, so lift by the ascent.
-            float ascent = font.FontMetrics.HorizontalMetrics.Ascender / (float)font.FontMetrics.UnitsPerEm * font.Size;
-            var run = new TextRun(data, owner, options, new PointF(penX, penY - ascent));
-            penX += TextMeasurer.MeasureAdvance(data, options).Width;
+            var shaped = ImageSharpTextMeasurer.ShapeRun(data, font, disableKerning: false, letterSpacing: 0);
+            var run = new TextRun(shaped, owner, new Vector2(penX, penY));
+            penX += (float)shaped.Advance;
             return run;
         }
     }

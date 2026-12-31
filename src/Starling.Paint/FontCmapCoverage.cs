@@ -1,23 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers.Binary;
-using System.Runtime.CompilerServices;
-using SixLabors.Fonts;
-using SixLabors.Fonts.Tables.AdvancedTypographic;
 
 namespace Starling.Paint;
 
 /// <summary>Rules out faces by their OpenType cmap ranges before fallback loads their outlines.</summary>
 internal static class FontCmapCoverage
 {
-    private static readonly Tag s_cmap = Tag.Parse("cmap");
-    private static readonly ConditionalWeakTable<FontMetrics, Cmap> s_tables = new();
-
-    private sealed record Cmap(ReadOnlyMemory<byte> Data);
-
-    public static bool MayContain(FontMetrics metrics, int codePoint)
+    public static bool MayContain(ReadOnlySpan<byte> cmap, int codePoint)
     {
-        var cmap = s_tables.GetValue(metrics, static face =>
-            new Cmap(face.TryGetTableData(s_cmap, out var data) ? data : default)).Data.Span;
         if (cmap.Length < 4)
         {
             return true;

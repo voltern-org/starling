@@ -9,10 +9,6 @@ namespace Starling.Paint;
 /// <summary>
 /// Converts a WOFF 2.0 file to the sfnt (TrueType or OpenType) font it
 /// encodes, per <see href="https://www.w3.org/TR/WOFF2/">WOFF File Format 2.0</see>.
-/// SixLabors.Fonts reads WOFF2 itself, but misreads a transformed <c>glyf</c>
-/// table in which a composite glyph references a composite glyph with a
-/// higher index. The registry gives the library the sfnt from this decoder
-/// instead.
 /// </summary>
 internal static class Woff2Decoder
 {
@@ -36,6 +32,60 @@ internal static class Woff2Decoder
 
     public static bool IsWoff2(ReadOnlySpan<byte> data) =>
         data.Length >= 4 && BinaryPrimitives.ReadUInt32BigEndian(data) == Signature;
+
+    // WOFF 1.0 §§3–5. FontData.IsFont checked the directory and input ranges.
+    public static byte[] DecodeWoff1(ReadOnlySpan<byte> data)
+    {
+        var count = BinaryPrimitives.ReadUInt16BigEndian(data[12..]);
+        var size = BinaryPrimitives.ReadUInt32BigEndian(data[16..]);
+        var offset = 12 + (16 * count);
+        if (size > MaxDecodedSize || size < offset)
+        {
+            throw new InvalidDataException("Invalid WOFF size.");
+        }
+
+        var tables = new Dictionary<uint, ReadOnlyMemory<byte>>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var entry = data[(44 + (20 * i))..];
+            var tag = BinaryPrimitives.ReadUInt32BigEndian(entry);
+            var start = BinaryPrimitives.ReadInt32BigEndian(entry[4..]);
+            var compressed = BinaryPrimitives.ReadInt32BigEndian(entry[8..]);
+            var length = BinaryPrimitives.ReadUInt32BigEndian(entry[12..]);
+            if (length > size - offset)
+            {
+                throw new InvalidDataException("WOFF table exceeds the font size.");
+            }
+
+            var input = data.Slice(start, compressed).ToArray();
+            if (compressed == length)
+            {
+                tables.Add(tag, input);
+            }
+            else
+            {
+                using var stream = new MemoryStream(input, writable: false);
+                using var zlib = new ZLibStream(stream, CompressionMode.Decompress);
+                var table = new byte[length];
+                zlib.ReadExactly(table);
+                if (zlib.ReadByte() != -1)
+                {
+                    throw new InvalidDataException("WOFF table exceeds its declared size.");
+                }
+
+                tables.Add(tag, table);
+            }
+
+            offset += ((int)length + 3) & ~3;
+        }
+
+        if (offset != size)
+        {
+            throw new InvalidDataException("WOFF size does not match the table directory.");
+        }
+
+        return WriteSfnt(BinaryPrimitives.ReadUInt32BigEndian(data[4..]), tables);
+    }
 
     /// <summary>
     /// Returns the sfnt bytes of <paramref name="woff2"/>.

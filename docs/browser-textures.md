@@ -46,7 +46,7 @@ dotnet pack src/Starling.Package -c Release -o feed
 dotnet pack src/Starling.Hosting.MonoGame -c Release -o feed
 ```
 
-Add `feed` as a local NuGet source. Map `Starling.*` to it. Keep nuget.org and the `SixLabors.Fonts` preview source from [nuget.config](../nuget.config). Reference the hosting package in your game. NuGet installs `Starling.Engine` as a dependency.
+Add `feed` as a local NuGet source. Map `Starling.*` to it. Keep nuget.org for other dependencies. Reference the hosting package in your game. NuGet installs `Starling.Engine` as a dependency. Check the [native font requirements](development.md#build-the-font-library) for your target.
 
 ## Update before drawing
 

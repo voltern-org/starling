@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using SixLabors.Fonts;
-using SixLabors.Fonts.Tables.AdvancedTypographic;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
 using SixLabors.ImageSharp.Drawing.Processing;
-using SixLabors.ImageSharp.Drawing.Text;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 
@@ -14,8 +12,7 @@ namespace Starling.Paint.Backend;
 
 /// <summary>
 /// The coverage of one glyph at one size and sub-pixel phase, drawn wherever that glyph lands at that phase.
-/// Its extent is known when it is made; its coverage is filled in once, by <see cref="GlyphMaskBatch"/>,
-/// before any canvas reads it.
+/// Blood fills the mask directly. <see cref="GlyphMaskBatch"/> fills outline fallbacks before use.
 /// </summary>
 /// <remarks>
 /// A mask is a pure function of its <see cref="GlyphRasterKey"/>. The outline is flattened at the glyph origin
@@ -60,10 +57,10 @@ internal sealed class GlyphMask
     public long Bytes => (Coverage.Length * sizeof(float)) + ((RowSpans.Length + Spans.Length) * sizeof(int)) + 64;
 
     /// <summary>Records the spans of nonzero coverage once <see cref="Coverage"/> is filled in.</summary>
-    public void Seal()
+    public void Seal(List<int> spans)
     {
         var rowSpans = new int[Height + 1];
-        var spans = new List<int>();
+        spans.Clear();
         for (var y = 0; y < Height; y++)
         {
             rowSpans[y] = spans.Count / 2;
@@ -156,13 +153,10 @@ internal sealed class GlyphRasterCache
 
     private const int MaxOutlines = 16384;
 
-    private static readonly Tag[] ColorTables = [Tag.Parse("COLR"), Tag.Parse("sbix"), Tag.Parse("CBDT"), Tag.Parse("SVG ")];
-
     private readonly long _budgetBytes;
     private readonly object _gate = new();
     private readonly Dictionary<GlyphRasterKey, Entry> _masks = [];
     private readonly Dictionary<GlyphOutlineKey, GlyphOutline> _outlines = [];
-    private readonly ConditionalWeakTable<Font, StrongBox<bool>> _colored = new();
     private long _bytes;
     private long _clock;
 
@@ -185,26 +179,7 @@ internal sealed class GlyphRasterCache
     }
 
     /// <summary>
-    /// Whether <paramref name="font"/> has color or bitmap glyph tables. Such glyphs can paint layers in their
-    /// own colors, which a coverage mask cannot hold.
-    /// </summary>
-    public bool IsColored(Font font)
-        => _colored.GetValue(font, static f =>
-        {
-            foreach (var table in ColorTables)
-            {
-                if (f.FontMetrics.TryGetTableData(table, out _))
-                {
-                    return new StrongBox<bool>(true);
-                }
-            }
-
-            return new StrongBox<bool>(false);
-        }).Value;
-
-    /// <summary>
-    /// Fills <paramref name="masks"/> with the mask of each key. A mask not held is added to
-    /// <paramref name="batch"/>, which fills in its coverage before a canvas reads it.
+    /// Fills <paramref name="masks"/> and queues unsupported glyphs in <paramref name="batch"/>.
     /// </summary>
     public void GetMasks(ReadOnlySpan<GlyphRasterKey> keys, Span<GlyphMask> masks, GlyphMaskBatch batch)
     {
@@ -220,8 +195,115 @@ internal sealed class GlyphRasterCache
                     continue;
                 }
 
+                var count = RenderMisses(keys[i..], masks[i..], batch, stamp);
+                if (count > 0)
+                {
+                    i += count - 1;
+                    continue;
+                }
+
                 masks[i] = batch.Add(keys[i], OutlineLocked(keys[i].Outline));
             }
+        }
+    }
+
+    private readonly List<int> _spanScratch = [];
+
+    private int RenderMisses(ReadOnlySpan<GlyphRasterKey> keys, Span<GlyphMask> masks, GlyphMaskBatch batch, long stamp)
+    {
+        var first = keys[0];
+        var size = first.Font.Size * first.Scale;
+        if (!(size > 0 && size <= 256) || first.Font.SyntheticBold || first.Font.SyntheticItalic)
+        {
+            return 0;
+        }
+
+        // Each slot changes from (glyph, phase X, phase Y, unused) to (left, top, width, height).
+        Span<int> slots = stackalloc int[64 * 4];
+        Span<int> indices = stackalloc int[64];
+        var count = 0;
+        var scanned = 0;
+        for (; scanned < keys.Length && count < indices.Length; scanned++)
+        {
+            ref readonly var key = ref keys[scanned];
+            if (!ReferenceEquals(first.Font, key.Font) || first.Scale != key.Scale)
+            {
+                break;
+            }
+
+            if (scanned != 0 && _masks.TryGetValue(key, out var entry))
+            {
+                entry.LastUse = stamp;
+                masks[scanned] = entry.Mask;
+                continue;
+            }
+
+            indices[count] = scanned;
+            slots[count * 4] = key.GlyphId;
+            slots[count * 4 + 1] = key.PhaseX;
+            slots[count * 4 + 2] = key.PhaseY;
+            count++;
+        }
+
+        var buffer = ArrayPool<byte>.Shared.Rent(65536);
+        try
+        {
+            var done = BloodFonts.Raster(first.Font, size, slots[..(count * 4)], buffer);
+            if (done <= 0 || done > count)
+            {
+                return 0;
+            }
+
+            var offset = 0;
+            for (var i = 0; i < done; i++)
+            {
+                var index = indices[i];
+                var key = keys[index];
+                var slot = slots[(i * 4)..];
+                if (slot[3] == 0)
+                {
+                    masks[index] = batch.Add(key, OutlineLocked(key.Outline));
+                    continue;
+                }
+
+                var pixels = buffer.AsSpan(offset, checked(slot[2] * slot[3]));
+                offset += pixels.Length;
+                // A repeated glyph can share a mask made earlier in this batch.
+                if (_masks.TryGetValue(key, out var cached))
+                {
+                    masks[index] = cached.Mask;
+                    continue;
+                }
+
+                var mask = new GlyphMask(slot[0], slot[1], slot[2], slot[3]);
+                for (var j = 0; j < pixels.Length; j++)
+                {
+                    mask.Coverage[j] = pixels[j] / 255f;
+                }
+
+                mask.Seal(_spanScratch);
+                masks[index] = mask;
+                Store(key, mask, stamp);
+            }
+
+            if (_bytes > _budgetBytes)
+            {
+                EvictLocked();
+            }
+
+            return done == count ? scanned : indices[done];
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private void Store(GlyphRasterKey key, GlyphMask mask, long stamp)
+    {
+        if (mask.Bytes <= _budgetBytes && _masks.TryAdd(key, new Entry(mask) { LastUse = stamp }))
+        {
+            _bytes += mask.Bytes;
         }
     }
 
@@ -233,10 +315,7 @@ internal sealed class GlyphRasterCache
             var stamp = ++_clock;
             foreach (var (key, mask) in masks)
             {
-                if (mask.Bytes <= _budgetBytes && _masks.TryAdd(key, new Entry(mask) { LastUse = stamp }))
-                {
-                    _bytes += mask.Bytes;
-                }
+                Store(key, mask, stamp);
             }
 
             if (_bytes > _budgetBytes)
@@ -265,8 +344,7 @@ internal sealed class GlyphRasterCache
 
     private static GlyphOutline BuildOutline(GlyphOutlineKey key)
     {
-        var options = new GlyphOptions { Font = key.Font, TextBaseline = TextBaseline.Alphabetic };
-        var paths = TextBuilder.GeneratePaths([key.GlyphId], [Vector2.Zero], options);
+        var paths = BloodFonts.Paths(key.Font, key.GlyphId, Vector2.Zero);
         var contours = new List<PointF[]>();
         var scale = Matrix4x4.CreateScale(key.Scale);
         float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
@@ -404,9 +482,10 @@ internal sealed class GlyphMaskBatch(GlyphRasterCache cache)
                 }));
             }
 
+            var spans = new List<int>();
             foreach (var (_, mask) in masks)
             {
-                mask.Seal();
+                mask.Seal(spans);
             }
 
             cache.Add(masks);
