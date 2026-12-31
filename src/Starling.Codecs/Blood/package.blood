@@ -88,7 +88,6 @@ Package {
             "starling_html_close_watcher",
             "starling_html_autocomplete",
             "starling_html_control_advance",
-            "starling_html_command",
             "starling_html_form_action",
             "starling_table_rows_f64",
             "starling_table_tracks_i32",

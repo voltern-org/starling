@@ -29,28 +29,6 @@ internal static partial class BloodNative
         }
     }
 
-    [LibraryImport(Library, EntryPoint = "starling_html_command")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
-    private static partial int HtmlCommand(ReadOnlySpan<ushort> value, nuint length, int target);
-
-    internal static int? HtmlCommand(ReadOnlySpan<char> value, int target)
-    {
-        if (!s_available || value.IsEmpty)
-        {
-            return null;
-        }
-
-        try
-        {
-            var result = HtmlCommand(MemoryMarshal.Cast<char, ushort>(value), (nuint)value.Length, target);
-            return result != 0 ? result : null;
-        }
-        catch (Exception ex) when (LoadFailure(ex))
-        {
-            return null;
-        }
-    }
-
     [LibraryImport(Library, EntryPoint = "starling_html_control_advance")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     private static partial int HtmlControlAdvance(Span<double> metrics, nuint length, int columns);
