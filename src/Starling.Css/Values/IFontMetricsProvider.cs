@@ -39,6 +39,16 @@ public interface IDeferredFontMetricsProvider : IFontMetricsProvider
     Lazy<FontMetrics> ResolveDeferred(string fontFamily, double fontSizePx, FontSelection selection, double? opticalSizePx);
 }
 
+/// <summary>Measures the first available face from the CSS family list.
+/// Providers that accept one family continue to receive the first name.</summary>
+public interface IFontStackMetricsProvider : IDeferredFontMetricsProvider
+{
+    /// <summary>Use the supplied font-family and font-variation-settings values.
+    /// Automatic optical sizing applies only in the absence of an explicit axis.</summary>
+    Lazy<FontMetrics> ResolveDeferred(CssValue fontFamily, double fontSizePx, FontSelection selection,
+        bool opticalSizing, CssValue variationSettings);
+}
+
 /// <summary>
 /// Default <see cref="IFontMetricsProvider"/>. Derives metrics from the font
 /// size using stable empirical ratios:

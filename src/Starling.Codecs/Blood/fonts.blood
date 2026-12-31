@@ -14,6 +14,26 @@ fn ot_pair(first: str, second: str) -> i64 {
     ot_tag(first) + ot_tag(second) * 4294967296i64
 }
 
+// CSS Fonts 4 §6.9.2. The declaration can contain any nonnegative
+// index. Only application to a font limits numbered OpenType features.
+@export("starling_css_font_alternate")
+pub fn css_font_alternate(group: i32, index: i32) -> i32 {
+    if index < 0 {
+        return -1
+    }
+    if group == 1 { return ot_tag("swsh").to_i32() }
+    if group == 2 { return ot_tag("salt").to_i32() }
+    if group == 3 { return ot_tag("ornm").to_i32() }
+    if group == 4 { return ot_tag("nalt").to_i32() }
+    if index == 0 || index > 99 || (group == 6 && index > 20) {
+        return -1
+    }
+    let digits = (index / 10) * 256 + index % 10
+    if group == 5 { return ot_tag("cv00").to_i32() + digits }
+    if group == 6 { return ot_tag("ss00").to_i32() + digits }
+    -1
+}
+
 // CSS Fonts 4 §7. An OpenType tag uses exactly four printable ASCII
 // bytes. A shorter language-system name is padded with trailing spaces.
 @export("starling_css_opentype_tag")
@@ -199,6 +219,28 @@ pub fn css_font_adjust(mut values: [f64], mode: i32) -> i32 {
         }
         values[0] = ratio
         values[1] = scale
+        return 1
+    }
+    // CSS Fonts 5 §4.5. Only the supplied overrides replace the font's
+    // ascent, descent and line gap. Use the adjusted glyph size.
+    if mode == 3 && values.len() == 7 {
+        for i in 1u64..4u64 {
+            let ratio = values[i + 3]
+            let metric = ratio * values[0]
+            if ratio >= 0.0 && std.f64.is_finite(metric) {
+                values[i] = metric
+            }
+        }
+        return 1
+    }
+    // CSS Values 4 §5. Variation coordinates have a finite signed range.
+    if mode == 4 && values.len() == 2 {
+        let limit = values[1]
+        if !std.f64.is_finite(limit) || limit <= 0.0 {
+            return 0
+        }
+        let input = values[0]
+        values[0] = if std.f64.is_nan(input) { 0.0 } else { std.f64.min(limit, std.f64.max(-limit, input)) }
         return 1
     }
     if values.len() != 1 || (mode != 1 && mode != 2) {

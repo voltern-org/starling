@@ -42,12 +42,7 @@ public static partial class CalcEvaluator
         var input = args[0].Type;
         for (int i = 1; i < args.Length; i++)
         {
-            var next = args[i].Type;
-            if (input != next)
-            {
-                input = IsLengthPercentage(input) && IsLengthPercentage(next)
-                    ? NumericType.LengthPercentage : NumericType.Unknown;
-            }
+            input = ConsistentType(input, args[i].Type);
         }
 
         // atan2() and hypot() accept dimensions, provided they can be
@@ -67,6 +62,12 @@ public static partial class CalcEvaluator
         }
 
         return CanFold(args) ? FoldMath(op, args) : new CalcFunction(name, args, resultType);
+    }
+
+    private static NumericType ConsistentType(NumericType a, NumericType b)
+    {
+        return a == b ? a : IsLengthPercentage(a) && IsLengthPercentage(b)
+            ? NumericType.LengthPercentage : NumericType.Unknown;
 
         static bool IsLengthPercentage(NumericType t) => t is NumericType.Length or NumericType.Percentage or NumericType.LengthPercentage;
     }
@@ -110,28 +111,31 @@ public static partial class CalcEvaluator
             return new CalcAngle(value * (180.0 / Math.PI), CssAngleUnit.Degrees);
         }
 
-        return op == MathFunction.Hypot ? args[0] switch
-        {
-            CalcAngle => new CalcAngle(value, CssAngleUnit.Degrees),
-            CalcTime => new CalcTime(value, CssTimeUnit.Seconds),
-            CalcFrequency => new CalcFrequency(value, CssFrequencyUnit.Hertz),
-            CalcResolution => new CalcResolution(value, CssResolutionUnit.Dppx),
-            CalcLength => new CalcLength(value, CssLengthUnit.Px),
-            CalcPercentage => new CalcPercentage(value),
-            _ => new CalcNumber(value),
-        } : new CalcNumber(value);
+        return op == MathFunction.Hypot ? CanonicalLiteral(value, args[0].Type) : new CalcNumber(value);
     }
+
+    internal static CalcNode CanonicalLiteral(double value, NumericType type) => type switch
+    {
+        NumericType.Angle => new CalcAngle(value, CssAngleUnit.Degrees),
+        NumericType.Time => new CalcTime(value, CssTimeUnit.Seconds),
+        NumericType.Frequency => new CalcFrequency(value, CssFrequencyUnit.Hertz),
+        NumericType.Resolution => new CalcResolution(value, CssResolutionUnit.Dppx),
+        NumericType.Length or NumericType.LengthPercentage => new CalcLength(value, CssLengthUnit.Px),
+        NumericType.Percentage => new CalcPercentage(value),
+        _ => new CalcNumber(value),
+    };
 
     private static double EvaluateMath(MathFunction op, ReadOnlySpan<double> values)
     {
         var x = values[0];
+        // IEEE pow(NaN, 0) and hypot(infinity, NaN) make exceptions
+        // to NaN propagation. CSS Values §10.9.2 does not.
+        if (values.Contains(double.NaN))
+        {
+            return double.NaN;
+        }
         if (op == MathFunction.Hypot)
         {
-            // CSS propagates NaN even when hypot() also contains infinity.
-            if (values.Contains(double.NaN))
-            {
-                return double.NaN;
-            }
             var length = Math.Abs(x);
             for (var i = 1; i < values.Length; i++)
             {
@@ -151,9 +155,80 @@ public static partial class CalcEvaluator
             MathFunction.Atan2 => Math.Atan2(x, values[1]),
             MathFunction.Sqrt => Math.Sqrt(x),
             MathFunction.Exp => Math.Exp(x),
+            MathFunction.Log when values.Length == 2 && values[1] is <= 0 or 1 => double.NaN,
+            MathFunction.Log when x == 1 => 0,
             MathFunction.Log => values.Length == 1 ? Math.Log(x) : Math.Log(x) / Math.Log(values[1]),
+            MathFunction.Pow when Math.Abs(x) == 1 && double.IsInfinity(values[1]) => double.NaN,
             MathFunction.Pow => Math.Pow(x, values[1]),
             _ => throw new ArgumentOutOfRangeException(nameof(op)),
         };
+    }
+
+    internal static double Round(double value, double interval, ReadOnlySpan<char> strategy)
+    {
+        if (interval == 0 || double.IsNaN(value) || double.IsNaN(interval))
+        {
+            return double.NaN;
+        }
+        if (double.IsInfinity(value))
+        {
+            return double.IsInfinity(interval) ? double.NaN : value;
+        }
+        if (double.IsInfinity(interval))
+        {
+            return strategy switch
+            {
+                "up" when value > 0 => double.PositiveInfinity,
+                "down" when value < 0 => double.NegativeInfinity,
+                _ => Math.CopySign(0, value),
+            };
+        }
+
+#if STARLING_BLOOD_ENGINE
+        var operation = strategy switch { "up" => 17, "down" => 18, "to-zero" => 19, _ => 16 };
+        if (Starling.Codecs.BloodNative.CssMath(operation, [value, interval]) is { } native)
+        {
+            return native;
+        }
+#endif
+        var step = Math.Abs(interval);
+        var q = value / step;
+        var rounded = strategy switch
+        {
+            "up" => Math.Ceiling(q),
+            "down" => Math.Floor(q),
+            "to-zero" => Math.Truncate(q),
+            // CSS Values §10.3 breaks ties towards positive infinity.
+            _ => q - Math.Floor(q) < 0.5 ? Math.Floor(q) : Math.Ceiling(q),
+        };
+        return rounded == 0 ? Math.CopySign(0, value) : rounded * step;
+    }
+
+    internal static double Remainder(double value, double interval, bool mod)
+    {
+        if (interval == 0 || double.IsInfinity(value) || double.IsNaN(value) || double.IsNaN(interval))
+        {
+            return double.NaN;
+        }
+        if (double.IsInfinity(interval))
+        {
+            return mod && double.IsNegative(value) != double.IsNegative(interval) ? double.NaN : value;
+        }
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.CssMath(mod ? 14 : 15, [value, interval]) is { } native)
+        {
+            return native;
+        }
+#endif
+        var remainder = value % interval;
+        if (!mod)
+        {
+            return remainder;
+        }
+        if (remainder == 0)
+        {
+            return Math.CopySign(0, interval);
+        }
+        return double.IsNegative(remainder) == double.IsNegative(interval) ? remainder : remainder + interval;
     }
 }

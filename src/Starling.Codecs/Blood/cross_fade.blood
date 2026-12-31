@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Images 4 §2.6. Normalize image weights or compute natural dimensions.
+// The caller can fall back to its original input on any validation failure.
+@export("starling_cross_fade_inputs_f64")
+pub fn cross_fade_inputs(mut values: [f64], operation: i32) -> i32 {
+    if values.len() == 0 {
+        return 0
+    }
+    let index = 0u64
+    let total = 0.0f64
+    if operation == 0 {
+        // Each omitted percentage takes an equal share of the remainder.
+        // Without omissions the remainder is transparent black.
+        let omitted = 0.0f64
+        while index < values.len() {
+            let weight = values[index]
+            if std.f64.is_nan(weight) {
+                omitted += 1.0
+            } else if weight < 0.0 || weight > 1.0 {
+                return 0
+            } else {
+                total += weight
+            }
+            index += 1
+        }
+        let implied = if omitted > 0.0 && total < 1.0 { (1.0 - total) / omitted } else { 0.0 }
+        let divisor = std.f64.max(total, 1.0)
+        index = 0
+        while index < values.len() {
+            let weight = values[index]
+            values[index] = if std.f64.is_nan(weight) { implied } else { weight / divisor }
+            index += 1
+        }
+        return 1
+    }
+    if operation != 1 || values.len() % 3 != 0 {
+        return 0
+    }
+
+    // Triples give the weight and negotiated width and height. Colors and
+    // images without natural dimensions have two missing dimensions.
+    let width = 0.0f64
+    let height = 0.0f64
+    while index < values.len() {
+        let weight = values[index]
+        let w = values[index + 1]
+        let h = values[index + 2]
+        if !std.f64.is_finite(weight) || weight < 0.0 || weight > 1.0 {
+            return 0
+        }
+        if !std.f64.is_nan(w) || !std.f64.is_nan(h) {
+            if !std.f64.is_finite(w) || !std.f64.is_finite(h) || w < 0.0 || h < 0.0 {
+                return 0
+            }
+            total += weight
+            width += weight * w
+            height += weight * h
+        }
+        index += 3
+    }
+    values[0] = if total > 0.0 { width / total } else { std.f64.NAN }
+    values[1] = if total > 0.0 { height / total } else { std.f64.NAN }
+    return 1
+}
+
+// Accumulate one straight RGBA row in premultiplied sRGB. Keep the byte
+// scale until all layers have contributed to avoid intermediate rounding.
+@export("starling_cross_fade_f64")
+pub fn cross_fade(mut sum: [f64], pixels: [u8], weight: f64) -> i32 {
+    if sum.len() == 0 || sum.len() != pixels.len() || pixels.len() % 4 != 0
+        || !std.f64.is_finite(weight) || weight < 0.0 || weight > 1.0 {
+        return 0
+    }
+    let index = 0u64
+    while index < pixels.len() {
+        let alpha = weight * pixels[index + 3].to_f64()
+        sum[index] += alpha * pixels[index].to_f64()
+        sum[index + 1] += alpha * pixels[index + 1].to_f64()
+        sum[index + 2] += alpha * pixels[index + 2].to_f64()
+        sum[index + 3] += alpha
+        index += 4
+    }
+    return 1
+}

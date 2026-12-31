@@ -957,7 +957,14 @@ internal sealed partial class ImageSharpBackend : IDisposable
                 canvas.Draw(Pens.Solid(ToColor(stroke.Color), (float)stroke.Width), ToRectPath(stroke.Bounds));
                 break;
             case StrokeRoundedRect rounded when rounded.Bounds.Width > 0 && rounded.Bounds.Height > 0 && rounded.Width > 0:
-                canvas.Draw(Pens.Solid(ToColor(rounded.Color), (float)rounded.Width), BuildRoundedRectPath(rounded.Bounds, rounded.Radii));
+                // Square CSS corners stay square even on a thick outline.
+                var pen = rounded.Radii.IsZero
+                    ? new SolidPen(new PenOptions(ToColor(rounded.Color), (float)rounded.Width)
+                    {
+                        StrokeOptions = new StrokeOptions { LineJoin = LineJoin.Miter },
+                    })
+                    : Pens.Solid(ToColor(rounded.Color), (float)rounded.Width);
+                canvas.Draw(pen, BuildRoundedRectPath(rounded.Bounds, rounded.Radii));
                 break;
             case StrokeSegments segments when segments.Width > 0 && segments.Color.A != 0:
                 // Keep both segments in one figure so the pen generates one join.
@@ -1254,8 +1261,8 @@ internal sealed partial class ImageSharpBackend : IDisposable
             return;
         }
 
-        var size = (float)d.FontSize;
-        var font = fonts.Resolve(d.Font, size);
+        var font = fonts.Resolve(d.Font, (float)d.FontSize);
+        var size = font.Size;
         var fm = font.FontMetrics;
         var unitsScale = fm.UnitsPerEm > 0 ? size / (float)fm.UnitsPerEm : size / 1000f;
 
@@ -1394,10 +1401,10 @@ internal sealed partial class ImageSharpBackend : IDisposable
         // shadow offset. The buffer is sized in CSS px (1:1) with padding for
         // the blur spread; the canvas transform handles device scaling when the
         // blurred bitmap is blitted back.
-        var em = font.FontMetrics.UnitsPerEm > 0 ? size / (float)font.FontMetrics.UnitsPerEm : size / 1000f;
+        var em = font.FontMetrics.UnitsPerEm > 0 ? font.Size / font.FontMetrics.UnitsPerEm : font.Size / 1000f;
         var ascent = Math.Abs(font.FontMetrics.HorizontalMetrics.Ascender) * em;
         var descent = Math.Abs(font.FontMetrics.HorizontalMetrics.Descender) * em;
-        var advance = TextMeasurer.MeasureAdvance(s.Text, ImageSharpFontLookup.BaselineTextOptions(font, s.Font.DisableKerning));
+        var advance = TextMeasurer.MeasureAdvance(s.Text, ImageSharpFontLookup.BaselineTextOptions(font, s.Font.DisableKerning, text: s.Text));
         var pad = MathF.Ceiling((float)s.Blur * 3) + 2;
         var layerWidth = Math.Ceiling(advance.Width) + 2d * pad;
         var layerHeight = Math.Ceiling(ascent + descent) + 2d * pad;

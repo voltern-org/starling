@@ -408,8 +408,9 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 }
 
                 var inlineStyle = element.GetAttribute("style");
-                if (string.IsNullOrWhiteSpace(inlineStyle)
-                    || !inlineStyle.Contains("url(", StringComparison.OrdinalIgnoreCase))
+                // src() and string image-set() candidates can carry a URL
+                // without a literal url() token. CSS escapes can spell any name.
+                if (inlineStyle is null || !inlineStyle.Contains('('))
                 {
                     continue;
                 }
@@ -506,7 +507,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     {
         // Prefetch url() images referenced by background-image, mask-image (and
         // the -webkit-mask-* aliases / mask shorthand), border-image,
-        // list-style-image, and custom properties.
+        // list-style-image, generated content, and custom properties.
         // Custom properties are included because a mask-image: var(--x) reads its
         // url() from the --x declaration, not from the mask-image declaration
         // itself, so the raw url() only appears on the custom property.
@@ -515,6 +516,16 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             return;
         }
 
+        // A malformed candidate invalidates its entire declaration. Do not
+        // request a different candidate from a list that cannot win the cascade.
+        if (!decl.Name.StartsWith("--", StringComparison.Ordinal)
+            && (decl.Name.Equals("content", StringComparison.OrdinalIgnoreCase)
+                || decl.Value.Any(static value => value is Starling.Css.Parser.CssFunction function
+                    && function.Name.EndsWith("image-set", StringComparison.OrdinalIgnoreCase)))
+            && !Starling.Css.Properties.PropertyRegistry.Parse(decl).Any())
+        {
+            return;
+        }
         var parsed = Starling.Css.Values.CssValueParser.Parse(decl.Value);
         if (parsed is Starling.Css.Values.CssValueList list)
         {
@@ -535,17 +546,52 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         {
             urls.TryAdd(url.Value, baseUrl);
         }
+        else if (value is Starling.Css.Values.CssFunctionValue { Name: "cross-fade" } fade)
+        {
+            // Read each source even when a sibling still needs var()
+            // substitution before it can be parsed as an image or color.
+            foreach (var argument in fade.Arguments)
+            {
+                if (argument is Starling.Css.Values.CssValueList parts)
+                {
+                    foreach (var part in parts.Values)
+                    {
+                        CollectImage(part, urls, baseUrl, deviceScale);
+                    }
+                }
+                else
+                {
+                    CollectImage(argument, urls, baseUrl, deviceScale);
+                }
+            }
+        }
         else if (value is Starling.Css.Values.CssFunctionValue { Name: "image-set" or "-webkit-image-set" })
         {
             // Only the option that paint selects needs fetching.
             foreach (var image in Starling.Css.Values.CssBackground.ParseImages(value))
             {
-                if (image is Starling.Css.Values.BackgroundImage.ImageSet set
-                    && SelectImageSetOption(set.Options, deviceScale) is Starling.Css.Values.BackgroundImage.Url chosen)
-                {
-                    urls.TryAdd(chosen.Value, baseUrl);
-                }
+                CollectSelectedImage(image, urls, baseUrl, deviceScale);
             }
+        }
+    }
+
+    private static void CollectSelectedImage(Starling.Css.Values.BackgroundImage image,
+        Dictionary<string, StarlingUrl?> urls, StarlingUrl? baseUrl, double deviceScale)
+    {
+        switch (image)
+        {
+            case Starling.Css.Values.BackgroundImage.Url url:
+                urls.TryAdd(url.Value, baseUrl);
+                break;
+            case Starling.Css.Values.BackgroundImage.ImageSet set when SelectImageSetOption(set.Options, deviceScale) is { } chosen:
+                CollectSelectedImage(chosen, urls, baseUrl, deviceScale);
+                break;
+            case Starling.Css.Values.BackgroundImage.CrossFade fade:
+                foreach (var part in fade.Parts)
+                {
+                    CollectSelectedImage(part.Image, urls, baseUrl, deviceScale);
+                }
+                break;
         }
     }
 
@@ -554,6 +600,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             || name.Contains("mask", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("border-image", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("list-style", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("content", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("--", StringComparison.Ordinal);
 
     private static string RequestKey(StarlingUrl url, ImageCorsMode cors) => cors == ImageCorsMode.NoCors ? url.ToString() : $"{cors}|{url}";

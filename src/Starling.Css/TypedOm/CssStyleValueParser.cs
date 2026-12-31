@@ -88,7 +88,7 @@ internal static class CssStyleValueParser
                 case CssTokenValue { Token: { Type: CssTokenType.Ident } token }:
                     // CSS Typed OM 1 § 5.1: a color keyword other than currentcolor is a color, not a keyword.
                     bool color = ColorProperties.Contains(property) && !token.Value.Equals("currentcolor", StringComparison.OrdinalIgnoreCase)
-                        && !IsCssWideKeyword(token.Value);
+                        && !Properties.PropertyRegistry.IsCssWideKeyword(token.Value);
                     return color ? new CssPropertyStyleValue(property, text) : new CssKeywordValue(token.Value);
                 case CssTokenValue or CssFunction when Numeric(items[0]) is { } numeric:
                     return numeric;
@@ -101,9 +101,6 @@ internal static class CssStyleValueParser
 
         return new CssPropertyStyleValue(property, text);
     }
-
-    private static bool IsCssWideKeyword(string keyword) =>
-        keyword.ToLowerInvariant() is "initial" or "inherit" or "unset" or "revert" or "revert-layer";
 
     private static bool IsImageFunction(string name) =>
         name.ToLowerInvariant() is "url" or "image" or "image-set" or "-webkit-image-set" or "cross-fade" or "element"

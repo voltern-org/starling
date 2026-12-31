@@ -30,11 +30,18 @@ public static class CssValueSerializer
         ArgumentNullException.ThrowIfNull(property);
         ArgumentNullException.ThrowIfNull(value);
         var canonical = Canonicalize(value);
+        if (canonical is not null && property is "background-image" or "border-image-source" or "list-style-image" or "mask-image"
+            && canonical.StartsWith("image(", StringComparison.OrdinalIgnoreCase)
+            && canonical.EndsWith(')') && SpecifiedColor(canonical[6..^1]) is { } imageColor)
+        {
+            return $"image({imageColor})";
+        }
         if (canonical is not null && property is "transition-timing-function" or "animation-timing-function")
         {
             return Animations.TimingFunction.SpecifiedText(canonical);
         }
-        if (canonical == "0" && property is "x" or "y" or "cx" or "cy" or "r" or "rx" or "ry" or "fit-tolerance")
+        if (canonical == "0" && property is "x" or "y" or "cx" or "cy" or "r" or "rx" or "ry" or "fit-tolerance"
+            or "letter-spacing" or "word-spacing")
         {
             return "0px";
         }
@@ -101,8 +108,16 @@ public static class CssValueSerializer
             single = components[i];
         }
 
+        return SpecifiedColor(single);
+    }
+
+    internal static string? SpecifiedColor(Parser.CssComponentValue? single)
+    {
         switch (single)
         {
+            case Parser.CssFunction function when function.Name.Equals("color-mix", StringComparison.OrdinalIgnoreCase)
+                && Values.ColorParser.TryParseMix(function.Values, out var mix):
+                return ColorMixSerializer.Serialize(mix);
             case Parser.CssTokenValue { Token: { Type: CssTokenType.Hash, Value: var hex } }
                 when Values.ColorParser.TryParseHex(hex, out var hexColor):
                 return hexColor.ToString();

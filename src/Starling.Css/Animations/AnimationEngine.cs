@@ -350,13 +350,13 @@ public sealed class AnimationEngine
         _pendingEvents.Clear();
     }
 
-    // [Spec] CSS Animations 2 §4.2: an animation that goes idle from any other phase fires
+    // [Spec] CSS Animations 2 §4.2: going idle from the before or active phase fires
     // animationcancel, with the active time it reached, at the time it is canceled. A later
     // play() starts it over, so its start, iterations and end fire again.
     private void QueueCancel(Entry entry)
     {
         var animation = entry.Animation;
-        if (animation.HasKeyframes && animation.Effect is { } effect && animation.CurrentTime is { } local
+        if (!entry.EndFired && animation.HasKeyframes && animation.Effect is { } effect && animation.CurrentTime is { } local
             && effect.Timing.Iterations > 0)
         {
             var timing = effect.Timing;

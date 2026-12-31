@@ -13,22 +13,50 @@ public static class CssCalcResolver
     /// <see cref="CssResolutionContext.HasPercentageBasis"/> is false,
     /// percentages are preserved symbolically.</summary>
     public static CssValue Resolve(CssValue value, CssResolutionContext ctx)
-        => value switch
+        => Computed(value switch
         {
             CssCalc calc => ResolveCalc(calc, ctx),
+            CssColorMix mix => mix.Compute(ctx),
             CssCalcSize size => new CssCalcSize(Resolve(size.Basis, ctx), Resolve(size.Calculation, ctx)),
             CssLength { Unit: CssLengthUnit.Px } len => len,
             CssLength len => new CssLength(ToPx(len.Value, len.Unit, ctx), CssLengthUnit.Px),
+            CssTime { Unit: CssTimeUnit.Milliseconds } time => new CssTime(time.InSeconds, CssTimeUnit.Seconds),
             CssPercentage pct => ctx.HasPercentageBasis
                 ? new CssLength(pct.Value / 100.0 * ctx.PercentageBasisPx, CssLengthUnit.Px)
                 : pct,
             CssValueList list => ResolveEach(list, list.Values, ctx),
+            CssFunctionValue { Name: "light-dark", Arguments: [var light, var dark] } => Resolve(ctx.DarkColorScheme ? dark : light, ctx),
+            CssFunctionValue { Name: "cross-fade" } fade => CssBackground.ComputeCrossFade(
+                (CssFunctionValue)ResolveEach(fade, fade.Arguments, ctx)),
             CssFunctionValue fn => ResolveEach(fn, fn.Arguments, ctx),
             CssPathShape path => CssPathData.Absolute(path),
             CssClipPath clip => ResolveClipPath(clip, ctx),
             CssShapeOutside shape => ResolveShapeOutside(shape, ctx),
             _ => value,
-        };
+        });
+
+    // CSS Values §10.9.2. Only a top-level calculation loses IEEE
+    // sentinels. Keep them inside ResolveNode so, for example, dividing
+    // by a negative zero can still produce negative infinity.
+    private static CssValue Computed(CssValue value) => value switch
+    {
+        CssNumber n when Special(n.Value) => new CssNumber(Finite(n.Value)),
+        CssLength l when Special(l.Value) => new CssLength(Finite(l.Value), CssLengthUnit.Px),
+        CssPercentage p when Special(p.Value) => new CssPercentage(Finite(p.Value) * 100),
+        CssTime t when Special(t.Value) => new CssTime(Finite(t.Value), CssTimeUnit.Seconds),
+        CssAngle a when Special(a.Value) => new CssAngle(0, CssAngleUnit.Degrees),
+        CssFrequency f when Special(f.Value) => new CssFrequency(Finite(f.Value), CssFrequencyUnit.Hertz),
+        CssResolution r when Special(r.InDppx) => new CssResolution(Math.Max(0, Finite(r.InDppx)), CssResolutionUnit.Dppx),
+        CssResolution r when r.Unit != CssResolutionUnit.Dppx || r.Value < 0
+            => new CssResolution(Math.Max(0, r.InDppx), CssResolutionUnit.Dppx),
+        _ => value,
+    };
+
+    private static bool Special(double value) => !double.IsFinite(value) || value == 0 && double.IsNegative(value);
+
+    // Use the last consecutive integer representable by the float-based
+    // renderer for infinity. Leave all authored finite magnitudes alone.
+    private static double Finite(double value) => double.IsInfinity(value) ? Math.CopySign(1 << 24, value) : 0;
 
     // Separate from Resolve so the lambda's closure is allocated only for clip paths.
     private static CssClipPath ResolveClipPath(CssClipPath clip, CssResolutionContext ctx)
@@ -225,6 +253,7 @@ public static class CssCalcResolver
             CalcResolution r => new CalcResolution(r.InDppx(), CssResolutionUnit.Dppx),
             CalcNegate n => Negate(ResolveNode(n.Operand, ctx)),
             CalcBinary b => Combine(b.Op, ResolveNode(b.Left, ctx), ResolveNode(b.Right, ctx), b.ResultType),
+            CalcFunction { Name: "calc-mix" } mix => CalcEvaluator.ResolveMix(mix, ctx),
             CalcFunction f => ResolveFunction(f, ctx),
             _ => node,
         };
@@ -253,6 +282,11 @@ public static class CssCalcResolver
                 percentage = resolved is CalcPercentage;
             }
 
+            if (IsLiteralOrFolded(resolved) && double.IsNaN(GetValue(resolved)))
+            {
+                return CalcEvaluator.CanonicalLiteral(double.NaN, f.Type);
+            }
+
             // Percentages without a basis can only be compared with percentages.
             canFold &= IsLiteralOrFolded(resolved) && (resolved is CalcPercentage) == percentage;
         }
@@ -269,8 +303,8 @@ public static class CssCalcResolver
         {
             "min" or "max" => Literal(Extreme(args, name == "min"), PreferredUnit(args), args[0].Type),
             "clamp" => Literal(Math.Max(GetValue(args[0]), Math.Min(GetValue(args[1]), GetValue(args[2]))), PreferredUnit(args), args[1].Type),
-            "mod" => DoMod(GetValue(args[0]), GetValue(args[1]), PreferredUnit(args), args[0].Type, true),
-            "rem" => DoMod(GetValue(args[0]), GetValue(args[1]), PreferredUnit(args), args[0].Type, false),
+            "mod" or "rem" => Literal(CalcEvaluator.Remainder(GetValue(args[0]), GetValue(args[1]), name == "mod"),
+                PreferredUnit(args), args[0].Type),
             "abs" => Literal(Math.Abs(GetValue(args[0])), PreferredUnit(args), args[0].Type),
             "sign" => Literal(CalcEvaluator.Sign(GetValue(args[0])), default, NumericType.Number),
             "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2"
@@ -292,25 +326,10 @@ public static class CssCalcResolver
         for (int i = 1; i < args.Count; i++)
         {
             double next = GetValue(args[i]);
-            int order = next.CompareTo(result);
-            if (minimum ? order < 0 : order > 0)
-            {
-                result = next;
-            }
+            result = minimum ? Math.Min(result, next) : Math.Max(result, next);
         }
 
         return result;
-    }
-
-    private static CalcNode DoMod(double a, double b, UnitKind unit, NumericType type, bool isMod)
-    {
-        if (b == 0)
-        {
-            return Literal(double.NaN, unit, type);
-        }
-
-        var v = isMod ? a - Math.Floor(a / b) * b : a - Math.Truncate(a / b) * b;
-        return Literal(v, unit, type);
     }
 
     private static CalcNode Combine(CalcOperator op, CalcNode left, CalcNode right, NumericType resultType)
@@ -322,7 +341,7 @@ public static class CssCalcResolver
                 CalcOperator.Add => new CalcNumber(ln.Value + rn.Value),
                 CalcOperator.Subtract => new CalcNumber(ln.Value - rn.Value),
                 CalcOperator.Multiply => new CalcNumber(ln.Value * rn.Value),
-                CalcOperator.Divide => new CalcNumber(rn.Value == 0 ? double.NaN : ln.Value / rn.Value),
+                CalcOperator.Divide => new CalcNumber(ln.Value / rn.Value),
                 _ => new CalcBinary(op, left, right, resultType),
             };
         }
@@ -330,7 +349,12 @@ public static class CssCalcResolver
         {
             if (right is CalcNumber n2)
             {
-                return Scale(left, op == CalcOperator.Multiply ? n2.Value : (n2.Value == 0 ? double.NaN : 1.0 / n2.Value));
+                return Scale(left, op == CalcOperator.Multiply ? n2.Value : 1.0 / n2.Value);
+            }
+
+            if (op == CalcOperator.Divide && left.Type == right.Type && IsLiteralOrFolded(left) && IsLiteralOrFolded(right))
+            {
+                return new CalcNumber(GetValue(left) / GetValue(right));
             }
 
             if (left is CalcNumber n1 && op == CalcOperator.Multiply)
@@ -352,6 +376,10 @@ public static class CssCalcResolver
         {
             var sum = lA.Value + (op == CalcOperator.Add ? 1 : -1) * rA.Value;
             return new CalcAngle(sum, CssAngleUnit.Degrees);
+        }
+        if (op is CalcOperator.Add or CalcOperator.Subtract && left is CalcResolution lR && right is CalcResolution rR)
+        {
+            return CalcEvaluator.AddResolutions(op, lR, rR);
         }
         return new CalcBinary(op, left, right, resultType);
     }

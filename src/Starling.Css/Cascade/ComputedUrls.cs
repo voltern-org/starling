@@ -39,6 +39,7 @@ internal static class ComputedUrls
             {
                 case CssTokenValue { Token.Type: CssTokenType.Url }:
                 case CssFunction function when function.Name.Equals("url", StringComparison.OrdinalIgnoreCase)
+                    || function.Name.Equals("src", StringComparison.OrdinalIgnoreCase)
                     || function.Name.Equals("image-set", StringComparison.OrdinalIgnoreCase)
                     || function.Name.Equals("-webkit-image-set", StringComparison.OrdinalIgnoreCase)
                     || CssValueParser.IsSubstitutionFunction(function.Name) || UsesBase(function.Values):

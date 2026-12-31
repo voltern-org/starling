@@ -530,7 +530,12 @@ internal sealed class CustomPropertyFrames
             var context = _context;
             var tokens = keyframe.Tokens;
             var substitutes = CssValueParser.ContainsSubstitutionFunction(tokens);
-            if (!substitutes && Computed.TryGetValue(value, out var cached) && cached.Context.Equals(context)
+            if (!substitutes && _registration is { Syntax.IsUniversal: false })
+            {
+                tokens = TreeCounting.BindTokens(tokens, _element);
+            }
+            var cacheable = !substitutes && ReferenceEquals(tokens, keyframe.Tokens);
+            if (cacheable && Computed.TryGetValue(value, out var cached) && cached.Context.Equals(context)
                 && ReferenceEquals(cached.Registration, _registration))
             {
                 return cached.Value;
@@ -561,7 +566,7 @@ internal sealed class CustomPropertyFrames
                 computed = new RegisteredPropertyValue(registration.Syntax.Compute(tokens, context, _element.OwnerDocument?.BaseUrl), registration.Syntax);
             }
 
-            if (!substitutes)
+            if (cacheable)
             {
                 Computed.AddOrUpdate(value, new ComputedKeyframe(context, _registration, computed));
             }

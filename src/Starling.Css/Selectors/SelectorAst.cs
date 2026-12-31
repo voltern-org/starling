@@ -103,6 +103,9 @@ public sealed record UniversalSelector(string? Namespace = null) : SimpleSelecto
     /// <summary>The namespace an element must be in: null for any, empty for none.</summary>
     public string? NamespaceUri { get; init; }
     internal string? SerializedPrefix { get; init; } = Namespace;
+
+    // Omitting this star would remove a namespace constraint inside :is(), :where() or :not().
+    internal bool KeepStar { get; init; }
 }
 
 public sealed record IdSelector(string Id) : SimpleSelector;

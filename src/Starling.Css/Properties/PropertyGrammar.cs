@@ -174,11 +174,7 @@ internal static class PropertyGrammar
     }
 
     private static bool IsCssWideKeyword(string ident)
-        => ident.Equals("initial", StringComparison.OrdinalIgnoreCase)
-            || ident.Equals("inherit", StringComparison.OrdinalIgnoreCase)
-            || ident.Equals("unset", StringComparison.OrdinalIgnoreCase)
-            || ident.Equals("revert", StringComparison.OrdinalIgnoreCase)
-            || ident.Equals("revert-layer", StringComparison.OrdinalIgnoreCase);
+        => PropertyRegistry.IsCssWideKeyword(ident);
 
     // Bounds the work of one declaration, as || and && groups backtrack
     // combinatorially, and the stack, as each matched value nests the
@@ -593,7 +589,7 @@ internal static class PropertyGrammar
         _ => false,
     };
 
-    private static bool IsColor(CssComponentValue value)
+    internal static bool IsColor(CssComponentValue value)
     {
         switch (value)
         {
@@ -605,7 +601,7 @@ internal static class PropertyGrammar
                 return WithoutWhitespace(function.Values) is [var light, CssTokenValue { Token.Type: CssTokenType.Comma }, var dark]
                     && IsColor(light) && IsColor(dark);
             case CssFunction function:
-                return ParsesAs(function, static parsed => parsed is CssColor);
+                return ParsesAs(function, static parsed => TreeCounting.Bind(parsed, null) is CssColor or CssColorMix);
             default:
                 return false;
         }

@@ -43,6 +43,8 @@ internal static partial class CssomBindings
         InstallCSSKeyframesRule(realm);
         InstallCSSKeyframeRule(realm);
         InstallCSSFontFaceRule(realm);
+        InstallCSSFontFeatureValuesRule(realm);
+        InstallCSSFontFeatureValuesMap(realm);
         InstallCSSCounterStyleRule(realm);
         InstallCSSPropertyRule(realm);
         InstallCSSNestedDeclarations(realm);
@@ -397,6 +399,37 @@ internal static partial class CssomBindings
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFaceRule>(realm, thisValue, "CSSFontFaceRule", "style").Style)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFaceRule>(realm, thisValue, "CSSFontFaceRule", "style").Style), "cssText", value));
     }
 
+    private static void InstallCSSFontFeatureValuesRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFontFeatureValuesRule>(realm, "CSSFontFeatureValuesRule", "CSSRule");
+        IdlInterfaces.Accessor(realm, prototype, "fontFamily", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "fontFamily").FontFamily), (thisValue, value) => IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "fontFamily").FontFamily = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Getter(realm, prototype, "annotation", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "annotation").Annotation));
+        IdlInterfaces.Getter(realm, prototype, "ornaments", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "ornaments").Ornaments));
+        IdlInterfaces.Getter(realm, prototype, "stylistic", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "stylistic").Stylistic));
+        IdlInterfaces.Getter(realm, prototype, "swash", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "swash").Swash));
+        IdlInterfaces.Getter(realm, prototype, "characterVariant", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "characterVariant").CharacterVariant));
+        IdlInterfaces.Getter(realm, prototype, "styleset", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFeatureValuesRule>(realm, thisValue, "CSSFontFeatureValuesRule", "styleset").Styleset));
+    }
+
+    private static void InstallCSSFontFeatureValuesMap(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFontFeatureValuesMap>(realm, "CSSFontFeatureValuesMap", null);
+        InstallCSSFontFeatureValuesMapMaplike(realm, prototype);
+        IdlInterfaces.Operation(realm, prototype, "set", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomFontFeatureValuesMap>(realm, thisValue, "CSSFontFeatureValuesMap", "set");
+            IdlMarshal.RequireArguments(realm, args, 2, "CSSFontFeatureValuesMap", "set");
+            return CSSFontFeatureValuesMapSet(realm, self, args);
+        });
+    }
+
     private static void InstallCSSCounterStyleRule(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<CssomCounterStyleRule>(realm, "CSSCounterStyleRule", "CSSRule");
@@ -664,6 +697,10 @@ internal static partial class CssomBindings
     private static partial JsValue CSSMediaRuleMatches(JsRealm realm, CssomMediaRule self, JsObject wrapper);
 
     private static partial JsValue CSSLayerStatementRuleNameList(JsRealm realm, CssomLayerStatementRule self, JsObject wrapper);
+
+    private static partial void InstallCSSFontFeatureValuesMapMaplike(JsRealm realm, JsObject prototype);
+
+    private static partial JsValue CSSFontFeatureValuesMapSet(JsRealm realm, CssomFontFeatureValuesMap self, JsValue[] args);
 
     private static partial JsValue GetDocumentAdoptedStyleSheets(JsRealm realm, Document self, JsObject wrapper);
 

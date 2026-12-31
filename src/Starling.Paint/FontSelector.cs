@@ -16,7 +16,7 @@ namespace Starling.Paint;
 /// registered <c>@font-face</c> faces, so layout and paint draw a run with
 /// the same face, and its cache keeps one font per request and size.
 /// </summary>
-internal sealed class FontSelector
+internal sealed partial class FontSelector
 {
     // The outline strength SixLabors.Fonts gives synthetic bold: one 31st of
     // the em (FontGlyphMetrics.SyntheticBoldEmScale, which is internal).
@@ -74,26 +74,52 @@ internal sealed class FontSelector
         // The stack belongs to this font even if the caller later changes its list.
         var candidates = Candidates(_webFaces, [.. spec.Families], spec.Selection);
         // CSS Fonts 4 §5.2: the primary face must cover the space character.
-        var primary = candidates.FirstOrDefault(face => face.Covers(' ') && face.TryGetFamily(out _, out _))
-            ?? LastResort(spec.Selection);
+        var earlier = false;
+        FontFaceHandle? matched = null;
+        string? family = null;
+        foreach (var candidate in candidates)
+        {
+            if (candidate.Face.Covers(' ') && candidate.Face.TryGetFamily(out _, out _))
+            {
+                (matched, family) = candidate;
+                break;
+            }
+            earlier = true;
+        }
+
+        var primary = matched ?? LastResort(spec.Selection);
+        var request = spec;
+        if (!spec.NamedAlternates.IsEmpty && family is not null)
+        {
+            spec = FontFeatures.ApplyAlternates(spec, family);
+        }
         spec = primary.Defaults?.Apply(spec) ?? spec;
         var font = Instantiate(primary, spec, size);
 
         // Resolving an installed family can read every face in a system font
         // collection. A primary face with all requested glyphs needs none of
         // those later families. Materialize the fallback list on its first use.
-        ImageSharpFontLookup.SetShaping(font, spec, new FaceChainFallback(() =>
+        var fallback = new FaceChainFallback(() =>
         {
-            var faces = candidates.ToList();
-            faces.Remove(primary);
+            var faces = new List<FontFaceHandle>();
+            foreach (var candidate in candidates)
+            {
+                if (!ReferenceEquals(candidate.Face, primary))
+                {
+                    faces.Add(candidate.Face);
+                }
+            }
             return faces;
-        }));
+        });
+        var runs = request.SizeScale > 0 && NeedsRuns(request) ? new FontRuns(font, primary, earlier, candidates, fallback, request,
+            (float)(size / request.SizeScale)) : null;
+        ImageSharpFontLookup.SetShaping(font, spec, fallback, primary.Defaults?.Metrics, runs, size);
         return font;
     }
 
     // Each family contributes its matching web faces in reverse rule order
     // or one matching installed face. Stop resolving families at the primary.
-    private static IEnumerable<FontFaceHandle> Candidates(
+    private static IEnumerable<(FontFaceHandle Face, string Family)> Candidates(
         IReadOnlyDictionary<string, FontFaceHandle[]> webFamilies, string[] families, FontSelection selection)
     {
         var scratch = new List<FontFaceHandle>();
@@ -109,7 +135,7 @@ internal sealed class FontSelector
                 FontMatcher.Narrow(scratch, selection);
                 for (var i = scratch.Count - 1; i >= 0; i--)
                 {
-                    yield return scratch[i];
+                    yield return (scratch[i], name);
                 }
 
                 continue;
@@ -117,7 +143,7 @@ internal sealed class FontSelector
 
             if (InstalledMatch(name, selection, scratch) is { } installed)
             {
-                yield return installed;
+                yield return (installed, name);
             }
         }
     }
@@ -210,7 +236,16 @@ internal sealed class FontSelector
     /// </summary>
     internal static Font Instantiate(FontFaceHandle face, FontSpec spec, float size)
     {
+        if (face.Defaults?.Metrics is { SizeAdjust: not 1 } metrics && size * metrics.SizeAdjust is >= 0 and <= float.MaxValue and var adjusted)
+        {
+            size = (float)adjusted;
+        }
+
         face.TryGetFamily(out var family, out var ownStyle);
+        if (!spec.Features.IsEmpty)
+        {
+            family = OpenTypeAlternates.Select(face, family, ownStyle, spec.Features);
+        }
         var selection = spec.Selection;
         var style = ownStyle;
         var syntheticBold = spec.Synthesis.HasFlag(FontSynthesis.Weight) && FontMatcher.NeedsSyntheticBold(face.Traits, selection);
@@ -255,10 +290,17 @@ internal sealed class FontSelector
             values["ital"] = 1f;
         }
 
+        if (spec.AutomaticOpticalSize)
+        {
+            values["opsz"] = size;
+        }
         face.Defaults?.ApplyVariations(values);
         foreach (var variation in spec.Variations)
         {
-            values[variation.Tag] = variation.Value;
+            if (!spec.AutomaticOpticalSize || variation.Tag != "opsz")
+            {
+                values[variation.Tag] = variation.Value;
+            }
         }
 
         List<SixLabors.Fonts.FontVariation>? settings = null;

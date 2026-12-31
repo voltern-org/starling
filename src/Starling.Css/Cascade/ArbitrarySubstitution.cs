@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
+using Starling.Css.PropertiesValues;
 using Starling.Css.Tokenizer;
 using Starling.Css.Values;
 using Starling.Dom;
@@ -14,7 +15,7 @@ namespace Starling.Css.Cascade;
 /// function is replaced by tokens, and only then is the declaration parsed with
 /// the grammar of its property.
 /// </summary>
-internal static class ArbitrarySubstitution
+internal static partial class ArbitrarySubstitution
 {
     // Substituted declarations that differ only in the variable values they read
     // parse to the same result. Script can make the substituted text unbounded,
@@ -45,6 +46,15 @@ internal static class ArbitrarySubstitution
     /// </summary>
     internal static CssValue? Resolve(CssPendingSubstitution pending, ref Scope scope)
     {
+        if (pending.Longhand is PropertyId.FontSize or PropertyId.LineHeight && scope.Registrations.Count != 0)
+        {
+            // A registered length can depend on the font size or line height
+            // being computed. Only a substitution that actually reads it cycles.
+            var lookup = new RegisteredLengthLookup(scope, pending.Longhand);
+            var substituted = Substitute(pending.Property, pending.Values, lookup, scope.Element);
+            return lookup.Cyclic ? null : ValueFor(substituted, pending, scope.Element);
+        }
+
         scope.Memo ??= new Dictionary<IReadOnlyList<CssComponentValue>, Outcome>(ReferenceEqualityComparer.Instance);
         if (!scope.Memo.TryGetValue(pending.Values, out var outcome))
         {
@@ -79,11 +89,12 @@ internal static class ArbitrarySubstitution
     private static CssValue? ValueFor(Outcome outcome, CssPendingSubstitution pending, Element element)
         => outcome.ValueFor(pending.Longhand) is { } value ? ComputedUrls.Resolve(value, element, pending.BaseUrl) : null;
 
-    private static Outcome Substitute(
+    private static Outcome Substitute<TLookup>(
         string property,
         IReadOnlyList<CssComponentValue> values,
-        MapLookup customProperties,
+        TLookup customProperties,
         Element element)
+        where TLookup : ICustomPropertyLookup
     {
         var substituted = new List<CssComponentValue>(values.Count);
         if (!TrySubstitute(values, customProperties, element, substituted))
@@ -97,6 +108,11 @@ internal static class ArbitrarySubstitution
     private static Outcome Cached(
         ConcurrentDictionary<SubstitutedDeclaration, Outcome> cache, ref int count, int max, string property, List<CssComponentValue> substituted)
     {
+        // Check provenance before looking up a parse shared by equal token text.
+        if (HasAttributeUrl(substituted))
+        {
+            return Outcome.Invalid;
+        }
         var key = new SubstitutedDeclaration(property, substituted);
         if (cache.TryGetValue(key, out var cached))
         {
@@ -118,9 +134,9 @@ internal static class ArbitrarySubstitution
     {
         // CSS Values 5 appendix A: a value that is only a CSS-wide keyword
         // after substitution acts as that keyword.
-        if (SingleIdent(substituted) is { } ident && IsCssWideKeyword(ident))
+        if (PropertyRegistry.CssWideKeyword(substituted) is { } keyword)
         {
-            return new WideKeyword(new CssKeyword(ident.ToLowerInvariant()));
+            return new WideKeyword(new CssKeyword(keyword));
         }
 
         PropertyDeclaration[] declarations;
@@ -163,7 +179,8 @@ internal static class ArbitrarySubstitution
         Element element,
         List<CssComponentValue> output,
         ref int budget,
-        int depth)
+        int depth,
+        AttributeExpansion? expansion = null)
         where TLookup : ICustomPropertyLookup
     {
         for (var i = 0; i < values.Count; i++)
@@ -171,7 +188,7 @@ internal static class ArbitrarySubstitution
             switch (values[i])
             {
                 case CssFunction function when CssValueParser.IsSubstitutionFunction(function.Name):
-                    if (!TrySubstituteReference(function, customProperties, element, output, ref budget, depth))
+                    if (!TrySubstituteReference(function, customProperties, element, output, ref budget, depth, expansion))
                     {
                         return false;
                     }
@@ -182,12 +199,12 @@ internal static class ArbitrarySubstitution
                     {
                         budget = depth < CssParser.MaxNestingDepth ? budget - function.Name.Length - 2 : -1;
                         var arguments = new List<CssComponentValue>(function.Values.Count);
-                        if (budget < 0 || !TrySubstitute(function.Values, customProperties, element, arguments, ref budget, depth + 1))
+                        if (budget < 0 || !TrySubstitute(function.Values, customProperties, element, arguments, ref budget, depth + 1, expansion))
                         {
                             return false;
                         }
 
-                        output.Add(new CssFunction(function.Name, arguments));
+                        output.Add(function with { Values = arguments });
                         break;
                     }
 
@@ -195,12 +212,12 @@ internal static class ArbitrarySubstitution
                     {
                         budget = depth < CssParser.MaxNestingDepth ? budget - 2 : -1;
                         var contents = new List<CssComponentValue>(block.Values.Count);
-                        if (budget < 0 || !TrySubstitute(block.Values, customProperties, element, contents, ref budget, depth + 1))
+                        if (budget < 0 || !TrySubstitute(block.Values, customProperties, element, contents, ref budget, depth + 1, expansion))
                         {
                             return false;
                         }
 
-                        output.Add(new CssSimpleBlock(block.StartToken, contents));
+                        output.Add(block with { Values = contents });
                         break;
                     }
 
@@ -259,182 +276,114 @@ internal static class ArbitrarySubstitution
         Element element,
         List<CssComponentValue> output,
         ref int budget,
-        int depth)
+        int depth,
+        AttributeExpansion? expansion)
         where TLookup : ICustomPropertyLookup
     {
         var start = output.Count;
         var budgetAtStart = budget;
-        if (TrySubstituteValue(reference, customProperties, element, output, ref budget, depth))
+        var attribute = reference.Name.Equals("attr", StringComparison.OrdinalIgnoreCase);
+        var untyped = false;
+        bool valid;
+        if (attribute)
         {
-            return true;
+            valid = TrySubstituteAttribute(reference, customProperties, element, output, ref budget, depth, expansion, out untyped);
         }
-
-        // A function that expands past the limit has the guaranteed-invalid
-        // value, and no fallback stands in for it.
-        if (budget < 0)
+        else if (reference.Name.Equals("var", StringComparison.OrdinalIgnoreCase))
         {
-            return false;
-        }
-
-        // The value may have been partly written before a nested reference failed.
-        output.RemoveRange(start, output.Count - start);
-        budget = budgetAtStart;
-
-        var comma = IndexOfComma(reference.Values);
-        if (comma < 0)
-        {
-            // CSS Values 5 §8.7.1: an untyped attr() falls back to the empty string.
-            if (reference.Name.Equals("attr", StringComparison.OrdinalIgnoreCase)
-                && CssValueParser.Parse([reference]) is CssAttrReference { TypeOrUnit: null })
-            {
-                output.Add(new CssTokenValue(new CssToken(CssTokenType.String, string.Empty)));
-                return true;
-            }
-
-            return false;
-        }
-
-        var fallback = new List<CssComponentValue>(reference.Values.Count - comma - 1);
-        for (var i = comma + 1; i < reference.Values.Count; i++)
-        {
-            fallback.Add(reference.Values[i]);
-        }
-
-        return TrySubstitute(fallback, customProperties, element, output, ref budget, depth);
-    }
-
-    private static bool TrySubstituteValue<TLookup>(
-        CssFunction reference,
-        TLookup customProperties,
-        Element element,
-        List<CssComponentValue> output,
-        ref int budget,
-        int depth)
-        where TLookup : ICustomPropertyLookup
-    {
-        if (reference.Name.Equals("var", StringComparison.OrdinalIgnoreCase))
-        {
-            return FirstIdent(reference.Values) is { } name
+            valid = VariableName(reference.Values) is { } name
                 && customProperties.TryGetValue(name, out var value)
-                && TrySubstitute(value, customProperties, element, output, ref budget, depth);
+                && TrySubstitute(value, customProperties, element, output, ref budget, depth, expansion);
+        }
+        else
+        {
+            valid = CssValueParser.Parse([reference]) is CssEnvReference env
+                && EnvironmentVariables.TryGetValue(env, out var envValue)
+                && TrySubstitute(envValue, customProperties, element, output, ref budget, depth, expansion);
         }
 
-        if (reference.Name.Equals("attr", StringComparison.OrdinalIgnoreCase))
+        if (!valid)
         {
-            var start = output.Count;
-            if (CssValueParser.Parse([reference]) is not CssAttrReference attr
-                || element.GetAttribute(attr.AttrName) is not { } raw
-                || !TryAppendAttrValue(raw, attr.TypeOrUnit, output))
+            // A function inside a cycle or past the expansion limit cannot recover.
+            if (budget < 0 || expansion?.Cyclic == true)
             {
                 return false;
             }
 
-            for (var i = start; i < output.Count; i++)
+            output.RemoveRange(start, output.Count - start);
+            budget = budgetAtStart;
+            var comma = IndexOfComma(reference.Values);
+            if (comma < 0)
             {
-                if (!TryCharge(output[i], ref budget, depth))
+                if (!untyped)
+                {
+                    return false;
+                }
+                output.Add(new CssTokenValue(new CssToken(CssTokenType.String, string.Empty)));
+            }
+            else
+            {
+                var fallback = Fallback(reference.Values, comma + 1, attribute);
+                if (!TrySubstitute(fallback, customProperties, element, output, ref budget, depth, expansion))
                 {
                     return false;
                 }
             }
-
-            return true;
         }
 
-        return CssValueParser.Parse([reference]) is CssEnvReference env
-            && EnvironmentVariables.TryGetValue(env, out var envValue)
-            && TrySubstitute(envValue, customProperties, element, output, ref budget, depth);
+        if (attribute || HasAttributeValue(output, start))
+        {
+            MarkAttributeValues(output, start);
+        }
+        return true;
     }
 
-    // CSS Values 5 §8.7.1: an untyped attr() is the attribute as a string; a
-    // typed one is the attribute parsed as that type.
-    private static bool TryAppendAttrValue(string raw, string? typeOrUnit, List<CssComponentValue> output)
+    private static IReadOnlyList<CssComponentValue> Fallback(
+        IReadOnlyList<CssComponentValue> values, int start, bool attribute)
     {
-        if (typeOrUnit is null)
+        var end = values.Count;
+        while (start < end && values[start] is CssTokenValue { Token.Type: CssTokenType.Whitespace })
         {
-            output.Add(new CssTokenValue(new CssToken(CssTokenType.String, raw)));
-            return true;
+            start++;
         }
-
-        var unit = typeOrUnit.Trim().ToLowerInvariant();
-        var coerced = AttrResolver.Coerce(raw, typeOrUnit);
-        CssToken? token = coerced switch
+        while (end > start && values[end - 1] is CssTokenValue { Token.Type: CssTokenType.Whitespace })
         {
-            CssString text => new CssToken(CssTokenType.String, text.Value),
-            CssUrl url => new CssToken(CssTokenType.Url, url.Value),
-            CssKeyword keyword => new CssToken(CssTokenType.Ident, keyword.Ident ?? keyword.Name),
-            CssNumber number => new CssToken(CssTokenType.Number, Number: number.Value, IsInteger: double.IsInteger(number.Value)),
-            CssPercentage percentage => new CssToken(CssTokenType.Percentage, Number: percentage.Value),
-            CssLength length => new CssToken(CssTokenType.Dimension, Number: length.Value, Unit: length.Unit.ToCssText()),
-            CssAngle angle => new CssToken(CssTokenType.Dimension, Number: angle.Value, Unit: unit),
-            CssTime time => new CssToken(CssTokenType.Dimension, Number: time.Value, Unit: unit),
-            CssFrequency frequency => new CssToken(CssTokenType.Dimension, Number: frequency.Value, Unit: unit),
-            CssResolution resolution => new CssToken(CssTokenType.Dimension, Number: resolution.Value, Unit: unit),
-            _ => null,
-        };
-        if (token is { } value)
-        {
-            output.Add(new CssTokenValue(value));
-            return true;
+            end--;
         }
-
-        // A color attribute is a hex color or a color name, so it tokenizes to
-        // the color itself.
-        if (coerced is CssColor)
+        // CSS Values 5 §3.1.1. A sole braced argument protects internal commas.
+        if (attribute && end - start == 1 && values[start] is CssSimpleBlock { StartToken: CssTokenType.LeftBrace } block)
         {
-            output.AddRange(new CssParser(raw.Trim()).ParseComponentValueList());
-            return true;
+            return block.Values;
         }
-
-        return false;
+        var fallback = new List<CssComponentValue>(end - start);
+        for (var i = start; i < end; i++)
+        {
+            fallback.Add(values[i]);
+        }
+        return fallback;
     }
 
-    private static string? FirstIdent(IReadOnlyList<CssComponentValue> values)
+    private static string? VariableName(IReadOnlyList<CssComponentValue> values)
     {
+        string? name = null;
         for (var i = 0; i < values.Count; i++)
         {
-            if (values[i] is not CssTokenValue { Token: var token })
-            {
-                return null;
-            }
-
-            if (token.Type == CssTokenType.Whitespace)
-            {
-                continue;
-            }
-
-            return token.Type == CssTokenType.Ident ? token.Value : null;
-        }
-
-        return null;
-    }
-
-    // The ident when the tokens are one ident and whitespace.
-    private static string? SingleIdent(IReadOnlyList<CssComponentValue> values)
-    {
-        string? ident = null;
-        foreach (var value in values)
-        {
-            switch (value)
+            switch (values[i])
             {
                 case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
                     continue;
-                case CssTokenValue { Token: { Type: CssTokenType.Ident } token } when ident is null:
-                    ident = token.Value;
-                    continue;
+                case CssTokenValue { Token.Type: CssTokenType.Comma }:
+                    return name;
+                case CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var value } }
+                    when name is null && value.StartsWith("--", StringComparison.Ordinal):
+                    name = value;
+                    break;
                 default:
                     return null;
             }
         }
-
-        return ident;
+        return name;
     }
-
-    private static bool IsCssWideKeyword(string ident)
-        => ident.Equals("inherit", StringComparison.OrdinalIgnoreCase)
-            || ident.Equals("initial", StringComparison.OrdinalIgnoreCase)
-            || ident.Equals("unset", StringComparison.OrdinalIgnoreCase)
-            || ident.Equals("revert", StringComparison.OrdinalIgnoreCase)
-            || ident.Equals("revert-layer", StringComparison.OrdinalIgnoreCase);
 
     private static int IndexOfComma(IReadOnlyList<CssComponentValue> values)
     {
@@ -467,13 +416,59 @@ internal static class ArbitrarySubstitution
     /// and the element <c>attr()</c> reads. The memo shares one substitution
     /// among the longhands of a declaration.
     /// </summary>
-    internal struct Scope(IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties, Element element)
+    internal struct Scope(IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
+        Element element, IReadOnlyDictionary<string, CustomPropertyRegistration> registrations)
     {
         public IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> CustomProperties { get; } = customProperties;
 
         public Element Element { get; } = element;
 
+        internal IReadOnlyDictionary<string, CustomPropertyRegistration> Registrations { get; } = registrations;
+
         internal Dictionary<IReadOnlyList<CssComponentValue>, Outcome>? Memo { get; set; }
+    }
+
+    // CSS Properties and Values API 1 §2.7. Font-relative lengths add
+    // dependency edges for registered properties with a length syntax.
+    private sealed class RegisteredLengthLookup(Scope scope, PropertyId target) : ICustomPropertyLookup
+    {
+        internal bool Cyclic { get; private set; }
+
+        public bool TryGetValue(string name, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out IReadOnlyList<CssComponentValue> value)
+        {
+            if (!scope.CustomProperties.TryGetValue(name, out value))
+            {
+                return false;
+            }
+            if (scope.Registrations.TryGetValue(name, out var registration) && registration.Syntax.IncludesLength)
+            {
+                Cyclic |= DependsOnTarget(value);
+            }
+            return true;
+        }
+
+        private bool DependsOnTarget(IReadOnlyList<CssComponentValue> values)
+        {
+            for (var i = 0; i < values.Count; i++)
+            {
+                switch (values[i])
+                {
+                    case CssTokenValue { Token: { Type: CssTokenType.Dimension, Unit: var unit } }:
+                        var length = Starling.Common.Text.AsciiCase.Lowercase(unit);
+                        if (length == "lh" || (target == PropertyId.FontSize && length is "em" or "ex" or "cap" or "ch" or "ic")
+                            || (ReferenceEquals(scope.Element, scope.Element.OwnerDocument?.DocumentElement)
+                                && (length == "rlh" || (target == PropertyId.FontSize && length == "rem"))))
+                        {
+                            return true;
+                        }
+                        break;
+                    case CssFunction fn when DependsOnTarget(fn.Values):
+                    case CssSimpleBlock block when DependsOnTarget(block.Values):
+                        return true;
+                }
+            }
+            return false;
+        }
     }
 
     internal abstract class Outcome

@@ -23,7 +23,7 @@ public static class TransformParser
     public static bool IsValidDeclaration(PropertyId property, CssValue value)
     {
         if (ContainsSubstitution(value)
-            || value is CssKeyword { Name: "inherit" or "initial" or "unset" or "revert" or "revert-layer" })
+            || value is CssKeyword { Name: "inherit" or "initial" or "unset" or "revert" or "revert-layer" or "revert-rule" })
         {
             return true;
         }
@@ -482,6 +482,11 @@ public static class TransformParser
     // CSS Transforms 2: the scale functions and the scale property take a number or a percentage.
     private static bool TryScale(CssValue value, out double number)
     {
+        if (value is CssCalc { Expression.Type: NumericType.Percentage } calc)
+        {
+            value = CssCalcResolver.Resolve(calc, CssResolutionContext.Default);
+        }
+
         if (value is CssPercentage percentage)
         {
             number = percentage.Value / 100;

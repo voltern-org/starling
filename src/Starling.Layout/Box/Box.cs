@@ -557,6 +557,9 @@ public sealed class ImageBox : Box
     /// <summary>The picture to paint, or null when the box paints only its background and border.</summary>
     public ImageSource? Source { get; }
 
+    /// <summary>The selected CSS content image, including a generated image with no decoded source.</summary>
+    public BackgroundImage? ContentImage { get; internal init; }
+
     /// <summary>What <see cref="IntrinsicWidth"/> and <see cref="IntrinsicHeight"/> mean for sizing.</summary>
     public NaturalDimensions Natural { get; }
 }
@@ -601,6 +604,7 @@ public readonly record struct TextFragment(
 {
     public bool Sideways { get; init; }
     internal int ColumnIndex { get; init; }
+    internal int VisualOrder { get; init; }
 }
 
 /// <summary>The border box and slice position of a block continuation.</summary>

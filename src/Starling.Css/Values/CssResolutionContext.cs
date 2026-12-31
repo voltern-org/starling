@@ -28,6 +28,7 @@ public sealed record CssResolutionContext(
     WritingMode WritingMode = WritingMode.HorizontalTb)
 {
     internal double? SizePx { get; init; }
+    internal bool DarkColorScheme { get; init; }
     internal double FontSizeScale { get; init; } = 1;
     internal FontMetrics? UnadjustedMetrics { get; init; }
     internal double MetricSizePx { get; init; }

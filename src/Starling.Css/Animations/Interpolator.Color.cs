@@ -11,8 +11,10 @@ public static partial class Interpolator
         var legacy = Legacy(a) && Legacy(b);
         var (x1, y1, z1) = legacy ? (a.R, a.G, a.B) : Oklab(a);
         var (x2, y2, z2) = legacy ? (b.R, b.G, b.B) : Oklab(b);
-        var alpha1 = Alpha(a);
-        var alpha2 = Alpha(b);
+        // The legacy representation has 8-bit channels, including alpha.
+        // Use the same premultiplied endpoints for rgb() and equivalent hex.
+        var alpha1 = legacy ? a.A / 255d : Alpha(a);
+        var alpha2 = legacy ? b.A / 255d : Alpha(b);
 #if STARLING_BLOOD_ENGINE
         Span<double> sample = stackalloc double[] { progress, x1, y1, z1, alpha1, x2, y2, z2, alpha2, legacy ? 1 : 0 };
         if (Starling.Codecs.BloodNative.TryAnimationSample(sample, 4))

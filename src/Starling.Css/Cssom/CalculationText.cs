@@ -53,7 +53,8 @@ internal static class CalculationText
         "matrix" or "matrix3d" or "rotate" or "rotate3d" or "rotatex" or "rotatey" or "rotatez"
         or "translate" or "translate3d" or "translatex" or "translatey" or "translatez"
         or "scale" or "scale3d" or "scalex" or "scaley" or "scalez"
-        or "skew" or "skewx" or "skewy" or "perspective" or "image-set";
+        or "skew" or "skewx" or "skewy" or "perspective" or "image-set"
+        or "fit-content" or "minmax" or "repeat";
 
     private static bool AppendComponents(StringBuilder text, IReadOnlyList<CssComponentValue> values)
     {
@@ -88,7 +89,7 @@ internal static class CalculationText
             var name = function.Name.ToLowerInvariant();
             if (!CssValueParser.IsMathFunction(name))
             {
-                if (!ContainsMathArguments(name) && name != "url")
+                if (!ContainsMathArguments(name) && name is not ("url" or "src" or "type"))
                 {
                     return false;
                 }
@@ -103,7 +104,9 @@ internal static class CalculationText
             }
 
             var node = CalcEvaluator.ParseFunctionNode(name, function.Values);
-            if (node is CalcFunction)
+            // A nested math evaluation can still depend on the element.
+            // Preserve its explicit calc() until the arguments resolve.
+            if (node is CalcFunction inner && (name != "calc" || TreeCounting.IsTreeCounting(inner.Name)))
             {
                 Append(text, node, nested: false);
             }
@@ -118,6 +121,13 @@ internal static class CalculationText
         return true;
     }
 
+    internal static string Serialize(CalcFunction function)
+    {
+        var text = new StringBuilder();
+        Append(text, function, nested: false);
+        return text.ToString();
+    }
+
     private static void Append(StringBuilder text, CalcNode node, bool nested)
     {
         switch (node)
@@ -129,12 +139,24 @@ internal static class CalculationText
                 }
                 var left = binary.Left;
                 var right = binary.Right;
-                if (binary.Op is CalcOperator.Add or CalcOperator.Multiply && Order(left) > Order(right))
+                var op = binary.Op;
+                // Sort the negative percentage before the dimension in a sum.
+                if (op == CalcOperator.Subtract && left is CalcLength && right is CalcPercentage percent)
+                {
+                    right = new CalcPercentage(-percent.Value);
+                    op = CalcOperator.Add;
+                }
+                else if (op == CalcOperator.Subtract && left is CalcFunction && right is CalcNumber offset)
+                {
+                    right = new CalcNumber(-offset.Value);
+                    op = CalcOperator.Add;
+                }
+                if (op is CalcOperator.Add or CalcOperator.Multiply && Order(left) > Order(right))
                 {
                     (left, right) = (right, left);
                 }
                 Append(text, left, nested: true);
-                text.Append(binary.Op switch
+                text.Append(op switch
                 {
                     CalcOperator.Add => " + ",
                     CalcOperator.Subtract => " - ",
@@ -147,6 +169,23 @@ internal static class CalculationText
                 {
                     text.Append(')');
                 }
+                break;
+            case CalcFunction { Name: "calc-mix", Arguments: var terms }:
+                text.Append("calc-mix(");
+                for (var i = 0; i < terms.Count; i += 2)
+                {
+                    if (i > 0)
+                    {
+                        text.Append(", ");
+                    }
+                    Append(text, terms[i], nested: false);
+                    if (terms[i + 1] is not CalcNumber)
+                    {
+                        text.Append(' ');
+                        Append(text, terms[i + 1], nested: false);
+                    }
+                }
+                text.Append(')');
                 break;
             case CalcFunction function:
                 if (function.Name.StartsWith("round-", StringComparison.Ordinal))

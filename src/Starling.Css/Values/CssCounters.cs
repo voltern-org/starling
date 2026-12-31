@@ -59,11 +59,7 @@ public static class CssCounters
         => name.Length > 0
             && name is not "," and not "/"
             && !name.Equals("none", StringComparison.OrdinalIgnoreCase)
-            && !name.Equals("initial", StringComparison.OrdinalIgnoreCase)
-            && !name.Equals("inherit", StringComparison.OrdinalIgnoreCase)
-            && !name.Equals("unset", StringComparison.OrdinalIgnoreCase)
-            && !name.Equals("revert", StringComparison.OrdinalIgnoreCase)
-            && !name.Equals("revert-layer", StringComparison.OrdinalIgnoreCase)
+            && !Properties.PropertyRegistry.IsCssWideKeyword(name)
             && !name.Equals("default", StringComparison.OrdinalIgnoreCase)
             && !char.IsDigit(name[0])
             && !name.StartsWith('"');

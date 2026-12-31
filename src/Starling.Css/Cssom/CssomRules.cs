@@ -142,6 +142,7 @@ public abstract class CssomRule
                 "keyframes" or "-webkit-keyframes" when context != CssomRuleContext.StyleRule
                     && CssomKeyframesRule.NameOf(at.Prelude) is { } keyframesName => new CssomKeyframesRule(at, keyframesName),
                 "font-face" when context != CssomRuleContext.StyleRule && at.Prelude.Count == 0 => new CssomFontFaceRule(at),
+                "font-feature-values" when context != CssomRuleContext.StyleRule => CssomFontFeatureValuesRule.TryCreate(at),
                 "counter-style" when context != CssomRuleContext.StyleRule => CssomCounterStyleRule.TryCreate(at),
                 "page" when context != CssomRuleContext.StyleRule && CssomPageRule.SelectorTextOf(at.Prelude) is { } pageSelector =>
                     new CssomPageRule(at, pageSelector),
@@ -478,7 +479,7 @@ public sealed class CssomImportRule : CssomRule
             wrapped = [Block($"@media {Media.MediaText} {{}}", wrapped)];
         }
 
-        return wrapped.Count == 1 && wrapped[0] is AtRule outer
+        return wrapped.Count == 1 && wrapped[0] is AtRule { FromImport: true } outer
             ? outer
             : Block("@media all {}", wrapped);
     }
@@ -534,26 +535,8 @@ public sealed class CssomNamespaceRule : CssomRule
 
     internal override CssRule CascadeRule => _source;
 
-    // CSS Namespaces 3 §2: `@namespace <prefix>? [<string> | <url>];`
-    internal static CssomNamespaceRule? TryCreate(AtRule rule)
-    {
-        var parts = rule.Prelude.Where(v => v is not CssTokenValue { Token.Type: CssTokenType.Whitespace }).ToList();
-        var prefix = string.Empty;
-        if (parts is [CssTokenValue { Token.Type: CssTokenType.Ident } ident, _])
-        {
-            prefix = ident.Token.Value;
-            parts.RemoveAt(0);
-        }
-
-        string? uri = parts switch
-        {
-            [CssTokenValue { Token.Type: CssTokenType.String or CssTokenType.Url } token] => token.Token.Value,
-            [CssFunction { Name: var name, Values: var values }] when name.Equals("url", StringComparison.OrdinalIgnoreCase) =>
-                values.OfType<CssTokenValue>().FirstOrDefault(v => v.Token.Type == CssTokenType.String)?.Token.Value,
-            _ => null,
-        };
-        return uri is null ? null : new CssomNamespaceRule(rule, prefix, uri);
-    }
+    internal static CssomNamespaceRule? TryCreate(AtRule rule) =>
+        NamespaceRuleParser.TryParse(rule, out var prefix, out var uri) ? new CssomNamespaceRule(rule, prefix, uri) : null;
 
     internal override string Serialize() =>
         $"@namespace {(Prefix.Length > 0 ? SelectorSerializer.SerializeIdent(Prefix) + " " : string.Empty)}url({SelectorSerializer.SerializeString(NamespaceURI)});";
@@ -658,7 +641,8 @@ public sealed class CssomKeyframesRule : CssomRule
     // CSS Animations 1 §3: `none` and the CSS-wide keywords are not valid
     // <custom-ident> names.
     private static bool NeedsString(string name) =>
-        name.Length == 0 || name.ToLowerInvariant() is "none" or "initial" or "inherit" or "unset" or "default" or "revert" or "revert-layer"
+        name.Length == 0 || name.Equals("none", StringComparison.OrdinalIgnoreCase) || name.Equals("default", StringComparison.OrdinalIgnoreCase)
+        || Properties.PropertyRegistry.IsCssWideKeyword(name)
         || CssTokenizer.Tokenize(name).Where(t => t.Type != CssTokenType.Eof).ToList() is not [{ Type: CssTokenType.Ident } ident]
         || ident.Value != name;
 

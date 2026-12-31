@@ -309,6 +309,24 @@ public sealed class DocumentAnimations
         return found is null ? null : [.. found];
     }
 
+    internal bool AnimatesProperty(Element element, AnimatedProperty property)
+    {
+        if (_byTarget.TryGetValue(element, out var animations))
+        {
+            foreach (var animation in animations)
+            {
+                if (animation is not CssTransition
+                    && animation.Effect is KeyframeEffect { PseudoElement: null } effect
+                    && effect.TargetProperties().Contains(property) && effect.IsInEffect)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Adds to <paramref name="into"/> the properties that
     /// <see cref="AnimatedProperties"/> yields, each once, without allocating.</summary>
     internal void CollectAnimatedProperties(Element element, string? pseudoElement, List<AnimatedProperty> into)

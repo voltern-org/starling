@@ -1854,7 +1854,7 @@ internal sealed partial class BlockLayout
         }
 
         var styleValue = style.Get(styleId);
-        if (styleValue is CssKeyword k && k.Name == "none")
+        if (styleValue is CssKeyword { Name: "none" or "hidden" })
         {
             return 0;
         }

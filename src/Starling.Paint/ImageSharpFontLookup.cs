@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using SixLabors.Fonts;
 using SixLabors.Fonts.Tables.AdvancedTypographic;
+using Starling.Css.FontFace;
 using Starling.Layout.Text;
 
 namespace Starling.Paint;
@@ -20,7 +21,7 @@ internal static class ImageSharpFontLookup
     // The selector caches each font by request and size. Retain its shaping
     // options for the same lifetime, including when paint reshapes a slice.
     private sealed record Shaping(IFontFallbackResolver Fallback, Tag[]? Features, Tag[]? SpacedFeatures, CultureInfo? Language,
-        bool ExplicitForms, bool DisableKerning);
+        bool ExplicitForms, bool DisableKerning, FontFaceMetrics? Metrics, FontSelector.FontRuns? Runs, float RequestedSize);
     private static readonly ConditionalWeakTable<Font, Shaping> s_shaping = new();
 
     // The engine also runs with invariant globalization. Only language
@@ -43,7 +44,8 @@ internal static class ImageSharpFontLookup
     /// its family list, then from an installed font chosen per code point by
     /// <see cref="SystemFallback"/>.
     /// </summary>
-    public static TextOptions BaselineTextOptions(Font font, bool disableKerning = false, bool suppressOptionalLigatures = false)
+    public static TextOptions BaselineTextOptions(Font font, bool disableKerning = false, bool suppressOptionalLigatures = false,
+        string? text = null)
     {
         s_shaping.TryGetValue(font, out var shaping);
         var options = new TextOptions(font)
@@ -68,7 +70,24 @@ internal static class ImageSharpFontLookup
         {
             options.KerningMode = KerningMode.None;
         }
+        if (text is { Length: > 0 } && shaping?.Runs is { } runs)
+        {
+            runs.Apply(options, text, suppressOptionalLigatures);
+        }
         return options;
+    }
+
+    internal static TextRun Run(Font font, int start, int end, bool spaced)
+    {
+        s_shaping.TryGetValue(font, out var shaping);
+        return new TextRun
+        {
+            Start = start,
+            End = end,
+            Font = font,
+            Culture = shaping?.Language,
+            FeatureTags = (spaced ? shaping?.SpacedFeatures : shaping?.Features) ?? [],
+        };
     }
 
     /// <summary>The extra advance per glyph, in em, that synthetic bold adds
@@ -82,7 +101,13 @@ internal static class ImageSharpFontLookup
     public static IFontFallbackResolver? FallbackFor(Font font) =>
         s_shaping.TryGetValue(font, out var shaping) ? shaping.Fallback : SystemFallback;
 
-    internal static void SetShaping(Font font, FontSpec spec, IFontFallbackResolver fallback)
+    internal static FontFaceMetrics? MetricsFor(Font font) => s_shaping.TryGetValue(font, out var shaping) ? shaping.Metrics : null;
+
+    // Layout and paint use the size before the selected face's size-adjust.
+    internal static float RequestedSize(Font font) => s_shaping.TryGetValue(font, out var shaping) ? shaping.RequestedSize : font.Size;
+
+    internal static void SetShaping(Font font, FontSpec spec, IFontFallbackResolver fallback, FontFaceMetrics? metrics = null,
+        FontSelector.FontRuns? runs = null, float? requestedSize = null)
     {
         var explicitForms = false;
         List<Tag>? features = null;
@@ -122,7 +147,8 @@ internal static class ImageSharpFontLookup
         }
 
         var unspacedFeatures = explicitForms ? features?.ToArray() : spacedFeatures;
-        s_shaping.AddOrUpdate(font, new Shaping(fallback, unspacedFeatures, spacedFeatures, language, explicitForms, spec.DisableKerning));
+        s_shaping.AddOrUpdate(font, new Shaping(fallback, unspacedFeatures, spacedFeatures, language, explicitForms,
+            spec.DisableKerning, metrics, runs, requestedSize ?? font.Size));
     }
 
     /// <summary>

@@ -117,11 +117,11 @@ internal sealed class GradientShader
     /// Prepares <paramref name="gradient"/> for a gradient box of
     /// <paramref name="width"/> by <paramref name="height"/> CSS px painted at
     /// <paramref name="deviceScale"/> device pixels per CSS px. Returns null
-    /// when the box is empty or the gradient has fewer than two color stops.
+    /// when the box is empty or the gradient has no color stops.
     /// </summary>
     public static GradientShader? Create(CssGradient gradient, double width, double height, double deviceScale)
     {
-        if (!(width > 0) || !(height > 0) || gradient.Stops.Count(static s => !s.IsHint) < 2)
+        if (!(width > 0) || !(height > 0) || !gradient.Stops.Any(static s => !s.IsHint))
         {
             return null;
         }

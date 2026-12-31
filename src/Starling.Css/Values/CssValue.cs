@@ -224,7 +224,8 @@ public sealed record CssColor(byte R, byte G, byte B, byte A = 255) : CssValue
 
     /// <summary>True for an sRGB color written as <c>color(srgb …)</c> or mixed
     /// in the <c>srgb</c> space, which serializes in the <c>color()</c> form
-    /// rather than the legacy <c>rgb()</c> form. Other spaces ignore it.</summary>
+    /// rather than the legacy <c>rgb()</c> form. It also marks mixed HSL
+    /// and HWB colors for full-precision serialization.</summary>
     public bool IsColorFunction { get; init; }
 
     /// <summary>The computed-value serialization (CSS Color 4 §15, CSSOM
@@ -290,7 +291,7 @@ public sealed record CssColor(byte R, byte G, byte B, byte A = 255) : CssValue
 
     private static (byte, byte, byte, byte) ClampToBytes(double r, double g, double b, double a)
     {
-        static byte Bite(double v) => double.IsNaN(v) ? (byte)0 : (byte)Math.Round(Math.Clamp(v, 0.0, 1.0) * 255.0);
+        static byte Bite(double v) => double.IsNaN(v) ? (byte)0 : (byte)Math.Round(Math.Clamp(v, 0.0, 1.0) * 255.0, MidpointRounding.AwayFromZero);
         return (Bite(r), Bite(g), Bite(b), Bite(a));
     }
 }
@@ -315,6 +316,7 @@ public enum ColorSpace
     Oklch,
     Hsl,
     Hwb,
+    DisplayP3Linear,
 }
 
 public sealed record CssString(string Value) : CssValue;
@@ -391,6 +393,9 @@ public sealed record CssEnvReference(string Name, CssValue? Fallback, int IndexC
 /// </summary>
 public sealed record CssAttrReference(string AttrName, string? TypeOrUnit, CssValue? Fallback) : CssValue
 {
+    /// <summary>The declared namespace prefix, or null for the null namespace.</summary>
+    public string? Prefix { get; init; }
+
     public CssValue? Resolve(Func<string, string?> lookup) => AttrResolver.Resolve(this, lookup);
 }
 
@@ -425,7 +430,12 @@ public sealed record CssCalc(CalcNode Expression) : CssValue
         return false;
     }
 
-    public override string ToString() => Expression is CalcBinary or CalcNegate ? "calc" + Expression : "calc(" + Expression + ")";
+    public override string ToString() => Expression switch
+    {
+        CalcFunction { Name: "calc-mix" } mix => Cssom.CalculationText.Serialize(mix),
+        CalcBinary or CalcNegate => "calc" + Expression,
+        _ => "calc(" + Expression + ")",
+    };
 
     public CssValue Resolve(CssResolutionContext ctx) => CssCalcResolver.Resolve(this, ctx);
 }
@@ -507,7 +517,8 @@ public sealed record CalcFunction(string Name, IReadOnlyList<CalcNode> Arguments
 {
     public override NumericType Type => ResultType;
     public override string ToString()
-        => Name + "(" + string.Join(", ", Arguments.Select(a => a.ToString())) + ")";
+        => Name == "calc-mix" ? Cssom.CalculationText.Serialize(this)
+            : Name + "(" + string.Join(", ", Arguments.Select(a => a.ToString())) + ")";
 }
 
 /// <summary>

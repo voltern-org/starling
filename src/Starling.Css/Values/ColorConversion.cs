@@ -19,7 +19,8 @@ public static class ColorConversion
         {
             ColorSpace.Srgb => LinearSrgbToXyzD65(SrgbToLinear(c1), SrgbToLinear(c2), SrgbToLinear(c3)),
             ColorSpace.SrgbLinear => LinearSrgbToXyzD65(c1, c2, c3),
-            ColorSpace.DisplayP3 => DisplayP3ToXyzD65(c1, c2, c3),
+            ColorSpace.DisplayP3 => LinearP3ToXyzD65(SrgbToLinear(c1), SrgbToLinear(c2), SrgbToLinear(c3)),
+            ColorSpace.DisplayP3Linear => LinearP3ToXyzD65(c1, c2, c3),
             ColorSpace.A98Rgb => A98RgbToXyzD65(c1, c2, c3),
             ColorSpace.Rec2020 => Rec2020ToXyzD65(c1, c2, c3),
             ColorSpace.ProphotoRgb => ProphotoToXyzD65(c1, c2, c3),
@@ -82,15 +83,64 @@ public static class ColorConversion
         return (LinearToSrgb(r), LinearToSrgb(g), LinearToSrgb(b));
     }
 
-    private static (double, double, double) DisplayP3ToXyzD65(double r, double g, double b)
+    private static (double, double, double) LinearP3ToXyzD65(double lr, double lg, double lb)
     {
-        var lr = SrgbToLinear(r);
-        var lg = SrgbToLinear(g);
-        var lb = SrgbToLinear(b);
         var x = 0.4865709486482162 * lr + 0.26566769316909306 * lg + 0.1982172852343625 * lb;
         var y = 0.2289745640697488 * lr + 0.6917385218365064 * lg + 0.079286914093745 * lb;
         var z = 0.0 * lr + 0.04511338185890264 * lg + 1.043944368900976 * lb;
         return (x, y, z);
+    }
+
+    internal static (double, double, double) XyzD65ToWideRgb(ColorSpace space, double x, double y, double z)
+    {
+        if (space == ColorSpace.ProphotoRgb)
+        {
+            (x, y, z) = XyzD65ToXyzD50(x, y, z);
+        }
+#if STARLING_BLOOD_ENGINE
+        int operation = space switch
+        {
+            ColorSpace.DisplayP3 => 10,
+            ColorSpace.DisplayP3Linear => 11,
+            ColorSpace.A98Rgb => 12,
+            ColorSpace.Rec2020 => 13,
+            ColorSpace.ProphotoRgb => 14,
+            _ => throw new ArgumentOutOfRangeException(nameof(space)),
+        };
+        Span<double> components = stackalloc double[] { x, y, z };
+        if (Starling.Codecs.BloodNative.TryColorMix(components, operation))
+        {
+            return (components[0], components[1], components[2]);
+        }
+#endif
+
+        static double Encode(double value, double power) => Math.CopySign(Math.Pow(Math.Abs(value), power), value);
+        static double Prophoto(double value) => Math.Abs(value) <= 1d / 512 ? value * 16 : Encode(value, 1 / 1.8);
+        switch (space)
+        {
+            case ColorSpace.DisplayP3:
+            case ColorSpace.DisplayP3Linear:
+                double r = 2.493496911941425 * x - 0.9313836179191237 * y - 0.4027107844507168 * z;
+                double g = -0.8294889695615747 * x + 1.7626640603183459 * y + 0.023624685841943584 * z;
+                double b = 0.03584583024378436 * x - 0.07617238926804176 * y + 0.9568845240076871 * z;
+                return space == ColorSpace.DisplayP3Linear ? (r, g, b) : (LinearToSrgb(r), LinearToSrgb(g), LinearToSrgb(b));
+            case ColorSpace.A98Rgb:
+                return (
+                    Encode(2.041587903810746 * x - 0.5650069742788596 * y - 0.3447313507783295 * z, 256d / 563),
+                    Encode(-0.9692436362808793 * x + 1.87596750150772 * y + 0.04155505740717549 * z, 256d / 563),
+                    Encode(0.013444280632031182 * x - 0.11836239223101833 * y + 1.0151749943912052 * z, 256d / 563));
+            case ColorSpace.Rec2020:
+                return (
+                    Encode(1.7166511879713195 * x - 0.3556707837765167 * y - 0.2533662813709288 * z, 1 / 2.4),
+                    Encode(-0.6666843518325094 * x + 1.616481236634988 * y + 0.015768545812847874 * z, 1 / 2.4),
+                    Encode(0.017639857445311966 * x - 0.042770613257811195 * y + 0.9421031212355321 * z, 1 / 2.4));
+            case ColorSpace.ProphotoRgb:
+                return (
+                    Prophoto(1.3457868816471585 * x - 0.25557208737979464 * y - 0.051101864975545266 * z),
+                    Prophoto(-0.544630705124902 * x + 1.508247742845147 * y + 0.020527447436421407 * z),
+                    Prophoto(1.2119675456389454 * z));
+            default: throw new ArgumentOutOfRangeException(nameof(space));
+        }
     }
 
     private static (double, double, double) A98RgbToXyzD65(double r, double g, double b)
@@ -155,8 +205,8 @@ public static class ColorConversion
     {
         const double kappa = 24389.0 / 27.0;
         const double epsilon = 216.0 / 24389.0;
-        // D50 white point
-        const double Xn = 0.96422, Yn = 1.0, Zn = 0.82521;
+        // Use the same D50 chromaticity as the Bradford adaptation.
+        const double Xn = 0.3457 / 0.3585, Yn = 1.0, Zn = 0.2958 / 0.3585;
         var fy = (L + 16.0) / 116.0;
         var fx = a / 500.0 + fy;
         var fz = fy - b / 200.0;
@@ -171,7 +221,7 @@ public static class ColorConversion
     {
         const double kappa = 24389.0 / 27.0;
         const double epsilon = 216.0 / 24389.0;
-        const double Xn = 0.96422, Yn = 1.0, Zn = 0.82521;
+        const double Xn = 0.3457 / 0.3585, Yn = 1.0, Zn = 0.2958 / 0.3585;
         var xr = x / Xn; var yr = y / Yn; var zr = z / Zn;
         double F(double t) => t > epsilon ? Math.Cbrt(t) : (kappa * t + 16.0) / 116.0;
         var fx = F(xr); var fy = F(yr); var fz = F(zr);
@@ -188,17 +238,18 @@ public static class ColorConversion
 
     public static (double X, double Y, double Z) OklabToXyzD65(double L, double a, double b)
     {
-        // Oklab → linear sRGB (per the original paper / Color 4 §10.4).
-        var l_ = L + 0.3963377774 * a + 0.2158037573 * b;
-        var m_ = L - 0.1055613458 * a - 0.0638541728 * b;
-        var s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+        // Invert the same XYZ and LMS matrices as XyzD65ToOklab.
+        // A mismatch introduces chroma into neutral colors.
+        var l_ = 0.9999999984505199 * L + 0.39633779217376786 * a + 0.2158037580607588 * b;
+        var m_ = 1.0000000088817607 * L - 0.10556134232365634 * a - 0.0638541747717059 * b;
+        var s_ = 1.000000054672411 * L - 0.08948418209496577 * a - 1.291485537864092 * b;
         var l = l_ * l_ * l_;
         var m = m_ * m_ * m_;
         var s = s_ * s_ * s_;
         // LMS → XYZ D65
-        var x = 1.2270138511 * l - 0.5577999807 * m + 0.281256149 * s;
-        var y = -0.0405801784 * l + 1.1122568696 * m - 0.0716766787 * s;
-        var z = -0.0763812845 * l - 0.4214819784 * m + 1.5861632204 * s;
+        var x = 1.2268798733086537 * l - 0.5578149965257001 * m + 0.2813910501621926 * s;
+        var y = -0.04057576249370204 * l + 1.1122868293376755 * m - 0.07171106663156056 * s;
+        var z = -0.07637294979621581 * l - 0.42149332394028827 * m + 1.58692402441589 * s;
         return (x, y, z);
     }
 
@@ -216,10 +267,11 @@ public static class ColorConversion
 
     /// <summary>HSL with h in degrees, s/l in 0..1 → sRGB 0..1.</summary>
     public static (double R, double G, double B) HslToSrgb(double h, double s, double l)
+        => ExtendedHslToSrgb(h, Math.Clamp(s, 0, 1), Math.Clamp(l, 0, 1));
+
+    internal static (double R, double G, double B) ExtendedHslToSrgb(double h, double s, double l)
     {
         h = ((h % 360.0) + 360.0) % 360.0;
-        s = Math.Clamp(s, 0, 1);
-        l = Math.Clamp(l, 0, 1);
         double F(double n)
         {
             var k = (n + h / 30.0) % 12.0;
@@ -255,7 +307,7 @@ public static class ColorConversion
             return (0, 0, l);
         }
 
-        var s = l > 0.5 ? d / (2.0 - max - min) : d / (max + min);
+        var s = l is 0 or 1 ? 0 : (max - l) / Math.Min(l, 1 - l);
         double h;
         if (max == r)
         {
@@ -270,6 +322,6 @@ public static class ColorConversion
             h = (r - g) / d + 4.0;
         }
 
-        return (h * 60.0, s, l);
+        return s < 0 ? ((h * 60.0 + 180) % 360, -s, l) : (h * 60.0, s, l);
     }
 }

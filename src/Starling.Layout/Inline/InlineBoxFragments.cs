@@ -37,6 +37,10 @@ public static class InlineBoxFragments
 
         var lines = new List<LineExtent>();
         CollectLineExtents(box, lines);
+        if (lines.Count > 1 && lines.Exists(static line => line.Order != 0))
+        {
+            MergeVisualRuns(lines);
+        }
 
         var padding = metrics.Padding;
         var border = metrics.Border;
@@ -51,7 +55,8 @@ public static class InlineBoxFragments
 
             // CSS Text 3 §4.1.2: the collapsible space where a line breaks is
             // removed, so a fragment the box continues past ends at its last ink.
-            var right = i == lines.Count - 1 ? line.Right : line.TrimmedRight;
+            var right = i == lines.Count - 1 || (lines[i + 1].Y == line.Y && lines[i + 1].ColumnIndex == line.ColumnIndex)
+                ? line.Right : line.TrimmedRight;
             if (double.IsNegativeInfinity(right))
             {
                 continue;
@@ -147,7 +152,41 @@ public static class InlineBoxFragments
 
     /// <summary>One line's share of the box. <see cref="TrimmedRight"/> excludes
     /// collapsible white space at the end of the line.</summary>
-    private record struct LineExtent(int ColumnIndex, double Y, double BaselineY, double Left, double Right, double TrimmedRight);
+    private record struct LineExtent(int ColumnIndex, double Y, double BaselineY, double Left, double Right, double TrimmedRight, int Order = 0);
+
+    // An intervening run from outside this box splits the decoration, even
+    // when both pieces land on the same baseline (CSS Break 3 §5.4).
+    private static void MergeVisualRuns(List<LineExtent> lines)
+    {
+        lines.Sort(static (a, b) =>
+        {
+            var column = a.ColumnIndex.CompareTo(b.ColumnIndex);
+            var row = a.Y.CompareTo(b.Y);
+            return column != 0 ? column : row != 0 ? row : a.Order.CompareTo(b.Order);
+        });
+        var count = 1;
+        for (var i = 1; i < lines.Count; i++)
+        {
+            var previous = lines[count - 1];
+            var current = lines[i];
+            if (current.ColumnIndex == previous.ColumnIndex && current.Y == previous.Y
+                && (previous.Order == 0 || current.Order == previous.Order + 1))
+            {
+                lines[count - 1] = previous with
+                {
+                    Left = Math.Min(previous.Left, current.Left),
+                    Right = Math.Max(previous.Right, current.Right),
+                    TrimmedRight = Math.Max(previous.TrimmedRight, current.TrimmedRight),
+                    Order = current.Order,
+                };
+            }
+            else
+            {
+                lines[count++] = current;
+            }
+        }
+        lines.RemoveRange(count, lines.Count - count);
+    }
 
     private static void CollectLineExtents(Box.Box box, List<LineExtent> lines)
     {
@@ -182,10 +221,10 @@ public static class InlineBoxFragments
     {
         var right = fragment.X + fragment.Width;
         var trimmedRight = fragment.Text.Length == 0 || (collapses && WhiteSpaceMode.IsTrimmableSpace(fragment.Text)) ? double.NegativeInfinity : right;
-        for (var i = 0; i < lines.Count; i++)
+        for (var i = 0; fragment.VisualOrder == 0 && i < lines.Count; i++)
         {
             var line = lines[i];
-            if (line.Y.Equals(fragment.Y) && line.ColumnIndex == fragment.ColumnIndex)
+            if (line.Order == 0 && line.Y.Equals(fragment.Y) && line.ColumnIndex == fragment.ColumnIndex)
             {
                 lines[i] = line with
                 {
@@ -197,7 +236,7 @@ public static class InlineBoxFragments
             }
         }
 
-        lines.Add(new LineExtent(fragment.ColumnIndex, fragment.Y, fragment.Y + fragment.Baseline, fragment.X, right, trimmedRight));
+        lines.Add(new LineExtent(fragment.ColumnIndex, fragment.Y, fragment.Y + fragment.Baseline, fragment.X, right, trimmedRight, fragment.VisualOrder));
     }
 
 }

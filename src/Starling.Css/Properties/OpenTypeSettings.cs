@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
 using Starling.Css.Values;
@@ -8,6 +9,27 @@ namespace Starling.Css.Properties;
 
 internal static class OpenTypeSettings
 {
+    // FontVariation uses single precision. Keep the limit within its six
+    // guaranteed decimal digits so it round-trips through CSSOM.
+    internal static readonly double AxisLimit =
+        double.Parse(float.MaxValue.ToString("G6", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+
+    internal static double Coordinate(double value)
+    {
+        if (Math.Abs(value) <= AxisLimit)
+        {
+            return value;
+        }
+#if STARLING_BLOOD_ENGINE
+        Span<double> values = [value, AxisLimit];
+        if (Starling.Codecs.BloodNative.TryCssFontAdjust(values, 4))
+        {
+            return values[0];
+        }
+#endif
+        return double.IsNaN(value) ? 0 : Math.Clamp(value, -AxisLimit, AxisLimit);
+    }
+
     // The value grammar validates the component structure. The tag type
     // adds length and character constraints to its <string> production.
     internal static bool ValidTags(string name, IReadOnlyList<CssComponentValue> components)
@@ -103,7 +125,13 @@ internal static class OpenTypeSettings
         var items = list.Values;
         if (items is [CssString single, CssNumber amount])
         {
-            if (variation || (amount.Value >= 0 && amount.Value != 1 && amount.Value == Math.Floor(amount.Value)))
+            if (variation)
+            {
+                var coordinate = Coordinate(amount.Value);
+                return coordinate == amount.Value ? value : new CssValueList([single, new CssNumber(coordinate)]);
+            }
+
+            if (amount.Value >= 0 && amount.Value != 1 && amount.Value == Math.Floor(amount.Value))
             {
                 return value;
             }
@@ -128,7 +156,11 @@ internal static class OpenTypeSettings
             }
 
             var setting = i + 1 < items.Count ? items[i + 1] : null;
-            if (!variation)
+            if (variation && setting is CssNumber coordinate)
+            {
+                setting = new CssNumber(Coordinate(coordinate.Value));
+            }
+            else if (!variation)
             {
                 setting = setting switch
                 {
@@ -169,7 +201,8 @@ internal static class OpenTypeSettings
         string? previous = null;
         for (var i = 0; i + 1 < items.Count; i += 3)
         {
-            if (items[i] is not CssString tag || items[i + 1] is not CssNumber
+            if (items[i] is not CssString tag || items[i + 1] is not CssNumber coordinate
+                || !(Math.Abs(coordinate.Value) <= AxisLimit)
                 || (i > 0 && items[i - 1] is not CssKeyword { Name: "" })
                 || string.CompareOrdinal(previous, tag.Value) >= 0)
             {

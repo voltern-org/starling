@@ -69,8 +69,8 @@ internal sealed partial class GridLayout
         var template = style.Get(direction.Rows ? PropertyId.GridTemplateRows : PropertyId.GridTemplateColumns);
         var definitions = ParseTrackDefs(template,
             new(container, horizontal, availableTracks, items, direction.Rows, availableStack), trackGap, out var repeats);
-        var areas = ParseAreas(style.Get(PropertyId.GridTemplateAreas));
-        var explicitTracks = parent?.Count ?? Math.Max(definitions.Count, (direction.Rows ? areas?.Rows : areas?.Cols) ?? 0);
+        var areas = style.Get(PropertyId.GridTemplateAreas) as CssGridAreas;
+        var explicitTracks = parent?.Count ?? Math.Max(definitions.Count, (direction.Rows ? areas?.Rows : areas?.Columns) ?? 0);
         var names = ReadLineNames(template, repeats, parent, areas, direction.Rows);
         var specs = ResolvePlacements(items, explicitTracks, names, direction.Rows, parent.HasValue, out var origin);
         var count = origin + explicitTracks;
@@ -144,7 +144,8 @@ internal sealed partial class GridLayout
             placed.Span = spec.Span;
             placed.Start = maximum;
             var item = items[i];
-            SizeLaneItem(item, style, ref placed, axis, horizontal, direction, stackReversed, availableStack);
+            SizeLaneItem(item, style, ref placed, axis, horizontal, direction, stackReversed, availableStack,
+                trackGap, autoPlaced: spec.Start is null);
             // A negative margin cannot move a track's running position back.
             var outer = horizontal
                 ? placed.Height + item.Padding.Vertical + item.Border.Vertical + item.Margin.Vertical

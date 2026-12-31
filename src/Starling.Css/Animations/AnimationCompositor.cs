@@ -267,22 +267,30 @@ public sealed class AnimationCompositor
             _paths.Observe(path, _animations.Document);
         }
 
-        var decls = IsUndisplayed(staticStyle) ? [] : BuildDeclarations(staticStyle);
-        if (_lastDecls.TryGetValue(element, out var prior) ? !DeclsEqual(prior, decls) : decls.Count > 0)
+        _beforeChange.TryGetValue(element, out var before);
+        var hides = IsUndisplayed(staticStyle);
+        if (hides && before is not null && !IsUndisplayed(before) && DeclaresTimedTransition(staticStyle))
         {
-            _animations.OnAnimationsCascaded(element, decls);
-            if (decls.Count == 0)
-            {
-                _lastDecls.Remove(element);
-            }
-            else
-            {
-                _lastDecls[element] = decls;
-            }
+            // A discrete exit can keep the element rendered and allow its
+            // other properties to transition until display reaches none.
+            _transitions.OnValueChanged(element, PropertyId.Display,
+                before.Get(PropertyId.Display), staticStyle.Get(PropertyId.Display), staticStyle.Get);
         }
+        var hidden = hides && _transitions.GetTransition(element, PropertyId.Display) is null;
 
         // Compare the static values before and after this style change.
-        if (!_beforeChange.TryGetValue(element, out var before))
+        if (hidden)
+        {
+            // CSS Transitions 2 §3. An undisplayed element cannot start
+            // transitions and loses the ones that are still in flight.
+            _transitions.Forget(element);
+            _beforeChange.AddOrUpdate(element, staticStyle);
+            if (before is not null && !IsUndisplayed(before))
+            {
+                ForgetUndisplayedDescendants(element);
+            }
+        }
+        else if (before is null)
         {
             _beforeChange.Add(element, staticStyle);
         }
@@ -296,8 +304,15 @@ public sealed class AnimationCompositor
                 Func<PropertyId, CssValue?> read = p => p == PropertyId.TransitionProperty ? transitionProperty
                     : staticStyle.TryGet(p, out var v) ? v : null;
                 var candidates = TransitionEngine.Candidates(before.Get(PropertyId.TransitionBehavior), staticStyle.Get(PropertyId.TransitionBehavior));
+                KeyframeValueResolver? colors = null;
+                KeyframeValueResolver? previous = null;
+                KeyframeValueResolver? current = null;
                 foreach (var prop in candidates)
                 {
+                    if (hides && prop == PropertyId.Display)
+                    {
+                        continue;
+                    }
                     if (before.TryGet(prop, out var oldVal) && staticStyle.TryGet(prop, out var newVal)
                         && !ReferenceEquals(oldVal, newVal))
                     {
@@ -306,19 +321,44 @@ public sealed class AnimationCompositor
                             continue;
                         }
 
+                        // CSS Transitions §3 samples prior effects at the
+                        // same time over both styles. A full replacement
+                        // masks a change, but an implicit endpoint or an
+                        // additive effect can still depend on that change.
+                        if (_animations.Document.AnimatesProperty(element, prop))
+                        {
+                            var parent = InheritanceSource(element, null);
+                            previous ??= new KeyframeValueResolver();
+                            previous.Reset(element, before, before.CustomProperties, parent);
+                            previous.Property = prop;
+                            current ??= new KeyframeValueResolver();
+                            current.Reset(element, staticStyle, staticStyle.CustomProperties, parent);
+                            current.Property = prop;
+                            oldVal = _animations.GetEffective(element, prop, previous.Endpoint(oldVal), previous.Resolve) ?? oldVal;
+                            newVal = _animations.GetEffective(element, prop, current.Endpoint(newVal), current.Resolve) ?? newVal;
+                        }
+
                         if (AllowsKeywords(staticStyle, prop))
                         {
                             oldVal = Interpolator.SizeEndpoint(oldVal);
                             newVal = Interpolator.SizeEndpoint(newVal);
                         }
-                        else if (prop is PropertyId.BoxShadow or PropertyId.TextShadow)
+                        else if (UsesCurrentColor(prop))
                         {
                             if (CssValueEquality.DeepEquals(oldVal, newVal))
                             {
                                 continue;
                             }
-                            oldVal = Interpolator.ShadowEndpoint(oldVal, before.GetColor(PropertyId.Color));
-                            newVal = Interpolator.ShadowEndpoint(newVal, staticStyle.GetColor(PropertyId.Color));
+                            if (colors is null)
+                            {
+                                colors = new KeyframeValueResolver();
+                                colors.Reset(element, staticStyle, staticStyle.CustomProperties, InheritanceSource(element, null));
+                            }
+                            colors.Property = prop;
+                            // Keep currentColor in the effect. Its value can change on
+                            // every frame as the color property itself transitions.
+                            _transitions.ApplyChange(element, prop, oldVal, newVal, read, colors.ResolveEndpoint);
+                            continue;
                         }
 
                         _transitions.OnValueChanged(element, prop, oldVal, newVal, read);
@@ -329,9 +369,21 @@ public sealed class AnimationCompositor
             }
 
             _beforeChange.AddOrUpdate(element, staticStyle);
-            if (IsUndisplayed(staticStyle) && !IsUndisplayed(before))
+        }
+
+        // Newly declared or canceled CSS animations enter the effect
+        // stack only after comparing the styles for transitions.
+        var decls = hidden ? [] : BuildDeclarations(staticStyle);
+        if (_lastDecls.TryGetValue(element, out var prior) ? !DeclsEqual(prior, decls) : decls.Count > 0)
+        {
+            _animations.OnAnimationsCascaded(element, decls);
+            if (decls.Count == 0)
             {
-                ForgetUndisplayedDescendants(element);
+                _lastDecls.Remove(element);
+            }
+            else
+            {
+                _lastDecls[element] = decls;
             }
         }
     }
@@ -694,6 +746,16 @@ public sealed class AnimationCompositor
             }
         }
 
+        // currentColor in shadows and colors follows the current sample,
+        // regardless of the source order of the keyframe declarations.
+        var color = SampleFirst(element, PropertyId.Color, baseStyle, resolver, animated, transitioned)
+            ?? FrameValue(customFrame, PropertyId.Color);
+        if (color is not null)
+        {
+            (overrides ??= scratch.Overrides)[PropertyId.Color] = color;
+            resolver.CurrentColor = color as CssColor;
+        }
+
         // Each effect composites over the underlying value: the cascaded
         // value, or the result of the effects before it (Web Animations 1 §5.4).
         foreach (var key in animated)
@@ -703,6 +765,10 @@ public sealed class AnimationCompositor
                 continue;
             }
 
+            if (prop == PropertyId.Color)
+            {
+                continue;
+            }
             var physical = Interpolator.IsSize(prop) ? StyleEngine.PhysicalProperty(baseStyle, prop) : prop;
             resolver.Property = physical;
             var animVal = baseStyle.TryGet(physical, out var underlying)
@@ -723,7 +789,12 @@ public sealed class AnimationCompositor
                 continue;
             }
 
-            var transVal = _transitions.GetEffective(element, prop);
+            if (prop == PropertyId.Color)
+            {
+                continue;
+            }
+            resolver.Property = prop;
+            var transVal = _transitions.GetEffective(element, prop, UsesCurrentColor(prop) ? resolver.ResolveEndpoint : null);
             if (transVal is null)
             {
                 continue;
@@ -839,6 +910,9 @@ public sealed class AnimationCompositor
         return overrides is null ? pseudoStyle : pseudoStyle.WithOverrides(overrides);
     }
 
+    private static bool UsesCurrentColor(PropertyId property) => property is PropertyId.BoxShadow or PropertyId.TextShadow
+        or PropertyId.Fill or PropertyId.Stroke || (property != PropertyId.Color && PropertyRegistry.IsColorProperty(property));
+
     private static bool AllowsKeywords(ComputedStyle style, PropertyId property) => Interpolator.IsSize(property)
         && style.Get(PropertyId.InterpolateSize) is CssKeyword { Name: "allow-keywords" };
 
@@ -893,7 +967,11 @@ public sealed class AnimationCompositor
         private ComputedStyle? _parent;
         private IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> _customProperties = null!;
 
-        public KeyframeValueResolver() => Resolve = ResolveValue;
+        public KeyframeValueResolver()
+        {
+            Resolve = ResolveValue;
+            ResolveEndpoint = Endpoint;
+        }
 
         public void Reset(Element element, ComputedStyle style,
             IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties, ComputedStyle? parent)
@@ -902,6 +980,7 @@ public sealed class AnimationCompositor
             _style = style;
             _parent = parent;
             _customProperties = customProperties;
+            CurrentColor = null;
             LengthContext = style.LengthContext;
             Property = default;
         }
@@ -913,8 +992,24 @@ public sealed class AnimationCompositor
 
         public Func<CssValue, CssValue?> Resolve { get; }
 
+        public Func<CssValue, CssValue?> ResolveEndpoint { get; }
+
+        public CssColor? CurrentColor { get; set; }
+
         public CssValue Endpoint(CssValue value)
         {
+            if (value is CssColorMix mix)
+            {
+                var current = Property == PropertyId.Color
+                    ? _parent?.GetColor(PropertyId.Color) ?? CssColor.Black
+                    : CurrentColor ?? _style.GetColor(PropertyId.Color);
+                return mix.Compute(LengthContext, current);
+            }
+            if (Property is PropertyId.OutlineOffset or PropertyId.OutlineWidth or PropertyId.ColumnRuleWidth
+                or PropertyId.BorderTopWidth or PropertyId.BorderRightWidth or PropertyId.BorderBottomWidth or PropertyId.BorderLeftWidth)
+            {
+                return _style.LineDimension(value);
+            }
             if (Property is PropertyId.FontWeight or PropertyId.FontStretch or PropertyId.FontSizeAdjust
                 or PropertyId.FontVariationSettings or PropertyId.FontFeatureSettings)
             {
@@ -922,7 +1017,25 @@ public sealed class AnimationCompositor
             }
             if (Property is PropertyId.TextShadow or PropertyId.BoxShadow)
             {
-                return Interpolator.ShadowEndpoint(value, _style.GetColor(PropertyId.Color));
+                return Interpolator.ShadowEndpoint(value, CurrentColor ?? _style.GetColor(PropertyId.Color));
+            }
+            if (value is CssKeyword { Name: var name } && (Property == PropertyId.Color || UsesCurrentColor(Property)))
+            {
+                if (name.Equals("currentcolor", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Property == PropertyId.Color
+                        ? _parent?.GetColor(PropertyId.Color) ?? CssColor.Black
+                        : CurrentColor ?? _style.GetColor(PropertyId.Color);
+                }
+                if (Property == PropertyId.OutlineColor && name == "auto"
+                    && _style.Get(PropertyId.OutlineStyle) is not CssKeyword { Name: "auto" })
+                {
+                    return CurrentColor ?? _style.GetColor(PropertyId.Color);
+                }
+                if (SystemColors.TryGet(name, out var color))
+                {
+                    return color;
+                }
             }
             return AllowsKeywords(_style, Property) ? Interpolator.SizeEndpoint(value) : value;
         }
@@ -1048,7 +1161,8 @@ public sealed class AnimationCompositor
     {
         for (var ancestor = FlatTree.InheritanceParent(element); ancestor is not null; ancestor = FlatTree.InheritanceParent(ancestor))
         {
-            if (_beforeChange.TryGetValue(ancestor, out var style) && IsUndisplayed(style))
+            if (_beforeChange.TryGetValue(ancestor, out var style) && IsUndisplayed(style)
+                && _transitions.GetTransition(ancestor, PropertyId.Display) is null)
             {
                 return true;
             }

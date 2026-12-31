@@ -95,9 +95,9 @@ public sealed class CssParser
         return false;
     }
 
-    private void SkipInvalidStyleItem()
+    private void SkipInvalidStyleItem(bool inDescriptorList = false)
     {
-        var atRule = Current.Type == CssTokenType.AtKeyword;
+        var stopAtBlock = inDescriptorList || Current.Type == CssTokenType.AtKeyword;
 #if STARLING_BLOOD_ENGINE
         // Recovery alone needs the token kinds. Limit lookahead so an
         // invalid prefix cannot make each error scan the rest of the sheet.
@@ -118,16 +118,16 @@ public sealed class CssParser
             };
         }
 
-        var skip = Starling.Codecs.BloodNative.CssDeclarationRecovery(kinds, atRule ? 2 : 1);
+        var skip = Starling.Codecs.BloodNative.CssDeclarationRecovery(kinds, inDescriptorList ? 3 : stopAtBlock ? 2 : 1);
         if (skip > 0 && skip <= kinds.Length)
         {
             _position += skip;
             return;
         }
 #endif
-        while (!IsEnd && !ConsumeIf(CssTokenType.Semicolon))
+        while (!IsEnd && !(inDescriptorList && Current.Type == CssTokenType.RightBrace) && !ConsumeIf(CssTokenType.Semicolon))
         {
-            var block = atRule && Current.Type == CssTokenType.LeftBrace;
+            var block = stopAtBlock && Current.Type == CssTokenType.LeftBrace;
             ConsumeComponentValue();
             if (block)
             {
@@ -185,7 +185,14 @@ public sealed class CssParser
                 continue;
             }
 
-            ConsumeUntil(CssTokenType.Semicolon, CssTokenType.RightBrace);
+            if (allowNesting)
+            {
+                ConsumeUntil(CssTokenType.Semicolon, CssTokenType.RightBrace);
+            }
+            else
+            {
+                SkipInvalidStyleItem(inDescriptorList: true);
+            }
         }
 
         FlushTrailing();
@@ -211,7 +218,7 @@ public sealed class CssParser
         for (var i = _position; i < _tokens.Count; i++)
         {
             var t = _tokens[i].Type;
-            if (t == CssTokenType.LeftParen || t == CssTokenType.LeftSquare)
+            if (t is CssTokenType.LeftParen or CssTokenType.Function or CssTokenType.LeftSquare)
             {
                 depth++;
             }
@@ -329,12 +336,13 @@ public sealed class CssParser
             return new AtRule(name, prelude, [], declarations) { HasBlock = true };
         }
 
-        // CSS Paged Media 3 §3: an @page body holds descriptors and margin rules.
-        if (name.Equals("page", StringComparison.OrdinalIgnoreCase) && context != RuleContext.StyleRuleBlock)
+        // Both at-rules accept descriptors and child blocks of descriptors.
+        if (context != RuleContext.StyleRuleBlock && (name.Equals("page", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("font-feature-values", StringComparison.OrdinalIgnoreCase)))
         {
-            var (descriptors, marginRules) = ParsePageBody();
+            var (descriptors, children) = ParseDescriptorBody();
             ConsumeIf(CssTokenType.RightBrace);
-            return new AtRule(name, prelude, marginRules, descriptors) { HasBlock = true };
+            return new AtRule(name, prelude, children, descriptors) { HasBlock = true };
         }
 
         // CSS Nesting 1: when an at-rule (media/supports/layer) appears inside a style rule,
@@ -363,10 +371,10 @@ public sealed class CssParser
         return new AtRule(name, prelude, rules, []) { HasBlock = true };
     }
 
-    private (IReadOnlyList<CssDeclaration> Descriptors, IReadOnlyList<CssRule> MarginRules) ParsePageBody()
+    private (IReadOnlyList<CssDeclaration> Descriptors, IReadOnlyList<CssRule> Children) ParseDescriptorBody()
     {
         var descriptors = new List<CssDeclaration>();
-        var marginRules = new List<CssRule>();
+        var children = new List<CssRule>();
         while (!IsEnd && Current.Type != CssTokenType.RightBrace)
         {
             SkipWhitespaceAndSemicolons();
@@ -377,20 +385,20 @@ public sealed class CssParser
 
             if (Current.Type == CssTokenType.AtKeyword)
             {
-                var marginName = Current.Value;
+                var name = Current.Value;
                 _position++;
-                var marginPrelude = ConsumeComponentValuesUntil(preserveWhitespace: false, CssTokenType.Semicolon, CssTokenType.LeftBrace, CssTokenType.RightBrace);
+                var prelude = ConsumeComponentValuesUntil(preserveWhitespace: false, CssTokenType.Semicolon, CssTokenType.LeftBrace, CssTokenType.RightBrace);
                 if (Current.Type != CssTokenType.LeftBrace)
                 {
                     ConsumeIf(CssTokenType.Semicolon);
-                    marginRules.Add(new AtRule(marginName, marginPrelude, [], []) { HasBlock = false });
+                    children.Add(new AtRule(name, prelude, [], []) { HasBlock = false });
                     continue;
                 }
 
                 _position++;
-                var marginDescriptors = ParseDeclarationsAndNested(allowNesting: false).Declarations;
+                var declarations = ParseDeclarationsAndNested(allowNesting: false).Declarations;
                 ConsumeIf(CssTokenType.RightBrace);
-                marginRules.Add(new AtRule(marginName, marginPrelude, [], marginDescriptors) { HasBlock = true });
+                children.Add(new AtRule(name, prelude, [], declarations) { HasBlock = true });
                 continue;
             }
 
@@ -400,10 +408,10 @@ public sealed class CssParser
                 continue;
             }
 
-            ConsumeUntil(CssTokenType.Semicolon, CssTokenType.RightBrace);
+            SkipInvalidStyleItem(inDescriptorList: true);
         }
 
-        return (descriptors, marginRules);
+        return (descriptors, children);
     }
 
     private static bool IsConditionalAtRule(string name)

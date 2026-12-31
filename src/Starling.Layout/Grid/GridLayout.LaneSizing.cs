@@ -155,7 +155,7 @@ internal sealed partial class GridLayout
     }
 
     private void SizeLaneItem(Box.Box item, ComputedStyle style, ref LaneItem placed, PositioningAxis axis, bool horizontal,
-        LaneDirection direction, bool stackReversed, double? stack)
+        LaneDirection direction, bool stackReversed, double? stack, double trackGap, bool autoPlaced)
     {
         var cell = SpanExtent(axis.Positions, axis.Sizes, placed.Track, placed.Span);
         var inlineBasis = direction.Rows ? stack : cell;
@@ -172,8 +172,11 @@ internal sealed partial class GridLayout
         {
             var parent = new ParentTrackSpan(axis.Positions, axis.Sizes, placed.Track, placed.Span)
             {
-                LineNames = axis.Names,
+                // Auto-placement depends on layout, so the inherited names
+                // cannot participate in placement (CSS Grid 3 §3.2).
+                LineNames = autoPlaced ? null : axis.Names,
                 ExplicitStart = axis.ExplicitStart,
+                NominalGap = trackGap,
             };
             placed.Subgrid = horizontal ? new SubgridTracks { Columns = parent } : new SubgridTracks { Rows = parent };
         }
@@ -194,11 +197,12 @@ internal sealed partial class GridLayout
             fixedHeight = subgrid ? fill : _block.ClampHeight(item, fill, cell);
         }
 
-        placed.Width = LaneWidth(item, horizontal ? cell : stack, fixedHeight, horizontal && stretch, horizontal && subgrid);
+        placed.Width = LaneWidth(item, horizontal ? cell : stack, fixedHeight, horizontal && stretch, horizontal && subgrid,
+            placed.Subgrid);
         placed.Height = fixedHeight ?? LaneNaturalHeight(item, placed.Width, cellHeight, placed.Subgrid);
     }
 
-    private double LaneWidth(Box.Box item, double? basis, double? height, bool stretch, bool subgrid)
+    private double LaneWidth(Box.Box item, double? basis, double? height, bool stretch, bool subgrid, SubgridTracks inherited = default)
     {
         var available = basis is { } w
             ? Math.Max(0, w - item.Border.Horizontal - item.Padding.Horizontal - item.Margin.Horizontal)
@@ -226,7 +230,7 @@ internal sealed partial class GridLayout
             }
             else
             {
-                width = MeasureMaxContent(item, height);
+                width = MeasureMaxContent(item, height, inherited);
                 if (width > available && item is not ImageBox && !Inline.InlineLayout.IsTextEntryInput(item.Element))
                 {
                     width = Math.Max(available, _block.MinContentWidth(item));

@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// Each row is a declaration in descending cascade order. Its fields are
+// origin, tree context, inline status, layer in normal order, rule and state.
+// State 0 is available, 1 excluded and 2 an earlier revert-rule declaration.
+fn css_previous_layer(rows: [i32], at: u64, other: u64) -> bool {
+    // Crossing a tree context or leaving a style attribute counts as a layer
+    // boundary. Within a context earlier layers precede later layers even
+    // when !important reversed their priority in the cascade.
+    if rows[other + 1] != rows[at + 1] {
+        return true
+    }
+    if rows[other + 2] != rows[at + 2] {
+        return rows[at + 2] == 1
+    }
+    return rows[other + 3] < rows[at + 3]
+}
+
+// CSS Cascade 5 §7.3.4–6. A rollback discards all declarations in the
+// selected origin (1), layer (2) or rule (3) for this property only. Return
+// the one-based next declaration. An empty result or a cycle acts as unset.
+@export("starling_css_rollback")
+pub fn css_rollback(mut rows: [i32], current: i32, mode: i32) -> i32 {
+    if current < 0 || mode < 1 || mode > 3 || rows.len() % 6 != 0 || rows.len() > 2147483647 {
+        return -1
+    }
+    let at = current.to_u64() * 6
+    if at >= rows.len() || rows[at + 5] != 0 {
+        return -1
+    }
+    let winner = -1i32
+    let other = 0u64
+    while other < rows.len() {
+        let state = rows[other + 5]
+        if state != 1 {
+            let eligible = false
+            if mode == 3 {
+                eligible = other > at && rows[other + 4] != rows[at + 4]
+            } else {
+                eligible = rows[other] < rows[at] ||
+                    (mode == 2 && rows[other] == rows[at] && css_previous_layer(rows, at, other))
+            }
+            if eligible && winner < 0 {
+                // A rule can roll back from an important declaration to a
+                // normal one whose origin or layer leads straight back.
+                if state == 2 {
+                    return -1
+                }
+                winner = (other / 6 + 1).to_i32()
+            } else if !eligible && state == 0 {
+                if other == at && mode == 3 {
+                    rows[other + 5] = 2
+                } else {
+                    rows[other + 5] = 1
+                }
+            }
+        }
+        other += 6
+    }
+    return winner
+}

@@ -28,6 +28,27 @@ AVIF uses the platform decoder. macOS 13 and later include AVIF support. Windows
 
 On first use, `ImageDecodeSupport` checks for a registered AVIF decoder on macOS. If it cannot confirm support there, or runs on another platform, it decodes an AVIF sample. Image requests use the supported formats in the `Accept` header. The same check controls AVIF source selection in `<picture>`.
 
+## Build the Blood engine library
+
+Local Linux and macOS builds use [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28)
+when the compiler is at `$HOME/.blood/toolchains/v0.0.28/blood`.
+The build compiles the [engine package](../src/Starling.Codecs/Blood/package.blood)
+for the host. It copies the library and its license to the build and publish directories.
+The app does not need the compiler at runtime.
+
+Use the same settings for restore, build and publish.
+
+| Build option | Effect |
+| --- | --- |
+| `-p:StarlingBloodCompiler=/absolute/path/to/blood` | Use a different installation of Blood 0.0.28. |
+| `-p:StarlingBloodEngine=true` | Fail the build if the compiler or a required target library is missing. |
+| `-p:StarlingBloodEngineLibrary=/absolute/path/to/libstarling_engine.so` | Use an existing library for the target. Use `libstarling_engine.dylib` on macOS. |
+| `-p:StarlingBloodEngine=false` | Build only the managed implementations of the engine functions. |
+
+Without a compiler or a target library, the default build uses the managed implementations.
+Cross builds require a target library to use Blood. [Image resampling and blur](rendering.md#build-with-blood-resampling-and-blur-on-linux-x64)
+use a separate library.
+
 ## Publish a native CLI
 
 A publish with a runtime identifier compiles `starling` ahead of time (AOT) into a native executable. The target needs no .NET runtime. For macOS on Apple silicon:

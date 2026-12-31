@@ -3,6 +3,7 @@ using Starling.Css.Properties;
 using Starling.Css.PropertiesValues;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
+using static Starling.Css.Values.CssNumericInterpolation;
 
 namespace Starling.Css.Animations;
 
@@ -70,6 +71,11 @@ public static partial class Interpolator
     /// </summary>
     public static CssValue Interpolate(PropertyId property, CssValue from, CssValue to, double progress)
     {
+        if (property is PropertyId.LetterSpacing or PropertyId.WordSpacing)
+        {
+            return CombineSpacing(from, to, progress) ?? Discrete(from, to, progress);
+        }
+
         if ((from is CssCalcSize || to is CssCalcSize) && IsSize(property))
         {
             return CombineSizes(from, to, progress) ?? Discrete(from, to, progress);
@@ -90,10 +96,15 @@ public static partial class Interpolator
             return InterpolateFilters(from, to, progress) ?? Discrete(from, to, progress);
         }
 
-        if (property is PropertyId.BorderSpacing or PropertyId.BorderTopLeftRadius or PropertyId.BorderTopRightRadius
-            or PropertyId.BorderBottomRightRadius or PropertyId.BorderBottomLeftRadius)
+        if (IsDimensionPair(property))
         {
-            return InterpolateDimensions(from, to, progress, pair: true);
+            return CombineDimensions(from, to, progress, pair: true, signed: property == PropertyId.TextDecorationInset)
+                ?? Discrete(from, to, progress);
+        }
+
+        if (IsBorderImageDimension(property))
+        {
+            return CombineBorderImage(property, from, to, progress) ?? Discrete(from, to, progress);
         }
 
         if (ReferenceEquals(from, to))
@@ -168,25 +179,6 @@ public static partial class Interpolator
                 : Discrete(from, to, progress);
         }
 
-        // CSS Backgrounds 3 §6.3, §6.4: slice, width and outset interpolate
-        // per side when both sides hold the same kind of value.
-        var borderImage = property switch
-        {
-            PropertyId.BorderImageSlice => CssBorderImage.InterpolateSlice(from, to, progress),
-            PropertyId.BorderImageWidth => CssBorderImage.InterpolateWidth(from, to, progress),
-            PropertyId.BorderImageOutset => CssBorderImage.InterpolateOutset(from, to, progress),
-            _ => null,
-        };
-        if (borderImage is not null)
-        {
-            return borderImage;
-        }
-
-        if (property is PropertyId.BorderImageSlice or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset)
-        {
-            return Discrete(from, to, progress);
-        }
-
         if (property is PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows)
         {
             return InterpolateGridTracks(from, to, progress) ?? Discrete(from, to, progress);
@@ -254,12 +246,15 @@ public static partial class Interpolator
         {
             PropertyId.Transform => TransformInterpolation.AddTransform(underlying, value),
             PropertyId.BoxShadow => AddBoxShadows(underlying, value),
+            _ when IsDimensionPair(property) => CombineDimensions(underlying, value, null, pair: true, signed: property == PropertyId.TextDecorationInset),
+            _ when IsBorderImageDimension(property) => CombineBorderImage(property, underlying, value, null),
             _ when IsBackgroundList(property) => CombineBackground(property, underlying, value, null),
             PropertyId.FontStretch or PropertyId.FontSizeAdjust or PropertyId.FontVariationSettings =>
                 CombineFontSettings(property, underlying, value, null),
             PropertyId.TextShadow when underlying is CssTextShadow a && value is CssTextShadow b =>
                 new CssTextShadow([.. a.Layers, .. b.Layers]),
             PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows => InterpolateGridTracks(underlying, value, null),
+            PropertyId.LetterSpacing or PropertyId.WordSpacing => CombineSpacing(underlying, value, null),
             _ when IsIntrinsicSize(property) => CombineIntrinsicSize(underlying, value, null),
             PropertyId.Translate => TransformInterpolation.AddTranslate(underlying, value),
             PropertyId.Scale => TransformInterpolation.CombineScale(underlying, value, accumulate: false),
@@ -283,12 +278,15 @@ public static partial class Interpolator
         {
             PropertyId.Transform => TransformInterpolation.AccumulateTransform(underlying, value),
             PropertyId.BoxShadow => CombineBoxShadows(underlying, value, null),
+            _ when IsDimensionPair(property) => CombineDimensions(underlying, value, null, pair: true, signed: property == PropertyId.TextDecorationInset),
+            _ when IsBorderImageDimension(property) => CombineBorderImage(property, underlying, value, null),
             _ when IsBackgroundList(property) => CombineBackground(property, underlying, value, null),
             PropertyId.FontStretch or PropertyId.FontSizeAdjust or PropertyId.FontVariationSettings =>
                 CombineFontSettings(property, underlying, value, null),
             PropertyId.TextShadow when underlying is CssTextShadow a && value is CssTextShadow b =>
                 CombineTextShadows(a, b, null),
             PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows => InterpolateGridTracks(underlying, value, null),
+            PropertyId.LetterSpacing or PropertyId.WordSpacing => CombineSpacing(underlying, value, null),
             _ when IsIntrinsicSize(property) => CombineIntrinsicSize(underlying, value, null),
             PropertyId.Translate => TransformInterpolation.AddTranslate(underlying, value),
             PropertyId.Scale => TransformInterpolation.CombineScale(underlying, value, accumulate: true),
@@ -320,33 +318,38 @@ public static partial class Interpolator
         return false;
     }
 
-    // CSS Sizing 3 and CSS Backgrounds 3: these non-negative dimensions
-    // interpolate as length-percentages, including overshooting easing curves.
-    private static CssValue InterpolateDimensions(CssValue from, CssValue to, double progress, bool pair)
-    {
-        if (progress == 0 || ReferenceEquals(from, to))
-        {
-            return from;
-        }
-        if (progress == 1)
-        {
-            return to;
-        }
+    private static bool IsDimensionPair(PropertyId property) => property is PropertyId.BorderSpacing or PropertyId.TextDecorationInset
+        or PropertyId.BorderTopLeftRadius or PropertyId.BorderTopRightRadius
+        or PropertyId.BorderBottomRightRadius or PropertyId.BorderBottomLeftRadius;
 
+    private static bool IsBorderImageDimension(PropertyId property)
+        => property is PropertyId.BorderImageSlice or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset;
+
+    private static CssValue? CombineBorderImage(PropertyId property, CssValue from, CssValue to, double? progress)
+        => property switch
+        {
+            PropertyId.BorderImageSlice => CssBorderImage.CombineSlice(from, to, progress),
+            PropertyId.BorderImageWidth => CssBorderImage.CombineWidth(from, to, progress),
+            PropertyId.BorderImageOutset => CssBorderImage.CombineOutset(from, to, progress),
+            _ => null,
+        };
+
+    private static CssValue InterpolateDimensions(CssValue from, CssValue to, double progress, bool pair)
+        => CombineDimensions(from, to, progress, pair) ?? Discrete(from, to, progress);
+
+    // A single radius or spacing supplies both axes before addition or interpolation.
+    private static CssValue? CombineDimensions(CssValue from, CssValue to, double? progress, bool pair, bool signed = false)
+    {
         var (fromX, fromY) = Axes(from);
         var (toX, toY) = Axes(to);
-        var x = CombineDimension(fromX, toX, progress, signed: false);
-        if (x is null)
-        {
-            return Discrete(from, to, progress);
-        }
-        if (!pair || (ReferenceEquals(fromX, fromY) && ReferenceEquals(toX, toY)))
+        var x = CombineDimension(fromX, toX, progress, signed);
+        if (x is null || !pair || (ReferenceEquals(fromX, fromY) && ReferenceEquals(toX, toY)))
         {
             return x;
         }
 
-        var y = CombineDimension(fromY, toY, progress, signed: false);
-        return y is null ? Discrete(from, to, progress) : x == y ? x : new CssValueList([x, y]);
+        var y = CombineDimension(fromY, toY, progress, signed);
+        return y is null ? null : x == y ? x : new CssValueList([x, y]);
 
         static (CssValue, CssValue) Axes(CssValue value) =>
             value is CssValueList { Values: [var horizontal, var vertical] } ? (horizontal, vertical) : (value, value);
@@ -389,10 +392,9 @@ public static partial class Interpolator
         PropertyId.BorderTopColor or PropertyId.BorderRightColor
             or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor => true,
         _ when IsDimension(property) => true,
-        PropertyId.BorderSpacing or PropertyId.BorderTopLeftRadius or PropertyId.BorderTopRightRadius
-            or PropertyId.BorderBottomRightRadius or PropertyId.BorderBottomLeftRadius => true,
-        PropertyId.BorderTopWidth or PropertyId.BorderRightWidth
-            or PropertyId.BorderBottomWidth or PropertyId.BorderLeftWidth => true,
+        _ when IsDimensionPair(property) => true,
+        PropertyId.OutlineColor or PropertyId.AccentColor or PropertyId.CaretColor
+            or PropertyId.ColumnRuleColor or PropertyId.TextDecorationColor or PropertyId.TextEmphasisColor => true,
         PropertyId.LineHeight or PropertyId.LetterSpacing or PropertyId.WordSpacing => true,
         PropertyId.Transform or PropertyId.Translate or PropertyId.Scale or PropertyId.Rotate => true,
         PropertyId.Perspective => true,
@@ -400,7 +402,7 @@ public static partial class Interpolator
         PropertyId.BackgroundImage => true,
         _ when IsBackgroundList(property) => true,
         PropertyId.ClipPath or PropertyId.D => true,
-        PropertyId.BorderImageSlice or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset => true,
+        _ when IsBorderImageDimension(property) => true,
         PropertyId.Fill or PropertyId.Stroke or PropertyId.StopColor or PropertyId.FloodColor => true,
         PropertyId.X or PropertyId.Y or PropertyId.Cx or PropertyId.Cy or PropertyId.R or PropertyId.Rx or PropertyId.Ry => true,
         PropertyId.StrokeWidth or PropertyId.StrokeDashoffset or PropertyId.StrokeMiterlimit => true,
@@ -441,26 +443,6 @@ public static partial class Interpolator
             PropertyId.FontWeight => Blend(from, to, progress, 1, 1000),
             _ => Lerp(from, to, progress),
         };
-
-    private static double Blend(double from, double to, double progress, double min, double max, bool integer = false)
-    {
-#if STARLING_BLOOD_ENGINE
-        Span<double> sample = stackalloc double[] { progress, from, to, min, max, integer ? 1 : 0 };
-        if (Starling.Codecs.BloodNative.TryAnimationSample(sample, 0))
-        {
-            return sample[0];
-        }
-#endif
-        var value = Lerp(from, to, progress);
-        if (integer)
-        {
-            // CSS Values §5 rounds ties toward positive infinity.
-            var lower = Math.Floor(value);
-            value = value - lower >= 0.5 ? lower + 1 : lower;
-        }
-
-        return Math.Clamp(value, min, max);
-    }
 
     private static CssValue Discrete(CssValue from, CssValue to, double progress)
         => progress < 0.5 ? from : to;

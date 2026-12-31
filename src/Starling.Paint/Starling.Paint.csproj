@@ -2,6 +2,9 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(StarlingBloodEngine)' == 'true'">
+    <DefineConstants>$(DefineConstants);STARLING_BLOOD_ENGINE</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(StarlingBloodLibrary)' != ''">
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefineConstants>$(DefineConstants);STARLING_BLOOD</DefineConstants>

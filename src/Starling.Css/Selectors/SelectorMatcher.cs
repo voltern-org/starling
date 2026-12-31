@@ -347,8 +347,10 @@ public static class SelectorMatcher
 
         var compound = selector.RightmostCompound.SimpleSelectors;
         var subjectContext = context.WithShadowHost(null);
-        var featureless = ReferenceEquals(originating, context.ShadowHost);
-        var namesHost = false;
+        if (ReferenceEquals(originating, context.ShadowHost) && !AllowsShadowHost(compound))
+        {
+            return false;
+        }
         PseudoElementSelector? pseudo = null;
         for (var i = 0; i < compound.Count; i++)
         {
@@ -385,24 +387,13 @@ public static class SelectorMatcher
                 continue;
             }
 
-            if (featureless)
-            {
-                if (simple is not (NestingSelector or PseudoClassSelector { Name: "host" or "host-context" or "scope" or "is" or "where" or "matches" or "has" }))
-                {
-                    return false;
-                }
-
-                namesHost |= simple is not PseudoClassSelector { Name: "has" };
-            }
-
             if (!MatchesSimple(simple, originating, context))
             {
                 return false;
             }
         }
 
-        return pseudo is not null && (!featureless || namesHost)
-            && MatchesLeftOf(selector, selector.Parts.Count - 1, originating, context);
+        return pseudo is not null && MatchesLeftOf(selector, selector.Parts.Count - 1, originating, context);
     }
 
     private static bool ContainsAll(IReadOnlyCollection<string> names, IReadOnlyList<string> required)
@@ -508,19 +499,57 @@ public static class SelectorMatcher
         return MatchesCompound(selector, element, context);
     }
 
+    // Selectors 4 §3.2. A featureless host can match a logical combination
+    // only if some argument can target it. In particular, negating an
+    // ineligible selector cannot turn it into an eligible one.
+    private static bool AllowsShadowHost(IReadOnlyList<SimpleSelector> simples)
+    {
+        var namesHost = false;
+        for (var i = 0; i < simples.Count; i++)
+        {
+            switch (simples[i])
+            {
+                case PseudoElementSelector:
+                    return namesHost;
+                case NestingSelector or PseudoClassSelector { Name: "host" or "host-context" or "scope" }:
+                    namesHost = true;
+                    break;
+                case PseudoClassSelector { Name: "has" }:
+                    // Only alongside another selector allowed to match the host.
+                    break;
+                case PseudoClassSelector { Name: "is" or "where" or "matches" or "not", Argument: SelectorList list }
+                    when AllowsShadowHost(list):
+                    namesHost = true;
+                    break;
+                default:
+                    return false;
+            }
+        }
+        return namesHost;
+    }
+
+    private static bool AllowsShadowHost(SelectorList list)
+    {
+        for (var i = 0; i < list.Selectors.Count; i++)
+        {
+            if (list.Selectors[i] is { Parts.Count: > 0 } argument && AllowsShadowHost(argument.RightmostCompound.SimpleSelectors))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static bool MatchesCompound(CompoundSelector selector, Element element, SelectorMatchContext context)
     {
         // Indexed loop: SimpleSelectors is interface-typed, so foreach boxes a List enumerator
         // per compound check — measured as a top allocator during page-load selector matching.
         var simples = selector.SimpleSelectors;
 
-        // CSS Shadow 1 §3.2.2: within its own shadow tree the host is
-        // featureless. A compound matches it only through a host pseudo-class,
-        // or :scope when it is the scoping root, so an implied universal
-        // selector, as in `::before`, does not. :is() and :where() test their
-        // arguments by the same rule.
-        var featureless = ReferenceEquals(element, context.ShadowHost);
-        var namesHost = false;
+        if (ReferenceEquals(element, context.ShadowHost) && !AllowsShadowHost(simples))
+        {
+            return false;
+        }
         PseudoElementSelector? target = null;
         for (var i = 0; i < simples.Count; i++)
         {
@@ -541,23 +570,13 @@ public static class SelectorMatcher
                 continue;
             }
 
-            if (featureless)
-            {
-                if (simple is not (NestingSelector or PseudoClassSelector { Name: "host" or "host-context" or "scope" or "is" or "where" or "matches" or "has" }))
-                {
-                    return false;
-                }
-
-                namesHost |= simple is not PseudoClassSelector { Name: "has" };
-            }
-
             if (!MatchesSimple(simple, element, context))
             {
                 return false;
             }
         }
 
-        return !featureless || namesHost;
+        return true;
     }
 
     // Transition and search pseudo-classes describe the generated subject,
@@ -647,7 +666,7 @@ public static class SelectorMatcher
     private static bool MatchesNamespace(string? uri, Element element)
         => uri is null || string.Equals(element.Namespace ?? string.Empty, uri, StringComparison.Ordinal);
 
-    private static bool MatchesAttribute(AttributeSelector selector, Element element)
+    internal static bool MatchesAttribute(AttributeSelector selector, Element element, bool presenceOnly = false)
     {
         if (!element.HasAttributes())
         {
@@ -668,7 +687,7 @@ public static class SelectorMatcher
             var attribute = attributes[i];
             if ((selector.NamespaceUri is null || (attribute.Namespace ?? string.Empty) == selector.NamespaceUri) &&
                 attribute.LocalName.Equals(name, StringComparison.Ordinal) &&
-                MatchesAttributeValue(selector, attribute.Value, htmlDefaultInsensitive && attribute.Namespace is null))
+                (presenceOnly || MatchesAttributeValue(selector, attribute.Value, htmlDefaultInsensitive && attribute.Namespace is null)))
             {
                 return true;
             }

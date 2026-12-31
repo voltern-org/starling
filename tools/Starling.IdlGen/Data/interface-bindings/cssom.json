@@ -24,6 +24,8 @@
     { "name": "CSSKeyframesRule", "implementation": "CssomKeyframesRule" },
     { "name": "CSSKeyframeRule", "implementation": "CssomKeyframeRule" },
     { "name": "CSSFontFaceRule", "implementation": "CssomFontFaceRule" },
+    { "name": "CSSFontFeatureValuesRule", "implementation": "CssomFontFeatureValuesRule" },
+    { "name": "CSSFontFeatureValuesMap", "implementation": "CssomFontFeatureValuesMap" },
     { "name": "CSSCounterStyleRule", "implementation": "CssomCounterStyleRule" },
     { "name": "CSSPropertyRule", "implementation": "CssomPropertyRule" },
     { "name": "CSSNestedDeclarations", "implementation": "CssomNestedDeclarations" },
@@ -49,6 +51,6 @@
     "CSSStyleSheet.rules": "CssRules"
   },
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["CSSMediaRule.matches", "CSSStyleSheet.constructor", "CSSStyleSheet.replace", "CSSStyleSheet.addRule", "StyleSheet.ownerNode", "Document.adoptedStyleSheets", "ShadowRoot.adoptedStyleSheets", "CSSLayerStatementRule.nameList"],
-  "notImplemented": ["CSSContainerRule.conditions"]
+  "escapeHatches": ["CSSMediaRule.matches", "CSSStyleSheet.constructor", "CSSStyleSheet.replace", "CSSStyleSheet.addRule", "StyleSheet.ownerNode", "Document.adoptedStyleSheets", "ShadowRoot.adoptedStyleSheets", "CSSLayerStatementRule.nameList", "CSSFontFeatureValuesMap.maplike", "CSSFontFeatureValuesMap.set"],
+  "notImplemented": ["CSSContainerRule.conditions", "CSSFontFeatureValuesRule.historicalForms"]
 }

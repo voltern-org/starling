@@ -31,8 +31,7 @@ public sealed class MediaQueryParser
         if (Current is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } } && !PeekIdentEquals("not"))
         {
             if (PeekIdentEquals("none") || PeekIdentEquals("and") || PeekIdentEquals("or") || PeekIdentEquals("default")
-                || PeekIdentEquals("inherit") || PeekIdentEquals("initial") || PeekIdentEquals("unset")
-                || PeekIdentEquals("revert") || PeekIdentEquals("revert-layer"))
+                || Properties.PropertyRegistry.IsCssWideKeyword(ident))
             {
                 return false;
             }

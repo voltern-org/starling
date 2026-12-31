@@ -6,7 +6,10 @@ using Starling.Css.Values;
 
 namespace Starling.Layout.Text;
 
-internal readonly record struct FontFeature(uint Tag, bool Enabled);
+internal readonly record struct FontFeature(uint Tag, uint Index)
+{
+    public bool Enabled => Index != 0;
+}
 
 internal static class FontFeatures
 {
@@ -19,7 +22,7 @@ internal static class FontFeatures
 
     internal static ImmutableArray<FontFeature> FromStyle(ComputedStyle style, out bool disableKerning)
     {
-        SortedDictionary<uint, bool>? tags = null;
+        SortedDictionary<uint, uint>? tags = null;
         foreach (var property in Variants)
         {
             var value = style.Get(property);
@@ -32,11 +35,11 @@ internal static class FontFeatures
             }
             else if (property == PropertyId.FontVariantLigatures && value is CssKeyword { Name: "none" })
             {
-                (tags ??= [])[Tag("liga")] = false;
-                tags[Tag("clig")] = false;
-                tags[Tag("dlig")] = false;
-                tags[Tag("hlig")] = false;
-                tags[Tag("calt")] = false;
+                (tags ??= [])[Tag("liga")] = 0;
+                tags[Tag("clig")] = 0;
+                tags[Tag("dlig")] = 0;
+                tags[Tag("hlig")] = 0;
+                tags[Tag("calt")] = 0;
             }
             else
             {
@@ -47,27 +50,53 @@ internal static class FontFeatures
         // CSS Fonts 4 §7.2. Explicit settings override high-level features.
         if (style.Get(PropertyId.FontKerning) is CssKeyword { Name: "none" or "normal" } kerning)
         {
-            (tags ??= [])[Tag("kern")] = kerning.Name == "normal";
+            (tags ??= [])[Tag("kern")] = kerning.Name == "normal" ? 1u : 0u;
         }
 
         ApplyExplicitSettings(ref tags, style.Get(PropertyId.FontFeatureSettings));
         return Freeze(tags, out disableKerning);
     }
 
+    // The chosen family can differ from the first name of the stack.
+    // Apply only that family's aliases, below explicit property settings.
+    internal static FontSpec ApplyAlternates(FontSpec spec, string family)
+    {
+        SortedDictionary<uint, uint>? tags = null;
+        foreach (var alternate in spec.NamedAlternates)
+        {
+            if (alternate.Family.Equals(family, StringComparison.OrdinalIgnoreCase))
+            {
+                (tags ??= [])[alternate.Tag] = alternate.Index;
+            }
+        }
+
+        if (tags is null)
+        {
+            return spec;
+        }
+
+        foreach (var feature in spec.Features)
+        {
+            tags[feature.Tag] = feature.Index;
+        }
+
+        return spec with { Features = Freeze(tags, out _) };
+    }
+
     internal static ImmutableArray<FontFeature> ApplyDefaults(CssValue defaults,
         ImmutableArray<FontFeature> properties, out bool disableKerning)
     {
-        SortedDictionary<uint, bool>? tags = null;
+        SortedDictionary<uint, uint>? tags = null;
         ApplyExplicitSettings(ref tags, defaults);
         foreach (var property in properties)
         {
-            (tags ??= [])[property.Tag] = property.Enabled;
+            (tags ??= [])[property.Tag] = property.Index;
         }
 
         return Freeze(tags, out disableKerning);
     }
 
-    private static ImmutableArray<FontFeature> Freeze(SortedDictionary<uint, bool>? tags, out bool disableKerning)
+    private static ImmutableArray<FontFeature> Freeze(SortedDictionary<uint, uint>? tags, out bool disableKerning)
     {
         disableKerning = false;
         if (tags is null)
@@ -76,22 +105,22 @@ internal static class FontFeatures
         }
 
         var features = ImmutableArray.CreateBuilder<FontFeature>(tags.Count);
-        foreach (var (tag, enabled) in tags)
+        foreach (var (tag, index) in tags)
         {
             if (tag == Tag("kern"))
             {
-                disableKerning = !enabled;
+                disableKerning = index == 0;
             }
-            features.Add(new FontFeature(tag, enabled));
+            features.Add(new FontFeature(tag, index));
         }
         return features.MoveToImmutable();
     }
 
-    private static void ApplyExplicitSettings(ref SortedDictionary<uint, bool>? tags, CssValue value)
+    private static void ApplyExplicitSettings(ref SortedDictionary<uint, uint>? tags, CssValue value)
     {
         if (value is CssString { Value.Length: 4 } single)
         {
-            (tags ??= [])[Tag(single.Value)] = true;
+            (tags ??= [])[Tag(single.Value)] = 1;
         }
         else if (value is CssValueList list)
         {
@@ -100,15 +129,19 @@ internal static class FontFeatures
             {
                 if (items[i] is CssString { Value.Length: 4 } tag)
                 {
-                    var enabled = i + 1 == items.Count || items[i + 1] is not
-                        (CssKeyword { Name: "off" } or CssNumber { Value: 0 });
-                    (tags ??= [])[Tag(tag.Value)] = enabled;
+                    var index = i + 1 == items.Count ? 1u : items[i + 1] switch
+                    {
+                        CssKeyword { Name: "off" } => 0u,
+                        CssNumber number => uint.CreateSaturating(number.Value),
+                        _ => 1u,
+                    };
+                    (tags ??= [])[Tag(tag.Value)] = index;
                 }
             }
         }
     }
 
-    private static void AddVariant(ref SortedDictionary<uint, bool>? tags, CssValue value)
+    private static void AddVariant(ref SortedDictionary<uint, uint>? tags, CssValue value)
     {
         if (value is not CssKeyword { Name: not ("normal" or "none") and var keyword })
         {
@@ -119,10 +152,10 @@ internal static class FontFeatures
         var pair = VariantTags(enabled ? keyword : keyword.AsSpan(3));
         if (pair > 0)
         {
-            (tags ??= [])[unchecked((uint)pair)] = enabled;
+            (tags ??= [])[unchecked((uint)pair)] = enabled ? 1u : 0u;
             if (pair > uint.MaxValue)
             {
-                tags[(uint)(pair >> 32)] = enabled;
+                tags[(uint)(pair >> 32)] = enabled ? 1u : 0u;
             }
         }
     }

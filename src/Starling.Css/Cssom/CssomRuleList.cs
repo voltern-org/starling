@@ -24,8 +24,7 @@ internal enum CssomRuleContext
 /// <summary>
 /// A live CSSOM rule list (CSSOM §6.3 CSSRuleList) owned by a style sheet or a
 /// rule. It also keeps the at-rules that Starling parses but exposes no CSSOM
-/// interface for, such as <c>@font-feature-values</c>: they stay in the cascade, in source
-/// order, but script does not see them.
+/// interface for. They stay in the cascade in source order.
 /// </summary>
 public sealed class CssomRuleList
 {

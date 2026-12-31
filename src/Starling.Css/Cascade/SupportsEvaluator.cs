@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
 using Starling.Css.Parser;
@@ -57,7 +56,7 @@ public static class SupportsEvaluator
 
         return IsIdent(tokens[0], "not") || tokens[0] is CssSimpleBlock { StartToken: CssTokenType.LeftParen } or CssFunction
             ? EvaluateCondition(tokens, selectors)
-            : EvaluateDeclaration(tokens);
+            : EvaluateDeclaration(tokens, selectors);
     }
 
     // Each inner condition is a single operand. Even after the result is
@@ -113,7 +112,7 @@ public static class SupportsEvaluator
         return result;
     }
 
-    private static bool EvaluateDeclaration(List<CssComponentValue> tokens)
+    private static bool EvaluateDeclaration(List<CssComponentValue> tokens, SelectorParseContext selectors)
     {
         // Expect ident ':' value+
         if (tokens.Count < 2)
@@ -153,7 +152,8 @@ public static class SupportsEvaluator
             return true;
         }
 
-        return IsSupportedValue(name, valueTokens);
+        return ArbitrarySubstitution.SupportsAttributeNames(valueTokens, selectors.Namespaces)
+            && IsSupportedValue(name, valueTokens);
     }
 
     /// <summary>Whether <paramref name="value"/> is a supported value of the
@@ -195,18 +195,6 @@ public static class SupportsEvaluator
         return PropertyRegistry.IsValidLonghandValue(d.Id, d.Value);
     }
 
-    // CSS Conditional 5 §2.1.2. The rule need only be accepted in one
-    // legal context. @charset is an encoding declaration, never an at-rule.
-    private static readonly FrozenSet<string> SupportedRules = FrozenSet.ToFrozenSet(
-    [
-        "import", "namespace", "media", "supports", "container", "layer", "scope",
-        "starting-style", "keyframes", "-webkit-keyframes", "font-face", "property",
-        "counter-style", "view-transition", "page",
-        "top-left-corner", "top-left", "top-center", "top-right", "top-right-corner",
-        "bottom-left-corner", "bottom-left", "bottom-center", "bottom-right", "bottom-right-corner",
-        "left-top", "left-middle", "left-bottom", "right-top", "right-middle", "right-bottom",
-    ], StringComparer.OrdinalIgnoreCase);
-
     private static bool EvaluateFunction(CssFunction fn, SelectorParseContext selectors)
     {
         if (fn.Name.Equals("selector", StringComparison.OrdinalIgnoreCase))
@@ -220,7 +208,7 @@ public static class SupportsEvaluator
         }
         if (fn.Name.Equals("at-rule", StringComparison.OrdinalIgnoreCase))
         {
-            return token.Type == CssTokenType.AtKeyword && SupportedRules.Contains(token.Value);
+            return token.Type == CssTokenType.AtKeyword && AtRuleNames.IsSupported(token.Value);
         }
         if (token.Type != CssTokenType.Ident)
         {

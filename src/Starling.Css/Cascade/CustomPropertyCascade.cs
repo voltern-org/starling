@@ -275,24 +275,7 @@ internal static class CustomPropertyCascade
         => registration is null ? null : ResolveKeyword("unset", name, registration, inherited);
 
     private static string? CssWideKeyword(IReadOnlyList<CssComponentValue> value)
-    {
-        string? keyword = null;
-        foreach (var component in value)
-        {
-            switch (component)
-            {
-                case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
-                    continue;
-                case CssTokenValue { Token: { Type: CssTokenType.Ident } token } when keyword is null:
-                    keyword = token.Value.ToLowerInvariant();
-                    continue;
-                default:
-                    return null;
-            }
-        }
-
-        return keyword is "initial" or "inherit" or "unset" or "revert" or "revert-layer" ? keyword : null;
-    }
+        => Properties.PropertyRegistry.CssWideKeyword(value);
 
     /// <summary>The names among <paramref name="candidates"/> that lie on a
     /// reference cycle: the strongly connected components with more than one
@@ -365,7 +348,7 @@ internal static class CustomPropertyCascade
             stack.Push(node);
             onStack.Add(node);
             var references = new HashSet<string>(StringComparer.Ordinal);
-            CollectVarReferences(own[node]!, references);
+            CollectVarReferences(own[node]!, references, deferAttributes: true);
             references.IntersectWith(candidates);
             edges[node] = [.. references];
             walk.Push((node, 0));
@@ -402,7 +385,8 @@ internal static class CustomPropertyCascade
     /// <summary>Collects the name in every <c>var()</c> of
     /// <paramref name="values"/>, including those in fallbacks, which still
     /// count as references (CSS Variables 1 §3.3).</summary>
-    internal static void CollectVarReferences(IReadOnlyList<CssComponentValue> values, HashSet<string> into)
+    internal static void CollectVarReferences(
+        IReadOnlyList<CssComponentValue> values, HashSet<string> into, bool deferAttributes = false)
     {
         foreach (var value in values)
         {
@@ -425,13 +409,17 @@ internal static class CustomPropertyCascade
                         break;
                     }
 
-                    CollectVarReferences(function.Values, into);
+                    CollectVarReferences(function.Values, into, deferAttributes);
+                    break;
+                case CssFunction function when deferAttributes && function.Name.Equals("attr", StringComparison.OrdinalIgnoreCase):
+                    // An unused attr() fallback has no edge. The resolver
+                    // observes references in the argument actually used.
                     break;
                 case CssFunction function:
-                    CollectVarReferences(function.Values, into);
+                    CollectVarReferences(function.Values, into, deferAttributes);
                     break;
                 case CssSimpleBlock block:
-                    CollectVarReferences(block.Values, into);
+                    CollectVarReferences(block.Values, into, deferAttributes);
                     break;
             }
         }
@@ -453,6 +441,11 @@ internal static class CustomPropertyCascade
         IReadOnlyDictionary<string, CustomPropertyRegistration> registrations,
         Element element) : ArbitrarySubstitution.ICustomPropertyLookup
     {
+        // The static dependency graph cannot see through attribute text.
+        // Include only active substitutions when looking for dynamic cycles.
+        private readonly List<string> _active = [];
+        private HashSet<string>? _cyclic;
+
         public void Resolve(string name)
         {
             if (!unresolved.Remove(name))
@@ -464,12 +457,24 @@ internal static class CustomPropertyCascade
             if (CssValueParser.ContainsSubstitutionFunction(value))
             {
                 var substituted = new List<CssComponentValue>(value.Count);
-                value = ArbitrarySubstitution.TrySubstitute(value, this, element, substituted)
-                    ? WithText(value, substituted)
-                    : null;
+                _active.Add(name);
+                var valid = ArbitrarySubstitution.TrySubstitute(value, this, element, substituted);
+                _active.RemoveAt(_active.Count - 1);
+                value = valid && _cyclic?.Contains(name) != true ? WithText(value, substituted) : null;
             }
 
             registrations.TryGetValue(name, out var registration);
+            if (value is not null && CssWideKeyword(value) is { } keyword)
+            {
+                own[name] = ResolveKeyword(keyword, name, registration, inherited);
+                return;
+            }
+            // Registered values compute on the declaring element. An
+            // untyped variable instead counts siblings at its use site.
+            if (registration is { Syntax.IsUniversal: false } && value is not null)
+            {
+                value = TreeCounting.BindTokens(value, element);
+            }
             if (value is null || (registration is not null && !registration.Syntax.Matches(value)))
             {
                 value = InvalidAtComputedValueTime(name, registration, inherited);
@@ -488,7 +493,7 @@ internal static class CustomPropertyCascade
             }
 
             var names = new HashSet<string>(StringComparer.Ordinal);
-            CollectVarReferences(declared, names);
+            CollectVarReferences(declared, names, deferAttributes: true);
             var referenced = new Dictionary<string, IReadOnlyList<CssComponentValue>?>(names.Count, StringComparer.Ordinal);
             var pending = 0;
             foreach (var name in names)
@@ -524,6 +529,20 @@ internal static class CustomPropertyCascade
         {
             if (own.ContainsKey(name))
             {
+                var index = _active.IndexOf(name);
+                if (index >= 0 || _active.Count >= CssParser.MaxNestingDepth)
+                {
+                    if (index >= 0)
+                    {
+                        _cyclic ??= new(StringComparer.Ordinal);
+                        for (var i = index; i < _active.Count; i++)
+                        {
+                            _cyclic.Add(_active[i]);
+                        }
+                    }
+                    value = null;
+                    return false;
+                }
                 Resolve(name);
                 value = own[name];
                 return value is not null;

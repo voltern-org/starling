@@ -164,7 +164,8 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             DeclarationContext.Style => IsValidProperty(declaration),
             DeclarationContext.Keyframe => !IsIgnoredInKeyframe(name) && IsValidProperty(declaration),
             DeclarationContext.FontFace => PropertyGrammar.MatchesDescriptor("@font-face", name, declaration.Value),
-            DeclarationContext.Page => PropertyGrammar.MatchesDescriptor("@page", name, declaration.Value) || IsValidProperty(declaration),
+            DeclarationContext.Page => !TreeCounting.Contains(declaration.Value)
+                && (PropertyGrammar.MatchesDescriptor("@page", name, declaration.Value) || IsValidProperty(declaration)),
             _ => false,
         };
     }
@@ -299,7 +300,27 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         }
 
         var name = PropertyRegistry.Unalias(declared);
-        text = CalculationText.Specified(declaration.Value) ?? text;
+        if (!CssValueParser.ContainsSubstitutionFunction(declaration.Value)
+            && ImageSetParser.Normalize(declaration.Value) is { } normalized && !ReferenceEquals(normalized, declaration.Value))
+        {
+            declaration = declaration with { Value = normalized };
+            text = SerializeComponentValues(declared, normalized);
+        }
+        text = PropertyRegistry.CssWideKeyword(declaration.Value) ?? CalculationText.Specified(declaration.Value) ?? text;
+        if (name is "grid-template-rows" or "grid-template-columns" or "grid-auto-rows" or "grid-auto-columns"
+            && !CssValueParser.ContainsSubstitutionFunction(declaration.Value))
+        {
+            text = ShorthandSerializer.GridTracks(text, declaration.Value);
+        }
+        if (name == "grid-template-areas" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssGridAreas areas)
+        {
+            text = areas.ToString();
+        }
+        if ((GridPlacement.IsLine(name) || name == "grid-auto-flow") && !PropertyRegistry.IsCssWideKeyword(text)
+            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } placement and not CssPendingSubstitution)
+        {
+            text = name == "grid-auto-flow" ? GridPlacement.AutoFlow(placement) : GridPlacement.Line(placement, declaration.Value);
+        }
         if (name == "d" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssPathShape path)
         {
             text = path.ToString();
@@ -313,10 +334,26 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             text = ValueText(ordered);
         }
 
-        if ((name.StartsWith("font-variant-", StringComparison.Ordinal) || name == "text-decoration-line")
+        if ((name.StartsWith("font-variant-", StringComparison.Ordinal) || name is "text-decoration-line" or "text-underline-position"
+            or "text-decoration-skip-self" or "text-decoration-skip-spaces" or "text-emphasis-style" or "text-emphasis-position" or "text-emphasis-skip")
             && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } variant and not CssPendingSubstitution)
         {
             text = ValueText(variant);
+        }
+        else if (name == "text-decoration-inset" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } inset and not CssPendingSubstitution)
+        {
+            if (!text.Contains('('))
+            {
+                text = ValueText(inset);
+            }
+            else if (text.EndsWith(" 0", StringComparison.Ordinal))
+            {
+                text += "px";
+            }
+            else if (text.StartsWith("0 ", StringComparison.Ordinal))
+            {
+                text = "0px" + text[1..];
+            }
         }
         else if (name == "font-size-adjust" && text.StartsWith("ex-height ", StringComparison.OrdinalIgnoreCase)
             && !CssValueParser.ContainsSubstitutionFunction(declaration.Value))
@@ -344,7 +381,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             return Single(declared, null);
         }
 
-        var colorName = name == "text-decoration" ? DecorationColorName(declaration) : null;
+        var colorName = name is "text-decoration" or "text-emphasis" ? DecorationColorName(declaration) : null;
         var longhands = new List<Longhand>(Math.Max(grammar.Count, values.Count));
         foreach (var id in grammar)
         {
@@ -357,7 +394,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             {
                 var specified = id switch
                 {
-                    PropertyId.TextDecorationColor when colorName is not null => colorName,
+                    PropertyId.TextDecorationColor or PropertyId.TextEmphasisColor when colorName is not null => colorName,
                     PropertyId.FontFamily when value is not CssPendingSubstitution => FontFamilyValueParser.Serialize(value),
                     _ => ValueText(value),
                 };
@@ -385,6 +422,37 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         if (name == "white-space" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
         {
             text = ShorthandSerializer.WhiteSpace(longhands[0].Text, longhands[1].Text, longhands[2].Text);
+        }
+
+        if (name is "grid-row" or "grid-column" or "grid-area" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
+        {
+            for (var i = 0; i < longhands.Count; i++)
+            {
+                var line = longhands[i];
+                longhands[i] = line with { Text = GridPlacement.Line(line.Value!, declaration.Value, i) };
+            }
+            text = name == "grid-area"
+                ? ShorthandSerializer.GridArea([longhands[0].Text, longhands[1].Text, longhands[2].Text, longhands[3].Text])
+                : ShorthandSerializer.GridLines(longhands[0].Text, longhands[1].Text);
+        }
+
+        if (name is "grid-template" or "grid" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
+        {
+            var parts = new string[longhands.Count];
+            for (var i = 0; i < longhands.Count; i++)
+            {
+                var track = longhands[i];
+                parts[i] = track.Id switch
+                {
+                    PropertyId.GridAutoFlow => GridPlacement.AutoFlow(track.Value!),
+                    PropertyId.GridTemplateAreas => track.Text,
+                    _ => ShorthandSerializer.GridTracks(track.Text, declaration.Value, track.Id),
+                };
+                longhands[i] = track with { Text = parts[i] };
+            }
+            text = name == "grid"
+                ? ShorthandSerializer.Grid(parts)
+                : ShorthandSerializer.GridTemplate(parts[0], parts[1], parts[2]);
         }
 
         if (name == "grid-lanes" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
@@ -422,8 +490,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
     }
 
     // A named color is specified as its keyword even though the cascade
-    // stores its channels. Other keywords belong to one of the three
-    // non-color longhands.
+    // stores its channels. Other keywords belong to a non-color longhand.
     private static string? DecorationColorName(CssDeclaration declaration)
     {
         foreach (var item in declaration.Value)
@@ -670,7 +737,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         }
 
         // Its own text keeps what a longhand's value does not, such as a color name.
-        if (own is not null && name is not ("font-variant" or "font-synthesis" or "text-decoration")
+        if (own is not null && name is not ("font-variant" or "font-synthesis" or "text-decoration" or "text-emphasis")
             && (name != "font" || PropertyRegistry.IsSystemFontKeyword(own.Text)))
         {
             return own.Text;

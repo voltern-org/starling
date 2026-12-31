@@ -1,6 +1,128 @@
 // SPDX-License-Identifier: Apache-2.0
 namespace starling
 
+// CSS Grid 2 §9 and Grid 3 §3.4.1. Each group holds a start (-1 for
+// automatic), span, minimum, min-content and max-content contribution.
+@export("starling_grid_inflate_f64")
+pub fn grid_inflate(mut items: [f64], tracks: i32, leading: f64, trailing: f64, half_gap_difference: f64) -> i32 {
+    if items.len() == 0 || items.len() % 5 != 0 || tracks <= 0
+        || !std.f64.is_finite(leading) || !std.f64.is_finite(trailing) || !std.f64.is_finite(half_gap_difference) {
+        return 0
+    }
+    let count = tracks.to_f64()
+    let i = 0u64
+    while i < items.len() {
+        let start = items[i]
+        let span = items[i + 1]
+        if !std.f64.is_finite(start) || !std.f64.is_finite(span)
+            || start != std.f64.floor(start) || span != std.f64.floor(span)
+            || start < -1.0 || span < 1.0 || span > count || start + span > count {
+            return 0
+        }
+        let extra = leading + trailing
+        if span < count {
+            if start == -1.0 {
+                extra = std.f64.max(leading, trailing) + half_gap_difference
+            } else {
+                extra = if start == 0.0 { leading } else { half_gap_difference }
+                extra += if start + span == count { trailing } else { half_gap_difference }
+            }
+        }
+        items[i + 2] += extra
+        items[i + 3] += extra
+        items[i + 4] += extra
+        i += 5
+    }
+    1
+}
+
+// CSS Grid 2 §9. Keep the parent's gutter centers when the subgrid
+// adjusts its own gap. Output is positions, sizes, then content extent.
+@export("starling_grid_subgrid_f64")
+pub fn grid_subgrid(positions: [f64], sizes: [f64], mut result: [f64],
+    leading: f64, trailing: f64, gap: f64, nominal: f64) -> i32 {
+    let n = sizes.len()
+    if n == 0 || n != positions.len() || n > result.len() / 2 || n * 2 >= result.len()
+        || !std.f64.is_finite(leading) || !std.f64.is_finite(trailing)
+        || !std.f64.is_finite(gap) || (gap < 0.0 && gap != -1.0)
+        || !std.f64.is_finite(nominal) || nominal < 0.0 {
+        return 0
+    }
+
+    let cursor = -leading
+    let before = leading
+    for i in 0u64..n {
+        if !std.f64.is_finite(sizes[i]) || sizes[i] < 0.0 || !std.f64.is_finite(positions[i]) {
+            return 0
+        }
+        let parent_gap: f64 = 0.0
+        let after = trailing
+        if i + 1 < n {
+            // Use the exact gap when the parent used it to step forward.
+            // Distributed space and collapsed tracks change that distance.
+            parent_gap = nominal
+            if positions[i + 1] != positions[i] + (sizes[i] + nominal) {
+                parent_gap = positions[i + 1] - positions[i] - sizes[i]
+            }
+            after = 0.0
+            if gap >= 0.0 {
+                after = (gap - parent_gap) / 2.0
+            }
+        }
+        result[i] = cursor + before
+        result[n + i] = std.f64.max(0.0, sizes[i] - before - after)
+        cursor += sizes[i] + parent_gap
+        before = after
+    }
+    result[n * 2] = std.f64.max(0.0, cursor - trailing)
+    1
+}
+
+fn grid_cell_name(c: u16) -> bool {
+    c >= 128 || c == 45 || c == 95 || (c >= 48 && c <= 57)
+        || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+// CSS Grid §7.3. Emit one half-open range per named cell or run of dots.
+// Negative means invalid CSS. Zero tells the caller to retry in managed code.
+@export("starling_grid_area_cells_utf16")
+pub fn grid_area_cells(row: [u16], mut bounds: [i32]) -> i32 {
+    if row.len() > 2147483647 {
+        return 0
+    }
+    let i = 0u64
+    let count = 0u64
+    while i < row.len() {
+        let start = i
+        let c = row[i]
+        i += 1
+        if c == 32 || c == 9 || c == 10 || c == 13 || c == 12 {
+            continue
+        }
+        if c == 46 {
+            while i < row.len() && row[i] == 46 {
+                i += 1
+            }
+        } else if grid_cell_name(c) {
+            while i < row.len() && grid_cell_name(row[i]) {
+                i += 1
+            }
+        } else {
+            return -1
+        }
+        if count * 2 + 1 >= bounds.len() {
+            return 0
+        }
+        bounds[count * 2] = start.to_i32()
+        bounds[count * 2 + 1] = i.to_i32()
+        count += 1
+    }
+    if count == 0 {
+        return -1
+    }
+    count.to_i32()
+}
+
 // CSS Grid 2 §12.6–8, definite available space. A non-negative factor
 // denotes a flexible track. -1 is inflexible, -2 can stretch after flex,
 // and -3 marks a flexible track frozen at its base size.

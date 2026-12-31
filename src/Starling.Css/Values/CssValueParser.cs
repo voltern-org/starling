@@ -42,13 +42,22 @@ public static class CssValueParser
         return ParseComponents(values);
     }
 
-    internal static List<CssValue> ParseComponents(IReadOnlyList<CssComponentValue> values)
+    internal static List<CssValue> ParseComponents(IReadOnlyList<CssComponentValue> values, bool gridLine = false)
     {
         var parsed = new List<CssValue>(values.Count);
         for (var i = 0; i < values.Count; i++)
         {
             var value = values[i];
-            if (value is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            if (gridLine && value is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } }
+                && !ident.Equals("auto", StringComparison.OrdinalIgnoreCase)
+                && !ident.Equals("span", StringComparison.OrdinalIgnoreCase)
+                && !Properties.PropertyRegistry.IsCssWideKeyword(ident))
+            {
+                // A grid line name is case-sensitive, including names that
+                // also denote a color or an escaped slash.
+                parsed.Add(new CssKeyword(ident == "/" ? @"\/" : ident) { Ident = ident });
+            }
+            else if (value is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
             {
                 parsed.Add(ParseComponentValue(value));
             }
@@ -57,7 +66,7 @@ public static class CssValueParser
         return parsed;
     }
 
-    private static CssValue ParseComponentValue(CssComponentValue value)
+    internal static CssValue ParseComponentValue(CssComponentValue value)
         => value switch
         {
             CssTokenValue token => ParseToken(token.Token),
@@ -159,11 +168,17 @@ public static class CssValueParser
 
         if (IsColorFunction(name))
         {
-            if (ContainsSubstitutionFunction(function.Values))
+            if (ContainsSubstitutionFunction(function.Values) || TreeCounting.Contains(function.Values))
             {
                 return new CssUnsubstitutedColor(function);
             }
 
+            if (name == "color-mix")
+            {
+                return ColorParser.TryParseMix(function.Values, out var mix)
+                    ? mix.Compute()
+                    : new CssFunctionValue(name, []);
+            }
             if (ColorParser.TryParseFunction(name, function.Values, out var color))
             {
                 return color;
@@ -173,7 +188,7 @@ public static class CssValueParser
         var input = new ComponentValues(function.Values);
         int position = 0;
         var first = Parse(input.ReadArgument(ref position));
-        if (name == "url" && first is CssString url)
+        if (name is "url" or "src" && first is CssString url)
         {
             return new CssUrl(url.Value);
         }
@@ -189,7 +204,7 @@ public static class CssValueParser
 
     internal static bool IsMathFunction(string name)
         => name is "calc" or "min" or "max" or "clamp" or "round" or "mod" or "rem"
-            or "sibling-count" or "sibling-index"
+            or "sibling-count" or "sibling-index" or "calc-mix"
             or "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2"
             or "sqrt" or "pow" or "hypot" or "log" or "exp"
             or "abs" or "sign";
@@ -224,10 +239,19 @@ public static class CssValueParser
     {
         int position = 0;
         var first = values.ReadArgument(ref position);
+        var fallback = position <= values.Length ? Parse(values.ReadArgument(ref position)) : null;
+        if (function == "attr")
+        {
+            if (!CssAttrArgument.TryParse(CssAttrArgument.Unwrap(first), out var attr))
+            {
+                return new CssAttrReference(string.Empty, null, fallback);
+            }
+            var unit = attr.Type is { } type ? Cssom.CssomText.Verbatim([type]) : attr.Unit;
+            return new CssAttrReference(attr.Name, unit, fallback) { Prefix = attr.Prefix };
+        }
+
         string? name = null;
-        string? type = null;
         int components = 0;
-        int tokens = 0;
         for (int i = 0; i < first.Length; i++)
         {
             var item = first[i];
@@ -246,22 +270,11 @@ public static class CssValueParser
             {
                 name ??= token.Token.Value;
             }
-
-            if (function == "attr" && tokens > 0 && token.Token.Type is CssTokenType.Ident or CssTokenType.Percentage or CssTokenType.Dimension)
-            {
-                type ??= token.Token.Value;
-            }
-
-            tokens++;
         }
 
         name ??= string.Empty;
-        var fallback = position <= values.Length ? Parse(values.ReadArgument(ref position)) : null;
-        return function switch
-        {
-            "var" => new CssVarReference(name, fallback),
-            "env" => new CssEnvReference(name, fallback, Math.Max(components - 1, 0)),
-            _ => new CssAttrReference(name, string.IsNullOrEmpty(type) ? null : type, fallback),
-        };
+        return function == "var"
+            ? new CssVarReference(name, fallback)
+            : new CssEnvReference(name, fallback, Math.Max(components - 1, 0));
     }
 }

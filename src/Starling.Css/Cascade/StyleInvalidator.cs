@@ -440,6 +440,10 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
         {
             Mark(element);
         }
+        if (UsesAttr && dependencies.UsesParts && element.ShadowRoot is { } shadow)
+        {
+            Parts(shadow);
+        }
 
         var (self, descendants) = PresentationalHints.Reach(element, name);
         if (descendants)

@@ -423,4 +423,18 @@ public enum PropertyId
     // CSS Text 3 §6.
     TextAlignAll,
     TextJustify,
+    HyphenateCharacter,
+    HyphenateLimitChars,
+    HyphenateLimitLines,
+    TextDecorationInset,
+    TextDecorationSkip,
+    TextDecorationSkipSelf,
+    TextDecorationSkipBox,
+    TextDecorationSkipSpaces,
+    TextDecorationSkipInk,
+    TextEmphasisStyle,
+    TextEmphasisColor,
+    TextEmphasis,
+    TextEmphasisPosition,
+    TextEmphasisSkip,
 }

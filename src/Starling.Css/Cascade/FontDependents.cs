@@ -221,8 +221,12 @@ internal static class FontFrame
             }
         }
 
+        // The parent can animate a fixed length or a number even when
+        // neither cascade has a font-relative declaration to recompute.
+        var followsLineHeight = parentFrame is not null && style.Inherited?.Contains(PropertyId.LineHeight) == true
+            && !style.SameValue(PropertyId.LineHeight, parentFrame);
         var dependents = style.FontDependents;
-        if (adjustment is null && (dependents is null || (parentFrame is null && (root is null || !dependents.UsesRootUnits))))
+        if (!followsLineHeight && adjustment is null && (dependents is null || (parentFrame is null && (root is null || !dependents.UsesRootUnits))))
         {
             return style;
         }
@@ -287,7 +291,9 @@ internal static class FontFrame
         FontMetrics? source = null;
         var metricScale = scale;
         var sizeScale = context.FontSizeScale;
-        if (overrides.TryGetValue(PropertyId.FontSizeAdjust, out var adjustment))
+        var adjustment = overrides.TryGetValue(PropertyId.FontSizeAdjust, out var sample)
+            ? sample : ResolveAdjustment(style, fontPx, root, isRoot);
+        if (adjustment is not null)
         {
             source = context.FontMetricsForAdjustment;
             var (value, ratio) = FontAdjustment.Compute(adjustment, context.FontSizeForAdjustment, source);
@@ -328,7 +334,7 @@ internal static class FontFrame
             lineHeight = CssCalcResolver.Resolve(specified, scaled with { LineHeightPx = fontSizeContext.LineHeightPx, PercentageBasisPx = fontPx });
             overrides[PropertyId.LineHeight] = lineHeight;
         }
-        else if (parentFrame is not null && dependents?.Inherited.Contains(PropertyId.LineHeight) == true)
+        else if (parentFrame is not null && style.Inherited?.Contains(PropertyId.LineHeight) == true)
         {
             lineHeight = parentFrame.Get(PropertyId.LineHeight);
             overrides[PropertyId.LineHeight] = lineHeight;
@@ -350,7 +356,10 @@ internal static class FontFrame
 
         foreach (var (property, specified) in dependents.Lengths)
         {
-            overrides[property] = CssCalcResolver.Resolve(specified, scaled);
+            if (property != PropertyId.FontSizeAdjust)
+            {
+                overrides[property] = CssCalcResolver.Resolve(specified, scaled);
+            }
         }
 
         if (parentFrame is not null)
@@ -363,6 +372,37 @@ internal static class FontFrame
 
         ResolveCustom(element, style, dependents, scaled, parentFrame, overrides, ref customProperties);
         return scaled;
+    }
+
+    // Font-relative lengths in the adjustment itself use the unadjusted
+    // font. Resolving them with the other lengths would create a cycle.
+    private static CssValue? ResolveAdjustment(ComputedStyle style, double fontPx, RootFontFrame? root, bool isRoot)
+    {
+        if (style.FontDependents is not { Lengths.Count: > 0 } dependents
+            || style.Get(PropertyId.FontSizeAdjust) is CssKeyword { Name: "none" })
+        {
+            return null;
+        }
+        foreach (var (property, specified) in dependents.Lengths)
+        {
+            if (property == PropertyId.FontSizeAdjust)
+            {
+                var context = style.LengthContext;
+                var metrics = context.FontMetricsForAdjustment;
+                var ratio = context.FontSizeForAdjustment > 0 ? fontPx / context.FontSizeForAdjustment : 0;
+                return CssCalcResolver.Resolve(specified, context with
+                {
+                    FontSizePx = fontPx,
+                    RootFontSizePx = isRoot ? fontPx : root?.FontSizePx ?? context.RootFontSizePx,
+                    RootLineHeightPx = root?.LineHeightPx ?? context.RootLineHeightPx,
+                    XHeightPx = metrics.XHeightPx * ratio,
+                    CapHeightPx = metrics.CapHeightPx * ratio,
+                    ZeroAdvancePx = metrics.ZeroAdvancePx * ratio,
+                    IcAdvancePx = metrics.IcAdvancePx * ratio,
+                });
+            }
+        }
+        return null;
     }
 
     // Registered custom properties compute against the frame's font, and the

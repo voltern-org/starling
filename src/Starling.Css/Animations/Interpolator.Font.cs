@@ -2,6 +2,7 @@
 using Starling.Css.FontLoading;
 using Starling.Css.Properties;
 using Starling.Css.Values;
+using static Starling.Css.Values.CssNumericInterpolation;
 
 namespace Starling.Css.Animations;
 
@@ -68,8 +69,8 @@ public static partial class Interpolator
         _ => (null, null),
     };
 
-    private static double CombineAmount(double from, double to, double? progress, double min = 0)
-        => progress is { } p ? Blend(from, to, p, min, double.PositiveInfinity) : from + to;
+    private static double CombineAmount(double from, double to, double? progress)
+        => progress is { } p ? Blend(from, to, p, 0, double.PositiveInfinity) : from + to;
 
     // CSS Fonts 4 §8.2. Variation axes combine only when their sets of
     // case-sensitive OpenType tags match after computing the maps.
@@ -96,7 +97,9 @@ public static partial class Interpolator
             }
 
             result[i] = tag;
-            result[i + 1] = new CssNumber(CombineAmount(start.Value, end.Value, progress, double.NegativeInfinity));
+            result[i + 1] = new CssNumber(progress is { } p
+                ? Blend(start.Value, end.Value, p, -OpenTypeSettings.AxisLimit, OpenTypeSettings.AxisLimit)
+                : OpenTypeSettings.Coordinate(start.Value + end.Value));
         }
 
         return new CssValueList(result);

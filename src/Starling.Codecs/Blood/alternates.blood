@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// OpenType GSUB. Every reader is preceded by a check of the containing
+// structure. Offsets and counts widen before addition or multiplication.
+fn gsub_word(data: [u8], pos: u64) -> u64 {
+    data[pos].to_u64() * 256 + data[pos + 1].to_u64()
+}
+
+fn gsub_long(data: [u8], pos: u64) -> u64 {
+    gsub_word(data, pos) * 65536 + gsub_word(data, pos + 2)
+}
+
+// A missing alternate leaves the input glyph unchanged. Coverage ranges
+// store the first coverage index for each inclusive run of glyph IDs.
+fn gsub_input(data: [u8], coverage: u64, index: u64, count: u64) -> u64 {
+    if coverage + 4 > data.len() { return 65536 }
+    let format = gsub_word(data, coverage)
+    let n = gsub_word(data, coverage + 2)
+    let base = coverage + 4
+    if format == 1 && n == count && base + n * 2 <= data.len() {
+        return gsub_word(data, base + index * 2)
+    }
+    if format != 2 || n > count || base + n * 6 > data.len() { return 65536 }
+    let lo = 0u64
+    let hi = n
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let entry = base + mid * 6
+        let first = gsub_word(data, entry)
+        let last = gsub_word(data, entry + 2)
+        let start = gsub_word(data, entry + 4)
+        if last < first || start + last - first >= count { return 65536 }
+        if index < start {
+            hi = mid
+        } else if index > start + last - first {
+            lo = mid + 1
+        } else {
+            return first + index - start
+        }
+    }
+    65536
+}
+
+// SixLabors selects the first entry of a type 3 AlternateSet. Put the
+// requested entry in that slot of an isolated same-size table copy.
+// Settings are sorted pairs of tag and one-based alternate index. Discard
+// the entire copy on a bad offset, an invalid count or an absent feature.
+@export("starling_font_alternates")
+pub fn font_alternates(table: [u8], settings: [u32], mut result: [u8]) -> i32 {
+    let n = table.len()
+    if n < 10 || result.len() != n || settings.len() % 2 != 0 || gsub_word(table, 0) != 1 {
+        return -1
+    }
+    let features = gsub_word(table, 6)
+    let lookups = gsub_word(table, 8)
+    if features < 10 || features + 2 > n || lookups < 10 || lookups + 2 > n { return -1 }
+    let nf = gsub_word(table, features)
+    let nl = gsub_word(table, lookups)
+    let fend = features + 2 + nf * 6
+    let lend = lookups + 2 + nl * 2
+    if fend > n || lend > n { return -1 }
+
+    // Bound work even if many offsets point at the same subtable.
+    let budget = n
+    let applied = -1i32
+    let s = 0u64
+    for f in 0u64..nf {
+        let record = features + 2 + f * 6
+        let tag = gsub_long(table, record)
+        while s < settings.len() && settings[s].to_u64() < tag {
+            s = s + 2
+        }
+        if s == settings.len() { break }
+        let index = settings[s + 1].to_u64()
+        if settings[s].to_u64() != tag || index <= 1 { continue }
+
+        let feature = features + gsub_word(table, record + 4)
+        if feature < fend || feature + 4 > n { return -1 }
+        let count = gsub_word(table, feature + 2)
+        if count > budget || feature + 4 + count * 2 > n { return -1 }
+        budget = budget - count
+        for k in 0u64..count {
+            let id = gsub_word(table, feature + 4 + k * 2)
+            if id >= nl { return -1 }
+            let lookup = lookups + gsub_word(table, lookups + 2 + id * 2)
+            if lookup < lend || lookup + 6 > n { return -1 }
+            let kind = gsub_word(table, lookup)
+            if kind != 3 && kind != 7 { continue }
+            let parts = gsub_word(table, lookup + 4)
+            let limit = lookup + 6 + parts * 2
+            if parts > budget || limit > n { return -1 }
+            budget = budget - parts
+            for p in 0u64..parts {
+                let sub = lookup + gsub_word(table, lookup + 6 + p * 2)
+                if sub < limit { return -1 }
+                if kind == 7 {
+                    if sub + 8 > n || gsub_word(table, sub) != 1 { return -1 }
+                    if gsub_word(table, sub + 2) != 3 { continue }
+                    let offset = gsub_long(table, sub + 4)
+                    if offset < 8 { return -1 }
+                    sub = sub + offset
+                }
+                if sub + 6 > n || gsub_word(table, sub) != 1 { return -1 }
+                let coverage = sub + gsub_word(table, sub + 2)
+                let sets = gsub_word(table, sub + 4)
+                let start = sub + 6 + sets * 2
+                if sets > budget || start > n || coverage < start { return -1 }
+                budget = budget - sets
+                for i in 0u64..sets {
+                    let set = sub + gsub_word(table, sub + 6 + i * 2)
+                    if set < start || set + 2 > n { return -1 }
+                    let size = gsub_word(table, set)
+                    if size == 0 || set + 2 + size * 2 > n { return -1 }
+                    let original = gsub_input(table, coverage, i, sets)
+                    if original > 65535 { return -1 }
+                    let glyph = if index > size { original } else { gsub_word(table, set + index * 2) }
+                    result[set + 2] = (glyph / 256).to_u8()
+                    result[set + 3] = (glyph % 256).to_u8()
+                    applied = 1
+                }
+            }
+        }
+    }
+    applied
+}

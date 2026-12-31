@@ -915,9 +915,7 @@ public sealed partial class DisplayListBuilder
         }
         else if (box is ImageBox imageBox)
         {
-            EmitReplacedImage(imageBox, frameX, frameY, list, state.Current, state.Cull, styleOverride);
-            EmitTextTrackCues(imageBox, frameX, frameY, list, state.Current, state.Cull);
-            EmitMediaControls(imageBox, frameX, frameY, list, state.Current, state.Cull);
+            EmitReplacedContent(imageBox, frameX, frameY, list, state.Current, state.Cull, styleOverride, images);
         }
 
         if (Editing is not null && box is not TextBox)
@@ -1525,9 +1523,7 @@ public sealed partial class DisplayListBuilder
         {
             if (selfVisible)
             {
-                EmitReplacedImage(imageBox, frameX, frameY, activeList, current, cull, styleOverride);
-                EmitTextTrackCues(imageBox, frameX, frameY, activeList, current, cull);
-                EmitMediaControls(imageBox, frameX, frameY, activeList, current, cull);
+                EmitReplacedContent(imageBox, frameX, frameY, activeList, current, cull, styleOverride, images);
                 if (Editing is not null)
                 {
                     EmitEditingOverlay(box, frameX, frameY, activeList, current, cull);
@@ -1753,6 +1749,17 @@ public sealed partial class DisplayListBuilder
     // Additive arms per the shared-paint-file etiquette.
     // -----------------------------------------------------------------------
 
+    private void EmitReplacedContent(ImageBox box, double frameX, double frameY, DisplayList list, Matrix2D current,
+        Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    {
+        EmitReplacedImage(box, frameX, frameY, list, current, cull, styleOverride, images);
+        if (box.ContentImage is null)
+        {
+            EmitTextTrackCues(box, frameX, frameY, list, current, cull);
+            EmitMediaControls(box, frameX, frameY, list, current, cull);
+        }
+    }
+
     /// <summary>
     /// Emits the replaced content of an <see cref="ImageBox"/> honouring
     /// <c>object-fit</c> and <c>object-position</c> (CSS Images 3 §4.5/§4.6).
@@ -1763,7 +1770,8 @@ public sealed partial class DisplayListBuilder
     /// edge position) is cropped by slicing the source rectangle, so the blit
     /// never paints past the content edge.
     /// </summary>
-    private void EmitReplacedImage(ImageBox imageBox, double frameX, double frameY, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
+    private void EmitReplacedImage(ImageBox imageBox, double frameX, double frameY, DisplayList list, Matrix2D current,
+        Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
         // object-fit positions the replaced content inside the content box
         // (frame minus border and padding).
@@ -1777,7 +1785,8 @@ public sealed partial class DisplayListBuilder
         }
 
         // Canvas bitmaps, video frames and frame documents change after layout, so paint reads them from the element.
-        var source = imageBox.Element is { LocalName: "video" } video
+        var source = imageBox.ContentImage is not null ? imageBox.Source
+            : imageBox.Element is { LocalName: "video" } video
             && HtmlVideoFrames.CurrentFrame(video, hasPoster: imageBox.Source is not null) is { } videoFrame
             ? videoFrame
             : imageBox.Source ?? imageBox.Element switch
@@ -1787,7 +1796,8 @@ public sealed partial class DisplayListBuilder
                     OverlayScrollbars is null ? ScrollbarMode.None : ScrollbarMode.Overlay),
                 _ => null,
             };
-        if (source is null || source is DecodedImage { Width: <= 0 } or DecodedImage { Height: <= 0 })
+        if (source is null && imageBox.ContentImage is null or BackgroundImage.Url or BackgroundImage.None
+            || source is DecodedImage { Width: <= 0 } or DecodedImage { Height: <= 0 })
         {
             return;
         }
@@ -1828,6 +1838,17 @@ public sealed partial class DisplayListBuilder
         var naturalH = imageBox.IntrinsicHeight;
         var (imgX, imgY, fitW, fitH) = FitObject(contentRect, naturalW, naturalH, imageBox.Natural,
             fitName, style?.Get(PropertyId.ObjectPosition));
+
+        if (source is null)
+        {
+            if (fitW > 0 && fitH > 0 && ResolveTileImage(imageBox.ContentImage!, images,
+                    style?.GetColor(PropertyId.Color) ?? CssColor.Black, fitW, fitH) is var (tile, _))
+            {
+                var tiling = new BackgroundTiling(BackgroundTileAxis.Single(imgX, fitW), BackgroundTileAxis.Single(imgY, fitH));
+                Draw(new DrawBackgroundLayer(contentRect, CornerRadii.None, tile, tiling), contentRect);
+            }
+            return;
+        }
 
         // Fast path — the fitted image covers the content box exactly (the
         // `fill` default): one whole-source blit, the same item this arm
@@ -2000,7 +2021,8 @@ public sealed partial class DisplayListBuilder
             CssGradient gradient => new BackgroundImage.Gradient(gradient),
             _ => CssBackground.ParseImages(maskValue) is [var first] ? first : null,
         };
-        if (source is null || ResolveTileImage(source, images) is not var (image, natural))
+        if (source is null || ResolveTileImage(source, images,
+            style.GetColor(PropertyId.Color), box.Frame.Width, box.Frame.Height) is not var (image, natural))
         {
             return null;
         }
@@ -2513,21 +2535,21 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        // `outline-color: auto` (the initial value) and `currentcolor` both
-        // resolve to the element's text color here (the UA accent color is not
-        // modelled). A concrete color is used verbatim.
-        var color = style.Get(PropertyId.OutlineColor) is CssColor c
-            ? c
-            : style.GetColor(PropertyId.Color);
+        var color = style.Get(PropertyId.OutlineColor) is CssKeyword { Name: "auto" or "currentcolor" or "currentColor" }
+            ? style.GetColor(PropertyId.Color)
+            : style.GetColor(PropertyId.OutlineColor);
         if (color.A == 0)
         {
             return;
         }
 
         var (x, y, w, h) = bounds;
-        var offset = style.Get(PropertyId.OutlineOffset) is CssLength len
-            ? Starling.Layout.Block.BlockLayout.ToPx(len)
-            : 0d;
+        var offset = style.Get(PropertyId.OutlineOffset) switch
+        {
+            CssLength len => Starling.Layout.Block.BlockLayout.ToPx(len),
+            CssKeyword { Name: "inset" } => -width,
+            _ => 0d,
+        };
 
         // CSS UI 4 §3.5 — clamp a large negative offset so the ring's inner
         // edge rectangle never inverts.
@@ -2975,6 +2997,7 @@ public sealed partial class DisplayListBuilder
             _ => 16d,
         };
         var spec = FontSpec.FromStyle(style);
+        var computedSize = fontSize;
         fontSize *= spec.SizeScale;
         if (fontSize <= 0)
         {
@@ -2982,7 +3005,7 @@ public sealed partial class DisplayListBuilder
         }
 
         // CSS Text Decoration 3 — each styled run shares a decoration and shadow.
-        var decorations = ResolveDecorations(text, style, color, fontSize, styleOverride);
+        var decorations = ResolveDecorations(text, style, color, computedSize, styleOverride);
         var shadow = ResolveTextShadow(style);
         var marks = EditingMarks(text);
         // Everything a fragment draws lies within its line box and glyph box grown by one font size

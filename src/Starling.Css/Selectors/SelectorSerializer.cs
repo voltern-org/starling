@@ -95,7 +95,7 @@ public static class SelectorSerializer
         {
             var simple = selectors[i];
             // A bare universal is omitted only when another selector is present.
-            if (selectors.Count > 1 && simple is UniversalSelector { SerializedPrefix: null })
+            if (selectors.Count > 1 && simple is UniversalSelector { SerializedPrefix: null, KeepStar: false })
             {
                 continue;
             }

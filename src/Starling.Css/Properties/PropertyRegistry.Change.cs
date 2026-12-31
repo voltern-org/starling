@@ -69,6 +69,7 @@ public static partial class PropertyRegistry
         or PropertyId.MinBlockSize or PropertyId.MaxInlineSize or PropertyId.MaxBlockSize or PropertyId.WritingMode
         or PropertyId.TextOrientation or PropertyId.UnicodeBidi or PropertyId.TextAlignLast
         or PropertyId.TextAlignAll or PropertyId.TextJustify
+        or PropertyId.HyphenateCharacter or PropertyId.HyphenateLimitChars or PropertyId.HyphenateLimitLines
         or PropertyId.VerticalAlign or PropertyId.BaselineSource or PropertyId.TextIndent or PropertyId.WordSpacing
         or PropertyId.LetterSpacing or PropertyId.TextWrap or PropertyId.TextWrapMode or PropertyId.TextWrapStyle or PropertyId.WordBreak or PropertyId.OverflowWrap
         or PropertyId.Hyphens or PropertyId.TabSize or PropertyId.LineBreak or PropertyId.AnchorName
@@ -79,6 +80,7 @@ public static partial class PropertyRegistry
         or PropertyId.FontVariantLigatures or PropertyId.FontVariantCaps or PropertyId.FontVariantAlternates
         or PropertyId.FontVariantNumeric or PropertyId.FontVariantEastAsian or PropertyId.FontVariantPosition
         or PropertyId.FontVariantEmoji or PropertyId.FontLanguageOverride
+        or PropertyId.TextEmphasis or PropertyId.TextEmphasisStyle or PropertyId.TextEmphasisPosition or PropertyId.TextEmphasisSkip
             => PropertyChange.Layout,
         PropertyId.ZIndex or PropertyId.BorderTopStyle or PropertyId.BorderRightStyle or PropertyId.BorderBottomStyle
         or PropertyId.BorderLeftStyle or PropertyId.BorderTopColor or PropertyId.BorderRightColor
@@ -104,6 +106,9 @@ public static partial class PropertyRegistry
         or PropertyId.BorderStartStartRadius or PropertyId.BorderStartEndRadius or PropertyId.BorderEndStartRadius
         or PropertyId.BorderEndEndRadius or PropertyId.TextDecorationLine or PropertyId.TextDecorationStyle
         or PropertyId.TextDecorationColor or PropertyId.TextDecorationThickness or PropertyId.TextUnderlineOffset
+        or PropertyId.TextDecorationInset or PropertyId.TextDecorationSkip or PropertyId.TextDecorationSkipSelf
+        or PropertyId.TextDecorationSkipBox or PropertyId.TextDecorationSkipSpaces or PropertyId.TextDecorationSkipInk
+        or PropertyId.TextEmphasisColor
         or PropertyId.TextUnderlinePosition or PropertyId.TextShadow or PropertyId.BoxShadow or PropertyId.Fill
         or PropertyId.X or PropertyId.Y or PropertyId.Cx or PropertyId.Cy or PropertyId.R or PropertyId.Rx or PropertyId.Ry or PropertyId.D
         or PropertyId.Stroke or PropertyId.StrokeWidth or PropertyId.StopColor or PropertyId.FillOpacity

@@ -180,7 +180,7 @@ internal static class FontFamilyValueParser
             || lower is "initial" or "inherit" or "unset" or "revert" or "revert-layer" or "revert-rule" or "default";
     }
 
-    private static bool IsGenericFamilyKeyword(string name) => name switch
+    internal static bool IsGenericFamilyKeyword(string name) => name switch
     {
         "serif" or "sans-serif" or "monospace" or "cursive" or "fantasy"
             or "system-ui" or "ui-sans-serif" or "ui-serif" or "ui-monospace"

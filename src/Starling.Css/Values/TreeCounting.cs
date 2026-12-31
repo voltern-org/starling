@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
 using Starling.Css.Parser;
+using Starling.Css.Tokenizer;
 using Starling.Dom;
 
 namespace Starling.Css.Values;
@@ -52,14 +53,16 @@ internal static class TreeCounting
         private sealed record Position(int Index);
     }
 
+    public static bool IsTreeCounting(string name)
+        => name.Equals("sibling-index", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("sibling-count", StringComparison.OrdinalIgnoreCase);
+
     public static bool Contains(IReadOnlyList<CssComponentValue> values)
     {
         for (var i = 0; i < values.Count; i++)
         {
             if (values[i] is CssFunction function
-                && (function.Name.Equals("sibling-index", StringComparison.OrdinalIgnoreCase)
-                    || function.Name.Equals("sibling-count", StringComparison.OrdinalIgnoreCase)
-                    || Contains(function.Values)))
+                && (IsTreeCounting(function.Name) || Contains(function.Values)))
             {
                 return true;
             }
@@ -72,12 +75,73 @@ internal static class TreeCounting
         return false;
     }
 
+    // Typed custom properties and color channels still hold component
+    // values when they acquire a target. Keep untouched token lists shared.
+    public static IReadOnlyList<CssComponentValue> BindTokens(IReadOnlyList<CssComponentValue> values, Element? element)
+    {
+        CssComponentValue[]? changed = null;
+        for (var i = 0; i < values.Count; i++)
+        {
+            var item = values[i];
+            if (item is CssFunction function)
+            {
+                if (IsTreeCounting(function.Name))
+                {
+                    var valid = true;
+                    for (var j = 0; j < function.Values.Count; j++)
+                    {
+                        valid &= function.Values[j] is CssTokenValue { Token.Type: CssTokenType.Whitespace };
+                    }
+                    if (valid)
+                    {
+                        item = new CssTokenValue(new CssToken(CssTokenType.Number, Number: Read(element, function.Name), IsInteger: true));
+                    }
+                }
+                else
+                {
+                    var bound = BindTokens(function.Values, element);
+                    if (!ReferenceEquals(bound, function.Values))
+                    {
+                        item = function with { Values = bound };
+                    }
+                }
+            }
+            else if (item is CssSimpleBlock block)
+            {
+                var bound = BindTokens(block.Values, element);
+                if (!ReferenceEquals(bound, block.Values))
+                {
+                    item = block with { Values = bound };
+                }
+            }
+            if (!ReferenceEquals(item, values[i]))
+            {
+                (changed ??= [.. values])[i] = item;
+            }
+        }
+        return changed ?? values;
+    }
+
+    private static int Read(Element? element, string name)
+    {
+        if (element?.ParentNode is not { } parent)
+        {
+            return 1;
+        }
+
+        var siblings = Parents.GetValue(parent, static _ => new Siblings());
+        return siblings.Read(parent, element, name.Equals("sibling-index", StringComparison.OrdinalIgnoreCase));
+    }
+
     // A changed instance also tells the cascade not to share this result
     // with another element that matches the same declarations.
     public static CssValue Bind(CssValue value, Element? element, bool outsideScope = false)
     {
         switch (value)
         {
+            case CssUnsubstitutedColor { Function: var color } when Contains(color.Values):
+                var channels = BindTokens(color.Values, outsideScope ? null : element);
+                return ColorParser.TryParseFunction(color.Name, channels, out var resolved) ? resolved : value;
             case CssCalc calc:
                 var expression = Bind(calc.Expression, element, outsideScope);
                 return ReferenceEquals(expression, calc.Expression) ? calc : CalcEvaluator.ToCssValue(expression);
@@ -117,13 +181,7 @@ internal static class TreeCounting
             case CalcFunction { Name: "sibling-index" or "sibling-count" } sibling:
                 // CSSWG #13736. A failed tree-scoped reference behaves
                 // like an only child, hiding the contents of a shadow tree.
-                if (outsideScope || element?.ParentNode is not { } parent)
-                {
-                    return new CalcNumber(1);
-                }
-
-                var siblings = Parents.GetValue(parent, static _ => new Siblings());
-                return new CalcNumber(siblings.Read(parent, element, sibling.Name == "sibling-index"));
+                return new CalcNumber(Read(outsideScope ? null : element, sibling.Name));
             case CalcFunction function:
                 CalcNode[]? changed = null;
                 for (var i = 0; i < function.Arguments.Count; i++)

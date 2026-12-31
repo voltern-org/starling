@@ -178,7 +178,7 @@ internal sealed partial class SelectorDependencies
                 ClassSelector c => !(kind == SelectorKeyKind.Class && c.ClassName.Equals(name, StringComparison.OrdinalIgnoreCase))
                     && !HasClassIgnoringCase(element, c.ClassName),
                 AttributeSelector attribute => !(kind == SelectorKeyKind.Attribute && attribute.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-                    && element.GetAttribute(attribute.Name) is null,
+                    && !SelectorMatcher.MatchesAttribute(attribute, element, presenceOnly: true),
                 _ => false,
             };
             if (fails)

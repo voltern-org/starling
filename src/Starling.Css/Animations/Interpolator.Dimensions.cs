@@ -1,23 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Properties;
 using Starling.Css.Values;
+using static Starling.Css.Values.CssNumericInterpolation;
 
 namespace Starling.Css.Animations;
 
 public static partial class Interpolator
 {
+    // CSS Text §8. The normal spacing keyword interpolates as zero.
+    private static CssValue? CombineSpacing(CssValue from, CssValue to, double? progress)
+    {
+        return CombineDimension(Spacing(from), Spacing(to), progress, signed: true);
+
+        static CssValue Spacing(CssValue value) => value is CssKeyword { Name: "normal" } ? CssLength.Zero : value;
+    }
+
     private static bool IsDimension(PropertyId property) => IsSize(property) || property is
         PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft
         or PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom or PropertyId.PaddingLeft
         or PropertyId.Top or PropertyId.Right or PropertyId.Bottom or PropertyId.Left
         or PropertyId.ScrollPaddingTop or PropertyId.ScrollPaddingRight or PropertyId.ScrollPaddingBottom or PropertyId.ScrollPaddingLeft
-        or PropertyId.RowGap or PropertyId.ColumnGap or PropertyId.ColumnWidth or PropertyId.ColumnRuleWidth
+        or PropertyId.RowGap or PropertyId.ColumnGap or PropertyId.ColumnWidth
+        or PropertyId.OutlineWidth or PropertyId.OutlineOffset or PropertyId.ColumnRuleWidth
+        or PropertyId.BorderTopWidth or PropertyId.BorderRightWidth or PropertyId.BorderBottomWidth or PropertyId.BorderLeftWidth
+        or PropertyId.TextDecorationThickness or PropertyId.TextUnderlineOffset
         or PropertyId.TextIndent or PropertyId.VerticalAlign or PropertyId.FontSize;
 
     private static bool SignedDimension(PropertyId property) => property is
         PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft
         or PropertyId.Top or PropertyId.Right or PropertyId.Bottom or PropertyId.Left
-        or PropertyId.TextIndent or PropertyId.VerticalAlign;
+        or PropertyId.TextDecorationThickness or PropertyId.TextUnderlineOffset
+        or PropertyId.TextIndent or PropertyId.VerticalAlign or PropertyId.OutlineOffset;
 
     // CSS Values §5.6. Interpolation of a length and a percentage produces
     // a calculation. Its percentage basis can change after we sample it.
@@ -89,8 +102,7 @@ public static partial class Interpolator
         {
             return new CssPercentage(signed ? percent : Math.Max(0, percent));
         }
-        return new CssCalc(new CalcBinary(pixels < 0 ? CalcOperator.Subtract : CalcOperator.Add,
-            new CalcPercentage(percent), new CalcLength(Math.Abs(pixels), CssLengthUnit.Px), NumericType.LengthPercentage));
+        return LinearLengthPercentage.Sum(pixels, percent).ToCssValue();
     }
 
     private static bool TryComponents(CssValue value, out (double Px, double Percent) components)
@@ -109,20 +121,5 @@ public static partial class Interpolator
 
         components = default;
         return false;
-    }
-
-    private static (double Px, double Percent) CombineComponents(
-        (double Px, double Percent) from, (double Px, double Percent) to, double? progress)
-    {
-#if STARLING_BLOOD_ENGINE
-        Span<double> sample = stackalloc double[] { progress ?? double.NaN, from.Px, from.Percent, to.Px, to.Percent };
-        if (Starling.Codecs.BloodNative.TryAnimationSample(sample, 3))
-        {
-            return (sample[0], sample[1]);
-        }
-#endif
-        return progress is { } fraction
-            ? (Lerp(from.Px, to.Px, fraction), Lerp(from.Percent, to.Percent, fraction))
-            : (from.Px + to.Px, from.Percent + to.Percent);
     }
 }

@@ -461,6 +461,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
         if (_cascadeOnlyBuilder is not null)
         {
             _style = _cascadeOnlyBuilder();
+            // A cq* unit can enter any property through var() or a math
+            // function. Track actual reads, including reads by ancestors.
+            _style.ContainerSizeReads ??= new(concurrencyLevel: 1, capacity: 1);
             _cascadeCache = new CascadeCache();
             _cascadeReadyVersion = current;
             _cascadeFrameInputs = frameInputs;
@@ -479,6 +482,17 @@ internal sealed class BoxLayoutHost : ILayoutHost
         {
             EnsureFresh(trigger);
         }
+    }
+
+    private bool MeasureContainerUnits(string trigger)
+    {
+        if (_style?.ContainerSizeReads is not { IsEmpty: false } || IsLayoutCurrent)
+        {
+            return false;
+        }
+
+        EnsureFresh(trigger);
+        return true;
     }
 
     // A frame that only repaints adopts the same tree again, so the index is built at the first read.
@@ -586,6 +600,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
     private static ViewportRect Union(List<ViewportRect> rects)
     {
+        // Preserve the size of a single fragment. Subtracting its
+        // translated edges can lose precision at larger offsets.
+        if (rects.Count == 1)
+        {
+            return rects[0];
+        }
+
         double left = double.PositiveInfinity, top = double.PositiveInfinity;
         double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
         foreach (var r in rects)
@@ -1924,6 +1945,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
             // ancestor cascades. Without the cache, getComputedStyle in a
             // hot JS loop re-walks the chain per call.
             var computed = _style.Compute(element, context: null, _cascadeCache);
+            if (MeasureContainerUnits(trigger))
+            {
+                computed = _style.Compute(element, context: null, _cascadeCache);
+            }
             if (computed is null)
             {
                 return string.Empty;
@@ -2238,6 +2263,11 @@ internal sealed class BoxLayoutHost : ILayoutHost
         {
             var elementStyle = _style.Compute(element, context: null, _cascadeCache);
             var pseudo = _style.ComputePseudoElement(element, kind, elementStyle, baseContext: null, argument);
+            if (MeasureContainerUnits(trigger))
+            {
+                elementStyle = _style.Compute(element, context: null, _cascadeCache);
+                pseudo = _style.ComputePseudoElement(element, kind, elementStyle, baseContext: null, argument);
+            }
             if (pseudo is not null && element.OwnerDocument is { } document)
             {
                 pseudo = AnimationTimeline.For(document).Compositor.SamplePseudoElement(element, kind, pseudo);

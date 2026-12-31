@@ -11,6 +11,326 @@ internal static partial class BloodNative
     private const string Library = "starling_engine";
     private static volatile bool s_available = true;
 
+    [LibraryImport(Library, EntryPoint = "starling_white_space_utf16")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int WhiteSpace(ReadOnlySpan<ushort> text, nuint length, Span<ushort> result, nuint capacity, int mode);
+
+    internal static int? MapWhiteSpace(ReadOnlySpan<char> text, Span<char> result, int mode)
+    {
+        try
+        {
+            var count = s_available && !text.IsEmpty && !result.IsEmpty
+                ? WhiteSpace(MemoryMarshal.Cast<char, ushort>(text), (nuint)text.Length,
+                    MemoryMarshal.Cast<char, ushort>(result), (nuint)result.Length, mode) : 0;
+            return count > 0 && count - 1 <= result.Length ? count - 1 : null;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_grid_inflate_f64")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int GridInflate(Span<double> items, nuint length, int tracks, double leading, double trailing, double halfGapDifference);
+
+    internal static bool TryGridInflate(Span<double> items, int tracks, double leading, double trailing, double halfGapDifference)
+    {
+        try
+        {
+            return s_available && !items.IsEmpty && items.Length % 5 == 0
+                && GridInflate(items, (nuint)items.Length, tracks, leading, trailing, halfGapDifference) == 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return false;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_css_rollback")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int Rollback(Span<int> rows, nuint length, int current, int mode);
+
+    internal static int? CssRollback(Span<int> rows, int current, int mode)
+    {
+        try
+        {
+            var result = s_available && !rows.IsEmpty ? Rollback(rows, (nuint)rows.Length, current, mode) : 0;
+            return result == 0 ? null : result;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_grid_subgrid_f64")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int GridSubgrid(ReadOnlySpan<double> positions, nuint count, ReadOnlySpan<double> sizes,
+        nuint sizeCount, Span<double> result, nuint capacity, double leading, double trailing, double gap, double nominal);
+
+    internal static bool TryGridSubgrid(ReadOnlySpan<double> positions, ReadOnlySpan<double> sizes, Span<double> result,
+        double leading, double trailing, double gap, double nominal)
+    {
+        try
+        {
+            return s_available && !positions.IsEmpty && positions.Length == sizes.Length && result.Length / 2 >= sizes.Length
+                && result.Length > 2 * sizes.Length && GridSubgrid(positions, (nuint)positions.Length, sizes,
+                    (nuint)sizes.Length, result, (nuint)result.Length, leading, trailing, gap, nominal) == 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return false;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_bidi_latin_run")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int LatinRun(ReadOnlySpan<ushort> text, nuint length, Span<int> indices, nuint capacity);
+
+    internal static int? BidiLatinRun(ReadOnlySpan<char> text, Span<int> indices)
+    {
+        try
+        {
+            var result = s_available && !text.IsEmpty && !indices.IsEmpty
+                ? LatinRun(MemoryMarshal.Cast<char, ushort>(text), (nuint)text.Length, indices, (nuint)indices.Length) : 0;
+            return result == 0 ? null : result;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_css_attribute_selector")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int AttributeSelector(ReadOnlySpan<byte> kinds, nuint length);
+
+    internal static int? CssAttributeSelector(ReadOnlySpan<byte> kinds)
+    {
+        try
+        {
+            var result = s_available && !kinds.IsEmpty ? AttributeSelector(kinds, (nuint)kinds.Length) : 0;
+            return result == 0 ? null : result;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_css_image_density_f64")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int ImageDensity(ReadOnlySpan<double> densities, nuint length, double scale);
+
+    internal static int? CssImageDensity(ReadOnlySpan<double> densities, double scale)
+    {
+        try
+        {
+            var result = s_available && !densities.IsEmpty ? ImageDensity(densities, (nuint)densities.Length, scale) : 0;
+            return result == 0 ? null : result;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_color_mix_f64")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int ColorMix(Span<double> values, nuint length, int operation);
+
+    internal static bool TryColorMix(Span<double> values, int operation)
+    {
+        try
+        {
+            return s_available && !values.IsEmpty && ColorMix(values, (nuint)values.Length, operation) == 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return false;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_bidi_fragments")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int OrderFragments(ReadOnlySpan<int> owners, nuint ownersLength, ReadOnlySpan<int> order,
+        nuint orderLength, Span<int> visual, nuint count, Span<int> ranks, nuint rankCount);
+
+    internal static int? BidiFragments(ReadOnlySpan<int> owners, ReadOnlySpan<int> order, Span<int> visual, Span<int> ranks)
+    {
+        try
+        {
+            var result = s_available && !owners.IsEmpty && !visual.IsEmpty
+                ? OrderFragments(owners, (nuint)owners.Length, order, (nuint)order.Length, visual, (nuint)visual.Length,
+                    ranks, (nuint)ranks.Length) : 0;
+            return result == 0 ? null : result - 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_grid_area_cells_utf16")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int AreaCells(ReadOnlySpan<ushort> row, nuint length, Span<int> bounds, nuint capacity);
+
+    internal static int? GridAreaCells(ReadOnlySpan<char> row, Span<int> bounds)
+    {
+        try
+        {
+            var result = s_available && !row.IsEmpty && !bounds.IsEmpty
+                ? AreaCells(MemoryMarshal.Cast<char, ushort>(row), (nuint)row.Length, bounds, (nuint)bounds.Length) : 0;
+            return result == 0 ? null : result;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_css_image_option")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int ImageOption(ReadOnlySpan<byte> kinds, nuint length);
+
+    internal static int? CssImageOption(ReadOnlySpan<byte> kinds)
+    {
+        try
+        {
+            var result = s_available && !kinds.IsEmpty ? ImageOption(kinds, (nuint)kinds.Length) : 0;
+            return result == 0 ? null : result;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_font_alternates")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int SelectAlternates(ReadOnlySpan<byte> table, nuint length, ReadOnlySpan<uint> settings,
+        nuint count, Span<byte> result, nuint resultLength);
+
+    internal static int FontAlternates(ReadOnlySpan<byte> table, ReadOnlySpan<uint> settings, Span<byte> result)
+    {
+        try
+        {
+            return s_available && !table.IsEmpty && !settings.IsEmpty && result.Length == table.Length && !table.Overlaps(result)
+                ? SelectAlternates(table, (nuint)table.Length, settings, (nuint)settings.Length, result, (nuint)result.Length) : 0;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return 0;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_cross_fade_inputs_f64")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int CrossFadeInputs(Span<double> values, nuint length, int operation);
+
+    internal static bool TryCrossFadeInputs(Span<double> values, int operation)
+    {
+        try
+        {
+            return s_available && !values.IsEmpty && CrossFadeInputs(values, (nuint)values.Length, operation) == 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return false;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_cross_fade_f64")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int CrossFade(Span<double> sum, nuint length, ReadOnlySpan<byte> pixels, nuint bytes, double weight);
+
+    internal static bool TryCrossFade(Span<double> sum, ReadOnlySpan<byte> pixels, double weight)
+    {
+        try
+        {
+            return s_available && !pixels.IsEmpty && CrossFade(sum, (nuint)sum.Length, pixels, (nuint)pixels.Length, weight) == 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return false;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_bidi_levels")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int ResolveBidi(ReadOnlySpan<int> scalars, nuint count,
+        Span<int> levels, nuint levelCount, Span<int> order, nuint orderCount,
+        Span<int> workspace, nuint workspaceLength, int direction);
+
+    // Levels and order are indexed by scalar. Bit 21 of a scalar marks the
+    // end of a soft line. Bit 22 keeps a space in its run. X9 removes
+    // formatting controls by assigning them level -1.
+    internal static int? BidiLevels(ReadOnlySpan<int> scalars, Span<int> levels, Span<int> order,
+        Span<int> workspace, int direction)
+    {
+        try
+        {
+            var result = s_available && !scalars.IsEmpty
+                ? ResolveBidi(scalars, (nuint)scalars.Length, levels, (nuint)levels.Length,
+                    order, (nuint)order.Length, workspace, (nuint)workspace.Length, direction) : 0;
+            return result == 0 ? null : result - 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_css_attr_number")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int AttrNumber(ReadOnlySpan<ushort> text, nuint length);
+
+    internal static bool? CssAttrNumber(ReadOnlySpan<char> text)
+    {
+        try
+        {
+            return s_available && !text.IsEmpty ? Predicate(AttrNumber(MemoryMarshal.Cast<char, ushort>(text), (nuint)text.Length)) : null;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_css_attr_argument")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int AttrArgument(ReadOnlySpan<byte> kinds, nuint length);
+
+    internal static int? CssAttrArgument(ReadOnlySpan<byte> kinds)
+    {
+        try
+        {
+            var result = s_available && !kinds.IsEmpty ? AttrArgument(kinds, (nuint)kinds.Length) : 0;
+            return result == 0 ? null : result;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    [LibraryImport(Library, EntryPoint = "starling_css_font_alternate")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int FontAlternate(int group, int index);
+
+    internal static int CssFontAlternate(int group, int index)
+    {
+        try
+        {
+            return s_available ? FontAlternate(group, index) : 0;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return 0;
+        }
+    }
+
     [LibraryImport(Library, EntryPoint = "starling_css_math_f64")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     private static partial int EvaluateMath(int function, ReadOnlySpan<double> values, nuint count, Span<double> result, nuint length);

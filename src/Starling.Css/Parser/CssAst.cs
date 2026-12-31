@@ -126,7 +126,12 @@ public sealed class SourcedComponentValues : IReadOnlyList<CssComponentValue>
     System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
-public abstract record CssComponentValue;
+public abstract record CssComponentValue
+{
+    // CSS Values 5 §8.7.2. The marker follows substituted tokens into
+    // custom properties until the receiving declaration can check its URLs.
+    internal bool AttributeTainted { get; init; }
+}
 
 public sealed record CssTokenValue(CssToken Token) : CssComponentValue;
 
@@ -136,4 +141,11 @@ public sealed record CssSimpleBlock(
 
 public sealed record CssFunction(
     string Name,
-    IReadOnlyList<CssComponentValue> Values) : CssComponentValue;
+    IReadOnlyList<CssComponentValue> Values) : CssComponentValue
+{
+    // An attr() name may come from a variable at computed-value time.
+    internal IReadOnlyDictionary<string, string>? AttributeNamespaces { get; init; }
+
+    // The exporting host for an attr() written in a ::part() rule.
+    internal Starling.Dom.Element? AttributeOrigin { get; init; }
+}

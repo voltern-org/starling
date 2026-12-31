@@ -601,7 +601,7 @@ internal sealed partial class SelectorDependencies
                 TypeSelector type => !element.LocalName.Equals(type.LocalName, StringComparison.OrdinalIgnoreCase),
                 IdSelector id => !string.Equals(element.Id, id.Id, StringComparison.OrdinalIgnoreCase),
                 ClassSelector c => !HasClassIgnoringCase(element, c.ClassName),
-                AttributeSelector attribute => element.GetAttribute(attribute.Name) is null,
+                AttributeSelector attribute => !SelectorMatcher.MatchesAttribute(attribute, element, presenceOnly: true),
                 PseudoClassSelector { Name: "empty" } => exactEmpty && !IsEmpty(element),
                 PseudoClassSelector pseudo => !interactive && s_statePseudoClasses.Contains(pseudo.Name),
                 _ => false,

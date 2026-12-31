@@ -290,14 +290,7 @@ public sealed partial class RenderPlan : IDisposable
 
             var previous = target.Version;
             target.Version = previous.Next();
-            var input = _sources.InputFor(item);
-            ImmutableArray<ImageVersion> reads = (layer, input) switch
-            {
-                ({ } l, { } s) => [previous, l, s],
-                ({ } l, null) => [previous, l],
-                (null, { } s) => [previous, s],
-                _ => [previous],
-            };
+            var reads = _sources.ReadsFor(item, previous, layer);
             if (item is DrawBackdropFilter backdrop)
             {
                 var skip = backdrop.EnclosingOwnGroups;

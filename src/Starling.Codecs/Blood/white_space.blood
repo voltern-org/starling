@@ -27,3 +27,37 @@ pub fn trim_edge(text: [u16], reverse: i32, mode: i32) -> i32 {
     // A negative count continues the scan into the adjacent text node.
     -(discard + 1)
 }
+
+// CSS Text 3 §4.1. Collapse (0), discard (1), preserve Unicode
+// hard breaks (2), or substitute spaces in a single-line control (3).
+@export("starling_white_space_utf16")
+pub fn white_space_utf16(text: [u16], mut output: [u16], mode: i32) -> i32 {
+    if text.len() >= 2147483647 || mode < 0 || mode > 3 {
+        return 0
+    }
+    let written = 0u64
+    let previous_space = false
+    for i in 0u64..text.len() {
+        let c = text[i]
+        if mode == 2 {
+            if c == 8232 || c == 8233 {
+                c = 10
+            }
+        } else {
+            let space = c == 32 || c == 9 || c == 13 || c == 10
+            if space {
+                if mode == 1 || (mode == 0 && previous_space) {
+                    continue
+                }
+                c = 32
+            }
+            previous_space = space
+        }
+        if written >= output.len() {
+            return 0
+        }
+        output[written] = c
+        written += 1
+    }
+    written.to_i32() + 1
+}

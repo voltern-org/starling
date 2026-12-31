@@ -878,6 +878,10 @@ public sealed class LayoutSession
     // image resolver returns now. Other boxes read no image.
     private bool ImageChanged(Element element, Box.Box box)
     {
+        if (HoldsContentImage(box))
+        {
+            return true;
+        }
         if (BoxTreeBuilder.ReplacedTag(element) is "img" or "object" or "iframe" or "video")
         {
             var held = (box as ImageBox)?.Source;
@@ -895,6 +899,24 @@ public sealed class LayoutSession
             && style.Get(PropertyId.ListStyleImage) is not CssKeyword { Name: "none" }
             && style.Get(PropertyId.Display) is { } display
             && display.ToString().Contains("list-item", StringComparison.Ordinal);
+    }
+
+    // A generated image has no DOM element. Invalidate its originating
+    // element when the image resolver changes, even through anonymous boxes.
+    private static bool HoldsContentImage(Box.Box box)
+    {
+        if (box is ImageBox { ContentImage: not null })
+        {
+            return true;
+        }
+        foreach (var child in box.Children)
+        {
+            if (child.Element is null && HoldsContentImage(child))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     // A box built from a rule no element style shows: generated content, a marker, a first letter, a form

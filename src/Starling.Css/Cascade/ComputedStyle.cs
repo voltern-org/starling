@@ -1,6 +1,8 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using Starling.Css.Cssom;
+using Starling.Css.FontLoading;
 using Starling.Css.Tokenizer;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
@@ -126,9 +128,13 @@ public sealed class ComputedStyle
 
     private static bool TouchesLineWidths(IReadOnlyDictionary<PropertyId, CssValue> overrides)
     {
-        foreach (var (width, style) in LineWidths)
+        if (overrides.ContainsKey(PropertyId.OutlineOffset))
         {
-            if (overrides.ContainsKey(width) || overrides.ContainsKey(style))
+            return true;
+        }
+        foreach (var (width, _) in LineWidths)
+        {
+            if (overrides.ContainsKey(width))
             {
                 return true;
             }
@@ -147,47 +153,83 @@ public sealed class ComputedStyle
         (PropertyId.ColumnRuleWidth, PropertyId.ColumnRuleStyle),
     ];
 
-    private static readonly CssLength ZeroWidth = new(0, CssLengthUnit.Px);
     private static readonly CssLength ThinWidth = new(1, CssLengthUnit.Px);
     private static readonly CssLength MediumWidth = new(3, CssLengthUnit.Px);
     private static readonly CssLength ThickWidth = new(5, CssLengthUnit.Px);
 
-    // CSS Backgrounds 3 §3.3, CSS UI 4 §3.2, CSS Multicol 1 §4.2: a line
-    // width computes to 0 when its style is none or hidden.
-    private void ComputeLineWidths(CssValue[] values)
+    private bool LineSuppressed(PropertyId style) => Get(style) is CssKeyword { Name: "none" or "hidden" };
+
+    // Used widths affect layout even when the computed widths are equal.
+    internal bool BorderSuppressionChanged(ComputedStyle other)
     {
         foreach (var (width, style) in LineWidths)
         {
-            if (values[(int)style] is CssKeyword { Name: "none" or "hidden" } && values[(int)width] is not null)
+            if (PropertyRegistry.ChangeOf(width) == PropertyChange.Layout
+                && LineSuppressed(style) != other.LineSuppressed(style)
+                && Get(width) is CssLength { Value: not 0 })
             {
-                values[(int)width] = ZeroWidth;
-            }
-            else if (values[(int)width] is CssKeyword keyword)
-            {
-                values[(int)width] = keyword.Name switch
-                {
-                    "thin" => ThinWidth,
-                    "medium" => MediumWidth,
-                    "thick" => ThickWidth,
-                    _ => keyword,
-                };
+                return true;
             }
         }
 
-        // CSS Multicol 1 §4.2 uses the border-width snapping algorithm from CSS Values 4 §6.
-        var rule = values[(int)PropertyId.ColumnRuleWidth];
-        var ruleWidth = rule switch
+        return false;
+    }
+
+    // CSS Borders §3.4. Style suppresses only the used width. Inheritance
+    // and transitions need the computed width even for a hidden line.
+    private void ComputeLineWidths(CssValue[] values)
+    {
+        foreach (var (width, _) in LineWidths)
         {
-            CssLength { Unit: CssLengthUnit.Px } length => length.Value,
-            _ => 0,
-        };
-        if (ruleWidth > 0)
-        {
-            var snapped = Math.Max(1, Math.Floor(ruleWidth * _resolution)) / _resolution;
-            if (rule is not CssLength || ruleWidth != snapped)
+            if (values[(int)width] is { } value)
             {
-                values[(int)PropertyId.ColumnRuleWidth] = new CssLength(snapped, CssLengthUnit.Px);
+                values[(int)width] = LineDimension(value);
             }
+        }
+        if (values[(int)PropertyId.OutlineOffset] is { } offset)
+        {
+            values[(int)PropertyId.OutlineOffset] = LineDimension(offset);
+        }
+    }
+
+    // CSS Values §6. The length is snapped both at computed value time
+    // and after animation. Outline offsets retain their sign.
+    internal CssValue LineDimension(CssValue value)
+    {
+        if (value is CssKeyword keyword)
+        {
+            value = keyword.Name switch
+            {
+                "thin" => ThinWidth,
+                "medium" => MediumWidth,
+                "thick" => ThickWidth,
+                _ => keyword,
+            };
+        }
+
+        if (value is not CssLength { Unit: CssLengthUnit.Px, Value: var width } || width == 0
+            || double.IsInteger(width * _resolution))
+        {
+            return value;
+        }
+
+        var snapped = Snap(width, _resolution);
+        return snapped == width ? value : new CssLength(snapped, CssLengthUnit.Px);
+
+        static double Snap(double width, double scale)
+        {
+#if STARLING_BLOOD_ENGINE
+            Span<double> values = stackalloc double[] { width, scale };
+            if (Starling.Codecs.BloodNative.TryAnimationSample(values, 7))
+            {
+                return values[0];
+            }
+#endif
+            var magnitude = Math.Abs(width) * scale;
+            var upper = Math.Ceiling(magnitude);
+            var tolerance = Math.Min(magnitude * 8.881784197001252e-16, 1e-8);
+            var pixels = upper - magnitude <= tolerance ? upper : Math.Floor(magnitude);
+            return Math.CopySign(Math.Max(1, pixels) / scale, width);
         }
     }
 
@@ -221,6 +263,9 @@ public sealed class ComputedStyle
 
     /// <summary>Scale for glyphs after font-size-adjust. The computed font-size and em units retain their original size.</summary>
     public double FontSizeScale => LengthContext.FontSizeScale;
+
+    /// <summary>Named OpenType settings for the families in the font stack.</summary>
+    public ImmutableArray<FontAlternate> NamedAlternates { get; internal init; } = [];
 
     /// <summary>The context that resolved <c>font-size</c>: the parent's
     /// font and line height, with percentages of the parent's font size.</summary>
@@ -291,6 +336,7 @@ public sealed class ComputedStyle
 
         return new ComputedStyle((_values, _frame), CustomProperties, _resolution)
         {
+            NamedAlternates = NamedAlternates,
             InheritedCurrentColor = InheritedCurrentColor,
             RootFontSizePx = RootFontSizePx,
             RootLineHeight = RootLineHeight,
@@ -395,7 +441,8 @@ public sealed class ComputedStyle
             return true;
         }
 
-        if (other is null || InheritedCurrentColor != other.InheritedCurrentColor)
+        if (other is null || InheritedCurrentColor != other.InheritedCurrentColor
+            || !NamedAlternates.AsSpan().SequenceEqual(other.NamedAlternates.AsSpan()))
         {
             return false;
         }
@@ -550,6 +597,7 @@ public sealed class ComputedStyle
 
         return new ComputedStyle(Merge(overrides), CustomProperties, _resolution)
         {
+            NamedAlternates = NamedAlternates,
             InheritedCurrentColor = InheritedCurrentColor,
             RootFontSizePx = RootFontSizePx,
             RootLineHeight = RootLineHeight,
@@ -588,6 +636,7 @@ public sealed class ComputedStyle
     {
         return new ComputedStyle(Merge(overrides), customProperties, _resolution)
         {
+            NamedAlternates = NamedAlternates,
             InheritedCurrentColor = InheritedCurrentColor,
             RootFontSizePx = RootFontSizePx,
             RootLineHeight = RootLineHeight,
@@ -626,6 +675,7 @@ public sealed class ComputedStyle
 
         return new ComputedStyle(values, CustomProperties, _resolution)
         {
+            NamedAlternates = NamedAlternates,
             InheritedCurrentColor = InheritedCurrentColor,
             RootFontSizePx = RootFontSizePx,
             RootLineHeight = RootLineHeight,
@@ -662,6 +712,11 @@ public sealed class ComputedStyle
     private CssValue UsedColor(PropertyId property)
     {
         var value = Get(property);
+        if (value is CssColorMix mix)
+        {
+            var current = property == PropertyId.Color ? InheritedCurrentColor ?? CssColor.Black : GetColor(PropertyId.Color);
+            return mix.Compute(currentColor: current);
+        }
         if (value is CssKeyword { Name: var name })
         {
             if (name.Equals("currentcolor", StringComparison.OrdinalIgnoreCase))
@@ -696,11 +751,63 @@ public sealed class ComputedStyle
 
     private string SerializePropertyValue(PropertyId property, CssValue value)
     {
+        if (value is CssLength { Value: not 0 })
+        {
+            foreach (var (width, style) in LineWidths)
+            {
+                if (property == width && LineSuppressed(style))
+                {
+                    return "0px";
+                }
+            }
+        }
+
+        if (property == PropertyId.TextEmphasis)
+        {
+            var mark = CssomDeclarationBlock.ValueText(Get(PropertyId.TextEmphasisStyle));
+            return $"{mark} {ToCssText(UsedColor(PropertyId.TextEmphasisColor))}";
+        }
+        if (property == PropertyId.TextDecorationSkip && PropertyRegistry.TryGetLonghands("text-decoration-skip", out var skip))
+        {
+            return ShorthandSerializer.Serialize("text-decoration-skip", skip, id => ToCssText(Get(id)));
+        }
+        if (property == PropertyId.TextDecorationInset && value is CssValueList { Values: [var start, var end] })
+        {
+            var first = ToCssText(start);
+            var last = ToCssText(end);
+            return first == last ? first : $"{first} {last}";
+        }
         if (property == PropertyId.TextDecoration && PropertyRegistry.TryGetLonghands("text-decoration", out var longhands))
         {
             // Keep the initial currentcolor keyword until the shorthand
             // has omitted its default components.
             return ShorthandSerializer.Serialize("text-decoration", longhands, id => ToCssText(WithSystemColors(Get(id))));
+        }
+
+        // Animation endpoints can retain unconverted axis numbers.
+        if (property == PropertyId.Scale && value is not ScaleValue && TransformParser.AsScale(value) is { } scale)
+        {
+            return scale.ToString();
+        }
+
+        if (property == PropertyId.LetterSpacing && value is CssLength { Value: 0 } or CssNumber { Value: 0 })
+        {
+            return "normal";
+        }
+
+        if (property == PropertyId.WordSpacing && value is CssKeyword { Name: "normal" } or CssNumber { Value: 0 })
+        {
+            return "0px";
+        }
+
+        if (GridPlacement.IsLine(property))
+        {
+            return GridPlacement.Line(value);
+        }
+
+        if (property == PropertyId.GridAutoFlow)
+        {
+            return GridPlacement.AutoFlow(value);
         }
 
         if (property == PropertyId.GridLanesDirection
@@ -725,7 +832,7 @@ public sealed class ComputedStyle
         }
 
         if (property is PropertyId.FontFeatureSettings or PropertyId.FontVariationSettings or PropertyId.FontLanguageOverride
-            or PropertyId.FontVariantAlternates)
+            or PropertyId.FontVariantAlternates or PropertyId.TextEmphasisStyle)
         {
             return CssomDeclarationBlock.ValueText(value);
         }
@@ -854,7 +961,7 @@ public sealed class ComputedStyle
     // item per specified layer, keywords and edge offsets resolved.
     private string? TryGetResolvedBackgroundValue(PropertyId property) => property switch
     {
-        PropertyId.BackgroundImage => CssBackground.SerializeImages(Get(property)),
+        PropertyId.BackgroundImage => CssBackground.SerializeImages(WithCurrentColor(Get(property), GetColor(PropertyId.Color))),
         PropertyId.BackgroundPositionX => CssBackground.SerializePositionAxes(CssBackground.ParsePositionsX(Get(property))),
         PropertyId.BackgroundPositionY => CssBackground.SerializePositionAxes(CssBackground.ParsePositionsY(Get(property))),
         PropertyId.BackgroundSize => CssBackground.SerializeSizes(CssBackground.ParseSizes(Get(property))),
@@ -871,7 +978,7 @@ public sealed class ComputedStyle
     /// every <c>background-image</c> is <c>none</c>.</summary>
     public IReadOnlyList<BackgroundLayer> BackgroundLayers
         => _backgroundLayers ??= CssBackground.ResolveLayers(
-            Get(PropertyId.BackgroundImage),
+            WithCurrentColor(Get(PropertyId.BackgroundImage), GetColor(PropertyId.Color)),
             Get(PropertyId.BackgroundPositionX),
             Get(PropertyId.BackgroundPositionY),
             Get(PropertyId.BackgroundSize),
@@ -1049,6 +1156,9 @@ public sealed class ComputedStyle
             case CssFunctionValue { Name: nameof(CssTokenType.LeftSquare) } group:
                 CssValueSerializer.AppendSquareBlock(builder, group.Arguments, AppendValue);
                 break;
+            case CssFunctionValue { Name: "type", Arguments: [CssString mime] }:
+                builder.Append("type(").Append(Selectors.SelectorSerializer.SerializeString(mime.Value)).Append(')');
+                break;
             case CssFunctionValue function:
                 builder.Append(function.Name).Append('(');
                 for (var i = 0; i < function.Arguments.Count; i++)
@@ -1080,6 +1190,10 @@ public sealed class ComputedStyle
                 break;
             case CssDimension dimension:
                 builder.Append(CultureInfo.InvariantCulture, $"{dimension.Value}{dimension.Unit}");
+                break;
+            case CssResolution resolution:
+                CssValueSerializer.AppendNumber(builder, Math.Round(resolution.InDppx, 6));
+                builder.Append("dppx");
                 break;
             case CssUrl url:
                 Selectors.SelectorSerializer.AppendString(builder.Append("url("), url.Value);
@@ -1154,6 +1268,23 @@ public sealed class ComputedStyle
         {
             case CssKeyword { Name: var name } when name.Equals("currentcolor", StringComparison.OrdinalIgnoreCase):
                 return color;
+            case CssColorMix mix when color is CssColor current:
+                return mix.Compute(currentColor: current);
+            case CssFunctionValue { Name: "image" or "cross-fade" or "image-set" or "-webkit-image-set"
+                or "linear-gradient" or "radial-gradient" or "conic-gradient"
+                or "repeating-linear-gradient" or "repeating-radial-gradient" or "repeating-conic-gradient" } image:
+                CssValue[]? arguments = null;
+                for (var i = 0; i < image.Arguments.Count; i++)
+                {
+                    var original = image.Arguments[i];
+                    var resolved = WithCurrentColor(original, color);
+                    if (!ReferenceEquals(original, resolved))
+                    {
+                        arguments ??= [.. image.Arguments];
+                        arguments[i] = resolved;
+                    }
+                }
+                return arguments is null ? value : new CssFunctionValue(image.Name, arguments);
             case CssValueList list:
                 CssValue[]? items = null;
                 for (var i = 0; i < list.Values.Count; i++)

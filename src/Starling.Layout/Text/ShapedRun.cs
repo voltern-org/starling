@@ -60,7 +60,18 @@ public abstract class ShapedRun
     // Needed only for ligatures, combining marks and reordered glyphs.
     internal int[]? SourceIndices { get; init; }
 
+    // CSS Inline 3 §5.3. Extra ascent and descent affect normal line
+    // bounds, while explicit line heights use the first available font.
+    internal virtual (double Ascent, double Descent)? FallbackBounds => null;
+
     internal virtual ShapedRun WithoutOptionalLigatures() => this;
+
+    // A paragraph can resolve a neutral or override differently from a word
+    // shaped in isolation. Keep the original source and cache entry intact.
+    internal virtual ShapedRun WithBidiDirection(bool rightToLeft, string? sliceText, bool precedingSpace, bool followingSpace) => this;
+
+    internal static bool IsBidiControl(int c) =>
+        c is 0x061c or 0x200e or 0x200f or >= 0x202a and <= 0x202e or >= 0x2066 and <= 0x2069;
 
     // Justification moves shaped glyphs as a unit with their combining marks.
     // The input is a visual offset for each glyph, independent of text order.
@@ -100,20 +111,31 @@ public abstract class ShapedRun
         }
 
         var glyphs = new ShapedGlyph[Glyphs.Length];
+        var visible = 0;
         for (var i = 0; i < glyphs.Length; i++)
         {
-            glyphs[i] = Glyphs[i] with { X = Glyphs[i].X + (float)(i * spacing) };
+            glyphs[i] = Glyphs[i] with { X = Glyphs[i].X + (float)(visible * spacing) };
+            var source = SourceIndices?[i] ?? i;
+            if ((uint)source >= text.Length || !IsBidiControl(text[source]))
+            {
+                visible++;
+            }
         }
 
         var elements = 0;
-        for (var start = 0; start < text.Length; elements++)
+        for (var start = 0; start < text.Length;)
         {
+            if (!IsBidiControl(text[start]))
+            {
+                elements++;
+            }
             start += StringInfo.GetNextTextElementLength(text.AsSpan(start));
         }
 
         return new GlyphShapedRun(glyphs, Advance + elements * spacing)
         {
             GlyphsInSourceOrder = GlyphsInSourceOrder,
+            SourceIndices = SourceIndices,
             LetterSpacing = LetterSpacing + spacing,
         };
     }

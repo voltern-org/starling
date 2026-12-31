@@ -9,7 +9,7 @@ namespace Starling.Css.Values;
 /// lab(), lch(), oklab(), oklch(), color(&lt;space&gt; ...), color-mix().
 /// Accepts both legacy comma-separated and modern whitespace-separated syntaxes.
 /// </summary>
-public static class ColorParser
+public static partial class ColorParser
 {
     public static bool TryParseFunction(string name, IReadOnlyList<CssComponentValue> raw, out CssColor color)
     {
@@ -320,8 +320,8 @@ public static class ColorParser
         }
 
         var h = ReadAngle(c1);
-        var w = c2.IsNone ? 0 : (c2.IsPercentage ? c2.Value / 100.0 : c2.Value);
-        var bk = c3.IsNone ? 0 : (c3.IsPercentage ? c3.Value / 100.0 : c3.Value);
+        var w = c2.IsNone ? 0 : c2.Value / 100;
+        var bk = c3.IsNone ? 0 : c3.Value / 100;
         var (r, g, b) = ColorConversion.HwbToSrgb(h, w, bk);
         color = CssColor.FromSrgb(r, g, b, alpha) with
         {
@@ -459,6 +459,7 @@ public static class ColorParser
             case "srgb": space = ColorSpace.Srgb; return true;
             case "srgb-linear": space = ColorSpace.SrgbLinear; return true;
             case "display-p3": space = ColorSpace.DisplayP3; return true;
+            case "display-p3-linear": space = ColorSpace.DisplayP3Linear; return true;
             case "a98-rgb": space = ColorSpace.A98Rgb; return true;
             case "rec2020": space = ColorSpace.Rec2020; return true;
             case "prophoto-rgb": space = ColorSpace.ProphotoRgb; return true;
@@ -466,141 +467,6 @@ public static class ColorParser
             case "xyz-d50": space = ColorSpace.XyzD50; return true;
             default: space = ColorSpace.Srgb; return false;
         }
-    }
-
-    // ---------- color-mix(in <space>, <c1> [pct], <c2> [pct]) ----------
-
-    private static bool TryParseColorMix(IReadOnlyList<CssComponentValue> raw, out CssColor color)
-    {
-        color = CssColor.Transparent;
-        // Split args on commas at top level.
-        var args = SplitTopLevelCommas(raw).ToList();
-        if (args.Count != 3)
-        {
-            return false;
-        }
-
-        // arg0: "in <space>" optionally followed by "<hint> hue" per Color 5 §6.
-        var ws0 = FilterWhitespace(args[0]).ToList();
-        if (ws0.Count < 2)
-        {
-            return false;
-        }
-
-        if (ws0[0] is not CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var inKw } } || !inKw.Equals("in", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (ws0[1] is not CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var spaceName } })
-        {
-            return false;
-        }
-
-        if (!TryParseInterpolationSpace(spaceName, out var space))
-        {
-            return false;
-        }
-
-        var hueStrategy = HueInterpolation.Shorter;
-        if (ws0.Count >= 4)
-        {
-            if (ws0[2] is not CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var hintName } })
-            {
-                return false;
-            }
-
-            if (ws0[3] is not CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var hueKw } } || !hueKw.Equals("hue", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            switch (hintName.ToLowerInvariant())
-            {
-                case "shorter": hueStrategy = HueInterpolation.Shorter; break;
-                case "longer": hueStrategy = HueInterpolation.Longer; break;
-                case "increasing": hueStrategy = HueInterpolation.Increasing; break;
-                case "decreasing": hueStrategy = HueInterpolation.Decreasing; break;
-                default: return false;
-            }
-            var polar = space is ColorSpace.Hsl or ColorSpace.Hwb or ColorSpace.Lch or ColorSpace.Oklch;
-            if (!polar)
-            {
-                return false;
-            }
-        }
-
-        // arg1, arg2: color [percentage]?
-        if (!TryParseColorAndPercentage(args[1], out var ca, out var pa))
-        {
-            return false;
-        }
-
-        if (!TryParseColorAndPercentage(args[2], out var cb, out var pb))
-        {
-            return false;
-        }
-
-        // Normalize percentages per Color 5 §6: if both omitted, 50/50; if one
-        // omitted, infer from the other; if both >100 normalize.
-        if (pa is null && pb is null) { pa = 50; pb = 50; }
-        else if (pa is null) { pa = 100 - pb!.Value; }
-        else if (pb is null) { pb = 100 - pa.Value; }
-        var sum = pa.Value + pb.Value;
-        if (sum <= 0)
-        {
-            return false;
-        }
-
-        var wA = pa.Value / sum;
-        var wB = pb.Value / sum;
-
-        color = Mix(space, ca, wA, cb, wB, hueStrategy);
-        return true;
-    }
-
-    private enum HueInterpolation { Shorter, Longer, Increasing, Decreasing }
-
-    private static bool TryParseInterpolationSpace(string name, out ColorSpace space)
-    {
-        switch (name.ToLowerInvariant())
-        {
-            case "srgb": space = ColorSpace.Srgb; return true;
-            case "srgb-linear": space = ColorSpace.SrgbLinear; return true;
-            case "lab": space = ColorSpace.Lab; return true;
-            case "oklab": space = ColorSpace.Oklab; return true;
-            case "lch": space = ColorSpace.Lch; return true;
-            case "oklch": space = ColorSpace.Oklch; return true;
-            case "hsl": space = ColorSpace.Hsl; return true;
-            case "hwb": space = ColorSpace.Hwb; return true;
-            default: space = ColorSpace.Srgb; return false;
-        }
-    }
-
-    private static bool TryParseColorAndPercentage(IReadOnlyList<CssComponentValue> arg, out CssColor c, out double? percentage)
-    {
-        c = CssColor.Transparent;
-        percentage = null;
-        var ws = FilterWhitespace(arg).ToList();
-        if (ws.Count == 0)
-        {
-            return false;
-        }
-
-        // Trailing percentage?
-        var lastIdx = ws.Count - 1;
-        if (ws[lastIdx] is CssTokenValue { Token: { Type: CssTokenType.Percentage } } pct)
-        {
-            percentage = pct.Token.Number;
-            ws.RemoveAt(lastIdx);
-        }
-        // Color may be a function or a single token.
-        if (ws.Count == 0)
-        {
-            return false;
-        }
-
-        return TryParseInline(ws, out c);
     }
 
     private static bool TryParseInline(List<CssComponentValue> tokens, out CssColor color)
@@ -628,144 +494,6 @@ public static class ColorParser
         return false;
     }
 
-    // ---------- mixing math ----------
-
-    private static CssColor Mix(ColorSpace space, CssColor a, double wA, CssColor b, double wB, HueInterpolation hue = HueInterpolation.Shorter)
-    {
-        // Convert both to interpolation space, lerp components, convert back to sRGB for storage.
-        var (a1, a2, a3) = ToInterpolation(space, a);
-        var (b1, b2, b3) = ToInterpolation(space, b);
-        var aAlpha = double.IsNaN(a.AlphaF) ? 0 : a.AlphaF;
-        var bAlpha = double.IsNaN(b.AlphaF) ? 0 : b.AlphaF;
-
-        var alpha = aAlpha * wA + bAlpha * wB;
-
-        bool polar = space is ColorSpace.Hsl or ColorSpace.Hwb or ColorSpace.Lch or ColorSpace.Oklch;
-        double c1, c2, c3;
-        if (polar)
-        {
-            // Hue is the first component for hsl/hwb, third for lch/oklch.
-            if (space is ColorSpace.Hsl or ColorSpace.Hwb)
-            {
-                c1 = LerpHue(a1, b1, wA, hue);
-                c2 = a2 * wA + b2 * wB;
-                c3 = a3 * wA + b3 * wB;
-            }
-            else
-            {
-                c1 = a1 * wA + b1 * wB;
-                c2 = a2 * wA + b2 * wB;
-                c3 = LerpHue(a3, b3, wA, hue);
-            }
-        }
-        else
-        {
-            c1 = a1 * wA + b1 * wB;
-            c2 = a2 * wA + b2 * wB;
-            c3 = a3 * wA + b3 * wB;
-        }
-
-        return CssColor.FromComponents(space, c1, c2, c3, alpha);
-    }
-
-    private static double LerpHue(double aH, double bH, double wA, HueInterpolation strategy)
-    {
-        // Normalize hues to [0, 360).
-        aH = ((aH % 360.0) + 360.0) % 360.0;
-        bH = ((bH % 360.0) + 360.0) % 360.0;
-        double diff;
-        switch (strategy)
-        {
-            case HueInterpolation.Shorter:
-                diff = bH - aH;
-                while (diff > 180)
-                {
-                    diff -= 360;
-                }
-
-                while (diff < -180)
-                {
-                    diff += 360;
-                }
-
-                break;
-            case HueInterpolation.Longer:
-                diff = bH - aH;
-                while (diff > 180)
-                {
-                    diff -= 360;
-                }
-
-                while (diff < -180)
-                {
-                    diff += 360;
-                }
-                // Take the long way around: flip 0->360 or 0->-360.
-                if (diff == 0)
-                {
-                    diff = 360;
-                }
-                else if (diff > 0)
-                {
-                    diff -= 360;
-                }
-                else
-                {
-                    diff += 360;
-                }
-
-                break;
-            case HueInterpolation.Increasing:
-                diff = bH - aH;
-                if (diff < 0)
-                {
-                    diff += 360;
-                }
-
-                break;
-            case HueInterpolation.Decreasing:
-                diff = bH - aH;
-                if (diff > 0)
-                {
-                    diff -= 360;
-                }
-
-                break;
-            default:
-                diff = bH - aH;
-                break;
-        }
-        var result = aH + diff * (1 - wA);
-        return ((result % 360.0) + 360.0) % 360.0;
-    }
-
-    private static (double, double, double) ToInterpolation(ColorSpace space, CssColor c)
-    {
-        // Determine the source components in their native space.
-        double src1, src2, src3;
-        ColorSpace srcSpace;
-        if (c.HasWideGamutData)
-        {
-            srcSpace = c.Space;
-            src1 = double.IsNaN(c.C1) ? 0 : c.C1;
-            src2 = double.IsNaN(c.C2) ? 0 : c.C2;
-            src3 = double.IsNaN(c.C3) ? 0 : c.C3;
-        }
-        else
-        {
-            // Legacy / named / hex colors: only byte view is reliable.
-            srcSpace = ColorSpace.Srgb;
-            src1 = c.R / 255.0; src2 = c.G / 255.0; src3 = c.B / 255.0;
-        }
-        if (srcSpace == space)
-        {
-            return (src1, src2, src3);
-        }
-        // Otherwise go through XYZ-D65 → target.
-        var (x, y, z) = ColorConversion.ToXyzD65(srcSpace, src1, src2, src3);
-        return XyzToSpace(space, x, y, z);
-    }
-
     private static (double, double, double) XyzToSpace(ColorSpace space, double x, double y, double z)
     {
         switch (space)
@@ -776,6 +504,14 @@ public static class ColorParser
             case ColorSpace.SrgbLinear:
                 var (lr, lg, lb) = ColorConversion.XyzD65ToLinearSrgb(x, y, z);
                 return (lr, lg, lb);
+            case ColorSpace.XyzD50:
+                return ColorConversion.XyzD65ToXyzD50(x, y, z);
+            case ColorSpace.DisplayP3:
+            case ColorSpace.DisplayP3Linear:
+            case ColorSpace.A98Rgb:
+            case ColorSpace.Rec2020:
+            case ColorSpace.ProphotoRgb:
+                return ColorConversion.XyzD65ToWideRgb(space, x, y, z);
             case ColorSpace.Oklab:
                 var (oL, oa, ob) = ColorConversion.XyzD65ToOklab(x, y, z);
                 return (oL, oa, ob);
@@ -806,13 +542,16 @@ public static class ColorParser
                 return (lL2, lc, lh);
             case ColorSpace.Hsl:
                 var (sr, sg, sb) = ColorConversion.XyzD65ToSrgb(x, y, z);
-                return ColorConversion.SrgbToHsl(Math.Clamp(sr, 0, 1), Math.Clamp(sg, 0, 1), Math.Clamp(sb, 0, 1));
+                return ColorConversion.SrgbToHsl(sr, sg, sb);
             case ColorSpace.Hwb:
-                var (wr, wg, wb) = ColorConversion.XyzD65ToSrgb(x, y, z);
-                var rr = Math.Clamp(wr, 0, 1); var gg = Math.Clamp(wg, 0, 1); var bb = Math.Clamp(wb, 0, 1);
-                var (hh, _, _) = ColorConversion.SrgbToHsl(rr, gg, bb);
+                var (rr, gg, bb) = ColorConversion.XyzD65ToSrgb(x, y, z);
                 var W = Math.Min(rr, Math.Min(gg, bb));
                 var B = 1 - Math.Max(rr, Math.Max(gg, bb));
+                // Derive HWB hue from chromaticity. HSL rotates its hue
+                // when lightness lies outside [0,1], but HWB does not.
+                double range = 1 - B - W;
+                var (hh, _, _) = range == 0 ? (0, 0, 0)
+                    : ColorConversion.SrgbToHsl((rr - W) / range, (gg - W) / range, (bb - W) / range);
                 return (hh, W, B);
             default:
                 return (x, y, z);
@@ -883,7 +622,15 @@ public static class ColorParser
         if (v is CssFunction f)
         {
             // calc() etc. produce a numeric — reduce.
-            var node = CalcEvaluator.ParseFunctionNode(f.Name, f.Values);
+            CalcNode node;
+            try
+            {
+                node = CalcEvaluator.ParseFunctionNode(f.Name, f.Values);
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
             if (node is CalcNumber n)
             {
                 return new Component(n.Value, false, false, false, CssAngleUnit.Degrees);
@@ -1000,20 +747,4 @@ public static class ColorParser
 
     private static IEnumerable<CssComponentValue> FilterWhitespace(IEnumerable<CssComponentValue> raw)
         => raw.Where(v => v is not CssTokenValue { Token.Type: CssTokenType.Whitespace });
-
-    private static IEnumerable<IReadOnlyList<CssComponentValue>> SplitTopLevelCommas(IReadOnlyList<CssComponentValue> raw)
-    {
-        var current = new List<CssComponentValue>();
-        foreach (var v in raw)
-        {
-            if (v is CssTokenValue { Token.Type: CssTokenType.Comma })
-            {
-                yield return current;
-                current = new List<CssComponentValue>();
-                continue;
-            }
-            current.Add(v);
-        }
-        yield return current;
-    }
 }

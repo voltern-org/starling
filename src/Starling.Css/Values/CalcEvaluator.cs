@@ -71,6 +71,10 @@ public static partial class CalcEvaluator
     {
         var lower = name.ToLowerInvariant();
         var input = new ComponentValues(values);
+        if (lower == "calc-mix")
+        {
+            return ParseMix(input, scope);
+        }
         if (lower is "sibling-index" or "sibling-count")
         {
             for (var i = 0; i < input.Length; i++)
@@ -85,11 +89,20 @@ public static partial class CalcEvaluator
 
         int position = 0;
         string strategy = "nearest";
-        if (lower == "round" && input.Length > 0 && input[0] is CssTokenValue { Token.Type: CssTokenType.Ident } token
-            && token.Token.Value is "nearest" or "up" or "down" or "to-zero")
+        if (lower == "round")
         {
-            strategy = token.Token.Value;
-            input.ReadArgument(ref position);
+            int next = 0;
+            var first = new Stream(input.ReadArgument(ref next), scope);
+            if (first.Read() is CssTokenValue { Token.Type: CssTokenType.Ident } token
+                && token.Token.Value.ToLowerInvariant() is "nearest" or "up" or "down" or "to-zero")
+            {
+                if (first.Peek() is not null)
+                {
+                    throw new FormatException("Unexpected token after the rounding strategy.");
+                }
+                strategy = token.Token.Value.ToLowerInvariant();
+                position = next;
+            }
         }
 
         int count = input.ArgumentCount(position);
@@ -139,30 +152,39 @@ public static partial class CalcEvaluator
         };
     }
 
+    private static NumericType ComparableType(ReadOnlySpan<CalcNode> args)
+    {
+        if (args.IsEmpty)
+        {
+            throw new FormatException("Expected a calculation.");
+        }
+        var type = args[0].Type;
+        for (int i = 1; i < args.Length; i++)
+        {
+            type = ConsistentType(type, args[i].Type);
+        }
+        if (type == NumericType.Unknown)
+        {
+            throw new FormatException("Expected calculations with compatible types.");
+        }
+        return type;
+    }
+
     private static CalcNode MinMax(string name, CalcNode[] args)
     {
-        if (args.Length == 0)
+        var type = ComparableType(args);
+        if (!CanFold(args))
         {
-            throw new FormatException($"{name}() requires at least one argument");
+            return new CalcFunction(name, args, type);
         }
 
-        if (CanFold(args))
+        var result = GetAbsoluteValue(args[0]);
+        for (int i = 1; i < args.Length; i++)
         {
-            bool minimum = name == "min";
-            double result = GetAbsoluteValue(args[0]);
-            for (int i = 1; i < args.Length; i++)
-            {
-                double next = GetAbsoluteValue(args[i]);
-                int order = next.CompareTo(result);
-                if (minimum ? order < 0 : order > 0)
-                {
-                    result = next;
-                }
-            }
-
-            return MakeLiteral(result, GetPreferredUnit(args), args[0].Type);
+            var next = GetAbsoluteValue(args[i]);
+            result = name == "min" ? Math.Min(result, next) : Math.Max(result, next);
         }
-        return new CalcFunction(name, args, args[0].Type);
+        return CanonicalLiteral(result, type);
     }
 
     private static CalcNode ClampNode(CalcNode[] args)
@@ -171,52 +193,33 @@ public static partial class CalcEvaluator
         {
             throw new FormatException("clamp() requires 3 arguments");
         }
-
-        if (CanFold(args))
+        var type = ComparableType(args);
+        if (!CanFold(args))
         {
-            var lo = GetAbsoluteValue(args[0]);
-            var v = GetAbsoluteValue(args[1]);
-            var hi = GetAbsoluteValue(args[2]);
-            var clamped = Math.Max(lo, Math.Min(v, hi));
-            return MakeLiteral(clamped, GetPreferredUnit(args), args[1].Type);
+            return new CalcFunction("clamp", args, type);
         }
-        return new CalcFunction("clamp", args, args[1].Type);
+
+        var lo = GetAbsoluteValue(args[0]);
+        var value = GetAbsoluteValue(args[1]);
+        var hi = GetAbsoluteValue(args[2]);
+        return CanonicalLiteral(Math.Max(lo, Math.Min(value, hi)), type);
     }
 
     private static CalcNode RoundNode(string strategy, CalcNode[] args)
     {
+        if (args is [{ Type: NumericType.Number } value])
+        {
+            args = [value, new CalcNumber(1)];
+        }
         if (args.Length != 2)
         {
-            throw new FormatException("round() requires 2 numeric arguments");
+            throw new FormatException("round() requires a value and a compatible interval.");
         }
 
-        if (CanFold(args))
-        {
-            var a = GetAbsoluteValue(args[0]);
-            var b = GetAbsoluteValue(args[1]);
-            return MakeLiteral(Round(a, b, strategy), GetPreferredUnit(args), args[0].Type);
-        }
-        return new CalcFunction("round-" + strategy, args, args[0].Type);
-    }
-
-    internal static double Round(double value, double interval, ReadOnlySpan<char> strategy)
-    {
-        if (interval == 0)
-        {
-            return double.NaN;
-        }
-
-        var step = Math.Abs(interval);
-        var q = value / step;
-        var rounded = strategy switch
-        {
-            "up" => Math.Ceiling(q),
-            "down" => Math.Floor(q),
-            "to-zero" => Math.Truncate(q),
-            // CSS Values 4 §10.3 breaks ties toward positive infinity, even for negative values.
-            _ => q - Math.Floor(q) < 0.5 ? Math.Floor(q) : Math.Ceiling(q),
-        };
-        return rounded * step;
+        var type = ComparableType(args);
+        return CanFold(args)
+            ? CanonicalLiteral(Round(GetAbsoluteValue(args[0]), GetAbsoluteValue(args[1]), strategy), type)
+            : new CalcFunction("round-" + strategy, args, type);
     }
 
     private static CalcNode ModRem(string name, CalcNode[] args)
@@ -226,27 +229,10 @@ public static partial class CalcEvaluator
             throw new FormatException(name + "() requires 2 arguments");
         }
 
-        if (CanFold(args))
-        {
-            var a = GetAbsoluteValue(args[0]);
-            var b = GetAbsoluteValue(args[1]);
-            if (b == 0)
-            {
-                return MakeLiteral(double.NaN, GetPreferredUnit(args), args[0].Type);
-            }
-
-            double v;
-            if (name == "mod")
-            {
-                v = a - Math.Floor(a / b) * b; // mathematical mod (sign of B)
-            }
-            else
-            {
-                v = a - Math.Truncate(a / b) * b; // rem (sign of A)
-            }
-            return MakeLiteral(v, GetPreferredUnit(args), args[0].Type);
-        }
-        return new CalcFunction(name, args, args[0].Type);
+        var type = ComparableType(args);
+        return CanFold(args)
+            ? CanonicalLiteral(Remainder(GetAbsoluteValue(args[0]), GetAbsoluteValue(args[1]), name == "mod"), type)
+            : new CalcFunction(name, args, type);
     }
 
     private static CalcNode UnaryFunc(string name, CalcNode[] args)
@@ -268,7 +254,7 @@ public static partial class CalcEvaluator
         if (IsAbsoluteLiteral(args[0]))
         {
             var v = GetAbsoluteValue(args[0]);
-            return name == "abs" ? MakeLiteral(Math.Abs(v), GetPreferredUnit(args), args[0].Type) : new CalcNumber(Sign(v));
+            return name == "abs" ? CanonicalLiteral(Math.Abs(v), args[0].Type) : new CalcNumber(Sign(v));
         }
         return new CalcFunction(name, args, name == "sign" ? NumericType.Number : args[0].Type);
     }
@@ -290,7 +276,39 @@ public static partial class CalcEvaluator
             throw new FormatException("Unexpected token in math expression.");
         }
 
-        return Reduce(result);
+        // Fold each operation as we read it. Only a symbolic calculation
+        // survives this pass and reaches the recursive style consumers.
+        CheckExpressionDepth(result);
+        return result;
+    }
+
+    private static void CheckExpressionDepth(CalcNode result)
+    {
+        if (result is CalcBinary)
+        {
+            CheckDepth(result, CssParser.MaxNestingDepth);
+        }
+
+        static void CheckDepth(CalcNode node, int remaining)
+        {
+            if (remaining < 0)
+            {
+                throw new FormatException("The calculation is nested too deeply.");
+            }
+            switch (node)
+            {
+                case CalcBinary binary:
+                    CheckDepth(binary.Left, remaining - 1);
+                    CheckDepth(binary.Right, remaining - 1);
+                    break;
+                case CalcFunction function:
+                    for (var i = 0; i < function.Arguments.Count; i++)
+                    {
+                        CheckDepth(function.Arguments[i], remaining - 1);
+                    }
+                    break;
+            }
+        }
     }
 
     private ref struct Stream(ComponentValues items, MathScope scope)
@@ -340,13 +358,13 @@ public static partial class CalcEvaluator
             s.Read();
             var right = ParseMultiplicative(ref s);
             var op = tv.Token.Delimiter == '+' ? CalcOperator.Add : CalcOperator.Subtract;
-            var resultType = CombineAdditiveType(left.Type, right.Type, op);
-            if (s.Scope != MathScope.Normal && (left.Type == NumericType.Number) != (right.Type == NumericType.Number))
+            var resultType = ConsistentType(left.Type, right.Type);
+            if (resultType == NumericType.Unknown)
             {
-                throw new FormatException("Incompatible terms in calc-size().");
+                throw new FormatException("Incompatible terms in a calculation.");
             }
 
-            left = new CalcBinary(op, left, right, resultType);
+            left = ReduceBinary(op, left, right, resultType);
         }
         return left;
     }
@@ -371,7 +389,7 @@ public static partial class CalcEvaluator
             var right = ParsePrimary(ref s);
             var op = tv.Token.Delimiter == '*' ? CalcOperator.Multiply : CalcOperator.Divide;
             var resultType = CombineMultiplicativeType(left.Type, right.Type, op);
-            left = new CalcBinary(op, left, right, resultType);
+            left = ReduceBinary(op, left, right, resultType);
         }
         return left;
     }
@@ -475,7 +493,7 @@ public static partial class CalcEvaluator
                 CalcOperator.Add => new CalcNumber(ln.Value + rn.Value),
                 CalcOperator.Subtract => new CalcNumber(ln.Value - rn.Value),
                 CalcOperator.Multiply => new CalcNumber(ln.Value * rn.Value),
-                CalcOperator.Divide => new CalcNumber(rn.Value == 0 ? double.NaN : ln.Value / rn.Value),
+                CalcOperator.Divide => new CalcNumber(ln.Value / rn.Value),
                 _ => new CalcBinary(op, left, right, resultType),
             };
         }
@@ -485,7 +503,12 @@ public static partial class CalcEvaluator
         {
             if (right is CalcNumber n2)
             {
-                return ScaleNode(left, op == CalcOperator.Multiply ? n2.Value : (n2.Value == 0 ? double.NaN : 1.0 / n2.Value));
+                return ScaleNode(left, op == CalcOperator.Multiply ? n2.Value : 1.0 / n2.Value);
+            }
+
+            if (op == CalcOperator.Divide && left.Type == right.Type && IsAbsoluteLiteral(left) && IsAbsoluteLiteral(right))
+            {
+                return new CalcNumber(GetAbsoluteValue(left) / GetAbsoluteValue(right));
             }
 
             if (left is CalcNumber n1 && op == CalcOperator.Multiply)
@@ -545,9 +568,16 @@ public static partial class CalcEvaluator
             var f = lF.InHertz() + (op == CalcOperator.Add ? 1 : -1) * rF.InHertz();
             return new CalcFrequency(f, CssFrequencyUnit.Hertz);
         }
+        if (op is CalcOperator.Add or CalcOperator.Subtract && left is CalcResolution lR && right is CalcResolution rR)
+        {
+            return AddResolutions(op, lR, rR);
+        }
 
         return new CalcBinary(op, left, right, resultType);
     }
+
+    internal static CalcResolution AddResolutions(CalcOperator op, CalcResolution left, CalcResolution right)
+        => new(left.InDppx() + (op == CalcOperator.Add ? right.InDppx() : -right.InDppx()), CssResolutionUnit.Dppx);
 
     private static CalcNode ScaleNode(CalcNode n, double s)
         => n switch
@@ -570,33 +600,6 @@ public static partial class CalcEvaluator
         => node is CalcNumber or CalcLength or CalcPercentage or CalcAngle or CalcTime or CalcFrequency or CalcResolution;
 
     // ----------- Type system (Values 4 §10.2) -----------
-
-    private static NumericType CombineAdditiveType(NumericType a, NumericType b, CalcOperator op)
-    {
-        if (a == b)
-        {
-            return a;
-        }
-
-        if ((a == NumericType.Length && b == NumericType.Percentage) ||
-            (a == NumericType.Percentage && b == NumericType.Length) ||
-            a == NumericType.LengthPercentage || b == NumericType.LengthPercentage)
-        {
-            return NumericType.LengthPercentage;
-        }
-
-        if (a == NumericType.Number)
-        {
-            return b;
-        }
-
-        if (b == NumericType.Number)
-        {
-            return a;
-        }
-
-        return NumericType.Unknown;
-    }
 
     private static NumericType CombineMultiplicativeType(NumericType a, NumericType b, CalcOperator op)
     {
@@ -676,51 +679,7 @@ public static partial class CalcEvaluator
         _ => 0,
     };
 
-    private static (string, CssLengthUnit?, CssAngleUnit?, CssTimeUnit?, CssFrequencyUnit?, CssResolutionUnit?) GetPreferredUnit(ReadOnlySpan<CalcNode> args)
-    {
-        foreach (var a in args)
-        {
-            switch (a)
-            {
-                case CalcLength l: return ("length", l.Unit, null, null, null, null);
-                case CalcAngle ang: return ("angle", null, ang.Unit, null, null, null);
-                case CalcTime t: return ("time", null, null, t.Unit, null, null);
-                case CalcFrequency f: return ("freq", null, null, null, f.Unit, null);
-                case CalcResolution r: return ("res", null, null, null, null, r.Unit);
-                case CalcPercentage: return ("pct", null, null, null, null, null);
-                case CalcNumber: continue;
-            }
-        }
-        return ("num", null, null, null, null, null);
-    }
 
-    private static CalcNode MakeLiteral(double v,
-        (string, CssLengthUnit?, CssAngleUnit?, CssTimeUnit?, CssFrequencyUnit?, CssResolutionUnit?) preferred,
-        NumericType _)
-        => preferred.Item1 switch
-        {
-            "length" => new CalcLength(preferred.Item2 == CssLengthUnit.Px ? v : preferred.Item2!.Value.IsAbsolute()
-                ? FromPx(v, preferred.Item2!.Value)
-                : v, preferred.Item2!.Value),
-            "angle" => new CalcAngle(v, preferred.Item3!.Value),
-            "time" => new CalcTime(v, preferred.Item4!.Value),
-            "freq" => new CalcFrequency(v, preferred.Item5!.Value),
-            "res" => new CalcResolution(v, preferred.Item6!.Value),
-            "pct" => new CalcPercentage(v),
-            _ => new CalcNumber(v),
-        };
-
-    private static double FromPx(double px, CssLengthUnit unit) => unit switch
-    {
-        CssLengthUnit.Px => px,
-        CssLengthUnit.Pt => px * 3d / 4d,
-        CssLengthUnit.Pc => px / 16d,
-        CssLengthUnit.In => px / 96d,
-        CssLengthUnit.Cm => px * 2.54d / 96d,
-        CssLengthUnit.Mm => px * 25.4d / 96d,
-        CssLengthUnit.Q => px * 101.6d / 96d,
-        _ => px,
-    };
 }
 
 internal static class CalcAngleExtensions

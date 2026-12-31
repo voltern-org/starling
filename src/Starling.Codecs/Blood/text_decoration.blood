@@ -34,5 +34,63 @@ pub fn css_text_decoration(name: [u16]) -> i32 {
         || css_name_is(name, "medium") || css_name_is(name, "thick") {
         return 9
     }
+    // Each mutually exclusive group has a stable position in its grammar.
+    if css_name_is(name, "over") || css_name_is(name, "under") {
+        return 10
+    }
+    if css_name_is(name, "left") {
+        return 11
+    }
+    if css_name_is(name, "right") {
+        return 12
+    }
+    if css_name_is(name, "start") {
+        return 13
+    }
+    if css_name_is(name, "end") {
+        return 14
+    }
+    if css_name_is(name, "skip-underline") {
+        return 15
+    }
+    if css_name_is(name, "skip-overline") {
+        return 16
+    }
+    if css_name_is(name, "skip-line-through") {
+        return 17
+    }
+    if css_name_is(name, "spaces") {
+        return 18
+    }
+    if css_name_is(name, "punctuation") {
+        return 19
+    }
+    if css_name_is(name, "symbols") {
+        return 20
+    }
+    if css_name_is(name, "narrow") {
+        return 21
+    }
+    if css_name_is(name, "filled") {
+        return 22
+    }
+    if css_name_is(name, "open") {
+        return 23
+    }
+    if css_name_is(name, "dot") {
+        return 24
+    }
+    if css_name_is(name, "circle") {
+        return 25
+    }
+    if css_name_is(name, "double-circle") {
+        return 26
+    }
+    if css_name_is(name, "triangle") {
+        return 27
+    }
+    if css_name_is(name, "sesame") {
+        return 28
+    }
     -1
 }

@@ -36,6 +36,14 @@ public readonly record struct LinearLengthPercentage
 
     internal bool IsLength => _kind == Kind.Length;
 
+    internal CssValue ToCssValue() => _kind switch
+    {
+        Kind.Length => new CssLength(Px, CssLengthUnit.Px),
+        Kind.Percentage => new CssPercentage(Percent),
+        _ => new CssCalc(new CalcBinary(Px < 0 ? CalcOperator.Subtract : CalcOperator.Add,
+            new CalcPercentage(Percent), new CalcLength(Math.Abs(Px), CssLengthUnit.Px), NumericType.LengthPercentage)),
+    };
+
     public static LinearLengthPercentage Length(double px) => new(px, 0, Kind.Length);
 
     public static LinearLengthPercentage Percentage(double percent) => new(0, percent, Kind.Percentage);
@@ -188,6 +196,12 @@ public abstract record BackgroundImage
     /// <summary>A gradient, which has no natural size.</summary>
     public sealed record Gradient(CssGradient Value) : BackgroundImage;
 
+    /// <summary>A solid image with no natural dimensions. A null color follows currentcolor.</summary>
+    public sealed record Solid(CssColor? Color) : BackgroundImage;
+
+    /// <summary>Images mixed in premultiplied sRGB. The weights can sum to less than one.</summary>
+    public sealed record CrossFade(IReadOnlyList<CrossFadePart> Parts) : BackgroundImage;
+
     /// <summary>An <c>image-set()</c>. The option depends on the device, so paint
     /// picks it with <see cref="CssBackground.SelectImageSetOption"/>.</summary>
     public sealed record ImageSet(IReadOnlyList<ImageSetOption> Options) : BackgroundImage;
@@ -198,6 +212,8 @@ public abstract record BackgroundImage
 /// resolution in dppx, and its <c>type()</c> MIME type, if given.
 /// </summary>
 public sealed record ImageSetOption(BackgroundImage Image, double Resolution, string? Type);
+
+public readonly record struct CrossFadePart(BackgroundImage Image, double Weight);
 
 /// <summary>
 /// One painted background layer: the <c>background-*</c> longhands at one
@@ -227,7 +243,7 @@ public sealed record BackgroundLayer
 /// keyword the value parser makes of a top-level comma. A component that is
 /// not valid for the property takes the initial value.
 /// </summary>
-public static class CssBackground
+public static partial class CssBackground
 {
     private static readonly CssKeyword CommaSeparator = new(string.Empty);
 
@@ -325,6 +341,10 @@ public static class CssBackground
                 return new BackgroundImage.Url(url.Value, 1);
             case CssGradient gradient when gradient.IsPaintable:
                 return new BackgroundImage.Gradient(gradient);
+            case CssFunctionValue { Name: "image", Arguments: [var color] }:
+                return SolidImage(color) ?? BackgroundImage.None.Instance;
+            case CssFunctionValue { Name: "cross-fade" } fade:
+                return ParseCrossFade(fade);
             case CssFunctionValue { Name: "image-set" or "-webkit-image-set" } set:
                 return ParseImageSet(set);
             case CssFunctionValue function when CssGradientParser.TryParseFunction(function, out var parsed) && parsed.IsPaintable:
@@ -362,12 +382,21 @@ public static class CssBackground
             {
                 switch (parts[i])
                 {
-                    case CssResolution r when r.InDppx > 0:
+                    case CssResolution r:
                         resolution = r.InDppx;
+                        break;
+                    case CssCalc:
+                        // Valid at parse time. The element's context supplies
+                        // the resolution before layout selects a candidate.
+                        resolution = double.NaN;
                         break;
                     case CssFunctionValue { Name: "type", Arguments: [CssString mime] }:
                         type = mime.Value;
                         break;
+                    default:
+                        // A descriptor awaiting substitution cannot select
+                        // a source yet. Never guess a URL during prefetch.
+                        return BackgroundImage.None.Instance;
                 }
             }
 
@@ -390,32 +419,54 @@ public static class CssBackground
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(isTypeSupported);
-        ImageSetOption? above = null;
-        ImageSetOption? highest = null;
-        foreach (var option in options)
+        if (!(deviceScale > 0) || !double.IsFinite(deviceScale) || options.Count == 0)
         {
-            if (option.Type is { } type && !isTypeSupported(type))
+            return null;
+        }
+
+        // Decoder support belongs to the host. Zero marks an unavailable
+        // option because a zero-resolution image cannot paint either.
+        Span<double> densities = options.Count <= 32 ? stackalloc double[options.Count] : new double[options.Count];
+        for (var i = 0; i < options.Count; i++)
+        {
+            var option = options[i];
+            densities[i] = option.Type is { } type && !isTypeSupported(type) ? 0 : option.Resolution;
+        }
+        var selected = CandidateIndex(densities, deviceScale);
+        if (selected < 0)
+        {
+            return null;
+        }
+        var chosen = options[selected];
+        return chosen.Image is BackgroundImage.Url url ? url with { Resolution = chosen.Resolution } : chosen.Image;
+    }
+
+    private static int CandidateIndex(ReadOnlySpan<double> densities, double scale)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.CssImageDensity(densities, scale) is { } index)
+        {
+            return index > 0 && index <= densities.Length ? index - 1 : -1;
+        }
+#endif
+        int above = -1, highest = -1;
+        for (var i = 0; i < densities.Length; i++)
+        {
+            var density = densities[i];
+            if (density <= 0 || !double.IsFinite(density))
             {
                 continue;
             }
-
-            if (option.Resolution >= deviceScale && (above is null || option.Resolution < above.Resolution))
+            if (density >= scale && (above < 0 || density < densities[above]))
             {
-                above = option;
+                above = i;
             }
-
-            if (highest is null || option.Resolution > highest.Resolution)
+            if (highest < 0 || density > densities[highest])
             {
-                highest = option;
+                highest = i;
             }
         }
-
-        return (above ?? highest) switch
-        {
-            null => null,
-            { Image: BackgroundImage.Url url } chosen => url with { Resolution = chosen.Resolution },
-            var chosen => chosen.Image,
-        };
+        return above < 0 ? highest : above;
     }
 
     /// <summary>The layers of <c>background-position-x</c> (CSS Backgrounds 4 §3.4).</summary>

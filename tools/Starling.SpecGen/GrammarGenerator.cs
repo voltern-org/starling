@@ -27,6 +27,8 @@ public static partial class GrammarGenerator
         ["text-shadow"] = "css-text-decor-4",
         ["text-underline-position"] = "css-text-decor-4",
         ["white-space"] = "css-text-4",
+        ["letter-spacing"] = "css-text-4",
+        ["word-spacing"] = "css-text-4",
         ["text-justify"] = "css-text-3",
         ["font-size-adjust"] = "css-fonts-5",
         ["object-fit"] = "css-images",
@@ -74,6 +76,12 @@ public static partial class GrammarGenerator
     // Grammars the snapshot lacks, or that Chrome and Firefox narrow.
     private static readonly Dictionary<string, string> Missing = new(StringComparer.Ordinal)
     {
+        // CSS Text 4 §6.3 limits are non-negative in the current grammar.
+        ["hyphenate-limit-chars"] = "[ auto | <integer [0,∞]> ]{1,3}",
+        ["hyphenate-limit-lines"] = "no-limit | <integer [0,∞]>",
+        // CSS Text Decoration 4 and CSSWG resolutions #8403 and #1198.
+        ["text-decoration-inset"] = "<length-percentage>{1,2} | auto",
+        ["text-emphasis-position"] = "auto | [ over | under ] && [ right | left ]?",
         // CSS Grid 3 renamed flow-tolerance and added explicit lane controls.
         ["fit-tolerance"] = "normal | <length-percentage [0,∞]> | infinite",
         ["grid-lanes"] = "<string> || <'grid-template-columns'> || <'grid-lanes-direction'>",
@@ -163,9 +171,9 @@ public static partial class GrammarGenerator
     private static readonly HashSet<string> Unsupported = new(StringComparer.Ordinal)
     {
         "anchor()", "anchor-size()", "calc-size()", "image-1D", "element()", "running()", "fade()",
-        "contrast-color()", "device-cmyk()", "snap-block()", "snap-inline()", "symbols()",
+        "contrast-color()", "device-cmyk()", "snap-block()", "snap-inline()",
         "content()", "string()", "leader()", "target-counter()", "target-counters()", "target-text()",
-        "paint()", "image()", "cross-fade()", "attr()", "env()", "var()", "url-set",
+        "paint()", "attr()", "env()", "var()", "url-set",
     };
 
     public static int Run(string cssDir, string output)

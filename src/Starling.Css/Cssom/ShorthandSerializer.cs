@@ -75,6 +75,8 @@ internal static class ShorthandSerializer
             "marker" => v[0] == v[1] && v[0] == v[2] ? v[0] : string.Empty,
 
             "text-decoration" => NonInitial(longhands, v),
+            "text-decoration-skip" => DecorationSkip(v),
+            "text-emphasis" => $"{v[0]} {v[1]}",
             _ => string.Empty,
         };
     }
@@ -107,7 +109,10 @@ internal static class ShorthandSerializer
             case "font-synthesis":
                 return FontSynthesis(v);
             case "text-decoration":
+            case "text-emphasis":
                 return NonInitial(longhands, v);
+            case "text-decoration-skip":
+                return DecorationSkip(v);
             case "white-space":
                 return WhiteSpace(v[0], v[1], v[2]);
             case "text-align":
@@ -150,6 +155,10 @@ internal static class ShorthandSerializer
                 return GridLines(v[0], v[1]);
             case "grid-area":
                 return GridArea(v);
+            case "grid-template":
+                return GridTemplate(v[0], v[1], v[2]);
+            case "grid":
+                return Grid(v);
             case "grid-lanes":
                 return GridLanes(v[0], v[1], v[2], v[3]);
             default:
@@ -456,6 +465,13 @@ internal static class ShorthandSerializer
         return parts.Count == 0 ? "none" : string.Join(' ', parts);
     }
 
+    private static string DecorationSkip(string[] values) => values switch
+    {
+        ["no-skip", "none", "none", "none"] => "none",
+        ["auto", "none", "start end", "auto"] => "auto",
+        _ => string.Empty,
+    };
+
     private static string FontVariant(string[] v)
     {
         var parts = new List<string>(v.Length);
@@ -585,14 +601,154 @@ internal static class ShorthandSerializer
         return $"{areas} {result}";
     }
 
-    private static string GridTemplate(string rows, string columns, string areas) => areas == "none"
-        ? rows == "none" && columns == "none" ? "none" : $"{rows} / {columns}"
-        : string.Empty;
+    // Pair a source calculation with the expanded track it contributed.
+    // The cascade can fold a constant calc() that specified style must retain.
+    internal static string GridTracks(string value, IReadOnlyList<CssComponentValue> source, PropertyId? property = null)
+    {
+        value = GridTracks(value);
+        if (value is "none" or "auto")
+        {
+            return value;
+        }
+
+        var columns = property is PropertyId.GridTemplateColumns or PropertyId.GridAutoColumns;
+        var afterSlash = false;
+        var row = false;
+        var index = 0;
+        var position = 0;
+        var token = 0;
+        List<string>? terms = null;
+        for (var i = 0; i < source.Count; i++)
+        {
+            var item = source[i];
+            if (item is CssTokenValue { Token: { Type: Tokenizer.CssTokenType.Delim, Delimiter: '/' } })
+            {
+                afterSlash = true;
+                continue;
+            }
+            if (property is not null && columns != afterSlash || item is CssTokenValue { Token.Type: Tokenizer.CssTokenType.Whitespace })
+            {
+                continue;
+            }
+            if (item is CssTokenValue { Token.Type: Tokenizer.CssTokenType.String } or CssSimpleBlock)
+            {
+                // A new string or group following an unsized row implicitly
+                // contributed an auto track.
+                if (row)
+                {
+                    index++;
+                }
+                row = item is CssTokenValue;
+                continue;
+            }
+            if (item is CssTokenValue { Token: { Type: Tokenizer.CssTokenType.Ident, Value: var keyword } }
+                && (keyword.Equals("auto-flow", StringComparison.OrdinalIgnoreCase) || keyword.Equals("dense", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            if (item is CssFunction function && CalculationText.Specified([function]) is { } specified)
+            {
+                terms ??= SplitComponents(value);
+                while (token < terms.Count)
+                {
+                    var t = token++;
+                    if (!terms[t].StartsWith('[') && position++ == index)
+                    {
+                        terms[t] = specified;
+                        break;
+                    }
+                }
+            }
+            row = false;
+            index++;
+        }
+        return terms is null ? value : string.Join(' ', terms);
+    }
+
+    // In a subgrid an empty group advances the line number. In a regular
+    // grid the track size separates lines, so [] conveys no information.
+    private static string GridTracks(string value)
+    {
+        if (value.StartsWith("subgrid", StringComparison.OrdinalIgnoreCase))
+        {
+            return value;
+        }
+        if (value == "0")
+        {
+            return "0px";
+        }
+        if (!value.Contains("[]", StringComparison.Ordinal) && !value.Contains('0'))
+        {
+            return value;
+        }
+
+        var terms = SplitComponents(value);
+        for (var i = terms.Count - 1; i >= 0; i--)
+        {
+            var term = terms[i];
+            if (term == "[]")
+            {
+                terms.RemoveAt(i);
+            }
+            else if (term == "0")
+            {
+                terms[i] = "0px";
+            }
+            else if (term.StartsWith("repeat(", StringComparison.OrdinalIgnoreCase) && term.EndsWith(')')
+                && SplitLayers(term[7..^1]) is [var count, var tracks])
+            {
+                terms[i] = $"repeat({count}, {GridTracks(tracks)})";
+            }
+        }
+        return string.Join(' ', terms);
+    }
+
+    internal static string GridTemplate(string rows, string columns, string areas)
+    {
+        if (areas == "none")
+        {
+            return rows == "none" && columns == "none" ? "none" : $"{rows} / {columns}";
+        }
+        if (rows == "none" || rows.StartsWith("subgrid", StringComparison.OrdinalIgnoreCase)
+            || columns.StartsWith("subgrid", StringComparison.OrdinalIgnoreCase)
+            || rows.Contains("repeat(", StringComparison.OrdinalIgnoreCase)
+            || columns.Contains("repeat(", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Empty;
+        }
+
+        // CSS Grid §7.4. One area string pairs with each explicit row.
+        // A different column count is valid and creates implicit tracks.
+        var strings = SplitComponents(areas);
+        var terms = SplitComponents(rows);
+        var row = 0;
+        for (var i = 0; i < terms.Count; i++)
+        {
+            var size = terms[i];
+            if (size.StartsWith('['))
+            {
+                continue;
+            }
+            if (row == strings.Count)
+            {
+                return string.Empty;
+            }
+            var cells = strings[row++];
+            terms[i] = size == "auto" ? cells : $"{cells} {size}";
+        }
+        if (row != strings.Count)
+        {
+            return string.Empty;
+        }
+        var result = string.Join(' ', terms);
+        return columns == "none" ? result : $"{result} / {columns}";
+    }
 
     // Longhand order: template rows, template columns, template areas, auto
     // flow, auto rows, auto columns. CSS Grid 2 §7.8: a grid value sets the
     // explicit grid, or one axis of it with auto-flow for the other axis.
-    private static string Grid(string[] v)
+    internal static string Grid(string[] v)
     {
         var (rows, columns, flow, autoRows, autoColumns) = (v[0], v[1], v[3], v[4], v[5]);
         if (flow == "row" && autoRows == "auto" && autoColumns == "auto")
@@ -718,11 +874,11 @@ internal static class ShorthandSerializer
     }
 
     // CSS Grid 2 §8.4: a line that the shorthand would fill in by itself is omitted.
-    private static string GridLines(string start, string end) =>
+    internal static string GridLines(string start, string end) =>
         Implied(end, start) ? start : $"{start} / {end}";
 
     // Longhand order: row-start, column-start, row-end, column-end.
-    private static string GridArea(string[] v)
+    internal static string GridArea(string[] v)
     {
         var count = 4;
         if (Implied(v[3], v[1]))
@@ -745,8 +901,17 @@ internal static class ShorthandSerializer
     private static bool Implied(string line, string counterpart) =>
         IsCustomIdent(counterpart) ? line == counterpart : line == "auto";
 
-    private static bool IsCustomIdent(string line) =>
-        line != "auto" && line.Length > 0 && (char.IsAsciiLetter(line[0]) || line[0] is '_' or '-') && !line.Contains(' ', StringComparison.Ordinal);
+    private static bool IsCustomIdent(string line)
+    {
+        if (line == "auto")
+        {
+            return false;
+        }
+        // Escaped digits can include a terminating space. Conversely,
+        // a leading hyphen can belong to a negative line number.
+        var tokens = new Tokenizer.CssTokenizer(line);
+        return tokens.NextToken().Type == Tokenizer.CssTokenType.Ident && tokens.NextToken().Type == Tokenizer.CssTokenType.Eof;
+    }
 
     private static List<string> SplitLayers(string value)
     {

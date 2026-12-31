@@ -82,14 +82,20 @@ internal sealed class ContainerQueryCondition(string? name, MediaCondition? cond
 
         MediaFeature ResolveThresholds(MediaFeature feature) => feature switch
         {
-            MediaFeaturePlain { Value: ContainerSizeSubstitution } plain => plain with { Value = Resolve(plain.Value) },
-            MediaFeatureRange range when range.V1 is ContainerSizeSubstitution || range.V2 is ContainerSizeSubstitution
+            MediaFeaturePlain { Value: ContainerSizeSubstitution or ContainerSizeExpression } plain => plain with { Value = Resolve(plain.Value) },
+            MediaFeatureRange range when range.V1 is ContainerSizeSubstitution or ContainerSizeExpression
+                || range.V2 is ContainerSizeSubstitution or ContainerSizeExpression
                 => range with { V1 = Resolve(range.V1), V2 = Resolve(range.V2) },
             _ => feature,
         };
 
         MediaFeatureValue? Resolve(MediaFeatureValue? threshold)
         {
+            if (threshold is ContainerSizeExpression expression)
+            {
+                var bound = TreeCounting.Bind(expression.Value, container);
+                return ReferenceEquals(bound, expression.Value) ? threshold : new ContainerSizeExpression(bound);
+            }
             if (threshold is not ContainerSizeSubstitution substitution)
             {
                 return threshold;
@@ -101,7 +107,7 @@ internal sealed class ContainerQueryCondition(string? name, MediaCondition? cond
                 return threshold;
             }
 
-            var value = CssValueParser.Parse(substituted);
+            var value = TreeCounting.Bind(CssValueParser.Parse(substituted), container);
             return value is CssKeyword keyword ? new MediaFeatureIdent(keyword.Name) : new ContainerSizeExpression(value);
         }
     }
@@ -150,6 +156,10 @@ internal sealed class ContainerQueryCondition(string? name, MediaCondition? cond
 
         if (registration is not null)
         {
+            if (!registration.Syntax.IsUniversal)
+            {
+                expected = TreeCounting.BindTokens(expected, container);
+            }
             if (!registration.Syntax.Matches(expected))
             {
                 return false;

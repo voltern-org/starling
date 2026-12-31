@@ -91,7 +91,7 @@ internal sealed record VarDependents(
 
 /// <summary>A property whose winning declaration holds <c>var()</c>, the
 /// custom property names the declaration reads, fallbacks included, and the
-/// declarations <c>revert</c> and <c>revert-layer</c> roll back to.</summary>
+/// declarations that a CSS-wide keyword can roll back to.</summary>
 internal readonly record struct VarDependent(
     PropertyId Property,
     CssPendingSubstitution Value,

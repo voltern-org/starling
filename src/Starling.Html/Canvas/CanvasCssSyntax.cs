@@ -337,7 +337,7 @@ public static class CanvasCssSyntax
                 }
 
                 var name = string.Join(' ', words);
-                if (words.Count == 1 && name.ToLowerInvariant() is "inherit" or "initial" or "unset" or "default" or "revert" or "revert-layer")
+                if (words.Count == 1 && name.ToLowerInvariant() is "inherit" or "initial" or "unset" or "default" or "revert" or "revert-layer" or "revert-rule")
                 {
                     return null;
                 }

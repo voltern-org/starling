@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// Keep source order on ties. Until a source meets the device density,
+// prefer a higher density. Then take the lowest one meeting the target.
+// Return a one-based index, or -1 if no candidate can paint.
+@export("starling_css_image_density_f64")
+pub fn css_image_density(densities: [f64], scale: f64) -> i32 {
+    if !std.f64.is_finite(scale) || scale <= 0.0 || densities.len() > 2147483647 {
+        return -1
+    }
+    let best = 0.0f64
+    let selected = -1i32
+    let i = 0u64
+    while i < densities.len() {
+        let density = densities[i]
+        if std.f64.is_finite(density) && density > 0.0 {
+            if (best < scale && density > best) || (density >= scale && density < best) {
+                selected = (i + 1).to_i32()
+                best = density
+            }
+        }
+        i += 1
+    }
+    return selected
+}
+
+// CSS Images 4 §2.4. Parse a list of options. I is an image or a string,
+// R a resolution and T a type(). Return the number of component values
+// needed for normalized output, including spaces and default resolutions.
+@export("starling_css_image_option")
+pub fn css_image_option(kinds: [u8]) -> i32 {
+    let size = 0u64
+    let image = false
+    let resolution = false
+    let mime = false
+    let i = 0u64
+    while i < kinds.len() {
+        let token = kinds[i]
+        if token != 32 {
+            if !image && token == 73 {
+                image = true
+                size += 3
+            } else if image && token == 82 && !resolution {
+                resolution = true
+            } else if image && token == 84 && !mime {
+                mime = true
+                size += 2
+            } else if image && token == 44 {
+                image = false
+                resolution = false
+                mime = false
+                size += 2
+            } else {
+                return -1
+            }
+        }
+        i += 1
+    }
+    if !image || size > 2147483647 {
+        return -1
+    }
+    return size.to_i32()
+}

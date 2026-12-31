@@ -164,7 +164,7 @@ internal sealed partial class InlineLayout
         // The words since the last soft wrap opportunity, and the end edges
         // of inline boxes, which move with those words when they wrap.
         UnbreakableWords? openWords = null;
-        var endEdges = new List<(InlineBox Box, int FragmentCount)>();
+        var endEdges = new List<InlineEdges>();
 
         // The inline boxes open at the cursor: the text placed before each
         // began and where its content starts, so a box that closes without
@@ -280,7 +280,7 @@ internal sealed partial class InlineLayout
 
                     cursorX += end;
                     edge.Box.EndEdgeX = cursorX;
-                    endEdges.Add((edge.Box, fragments.Count));
+                    endEdges.Add(new(edge.Box, before.Fragments, fragments.Count));
                 }
 
                 continue;
@@ -339,6 +339,7 @@ internal sealed partial class InlineLayout
             if (run is not TextRun)
             {
                 openWords = null;
+                line.CollapseBoundary = fragments.Count;
             }
         }
 
@@ -400,7 +401,7 @@ internal sealed partial class InlineLayout
 
         if (!measure)
         {
-            AlignLines(container, lines, fragments, placedImages, placedAtomics, line.Floats.Axes);
+            AlignLines(container, lines, fragments, placedImages, placedAtomics, endEdges, line.Floats.Axes);
             if (firstLine is not null)
             {
                 container.FirstLine = FirstLineGeometry(firstLine, fragments, aligned);
@@ -475,7 +476,7 @@ internal sealed partial class InlineLayout
         TextRun run,
         ComputedStyle? containerStyle,
         List<(TextBox Owner, int Index)> fragments,
-        List<(InlineBox Box, int FragmentCount)> endEdges,
+        List<InlineEdges> endEdges,
         ref double cursorX,
         ref double cursorY,
         ref double currentLineHeight,
@@ -489,6 +490,7 @@ internal sealed partial class InlineLayout
         var localFontSize = ResolveFontSize(effectiveStyle);
         var localSpec = ResolveFontSpec(effectiveStyle);
         var localLineHeight = ResolveLineHeight(effectiveStyle, localFontSize, localSpec);
+        var includeFallback = effectiveStyle?.Get(PropertyId.LineHeight) is null or CssKeyword { Name: "normal" };
         var localBaseline = _measurer.Baseline(localFontSize, localSpec, localLineHeight);
         run.Owner.ContentAreaAscent = _measurer.Baseline(localFontSize, localSpec);
         run.Owner.ContentAreaHeight = _measurer.NormalLineHeight(localFontSize, localSpec);
@@ -515,7 +517,7 @@ internal sealed partial class InlineLayout
                 openWords = null;
                 if (firstLine is not null)
                 {
-                    line.AddText(run.Owner, firstFragment, localBaseline, localLineHeight);
+                    line.AddText(run.Owner, firstFragment, localBaseline, localLineHeight, includeFallback);
                     LayoutText(run, containerStyle, fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight,
                         ref pendingStartEdge, ref openWords, s);
                     return;
@@ -536,7 +538,7 @@ internal sealed partial class InlineLayout
                 {
                     // The word did not fit the first line. Shape it and the
                     // remaining words with the ordinary inherited style.
-                    line.AddText(run.Owner, firstFragment, localBaseline, localLineHeight);
+                    line.AddText(run.Owner, firstFragment, localBaseline, localLineHeight, includeFallback);
                     currentLineHeight = line.NormalHeight;
                     LayoutText(run, containerStyle, fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight,
                         ref pendingStartEdge, ref openWords, s, t);
@@ -545,7 +547,7 @@ internal sealed partial class InlineLayout
             }
         }
 
-        _lineStates.Peek().AddText(run.Owner, firstFragment, localBaseline, localLineHeight);
+        _lineStates.Peek().AddText(run.Owner, firstFragment, localBaseline, localLineHeight, includeFallback);
     }
 
     /// <summary>
@@ -586,7 +588,18 @@ internal sealed partial class InlineLayout
             var justify = style?.Get(PropertyId.TextAlignAll) is CssKeyword { Name: "justify" }
                 || style?.Get(PropertyId.TextAlignLast) is CssKeyword { Name: "justify" };
             ShapedRun? space = null;
-            if (ws.PreserveNewlines && text.Contains('\n'))
+            // Unicode line and paragraph separators survive document
+            // white-space collapsing, including in a non-wrapping line.
+            var hardBreaks = text.AsSpan().ContainsAny('\u2028', '\u2029');
+            if (ws.CollapseSpaces && !ws.PreserveNewlines)
+            {
+                text = NormalizeWhitespace(text);
+            }
+            if (hardBreaks)
+            {
+                text = MapWhiteSpace(text, text.Length, WhiteSpaceMap.HardBreaks);
+            }
+            if (hardBreaks || ws.PreserveNewlines && text.Contains('\n'))
             {
                 // TextTransforms has already handled carriage returns. Empty
                 // segments still force a line break.
@@ -599,8 +612,7 @@ internal sealed partial class InlineLayout
             }
             else
             {
-                var segment = ws.CollapseSpaces && !ws.PreserveNewlines ? NormalizeWhitespace(text) : text;
-                segments = [Tokenize(segment, ws, tabSize, fontSize, spec, letterSpacing, wrapping, justify, ref space)];
+                segments = [Tokenize(text, ws, tabSize, fontSize, spec, letterSpacing, wrapping, justify, ref space)];
             }
         }
 
@@ -629,7 +641,7 @@ internal sealed partial class InlineLayout
         double letterSpacing,
         double wordSpacing,
         List<(TextBox Owner, int Index)> fragments,
-        List<(InlineBox Box, int FragmentCount)> endEdges,
+        List<InlineEdges> endEdges,
         ref double cursorX,
         ref double cursorY,
         ref double currentLineHeight,
@@ -651,7 +663,7 @@ internal sealed partial class InlineLayout
             // collapsed space that would lead a line contributes nothing
             // visible, so drop it (CSS Text 3 §4.1.1 trimming).
             var separator = WhiteSpaceMode.IsOtherSpaceSeparator(token.Text[0]);
-            if (!separator && !ws.PreserveSpaces && (atLineStart || CollapsedSpaceWidthBefore(fragments, cursorX, cursorY).HasValue))
+            if (!separator && !ws.PreserveSpaces && (atLineStart || HasCollapsingSpace(fragments, cursorY, _lineStates.Peek().CollapseBoundary)))
             {
                 // A space can collapse against a nowrap sibling and still
                 // supply a break opportunity before the following word.
@@ -818,7 +830,7 @@ internal sealed partial class InlineLayout
         double lineHeight,
         double lineOrigin,
         List<(TextBox Owner, int Index)> fragments,
-        List<(InlineBox Box, int FragmentCount)> endEdges,
+        List<InlineEdges> endEdges,
         ref double cursorX,
         ref double cursorY,
         ref double currentLineHeight,
@@ -1159,8 +1171,8 @@ internal sealed partial class InlineLayout
 
     /// <summary>
     /// Resolve <c>letter-spacing</c> / <c>word-spacing</c> to px. The initial
-    /// keyword <c>normal</c> is zero extra spacing; lengths resolve against the
-    /// element font size for em (CSS Text 3 §8).
+    /// keyword <c>normal</c> is zero extra spacing. Percentages use the
+    /// font size of the element that lays out the text (CSS Text 4 §8).
     /// </summary>
     private double ResolveSpacing(ComputedStyle? style, PropertyId id, double fontSize)
     {
@@ -1174,7 +1186,8 @@ internal sealed partial class InlineLayout
             CssKeyword { Name: "normal" } => 0,
             CssLength len => ToPxRelative(len, fontSize),
             CssNumber n => n.Value,
-            CssPercentage pct => fontSize * pct.Value / 100d, // word-spacing % is font-relative
+            CssPercentage pct => fontSize * pct.Value / 100d,
+            CssCalc calc => Block.BlockLayout.ResolveCalcPx(calc, fontSize, _viewport) ?? 0,
             _ => 0,
         };
     }
@@ -2018,7 +2031,7 @@ internal sealed partial class InlineLayout
             return 0;
         }
 
-        if (style.Get(styleId) is CssKeyword k && k.Name == "none")
+        if (style.Get(styleId) is CssKeyword { Name: "none" or "hidden" })
         {
             return 0;
         }
@@ -2090,26 +2103,7 @@ internal sealed partial class InlineLayout
         var contained = containedWidth.HasValue || containedHeight.HasValue;
         var iw = containedWidth ?? (image.IntrinsicWidth > 0 ? image.IntrinsicWidth : 1);
         var ih = containedHeight ?? (image.IntrinsicHeight > 0 ? image.IntrinsicHeight : 1);
-        var ratio = contained ? 1 : iw / ih;
-
-        // css-sizing-4 §5.1 — the aspect-ratio property can override the
-        // natural ratio: a bare <ratio> always wins; `auto && <ratio>` defers
-        // to the natural ratio when the replaced element has one.
-        var cssRatioOverrides = false;
-        var hasNaturalRatio = !contained && image.Natural != NaturalDimensions.None
-            && image.IntrinsicWidth > 0 && image.IntrinsicHeight > 0;
-        if (Block.IntrinsicSizes.TryGetAspectRatio(style, out var cssRatio, out var ratioHasAuto))
-        {
-            if (!ratioHasAuto || !hasNaturalRatio)
-            {
-                ratio = cssRatio;
-                cssRatioOverrides = true;
-            }
-        }
-
-        // Without any preferred ratio an auto axis takes its own default
-        // (CSS 2.1 §10.3.2, §10.6.2) instead of following the other axis.
-        var hasRatio = cssRatioOverrides || (!contained && image.Natural != NaturalDimensions.None);
+        var hasRatio = Block.IntrinsicSizes.TryGetReplacedRatio(image, contained, out var ratio, out var cssRatioOverrides);
 
         // Under a max-content probe a percentage width or max-width is cyclic
         // and behaves as auto or none, and a percentage min-width as zero
@@ -2428,6 +2422,7 @@ internal sealed partial class InlineLayout
         List<(TextBox Owner, int Index)> fragments,
         List<ImageBox> placedImages,
         List<InlineBox> placedAtomics,
+        List<InlineEdges> endEdges,
         Block.FloatShapeAxes axes)
     {
         var style = container.Style;
@@ -2449,7 +2444,9 @@ internal sealed partial class InlineLayout
                 _ => parentAlign,
             };
         }
-        if ((!plaintext && paragraphAlign is "start" or "left" && lastAlign is "auto" && !blockRtl) ||
+        var bidi = _measurer as IBidiTextMeasurer;
+        var reorder = bidi is not null && (plaintext || blockRtl || NeedsBidi(blockStyle, fragments, placedImages, placedAtomics));
+        if ((!reorder && !plaintext && paragraphAlign is "start" or "left" && lastAlign is "auto" && !blockRtl) ||
             (fragments.Count == 0 && placedImages.Count == 0 && placedAtomics.Count == 0))
         {
             return;
@@ -2457,14 +2454,14 @@ internal sealed partial class InlineLayout
 
         // Group fragments, images, and atomic inline-blocks by line so
         // per-line alignment shifts apply uniformly to everything on the line.
-        var lines = new Dictionary<int, (List<(TextBox Owner, int Index)> Texts, List<ImageBox> Images, List<InlineBox> Atomics, double RightEdge)>();
+        var lines = new Dictionary<int, LineContents>();
         foreach (var item in fragments)
         {
             var frag = item.Owner.Fragments[item.Index];
             var key = LineAt(lineSpans, frag.Y);
             if (!lines.TryGetValue(key, out var line))
             {
-                line = ([], [], [], 0);
+                line = new LineContents();
             }
 
             line.Texts.Add(item);
@@ -2479,7 +2476,7 @@ internal sealed partial class InlineLayout
             var key = LineAt(lineSpans, image.Frame.Y - BlockStartMargin(image.Margin, axes));
             if (!lines.TryGetValue(key, out var line))
             {
-                line = ([], [], [], 0);
+                line = new LineContents();
             }
 
             line.Images.Add(image);
@@ -2491,7 +2488,7 @@ internal sealed partial class InlineLayout
             var key = LineAt(lineSpans, atomic.Frame.Y - BlockStartMargin(atomic.Margin, axes));
             if (!lines.TryGetValue(key, out var line))
             {
-                line = ([], [], [], 0);
+                line = new LineContents();
             }
 
             line.Atomics.Add(atomic);
@@ -2499,7 +2496,55 @@ internal sealed partial class InlineLayout
             lines[key] = line;
         }
 
+        foreach (var edge in endEdges)
+        {
+            if (edge.Start >= edge.FragmentCount || edge.FragmentCount > fragments.Count || edge.Box.Metrics is not { } metrics)
+            {
+                continue;
+            }
+            var left = edge.Box.Margin.Left + metrics.Padding.Left + metrics.Border.Left;
+            var right = edge.Box.Margin.Right + metrics.Padding.Right + metrics.Border.Right;
+            if (left == 0 && right == 0)
+            {
+                continue;
+            }
+            var (firstOwner, firstIndex) = fragments[edge.Start];
+            var (lastOwner, lastIndex) = fragments[edge.FragmentCount - 1];
+            var first = LineAt(lineSpans, firstOwner.Fragments[firstIndex].Y);
+            var last = LineAt(lineSpans, lastOwner.Fragments[lastIndex].Y);
+            var end = lines[last];
+            if (right != 0)
+            {
+                // A trailing margin, padding or border is part of the line,
+                // even when it follows the final glyph or a collapsed space.
+                end.RightEdge = Math.Max(end.RightEdge, edge.Box.EndEdgeX);
+            }
+            if (reorder)
+            {
+                lines[first].AddEdge(edge.Box, left, first == last ? right : 0);
+                if (first != last)
+                {
+                    end.AddEdge(edge.Box, 0, right);
+                }
+            }
+        }
         var paragraphs = plaintext ? PlaintextDirections() : null;
+        if (reorder)
+        {
+            ReorderParagraphs(lines, lineSpans, fragments, blockStyle, blockRtl, paragraphs, bidi!);
+        }
+        if (paragraphs is not null)
+        {
+            // CSS Text 3 §6.2. A neutral paragraph is ordered LTR by P3,
+            // but its line boxes take their alignment from the preceding
+            // line, or from the containing block on the first line.
+            var previous = blockRtl;
+            for (var i = 0; i < paragraphs.Length; i++)
+            {
+                previous = paragraphs[i] ?? previous;
+                paragraphs[i] = previous;
+            }
+        }
         foreach (var (index, line) in lines)
         {
             var rtl = paragraphs?[index] ?? blockRtl;
@@ -2521,10 +2566,6 @@ internal sealed partial class InlineLayout
                     "end" => rtl ? "left" : "right",
                     _ => lastAlign,
                 };
-            }
-            if (rtl && line.Texts.Count > 1 && line.Images.Count + line.Atomics.Count == 0 && _measurer is IBidiTextMeasurer bidi)
-            {
-                ReorderRightToLeftText(line.Texts, bidi, line.RightEdge);
             }
             if (lineAlign == "justify" && lineRight > line.RightEdge
                 && !JustifyLine(line.Texts, line.Images, line.Atomics, lineSpans[index].Left, line.RightEdge, lineRight - line.RightEdge))
@@ -2548,7 +2589,7 @@ internal sealed partial class InlineLayout
                 _ => 0,
             };
             // Atomic inlines are bidi neutrals. A line of neutrals takes the paragraph direction.
-            var reverse = rtl && line.Images.Count + line.Atomics.Count > 1 &&
+            var reverse = !reorder && rtl && line.Images.Count + line.Atomics.Count > 1 &&
                 line.Texts.TrueForAll(item => string.IsNullOrWhiteSpace(item.Owner.Fragments[item.Index].Text));
             var edges = lineSpans[index].Left + line.RightEdge;
             if (offset == 0 && !reverse)
@@ -2572,9 +2613,9 @@ internal sealed partial class InlineLayout
         }
         // CSS Writing Modes 3 §2.3. A soft break keeps its paragraph's direction,
         // even if the first strong character occurs on a later line.
-        bool[] PlaintextDirections()
+        bool?[] PlaintextDirections()
         {
-            var directions = new bool[lineSpans.Count];
+            var directions = new bool?[lineSpans.Count];
             var start = 0;
             var depth = 0;
             bool? first = null;
@@ -2593,10 +2634,7 @@ internal sealed partial class InlineLayout
                 }
                 if (lineSpans[i].ForcedBreak || i + 1 == lineSpans.Count)
                 {
-                    if (first == true)
-                    {
-                        directions.AsSpan(start, i - start + 1).Fill(true);
-                    }
+                    directions.AsSpan(start, i - start + 1).Fill(first);
                     start = i + 1;
                     depth = 0;
                     first = null;
@@ -2633,35 +2671,6 @@ internal sealed partial class InlineLayout
             text = text[(control + 1)..];
         }
         return null;
-    }
-
-    private static void ReorderRightToLeftText(List<(TextBox Owner, int Index)> texts, IBidiTextMeasurer bidi, double rightEdge)
-    {
-        var contents = new string[texts.Count];
-        var advances = new double[texts.Count];
-        var (first, firstIndex) = texts[0];
-        var start = first.Fragments[firstIndex].X;
-        var end = start;
-        for (var i = 0; i < texts.Count; i++)
-        {
-            var (owner, index) = texts[i];
-            var fragment = owner.Fragments[index];
-            contents[i] = fragment.Text;
-            if (i > 0)
-            {
-                advances[i - 1] += fragment.X - end;
-            }
-            advances[i] = fragment.Width;
-            end = fragment.X + fragment.Width;
-        }
-
-        var x = start - Math.Max(0, end - rightEdge);
-        foreach (var i in bidi.GetRightToLeftOrder(contents))
-        {
-            var (owner, index) = texts[i];
-            owner.Fragments[index] = owner.Fragments[index] with { X = x };
-            x += advances[i];
-        }
     }
 
     private static double AlignmentEnd(TextFragment fragment, ComputedStyle? style, LineSpan line)
@@ -2720,6 +2729,7 @@ internal sealed partial class InlineLayout
         List<Box.Box> staticBoxes)
     {
         public double NormalHeight => normal.Height;
+        public int CollapseBoundary { get; set; }
         private LineStrut Strut => Lines.Count == 0 ? firstStrut : normal;
         private double _bandHeight = firstStrut.Height;
 
@@ -2762,7 +2772,7 @@ internal sealed partial class InlineLayout
         /// <paramref name="textBaseline"/> below the top of a
         /// <paramref name="textLineHeight"/> line.
         /// </summary>
-        public void AddText(TextBox owner, int start, double textBaseline, double textLineHeight)
+        public void AddText(TextBox owner, int start, double textBaseline, double textLineHeight, bool includeFallback = false)
         {
             var end = owner.Fragments.Count;
             if (VerticalLines || start == end)
@@ -2782,6 +2792,17 @@ internal sealed partial class InlineLayout
                 if (textBaseline != baseline || top != -baseline || bottom != strutHeight - baseline)
                 {
                     Texts.Add(new InlineText(owner, start, end, top, bottom - top, 0));
+                }
+                if (includeFallback)
+                {
+                    for (var index = start; index < end; index++)
+                    {
+                        if (owner.Fragments[index].Shaped?.FallbackBounds is { } fallback
+                            && (-fallback.Ascent < top || fallback.Descent > bottom))
+                        {
+                            Texts.Add(new InlineText(owner, index, index + 1, -fallback.Ascent, fallback.Ascent + fallback.Descent, 0));
+                        }
+                    }
                 }
             }
             else if (textLineHeight > strutHeight)
@@ -3118,6 +3139,29 @@ internal sealed partial class InlineLayout
             }
         }
 
+        return false;
+    }
+
+    private static readonly SearchValues<char> BidiFormatting = SearchValues.Create("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069");
+
+    // CSS Text 3 §4.1.1 collapses spaces before layout. Padding, margins
+    // and bidi controls cannot separate them. A replaced or atomic box can.
+    private static bool HasCollapsingSpace(List<(TextBox Owner, int Index)> fragments, double y, int boundary)
+    {
+        for (var i = fragments.Count - 1; i >= boundary; i--)
+        {
+            var (owner, index) = fragments[i];
+            var fragment = owner.Fragments[index];
+            if (fragment.Y != y)
+            {
+                break;
+            }
+            if (!fragment.Text.AsSpan().ContainsAnyExcept(BidiFormatting))
+            {
+                continue;
+            }
+            return IsWhitespaceText(fragment.Text) && WhiteSpaceMode.Resolve(owner.Style).CollapseSpaces;
+        }
         return false;
     }
 
@@ -4284,28 +4328,12 @@ internal sealed partial class InlineLayout
     private static string PreserveControlWhitespace(string text)
         => text.AsSpan().IndexOfAny('\n', '\r', '\t') < 0
             ? text
-            : string.Create(text.Length, text, static (span, source) =>
-            {
-                for (var i = 0; i < source.Length; i++)
-                {
-                    span[i] = source[i] is '\n' or '\r' or '\t' ? ' ' : source[i];
-                }
-            });
+            : MapWhiteSpace(text, text.Length, WhiteSpaceMap.Control);
 
     private static string DiscardWhitespace(string text)
     {
         var count = text.AsSpan().CountAny(CollapsibleWhiteSpace);
-        return count == 0 ? text : string.Create(text.Length - count, text, static (result, source) =>
-        {
-            var next = 0;
-            foreach (var c in source)
-            {
-                if (!CollapsibleWhiteSpace.Contains(c))
-                {
-                    result[next++] = c;
-                }
-            }
-        });
+        return count == 0 ? text : MapWhiteSpace(text, text.Length - count, WhiteSpaceMap.Discard);
     }
 
     private static string NormalizeWhitespace(string text)
@@ -4327,21 +4355,37 @@ internal sealed partial class InlineLayout
             previousSpace = space;
         }
 
-        return string.Create(length, text, static (result, source) =>
+        return MapWhiteSpace(text, length, WhiteSpaceMap.Collapse);
+    }
+
+    private enum WhiteSpaceMap { Collapse, Discard, HardBreaks, Control }
+
+    private static string MapWhiteSpace(string text, int length, WhiteSpaceMap mode)
+        => string.Create(length, (text, mode), static (result, state) =>
         {
+#if STARLING_BLOOD_ENGINE
+            if (Starling.Codecs.BloodNative.MapWhiteSpace(state.text, result, (int)state.mode) == result.Length)
+            {
+                return;
+            }
+#endif
             var next = 0;
             var previousSpace = false;
-            foreach (var c in source)
+            foreach (var c in state.text)
             {
+                if (state.mode == WhiteSpaceMap.HardBreaks)
+                {
+                    result[next++] = c is '\u2028' or '\u2029' ? '\n' : c;
+                    continue;
+                }
                 var space = CollapsibleWhiteSpace.Contains(c);
-                if (!space || !previousSpace)
+                if (!space || state.mode == WhiteSpaceMap.Control || state.mode == WhiteSpaceMap.Collapse && !previousSpace)
                 {
                     result[next++] = space ? ' ' : c;
                 }
                 previousSpace = space;
             }
         });
-    }
 
     private double ResolveFontSize(ComputedStyle? style)
     {

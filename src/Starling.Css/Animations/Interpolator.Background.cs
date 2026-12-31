@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Properties;
 using Starling.Css.Values;
+using static Starling.Css.Values.CssNumericInterpolation;
 
 namespace Starling.Css.Animations;
 
@@ -96,10 +97,5 @@ public static partial class Interpolator
     }
 
     private static CssValue CombineBackgroundLength(LinearLengthPercentage from, LinearLengthPercentage to, double? progress, bool signed)
-    {
-        var (pixels, percent) = CombineComponents((from.Px, from.Percent), (to.Px, to.Percent), progress);
-        return from.IsLength && to.IsLength
-            ? new CssLength(signed ? pixels : Math.Max(0, pixels), CssLengthUnit.Px)
-            : MixedDimension(pixels, percent, signed);
-    }
+        => CombineLengthPercentage(from, to, progress, signed).ToCssValue();
 }

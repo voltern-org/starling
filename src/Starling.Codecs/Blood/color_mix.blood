@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Color 5 §3.3. Each item contains three components in the requested
+// interpolation space, alpha and percentage as a fraction. NaN denotes a
+// missing component or an omitted percentage. The first four slots receive
+// the result only when every input has passed validation.
+@export("starling_color_mix_f64")
+pub fn color_mix(mut values: [f64], operation: i32) -> i32 {
+    if operation >= 10 && operation <= 14 {
+        return color_mix_rgb(mut values, operation)
+    }
+    if values.len() == 0 || values.len() % 5 != 0 || operation < 0 || operation > 8 {
+        return 0
+    }
+    let index = 0u64
+    let total = 0.0f64
+    let omitted = 0.0f64
+    while index < values.len() {
+        let channel = 0u64
+        while channel < 5 {
+            let value = values[index + channel]
+            if !std.f64.is_nan(value) && (!std.f64.is_finite(value) || (channel >= 3 && (value < 0.0 || value > 1.0))) {
+                return 0
+            }
+            channel += 1
+        }
+        let percent = values[index + 4]
+        if std.f64.is_nan(percent) {
+            omitted += 1.0
+        } else {
+            total += percent
+        }
+        index += 5
+    }
+    let implied = if omitted > 0.0 && total < 1.0 { (1.0 - total) / omitted } else { 0.0 }
+    let multiplier = if omitted > 0.0 || total >= 1.0 { 1.0 } else { total }
+    let weight = if std.f64.is_nan(values[4]) { implied } else { values[4] }
+
+    // The order of mixing affects hue. Fold pairs in the order written.
+    // When two percentages sum to zero they still supply a midpoint.
+    index = 5
+    while index < values.len() {
+        let other = if std.f64.is_nan(values[index + 4]) { implied } else { values[index + 4] }
+        let combined = weight + other
+        let t = if combined == 0.0 { 0.5 } else { other / combined }
+        let inverse = if combined == 0.0 { 0.5 } else { weight / combined }
+        weight = combined
+        let a = values[3]
+        let b = values[index + 3]
+        if std.f64.is_nan(a) {
+            a = b
+        }
+        if std.f64.is_nan(b) {
+            b = a
+        }
+        let missing_alpha = std.f64.is_nan(a)
+        if missing_alpha {
+            a = 1.0
+            b = 1.0
+        }
+        let left = inverse * a
+        let right = t * b
+        let alpha = left + right
+        let channel = 0u64
+        while channel < 3 {
+            let x = values[channel]
+            let y = values[index + channel]
+            if std.f64.is_nan(x) {
+                x = y
+            }
+            if std.f64.is_nan(y) {
+                y = x
+            }
+            if std.f64.is_nan(x) {
+                values[channel] = std.f64.NAN
+            } else if operation > 0 && ((operation <= 4 && channel == 0) || (operation > 4 && channel == 2)) {
+                values[channel] = color_mix_hue(x, y, t, operation)
+            } else {
+                values[channel] = if alpha == 0.0 { 0.0 } else { (x * left + y * right) / alpha }
+            }
+            channel += 1
+        }
+        values[3] = if missing_alpha { std.f64.NAN } else { alpha }
+        index += 5
+    }
+    values[3] *= multiplier
+    return 1
+}
+
+fn color_mix_hue(x: f64, y: f64, progress: f64, operation: i32) -> f64 {
+    let start = x - 360.0 * std.f64.floor(x / 360.0)
+    let end = y - 360.0 * std.f64.floor(y / 360.0)
+    let delta = end - start
+    let method = (operation - 1) % 4
+    if method == 0 {
+        if delta > 180.0 {
+            delta -= 360.0
+        } else if delta < -180.0 {
+            delta += 360.0
+        }
+    } else if method == 1 {
+        if delta > 0.0 && delta < 180.0 {
+            delta -= 360.0
+        } else if delta > -180.0 && delta <= 0.0 {
+            delta += 360.0
+        }
+    } else if method == 2 && delta < 0.0 {
+        delta += 360.0
+    } else if method == 3 && delta > 0.0 {
+        delta -= 360.0
+    }
+    let result = start + delta * progress
+    return result - 360.0 * std.f64.floor(result / 360.0)
+}
+
+// XYZ to extended RGB for the predefined CSS spaces. The input white
+// point is D50 for ProPhoto and D65 for the other spaces.
+fn color_mix_rgb(mut xyz: [f64], operation: i32) -> i32 {
+    if xyz.len() != 3 || !std.f64.is_finite(xyz[0]) || !std.f64.is_finite(xyz[1]) || !std.f64.is_finite(xyz[2]) {
+        return 0
+    }
+    let x = xyz[0]
+    let y = xyz[1]
+    let z = xyz[2]
+    let r = 0.0f64
+    let g = 0.0f64
+    let b = 0.0f64
+    if operation <= 11 {
+        r = 2.493496911941425 * x - 0.9313836179191237 * y - 0.4027107844507168 * z
+        g = -0.8294889695615747 * x + 1.7626640603183459 * y + 0.023624685841943584 * z
+        b = 0.03584583024378436 * x - 0.07617238926804176 * y + 0.9568845240076871 * z
+    } else if operation == 12 {
+        r = 2.041587903810746 * x - 0.5650069742788596 * y - 0.3447313507783295 * z
+        g = -0.9692436362808793 * x + 1.87596750150772 * y + 0.04155505740717549 * z
+        b = 0.013444280632031182 * x - 0.11836239223101833 * y + 1.0151749943912052 * z
+    } else if operation == 13 {
+        r = 1.7166511879713195 * x - 0.3556707837765167 * y - 0.2533662813709288 * z
+        g = -0.6666843518325094 * x + 1.616481236634988 * y + 0.015768545812847874 * z
+        b = 0.017639857445311966 * x - 0.042770613257811195 * y + 0.9421031212355321 * z
+    } else {
+        r = 1.3457868816471585 * x - 0.25557208737979464 * y - 0.051101864975545266 * z
+        g = -0.544630705124902 * x + 1.508247742845147 * y + 0.020527447436421407 * z
+        b = 1.2119675456389454 * z
+    }
+    xyz[0] = color_mix_encode(r, operation)
+    xyz[1] = color_mix_encode(g, operation)
+    xyz[2] = color_mix_encode(b, operation)
+    return 1
+}
+
+fn color_mix_encode(value: f64, operation: i32) -> f64 {
+    let magnitude = std.f64.abs(value)
+    if operation == 10 {
+        if magnitude <= 0.0031308 {
+            return 12.92 * value
+        }
+        return std.f64.copysign(1.055 * std.f64.pow(magnitude, 1.0 / 2.4) - 0.055, value)
+    }
+    if operation == 11 {
+        return value
+    }
+    if operation == 14 && magnitude <= 1.0 / 512.0 {
+        return 16.0 * value
+    }
+    let exponent = if operation == 12 { 256.0 / 563.0 } else if operation == 13 { 1.0 / 2.4 } else { 1.0 / 1.8 }
+    return std.f64.copysign(std.f64.pow(magnitude, exponent), value)
+}

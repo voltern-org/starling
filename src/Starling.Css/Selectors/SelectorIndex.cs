@@ -101,7 +101,7 @@ public sealed class SelectorIndex<T>
             var attributes = element.Attributes;
             for (var i = 0; i < attributes.Count; i++)
             {
-                if (_attributes.TryGetValue(attributes[i].Name, out var attributeEntries))
+                if (_attributes.TryGetValue(attributes[i].LocalName, out var attributeEntries))
                 {
                     AddEntries(results, seenSequences, attributeEntries, filterPseudoElement, pseudoElement);
                 }

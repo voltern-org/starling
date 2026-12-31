@@ -12,6 +12,8 @@ internal sealed class FontFaceDefaults(FontFaceSettings settings)
     private readonly CssValueList? _variations = settings.Variations as CssValueList;
     private readonly FontLanguage? _language = settings.LanguageOverride is { } tag ? FontLanguage.FromTag(tag) : null;
 
+    internal FontFaceMetrics? Metrics { get; } = settings.Metrics;
+
     internal FontSpec Apply(FontSpec spec)
     {
         var language = spec.LanguageOverride ?? _language;

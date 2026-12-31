@@ -205,6 +205,12 @@ public abstract record BackgroundTileImage
 
     /// <summary>A CSS <c>&lt;gradient&gt;</c> (CSS Images 3 §3) drawn into the tile box.</summary>
     public sealed record Gradient(CssGradient Value) : BackgroundTileImage;
+
+    public sealed record Solid(CssColor Color) : BackgroundTileImage;
+
+    public readonly record struct Part(BackgroundTileImage Image, double Weight);
+
+    public sealed record CrossFade(IReadOnlyList<Part> Parts) : BackgroundTileImage;
 }
 
 /// <summary>Where background tiles sit on both axes, in page CSS px.</summary>

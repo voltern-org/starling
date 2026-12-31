@@ -28,7 +28,7 @@ public sealed class SelectorParser
     ], StringComparer.Ordinal);
 
     private static readonly FrozenSet<string> ReservedIdentifiers = FrozenSet.ToFrozenSet(
-        ["initial", "inherit", "unset", "revert", "revert-layer", "default"], StringComparer.OrdinalIgnoreCase);
+        ["initial", "inherit", "unset", "revert", "revert-layer", "revert-rule", "default"], StringComparer.OrdinalIgnoreCase);
 
     [Flags]
     private enum Restrictions
@@ -41,6 +41,7 @@ public sealed class SelectorParser
         Supports = 16,
         AfterSlotted = 32,
         SiblingsOnly = 64,
+        LogicalArgument = 128,
     }
 
     private readonly IReadOnlyList<CssComponentValue> _values;
@@ -436,12 +437,49 @@ public sealed class SelectorParser
         }
 
         sawPseudoElement = previous is not null;
+        if (simples.Count != 0 && _context.Namespaces.TryGetValue(string.Empty, out var defaultNamespace))
+        {
+            ApplyDefaultNamespace(simples, defaultNamespace);
+        }
         var compound = new CompoundSelector(simples);
         if (sawPseudoElement || (_restrictions & Restrictions.AfterPart) != 0)
         {
             EnforcePseudoElementPosition(compound);
         }
         return compound;
+    }
+
+    private void ApplyDefaultNamespace(List<SimpleSelector> simples, string uri)
+    {
+        // Selectors 4 §§4.2–4.4. Only the subject in a logical argument
+        // escapes the default namespace, and only without a type selector.
+        if ((_restrictions & Restrictions.LogicalArgument) != 0)
+        {
+            var i = 0;
+            while (IsToken(CssTokenType.Whitespace, i))
+            {
+                i++;
+            }
+            if (_position + i == _values.Count || IsToken(CssTokenType.Comma, i))
+            {
+                if (simples[0] is UniversalSelector { SerializedPrefix: null } star)
+                {
+                    simples[0] = star with { KeepStar = true };
+                }
+                return;
+            }
+        }
+
+        // Browsers exempt host pseudo-classes, but not logical combinations
+        // of them, from the implicit universal. See csswg-drafts#14504.
+        if (simples[0] is TypeSelector or UniversalSelector ||
+            (simples[0] is PseudoClassSelector { Name: "host" or "host-context" }
+            && simples.TrueForAll(static simple => simple is PseudoClassSelector { Name: "host" or "host-context" }
+                or PseudoElementSelector)))
+        {
+            return;
+        }
+        simples.Insert(0, new UniversalSelector { NamespaceUri = uri });
     }
 
     private void EnforcePseudoElementPosition(CompoundSelector compound)
@@ -814,9 +852,9 @@ public sealed class SelectorParser
         {
             // :is() and :where() take a forgiving selector list.
             case "is" or "where" or "matches":
-                return ParseForgiving(values, restrictions);
+                return ParseForgiving(values, restrictions | Restrictions.LogicalArgument);
             case "not":
-                return ParseChild(values, restrictions);
+                return ParseChild(values, restrictions | Restrictions.LogicalArgument);
             case "has":
                 if ((_restrictions & Restrictions.InsideHas) != 0)
                 {
@@ -1025,108 +1063,72 @@ public sealed class SelectorParser
     private bool TryParseAttributeSelector(CssSimpleBlock block, out AttributeSelector selector)
     {
         selector = null!;
-        var tokens = new List<CssToken>(block.Values.Count);
-        foreach (var value in block.Values)
+        // The longest form is prefix|name ~= value i. Keep whitespace
+        // boundaries for the grammar and indices into the original tokens.
+        Span<int> positions = stackalloc int[7];
+        Span<byte> kinds = stackalloc byte[15];
+        int count = 0, length = 0;
+        for (var i = 0; i < block.Values.Count; i++)
         {
-            if (value is CssTokenValue { Token: var token })
+            if (block.Values[i] is not CssTokenValue { Token: var token })
             {
-                if (token.Type != CssTokenType.Whitespace)
+                return false;
+            }
+            if (token.Type == CssTokenType.Whitespace)
+            {
+                if (length == 0 || kinds[length - 1] != ' ')
                 {
-                    tokens.Add(token);
+                    kinds[length++] = (byte)' ';
                 }
+                continue;
+            }
+            if (count == positions.Length)
+            {
+                return false;
+            }
+            positions[count++] = i;
+            kinds[length++] = token.Type switch
+            {
+                CssTokenType.Ident => (byte)'i',
+                CssTokenType.String => (byte)'q',
+                CssTokenType.Delim when token.Delimiter is '*' or '|' or '~' or '^' or '$' or '=' => (byte)token.Delimiter,
+                _ => (byte)'?',
+            };
+        }
+
+        var form = AttributeForm(kinds[..length]);
+        if (form < 1)
+        {
+            return false;
+        }
+        var nameSize = form & 3;
+        var op = (AttributeOperator)((form >> 2) & 7);
+        var flag = (form & 32) != 0;
+        string? namespaceUri = string.Empty;
+        string? prefix = nameSize == 2 ? string.Empty : null;
+        if (nameSize == 3)
+        {
+            var first = ((CssTokenValue)block.Values[positions[0]]).Token;
+            if (first.Type == CssTokenType.Delim)
+            {
+                prefix = "*";
+                namespaceUri = null;
             }
             else
             {
-                return false;
+                prefix = first.Value;
+                if (!_context.Namespaces.TryGetValue(prefix, out namespaceUri))
+                {
+                    return false;
+                }
             }
         }
 
-        // CSS Namespaces 3 §6.4: `*|name` matches the name in any namespace,
-        // `|name` and a bare name match only attributes in no namespace, and an
-        // undeclared prefix makes the selector invalid.
-        var index = 0;
-        string? namespaceUri = string.Empty;
-        string? prefix = null;
-        if (IsAttributeToken(tokens, 0, '*') && IsAttributeToken(tokens, 1, '|') && IsIdentAt(tokens, 2))
-        {
-            namespaceUri = null;
-            prefix = "*";
-            index = 2;
-        }
-        else if (IsAttributeToken(tokens, 0, '|') && IsIdentAt(tokens, 1))
-        {
-            prefix = string.Empty;
-            index = 1;
-        }
-        else if (IsIdentAt(tokens, 0) && IsAttributeToken(tokens, 1, '|') && IsIdentAt(tokens, 2))
-        {
-            prefix = tokens[0].Value;
-            if (!_context.Namespaces.TryGetValue(prefix, out namespaceUri))
-            {
-                return false;
-            }
-
-            index = 2;
-        }
-
-        if (!IsIdentAt(tokens, index))
-        {
-            return false;
-        }
-
-        var writtenName = tokens[index].Value;
-        var name = Starling.Common.Text.AsciiCase.Lowercase(writtenName);
-        index++;
-        if (index == tokens.Count)
-        {
-            selector = new AttributeSelector(name, AttributeOperator.Exists, null, AttributeValueCase.DocumentDefault)
-            {
-                WrittenName = writtenName,
-                NamespaceUri = namespaceUri,
-                Prefix = prefix,
-            };
-            return true;
-        }
-
-        var op = AttributeOperator.Equals;
-        if (tokens[index].Type == CssTokenType.Delim && tokens[index].Delimiter != '=')
-        {
-            AttributeOperator? parsed = tokens[index].Delimiter switch
-            {
-                '~' => AttributeOperator.Includes,
-                '|' => AttributeOperator.DashMatch,
-                '^' => AttributeOperator.Prefix,
-                '$' => AttributeOperator.Suffix,
-                '*' => AttributeOperator.Substring,
-                _ => null,
-            };
-            if (parsed is not { } known)
-            {
-                return false;
-            }
-
-            op = known;
-            index++;
-        }
-
-        if (!IsAttributeToken(tokens, index, '='))
-        {
-            return false;
-        }
-
-        index++;
-        if (index >= tokens.Count || tokens[index].Type is not (CssTokenType.Ident or CssTokenType.String))
-        {
-            return false;
-        }
-
-        var attributeValue = tokens[index].Value;
-        index++;
         var valueCase = AttributeValueCase.DocumentDefault;
-        if (IsIdentAt(tokens, index))
+        if (flag)
         {
-            var modifier = tokens[index].Value;
-            // Selectors 4 §6.3: the flag is ASCII case-insensitive, so U+0131 is not `i`.
+            // Selectors 4 §6.3 uses ASCII case-insensitive flags.
+            var modifier = ((CssTokenValue)block.Values[positions[--count]]).Token.Value;
             if (modifier is "i" or "I")
             {
                 valueCase = AttributeValueCase.Insensitive;
@@ -1139,16 +1141,11 @@ public sealed class SelectorParser
             {
                 return false;
             }
-
-            index++;
         }
 
-        if (index != tokens.Count)
-        {
-            return false;
-        }
-
-        selector = new AttributeSelector(name, op, attributeValue, valueCase)
+        var writtenName = ((CssTokenValue)block.Values[positions[nameSize - 1]]).Token.Value;
+        var value = op == AttributeOperator.Exists ? null : ((CssTokenValue)block.Values[positions[count - 1]]).Token.Value;
+        selector = new AttributeSelector(Starling.Common.Text.AsciiCase.Lowercase(writtenName), op, value, valueCase)
         {
             WrittenName = writtenName,
             NamespaceUri = namespaceUri,
@@ -1157,11 +1154,56 @@ public sealed class SelectorParser
         return true;
     }
 
-    private static bool IsIdentAt(List<CssToken> tokens, int index)
-        => index < tokens.Count && tokens[index].Type == CssTokenType.Ident;
+    // Bits 0..1 count name tokens, bits 2..4 encode AttributeOperator
+    // and bit 5 marks the optional modifier identifier.
+    private static int AttributeForm(ReadOnlySpan<byte> kinds)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.CssAttributeSelector(kinds) is { } result)
+        {
+            return result;
+        }
+#endif
+        kinds = kinds.Trim((byte)' ');
+        var nameSize = kinds.StartsWith("i|i"u8) || kinds.StartsWith("*|i"u8) ? 3
+            : kinds.StartsWith("|i"u8) ? 2 : kinds.StartsWith("i"u8) ? 1 : 0;
+        if (nameSize == 0)
+        {
+            return -1;
+        }
 
-    private static bool IsAttributeToken(List<CssToken> tokens, int index, char delimiter)
-        => index < tokens.Count && tokens[index].Type == CssTokenType.Delim && tokens[index].Delimiter == delimiter;
+        var tail = kinds[nameSize..].TrimStart((byte)' ');
+        if (tail.IsEmpty)
+        {
+            return nameSize;
+        }
+
+        var op = tail[0] switch
+        {
+            (byte)'=' => AttributeOperator.Equals,
+            (byte)'~' => AttributeOperator.Includes,
+            (byte)'|' => AttributeOperator.DashMatch,
+            (byte)'^' => AttributeOperator.Prefix,
+            (byte)'$' => AttributeOperator.Suffix,
+            (byte)'*' => AttributeOperator.Substring,
+            _ => AttributeOperator.Exists,
+        };
+        var width = op == AttributeOperator.Equals ? 1 : 2;
+        if (op == AttributeOperator.Exists || tail.Length < width || tail[width - 1] != '=')
+        {
+            return -1;
+        }
+
+        var value = tail[width..].TrimStart((byte)' ');
+        if (value.IsEmpty || value[0] is not ((byte)'i' or (byte)'q'))
+        {
+            return -1;
+        }
+
+        var form = nameSize + ((int)op << 2);
+        var modifier = value[1..].TrimStart((byte)' ');
+        return modifier.IsEmpty ? form : modifier.SequenceEqual("i"u8) ? form + 32 : -1;
+    }
 
     private bool TryConsumeCombinator(out SelectorCombinator combinator)
     {

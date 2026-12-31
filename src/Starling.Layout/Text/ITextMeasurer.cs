@@ -59,7 +59,13 @@ public sealed record FontSpec(
     /// <summary>Multiply the computed font size by this factor to measure glyphs.</summary>
     public double SizeScale { get; internal init; } = 1;
 
+    // Fallback faces use their own metric, even if the first face needs
+    // no scaling to satisfy this ratio.
+    internal (string Metric, double Ratio)? SizeAdjustment { get; init; }
+    internal bool AutomaticOpticalSize { get; init; }
+
     internal ImmutableArray<FontFeature> Features { get; init; } = [];
+    internal ImmutableArray<FontAlternate> NamedAlternates { get; init; } = [];
     internal FontLanguage? LanguageOverride { get; init; }
 
     public bool Equals(FontSpec? other)
@@ -75,7 +81,9 @@ public sealed record FontSpec(
         }
 
         if (Selection != other.Selection || Synthesis != other.Synthesis || DisableKerning != other.DisableKerning || SizeScale != other.SizeScale
-            || RightToLeft != other.RightToLeft || LanguageOverride != other.LanguageOverride || !Features.AsSpan().SequenceEqual(other.Features.AsSpan()))
+            || RightToLeft != other.RightToLeft || LanguageOverride != other.LanguageOverride || !Features.AsSpan().SequenceEqual(other.Features.AsSpan())
+            || AutomaticOpticalSize != other.AutomaticOpticalSize || SizeAdjustment != other.SizeAdjustment
+            || !NamedAlternates.AsSpan().SequenceEqual(other.NamedAlternates.AsSpan()))
         {
             return false;
         }
@@ -117,8 +125,15 @@ public sealed record FontSpec(
         hash.Add(DisableKerning);
         hash.Add(RightToLeft);
         hash.Add(SizeScale);
+        hash.Add(SizeAdjustment);
+        hash.Add(AutomaticOpticalSize);
         hash.Add(LanguageOverride);
         hash.Add(Features.Length);
+        hash.Add(NamedAlternates.Length);
+        if (!NamedAlternates.IsEmpty)
+        {
+            hash.Add(NamedAlternates[0]);
+        }
         if (!Features.IsEmpty)
         {
             hash.Add(Features[0]);
@@ -155,13 +170,24 @@ public sealed record FontSpec(
     private static FontSpec Build(ComputedStyle style)
     {
         var features = FontFeatures.FromStyle(style, out var disableKerning);
-        return new FontSpec(ExtractFamilies(style), ExtractSelection(style), ExtractVariations(style), ExtractSynthesis(style))
+        double? optical = style.Get(PropertyId.FontOpticalSizing) is not CssKeyword { Name: "none" }
+            && style.Get(PropertyId.FontSize) is CssLength { Unit: CssLengthUnit.Px, Value: > 0 } size ? size.Value : null;
+        var variations = ExtractVariations(style.Get(PropertyId.FontVariationSettings), optical, out var automatic);
+        return new FontSpec(ExtractFamilies(style.Get(PropertyId.FontFamily)), ExtractSelection(style), variations, ExtractSynthesis(style))
         {
             DisableKerning = disableKerning,
+            AutomaticOpticalSize = automatic,
             RightToLeft = style.Get(PropertyId.UnicodeBidi) is CssKeyword { Name: "plaintext" }
                 ? null : style.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" },
             SizeScale = style.FontSizeScale,
+            SizeAdjustment = style.Get(PropertyId.FontSizeAdjust) switch
+            {
+                CssNumber ratio => ("ex-height", ratio.Value),
+                CssValueList { Values: [CssKeyword metric, CssNumber ratio] } => (metric.Name, ratio.Value),
+                _ => null,
+            },
             Features = features,
+            NamedAlternates = style.NamedAlternates,
             LanguageOverride = FontLanguage.Override(style),
         };
     }
@@ -198,27 +224,17 @@ public sealed record FontSpec(
     /// face and <see cref="Selection"/> when the font is resolved. Output is
     /// sorted by tag so equality and caching are order-independent.
     /// </summary>
-    private static FontVariation[] ExtractVariations(ComputedStyle style)
+    internal static FontVariation[] ExtractVariations(CssValue value, double? optical, out bool automatic)
     {
         var axes = new Dictionary<string, float>(StringComparer.Ordinal);
-
-        // CSS Fonts 4 §7.9: font-optical-sizing: auto sets opsz to the used
-        // font size in CSS px. The lookup ignores the axis on a font without it.
-        if (style.Get(PropertyId.FontOpticalSizing) is not CssKeyword { Name: "none" }
-            && style.Get(PropertyId.FontSize) is CssLength { Unit: CssLengthUnit.Px, Value: > 0 } size)
-        {
-            axes["opsz"] = (float)size.Value;
-        }
-
-        // Explicit overrides last.
-        if (style.Get(PropertyId.FontVariationSettings) is CssValueList settings)
+        if (value is CssValueList settings)
         {
             ApplyExplicitSettings(settings.Values, axes);
         }
-        else if (style.Get(PropertyId.FontVariationSettings) is { } single)
-        {
-            ApplyExplicitSettings(new[] { single }, axes);
-        }
+
+        // Keep the source of opsz. A matched face can change its effective
+        // size or supply a descriptor over the automatic axis.
+        automatic = optical is > 0 && axes.TryAdd("opsz", (float)optical.Value);
 
         if (axes.Count == 0)
         {
@@ -265,12 +281,11 @@ public sealed record FontSpec(
         }
     }
 
-    private static IReadOnlyList<string> ExtractFamilies(ComputedStyle style)
+    internal static IReadOnlyList<string> ExtractFamilies(CssValue value)
     {
         // The CSS value parser leaves commas in CssValueList as empty-name
         // CssKeywords (the tokenizer emits a Comma token with Value=""); skip
         // those. Falls back to "sans-serif" when nothing usable parses.
-        var value = style.Get(PropertyId.FontFamily);
         switch (value)
         {
             case CssKeyword kw when kw.Name.Length > 0: return new[] { kw.Name };
@@ -344,10 +359,10 @@ public interface ITextMeasurer
     object FontEnvironment => this;
 }
 
-/// <summary>Resolves the visual order of text fragments in a right-to-left line.</summary>
+/// <summary>Uses the text backend for bidi resolution when the native engine is unavailable.</summary>
 internal interface IBidiTextMeasurer
 {
-    int[] GetRightToLeftOrder(string[] fragments);
+    void ResolveBidi(ReadOnlySpan<int> scalars, bool rightToLeft, Span<int> levels, Span<int> order);
 }
 
 /// <summary>

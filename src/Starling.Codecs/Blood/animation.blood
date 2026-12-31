@@ -142,6 +142,25 @@ pub fn animation_sample(mut values: [f64], operation: i32) -> i32 {
         }
         return 1
     }
+    if operation == 7 && values.len() == 2 {
+        // CSS Values §6. Snap the magnitude in device pixels. A nonzero
+        // absolute width below one device pixel must remain visible.
+        let width = values[0]
+        let scale = values[1]
+        if !std.f64.is_finite(width) || !std.f64.is_finite(scale) || scale <= 0.0 {
+            return 0
+        }
+        if width != 0.0 {
+            // An easing curve can reach a whole pixel a few ulps below it.
+            let magnitude = std.f64.abs(width) * scale
+            let upper = std.f64.ceil(magnitude)
+            let tolerance = std.f64.min(magnitude * 8.881784197001252e-16, 1e-8)
+            let pixels = if upper - magnitude <= tolerance { upper } else { std.f64.floor(magnitude) }
+            let result = std.f64.max(1.0, pixels) / scale
+            values[0] = if width < 0.0 { -result } else { result }
+        }
+        return 1
+    }
     0
 }
 

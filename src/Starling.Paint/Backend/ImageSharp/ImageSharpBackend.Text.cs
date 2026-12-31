@@ -153,7 +153,7 @@ internal sealed partial class ImageSharpBackend
             // Compositing partially covered pixels rounds each blend.
             // For an RTL sequence use the same order as separate text
             // boxes. Keep marks and mixed-direction runs in shaper order.
-            if (placed.Length > 1 && run.SourceIndices is { } indices && IsReversed(indices))
+            if (placed.Length > 1 && !run.VisualLatin && run.SourceIndices is { } indices && IsReversed(indices))
             {
                 Array.Reverse(placed);
             }

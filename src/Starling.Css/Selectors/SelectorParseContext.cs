@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
 using Starling.Css.Parser;
-using Starling.Css.Tokenizer;
 
 namespace Starling.Css.Selectors;
 
@@ -30,6 +29,9 @@ public sealed record SelectorParseContext
     internal SelectorParseContext InScope()
         => this with { Nesting = NestingSelector.Instance, ScopeAnchors = true };
 
+    // Conditional blocks synthesized for @import contain a separate sheet.
+    internal SelectorParseContext InGroup(AtRule rule) => rule.FromImport ? ForRules(rule.Rules) : this;
+
     /// <summary>CSS Namespaces 3 §3: the context of a sheet's top-level
     /// style rules, with the prefixes its <c>@namespace</c> rules declare.</summary>
     internal static SelectorParseContext ForRules(IReadOnlyList<CssRule> rules)
@@ -37,51 +39,24 @@ public sealed record SelectorParseContext
         Dictionary<string, string>? namespaces = null;
         foreach (var rule in rules)
         {
-            // Namespaces precede style and grouping rules. A wrapped
-            // import still occupies the position of its @import.
-            if (rule is AtRule { FromImport: true })
-            {
-                continue;
-            }
-            if (rule is not AtRule { HasBlock: false, Name: var name } at)
+            // Discarded at-rules do not close the namespace prelude. A
+            // wrapped import still occupies the position of its @import.
+            if (rule is not AtRule at)
             {
                 break;
             }
-            if (name.Equals("import", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("layer", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("charset", StringComparison.OrdinalIgnoreCase))
+            if (at.FromImport)
             {
                 continue;
             }
-            if (!name.Equals("namespace", StringComparison.OrdinalIgnoreCase))
+            if (at.HasBlock && AtRuleNames.TopLevelBlocks.Contains(at.Name))
             {
                 break;
             }
-
-            string? prefix = null;
-            string? uri = null;
-            foreach (var value in at.Prelude)
+            if (at.Name.Equals("namespace", StringComparison.OrdinalIgnoreCase)
+                && NamespaceRuleParser.TryParse(at, out var prefix, out var uri))
             {
-                switch (value)
-                {
-                    case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
-                        break;
-                    case CssTokenValue { Token: { Type: CssTokenType.Ident } ident } when prefix is null && uri is null:
-                        prefix = ident.Value;
-                        break;
-                    case CssTokenValue { Token: { Type: CssTokenType.Url or CssTokenType.String } url } when uri is null:
-                        uri = url.Value;
-                        break;
-                    case CssFunction { Name: var function } url when uri is null && function.Equals("url", StringComparison.OrdinalIgnoreCase)
-                        && url.Values.FirstOrDefault(v => v is CssTokenValue { Token.Type: CssTokenType.String }) is CssTokenValue { Token: var text }:
-                        uri = text.Value;
-                        break;
-                }
-            }
-
-            if (uri is not null)
-            {
-                (namespaces ??= new(StringComparer.Ordinal))[prefix ?? string.Empty] = uri;
+                (namespaces ??= new(StringComparer.Ordinal))[prefix] = uri;
             }
         }
 

@@ -641,7 +641,7 @@ public class WebAnimation
             {
                 _finishNotification++;
                 _finishNotificationQueued = false;
-                RunFinishNotificationSteps();
+                RunFinishNotificationSteps(synchronous: true);
             }
             else if (!_finishNotificationQueued)
             {
@@ -664,7 +664,7 @@ public class WebAnimation
         }
     }
 
-    private void RunFinishNotificationSteps()
+    private void RunFinishNotificationSteps(bool synchronous = false)
     {
         if (PlayState != AnimationPlayState.Finished)
         {
@@ -675,7 +675,12 @@ public class WebAnimation
         double? scheduled = null;
         if (PlaybackRate != 0 && _startTime is { } start && double.IsFinite(EffectEnd) && _timeline is { } timeline)
         {
-            scheduled = timeline.ToOriginRelative(EffectEnd / PlaybackRate + start);
+            // finish() just sought the positive-rate effect to its end. Adding
+            // the duration back to the adjusted start can lose fractional
+            // milliseconds and put a subsequent cancel() before this event.
+            var endTime = synchronous && PlaybackRate > 0 && timeline.CurrentTime is { } now
+                ? now : EffectEnd / PlaybackRate + start;
+            scheduled = timeline.ToOriginRelative(endTime);
         }
 
         QueuePlaybackEvent("finish", CurrentTime, _timeline?.CurrentTime, scheduled);

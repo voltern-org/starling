@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
@@ -98,7 +97,7 @@ internal sealed partial class GridLayout
         var rowGap = ResolveGap(style, verticalGap, explicitHeight ?? 0);
 
         // --- Explicit grid: track lists + named areas -----------------------
-        var areas = ParseAreas(style?.Get(PropertyId.GridTemplateAreas));
+        var areas = style?.Get(PropertyId.GridTemplateAreas) as CssGridAreas;
         var columns = style?.Get(vertical ? PropertyId.GridTemplateRows : PropertyId.GridTemplateColumns);
         var rows = style?.Get(vertical ? PropertyId.GridTemplateColumns : PropertyId.GridTemplateRows);
         var colDefs = ParseTrackDefs(columns, new(container, true, availableWidth), columnGap, out var colRepeats);
@@ -106,8 +105,8 @@ internal sealed partial class GridLayout
 
         // Area-only tracks extend the explicit grid for line numbering, but
         // their sizes come from the grid-auto-* pattern (§7.1, §7.6).
-        var explicitCols = subgrid.Columns?.Count ?? Math.Max(colDefs.Count, (vertical ? areas?.Rows : areas?.Cols) ?? 0);
-        var explicitRows = subgrid.Rows?.Count ?? Math.Max(rowDefs.Count, (vertical ? areas?.Cols : areas?.Rows) ?? 0);
+        var explicitCols = subgrid.Columns?.Count ?? Math.Max(colDefs.Count, (vertical ? areas?.Rows : areas?.Columns) ?? 0);
+        var explicitRows = subgrid.Rows?.Count ?? Math.Max(rowDefs.Count, (vertical ? areas?.Columns : areas?.Rows) ?? 0);
 
         // --- Per-item placement specs (§8.3/§8.5) ---------------------------
         var colLineNames = ReadLineNames(columns, colRepeats, subgrid.Columns, areas, isRow: vertical);
@@ -193,12 +192,13 @@ internal sealed partial class GridLayout
         double? RatioWidth(int i, double? height)
         {
             var item = items[i];
-            if ((jAlign[i] != Align.Stretch || autoMargin[i].Left || autoMargin[i].Right)
-                && item.Style?.Get(PropertyId.Width) is CssKeyword { Name: "auto" }
-                && IntrinsicSizes.TryGetPreferredRatio(item.Style, out var ratio)
+            if (item.Style?.Get(PropertyId.Width) is CssKeyword { Name: "auto" }
+                && TryGetGridRatio(item, out var ratio, out var natural)
+                && (jAlign[i] != Align.Stretch || autoMargin[i].Left || autoMargin[i].Right
+                    || SelfAlignmentKeyword(style, item, !vertical, out _) != "stretch")
                 && (height ?? _block.ClampedHeight(item, null)) is { } h)
             {
-                return IntrinsicSizes.RatioContentWidth(item, h, ratio);
+                return natural ? h * ratio : IntrinsicSizes.RatioContentWidth(item, h, ratio);
             }
 
             return null;
@@ -269,6 +269,12 @@ internal sealed partial class GridLayout
             else
             {
                 maxContentW[i] = fixedW[i] ?? MeasureMaxContent(item, null);
+                if (fixedW[i] is null && item.Style?.Get(PropertyId.MinHeight) is not CssKeyword { Name: "auto" }
+                    && _block.ClampHeight(item, 0, null) is > 0 and var floor
+                    && RatioWidth(i, floor) is { } transferred)
+                {
+                    maxContentW[i] = Math.Max(maxContentW[i], transferred);
+                }
             }
 
             if (!axes.Columns)
@@ -421,9 +427,12 @@ internal sealed partial class GridLayout
 
             var p = placements[i];
             var axes = subgridItems[i];
-            ParentTrackSpan? columns = axes.Columns ? new ParentTrackSpan(colX, colSizes, p.Col, p.ColSpan) { LineNames = colLineNames, ExplicitStart = colOrigin } : null;
+            ParentTrackSpan? columns = axes.Columns
+                ? new ParentTrackSpan(colX, colSizes, p.Col, p.ColSpan) { LineNames = colLineNames, ExplicitStart = colOrigin, NominalGap = columnGap }
+                : null;
             ParentTrackSpan? rows = axes.Rows && rowPositions is not null && rowLengths is not null
-                ? new ParentTrackSpan(rowPositions, rowLengths, p.Row, p.RowSpan) { LineNames = rowLineNames, ExplicitStart = rowOrigin } : null;
+                ? new ParentTrackSpan(rowPositions, rowLengths, p.Row, p.RowSpan) { LineNames = rowLineNames, ExplicitStart = rowOrigin, NominalGap = rowGap }
+                : null;
             return new SubgridTracks { Columns = columns, Rows = rows };
         }
 
@@ -558,7 +567,31 @@ internal sealed partial class GridLayout
         for (var i = 0; i < n; i++)
         {
             var p = placements[i];
-            areaHeight[i] = subgridItems?[i].Rows == true ? null : PercentageHeight(items[i], SpanExtent(rowY, rowSizes, p.Row, p.RowSpan));
+            var cellHeight = SpanExtent(rowY, rowSizes, p.Row, p.RowSpan);
+            if (subgridItems?[i].Rows == true)
+            {
+                // A nested row subgrid can transfer its children's definite
+                // row sizes into its standalone column contributions.
+                if (!subgridItems[i].Columns && fixedW[i] is null && subgrid.Columns is null)
+                {
+                    var height = Math.Max(0, cellHeight - pad[i].V - items[i].Margin.Vertical);
+                    var measured = MeasureMaxContent(items[i], height, ParentTracks(i, rowY, rowSizes));
+                    measured = _block.ClampWidth(items[i], measured, measured, IntrinsicSizes.ProbeWidth);
+                    columnsChanged |= measured != maxContentW[i];
+                    maxContentW[i] = measured;
+                }
+                continue;
+            }
+            areaHeight[i] = PercentageHeight(items[i], cellHeight);
+            if (areaHeight[i] is null && fixedW[i] is null && effA[i] == Align.Stretch
+                && items[i].Style?.Get(PropertyId.Height) is CssKeyword { Name: "auto" }
+                && TryGetGridRatio(items[i], out _, out _))
+            {
+                // Explicit row-axis stretch supplies a definite height for
+                // an otherwise auto-sized item with a preferred ratio.
+                var height = Math.Max(0, cellHeight - pad[i].V - items[i].Margin.Vertical);
+                areaHeight[i] = _block.ClampHeight(items[i], height, cellHeight);
+            }
             if (areaHeight[i] is { } h && fixedW[i] is null)
             {
                 // A resolvable percentage height can now supply the auto
@@ -904,7 +937,7 @@ internal sealed partial class GridLayout
         return new AxisSpec(null, Math.Min(span, last));
     }
 
-    private static GridLineNames? ReadLineNames(CssValue? template, int autoRepeats, ParentTrackSpan? parent, AreaMap? areas, bool isRow)
+    private static GridLineNames? ReadLineNames(CssValue? template, int autoRepeats, ParentTrackSpan? parent, CssGridAreas? areas, bool isRow)
     {
         var names = GridLineNames.FromTemplate(template, autoRepeats, parent);
         if (areas is not null)
@@ -912,8 +945,8 @@ internal sealed partial class GridLayout
             names ??= new GridLineNames();
             foreach (var (name, area) in areas.Areas)
             {
-                names.Add(name + "-start", (isRow ? area.R0 : area.C0) + 1);
-                names.Add(name + "-end", (isRow ? area.R1 : area.C1) + 2);
+                names.Add(name + "-start", (isRow ? area.RowStart : area.ColumnStart) + 1);
+                names.Add(name + "-end", (isRow ? area.RowEnd : area.ColumnEnd) + 1);
             }
         }
 
@@ -1145,85 +1178,6 @@ internal sealed partial class GridLayout
         numCols = cols;
         numRows = occ.Count;
         return placements;
-    }
-
-    // ====================================================================
-    // grid-template-areas (css-grid-1 §7.3)
-    // ====================================================================
-
-    private readonly record struct AreaRect(int R0, int R1, int C0, int C1, int CellCount);
-
-    private sealed class AreaMap
-    {
-        public readonly Dictionary<string, AreaRect> Areas = new(StringComparer.Ordinal);
-        public int Rows;
-        public int Cols;
-    }
-
-    /// <summary>
-    /// Parse grid-template-areas strings into named rectangles. If any name's
-    /// cells do not form a filled rectangle the whole declaration is invalid
-    /// (§7.3) and null is returned (no named areas).
-    /// </summary>
-    private static AreaMap? ParseAreas(CssValue? value)
-    {
-        AreaMap? map = null;
-        if (value is CssString single)
-        {
-            map = new AreaMap();
-            AddRow(map, single.Value);
-        }
-        else if (value is CssValueList list)
-        {
-            for (var i = 0; i < list.Values.Count; i++)
-            {
-                if (list.Values[i] is CssString row)
-                {
-                    AddRow(map ??= new AreaMap(), row.Value);
-                }
-            }
-        }
-
-        if (map is null || map.Cols == 0)
-        {
-            return null;
-        }
-
-        // A name's cell count must fill its bounding box.
-        foreach (var rect in map.Areas.Values)
-        {
-            if (rect.CellCount != (rect.R1 - rect.R0 + 1) * (rect.C1 - rect.C0 + 1))
-            {
-                return null;
-            }
-        }
-        return map;
-
-        static void AddRow(AreaMap map, ReadOnlySpan<char> text)
-        {
-            var names = map.Areas.GetAlternateLookup<ReadOnlySpan<char>>();
-            var row = map.Rows++;
-            var column = 0;
-            // An empty separator set splits on Unicode whitespace.
-            foreach (var range in text.SplitAny(ReadOnlySpan<char>.Empty))
-            {
-                var name = text[range];
-                if (name.IsEmpty)
-                {
-                    continue;
-                }
-
-                if (name[0] != '.')
-                {
-                    ref var rect = ref CollectionsMarshal.GetValueRefOrAddDefault(names, name, out var exists);
-                    rect = exists
-                        ? new AreaRect(rect.R0, row, Math.Min(rect.C0, column), Math.Max(rect.C1, column), rect.CellCount + 1)
-                        : new AreaRect(row, row, column, column, 1);
-                }
-                column++;
-            }
-            map.Cols = Math.Max(map.Cols, column);
-        }
     }
 
     // ====================================================================
@@ -1577,7 +1531,9 @@ internal sealed partial class GridLayout
             else if (d.MaxKind == SizeKind.FitContent)
             {
                 baseSize = InflexibleBase(d, contrib[i], autoMinContrib?[i]);
-                limit = baseSize;
+                // The fit-content argument caps the maximum, never the
+                // automatic minimum (CSS Grid §7.2).
+                limit = Math.Max(baseSize, Math.Min(contrib[i], d.Max));
             }
             else
             {
@@ -1813,8 +1769,7 @@ internal sealed partial class GridLayout
     {
         if (d.MaxKind == SizeKind.FitContent)
         {
-            // fit-content(l) ≈ min(max-content, l).
-            return Math.Min(contrib, d.Max);
+            return autoMinContrib ?? Math.Min(contrib, d.Max);
         }
 
         return d.MinKind switch
@@ -2104,7 +2059,7 @@ internal sealed partial class GridLayout
             start = last;
         }
 
-        return pos[last] + sizes[last] - pos[start];
+        return last == start ? sizes[start] : pos[last] - pos[start] + sizes[last];
     }
 
     // ====================================================================
@@ -2197,15 +2152,18 @@ internal sealed partial class GridLayout
         _ => keyword,
     };
 
+    private static string? SelfAlignmentKeyword(ComputedStyle? container, Box.Box item, bool inline, out bool safe)
+    {
+        var keyword = AlignmentKeyword(item.Style, inline ? PropertyId.JustifySelf : PropertyId.AlignSelf, out safe);
+        return keyword is null or "auto"
+            ? AlignmentKeyword(container, inline ? PropertyId.JustifyItems : PropertyId.AlignItems, out safe)
+            : keyword;
+    }
+
     private static Align ResolveAlignment(ComputedStyle? container, Box.Box item, bool inline, bool horizontal,
         bool reverse, bool reverseFlow = false, bool stacking = false)
     {
-        var keyword = AlignmentKeyword(item.Style, inline ? PropertyId.JustifySelf : PropertyId.AlignSelf, out var safe);
-        if (keyword is null or "auto")
-        {
-            keyword = AlignmentKeyword(container, inline ? PropertyId.JustifyItems : PropertyId.AlignItems, out safe);
-        }
-
+        var keyword = SelfAlignmentKeyword(container, item, inline, out var safe);
         if (keyword is null or "normal" or "legacy")
         {
             if (stacking)
@@ -2258,6 +2216,20 @@ internal sealed partial class GridLayout
 
     private static bool HasNaturalSize(Box.Box item)
         => item is ImageBox { Natural: NaturalDimensions.Size };
+
+    private static bool TryGetGridRatio(Box.Box item, out double ratio, out bool natural)
+    {
+        if (item is ImageBox image)
+        {
+            var contained = IntrinsicSizes.ContainedWidth(item).HasValue || IntrinsicSizes.ContainedHeight(item).HasValue;
+            var hasRatio = IntrinsicSizes.TryGetReplacedRatio(image, contained, out ratio, out var fromStyle);
+            natural = !fromStyle;
+            return hasRatio;
+        }
+
+        natural = false;
+        return IntrinsicSizes.TryGetPreferredRatio(item.Style, out ratio);
+    }
 
     private static string? Keyword(ComputedStyle? style, PropertyId id)
         => style?.Get(id) switch
@@ -2336,9 +2308,9 @@ internal sealed partial class GridLayout
     /// infinite width and take its rightmost content edge (mirrors
     /// <see cref="Flex.FlexLayout"/>'s shrink-to-fit measurement).
     /// </summary>
-    private double MeasureMaxContent(Box.Box item, double? height)
+    private double MeasureMaxContent(Box.Box item, double? height, SubgridTracks inherited = default)
     {
-        const double measureWidth = 1_000_000d;
+        const double measureWidth = IntrinsicSizes.ProbeWidth;
         if (item is ImageBox image)
         {
             return _block.ReplacedSize(image, measureWidth).Width;
@@ -2347,14 +2319,14 @@ internal sealed partial class GridLayout
         // The probe is fixed, so a clean subtree measures the same again. Not
         // probing also keeps the item's final-layout reuse key, which the
         // probe would clear.
-        if (height is null && !item.SubtreeDirty && item.CachedGridMaxContentWidth is { } cached)
+        if (height is null && inherited.IsStandalone && !item.SubtreeDirty && item.CachedGridMaxContentWidth is { } cached)
         {
             return cached;
         }
 
-        _block.LayoutItem(item, measureWidth, height, subgrid: default, measure: true);
+        _block.LayoutItem(item, measureWidth, height, inherited, measure: true);
         var width = UsedContentWidth(item, maxContent: true);
-        if (height is null)
+        if (height is null && inherited.IsStandalone)
         {
             item.CachedGridMaxContentWidth = width;
         }
@@ -2366,26 +2338,24 @@ internal sealed partial class GridLayout
     /// §12.5.1/§12.7: in a definite grid an auto minimum takes the items'
     /// minimum contributions. The first pass approximates them by the
     /// max-content contributions for intrinsic tracks and by 0 for flexible
-    /// ones. That pass is exact unless the tracks overflow the grid or a
-    /// flexible track ends up below an item's max-content contribution, so
-    /// only then are the minimums measured.
+    /// ones. A flexible or fit-content track below its max-content
+    /// contribution can still need a larger automatic minimum.
     /// </summary>
     private static bool NeedsMinimumContributions(TrackDef[] defs, double[] contrib, double[] sizes, double? available, double gap)
     {
-        if (available is not { } avail)
+        if (available is { } avail)
         {
-            return false;
-        }
-
-        TrackPositions(sizes, defs, gap, out var total);
-        if (total > avail + 0.5)
-        {
-            return true;
+            TrackPositions(sizes, defs, gap, out var total);
+            if (total > avail + 0.5)
+            {
+                return true;
+            }
         }
 
         for (var i = 0; i < defs.Length; i++)
         {
-            if (!defs[i].Collapsed && defs[i].MaxKind == SizeKind.Fr && defs[i].MinKind == SizeKind.Auto && contrib[i] > sizes[i] + 0.5)
+            if (!defs[i].Collapsed && defs[i].MaxKind is SizeKind.Fr or SizeKind.FitContent
+                && defs[i].MinKind == SizeKind.Auto && contrib[i] > sizes[i])
             {
                 return true;
             }

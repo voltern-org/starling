@@ -46,6 +46,24 @@ internal static class IntrinsicSizes
     internal static bool TryGetPreferredRatio(ComputedStyle? style, out double ratio)
         => TryGetAspectRatio(style, out ratio, out _);
 
+    // A bare ratio overrides the natural ratio. With auto it is only
+    // used if no natural ratio remains after size containment.
+    internal static bool TryGetReplacedRatio(ImageBox image, bool contained, out double ratio, out bool fromStyle)
+    {
+        var natural = !contained && image.Natural != NaturalDimensions.None;
+        var hasDimensions = image.IntrinsicWidth > 0 && image.IntrinsicHeight > 0;
+        fromStyle = TryGetAspectRatio(image.Style, out ratio, out var auto)
+            && (!auto || !natural || !hasDimensions);
+        if (fromStyle)
+        {
+            return true;
+        }
+
+        ratio = contained ? 1 : (image.IntrinsicWidth > 0 ? image.IntrinsicWidth : 1)
+            / (image.IntrinsicHeight > 0 ? image.IntrinsicHeight : 1);
+        return natural;
+    }
+
     /// <summary>
     /// The content height that <paramref name="ratio"/> transfers from
     /// <paramref name="contentWidth"/>. The ratio relates the box-sizing box

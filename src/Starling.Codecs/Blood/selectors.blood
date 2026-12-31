@@ -183,6 +183,166 @@ fn selector_whitespace(c: u16) -> bool {
     c == 32 || c == 9 || c == 10 || c == 12 || c == 13
 }
 
+// CSS Values 5 §8.7. The name occupies 1, 2, or 3 non-space tokens.
+// Bit 2 marks an explicit conversion. i is an ident and t a type() function.
+@export("starling_css_attr_argument")
+pub fn css_attr_argument(kinds: [u8]) -> i32 {
+    let at = 0u64
+    while at < kinds.len() && kinds[at] == 32 {
+        at += 1
+    }
+    let size = 1i32
+    if at < kinds.len() && kinds[at] == 105 {
+        at += 1
+        if at < kinds.len() && kinds[at] == 124 {
+            at += 1
+            size = 3
+        }
+    } else if at < kinds.len() && kinds[at] == 124 {
+        at += 1
+        size = 2
+    } else {
+        return -1
+    }
+    if size > 1 {
+        if at == kinds.len() || kinds[at] != 105 {
+            return -1
+        }
+        at += 1
+    }
+    while at < kinds.len() && kinds[at] == 32 {
+        at += 1
+    }
+    if at < kinds.len() {
+        if kinds[at] != 105 && kinds[at] != 116 && kinds[at] != 37 {
+            return -1
+        }
+        size += 4
+        at += 1
+        while at < kinds.len() && kinds[at] == 32 {
+            at += 1
+        }
+    }
+    if at == kinds.len() {
+        return size
+    }
+    -1
+}
+
+fn selector_skip_spaces(kinds: [u8], start: u64) -> u64 {
+    let i = start
+    while i < kinds.len() && kinds[i] == 32 {
+        i += 1
+    }
+    i
+}
+
+// Selectors 4 §6. An identifier is 'i', a string is 'q'. Namespace
+// separators and the two-character operators require adjacent tokens.
+// Bits 0..1 count name tokens, bits 2..4 give the AttributeOperator,
+// and bit 5 marks the optional modifier identifier.
+@export("starling_css_attribute_selector")
+pub fn css_attribute_selector(kinds: [u8]) -> i32 {
+    let i = selector_skip_spaces(kinds, 0)
+    if i >= kinds.len() {
+        return -1
+    }
+    let name = 1i32
+    if i + 2 < kinds.len() && (kinds[i] == 105 || kinds[i] == 42)
+        && kinds[i + 1] == 124 && kinds[i + 2] == 105 {
+        i += 3
+        name = 3
+    } else if i + 1 < kinds.len() && kinds[i] == 124 && kinds[i + 1] == 105 {
+        i += 2
+        name = 2
+    } else if kinds[i] == 105 {
+        i += 1
+    } else {
+        return -1
+    }
+    i = selector_skip_spaces(kinds, i)
+    if i == kinds.len() {
+        return name
+    }
+    let operation = 1i32
+    if kinds[i] != 61 {
+        let token = kinds[i]
+        if token == 126 { operation = 2 }
+        else if token == 124 { operation = 3 }
+        else if token == 94 { operation = 4 }
+        else if token == 36 { operation = 5 }
+        else if token == 42 { operation = 6 }
+        else { return -1 }
+        i += 1
+    }
+    if i == kinds.len() || kinds[i] != 61 {
+        return -1
+    }
+    i = selector_skip_spaces(kinds, i + 1)
+    if i == kinds.len() || (kinds[i] != 105 && kinds[i] != 113) {
+        return -1
+    }
+    i = selector_skip_spaces(kinds, i + 1)
+    let form = name + operation * 4
+    if i == kinds.len() {
+        return form
+    }
+    if kinds[i] == 105 && selector_skip_spaces(kinds, i + 1) == kinds.len() {
+        return form + 32
+    }
+    -1
+}
+
+fn attr_digits_end(text: [u16], start: u64) -> u64 {
+    let at = start
+    while at < text.len() && text[at] >= 48 && text[at] <= 57 {
+        at += 1
+    }
+    at
+}
+
+// number and unit conversions accept a literal CSS number, with only
+// ASCII whitespace at the boundaries. A decimal point requires digits.
+@export("starling_css_attr_number")
+pub fn css_attr_number(text: [u16]) -> i32 {
+    let at = 0u64
+    while at < text.len() && selector_whitespace(text[at]) {
+        at += 1
+    }
+    if at < text.len() && (text[at] == 43 || text[at] == 45) {
+        at += 1
+    }
+    let start = at
+    at = attr_digits_end(text, at)
+    if at < text.len() && text[at] == 46 {
+        let point = at
+        at = attr_digits_end(text, at + 1)
+        if at == point + 1 {
+            return 2
+        }
+    } else if at == start {
+        return 2
+    }
+    if at < text.len() && (text[at] == 69 || text[at] == 101) {
+        at += 1
+        if at < text.len() && (text[at] == 43 || text[at] == 45) {
+            at += 1
+        }
+        let exponent = at
+        at = attr_digits_end(text, at)
+        if at == exponent {
+            return 2
+        }
+    }
+    while at < text.len() && selector_whitespace(text[at]) {
+        at += 1
+    }
+    if at == text.len() {
+        return 1
+    }
+    2
+}
+
 // CSS n-<digits> requires the entire suffix. An HTML non-negative
 // integer consumes an optional sign and stops at the first non-digit.
 // Keep the magnitude of INT_MIN until the caller applies the CSS sign.

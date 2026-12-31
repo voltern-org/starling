@@ -41,11 +41,58 @@ public static class CssGradientParser
 
         return bare switch
         {
-            "linear-gradient" => TryParseLinear(fn.Arguments, repeating, out gradient),
-            "radial-gradient" => TryParseRadial(fn.Arguments, repeating, out gradient),
-            "conic-gradient" => TryParseConic(fn.Arguments, repeating, out gradient),
+            "linear-gradient" => TryParseLinear(SplitPrelude(fn.Arguments), repeating, out gradient),
+            "radial-gradient" => TryParseRadial(SplitPrelude(fn.Arguments), repeating, out gradient),
+            "conic-gradient" => TryParseConic(SplitPrelude(fn.Arguments), repeating, out gradient),
             _ => false,
         };
+    }
+
+    // CSS Images 4 §3. The interpolation method may precede or follow
+    // the geometry within the first comma-separated argument.
+    private static IReadOnlyList<CssValue> SplitPrelude(IReadOnlyList<CssValue> args)
+    {
+        if (args.Count == 0 || args[0] is not CssValueList { Values: { Count: >= 3 } tokens })
+        {
+            return args;
+        }
+
+        for (var i = 0; i + 1 < tokens.Count; i++)
+        {
+            if (tokens[i] is not CssKeyword { Name: "in" })
+            {
+                continue;
+            }
+            var count = i + 3 < tokens.Count && tokens[i + 3] is CssKeyword { Name: "hue" } ? 4 : 2;
+            if (count == tokens.Count || (i > 0 && i + count != tokens.Count))
+            {
+                return args;
+            }
+
+            var split = new CssValue[args.Count + 1];
+            split[0] = Section(tokens, i, count);
+            split[1] = Section(tokens, i == 0 ? count : 0, tokens.Count - count);
+            for (var n = 1; n < args.Count; n++)
+            {
+                split[n + 1] = args[n];
+            }
+            return split;
+        }
+        return args;
+
+        static CssValue Section(IReadOnlyList<CssValue> values, int start, int length)
+        {
+            if (length == 1)
+            {
+                return values[start];
+            }
+            var items = new CssValue[length];
+            for (var i = 0; i < length; i++)
+            {
+                items[i] = values[start + i];
+            }
+            return new CssValueList(items);
+        }
     }
 
     private static bool TryParseLinear(IReadOnlyList<CssValue> args, bool repeating, out CssGradient gradient)
@@ -58,13 +105,7 @@ public static class CssGradientParser
 
         var idx = 0;
 
-        // CSS Color 4: optional `in <colorspace> [<hue-method> hue]` prelude before
-        // the gradient line. Check the first token for the `in` keyword.
-        GradientInterpolationMethod? interp = null;
-        if (TryParseInterpolationPrelude(args, ref idx, out interp))
-        {
-            // consumed from idx
-        }
+        TryParseInterpolationPrelude(args, ref idx, out var interp);
 
         CssGradientLine? line = null;
 
@@ -514,16 +555,16 @@ public static class CssGradientParser
         var result = new List<CssColorStop>(Math.Max(0, args.Count - start));
         for (var i = start; i < args.Count; i++)
         {
-            if (!TryParseStop(args[i], result))
+            if (!TryParseStop(args[i], result)
+                || (result[^1].IsHint && (result.Count == 1 || result[^2].IsHint)))
             {
                 return Fail(out stops);
             }
         }
 
-        // CSS Images 4 §3.4 — transition hints are not color stops and do not count
-        // toward the two-stop minimum; count only real stops.
-        var realStopCount = result.Count(s => !s.IsHint);
-        if (realStopCount < 2)
+        // CSS Images 4 §3.4 allows a single color stop. Each transition
+        // hint still needs a color stop on either side.
+        if (result.Count == 0 || result[^1].IsHint)
         {
             return Fail(out stops);
         }

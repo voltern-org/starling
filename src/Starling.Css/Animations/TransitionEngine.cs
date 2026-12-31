@@ -112,6 +112,15 @@ public sealed class TransitionEngine
         CssValue previousValue,
         CssValue newValue,
         Func<PropertyId, CssValue?> readProperty)
+        => ApplyChange(element, property, previousValue, newValue, readProperty, resolve: null);
+
+    internal void ApplyChange(
+        Element element,
+        AnimatedProperty property,
+        CssValue previousValue,
+        CssValue newValue,
+        Func<PropertyId, CssValue?> readProperty,
+        Func<CssValue, CssValue?>? resolve)
     {
         if (CssValueEquality.DeepEquals(previousValue, newValue))
         {
@@ -120,10 +129,11 @@ public sealed class TransitionEngine
 
         var key = (element, property);
         _active.TryGetValue(key, out var prior);
-        var fromValue = prior is null ? previousValue : Sample(prior.Transition) ?? previousValue;
+        var fromValue = prior is null ? previousValue : Sample(prior.Transition, resolve) ?? previousValue;
 
         if (!TryReadLayer(property, readProperty, out var layer)
-            || (!layer.AllowDiscrete && !Interpolator.CanInterpolate(property, fromValue, newValue)))
+            || (!layer.AllowDiscrete && !Interpolator.CanInterpolate(property,
+                resolve?.Invoke(fromValue) ?? fromValue, resolve?.Invoke(newValue) ?? newValue)))
         {
             if (prior is not null)
             {
@@ -181,9 +191,12 @@ public sealed class TransitionEngine
     /// cascaded value applies.
     /// </summary>
     public CssValue? GetEffective(Element element, AnimatedProperty property)
+        => GetEffective(element, property, resolve: null);
+
+    internal CssValue? GetEffective(Element element, AnimatedProperty property, Func<CssValue, CssValue?>? resolve)
     {
         var key = (element, property);
-        return _active.TryGetValue(key, out var t) ? Sample(t.Transition) : null;
+        return _active.TryGetValue(key, out var t) ? Sample(t.Transition, resolve) : null;
     }
 
     /// <summary>
@@ -408,8 +421,8 @@ public sealed class TransitionEngine
             t.OwningElement!, kind, t.TransitionProperty, elapsedMs / 1000.0));
     }
 
-    private static CssValue? Sample(CssTransition t)
-        => t.Effect is KeyframeEffect effect ? effect.Sample(t.Property, underlying: null, resolve: null) : null;
+    private static CssValue? Sample(CssTransition t, Func<CssValue, CssValue?>? resolve)
+        => t.Effect is KeyframeEffect effect ? effect.Sample(t.Property, underlying: null, resolve) : null;
 
     private readonly record struct TransitionLayer(double DurationMs, double DelayMs, TimingFunction TimingFunction, bool AllowDiscrete);
 
@@ -521,10 +534,13 @@ public sealed class TransitionEngine
     {
         _ when keyword.Name.Equals("all", StringComparison.Ordinal) => true,
         AnimatedProperty.Custom custom => keyword.Ident.Equals(custom.Name, StringComparison.Ordinal),
-        AnimatedProperty.Standard standard => keyword.Name.Equals(property.Name, StringComparison.Ordinal)
-            || (PropertyRegistry.TryGetLonghands(keyword.Name, out var longhands) && longhands.Contains(standard.Id)),
+        AnimatedProperty.Standard standard => NamesStandard(PropertyRegistry.Unalias(keyword.Name), standard),
         _ => false,
     };
+
+    private static bool NamesStandard(string name, AnimatedProperty.Standard property)
+        => name.Equals(property.Name, StringComparison.Ordinal)
+            || (PropertyRegistry.TryGetLonghands(name, out var longhands) && longhands.Contains(property.Id));
 
     private static CssValue? LayerValue(CssValue? value, int index)
     {

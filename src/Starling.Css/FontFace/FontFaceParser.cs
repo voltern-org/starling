@@ -20,7 +20,7 @@ namespace Starling.Css.FontFace;
 /// descriptors is skipped silently (per CSS Fonts 3 §4.1, such a rule must
 /// not be applied). The rule keeps <c>font-weight</c>, <c>font-stretch</c>,
 /// <c>font-style</c>, <c>unicode-range</c>, <c>font-display</c> and the
-/// OpenType settings. An invalid descriptor leaves the earlier value. Other
+/// OpenType and metric settings. An invalid descriptor leaves the earlier value. Other
 /// descriptors are ignored.
 /// </remarks>
 public static class FontFaceParser
@@ -106,6 +106,7 @@ public static class FontFaceParser
         string? features = null;
         string? variations = null;
         string? language = null;
+        double? ascent = null, descent = null, gap = null, adjust = null;
         var display = FontDisplay.Auto;
         UnicodeRangeSet? unicodeRange = null;
 
@@ -140,6 +141,18 @@ public static class FontFaceParser
                     break;
                 case "font-variation-settings":
                     variations = FontFaceDescriptorParser.Parse(FontFaceDescriptor.VariationSettings, decl.Value) ?? variations;
+                    break;
+                case "ascent-override":
+                    ReadMetric(decl, ref ascent);
+                    break;
+                case "descent-override":
+                    ReadMetric(decl, ref descent);
+                    break;
+                case "line-gap-override":
+                    ReadMetric(decl, ref gap);
+                    break;
+                case "size-adjust":
+                    ReadMetric(decl, ref adjust, sizeAdjust: true);
                     break;
                 case "font-language-override":
                     var reader = FontValueReader.Over(decl.Value);
@@ -177,9 +190,17 @@ public static class FontFaceParser
         fontFace = new FontFaceRule(family, sources, DeclaredFontFaceTraits.FromDescriptors(weight, stretch, style), unicodeRange)
         {
             Display = display,
-            Settings = new FontFaceSettings(features, variations, language),
+            Settings = new FontFaceSettings(features, variations, language, FontFaceMetrics.Create(ascent, descent, gap, adjust)),
         };
         return true;
+
+        static void ReadMetric(CssDeclaration declaration, ref double? result, bool sizeAdjust = false)
+        {
+            if (!declaration.Important && FontFaceDescriptorParser.TryMetric(FontValueReader.Over(declaration.Value), sizeAdjust, out var metric))
+            {
+                result = metric;
+            }
+        }
     }
 
     /// <summary>The <c>font-display</c> value a serialized descriptor names;
@@ -381,7 +402,7 @@ public static class FontFaceParser
     {
         "serif", "sans-serif", "cursive", "fantasy", "monospace", "system-ui", "emoji", "math", "fangsong",
         "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded",
-        "initial", "inherit", "unset", "revert", "revert-layer", "default",
+        "initial", "inherit", "unset", "revert", "revert-layer", "revert-rule", "default",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>

@@ -177,7 +177,8 @@ public sealed class CssomCounterStyleRule : CssomRule
             : null;
 
     private static bool IsCounterStyleName(string name) =>
-        name.ToLowerInvariant() is not ("none" or "initial" or "inherit" or "unset" or "default" or "revert" or "revert-layer");
+        !name.Equals("none", StringComparison.OrdinalIgnoreCase) && !name.Equals("default", StringComparison.OrdinalIgnoreCase)
+        && !Properties.PropertyRegistry.IsCssWideKeyword(name);
 
     // The grammar of each descriptor, CSS Counter Styles 3 §3.1 to §3.8.
     private static bool Valid(string descriptor, List<CssComponentValue> parts) => descriptor switch

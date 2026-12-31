@@ -19,7 +19,7 @@ namespace Starling.Paint.Backend;
 /// itself. A <see cref="TileWindow"/> makes each tile show one part of the
 /// image instead of all of it.
 /// </summary>
-internal sealed class BackgroundLayerBrush : Brush
+internal sealed partial class BackgroundLayerBrush : Brush
 {
     // Above this many device pixels a gradient tile is evaluated per pixel
     // instead of rasterized, so a page-sized gradient allocates nothing. A
@@ -72,38 +72,48 @@ internal sealed class BackgroundLayerBrush : Brush
         var deviceWidth = Math.Max(1, (int)Math.Round(_tiling.X.Size * scaleX));
         var deviceHeight = Math.Max(1, (int)Math.Round(_tiling.Y.Size * scaleY));
 
-        TileSource source;
-        if (_window is { } window)
-        {
-            source = WindowSource(window, deviceWidth, deviceHeight, Math.Max(scaleX, scaleY));
-        }
-        else if (_image is BackgroundTileImage.Raster raster)
-        {
-            source = (long)deviceWidth * deviceHeight <= MaxRasterTilePixels
-                ? _cache.GetRaster(raster.Source, deviceWidth, deviceHeight, _resampler)
-                : _cache.GetRaster(raster.Source, raster.Source.Width, raster.Source.Height, _resampler);
-        }
-        else if (_image is BackgroundTileImage.Vector vector)
-        {
-            // The image reduces an oversize raster itself, and the renderer
-            // stretches whatever it gets over the tile.
-            var tile = vector.Source.Rasterize(deviceWidth, deviceHeight, (float)Math.Max(scaleX, scaleY));
-            source = _cache.GetRaster(tile, tile.Width, tile.Height, _resampler);
-        }
-        else
-        {
-            var gradient = ((BackgroundTileImage.Gradient)_image).Value;
-            source = (long)deviceWidth * deviceHeight <= MaxGradientTilePixels
-                ? _cache.GetGradient(_partition, gradient, _tiling.X.Size, _tiling.Y.Size, deviceWidth, deviceHeight)
-                : TileSource.FromShader(GradientShader.Create(gradient, _tiling.X.Size, _tiling.Y.Size, Math.Max(scaleX, scaleY)));
-        }
-
+        var source = SourceFor(_image, deviceWidth, deviceHeight, Math.Max(scaleX, scaleY));
         return new Renderer<TPixel>(configuration, options, canvasWidth, _tiling, source, m);
     }
 
-    private TileSource WindowSource(TileWindow window, int deviceWidth, int deviceHeight, double deviceScale)
+    private TileSource SourceFor(BackgroundTileImage image, int deviceWidth, int deviceHeight, double scale)
     {
-        var drawn = _image switch
+        if (image is BackgroundTileImage.Solid solid)
+        {
+            var color = solid.Color;
+            return TileSource.FromPixels([new Rgba32(color.R, color.G, color.B, color.A)], 1, 1);
+        }
+        if (image is BackgroundTileImage.CrossFade fade)
+        {
+            return CrossFade(fade, deviceWidth, deviceHeight, scale);
+        }
+        if (_window is { } window)
+        {
+            return WindowSource(image, window, deviceWidth, deviceHeight, scale);
+        }
+        if (image is BackgroundTileImage.Raster raster)
+        {
+            return (long)deviceWidth * deviceHeight <= MaxRasterTilePixels
+                ? _cache.GetRaster(raster.Source, deviceWidth, deviceHeight, _resampler)
+                : _cache.GetRaster(raster.Source, raster.Source.Width, raster.Source.Height, _resampler);
+        }
+        if (image is BackgroundTileImage.Vector vector)
+        {
+            // The image reduces an oversize raster itself, and the renderer
+            // stretches whatever it gets over the tile.
+            var tile = vector.Source.Rasterize(deviceWidth, deviceHeight, (float)scale);
+            return _cache.GetRaster(tile, tile.Width, tile.Height, _resampler);
+        }
+
+        var gradient = ((BackgroundTileImage.Gradient)image).Value;
+        return (long)deviceWidth * deviceHeight <= MaxGradientTilePixels
+            ? _cache.GetGradient(_partition, gradient, _tiling.X.Size, _tiling.Y.Size, deviceWidth, deviceHeight)
+            : TileSource.FromShader(GradientShader.Create(gradient, _tiling.X.Size, _tiling.Y.Size, scale));
+    }
+
+    private TileSource WindowSource(BackgroundTileImage tile, TileWindow window, int deviceWidth, int deviceHeight, double deviceScale)
+    {
+        var drawn = tile switch
         {
             BackgroundTileImage.Raster raster => raster.Source,
             BackgroundTileImage.Vector vector when window.Area.Width > 0 && window.Area.Height > 0 => vector.Source.Rasterize(
@@ -125,7 +135,7 @@ internal sealed class BackgroundLayerBrush : Brush
                 : _cache.GetRaster(image, crop.Width, crop.Height, _resampler, crop);
         }
 
-        if (_image is not BackgroundTileImage.Gradient { Value: var gradient })
+        if (tile is not BackgroundTileImage.Gradient { Value: var gradient })
         {
             return TileSource.Empty;
         }
