@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Net;
-using System.Text;
 
 namespace Starling.Url;
 
@@ -110,20 +109,14 @@ public sealed class UrlSearchParams
             return "";
         }
 
-        var builder = new StringBuilder();
+        using var builder = new UrlStringBuilder(stackalloc char[512]);
         foreach (var entry in _entries)
         {
-            if (builder.Length > 0)
-            {
-                builder.Append('&');
-            }
-            builder.Append(Encode(entry.Key)).Append('=').Append(Encode(entry.Value));
+            builder.AppendFormField(entry.Key, entry.Value);
         }
-        return builder.ToString();
-    }
 
-    private static string Encode(string value) => Uri.EscapeDataString(value)
-        .Replace("%20", "+", StringComparison.Ordinal).Replace("%2A", "*", StringComparison.Ordinal).Replace("~", "%7E", StringComparison.Ordinal);
+        return builder.WrittenSpan.ToString();
+    }
 
     private void Notify() => Changed?.Invoke(Stringify());
 }

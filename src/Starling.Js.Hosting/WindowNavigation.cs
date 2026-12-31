@@ -432,7 +432,7 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
         return action.Scheme switch
         {
             "http" or "https" when post => new FormNavigation(action.ToString(), Encode(entries, Attribute(submitter, form, "formenctype", "enctype"), encoding)),
-            "http" or "https" or "file" or "data" when !post => new FormNavigation((action with { Query = UrlEncode(HtmlFormControls.ToNameValuePairs(entries), encoding) }).ToString(), null),
+            "http" or "https" or "file" or "data" when !post => new FormNavigation(BuildGetUrl(action, HtmlFormControls.ToNameValuePairs(entries), encoding), null),
             _ => null,
         };
     }
@@ -478,11 +478,51 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
 
                 return new FormPostBody(entries, WhatwgEncoder.Encode(text.ToString(), encoding), PlainTextType);
             default:
-                return new FormPostBody(entries, System.Text.Encoding.ASCII.GetBytes(UrlEncode(entries, encoding)), UrlEncodedType);
+                return new FormPostBody(entries, UrlEncodeBytes(entries, encoding), UrlEncodedType);
         }
     }
 
-    private static string UrlEncode(IReadOnlyList<FormEntry> entries, string encoding)
+    private static string BuildGetUrl(Url.Url action, IReadOnlyList<FormEntry> entries, string encoding)
+    {
+        if (encoding != WhatwgEncodingLabels.Canonical.Utf8)
+        {
+            return (action with { Query = UrlEncodeLegacy(entries, encoding) }).ToString();
+        }
+
+        using var builder = new UrlStringBuilder(stackalloc char[512]);
+        builder.AppendUrl(action, includeQuery: false, includeFragment: false);
+        builder.AppendLiteral('?');
+        foreach (var entry in entries)
+        {
+            builder.AppendFormField(entry.Name, entry.Value);
+        }
+
+        if (action.Fragment is not null)
+        {
+            builder.AppendLiteral('#');
+            builder.AppendLiteral(action.Fragment);
+        }
+
+        return builder.WrittenSpan.ToString();
+    }
+
+    private static byte[] UrlEncodeBytes(IReadOnlyList<FormEntry> entries, string encoding)
+    {
+        if (encoding != WhatwgEncodingLabels.Canonical.Utf8)
+        {
+            return System.Text.Encoding.ASCII.GetBytes(UrlEncodeLegacy(entries, encoding));
+        }
+
+        using var builder = new UrlStringBuilder(stackalloc char[512]);
+        foreach (var entry in entries)
+        {
+            builder.AppendFormField(entry.Name, entry.Value);
+        }
+
+        return builder.ToAsciiBytes();
+    }
+
+    private static string UrlEncodeLegacy(IReadOnlyList<FormEntry> entries, string encoding)
     {
         var builder = new System.Text.StringBuilder();
         foreach (var entry in entries)
